@@ -72,6 +72,7 @@ import { getControllerGuards, getMethodGuards } from "./guard-utils.js";
 import { GuardMiddleware } from "./guard-middleware.js";
 
 import { ValidationService } from "./validation-service.js";
+import { warnIfBodyNotParsed } from "./dev-warnings.js";
 import { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
 import { getHttpContext, setHttpContext } from "./http-context-store.js";
 
@@ -1088,6 +1089,7 @@ export class InversifyExpressServer {
 
     try {
       let args = this.extractParameters(req, res, next, parameterMetadata);
+      warnIfBodyNotParsed(req, parameterMetadata, controllerStepName);
       const httpContext = this._getHttpContext(req);
       httpContext.container.bind<HttpContext>(TYPE.HttpContext).toConstantValue(httpContext);
 

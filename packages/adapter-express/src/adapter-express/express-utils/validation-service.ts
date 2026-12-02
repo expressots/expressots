@@ -19,6 +19,7 @@ import {
   detectSchemaType,
   ClassValidatorAdapter,
 } from "@expressots/core";
+import { warnIfBodyTypeUnknown } from "./dev-warnings.js";
 import { getValidationMetadata, ValidationSchemaMetadata } from "./validation-decorators.js";
 import type { NewableFunction } from "./interfaces.js";
 
@@ -152,6 +153,9 @@ export class ValidationService {
         methodName,
         args,
       );
+      if (validationMetadata.length === 0) {
+        warnIfBodyTypeUnknown(controllerConstructor, methodName);
+      }
     }
 
     if (validationMetadata.length === 0) {
