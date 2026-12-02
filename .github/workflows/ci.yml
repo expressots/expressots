@@ -33,6 +33,36 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+  # Windows has code paths of its own: file URLs for dynamic imports,
+  # `.cmd` launchers run by the command interpreter, and process trees that
+  # do not end with the process that started them. Nothing above runs them.
+  windows:
+    name: build-and-test (windows)
+    runs-on: windows-latest
+    steps:
+      # Check files out as they are stored. The runner's default converts
+      # line endings, which changes files the tests read back.
+      - name: Keep line endings as stored
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test
+        run: pnpm test --continue
+
   # Cloudflare binding providers, verified where they run: the acceptance
   # suite executes inside workerd against Miniflare's KV, D1, R2 and Queue
   # implementations, and the bundle gate measures what a Worker project
