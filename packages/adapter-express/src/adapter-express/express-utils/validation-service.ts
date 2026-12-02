@@ -236,7 +236,8 @@ export class ValidationService {
   }
 
   /**
-   * Refuse a schema that a decorator names and no adapter can apply.
+   * Refuse a schema object that a decorator names and no adapter can
+   * apply: a schema built by a library the framework has no adapter for.
    *
    * Without this the value was accepted unchecked: the decorator says it
    * is validated, and nothing validated it.
@@ -247,6 +248,9 @@ export class ValidationService {
     methodName: string,
   ): void {
     if (!metadata.schema || metadata.inferred) return;
+    // A class is class-validator's to apply, and one that declares no
+    // rules has nothing to apply: its value passes, as it always has.
+    if (typeof metadata.schema === "function") return;
 
     const forced = (metadata.options as { adapter?: string } | undefined)?.adapter;
     const adapter = forced ? this.registry.get(forced) : this.registry.detect(metadata.schema);

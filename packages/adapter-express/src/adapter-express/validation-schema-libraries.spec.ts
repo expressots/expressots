@@ -34,6 +34,11 @@ class ClassUser {
   nickname!: string;
 }
 
+/** A class nobody has given rules yet. */
+class DraftUser {
+  nickname!: string;
+}
+
 /** A schema from a library the framework has no adapter for. */
 const unknownLibrarySchema = { validateAgainst: () => true, describe: () => "user" };
 
@@ -65,6 +70,10 @@ class UserController {
 
   @Get("/:id") byId(@validatedParam("id", z.string().regex(/^\d+$/)) id: string): { id: string } {
     return { id };
+  }
+
+  @Post("/draft") draft(@validatedBody(DraftUser) dto: DraftUser): { saved: string } {
+    return { saved: dto.nickname };
   }
 
   @Post("/unknown") unknown(@validatedBody(unknownLibrarySchema) dto: unknown): unknown {
@@ -187,6 +196,13 @@ describe.each([
     expect(logged.join("\n")).toContain(
       "this.Middleware.addValidation({ adapters: [YourAdapter] })",
     );
+  });
+
+  it("serves a class that declares no rules: there is nothing to apply", async () => {
+    const answer = await send(app.baseUrl, "/users/draft", { nickname: "ab" });
+
+    expect(answer.status).toBe(201);
+    expect(answer.body).toEqual({ saved: "ab" });
   });
 
   it("leaves a body with no schema alone", async () => {
