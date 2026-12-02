@@ -19,6 +19,7 @@ import {
   InterceptorRegistry,
   INTERCEPTOR_METADATA_KEY,
   Logger,
+  PROBLEM_JSON,
   errorTypeUri,
   getErrorHints,
   getDefaultSuggestionsConfig,
@@ -142,6 +143,7 @@ export class InversifyExpressServer {
   private _forceControllers: boolean;
   private _contentNegotiationService?: ContentNegotiationService;
   private _validationService?: ValidationService;
+  private _problemJson = false;
 
   /**
    * Wrapper for the express server.
@@ -199,6 +201,22 @@ export class InversifyExpressServer {
    */
   public setErrorConfig(fn: ConfigFunction): InversifyExpressServer {
     this._errorConfigFn = fn;
+    return this;
+  }
+
+  /**
+   * Say whether the application answers errors with problem documents
+   * (`setErrorHandler({ problemJson: true })`). A missing route and a
+   * failed validation are then answered in that shape in every
+   * environment.
+   *
+   * This method is chainable.
+   *
+   * @param enabled - Whether problem documents were asked for.
+   */
+  public setProblemJson(enabled: boolean): InversifyExpressServer {
+    this._problemJson = enabled;
+    this._validationService?.setProblemJson(enabled);
     return this;
   }
 
@@ -264,22 +282,27 @@ export class InversifyExpressServer {
 
       const suggestionsConfig = this.resolveSuggestionsConfig();
 
-      if (!suggestionsConfig.enabled) {
+      // Without suggestions (the default in production) Express answers,
+      // unless the application asked for problem documents: then a
+      // missing route is answered in that shape everywhere.
+      if (!suggestionsConfig.enabled && !this._problemJson) {
         return next();
       }
 
       const requestedPath = req.originalUrl || req.url;
       const requestedMethod = req.method;
 
-      const hints = getErrorHints(
-        new Error(`Route '${requestedMethod} ${requestedPath}' not found`),
-        {
-          path: requestedPath,
-          method: requestedMethod,
-          statusCode: 404,
-        },
-        suggestionsConfig,
-      );
+      const hints = suggestionsConfig.enabled
+        ? getErrorHints(
+            new Error(`Route '${requestedMethod} ${requestedPath}' not found`),
+            {
+              path: requestedPath,
+              method: requestedMethod,
+              statusCode: 404,
+            },
+            suggestionsConfig,
+          )
+        : [];
 
       if (hints.length > 0) {
         try {
@@ -311,6 +334,7 @@ export class InversifyExpressServer {
         status: 404,
         detail: `Route '${requestedMethod} ${requestedPath}' does not exist`,
         instance: requestedPath,
+        errorCode: "EXP2003",
         timestamp: new Date().toISOString(),
       };
 
@@ -325,7 +349,7 @@ export class InversifyExpressServer {
         body.actions = actionHint.actions;
       }
 
-      res.status(404).json(body);
+      res.status(404).type(PROBLEM_JSON).json(body);
     });
   }
 
@@ -1000,13 +1024,14 @@ export class InversifyExpressServer {
           if (contentType && !req.is(consumesTypes)) {
             res
               .status(415)
-              .type("application/problem+json")
+              .type(PROBLEM_JSON)
               .json({
                 type: errorTypeUri("unsupported-media-type"),
                 title: "Unsupported Media Type",
                 status: 415,
                 detail: `Content-Type "${contentType}" is not supported by this route. Supported: ${consumesTypes.join(", ")}`,
                 instance: req.path,
+                errorCode: "EXP2004",
               });
             return;
           }
@@ -1284,6 +1309,7 @@ export class InversifyExpressServer {
    */
   public setValidationService(service: ValidationService): void {
     this._validationService = service;
+    service.setProblemJson(this._problemJson);
   }
 
   /**

@@ -6,6 +6,15 @@ export {
   errorTypeUriForStatus,
   type ErrorTypeName,
 } from "./error-type.js";
+export {
+  PROBLEM_JSON,
+  problemInstance,
+  problemFromError,
+  sendProblem,
+  statusOfError,
+  statusTitle,
+  type ProblemOptions,
+} from "./problem.js";
 export { Report } from "./report.js";
 export {
   AppError,

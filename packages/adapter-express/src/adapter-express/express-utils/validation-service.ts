@@ -18,6 +18,9 @@ import {
   hasClassValidatorDecorators,
   detectSchemaType,
   ClassValidatorAdapter,
+  PROBLEM_JSON,
+  errorTypeUri,
+  problemInstance,
 } from "@expressots/core";
 import { warnIfBodyTypeUnknown } from "./dev-warnings.js";
 import { getValidationMetadata, ValidationSchemaMetadata } from "./validation-decorators.js";
@@ -35,6 +38,7 @@ export class ValidationService {
   private errorFormatter: HelpfulErrorFormatter;
   private enabled = false;
   private config: ValidationConfig = {};
+  private problemJson = false;
 
   constructor() {
     this.registry = new ValidationRegistry();
@@ -58,6 +62,17 @@ export class ValidationService {
     if (config.smartDetection !== undefined) {
       this.smartDetector.setEnabled(config.smartDetection);
     }
+  }
+
+  /**
+   * Answer a failed validation with a problem document
+   * (`application/problem+json`), as the application asked for its errors
+   * with `setErrorHandler({ problemJson: true })`.
+   *
+   * @param enabled - Whether problem documents were asked for.
+   */
+  setProblemJson(enabled: boolean): void {
+    this.problemJson = enabled;
   }
 
   /**
@@ -355,6 +370,31 @@ export class ValidationService {
     const format = this.config.errorFormat || "helpful";
     const formattedErrors = this.errorFormatter.format(errors, format);
 
-    res.status(400).json(formattedErrors);
+    if (!this.problemJson) {
+      res.status(400).json(formattedErrors);
+      return;
+    }
+
+    // The configured format's own members are kept: `errors` is what a
+    // client reads. The members every problem document has are set around
+    // them, so this failure parses like any other.
+    const members = { ...(formattedErrors as unknown as Record<string, unknown>) };
+    delete members.type;
+    delete members.title;
+    delete members.status;
+    const request = (res as Response & { req?: Request }).req;
+    const instance = problemInstance(request?.originalUrl || request?.url);
+    res
+      .status(400)
+      .type(PROBLEM_JSON)
+      .json({
+        type: errorTypeUri("validation-failed"),
+        title: "Validation Failed",
+        status: 400,
+        detail: `${errors.length} validation error(s) occurred`,
+        ...(instance ? { instance } : {}),
+        errorCode: "EXP3003",
+        ...members,
+      });
   }
 }

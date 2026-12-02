@@ -21,6 +21,7 @@ jest.mock("../express-utils/inversify-express-server", () => {
     InversifyExpressServer: jest.fn().mockImplementation(() => ({
       setConfig: jest.fn(),
       setErrorConfig: jest.fn(),
+      setProblemJson: jest.fn(),
       build: jest.fn().mockReturnValue({
         set: jest.fn(),
         listen: jest.fn().mockImplementation((port, callback) => {
@@ -119,6 +120,7 @@ describe("AppExpress.listen() method", () => {
     InversifyExpressServer.mockImplementation(() => ({
       setConfig: jest.fn(),
       setErrorConfig: jest.fn(),
+      setProblemJson: jest.fn(),
       build: jest.fn().mockReturnValue(mockApp),
     }));
   });
