@@ -11,5 +11,12 @@ ignoredBuiltDependencies:
 # Security floors for transitive dependencies whose parents pin below the
 # patched release (see `pnpm audit` here).
 overrides:
-  # wrangler 4.120 resolves sharp below the libheif fix (GHSA-rgj7-g3m4-5g8c)
-  sharp: ">=0.35.4"
+  # wrangler 4.120 / miniflare resolve these below their patched releases
+  sharp: ">=0.35.5"
+  "undici@7": "^7.30.1"
+  "ws@8": "^8.23.0"
+  # @cloudflare/vitest-pool-workers
+  "zod@4": "^4.6.6"
+  # vite > postcss (vite itself is pinned as a devDependency: vitest takes it
+  # as a peer, and pnpm keeps an auto-installed peer at its old resolution)
+  "source-map-js": "^1.2.2"
