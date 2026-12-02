@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { frameworkErrorCodes } from "./diagnostics/error-codes";
 
 // The package.json `files` list names llms.txt, and npm silently skips a
 // listed file that does not exist: 4.2.1 shipped without it because the file
@@ -28,4 +29,49 @@ describe("llms.txt", () => {
       expect(text).toContain(removed);
     }
   });
+
+  // A code is only useful if its fix can be looked up. The table in
+  // llms.txt is what a tool reads when it has no access to the docs, so
+  // a code added to the catalogue has to be added there too.
+  it("lists every framework error code with what to do about it", () => {
+    const text = readFileSync(llmsPath, "utf8");
+    for (const code of Object.keys(frameworkErrorCodes)) {
+      expect(text).toMatch(new RegExp(`^\\| ${code} \\| .+ \\| .+ \\|$`, "m"));
+    }
+  });
+
+  it("names the commands and switches that check and inspect a project", () => {
+    const text = readFileSync(llmsPath, "utf8");
+    for (const name of [
+      "expressots check",
+      "expressots inspect --json",
+      "EXPRESSOTS_LOG=json",
+      "EXPRESSOTS_DEV_WARNINGS=off",
+    ]) {
+      expect(text).toContain(name);
+    }
+  });
+});
+
+// Scaffolded projects carry the same table in their AGENTS.md. The
+// templates live in this repository, outside the package, so this part
+// runs only where they are present.
+describe("AGENTS.md in the application templates", () => {
+  const templates = join(__dirname, "..", "..", "..", "templates");
+  const withContainer = ["application", "application-with-events"];
+  const present = existsSync(templates);
+
+  (present ? it.each(withContainer) : it.skip.each(withContainer))(
+    "%s lists every framework error code and the check command",
+    (template) => {
+      const text = readFileSync(join(templates, template, "AGENTS.md"), "utf8");
+      for (const code of Object.keys(frameworkErrorCodes)) {
+        expect(text).toMatch(
+          new RegExp(`^\\| ${code} +\\| .+ \\| .+ \\|$`, "m"),
+        );
+      }
+      expect(text).toContain("npx expressots check");
+      expect(text).toContain("npx expressots inspect --json");
+    },
+  );
 });
