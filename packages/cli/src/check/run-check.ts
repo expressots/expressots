@@ -1,0 +1,207 @@
+/**
+ * Runs an application as a check run and reads back what it reported.
+ *
+ * A check run is the application's own entry point started with
+ * `EXPRESSOTS_CHECK=1`: the framework builds the container, resolves
+ * every controller with its dependencies, and exits before it would
+ * listen. The outcome arrives in a file the framework writes, so nothing
+ * has to be picked out of the application's log output.
+ */
+
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join, resolve as resolvePath } from "path";
+import { safeSpawn } from "../utils/safe-spawn";
+
+/** What stopped a check run, as the framework reports it. */
+export interface CheckFailure {
+	name: string;
+	summary: string;
+	message: string;
+	code?: string;
+	requestedBy?: string;
+	dependencyChain?: Array<string>;
+	why?: string;
+	fix?: string;
+	/** Last lines the application printed, when it reported nothing itself. */
+	output?: string;
+}
+
+/** The outcome of a check run. */
+export interface CheckOutcome {
+	ok: boolean;
+	controllers?: number;
+	routes?: number;
+	providers?: number;
+	durationMs?: number;
+	error?: CheckFailure;
+}
+
+export interface RunCheckOptions {
+	/** Program that starts the application, e.g. `tsx`. */
+	command: string;
+	/** Its arguments, e.g. the entry point. */
+	args: ReadonlyArray<string>;
+	/** Project folder. */
+	cwd: string;
+	/** Give up after this many milliseconds. */
+	timeoutMs: number;
+	/** Let the application's output through instead of holding it back. */
+	showOutput: boolean;
+}
+
+/** Lines of held-back output kept for a failure that reported nothing. */
+const OUTPUT_TAIL_LINES = 40;
+
+function failure(summary: string, output?: string): CheckOutcome {
+	return {
+		ok: false,
+		error: {
+			name: "CheckError",
+			summary,
+			message: summary,
+			...(output ? { output } : {}),
+		},
+	};
+}
+
+function tail(text: string): string {
+	return text.trimEnd().split("\n").slice(-OUTPUT_TAIL_LINES).join("\n");
+}
+
+/**
+ * Find the `@expressots/core` a project would load: the nearest one in a
+ * `node_modules` folder at or above the project folder, the way Node
+ * looks a package up.
+ *
+ * @param cwd - Project folder.
+ * @returns The package's folder, or `undefined` when none is installed.
+ */
+export function findInstalledCore(cwd: string): string | undefined {
+	let dir = resolvePath(cwd);
+	for (;;) {
+		const candidate = join(dir, "node_modules", "@expressots", "core");
+		if (existsSync(join(candidate, "package.json"))) return candidate;
+		const parent = dirname(dir);
+		if (parent === dir) return undefined;
+		dir = parent;
+	}
+}
+
+/**
+ * Whether the framework installed in a project understands check runs.
+ *
+ * An older one would ignore the request and start for real: it would
+ * take the port, and stop whatever was already running on it. So this is
+ * asked before anything is started.
+ *
+ * @param cwd - Project folder.
+ */
+export function supportsCheckRuns(cwd: string): boolean {
+	const core = findInstalledCore(cwd);
+	return (
+		core !== undefined &&
+		existsSync(join(core, "lib", "cjs", "application", "check-run.js"))
+	);
+}
+
+/**
+ * Start the application as a check run and wait for its outcome.
+ *
+ * Always resolves: a crash, a timeout and a program that cannot be
+ * started are outcomes too.
+ */
+export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
+	const resultDir = mkdtempSync(join(tmpdir(), "expressots-check-"));
+	const resultFile = join(resultDir, "result.json");
+
+	return new Promise<CheckOutcome>((resolve) => {
+		let output = "";
+		let timedOut = false;
+		let settled = false;
+
+		const finish = (outcome: CheckOutcome): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			rmSync(resultDir, { recursive: true, force: true });
+			resolve(outcome);
+		};
+
+		const child = safeSpawn(options.command, [...options.args], {
+			cwd: options.cwd,
+			stdio: options.showOutput ? "inherit" : ["ignore", "pipe", "pipe"],
+			env: {
+				...process.env,
+				EXPRESSOTS_CHECK: "1",
+				EXPRESSOTS_CHECK_RESULT: resultFile,
+			},
+		});
+
+		const timer = setTimeout(() => {
+			timedOut = true;
+			child.kill("SIGTERM");
+			// A process that ignores the request is not waited for.
+			setTimeout(() => child.kill("SIGKILL"), 2000).unref();
+		}, options.timeoutMs);
+
+		child.stdout?.on("data", (chunk: Buffer) => {
+			output += chunk.toString();
+		});
+		child.stderr?.on("data", (chunk: Buffer) => {
+			output += chunk.toString();
+		});
+
+		child.on("error", (error: Error) => {
+			finish(
+				failure(`Could not start ${options.command}: ${error.message}`),
+			);
+		});
+
+		child.on("close", (status: number | null) => {
+			if (timedOut) {
+				finish(
+					failure(
+						`The application did not finish starting within ${Math.round(options.timeoutMs / 1000)} seconds.`,
+						tail(output),
+					),
+				);
+				return;
+			}
+
+			let reported: CheckOutcome | undefined;
+			try {
+				reported = JSON.parse(
+					readFileSync(resultFile, "utf8"),
+				) as CheckOutcome;
+			} catch {
+				// Nothing reported: decided below, from the exit status.
+			}
+
+			if (reported && typeof reported.ok === "boolean") {
+				// The exit status has the last word: a run that reported
+				// success and then failed did not pass.
+				if (reported.ok && status !== 0) {
+					finish(
+						failure(
+							`The application reported a passing check and then exited with code ${status}.`,
+							tail(output),
+						),
+					);
+					return;
+				}
+				finish(reported);
+				return;
+			}
+
+			finish(
+				failure(
+					status === 0
+						? "The application exited without reporting a result. It may not start through bootstrap() or listen()."
+						: `The application exited with code ${status} before reporting a result.`,
+					tail(output),
+				),
+			);
+		});
+	});
+}

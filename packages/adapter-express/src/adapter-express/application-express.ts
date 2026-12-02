@@ -32,6 +32,9 @@ import {
   resolveBannerConfig,
   BannerData,
   ClassValidatorAdapter,
+  describeCheckFailure,
+  isCheckRun,
+  reportCheckResult,
 } from "@expressots/core";
 
 /**
@@ -545,15 +548,19 @@ export class AppExpress implements Server.IWebServer {
     // us to listen on (set in `listen()` before `init()` is invoked) and
     // the configured global prefix, so forward both — the agent uses them
     // to populate the Studio Status page.
-    await initializeStudio(
-      tempApp,
-      {
-        ...this.studioConfig,
-        appPort: this.port,
-        globalPrefix: this.globalPrefix,
-      },
-      this.appContainer,
-    );
+    // A check run starts nothing that listens, the Studio agent included:
+    // a dev server may be running next to it on the same ports.
+    if (!isCheckRun()) {
+      await initializeStudio(
+        tempApp,
+        {
+          ...this.studioConfig,
+          appPort: this.port,
+          globalPrefix: this.globalPrefix,
+        },
+        this.appContainer,
+      );
+    }
 
     await this.handleSyncOrAsync(this.configureServices());
 
@@ -674,7 +681,17 @@ export class AppExpress implements Server.IWebServer {
       // Ensure buffering is stopped and logs are flushed even on error
       AppExpress.stopBuffering();
       AppExpress.flushBufferedLogs();
+      if (isCheckRun()) {
+        reportCheckResult({ ok: false, error: describeCheckFailure(error) });
+      }
       throw error;
+    }
+
+    // A check run ends here. Everything above is what a real start does
+    // before it listens; everything below touches the port, and freeing it
+    // would stop a server that is running on it.
+    if (isCheckRun()) {
+      return this.finishCheckRun();
     }
 
     // Ensure port is available (handles hot-reload scenarios)
@@ -1976,6 +1993,63 @@ export class AppExpress implements Server.IWebServer {
   }
 
   /**
+   * Count what the application is made of: controllers, routes, providers
+   * and the features that are switched on.
+   * @param detectedApiVersions - API versions found on the controllers.
+   */
+  private collectApplicationMetrics(
+    detectedApiVersions: Array<string>,
+  ): ReturnType<typeof MetricsCollector.collect> {
+    return MetricsCollector.collect(this.appContainer.Container, {
+      getControllersFromMetadata: () => getControllersFromMetadata(),
+      getControllersFromContainer: () =>
+        getControllersFromContainer(this.appContainer.Container, false),
+      getControllerMethodMetadata: (constructor: NewableFunction) =>
+        getControllerMethodMetadata(constructor),
+      getMiddlewareCount: () => (this.Middleware as Middleware).getMiddlewarePipeline().length,
+      hasContentNegotiation: () => !!(this.Middleware as Middleware).getContentNegotiationService(),
+      hasSmartValidation: () => !!(this.Middleware as Middleware).getValidationConfig(),
+      hasAuthorization: () => this.appContainer.Container.isBound("IGuardCache"),
+      hasExceptionFilters: () => !!(this.Middleware as Middleware).getErrorHandler(),
+      hasApiVersioning: () => detectedApiVersions.length > 0,
+      hasGlobalRoutePrefix: () => !!this.globalPrefix && this.globalPrefix !== "/",
+      hasErrorHandler: () => !!(this.Middleware as Middleware).getErrorHandler(),
+      hasRequestLogging: () => {
+        // Check if any request logging middleware is in the pipeline
+        const pipeline = (this.Middleware as Middleware).getPipelineInfo();
+        return pipeline.entries.some(
+          (e) => e.category === "logging" || e.name.toLowerCase().includes("logging"),
+        );
+      },
+    });
+  }
+
+  /**
+   * End a check run. The application got as far as it would before
+   * listening, so say so and exit without opening a port.
+   */
+  private finishCheckRun(): Promise<never> {
+    const { metrics } = this.collectApplicationMetrics(this.detectApiVersions());
+    reportCheckResult({
+      ok: true,
+      controllers: metrics.controllers,
+      routes: metrics.routes,
+      providers: metrics.providers,
+      durationMs: Math.round(process.uptime() * 1000),
+    });
+    const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? "" : "s"}`;
+    this.logger.info(
+      `Check passed: ${count(metrics.controllers, "controller")}, ${count(metrics.routes, "route")} and ${count(metrics.providers, "provider")} resolved. No port was opened.`,
+      "check",
+    );
+    // Exit once that line is written: a pipe may still be holding it. The
+    // promise never settles, so the caller starts nothing else meanwhile.
+    return new Promise<never>(() => {
+      process.stdout.write("", () => process.exit(0));
+    });
+  }
+
+  /**
    * Display startup banner with application metrics.
    * @param appInfo - Application info
    * @private
@@ -2018,29 +2092,7 @@ export class AppExpress implements Server.IWebServer {
       // DI metadata and registries, which our static file scanner can't
       // see, so without this the Studio Status page would disagree with
       // the CLI banner.
-      const { metrics, features } = MetricsCollector.collect(this.appContainer.Container, {
-        getControllersFromMetadata: () => getControllersFromMetadata(),
-        getControllersFromContainer: () =>
-          getControllersFromContainer(this.appContainer.Container, false),
-        getControllerMethodMetadata: (constructor: NewableFunction) =>
-          getControllerMethodMetadata(constructor),
-        getMiddlewareCount: () => (this.Middleware as Middleware).getMiddlewarePipeline().length,
-        hasContentNegotiation: () =>
-          !!(this.Middleware as Middleware).getContentNegotiationService(),
-        hasSmartValidation: () => !!(this.Middleware as Middleware).getValidationConfig(),
-        hasAuthorization: () => this.appContainer.Container.isBound("IGuardCache"),
-        hasExceptionFilters: () => !!(this.Middleware as Middleware).getErrorHandler(),
-        hasApiVersioning: () => detectedApiVersions.length > 0,
-        hasGlobalRoutePrefix: () => !!this.globalPrefix && this.globalPrefix !== "/",
-        hasErrorHandler: () => !!(this.Middleware as Middleware).getErrorHandler(),
-        hasRequestLogging: () => {
-          // Check if any request logging middleware is in the pipeline
-          const pipeline = (this.Middleware as Middleware).getPipelineInfo();
-          return pipeline.entries.some(
-            (e) => e.category === "logging" || e.name.toLowerCase().includes("logging"),
-          );
-        },
-      });
+      const { metrics, features } = this.collectApplicationMetrics(detectedApiVersions);
 
       // Persist the metrics so `reportStudioRuntimeInfo` (called from the
       // listen callback) can forward live provider/interceptor counts.

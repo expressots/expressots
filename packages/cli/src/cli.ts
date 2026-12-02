@@ -10,6 +10,7 @@ import {
 	devCommand,
 	prodCommand,
 } from "./commands/project.commands";
+import { checkCommand } from "./check";
 import { containerize } from "./containerize";
 import { cicdCommand } from "./cicd";
 import { migrateCommand } from "./migrate";
@@ -96,6 +97,7 @@ yargs(hideBin(process.argv))
 	.command(devCommand)
 	.command(buildCommand)
 	.command(prodCommand)
+	.command(checkCommand())
 	.command(createExternalProviderCMD())
 	.command(addProviderCMD())
 	.command(removeProviderCMD())

@@ -19,6 +19,10 @@ const RESOURCE_GROUPS: HelpGroup[] = [
 			{ name: "dev", desc: "Start the development server" },
 			{ name: "build", desc: "Build the project for production" },
 			{ name: "prod", desc: "Run in production mode" },
+			{
+				name: "check",
+				desc: "Check that the app would start, without starting it",
+			},
 			{ name: "info", alias: "i", desc: "Display project information" },
 			{ name: "scripts", desc: "Run scripts list or specific scripts" },
 			{ name: "help", alias: "h", desc: "Show command help" },

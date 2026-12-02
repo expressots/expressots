@@ -3,6 +3,11 @@ import { AppFactory } from "./application-factory.js";
 import { IWebServer, IWebServerPublic } from "@expressots/shared";
 import { IConsoleMessage } from "@expressots/shared";
 import { Logger } from "../provider/logger/logger.provider.js";
+import {
+  describeCheckFailure,
+  isCheckRun,
+  reportCheckResult,
+} from "./check-run.js";
 import fs from "fs";
 import path from "path";
 
@@ -723,18 +728,16 @@ const PLATFORM_HINTS: ReadonlyMap<string, (missingVars: string) => string> =
 function isCIEnvironment(): boolean {
   if (_isCI === undefined) {
     _isCI = !!(
-      (
-        process.env.CI || // Generic CI flag
-        process.env.GITHUB_ACTIONS || // GitHub Actions
-        process.env.GITLAB_CI || // GitLab CI
-        process.env.JENKINS_URL || // Jenkins
-        process.env.CIRCLECI || // CircleCI
-        process.env.TRAVIS || // Travis CI
-        process.env.BUILDKITE || // Buildkite
-        process.env.AZURE_HTTP_USER_AGENT || // Azure DevOps
-        process.env.BAMBOO_BUILDKEY || // Bamboo
-        process.env.TEAMCITY_VERSION
-      ) // TeamCity
+      process.env.CI || // Generic CI flag
+      process.env.GITHUB_ACTIONS || // GitHub Actions
+      process.env.GITLAB_CI || // GitLab CI
+      process.env.JENKINS_URL || // Jenkins
+      process.env.CIRCLECI || // CircleCI
+      process.env.TRAVIS || // Travis CI
+      process.env.BUILDKITE || // Buildkite
+      process.env.AZURE_HTTP_USER_AGENT || // Azure DevOps
+      process.env.BAMBOO_BUILDKEY || // Bamboo
+      process.env.TEAMCITY_VERSION // TeamCity
     );
   }
   return _isCI;
@@ -1477,6 +1480,13 @@ export async function bootstrap(
       `Bootstrap failed: ${error instanceof Error ? error.message : String(error)}`,
       "bootstrap",
     );
+    if (isCheckRun()) {
+      // The failure is the answer the run was started for. Record it and
+      // stop here, with the status a tool reads, instead of leaving the
+      // caller to print the same error again as an unhandled rejection.
+      reportCheckResult({ ok: false, error: describeCheckFailure(error) });
+      process.exit(1);
+    }
     throw error;
   }
 }

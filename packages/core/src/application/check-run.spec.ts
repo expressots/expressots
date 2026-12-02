@@ -1,0 +1,143 @@
+// The pieces of a check run that live in core: recognising one, turning
+// what went wrong into a report, and writing the report where a tool
+// asked for it.
+
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { FrameworkError } from "../diagnostics/framework-error";
+import {
+  describeCheckFailure,
+  isCheckRun,
+  reportCheckResult,
+  resetCheckReport,
+} from "./check-run";
+
+const environment = { ...process.env };
+let dir: string;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-run-"));
+  delete process.env.EXPRESSOTS_CHECK;
+  delete process.env.EXPRESSOTS_CHECK_RESULT;
+  resetCheckReport();
+});
+
+afterEach(() => {
+  process.env = { ...environment };
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe("isCheckRun", () => {
+  it.each(["1", "true", " TRUE "])("is on for %j", (value) => {
+    process.env.EXPRESSOTS_CHECK = value;
+
+    expect(isCheckRun()).toBe(true);
+  });
+
+  it.each([undefined, "", "0", "false", "yes"])("is off for %j", (value) => {
+    if (value !== undefined) process.env.EXPRESSOTS_CHECK = value;
+
+    expect(isCheckRun()).toBe(false);
+  });
+});
+
+describe("describeCheckFailure", () => {
+  it("keeps a framework error's code and structured details", () => {
+    const error = new FrameworkError(
+      "No matching bindings found for serviceIdentifier: Mailer",
+      "EXP1001",
+      {
+        requestedBy: "UserService (constructor argument 0)",
+        dependencyChain: ["UserController", "UserService", "Mailer"],
+        fix: "add @provide(Mailer) to the Mailer class.",
+      },
+    );
+
+    expect(describeCheckFailure(error)).toEqual({
+      name: "FrameworkError",
+      code: "EXP1001",
+      summary: "No matching bindings found for serviceIdentifier: Mailer",
+      message: error.message,
+      requestedBy: "UserService (constructor argument 0)",
+      dependencyChain: ["UserController", "UserService", "Mailer"],
+      fix: "add @provide(Mailer) to the Mailer class.",
+    });
+  });
+
+  it("describes any other error by its name and message", () => {
+    const error = new TypeError("config.database is undefined\n    at boot");
+
+    expect(describeCheckFailure(error)).toEqual({
+      name: "TypeError",
+      summary: "config.database is undefined",
+      message: "config.database is undefined\n    at boot",
+    });
+  });
+
+  it("keeps a string code another error carries", () => {
+    const error = Object.assign(new Error("connect ECONNREFUSED"), {
+      code: "ECONNREFUSED",
+    });
+
+    expect(describeCheckFailure(error).code).toBe("ECONNREFUSED");
+  });
+
+  it("describes a thrown value that is not an error", () => {
+    expect(describeCheckFailure("out of cheese")).toEqual({
+      name: "Error",
+      summary: "out of cheese",
+      message: "out of cheese",
+    });
+  });
+});
+
+describe("reportCheckResult", () => {
+  it("writes the outcome as JSON to the file the variable names", () => {
+    const file = path.join(dir, "result.json");
+    process.env.EXPRESSOTS_CHECK_RESULT = file;
+
+    reportCheckResult({ ok: true, controllers: 3, routes: 9, providers: 12 });
+
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toEqual({
+      ok: true,
+      controllers: 3,
+      routes: 9,
+      providers: 12,
+    });
+  });
+
+  it("keeps the first outcome when a failure is caught twice", () => {
+    const file = path.join(dir, "result.json");
+    process.env.EXPRESSOTS_CHECK_RESULT = file;
+
+    reportCheckResult({
+      ok: false,
+      error: { name: "Error", summary: "first", message: "first" },
+    });
+    reportCheckResult({
+      ok: false,
+      error: { name: "Error", summary: "second", message: "second" },
+    });
+
+    expect(JSON.parse(fs.readFileSync(file, "utf-8")).error.summary).toBe(
+      "first",
+    );
+  });
+
+  it("writes nothing when no file was asked for", () => {
+    reportCheckResult({ ok: true });
+
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it("does not throw when the file cannot be written", () => {
+    process.env.EXPRESSOTS_CHECK_RESULT = path.join(
+      dir,
+      "no-such-folder",
+      "result.json",
+    );
+
+    expect(() => reportCheckResult({ ok: true })).not.toThrow();
+  });
+});
