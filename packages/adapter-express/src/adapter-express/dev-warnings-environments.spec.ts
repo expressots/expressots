@@ -15,14 +15,22 @@ import {
 } from "../../test/support/run-application";
 
 const application = `
-import { AppExpress, body, controller, Post } from "@expressots/adapter-express";
+import { AppExpress, body, controller, Post, validatedBody } from "@expressots/adapter-express";
 import { bootstrap, CreateModule } from "@expressots/core";
-import { IsString, MinLength } from "class-validator";
 
+// A class with no validation rules. One that declares rules is refused
+// when they cannot be applied, in every environment, and that is covered
+// by validation-missing-package.spec.ts.
 class CreateUserDto {
-  @IsString()
-  @MinLength(5)
   nickname!: string;
+}
+
+// Asks for the body to be validated against that class.
+@controller("/explicit")
+class ExplicitController {
+  @Post("/") create(@validatedBody(CreateUserDto) dto: CreateUserDto) {
+    return { received: typeof dto };
+  }
 }
 
 @controller("/typed")
@@ -45,7 +53,7 @@ const validated = process.env.APP_VARIANT === "validated";
 
 class App extends AppExpress {
   private readonly modules = this.configContainer([
-    CreateModule([TypedController, UntypedController]),
+    CreateModule([ExplicitController, TypedController, UntypedController]),
   ]);
   globalConfiguration() {}
   async configureServices() {
@@ -73,10 +81,14 @@ export async function run() {
   const address = (await server.getHttpServer()).address();
   const baseUrl = "http://127.0.0.1:" + (address as { port: number }).port;
   // Twice each: a warning is printed once however often its trap is hit.
-  return {
+  const results: Record<string, number[]> = {
     typed: [await post(baseUrl, "/typed"), await post(baseUrl, "/typed")],
     untyped: [await post(baseUrl, "/untyped"), await post(baseUrl, "/untyped")],
   };
+  if (validated) {
+    results.explicit = [await post(baseUrl, "/explicit"), await post(baseUrl, "/explicit")];
+  }
+  return results;
 }
 `;
 
@@ -93,14 +105,15 @@ require("./app.cjs").run().then(
     process.exit(1);
   },
 );`,
-  // Loaded before the application to stand for a project that never
-  // installed class-transformer. Leaving it out of the folder is not
-  // enough here: the framework is linked from this repository, where its
-  // own development dependencies include the package.
-  "without-class-transformer.cjs": `const Module = require("node:module");
+  // Loaded before the application to stand for a project that installed
+  // neither class-validator nor class-transformer. Leaving them out of the
+  // folder is not enough here: the framework is linked from this
+  // repository, where its own development dependencies include both.
+  "without-validation-packages.cjs": `const Module = require("node:module");
 const resolveFilename = Module._resolveFilename;
+const hidden = ["class-validator", "class-transformer"];
 Module._resolveFilename = function (request, ...rest) {
-  if (request === "class-transformer" || request.startsWith("class-transformer/")) {
+  if (hidden.some((name) => request === name || request.startsWith(name + "/"))) {
     const error = new Error("Cannot find module '" + request + "'");
     error.code = "MODULE_NOT_FOUND";
     throw error;
@@ -111,16 +124,17 @@ Module._resolveFilename = function (request, ...rest) {
 
 /**
  * `unparsed` has no body parser, which is the EXP2001 trap. `validated`
- * has a parser and validation, and class-transformer is not installed:
- * the handler whose body type was not emitted is the EXP3001 trap, and
- * the handler whose rules cannot be applied is the EXP3002 trap.
+ * has a parser and validation, and neither validation package is
+ * installed: the handler whose body type was not emitted is the EXP3001
+ * trap, and the handler that asks for a class to be validated when
+ * nothing can validate it is the EXP3002 trap.
  */
 function start(variant: "unparsed" | "validated", env: Record<string, string>): ApplicationResult {
   return runApplication({
     files,
     command:
       variant === "validated"
-        ? ["--require", "./without-class-transformer.cjs", "main.cjs"]
+        ? ["--require", "./without-validation-packages.cjs", "main.cjs"]
         : ["main.cjs"],
     env: { PORT: "0", NO_COLOR: "1", APP_VARIANT: variant, ...env },
   });
@@ -137,6 +151,7 @@ function mentioned(run: ApplicationResult, code: string): boolean {
 }
 
 const served = { typed: [201, 201], untyped: [201, 201] };
+const servedValidated = { ...served, explicit: [201, 201] };
 
 describe("in development", () => {
   let unparsed: ApplicationResult;
@@ -149,7 +164,7 @@ describe("in development", () => {
 
   it("serves every request", () => {
     expect(unparsed.results).toEqual(served);
-    expect(validated.results).toEqual(served);
+    expect(validated.results).toEqual(servedValidated);
   });
 
   it("prints EXP2001 once when no body parser handled the request", () => {
@@ -161,7 +176,7 @@ describe("in development", () => {
     expect(printed(validated, "EXP3001")).toBe(1);
   });
 
-  it("prints EXP3002 once when a validation package is missing", () => {
+  it("prints EXP3002 once when the validation packages are missing", () => {
     expect(printed(validated, "EXP3002")).toBe(1);
   });
 });
@@ -181,7 +196,7 @@ describe.each([
 
   it("serves every request as it does in development", () => {
     expect(unparsed.results).toEqual(served);
-    expect(validated.results).toEqual(served);
+    expect(validated.results).toEqual(servedValidated);
   });
 
   it("prints none of the three warnings, on either stream", () => {
