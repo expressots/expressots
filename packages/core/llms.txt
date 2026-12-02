@@ -57,7 +57,7 @@ a `Fix:` line above it. Development warnings are off in production and with
 | EXP2003 | No route matches the request's method and path | Check the path, the method and the global prefix. Outside production the response lists close matches in `suggestions` |
 | EXP2004 | The request's `Content-Type` is not one the route accepts with `@Consumes()` | Send one of the types named in the response's `detail` |
 | EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime, so its rules are not applied | Name the schema in the decorator: `@validatedBody(Dto)` |
-| EXP3002 | Validation is on, but class-validator or class-transformer could not be loaded, so values are accepted unchecked | Install both packages |
+| EXP3002 | Validation is on, but class-validator or class-transformer could not be loaded. A request for a class that declares rules is answered with 500, because the rules cannot be applied | Install both packages |
 | EXP3003 | A value in the request broke a rule of its schema | Read `errors` in the response: each entry names the field and the rule |
 
 ## Error responses (4.4+)

@@ -54,7 +54,7 @@ export const frameworkErrorCodes = {
   EXP3002: {
     title: "Validation package is not available",
     summary:
-      "Validation is on, but a package it needs could not be loaded, so values are accepted unchecked.",
+      "Validation is on, but a package it needs could not be loaded: a request for a class that declares rules is refused, because the rules cannot be applied.",
   },
   EXP3003: {
     title: "Request failed validation",

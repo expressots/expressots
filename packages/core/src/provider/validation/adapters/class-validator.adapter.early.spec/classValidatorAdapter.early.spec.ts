@@ -164,9 +164,11 @@ describe("ClassValidatorAdapter", () => {
       });
     });
 
-    it("should return success when packages are not available", async () => {
+    it("should return success when packages are not available and the class declares no rules", async () => {
       // Arrange
       (packageResolver as jest.Mock).mockResolvedValue(undefined);
+      mockMetadataStorage.getTargetValidationMetadatas.mockReturnValue([]);
+      (adapter as any).getMetadataStorage = () => mockMetadataStorage;
       class TestDTO {
         email!: string;
       }
@@ -180,6 +182,20 @@ describe("ClassValidatorAdapter", () => {
       // Assert
       expect(result.success).toBe(true);
       expect(result.data).toEqual({ email: "test@example.com" });
+    });
+
+    it("should refuse the value when packages are not available and the class declares rules", async () => {
+      // Arrange: the storage mocked above reports rules for every class.
+      (packageResolver as jest.Mock).mockResolvedValue(undefined);
+      (adapter as any).getMetadataStorage = () => mockMetadataStorage;
+      class TestDTO {
+        email!: string;
+      }
+
+      // Act & Assert
+      await expect(
+        adapter.validate({ email: "not-an-email" }, TestDTO),
+      ).rejects.toMatchObject({ name: "FrameworkError", code: "EXP3002" });
     });
 
     it("should validate successfully with valid data", async () => {
