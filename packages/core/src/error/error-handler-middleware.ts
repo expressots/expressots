@@ -1,5 +1,6 @@
-import { NextFunction, Response } from "express";
+import { NextFunction, Request, Response } from "express";
 import { AppError } from "./app-error.js";
+import { problemInstance, problemFromError, sendProblem } from "./problem.js";
 import { StatusCode } from "./status-code.js";
 import { beautifyStackTrace } from "./utils.js";
 
@@ -35,6 +36,62 @@ function defaultErrorHandler(
     }
   } catch (error) {
     next(error);
+  }
+}
+
+/**
+ * What a problem-document error handler is told about the error it
+ * answered, so the caller can log it.
+ */
+export type ProblemReporter = (
+  error: unknown,
+  status: number,
+  req: Request,
+) => void;
+
+/**
+ * Answer an error with an RFC 9457 problem document.
+ *
+ * The built-in handler's counterpart for
+ * `setErrorHandler({ problemJson: true })`. The document carries `code`
+ * and `error` as well, the two members of {@link defaultErrorHandler}'s
+ * response, so a client written against that response keeps working.
+ *
+ * Outside production the `detail` of an unexpected error is its message.
+ * In production it is a fixed sentence: the message of an error nobody
+ * planned for can name a table, a file or a secret.
+ *
+ * @param error - The value that was thrown.
+ * @param req - The Express request object.
+ * @param res - The Express response object.
+ * @param next - The Express next function.
+ * @param showStackTrace - Whether the stack trace goes into the response.
+ * @param report - Called with the error once it has been answered.
+ */
+export function problemErrorHandler(
+  error: unknown,
+  req: Request,
+  res: Response,
+  next: NextFunction,
+  showStackTrace: boolean = false,
+  report?: ProblemReporter,
+): void {
+  if (res.headersSent) {
+    // The response has started: only Express can end the connection.
+    next(error);
+    return;
+  }
+  try {
+    const problem = problemFromError(error, {
+      instance: problemInstance(req.originalUrl || req.url),
+      exposeUnexpected: process.env.NODE_ENV !== "production",
+      includeStack: showStackTrace,
+      legacyMembers: true,
+    });
+    sendProblem(res, problem);
+    report?.(error, problem.status, req);
+  } catch (failure) {
+    next(failure);
   }
 }
 

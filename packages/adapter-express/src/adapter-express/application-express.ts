@@ -49,6 +49,7 @@ import { Env, IWebServerPublic, RenderEngine, Server } from "@expressots/shared"
 
 import { interfaces, schemaToJsonSchema } from "@expressots/core";
 import { ExpressHandler, MiddlewareConfig } from "./application-express.types.js";
+import { createDefaultErrorHandler } from "./express-utils/default-error-handler.js";
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
 import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
 import { ValidationService } from "./express-utils/validation-service.js";
@@ -619,10 +620,17 @@ export class AppExpress implements Server.IWebServer {
       this.configureMiddleware(app, this.middlewares);
     });
 
+    // A missing route and a failed validation answer in the shape the
+    // application chose for its errors.
+    const problemJson = (this.Middleware as Middleware).isProblemJsonEnabled?.() ?? false;
+    expressServer.setProblemJson(problemJson);
+
     expressServer.setErrorConfig((app: express.Application) => {
-      if (this.Middleware.getErrorHandler()) {
-        app.use(this.Middleware.getErrorHandler() as express.ErrorRequestHandler);
-      }
+      // With no handler registered, the framework answers itself outside
+      // production. Express's HTML page stays the answer in production.
+      const errorHandler =
+        this.Middleware.getErrorHandler() ?? createDefaultErrorHandler(this.logger);
+      app.use(errorHandler as express.ErrorRequestHandler);
     });
 
     this.app = expressServer.build();

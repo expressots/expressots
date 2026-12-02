@@ -39,6 +39,7 @@ import type { RenderService } from "../render/render-service.js";
  * @param showStackTrace: A boolean value indicating whether to include the stack trace in the error response. The default value is false.
  * @param enableExceptionFilters: A boolean value indicating whether to enable automatic exception filter integration. When enabled, exception filters decorated with @Catch() will be automatically discovered and used. Requires container to be provided. Default value is false.
  * @param container: Optional container instance for exception filter auto-discovery. Required when enableExceptionFilters is true.
+ * @param problemJson: A boolean value indicating whether errors are answered with an RFC 9457 problem document (`application/problem+json`). The default value is false.
  * @public API
  */
 export interface ErrorHandlerOptions {
@@ -46,6 +47,38 @@ export interface ErrorHandlerOptions {
   showStackTrace?: boolean;
   enableExceptionFilters?: boolean;
   container?: import("../di/inversify.js").interfaces.Container;
+  /**
+   * Answer errors with an RFC 9457 problem document, sent as
+   * `application/problem+json`, instead of `{ code, error }` sent as
+   * `application/json`. Default `false`.
+   *
+   * With it on, every failure the framework answers has one shape: an
+   * error a handler throws, an error no exception filter handled, a
+   * request for a route that does not exist, and a request that fails
+   * validation. The document keeps `code` and `error` as extra members,
+   * so a client that reads them keeps working; the media type is what
+   * changes.
+   *
+   * It has no effect together with `errorHandler`: a custom handler
+   * writes its own response.
+   *
+   * @example
+   * ```typescript
+   * this.Middleware.setErrorHandler({ problemJson: true });
+   * // HTTP/1.1 404 Not Found
+   * // Content-Type: application/problem+json
+   * // {
+   * //   "type": "https://doc.expresso-ts.com/docs/errors/not-found",
+   * //   "title": "Not Found",
+   * //   "status": 404,
+   * //   "detail": "User 42 not found",
+   * //   "instance": "/users/42",
+   * //   "code": 404,
+   * //   "error": "User 42 not found"
+   * // }
+   * ```
+   */
+  problemJson?: boolean;
 }
 
 /**

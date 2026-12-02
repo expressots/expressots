@@ -11,7 +11,10 @@ import {
 } from "express";
 
 import { injectable } from "../di/inversify.js";
-import defaultErrorHandler from "../error/error-handler-middleware.js";
+import defaultErrorHandler, {
+  problemErrorHandler,
+} from "../error/error-handler-middleware.js";
+import { problemInstance } from "../error/problem.js";
 import { ErrorHandlerOptions, IMiddleware } from "./middleware-interface.js";
 import { ExceptionHandlerMiddleware } from "../error/exception-handler-middleware.js";
 import { Logger } from "../provider/logger/logger.provider.js";
@@ -66,10 +69,7 @@ import {
  * - undefined: Represents the absence of a handler.
  */
 export type ExpressHandler =
-  | ErrorRequestHandler
-  | RequestParamHandler
-  | RequestHandler
-  | undefined;
+  ErrorRequestHandler | RequestParamHandler | RequestHandler | undefined;
 
 /**
  * Expresso middleware interface.
@@ -137,9 +137,7 @@ export abstract class ExpressoMiddleware implements IExpressoMiddleware {
  * It can either be a expressjs request handler function, a middleware configuration object that is composed by a route and an expressjs handler or
  */
 export type MiddlewareOptions =
-  | ExpressHandler
-  | MiddlewareConfig
-  | IExpressoMiddleware;
+  ExpressHandler | MiddlewareConfig | IExpressoMiddleware;
 
 /**
  * MiddlewareConfig Interface
@@ -387,6 +385,7 @@ export class Middleware implements IMiddleware {
   private sortedPipelineCache: Array<MiddlewarePipeline> | null = null;
   // Error handler
   private errorHandler: ExpressHandler | undefined;
+  private problemJson = false;
   // Singleton logger (renamed to avoid conflict with logger() method)
   private _logger: Logger;
   // Content negotiation service
@@ -883,7 +882,32 @@ export class Middleware implements IMiddleware {
       showStackTrace,
       enableExceptionFilters = false,
       container,
+      problemJson = false,
     } = options;
+
+    // A custom handler writes its own response, in its own shape.
+    this.problemJson = problemJson && !errorHandling;
+
+    // What the handler falls back to when no exception filter answers.
+    const builtInHandler = (
+      error: Error,
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ): void => {
+      if (problemJson) {
+        problemErrorHandler(
+          error,
+          req,
+          res,
+          next,
+          showStackTrace,
+          this.reportAnsweredError,
+        );
+      } else {
+        defaultErrorHandler(error, res, next, showStackTrace);
+      }
+    };
 
     // Custom error handler takes precedence (backward compatibility)
     if (errorHandling) {
@@ -904,6 +928,7 @@ export class Middleware implements IMiddleware {
           container,
           undefined,
           showStackTrace ?? false,
+          problemJson ? builtInHandler : undefined,
         );
         this.errorHandler = exceptionHandler.handle;
       } catch (error) {
@@ -912,25 +937,11 @@ export class Middleware implements IMiddleware {
           "middleware-service",
         );
         // Fall back to default handler
-        this.errorHandler = (
-          error: Error,
-          req: Request,
-          res: Response,
-          next: NextFunction,
-        ): void => {
-          defaultErrorHandler(error, res, next, showStackTrace);
-        };
+        this.errorHandler = builtInHandler;
       }
     } else {
       // Default error handler
-      this.errorHandler = (
-        error: Error,
-        req: Request,
-        res: Response,
-        next: NextFunction,
-      ): void => {
-        defaultErrorHandler(error, res, next, showStackTrace);
-      };
+      this.errorHandler = builtInHandler;
     }
 
     // Warn if enableExceptionFilters is true but container is not provided
@@ -950,6 +961,35 @@ export class Middleware implements IMiddleware {
   public getErrorHandler(): ExpressHandler {
     return this.errorHandler;
   }
+
+  /**
+   * Whether the application asked for problem documents with
+   * `setErrorHandler({ problemJson: true })`. The adapter reads it to
+   * answer a missing route and a failed validation in the same shape.
+   *
+   * @returns `true` when error responses are problem documents.
+   * @internal
+   */
+  public isProblemJsonEnabled(): boolean {
+    return this.problemJson;
+  }
+
+  /**
+   * Log an error the problem-document handler answered with a 5xx: an
+   * unexpected error would otherwise leave no trace of what it was.
+   */
+  private readonly reportAnsweredError = (
+    error: unknown,
+    status: number,
+    req: Request,
+  ): void => {
+    if (status < 500) return;
+    this._logger.error(
+      `Unhandled error in ${req.method} ${problemInstance(req.originalUrl || req.url) ?? ""}`,
+      "error-handler",
+      error,
+    );
+  };
 
   // ═══════════════════════════════════════════════════════════════════════════
   // CONTENT NEGOTIATION
@@ -2357,8 +2397,7 @@ export class Middleware implements IMiddleware {
 
   /** Render service instance (lazy initialized) */
   private renderService:
-    | import("../render/render-service.js").RenderService
-    | null = null;
+    import("../render/render-service.js").RenderService | null = null;
 
   /** Express app reference for render service */
   private expressApp: import("express").Application | null = null;
@@ -2411,8 +2450,7 @@ export class Middleware implements IMiddleware {
    * @returns Render service or null if not configured
    */
   public getRenderService():
-    | import("../render/render-service.js").RenderService
-    | null {
+    import("../render/render-service.js").RenderService | null {
     return this.renderService;
   }
 }

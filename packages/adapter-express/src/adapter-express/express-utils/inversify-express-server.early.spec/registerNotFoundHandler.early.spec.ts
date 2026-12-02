@@ -24,6 +24,7 @@ describe("InversifyExpressServer 404 suggestions handler", () => {
     const res = {
       headersSent: false,
       status: jest.fn().mockReturnThis(),
+      type: jest.fn().mockReturnThis(),
       json,
     } as unknown as Response;
 
@@ -86,6 +87,7 @@ describe("InversifyExpressServer 404 suggestions handler", () => {
       {
         headersSent: false,
         status: jest.fn().mockReturnThis(),
+        type: jest.fn().mockReturnThis(),
         json: jest.fn(),
       } as unknown as Response,
       () => undefined,

@@ -32,6 +32,20 @@ export const frameworkErrorCodes = {
     summary:
       "A handler asked for the request body, but no body parser handled the request.",
   },
+  EXP2002: {
+    title: "Unhandled error in a request handler",
+    summary:
+      "A handler or middleware threw an error that nothing in the application caught.",
+  },
+  EXP2003: {
+    title: "Route not found",
+    summary: "No route matches the request's method and path.",
+  },
+  EXP2004: {
+    title: "Unsupported media type",
+    summary:
+      "The request's Content-Type is not one the route accepts with @Consumes().",
+  },
   EXP3001: {
     title: "Body type is unknown at runtime",
     summary:
@@ -41,6 +55,11 @@ export const frameworkErrorCodes = {
     title: "Validation package is not available",
     summary:
       "Validation is on, but a package it needs could not be loaded, so values are accepted unchecked.",
+  },
+  EXP3003: {
+    title: "Request failed validation",
+    summary:
+      "A value in the request broke a rule of the schema or class it is validated against.",
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 

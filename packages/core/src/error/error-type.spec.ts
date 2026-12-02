@@ -58,14 +58,35 @@ describe("the framework's source", () => {
   }
 
   // A type URI written out where it is used is how thirty-one of them came
-  // to point at two domains the project does not own.
+  // to point at two domains the project does not own. An example in a
+  // comment may show the real address; nothing may name another one.
+  it("names no error page outside the documentation site", () => {
+    const root = path.resolve(__dirname, "..");
+    const offenders = sources(root)
+      .filter((file) =>
+        (
+          fs
+            .readFileSync(file, "utf8")
+            .match(/https?:\/\/[^"'`\s]*\/errors\/[^"'`\s]*/g) ?? []
+        ).some((uri) => !uri.startsWith(ERROR_TYPE_BASE_URI)),
+      )
+      .map((file) => path.relative(root, file));
+
+    expect(offenders).toEqual([]);
+  });
+
   it("builds every type URI through this module", () => {
     const root = path.resolve(__dirname, "..");
     const own = path.join(root, "error", "error-type.ts");
+    // Code, not comments: a string that holds an error page's address.
+    const written = /["'`]https?:\/\/[^"'`\s]*\/errors\//;
     const offenders = sources(root)
       .filter((file) => file !== own)
       .filter((file) =>
-        /https?:\/\/[^"'`\s]*\/errors\//.test(fs.readFileSync(file, "utf8")),
+        fs
+          .readFileSync(file, "utf8")
+          .split("\n")
+          .some((line) => written.test(line) && !/^\s*(\*|\/\/)/.test(line)),
       )
       .map((file) => path.relative(root, file));
 

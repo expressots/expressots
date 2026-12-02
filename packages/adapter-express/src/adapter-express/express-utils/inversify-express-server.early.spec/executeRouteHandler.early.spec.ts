@@ -382,6 +382,7 @@ describe("InversifyExpressServer.executeRouteHandler()", () => {
     server.setValidationService({
       isEnabled: () => true,
       validateParameters,
+      setProblemJson: () => undefined,
     } as unknown as ValidationService);
 
     class ItemsController {

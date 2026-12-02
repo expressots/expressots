@@ -54,8 +54,12 @@ a `Fix:` line above it.
 | EXP1001 | A class asked the container for a dependency nothing provides         | Put `@provide(X)` on the class, or bind it in a module  |
 | EXP1002 | The container cannot tell what to inject into a constructor parameter | Add `@inject(X)` to the parameter                       |
 | EXP2001 | `@body()` is `undefined` although the request carried a body          | Call `this.Middleware.parse()` in `configureServices()` |
+| EXP2002 | A handler threw an error that nothing caught                          | Fix the error named in the response's `detail`          |
+| EXP2003 | No route matches the request's method and path                        | Check the path, the method and the global prefix        |
+| EXP2004 | The request's `Content-Type` is not one the route accepts             | Send a type named in the response's `detail`            |
 | EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime    | Use `@validatedBody(Dto)`                               |
 | EXP3002 | Validation is on, but class-validator or class-transformer is missing | Install both packages                                   |
+| EXP3003 | A value in the request broke a rule of its schema                     | Read `errors` in the response                           |
 
 Three mistakes to avoid:
 

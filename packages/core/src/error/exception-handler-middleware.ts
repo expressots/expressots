@@ -22,6 +22,16 @@ import {
 type NewableFunction = new (...args: Array<unknown>) => unknown;
 
 /**
+ * Answers an error that no exception filter handled.
+ */
+export type ExceptionFallback = (
+  error: Error,
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => void;
+
+/**
  * Type for Express handler with ExpressoTS metadata attached
  */
 interface ExpressoTSHandler {
@@ -39,15 +49,25 @@ export class ExceptionHandlerMiddleware {
   private container?: interfaces.Container;
   private logger?: Logger;
   private showStackTrace: boolean;
+  private fallback?: ExceptionFallback;
 
+  /**
+   * @param container - Container the filters are resolved from.
+   * @param registry - Filter registry, created from the container when omitted.
+   * @param showStackTrace - Whether the stack trace goes into the response.
+   * @param fallback - What answers an error no filter handled. When
+   *   omitted, the handler's own `{ code, error }` response is sent.
+   */
   constructor(
     container?: interfaces.Container,
     registry?: ExceptionFilterRegistry,
     showStackTrace: boolean = false,
+    fallback?: ExceptionFallback,
   ) {
     this.container = container;
     this.registry = registry;
     this.showStackTrace = showStackTrace;
+    this.fallback = fallback;
 
     if (container) {
       try {
@@ -261,8 +281,7 @@ export class ExceptionHandlerMiddleware {
           controllerConstructor,
           methodName,
         ) as
-          | Array<new (...args: Array<unknown>) => IExceptionFilter>
-          | undefined;
+          Array<new (...args: Array<unknown>) => IExceptionFilter> | undefined;
 
         if (methodFilters && methodFilters.length > 0) {
           methodFilters.forEach(
@@ -293,8 +312,7 @@ export class ExceptionHandlerMiddleware {
           EXCEPTION_FILTER_METADATA_KEY.controllerExceptionFilters,
           controllerConstructor,
         ) as
-          | Array<new (...args: Array<unknown>) => IExceptionFilter>
-          | undefined;
+          Array<new (...args: Array<unknown>) => IExceptionFilter> | undefined;
 
         if (controllerFilters && controllerFilters.length > 0) {
           controllerFilters.forEach(
@@ -466,6 +484,11 @@ export class ExceptionHandlerMiddleware {
         const suggestionsText = formatSuggestions(hints);
         this.logger.info(suggestionsText, "exception-handler");
       }
+    }
+
+    if (this.fallback) {
+      this.fallback(exception, context.request, context.response, context.next);
+      return;
     }
 
     if (exception instanceof AppError) {

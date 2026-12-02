@@ -1,0 +1,271 @@
+/**
+ * One shape for an error response: an RFC 9457 problem document.
+ *
+ * The framework answered a failed request in three shapes, depending on
+ * who caught the error: Express's HTML page, `{ code, error }` from the
+ * built-in handler, and a problem document for a few specific failures.
+ * A client had to work out which one it was holding before it could read
+ * it. Everything that answers for the framework builds its body here.
+ */
+
+import type { Response } from "express";
+import { AppError, type ProblemDetails } from "./app-error.js";
+import { errorTypeUri, errorTypeUriForStatus } from "./error-type.js";
+
+/**
+ * Media type of a problem document.
+ * @public API
+ */
+export const PROBLEM_JSON = "application/problem+json";
+
+/** What the response says about an error it must not describe. */
+const UNEXPECTED_ERROR = "An unexpected error occurred.";
+
+/** Lines of a stack trace kept in a problem document. */
+const STACK_LINES = 20;
+
+/** Reason phrases of the error statuses, for a problem's `title`. */
+const statusTitles: Record<number, string> = {
+  400: "Bad Request",
+  401: "Unauthorized",
+  402: "Payment Required",
+  403: "Forbidden",
+  404: "Not Found",
+  405: "Method Not Allowed",
+  406: "Not Acceptable",
+  408: "Request Timeout",
+  409: "Conflict",
+  410: "Gone",
+  411: "Length Required",
+  412: "Precondition Failed",
+  413: "Content Too Large",
+  414: "URI Too Long",
+  415: "Unsupported Media Type",
+  416: "Range Not Satisfiable",
+  417: "Expectation Failed",
+  418: "I'm a Teapot",
+  421: "Misdirected Request",
+  422: "Unprocessable Content",
+  423: "Locked",
+  424: "Failed Dependency",
+  425: "Too Early",
+  426: "Upgrade Required",
+  428: "Precondition Required",
+  429: "Too Many Requests",
+  431: "Request Header Fields Too Large",
+  451: "Unavailable For Legal Reasons",
+  500: "Internal Server Error",
+  501: "Not Implemented",
+  502: "Bad Gateway",
+  503: "Service Unavailable",
+  504: "Gateway Timeout",
+  505: "HTTP Version Not Supported",
+  507: "Insufficient Storage",
+  508: "Loop Detected",
+  511: "Network Authentication Required",
+};
+
+/**
+ * The reason phrase of an error status, e.g. `"Not Found"`.
+ *
+ * @param status - HTTP status code.
+ * @returns Its phrase, or a general one for a status that has none here.
+ * @public API
+ */
+export function statusTitle(status: number): string {
+  return (
+    statusTitles[status] ?? (status >= 500 ? "Server Error" : "Client Error")
+  );
+}
+
+/**
+ * How a problem document is built from an error.
+ * @public API
+ */
+export interface ProblemOptions {
+  /**
+   * Path of the request that failed. It becomes `instance`. Pass the
+   * path alone: a query string can carry credentials.
+   */
+  instance?: string;
+  /**
+   * Say what an unexpected error was (its message) instead of a fixed
+   * sentence. For development: the message of an error nobody planned
+   * for can name a table, a file or a secret.
+   */
+  exposeUnexpected?: boolean;
+  /** Add the stack trace, as an array of lines. */
+  includeStack?: boolean;
+  /**
+   * Add `code` and `error`, the two members of the response the built-in
+   * handler sent before 4.4, so a client that reads them keeps working.
+   */
+  legacyMembers?: boolean;
+}
+
+interface ErrorLike {
+  message?: unknown;
+  stack?: unknown;
+  status?: unknown;
+  statusCode?: unknown;
+  expose?: unknown;
+  code?: unknown;
+}
+
+function isErrorStatus(value: unknown): value is number {
+  return (
+    Number.isInteger(value) &&
+    (value as number) >= 400 &&
+    (value as number) <= 599
+  );
+}
+
+/**
+ * The HTTP status an error asks for: an `AppError`'s own, or the `status`
+ * or `statusCode` an error from middleware carries (a body parser's 400
+ * and 413, for example), and 500 for everything else.
+ *
+ * @param error - The value that was thrown.
+ * @returns A status between 400 and 599.
+ * @public API
+ */
+export function statusOfError(error: unknown): number {
+  if (error instanceof AppError) {
+    return isErrorStatus(error.statusCode) ? error.statusCode : 500;
+  }
+  const like = (error ?? {}) as ErrorLike;
+  if (isErrorStatus(like.status)) return like.status;
+  if (isErrorStatus(like.statusCode)) return like.statusCode;
+  return 500;
+}
+
+/**
+ * Whether the error was raised on purpose, with a message meant for the
+ * client: an `AppError`, or a client error (4xx) from middleware that
+ * does not ask for its message to be withheld.
+ */
+function isMeantForClient(error: unknown, status: number): boolean {
+  if (error instanceof AppError) return true;
+  const like = (error ?? {}) as ErrorLike;
+  const carriesStatus =
+    isErrorStatus(like.status) || isErrorStatus(like.statusCode);
+  return carriesStatus && status < 500 && like.expose !== false;
+}
+
+function messageOf(error: unknown): string {
+  const message = (error as ErrorLike | null)?.message;
+  if (typeof message === "string") return message;
+  return typeof error === "string" ? error : "";
+}
+
+/**
+ * Build the problem document for an error.
+ *
+ * - `status` is the error's own (see {@link statusOfError}).
+ * - `title` is the status's reason phrase, the same for every occurrence.
+ * - `detail` is the error's message when it was meant for the client. For
+ *   an unexpected error it is a fixed sentence, unless
+ *   {@link ProblemOptions.exposeUnexpected} is set.
+ * - `errorCode` is the error's own code when it has one, and `EXP2002`
+ *   for an unexpected error.
+ *
+ * @example
+ * ```typescript
+ * problemFromError(new AppError("User 42 not found", 404), { instance: "/users/42" });
+ * // {
+ * //   type: "https://doc.expresso-ts.com/docs/errors/not-found",
+ * //   title: "Not Found",
+ * //   status: 404,
+ * //   detail: "User 42 not found",
+ * //   instance: "/users/42"
+ * // }
+ * ```
+ *
+ * @param error - The value that was thrown.
+ * @param options - See {@link ProblemOptions}.
+ * @returns The document, ready to be sent with {@link sendProblem}.
+ * @public API
+ */
+export function problemFromError(
+  error: unknown,
+  options: ProblemOptions = {},
+): ProblemDetails {
+  const status = statusOfError(error);
+  const meantForClient = isMeantForClient(error, status);
+  const message = messageOf(error);
+  const appError = error instanceof AppError ? error : undefined;
+
+  const problem: ProblemDetails = {
+    type:
+      appError?.type ??
+      (meantForClient
+        ? errorTypeUriForStatus(status)
+        : errorTypeUri("internal-server-error")),
+    title: statusTitle(status),
+    status,
+  };
+
+  const detail =
+    meantForClient || options.exposeUnexpected ? message : UNEXPECTED_ERROR;
+  if (detail) problem.detail = detail;
+
+  const instance = appError?.instance ?? options.instance;
+  if (instance) problem.instance = instance;
+
+  const ownCode = appError?.errorCode ?? frameworkCodeOf(error);
+  if (ownCode) {
+    problem.errorCode = ownCode;
+  } else if (!meantForClient) {
+    problem.errorCode = "EXP2002";
+  }
+
+  if (appError?.details) problem.details = appError.details;
+  if (appError?.validationErrors)
+    problem.validationErrors = appError.validationErrors;
+
+  if (options.includeStack) {
+    const stack = (error as ErrorLike | null)?.stack;
+    if (typeof stack === "string" && stack.length > 0) {
+      problem.stack = stack.split("\n").slice(0, STACK_LINES);
+    }
+  }
+
+  if (options.legacyMembers) {
+    problem.code = status;
+    problem.error = meantForClient ? message : UNEXPECTED_ERROR;
+  }
+
+  return problem;
+}
+
+/** The framework code an error carries (`EXP` and four digits), if any. */
+function frameworkCodeOf(error: unknown): string | undefined {
+  const code = (error as ErrorLike | null)?.code;
+  return typeof code === "string" && /^EXP\d{4}$/.test(code) ? code : undefined;
+}
+
+/**
+ * Send a problem document: its `status` as the response status, and
+ * `application/problem+json` as the media type.
+ *
+ * @param res - The response.
+ * @param problem - The document.
+ * @public API
+ */
+export function sendProblem(res: Response, problem: ProblemDetails): void {
+  res.status(problem.status).type(PROBLEM_JSON).json(problem);
+}
+
+/**
+ * The path of a request without its query string, for a problem's
+ * `instance`.
+ *
+ * @param url - `req.originalUrl` or `req.url`.
+ * @returns The path, or `undefined` when there is no URL.
+ * @public API
+ */
+export function problemInstance(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  const end = url.search(/[?#]/);
+  return end === -1 ? url : url.slice(0, end);
+}

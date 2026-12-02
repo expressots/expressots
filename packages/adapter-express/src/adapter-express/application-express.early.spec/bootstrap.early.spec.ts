@@ -8,6 +8,7 @@ jest.mock("../studio/index.js", () => ({
 const expressServer = {
   setConfig: jest.fn(),
   setErrorConfig: jest.fn(),
+  setProblemJson: jest.fn(),
   setContentNegotiationService: jest.fn(),
   setValidationService: jest.fn(),
   build: jest.fn(),

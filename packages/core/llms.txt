@@ -53,8 +53,26 @@ a `Fix:` line above it. Development warnings are off in production and with
 | EXP1001 | A class asked the container for a dependency nothing provides | Put `@provide(X)` on the class, or bind it in a module, and make sure its file is imported before the application starts |
 | EXP1002 | The container cannot tell what to inject into a constructor parameter | Add `@inject(X)` to the parameter |
 | EXP2001 | `@body()` is `undefined` although the request carried a body | Call `this.Middleware.parse()` in `configureServices()`, or add a parser for the content type |
+| EXP2002 | A handler threw an error nothing caught. With no error handler registered, the response is a problem document outside production and Express's HTML page in production | Fix the error named in the response's `detail`, and call `this.Middleware.setErrorHandler({ problemJson: true })` so every environment answers the same way |
+| EXP2003 | No route matches the request's method and path | Check the path, the method and the global prefix. Outside production the response lists close matches in `suggestions` |
+| EXP2004 | The request's `Content-Type` is not one the route accepts with `@Consumes()` | Send one of the types named in the response's `detail` |
 | EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime, so its rules are not applied | Name the schema in the decorator: `@validatedBody(Dto)` |
 | EXP3002 | Validation is on, but class-validator or class-transformer could not be loaded, so values are accepted unchecked | Install both packages |
+| EXP3003 | A value in the request broke a rule of its schema | Read `errors` in the response: each entry names the field and the rule |
+
+## Error responses (4.4+)
+
+- `this.Middleware.setErrorHandler({ problemJson: true })` in
+  `configureServices()` answers every failure as `application/problem+json`
+  (RFC 9457): `type`, `title`, `status`, `detail`, `instance`, plus `errorCode`
+  when the framework detected the failure. That covers an error a handler
+  throws, a missing route (404), an unsupported media type (415) and a failed
+  validation (400, with `errors`).
+- Throw `new AppError(message, status)` for a failure you expect: its message
+  is sent as `detail`. Any other error is answered with 500 and logged; its
+  message is sent only outside production.
+- With no error handler registered, the same document is sent outside
+  production only. Production then answers with Express's HTML page.
 
 ## Three mistakes to avoid
 
