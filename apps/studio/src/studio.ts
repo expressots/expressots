@@ -1,18 +1,18 @@
 /**
  * Studio Orchestrator
- * 
+ *
  * Two modes:
  * 1. UI-only mode (default): Just serves the UI, connects to agent in user's app
  * 2. Standalone mode: Starts its own agent (for demos or when not using core integration)
  */
 
-import express, { Express, Request, Response, NextFunction } from 'express';
-import { createServer, Server } from 'http';
-import { io as SocketIOClient, Socket } from 'socket.io-client';
-import path from 'path';
-import fs from 'fs';
-import { fileURLToPath } from 'url';
-import { StudioAgent } from '@expressots/studio-agent';
+import express, { Express, Request, Response, NextFunction } from "express";
+import { createServer, Server } from "http";
+import { io as SocketIOClient, Socket } from "socket.io-client";
+import path from "path";
+import fs from "fs";
+import { fileURLToPath } from "url";
+import { StudioAgent } from "@expressots/studio-agent";
 
 /**
  * Configuration options for the {@link Studio} orchestrator.
@@ -23,6 +23,12 @@ import { StudioAgent } from '@expressots/studio-agent';
 export interface StudioConfig {
   /** Port the Studio UI HTTP server listens on. Default: 3333. */
   uiPort: number;
+  /**
+   * Interface the Studio UI HTTP server binds to. Defaults to
+   * `127.0.0.1`, so the UI is reachable from this machine only. Falls
+   * back to `EXPRESSOTS_STUDIO_UI_HOST`.
+   */
+  uiHost: string;
   /**
    * Port of the Studio Agent WebSocket server. In UI-only mode the Studio
    * probes this port for an agent running inside the user's app; in
@@ -81,10 +87,13 @@ export class Studio {
   constructor(config: Partial<StudioConfig> = {}) {
     this.config = {
       uiPort: config.uiPort ?? 3333,
+      uiHost:
+        config.uiHost ??
+        (process.env.EXPRESSOTS_STUDIO_UI_HOST?.trim() || "127.0.0.1"),
       agentPort: config.agentPort ?? 3334,
-      dbPath: config.dbPath ?? '.studio/studio.db',
-      srcPath: config.srcPath ?? './src',
-      serviceName: config.serviceName ?? 'expressots-app',
+      dbPath: config.dbPath ?? ".studio/studio.db",
+      srcPath: config.srcPath ?? "./src",
+      serviceName: config.serviceName ?? "expressots-app",
       standalone: config.standalone ?? false,
     };
   }
@@ -144,13 +153,17 @@ export class Studio {
 
   /** Connect to an existing agent running in the user's app */
   private async connectToAgent(): Promise<void> {
-    const agentUrl = `http://localhost:${this.config.agentPort}`;
+    // The agent binds 127.0.0.1 by default; name it explicitly so the probe
+    // does not depend on how `localhost` resolves on this machine.
+    const agentUrl = `http://127.0.0.1:${this.config.agentPort}`;
+    const token = process.env.EXPRESSOTS_STUDIO_TOKEN?.trim();
 
     return new Promise((resolve) => {
       const probe = SocketIOClient(agentUrl, {
-        transports: ['websocket'],
+        transports: ["websocket"],
         reconnection: false,
         timeout: 3000,
+        ...(token ? { auth: { token } } : {}),
       });
       this.agentClient = probe;
 
@@ -170,12 +183,12 @@ export class Studio {
         }
       }, 3000);
 
-      probe.on('connect', () => {
+      probe.on("connect", () => {
         clearTimeout(timeout);
         cleanup(true);
       });
 
-      probe.on('connect_error', () => {
+      probe.on("connect_error", () => {
         // Wait for timeout fallback; reconnection is disabled.
       });
     });
@@ -211,12 +224,20 @@ export class Studio {
       // index 1`. Use the v8-compliant named-splat form `/*splat` (the
       // `splat` identifier is conventional; the captured value is unused
       // because we always serve the same `index.html`).
-      this.uiApp.get('/*splat', (_req: Request, res: Response) => {
-        res.sendFile(path.join(uiDistPath, 'index.html'));
+      //
+      // The shell is read once and served from memory: it does not change
+      // while Studio runs, and this keeps the fallback, which matches
+      // every unknown path, from reading the disk on each request.
+      const indexHtml = fs.readFileSync(
+        path.join(uiDistPath, "index.html"),
+        "utf-8",
+      );
+      this.uiApp.get("/*splat", (_req: Request, res: Response) => {
+        res.type("html").send(indexHtml);
       });
     } else {
       // Development mode - show placeholder. Same v8 wildcard rules apply.
-      this.uiApp.get('/*splat', (_req: Request, res: Response) => {
+      this.uiApp.get("/*splat", (_req: Request, res: Response) => {
         res.send(this.getDevModeHTML());
       });
     }
@@ -224,11 +245,12 @@ export class Studio {
     this.uiServer = createServer(this.uiApp);
 
     return new Promise((resolve, reject) => {
-      this.uiServer!.listen(this.config.uiPort, () => {
+      // Always pass the host: without it Node binds every interface.
+      this.uiServer!.listen(this.config.uiPort, this.config.uiHost, () => {
         resolve();
       });
 
-      this.uiServer!.on('error', (err: Error) => {
+      this.uiServer!.on("error", (err: Error) => {
         reject(err);
       });
     });
@@ -242,7 +264,7 @@ export class Studio {
   private createRateLimiter(maxHits: number, windowMs: number) {
     const buckets = new Map<string, { count: number; resetAt: number }>();
     return (req: Request, res: Response, next: NextFunction): void => {
-      const key = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+      const key = req.ip ?? req.socket.remoteAddress ?? "unknown";
       const now = Date.now();
       let bucket = buckets.get(key);
       if (!bucket || now >= bucket.resetAt) {
@@ -251,7 +273,7 @@ export class Studio {
       }
       bucket.count += 1;
       if (bucket.count > maxHits) {
-        res.status(429).send('Too many requests');
+        res.status(429).send("Too many requests");
         return;
       }
       next();
@@ -263,7 +285,7 @@ export class Studio {
     // The UI is bundled into this package at build time and lives at
     // `<package>/dist/ui/` next to the orchestrator's compiled JS.
     const here = path.dirname(fileURLToPath(import.meta.url));
-    const candidate = path.resolve(here, 'ui');
+    const candidate = path.resolve(here, "ui");
     return fs.existsSync(candidate) ? candidate : null;
   }
 
@@ -277,14 +299,14 @@ export class Studio {
     try {
       const here = path.dirname(fileURLToPath(import.meta.url));
       const candidates = [
-        path.resolve(here, 'ui', 'expressots-icon.svg'),
-        path.resolve(here, '..', 'public', 'expressots-icon.svg'),
-        path.resolve(here, '..', '..', 'public', 'expressots-icon.svg'),
+        path.resolve(here, "ui", "expressots-icon.svg"),
+        path.resolve(here, "..", "public", "expressots-icon.svg"),
+        path.resolve(here, "..", "..", "public", "expressots-icon.svg"),
       ];
       for (const c of candidates) {
         if (fs.existsSync(c)) {
-          const svg = fs.readFileSync(c, 'utf8');
-          return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+          const svg = fs.readFileSync(c, "utf8");
+          return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
         }
       }
     } catch {
@@ -296,22 +318,22 @@ export class Studio {
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
       '<circle cx="32" cy="32" r="30" fill="#171717"/>' +
       '<circle cx="32" cy="32" r="22" fill="#3de678"/></svg>';
-    return `data:image/svg+xml;base64,${Buffer.from(fallback).toString('base64')}`;
+    return `data:image/svg+xml;base64,${Buffer.from(fallback).toString("base64")}`;
   }
 
   /** Get development mode HTML */
   private getDevModeHTML(): string {
-    const modeText = this.config.standalone 
-      ? '🔧 Standalone Mode - Agent running here'
-      : this.agentConnected 
-        ? '✅ Connected to your app\'s agent'
-        : '⏳ Waiting for agent connection...';
+    const modeText = this.config.standalone
+      ? "🔧 Standalone Mode - Agent running here"
+      : this.agentConnected
+        ? "✅ Connected to your app's agent"
+        : "⏳ Waiting for agent connection...";
 
-    const modeColor = this.config.standalone 
-      ? '#f59e0b'
-      : this.agentConnected 
-        ? '#22c55e'
-        : '#6b7280';
+    const modeColor = this.config.standalone
+      ? "#f59e0b"
+      : this.agentConnected
+        ? "#22c55e"
+        : "#6b7280";
 
     const iconDataUri = this.getIconDataUri();
 
@@ -402,7 +424,9 @@ export class Studio {
       </div>
     </div>
     
-    ${!this.agentConnected && !this.config.standalone ? `
+    ${
+      !this.agentConnected && !this.config.standalone
+        ? `
     <div class="help-box">
       <h3>📋 How to capture requests:</h3>
       <ol>
@@ -411,7 +435,9 @@ export class Studio {
         <li>Refresh this page</li>
       </ol>
     </div>
-    ` : ''}
+    `
+        : ""
+    }
     
     <p class="instructions">
       The Studio UI failed to load. Try reinstalling @expressots/studio.

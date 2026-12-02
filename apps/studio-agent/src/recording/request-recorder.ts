@@ -3,16 +3,22 @@
  * Stores request/response pairs for replay functionality
  */
 
-import * as fs from 'fs';
-import * as path from 'path';
-import { randomUUID } from 'crypto';
+import * as fs from "fs";
+import * as path from "path";
+import { randomUUID } from "crypto";
+import { ensureStudioDirIgnored } from "../access/studio-dir.js";
+import {
+  redactBody,
+  redactCookies,
+  redactHeaders,
+} from "../access/redaction.js";
 import type {
   RecordedRequest,
   RecordedResponse,
   RecordedExchange,
   TraceInfo,
   HttpMethod,
-} from '../types/index.js';
+} from "../types/index.js";
 
 /**
  * Minimal structural types for the slice of `node:sqlite` we use. Declaring
@@ -110,11 +116,11 @@ async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
   const original = process.emitWarning;
   process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
     const name =
-      typeof warning === 'string'
+      typeof warning === "string"
         ? (args[0] as string | undefined)
         : warning?.name;
-    const text = typeof warning === 'string' ? warning : warning?.message;
-    if (name === 'ExperimentalWarning' && /SQLite/i.test(String(text))) {
+    const text = typeof warning === "string" ? warning : warning?.message;
+    if (name === "ExperimentalWarning" && /SQLite/i.test(String(text))) {
       return;
     }
     return (original as (...a: unknown[]) => void)(warning, ...args);
@@ -124,9 +130,9 @@ async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
     // Non-literal specifier so TypeScript treats this as a dynamic import
     // (`Promise<any>`) and does not require `node:sqlite` to be present in
     // the resolved `@types/node`.
-    const specifier = 'node:sqlite';
+    const specifier = "node:sqlite";
     const mod = (await import(specifier)) as NodeSqliteModule;
-    return mod && typeof mod.DatabaseSync === 'function' ? mod : null;
+    return mod && typeof mod.DatabaseSync === "function" ? mod : null;
   } catch {
     return null;
   } finally {
@@ -161,7 +167,10 @@ export class RequestRecorder {
    * @param maxExchanges - Maximum number of recorded requests to keep
    *   before the oldest are evicted. Default: 1000.
    */
-  constructor(dbPath: string = '.studio/studio.db', maxExchanges: number = 1000) {
+  constructor(
+    dbPath: string = ".studio/studio.db",
+    maxExchanges: number = 1000,
+  ) {
     this.dbPath = dbPath;
     this.maxExchanges = maxExchanges;
   }
@@ -195,9 +204,10 @@ export class RequestRecorder {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
+    ensureStudioDirIgnored(dir);
 
     this.db = new sqlite.DatabaseSync(this.dbPath);
-    this.db.exec('PRAGMA journal_mode = WAL');
+    this.db.exec("PRAGMA journal_mode = WAL");
 
     // Create tables
     this.db.exec(`
@@ -265,14 +275,14 @@ export class RequestRecorder {
     query: Record<string, string>,
     body?: unknown,
     cookies?: Record<string, string>,
-    traceId?: string
+    traceId?: string,
   ): RecordedRequest {
     const id = randomUUID();
     const timestamp = Date.now();
 
     const request: RecordedRequest = {
       id,
-      traceId: traceId || '',
+      traceId: traceId || "",
       timestamp,
       method,
       path,
@@ -302,7 +312,7 @@ export class RequestRecorder {
       JSON.stringify(headers),
       JSON.stringify(query),
       body ? JSON.stringify(body) : null,
-      cookies ? JSON.stringify(cookies) : null
+      cookies ? JSON.stringify(cookies) : null,
     );
 
     // Cleanup old entries if needed
@@ -331,7 +341,7 @@ export class RequestRecorder {
     headers: Record<string, string>,
     body?: unknown,
     duration?: number,
-    traceId?: string
+    traceId?: string,
   ): RecordedResponse {
     const id = randomUUID();
     const timestamp = Date.now();
@@ -339,7 +349,7 @@ export class RequestRecorder {
     const response: RecordedResponse = {
       id,
       requestId,
-      traceId: traceId || '',
+      traceId: traceId || "",
       timestamp,
       statusCode,
       statusMessage,
@@ -364,7 +374,7 @@ export class RequestRecorder {
       statusMessage,
       JSON.stringify(headers),
       body ? JSON.stringify(body) : null,
-      duration || 0
+      duration || 0,
     );
 
     return response;
@@ -400,25 +410,28 @@ export class RequestRecorder {
   getExchange(requestId: string): RecordedExchange | null {
     if (!this.db) return null;
 
-    const requestStmt = this.db.prepare('SELECT * FROM requests WHERE id = ?');
-    const requestRow = requestStmt.get(requestId) as SqliteRequestRow | undefined;
+    const requestStmt = this.db.prepare("SELECT * FROM requests WHERE id = ?");
+    const requestRow = requestStmt.get(requestId) as
+      SqliteRequestRow | undefined;
     if (!requestRow) return null;
 
     const responseStmt = this.db.prepare(
-      'SELECT * FROM responses WHERE request_id = ?'
+      "SELECT * FROM responses WHERE request_id = ?",
     );
-    const responseRow = responseStmt.get(requestId) as SqliteResponseRow | undefined;
+    const responseRow = responseStmt.get(requestId) as
+      SqliteResponseRow | undefined;
 
     const traceStmt = this.db.prepare(
-      'SELECT * FROM traces WHERE request_id = ? OR trace_id = ?'
+      "SELECT * FROM traces WHERE request_id = ? OR trace_id = ?",
     );
-    const traceRow = traceStmt.get(requestId, requestRow.trace_id ?? '') as SqliteTraceRow | undefined;
+    const traceRow = traceStmt.get(requestId, requestRow.trace_id ?? "") as
+      SqliteTraceRow | undefined;
 
     return {
       id: requestRow.id,
       request: {
         id: requestRow.id,
-        traceId: requestRow.trace_id || '',
+        traceId: requestRow.trace_id || "",
         timestamp: requestRow.timestamp,
         method: requestRow.method as HttpMethod,
         path: requestRow.path,
@@ -426,13 +439,15 @@ export class RequestRecorder {
         headers: JSON.parse(requestRow.headers),
         query: JSON.parse(requestRow.query),
         body: requestRow.body ? JSON.parse(requestRow.body) : undefined,
-        cookies: requestRow.cookies ? JSON.parse(requestRow.cookies) : undefined,
+        cookies: requestRow.cookies
+          ? JSON.parse(requestRow.cookies)
+          : undefined,
       },
       response: responseRow
         ? {
             id: responseRow.id,
             requestId: responseRow.request_id,
-            traceId: responseRow.trace_id || '',
+            traceId: responseRow.trace_id || "",
             timestamp: responseRow.timestamp,
             statusCode: responseRow.status_code,
             statusMessage: responseRow.status_message,
@@ -441,12 +456,12 @@ export class RequestRecorder {
             duration: responseRow.duration,
           }
         : {
-            id: '',
+            id: "",
             requestId: requestRow.id,
-            traceId: '',
+            traceId: "",
             timestamp: 0,
             statusCode: 0,
-            statusMessage: 'No response recorded',
+            statusMessage: "No response recorded",
             headers: {},
             duration: 0,
           },
@@ -464,7 +479,7 @@ export class RequestRecorder {
    */
   getRecentExchanges(
     limit: number = 100,
-    offset: number = 0
+    offset: number = 0,
   ): RecordedExchange[] {
     if (!this.db) return [];
 
@@ -495,7 +510,7 @@ export class RequestRecorder {
       id: row.id,
       request: {
         id: row.id,
-        traceId: row.trace_id || '',
+        traceId: row.trace_id || "",
         timestamp: row.timestamp,
         method: row.method as HttpMethod,
         path: row.path,
@@ -509,21 +524,21 @@ export class RequestRecorder {
         ? {
             id: row.res_id,
             requestId: row.id,
-            traceId: row.trace_id || '',
+            traceId: row.trace_id || "",
             timestamp: row.res_timestamp ?? 0,
             statusCode: row.status_code ?? 0,
-            statusMessage: row.status_message ?? '',
-            headers: JSON.parse(row.res_headers ?? '{}'),
+            statusMessage: row.status_message ?? "",
+            headers: JSON.parse(row.res_headers ?? "{}"),
             body: row.res_body ? JSON.parse(row.res_body) : undefined,
             duration: row.duration ?? 0,
           }
         : {
-            id: '',
+            id: "",
             requestId: row.id,
-            traceId: '',
+            traceId: "",
             timestamp: 0,
             statusCode: 0,
-            statusMessage: 'No response recorded',
+            statusMessage: "No response recorded",
             headers: {},
             duration: 0,
           },
@@ -544,7 +559,7 @@ export class RequestRecorder {
   searchExchanges(
     query: string,
     method?: HttpMethod,
-    limit: number = 100
+    limit: number = 100,
   ): RecordedExchange[] {
     if (!this.db) return [];
 
@@ -563,11 +578,11 @@ export class RequestRecorder {
     const params: Array<string | number> = [`%${query}%`];
 
     if (method) {
-      sql += ' AND r.method = ?';
+      sql += " AND r.method = ?";
       params.push(method);
     }
 
-    sql += ' ORDER BY r.timestamp DESC LIMIT ?';
+    sql += " ORDER BY r.timestamp DESC LIMIT ?";
     params.push(limit);
 
     const stmt = this.db.prepare(sql);
@@ -600,26 +615,26 @@ export class RequestRecorder {
       };
     }
 
-    const totalStmt = this.db.prepare('SELECT COUNT(*) as count FROM requests');
+    const totalStmt = this.db.prepare("SELECT COUNT(*) as count FROM requests");
     const totalRow = totalStmt.get() as SqliteCountRow;
 
     const errorStmt = this.db.prepare(
-      'SELECT COUNT(*) as count FROM responses WHERE status_code >= 400'
+      "SELECT COUNT(*) as count FROM responses WHERE status_code >= 400",
     );
     const errorRow = errorStmt.get() as SqliteCountRow;
 
     const avgStmt = this.db.prepare(
-      'SELECT AVG(duration) as avg FROM responses'
+      "SELECT AVG(duration) as avg FROM responses",
     );
     const avgRow = avgStmt.get() as SqliteAvgRow;
 
     const pathStmt = this.db.prepare(
-      'SELECT path, COUNT(*) as count FROM requests GROUP BY path ORDER BY count DESC LIMIT 20'
+      "SELECT path, COUNT(*) as count FROM requests GROUP BY path ORDER BY count DESC LIMIT 20",
     );
     const pathRows = pathStmt.all() as SqlitePathCountRow[];
 
     const methodStmt = this.db.prepare(
-      'SELECT method, COUNT(*) as count FROM requests GROUP BY method'
+      "SELECT method, COUNT(*) as count FROM requests GROUP BY method",
     );
     const methodRows = methodStmt.all() as SqliteMethodCountRow[];
 
@@ -651,7 +666,7 @@ export class RequestRecorder {
   deleteExchange(requestId: string): void {
     if (!this.db) return;
 
-    const stmt = this.db.prepare('DELETE FROM requests WHERE id = ?');
+    const stmt = this.db.prepare("DELETE FROM requests WHERE id = ?");
     stmt.run(requestId);
   }
 
@@ -659,16 +674,16 @@ export class RequestRecorder {
   clearAll(): void {
     if (!this.db) return;
 
-    this.db.exec('DELETE FROM traces');
-    this.db.exec('DELETE FROM responses');
-    this.db.exec('DELETE FROM requests');
+    this.db.exec("DELETE FROM traces");
+    this.db.exec("DELETE FROM responses");
+    this.db.exec("DELETE FROM requests");
   }
 
   /** Cleanup old entries if exceeding max */
   private cleanup(): void {
     if (!this.db) return;
 
-    const countStmt = this.db.prepare('SELECT COUNT(*) as count FROM requests');
+    const countStmt = this.db.prepare("SELECT COUNT(*) as count FROM requests");
     const row = countStmt.get() as SqliteCountRow;
 
     if (row.count > this.maxExchanges) {
@@ -680,6 +695,122 @@ export class RequestRecorder {
       `);
       deleteStmt.run(deleteCount);
     }
+  }
+
+  /**
+   * Set the body of a request that was recorded before its body was
+   * known. The agent's middleware runs ahead of the application's body
+   * parser, so the parsed body only exists once the request has been
+   * handled.
+   *
+   * @param requestId - Id returned by the matching `recordRequest()` call.
+   * @param body - Parsed request body.
+   */
+  updateRequestBody(requestId: string, body: unknown): void {
+    if (!this.db) return;
+    this.db
+      .prepare("UPDATE requests SET body = ? WHERE id = ?")
+      .run(
+        body === undefined || body === null ? null : JSON.stringify(body),
+        requestId,
+      );
+  }
+
+  /**
+   * Remove credentials from exchanges that are already stored.
+   *
+   * New exchanges are redacted before they reach the recorder; this
+   * covers the ones written by a version that did not redact. Header,
+   * cookie and JSON body values are replaced in place, then the database
+   * is compacted
+   * so the previous values do not linger in the write-ahead log or in
+   * freed pages. Safe to call on every start: once everything is
+   * redacted it changes nothing.
+   *
+   * @returns The number of request and response rows rewritten.
+   */
+  redactStoredCredentials(): number {
+    const db = this.db;
+    if (!db) return 0;
+
+    const parse = <T>(json: string | null | undefined): T | undefined => {
+      if (!json) return undefined;
+      try {
+        return JSON.parse(json) as T;
+      } catch {
+        return undefined;
+      }
+    };
+
+    let rewritten = 0;
+
+    // A stored body is JSON text; one that is not an object or array
+    // comes back from `redactBody` unchanged.
+    const cleanBody = (json: string | null): string | null => {
+      const body = parse<unknown>(json);
+      return body === undefined ? json : JSON.stringify(redactBody(body));
+    };
+
+    const requests = db
+      .prepare("SELECT id, headers, cookies, body FROM requests")
+      .all() as Array<{
+      id: string;
+      headers: string;
+      cookies: string | null;
+      body: string | null;
+    }>;
+    const updateRequest = db.prepare(
+      "UPDATE requests SET headers = ?, cookies = ?, body = ? WHERE id = ?",
+    );
+    for (const row of requests) {
+      const headers = parse<Record<string, unknown>>(row.headers);
+      const cookies = parse<Record<string, string>>(row.cookies);
+      const nextHeaders = headers
+        ? JSON.stringify(redactHeaders(headers))
+        : row.headers;
+      const nextCookies = cookies
+        ? JSON.stringify(redactCookies(cookies))
+        : row.cookies;
+      const nextBody = cleanBody(row.body);
+      if (
+        nextHeaders !== row.headers ||
+        nextCookies !== row.cookies ||
+        nextBody !== row.body
+      ) {
+        updateRequest.run(nextHeaders, nextCookies, nextBody, row.id);
+        rewritten++;
+      }
+    }
+
+    const responses = db
+      .prepare("SELECT id, headers, body FROM responses")
+      .all() as Array<{ id: string; headers: string; body: string | null }>;
+    const updateResponse = db.prepare(
+      "UPDATE responses SET headers = ?, body = ? WHERE id = ?",
+    );
+    for (const row of responses) {
+      const headers = parse<Record<string, unknown>>(row.headers);
+      const nextHeaders = headers
+        ? JSON.stringify(redactHeaders(headers))
+        : row.headers;
+      const nextBody = cleanBody(row.body);
+      if (nextHeaders !== row.headers || nextBody !== row.body) {
+        updateResponse.run(nextHeaders, nextBody, row.id);
+        rewritten++;
+      }
+    }
+
+    if (rewritten > 0) {
+      try {
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+        db.exec("VACUUM");
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } catch {
+        // Compaction is best-effort; the rows themselves are already clean.
+      }
+    }
+
+    return rewritten;
   }
 
   /**

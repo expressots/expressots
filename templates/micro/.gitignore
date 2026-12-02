@@ -44,3 +44,6 @@ lerna-debug.log*
 !.vscode/launch.json
 !.vscode/extensions.json
 .early.coverage
+
+# ExpressoTS Studio local state (may contain recorded requests)
+.studio/

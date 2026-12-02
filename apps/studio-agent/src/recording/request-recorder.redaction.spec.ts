@@ -1,0 +1,104 @@
+// The recorder scrubs credentials out of exchanges stored by a version that
+// did not redact. Needs `node:sqlite` (Node >= 22.5); on older runtimes the
+// recorder is disabled, so these tests have nothing to exercise and skip.
+
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { RequestRecorder } from "./request-recorder.js";
+import { REDACTED } from "../access/redaction.js";
+
+describe("RequestRecorder.redactStoredCredentials", () => {
+  let dir: string;
+  let recorder: RequestRecorder;
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-recorder-"));
+    recorder = new RequestRecorder(path.join(dir, "studio.db"));
+    await recorder.initialize();
+  });
+
+  afterEach(() => {
+    recorder.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Store one exchange exactly as an unpatched agent would have. */
+  function recordUnredacted(): string {
+    const request = recorder.recordRequest(
+      "POST",
+      "/login",
+      "/login",
+      {
+        authorization: "Bearer SECRET-TOKEN",
+        "content-type": "application/json",
+      },
+      {},
+      { user: "alice", password: "SECRET-PASSWORD" },
+      { session: "SECRET-SESSION" },
+    );
+    recorder.recordResponse(
+      request.id,
+      200,
+      "OK",
+      {
+        "set-cookie": "session=SECRET-SESSION; HttpOnly",
+        "content-type": "application/json",
+      },
+      { user: { id: 1 }, access_token: "SECRET-JWT" },
+    );
+    return request.id;
+  }
+
+  it("replaces stored credentials and keeps the rest of the exchange", (ctx) => {
+    if (!recorder.isAvailable()) return ctx.skip();
+    const id = recordUnredacted();
+
+    expect(recorder.redactStoredCredentials()).toBe(2);
+
+    const exchange = recorder.getExchange(id);
+    expect(exchange?.request.headers).toEqual({
+      authorization: REDACTED,
+      "content-type": "application/json",
+    });
+    expect(exchange?.request.cookies).toEqual({ session: REDACTED });
+    expect(exchange?.request.body).toEqual({
+      user: "alice",
+      password: REDACTED,
+    });
+    expect(exchange?.response?.body).toEqual({
+      user: { id: 1 },
+      access_token: REDACTED,
+    });
+    expect(exchange?.response?.headers).toEqual({
+      "set-cookie": REDACTED,
+      "content-type": "application/json",
+    });
+  });
+
+  it("changes nothing on a second run", (ctx) => {
+    if (!recorder.isAvailable()) return ctx.skip();
+    recordUnredacted();
+    recorder.redactStoredCredentials();
+
+    expect(recorder.redactStoredCredentials()).toBe(0);
+  });
+
+  it("leaves no trace of the credentials in the database files", (ctx) => {
+    if (!recorder.isAvailable()) return ctx.skip();
+    recordUnredacted();
+
+    recorder.redactStoredCredentials();
+    recorder.close();
+
+    const onDisk = fs
+      .readdirSync(dir)
+      .map((file) => fs.readFileSync(path.join(dir, file)).toString("latin1"))
+      .join("");
+    expect(onDisk).not.toContain("SECRET-TOKEN");
+    expect(onDisk).not.toContain("SECRET-SESSION");
+    expect(onDisk).not.toContain("SECRET-PASSWORD");
+    expect(onDisk).not.toContain("SECRET-JWT");
+  });
+});

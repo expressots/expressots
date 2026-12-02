@@ -288,7 +288,9 @@ export async function initializeStudio(
 
     studioEnabled = true;
 
-    logger().info(`Studio Agent listening on ws://localhost:${agentOptions.port}`);
+    // Report the interface the agent actually bound, not an assumed one.
+    const agentHost = process.env.EXPRESSOTS_STUDIO_HOST?.trim() || "127.0.0.1";
+    logger().info(`Studio Agent listening on ws://${agentHost}:${agentOptions.port}`);
 
     return true;
   } catch (error) {

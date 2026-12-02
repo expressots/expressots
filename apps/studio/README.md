@@ -80,6 +80,11 @@ Options:
 - `--src <path>` - Source directory to scan (default: ./src)
 - `--no-browser` - Don't open browser automatically
 
+The UI is served on `127.0.0.1`, so only this machine can open it. Set
+`EXPRESSOTS_STUDIO_UI_HOST` to serve it on another interface. If the agent
+requires a token (see the agent's README), add `?token=<value>` to the Agent
+URL in Settings.
+
 ### `info`
 
 Show information about the current project including discovered routes.
