@@ -144,13 +144,17 @@ export class Studio {
 
   /** Connect to an existing agent running in the user's app */
   private async connectToAgent(): Promise<void> {
-    const agentUrl = `http://localhost:${this.config.agentPort}`;
+    // The agent binds 127.0.0.1 by default; name it explicitly so the probe
+    // does not depend on how `localhost` resolves on this machine.
+    const agentUrl = `http://127.0.0.1:${this.config.agentPort}`;
+    const token = process.env.EXPRESSOTS_STUDIO_TOKEN?.trim();
 
     return new Promise((resolve) => {
       const probe = SocketIOClient(agentUrl, {
         transports: ["websocket"],
         reconnection: false,
         timeout: 3000,
+        ...(token ? { auth: { token } } : {}),
       });
       this.agentClient = probe;
 

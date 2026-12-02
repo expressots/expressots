@@ -10,6 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
+import { ensureStudioDirIgnored } from "../access/studio-dir.js";
 
 const CONFIG_DIR = ".studio";
 const CONFIG_FILE = "config.json";
@@ -56,6 +57,7 @@ export function resolveInstallId(explicitId?: string): string {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
+    ensureStudioDirIgnored(dir);
 
     // Merge with existing config if present (don't clobber other keys)
     let existing: Record<string, unknown> = {};

@@ -142,6 +142,34 @@ export interface AgentConfig {
   installId: string;
   /** Port for the agent WebSocket server */
   port: number;
+  /**
+   * Interface the agent WebSocket server binds to. Defaults to
+   * `127.0.0.1`, so only this machine can connect. Falls back to
+   * `EXPRESSOTS_STUDIO_HOST`. Set `0.0.0.0` only when Studio must reach
+   * the agent across a container or VM boundary; a token is then
+   * mandatory (see {@link AgentConfig.authToken}).
+   */
+  host: string;
+  /**
+   * Shared secret a client must present to connect. Optional on a
+   * loopback host. On any other host one is required, and generated and
+   * printed at start-up when not provided. Falls back to
+   * `EXPRESSOTS_STUDIO_TOKEN`.
+   */
+  authToken?: string;
+  /**
+   * Browser origins allowed to connect besides loopback ones, e.g.
+   * `https://studio.internal.example`. Falls back to the comma-separated
+   * `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS`.
+   */
+  allowedOrigins: string[];
+  /**
+   * Replace credential headers (`Authorization`, `Cookie`, `Set-Cookie`,
+   * API-key headers) and cookie values with a placeholder before an
+   * exchange is recorded. Defaults to `true`; `EXPRESSOTS_STUDIO_REDACT=false`
+   * turns it off, which is what replaying authenticated requests needs.
+   */
+  redactSecrets: boolean;
   /** Path to store SQLite database */
   dbPath: string;
   /** Enable request/response recording */
@@ -403,6 +431,9 @@ export const defaultAgentConfig: AgentConfig = {
   mode: "development",
   installId: "",
   port: 3334,
+  host: "127.0.0.1",
+  allowedOrigins: [],
+  redactSecrets: true,
   dbPath: ".studio/studio.db",
   enableRecording: true,
   maxRecordedExchanges: 1000,

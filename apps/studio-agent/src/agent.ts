@@ -23,6 +23,20 @@ import { SecurityEngine } from "./security/index.js";
 import { CoverageEngine } from "./coverage/index.js";
 import { buildOpenApiDocument, diffOpenApiSpec } from "./openapi/index.js";
 import { resolveInstallId } from "./identity/install-id.js";
+import {
+  type AccessPolicy,
+  extractHandshakeToken,
+  isOriginAllowed,
+  isRequestAllowed,
+  isTokenAccepted,
+  resolveAccessPolicy,
+} from "./access/access-policy.js";
+import {
+  isRedacted,
+  redactBody,
+  redactCookies,
+  redactHeaders,
+} from "./access/redaction.js";
 import * as fs from "node:fs";
 import type { FSWatcher } from "node:fs";
 import * as path from "node:path";
@@ -189,6 +203,9 @@ export class StudioAgent {
    */
   private metricsTimer: NodeJS.Timeout | null = null;
 
+  /** Bind address, origin and token rules for the WebSocket server. */
+  private readonly access: AccessPolicy;
+
   /**
    * Create an agent with the given configuration.
    *
@@ -197,10 +214,22 @@ export class StudioAgent {
    *   enabled, 1000 recorded exchanges, etc.).
    */
   constructor(config: Partial<AgentConfig> = {}) {
+    this.access = resolveAccessPolicy({
+      host: config.host,
+      authToken: config.authToken,
+      allowedOrigins: config.allowedOrigins,
+    });
+
     this.config = {
       mode: config.mode ?? "development",
       installId: resolveInstallId(config.installId || undefined),
       port: config.port ?? 3334,
+      host: this.access.host,
+      authToken: this.access.token ?? undefined,
+      allowedOrigins: this.access.allowedOrigins,
+      redactSecrets:
+        config.redactSecrets ??
+        process.env.EXPRESSOTS_STUDIO_REDACT !== "false",
       dbPath: config.dbPath ?? ".studio/studio.db",
       enableRecording: config.enableRecording ?? true,
       maxRecordedExchanges: config.maxRecordedExchanges ?? 1000,
@@ -270,6 +299,16 @@ export class StudioAgent {
     if (this.config.enableRecording) {
       try {
         await this.recorder.initialize();
+        if (this.recorder.isAvailable() && this.config.redactSecrets) {
+          // Exchanges recorded before redaction existed still hold
+          // credentials on disk; clean them once.
+          const cleaned = this.recorder.redactStoredCredentials();
+          if (cleaned > 0) {
+            console.warn(
+              `[studio-agent] Removed credentials from ${cleaned} previously recorded request/response entries.`,
+            );
+          }
+        }
         if (!this.recorder.isAvailable()) {
           this.config.enableRecording = false;
           console.warn(
@@ -1253,11 +1292,32 @@ export class StudioAgent {
       );
     });
 
+    // Who may connect is decided in `access/access-policy.ts`: the origin
+    // gate here (every handshake and upgrade), the token gate just below.
     this.io = new SocketIOServer(this.httpServer, {
       cors: {
-        origin: "*",
+        origin: (origin, callback) => {
+          callback(
+            null,
+            origin === undefined || isOriginAllowed(origin, this.access),
+          );
+        },
         methods: ["GET", "POST"],
       },
+      allowRequest: (req, callback) => {
+        const allowed = isRequestAllowed(req.headers, this.access);
+        callback(allowed ? null : "Origin not allowed", allowed);
+      },
+    });
+
+    this.io.use((socket, next) => {
+      if (
+        isTokenAccepted(extractHandshakeToken(socket.handshake), this.access)
+      ) {
+        next();
+        return;
+      }
+      next(new Error("Studio agent: missing or invalid token"));
     });
 
     this.io.on("connection", (socket) => {
@@ -1668,7 +1728,22 @@ export class StudioAgent {
       });
     });
 
-    await this.listenWithRetry(this.httpServer, this.config.port);
+    await this.listenWithRetry(
+      this.httpServer,
+      this.config.port,
+      this.access.host,
+    );
+
+    if (this.access.tokenGenerated) {
+      // Bound beyond loopback with no token configured: one was generated
+      // so the socket is never open to the network. It has to be shown
+      // once, or nobody could connect.
+      console.warn(
+        `[studio-agent] Listening on ${this.access.host}:${this.config.port}, which other machines can reach.\n` +
+          `[studio-agent] A connection token was generated for this run: ${this.access.token}\n` +
+          "[studio-agent] Add it to the agent URL in Studio (?token=…), or set EXPRESSOTS_STUDIO_TOKEN to choose your own.",
+      );
+    }
   }
 
   /**
@@ -1685,6 +1760,7 @@ export class StudioAgent {
   private async listenWithRetry(
     server: HttpServer,
     port: number,
+    host: string,
     attempts = 5,
     initialDelayMs = 250,
   ): Promise<void> {
@@ -1692,7 +1768,7 @@ export class StudioAgent {
 
     for (let i = 1; i <= attempts; i++) {
       try {
-        await this.listenOnce(server, port);
+        await this.listenOnce(server, port, host);
         return;
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
@@ -1710,7 +1786,11 @@ export class StudioAgent {
   }
 
   /** Single attempt — resolves on `listening`, rejects on `error`. */
-  private listenOnce(server: HttpServer, port: number): Promise<void> {
+  private listenOnce(
+    server: HttpServer,
+    port: number,
+    host: string,
+  ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const onError = (err: Error) => {
         server.removeListener("listening", onListening);
@@ -1722,7 +1802,8 @@ export class StudioAgent {
       };
       server.once("error", onError);
       server.once("listening", onListening);
-      server.listen(port);
+      // Always pass the host: without it Node binds every interface.
+      server.listen(port, host);
     });
   }
 
@@ -1873,6 +1954,11 @@ export class StudioAgent {
         ) {
           continue;
         }
+        // A redacted credential cannot be replayed; sending the
+        // placeholder would only produce a misleading auth failure.
+        if (isRedacted(v)) {
+          continue;
+        }
         replayHeaders[k] = String(v);
       }
 
@@ -1894,6 +1980,20 @@ export class StudioAgent {
         parsedBody = responseBody;
       }
 
+      // The original was redacted when it was recorded. Redact the replay
+      // the same way, so the comparison shows real differences only and
+      // a fresh credential is not handed back.
+      let replayResponseHeaders: Record<string, string> = Object.fromEntries(
+        response.headers.entries(),
+      );
+      if (this.config.redactSecrets) {
+        replayResponseHeaders = redactHeaders(replayResponseHeaders) as Record<
+          string,
+          string
+        >;
+        parsedBody = redactBody(parsedBody);
+      }
+
       socket.emit("message", {
         type: "replay_result",
         timestamp: Date.now(),
@@ -1903,7 +2003,7 @@ export class StudioAgent {
           replay: {
             statusCode: response.status,
             statusMessage: response.statusText,
-            headers: Object.fromEntries(response.headers.entries()),
+            headers: replayResponseHeaders,
             body: parsedBody,
             duration: replayDuration,
           },
@@ -2233,14 +2333,18 @@ export class StudioAgent {
       const traceId = (req.headers["x-trace-id"] as string) || "";
 
       // Record request
+      const redact = this.config.redactSecrets;
+      const requestHeaders = normalizeHeaders(req.headers);
       const recordedRequest = this.recorder.recordRequest(
         req.method as HttpMethod,
         req.path,
         req.originalUrl || req.url,
-        normalizeHeaders(req.headers),
+        redact
+          ? (redactHeaders(requestHeaders) as Record<string, string>)
+          : requestHeaders,
         req.query || {},
-        req.body,
-        req.cookies,
+        redact ? redactBody(req.body) : req.body,
+        redact ? redactCookies(req.cookies) : req.cookies,
         traceId,
       );
 
@@ -2277,12 +2381,15 @@ export class StudioAgent {
             parsedBody = responseBody;
           }
 
+          const responseHeaders = res.getHeaders() as Record<string, string>;
           this.recorder.recordResponse(
             recordedRequest.id,
             res.statusCode,
             res.statusMessage || "",
-            res.getHeaders() as Record<string, string>,
-            parsedBody,
+            redact
+              ? (redactHeaders(responseHeaders) as Record<string, string>)
+              : responseHeaders,
+            redact ? redactBody(parsedBody) : parsedBody,
             duration,
             traceId,
           );

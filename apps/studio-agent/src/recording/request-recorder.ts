@@ -6,6 +6,12 @@
 import * as fs from "fs";
 import * as path from "path";
 import { randomUUID } from "crypto";
+import { ensureStudioDirIgnored } from "../access/studio-dir.js";
+import {
+  redactBody,
+  redactCookies,
+  redactHeaders,
+} from "../access/redaction.js";
 import type {
   RecordedRequest,
   RecordedResponse,
@@ -198,6 +204,7 @@ export class RequestRecorder {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
+    ensureStudioDirIgnored(dir);
 
     this.db = new sqlite.DatabaseSync(this.dbPath);
     this.db.exec("PRAGMA journal_mode = WAL");
@@ -688,6 +695,103 @@ export class RequestRecorder {
       `);
       deleteStmt.run(deleteCount);
     }
+  }
+
+  /**
+   * Remove credentials from exchanges that are already stored.
+   *
+   * New exchanges are redacted before they reach the recorder; this
+   * covers the ones written by a version that did not redact. Header,
+   * cookie and JSON body values are replaced in place, then the database
+   * is compacted
+   * so the previous values do not linger in the write-ahead log or in
+   * freed pages. Safe to call on every start: once everything is
+   * redacted it changes nothing.
+   *
+   * @returns The number of request and response rows rewritten.
+   */
+  redactStoredCredentials(): number {
+    const db = this.db;
+    if (!db) return 0;
+
+    const parse = <T>(json: string | null | undefined): T | undefined => {
+      if (!json) return undefined;
+      try {
+        return JSON.parse(json) as T;
+      } catch {
+        return undefined;
+      }
+    };
+
+    let rewritten = 0;
+
+    // A stored body is JSON text; one that is not an object or array
+    // comes back from `redactBody` unchanged.
+    const cleanBody = (json: string | null): string | null => {
+      const body = parse<unknown>(json);
+      return body === undefined ? json : JSON.stringify(redactBody(body));
+    };
+
+    const requests = db
+      .prepare("SELECT id, headers, cookies, body FROM requests")
+      .all() as Array<{
+      id: string;
+      headers: string;
+      cookies: string | null;
+      body: string | null;
+    }>;
+    const updateRequest = db.prepare(
+      "UPDATE requests SET headers = ?, cookies = ?, body = ? WHERE id = ?",
+    );
+    for (const row of requests) {
+      const headers = parse<Record<string, unknown>>(row.headers);
+      const cookies = parse<Record<string, string>>(row.cookies);
+      const nextHeaders = headers
+        ? JSON.stringify(redactHeaders(headers))
+        : row.headers;
+      const nextCookies = cookies
+        ? JSON.stringify(redactCookies(cookies))
+        : row.cookies;
+      const nextBody = cleanBody(row.body);
+      if (
+        nextHeaders !== row.headers ||
+        nextCookies !== row.cookies ||
+        nextBody !== row.body
+      ) {
+        updateRequest.run(nextHeaders, nextCookies, nextBody, row.id);
+        rewritten++;
+      }
+    }
+
+    const responses = db
+      .prepare("SELECT id, headers, body FROM responses")
+      .all() as Array<{ id: string; headers: string; body: string | null }>;
+    const updateResponse = db.prepare(
+      "UPDATE responses SET headers = ?, body = ? WHERE id = ?",
+    );
+    for (const row of responses) {
+      const headers = parse<Record<string, unknown>>(row.headers);
+      const nextHeaders = headers
+        ? JSON.stringify(redactHeaders(headers))
+        : row.headers;
+      const nextBody = cleanBody(row.body);
+      if (nextHeaders !== row.headers || nextBody !== row.body) {
+        updateResponse.run(nextHeaders, nextBody, row.id);
+        rewritten++;
+      }
+    }
+
+    if (rewritten > 0) {
+      try {
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+        db.exec("VACUUM");
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      } catch {
+        // Compaction is best-effort; the rows themselves are already clean.
+      }
+    }
+
+    return rewritten;
   }
 
   /**

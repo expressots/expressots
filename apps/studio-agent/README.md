@@ -78,8 +78,52 @@ interface AgentConfig {
 
   /** Express app instance for runtime route scanning */
   expressApp?: any;
+
+  /** Interface the WebSocket server binds to (default: '127.0.0.1') */
+  host: string;
+
+  /** Shared secret clients must present (optional on loopback) */
+  authToken?: string;
+
+  /** Extra browser origins allowed to connect (default: []) */
+  allowedOrigins: string[];
+
+  /** Redact credentials in recorded headers, cookies and JSON bodies (default: true) */
+  redactSecrets: boolean;
 }
 ```
+
+## Network access
+
+The agent serves recorded requests, logs and your application's structure, so
+it only accepts local connections by default.
+
+| Setting          | Environment variable                | Default     |
+| ---------------- | ----------------------------------- | ----------- |
+| `host`           | `EXPRESSOTS_STUDIO_HOST`            | `127.0.0.1` |
+| `authToken`      | `EXPRESSOTS_STUDIO_TOKEN`           | none        |
+| `allowedOrigins` | `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS` | none        |
+| `redactSecrets`  | `EXPRESSOTS_STUDIO_REDACT`          | `true`      |
+
+- **Bind address.** The server listens on loopback. To reach the agent across a
+  container or VM boundary, set `EXPRESSOTS_STUDIO_HOST=0.0.0.0`.
+- **Token.** Optional on loopback. On any other host a token is required; if
+  none is set, one is generated at start-up and printed once. Pass it from
+  Studio by adding `?token=<value>` to the agent URL in Settings, or from a
+  Socket.IO client with `auth: { token }`.
+- **Browser origins.** Pages served from `localhost`, `127.0.0.1` or `[::1]`
+  may connect. Any other origin has to be listed in
+  `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS` (comma-separated).
+- **Redaction.** Before an exchange is recorded, credentials are replaced with
+  `[REDACTED]`: the values of `Authorization`, `Cookie`, `Set-Cookie` and
+  API-key headers, all cookie values, and well-known credential fields in JSON
+  bodies (`password`, `token`, `access_token`, `client_secret`, `apiKey` and
+  similar), in requests and responses. Exchanges recorded by an earlier
+  version are cleaned the first time the agent starts. Replaying a recorded
+  request therefore sends it without those values. Set
+  `EXPRESSOTS_STUDIO_REDACT=false` to record everything as sent.
+- **Local state.** The agent writes a `.gitignore` into `.studio/` so the
+  recording database is not committed.
 
 ## Components
 
