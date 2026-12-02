@@ -9,21 +9,46 @@ onlyBuiltDependencies:
 # Keys with `@<major>` scope a floor to one major so a parent on an older
 # line is not silently moved onto an incompatible release.
 overrides:
-  brace-expansion: ">=5.0.9"
+  brace-expansion: ">=5.0.12"
   "@opentelemetry/core": ">=2.8.0"
   "@opentelemetry/propagator-jaeger": ">=2.9.0"
-  "@hono/node-server": ">=2.0.5"
+  "@hono/node-server": ">=2.1.6"
   # express 5.2.1 pins qs below the fix for the arrayLimit bypass
-  "qs": "^6.16.0"
+  "qs": "^6.16.1"
   # vite's postcss pins nanoid 3.3.16; predictable-ID fix landed in 3.3.18
   "nanoid@3": "^3.3.18"
   # istanbul/read-yaml-file (3.x) and changesets/eslint/cosmiconfig (4.x)
   "js-yaml@3": "^3.15.2"
   "js-yaml@4": "^4.3.2"
   # ajv 8 pins fast-uri below the patched release
-  "fast-uri": "^3.1.6"
+  "fast-uri": "^3.1.9"
   # @modelcontextprotocol/sdk and @hono/node-server resolve hono below 4.13.5
-  "hono": "^4.13.5"
-  # apps pin vitest ^4.1.7; 4.1.11 patches the mocker advisory (stay on 4.x)
-  "vitest@4": "^4.1.11"
-  "@vitest/mocker@4": "^4.1.11"
+  "hono": "^4.13.16"
+  # apps pin vitest ^4.1.7; 4.1.12 patches the mocker advisories (stay on 4.x)
+  "vitest@4": "^4.1.12"
+  "@vitest/mocker@4": "^4.1.12"
+  # glob 9 to 14.0.5 and minimatch 7 to 11.0.7 are only patched on the newest
+  # major. rimraf (via gaxios, typescript-eslint) still asks for older lines.
+  # glob 7 and minimatch 3 (eslint 8, jest 29) are not affected and stay.
+  "glob@>=9 <14.0.6": "^14.0.6"
+  "minimatch@>=7 <11.0.8": "^11.0.8"
+  # ts-jest
+  "handlebars": "^4.7.10"
+  # eslint, execa, foreground-child and others still resolve 7.0.x
+  "cross-spawn@7": "^7.1.0"
+  # express 5
+  "proxy-addr": "^2.0.8"
+  "body-parser@2": "^2.4.0"
+  # socket.io / socket.io-client
+  "engine.io": "^6.6.12"
+  "ws@8": "^8.23.0"
+  # @opentelemetry/sdk-node and auto-instrumentations-node
+  "@grpc/grpc-js": "^1.14.5"
+  "systeminformation": "^5.33.16"
+  # typedoc
+  "markdown-it": "^14.3.3"
+  # vite / postcss / tailwindcss 3
+  "source-map-js": "^1.2.2"
+  "postcss-selector-parser@6": "^6.1.5"
+  # @modelcontextprotocol/sdk > express-rate-limit
+  "ip-address": "^10.7.4"
