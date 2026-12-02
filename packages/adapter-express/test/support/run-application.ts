@@ -64,6 +64,8 @@ export interface ApplicationRun {
   env?: Record<string, string>;
   /** Packages the application has installed. */
   installed?: Array<string>;
+  /** JSON files the application leaves in its folder, to read back. */
+  collect?: Array<string>;
 }
 
 export interface ApplicationResult {
@@ -73,6 +75,8 @@ export interface ApplicationResult {
   status: number | null;
   /** Parsed content of `results.json`, when the application wrote one. */
   results: unknown;
+  /** Parsed content of each file named in `collect` that was written. */
+  collected: Record<string, unknown>;
 }
 
 /**
@@ -103,12 +107,21 @@ export function runApplication(run: ApplicationRun): ApplicationResult {
       timeout: 60_000,
       env: { ...env, NODE_ENV: "test", ...run.env },
     });
-    const saved = path.join(dir, "results.json");
+    const readJson = (name: string): unknown => {
+      const file = path.join(dir, name);
+      return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")) : undefined;
+    };
+    const collected: Record<string, unknown> = {};
+    for (const name of run.collect ?? []) {
+      const content = readJson(name);
+      if (content !== undefined) collected[name] = content;
+    }
     return {
       stdout: child.stdout,
       stderr: child.stderr,
       status: child.status,
-      results: fs.existsSync(saved) ? JSON.parse(fs.readFileSync(saved, "utf-8")) : undefined,
+      results: readJson("results.json"),
+      collected,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

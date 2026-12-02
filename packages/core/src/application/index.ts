@@ -11,5 +11,13 @@ export {
   LoadEnvSyncOptions,
 } from "./bootstrap.js";
 
+export {
+  isCheckRun,
+  reportCheckResult,
+  describeCheckFailure,
+  type CheckResult,
+  type CheckFailure,
+} from "./check-run.js";
+
 // Tombstones for names removed in v4; see removed-apis.ts.
 export { AppFactory } from "./removed-apis.js";

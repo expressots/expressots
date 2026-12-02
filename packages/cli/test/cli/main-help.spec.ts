@@ -40,6 +40,7 @@ describe("top-level help", () => {
 		"dev",
 		"build",
 		"prod",
+		"check",
 		"generate",
 		"containerize",
 		"cicd",
