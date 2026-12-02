@@ -213,3 +213,60 @@ describe("a check run of an application with a dependency nothing provides", () 
     expect(output).toContain("Code: EXP1001");
   });
 });
+
+// A micro API has no container, and reaches the port by another road.
+const microFunction = `
+import { micro } from "@expressots/adapter-express";
+import * as fs from "node:fs";
+
+const app = micro({ showBanner: false });
+app.get("/hello", () => ({ ok: true }));
+app.post("/hello", () => ({ ok: true }));
+
+app.listen(Number(process.env.PORT) || 0).then(() => {
+  // Reached only by a real start.
+  fs.writeFileSync("listening.marker", "");
+  setTimeout(() => process.exit(0), 200);
+});
+`;
+
+const microClass = `
+import { createMicroAPI } from "@expressots/adapter-express";
+import * as fs from "node:fs";
+
+const app = createMicroAPI();
+app.Route.get("/hello", (req: any, res: any) => res.json({ ok: true }));
+
+app.listen(Number(process.env.PORT) || 0).then(() => {
+  fs.writeFileSync("listening.marker", "");
+  setTimeout(() => process.exit(0), 200);
+});
+`;
+
+describe.each([
+  { name: "micro()", source: microFunction, routes: 2 },
+  { name: "createMicroAPI()", source: microClass, routes: 1 },
+])("a check run of an application built with $name", ({ source, routes }) => {
+  let run: ApplicationResult;
+
+  beforeAll(() => {
+    run = start(source, check);
+  }, 90_000);
+
+  it("exits with status 0 and reports the routes that registered", () => {
+    expect(run.status).toBe(0);
+    expect(run.results).toEqual({ ok: true, routes, durationMs: expect.any(Number) });
+    expect(run.stdout).toContain("No port was opened.");
+  });
+
+  it("does not listen", () => {
+    expect(run.collected["markers.json"]).toEqual([]);
+  });
+
+  it("listens when started for real", () => {
+    const real = start(source, {});
+
+    expect(real.status).toBe(0);
+    expect(real.collected["markers.json"]).toEqual(["listening.marker"]);
+  }, 90_000);
+});

@@ -8,6 +8,8 @@ jest.mock("@expressots/core", () => {
       warn = jest.fn();
       error = jest.fn();
     },
+    isCheckRun: () => false,
+    reportCheckResult: jest.fn(),
   };
 });
 
