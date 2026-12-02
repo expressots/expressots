@@ -756,6 +756,41 @@ describe("Custom Matchers", () => {
 
         expect(result.pass).toBe(true);
       });
+
+      it.each([
+        "application/json; charset=utf-8",
+        "application/problem+json",
+        "application/problem+json; charset=utf-8",
+        "application/vnd.api+json",
+      ])("should pass for a JSON body sent as %s", (contentType) => {
+        const response = createMockResponse({
+          contentType,
+          body: { status: 404 },
+        });
+
+        expect(expressoTSMatchers.toBeJSON(response).pass).toBe(true);
+      });
+
+      it.each(["text/html", "text/plain", "application/jsonl", ""])(
+        "should fail for a body sent as %p",
+        (contentType) => {
+          const response = createMockResponse({
+            contentType,
+            body: { status: 404 },
+          });
+
+          expect(expressoTSMatchers.toBeJSON(response).pass).toBe(false);
+        },
+      );
+
+      it("should fail for a JSON media type whose body is not an object", () => {
+        const response = createMockResponse({
+          contentType: "application/json",
+          body: "not parsed",
+        });
+
+        expect(expressoTSMatchers.toBeJSON(response).pass).toBe(false);
+      });
     });
 
     describe("toHaveBodyProperty", () => {
