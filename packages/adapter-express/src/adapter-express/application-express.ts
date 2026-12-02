@@ -31,6 +31,7 @@ import {
   BannerConfig,
   resolveBannerConfig,
   BannerData,
+  ClassValidatorAdapter,
 } from "@expressots/core";
 
 /**
@@ -47,6 +48,7 @@ import { interfaces, schemaToJsonSchema } from "@expressots/core";
 import { ExpressHandler, MiddlewareConfig } from "./application-express.types.js";
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
 import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
+import { ValidationService } from "./express-utils/validation-service.js";
 import { setEngineEjs, setEngineHandlebars, setEnginePug } from "./render/engine.js";
 import { AddressInfo } from "net";
 import {
@@ -581,10 +583,12 @@ export class AppExpress implements Server.IWebServer {
     // Pass ValidationService to InversifyExpressServer if validation is configured
     const validationConfig = (this.Middleware as Middleware).getValidationConfig?.();
     if (validationConfig) {
-      // `.js` extension required by NodeNext for ESM consumers; the
-      // CJS build accepts it unchanged.
-      const { ValidationService } = await import("./express-utils/validation-service.js");
-      const { ClassValidatorAdapter } = await import("@expressots/core");
+      // `ValidationService` and `ClassValidatorAdapter` are imported
+      // statically, at the top of the file. As dynamic imports they broke
+      // validation in the CJS build: `import("@expressots/core")` loads
+      // core's ESM build as a second copy of the framework, and Jest
+      // refuses any `import()` made by the code it runs, so an
+      // application that enables validation could not start in a test.
 
       const validationService = new ValidationService();
       validationService.enable(validationConfig);

@@ -50,6 +50,17 @@ export default defineConfig(
       "@typescript-eslint/await-thenable": "error",
       "@typescript-eslint/class-literal-property-style": "error",
       "@typescript-eslint/explicit-function-return-type": "error",
+      // This package ships a CJS build and an ESM build. From the CJS one,
+      // `import("@expressots/core")` loads core's ESM build: a second copy
+      // of the framework, with its own registries. Import it statically.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "ImportExpression[source.value=/^@expressots\\/(core|shared)$/]",
+          message:
+            "Import @expressots/core and @expressots/shared statically: a dynamic import from the CJS build loads a second copy of the package.",
+        },
+      ],
     },
   },
 );

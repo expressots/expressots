@@ -137,12 +137,16 @@
     "reflect-metadata": "0.2.2"
   },
   "peerDependencies": {
+    "class-transformer": ">=0.5.0",
     "class-validator": ">=0.14.0",
     "express": ">=5.0.0",
     "yup": ">=1.0.0",
     "zod": ">=3.22.0"
   },
   "peerDependenciesMeta": {
+    "class-transformer": {
+      "optional": true
+    },
     "class-validator": {
       "optional": true
     },
@@ -166,6 +170,8 @@
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
     "@types/node": "20.19.43",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
     "eslint": "10.16.0",
     "eslint-config-prettier": "10.1.9",
     "globals": "17.15.0",
