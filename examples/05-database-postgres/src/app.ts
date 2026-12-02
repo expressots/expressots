@@ -15,6 +15,9 @@ export class App extends AppExpress {
 
     async configureServices(): Promise<void> {
         this.Middleware.applyPreset("api");
+        // Every failure, a rejected body included, is answered as
+        // application/problem+json.
+        this.Middleware.setErrorHandler({ problemJson: true });
         this.Provider.register(PostgresProvider, Scope.Singleton);
     }
 

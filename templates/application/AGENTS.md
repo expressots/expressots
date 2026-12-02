@@ -40,7 +40,13 @@ ExpressoTS v4 application (opinionated layout). TypeScript, Express 5 under the 
 - New controllers/handlers must be registered in a module passed to
   `configContainer` in `src/app.ts` (or generated modules).
 - Tests in `test/`, using `createTestApp` + `setupExpressoTSMatchers`
-  from `@expressots/core`.
+  from `@expressots/core/testing`.
+- Request bodies are validated with a zod schema named in the decorator:
+  `@validatedBody(EchoSchema)` in `src/app.controller.ts` is the pattern.
+  `npx expressots g service <name>` writes the same for a new endpoint.
+- Errors are answered as `application/problem+json`
+  (`setErrorHandler({ problemJson: true })` in `src/app.ts`). Throw
+  `new AppError(message, status)` for a failure you expect.
 
 ## Errors and warnings
 
@@ -66,9 +72,9 @@ Three mistakes to avoid:
 - Write `@inject(Dep)` on every constructor parameter. `npm run dev` runs
   through tsx, which emits no decorator metadata, so a parameter typed only by
   its class fails there (EXP1002) and works after `npm run build`.
-- For a validated body write `@validatedBody(Dto)`, not `@body() dto: Dto`,
-  with `this.Middleware.addValidation()` in `configureServices` and
-  class-validator and class-transformer installed.
+- For a validated body write `@validatedBody(Schema)` with a zod schema, not
+  `@body() dto: SomeInterface`: an interface does not exist at runtime, so
+  nothing is checked against it.
 - Call `this.Middleware.parse()` in `configureServices`; without it `@body()`
   is `undefined` (EXP2001).
 

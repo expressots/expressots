@@ -389,7 +389,7 @@ export const writeTemplate = ({
 	outputPath: string;
 	template: {
 		path: string;
-		data: Record<string, string>;
+		data: Record<string, string | boolean>;
 	};
 }) => {
 	writeFileSync(
