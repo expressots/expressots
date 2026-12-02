@@ -27,6 +27,21 @@ export const frameworkErrorCodes = {
     summary:
       "The container cannot tell what to inject into a constructor parameter.",
   },
+  EXP2001: {
+    title: "Request body was not parsed",
+    summary:
+      "A handler asked for the request body, but no body parser handled the request.",
+  },
+  EXP3001: {
+    title: "Body type is unknown at runtime",
+    summary:
+      "Validation is on, but the build did not record the type of a handler's body, so the type's rules are not applied.",
+  },
+  EXP3002: {
+    title: "Validation package is not available",
+    summary:
+      "Validation is on, but a package it needs could not be loaded, so values are accepted unchecked.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

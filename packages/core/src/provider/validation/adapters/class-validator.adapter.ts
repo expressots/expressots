@@ -5,6 +5,7 @@
  * Adapter for class-validator library - wraps existing ValidateDTO logic
  */
 
+import { devWarning } from "../../../diagnostics/dev-warning.js";
 import { packageResolver } from "../../dto-validator/package-resolver.js";
 import { nodeRequire } from "../../../utils/node-require.js";
 import {
@@ -37,9 +38,7 @@ import {
  * const result = await adapter.validate(data, CreateUserDTO);
  * ```
  */
-export class ClassValidatorAdapter
-  implements IValidationAdapter<NewableFunction>
-{
+export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction> {
   readonly name = "class-validator";
   readonly priority = 100; // Highest priority - check first
 
@@ -93,6 +92,18 @@ export class ClassValidatorAdapter
 
     // If packages aren't available, skip validation (backward compatible)
     if (!this.classValidator || !this.classTransformer) {
+      const missing = [
+        this.classValidator ? "" : "class-validator",
+        this.classTransformer ? "" : "class-transformer",
+      ]
+        .filter(Boolean)
+        .join(" and ");
+      devWarning("EXP3002", () => ({
+        summary: `Validation skipped: ${missing} could not be loaded, so a value typed with a class-validator class is accepted unchecked.`,
+        details: {
+          fix: "install class-validator and class-transformer in the application.",
+        },
+      }));
       return { success: true, data };
     }
 

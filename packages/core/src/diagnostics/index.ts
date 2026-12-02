@@ -8,3 +8,8 @@ export {
   formatFrameworkError,
   type FrameworkErrorDetails,
 } from "./framework-error.js";
+export {
+  devWarning,
+  devWarningsEnabled,
+  type DevWarningText,
+} from "./dev-warning.js";
