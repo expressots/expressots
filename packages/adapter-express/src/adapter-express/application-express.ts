@@ -615,6 +615,14 @@ export class AppExpress implements Server.IWebServer {
       }
 
       expressServer.setValidationService(validationService);
+    } else {
+      // The application did not call addValidation(). A schema named in
+      // a decorator, as in @validatedBody(Schema), is applied all the
+      // same: the decorator says the value is validated. Nothing is
+      // inferred from types or field names in this state.
+      const validationService = new ValidationService();
+      validationService.enableExplicitOnly();
+      expressServer.setValidationService(validationService);
     }
 
     expressServer.setConfig((app: express.Application) => {

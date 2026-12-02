@@ -61,6 +61,11 @@ export const frameworkErrorCodes = {
     summary:
       "A value in the request broke a rule of the schema or class it is validated against.",
   },
+  EXP3004: {
+    title: "No validator can apply the schema",
+    summary:
+      "A decorator names a schema for a value, and no registered adapter can apply it, so the request is refused.",
+  },
   EXP4001: {
     title: "Port is in use",
     summary:
