@@ -244,9 +244,11 @@ function runGit(cwd: string, args: string[]): Promise<GitResult> {
   return new Promise<GitResult>((resolve) => {
     let child;
     try {
+      // No shell, on any platform. git is a program, not a script, so it
+      // needs none, and the command interpreter on Windows rewrites
+      // arguments: it drops the `^` of `<ref>^{commit}`.
       child = spawn('git', args, {
         cwd,
-        shell: process.platform === 'win32',
         env: process.env,
       });
     } catch (err) {
