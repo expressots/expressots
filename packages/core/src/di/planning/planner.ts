@@ -10,7 +10,12 @@ import {
   listMetadataForTarget,
   listRegisteredBindingsForServiceIdentifier,
 } from "../utils/serialization.js";
+import { FrameworkError } from "../../diagnostics/framework-error.js";
 import { Context } from "./context.js";
+import {
+  describeDependencyChain,
+  describeRequester,
+} from "./describe_request.js";
 import { Metadata } from "./metadata.js";
 import { Plan } from "./plan.js";
 import {
@@ -105,6 +110,7 @@ function _getActiveBindings(
     activeBindings,
     target,
     context.container,
+    parentRequest,
   );
 
   return activeBindings;
@@ -115,6 +121,7 @@ function _validateActiveBindingCount(
   bindings: Array<interfaces.Binding<unknown>>,
   target: interfaces.Target,
   container: interfaces.Container,
+  parentRequest: interfaces.Request | null = null,
 ): Array<interfaces.Binding<unknown>> {
   switch (bindings.length) {
     case BindingCount.NoBindingsAvailable:
@@ -130,7 +137,21 @@ function _validateActiveBindingCount(
           serviceIdentifierString,
           getBindings,
         );
-        throw new Error(msg);
+
+        // A chain of two (the requester and what it asked for) says nothing
+        // the "Requested by" line does not; show it when it is longer.
+        const chain = [
+          ...describeDependencyChain(parentRequest),
+          serviceIdentifierString,
+        ];
+        const isClass = typeof serviceIdentifier === "function";
+        throw new FrameworkError(msg, "EXP1001", {
+          requestedBy: describeRequester(parentRequest, target),
+          dependencyChain: chain.length > 2 ? chain : undefined,
+          fix: isClass
+            ? `add @provide(${serviceIdentifierString}) to the ${serviceIdentifierString} class, or bind it in a module. If it already has @provide, make sure its file is imported before the application starts.`
+            : `put @provide(${serviceIdentifierString}) on the class that implements it, or bind ${serviceIdentifierString} in a module. If a class already provides it, make sure its file is imported before the application starts.`,
+        });
       }
 
     case BindingCount.OnlyOneBindingAvailable:

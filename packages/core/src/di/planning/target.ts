@@ -13,6 +13,8 @@ class Target implements interfaces.Target {
   public identifier: string | symbol;
   public key!: string | symbol;
   public metadata!: Array<Metadata>;
+  /** Position of the constructor parameter this target stands for. */
+  public index?: number;
 
   public constructor(
     type: interfaces.TargetType,

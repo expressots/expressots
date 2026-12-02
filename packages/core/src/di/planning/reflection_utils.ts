@@ -1,3 +1,4 @@
+import { FrameworkError } from "../../diagnostics/framework-error.js";
 import { LazyServiceIdentifier } from "../annotation/lazy_service_identifier.js";
 import * as ERROR_MSGS from "../constants/error_msgs.js";
 import { TargetTypeEnum } from "../constants/literal_types.js";
@@ -99,8 +100,19 @@ function getConstructorArgsAsTarget(
     const isUnknownType = isObject || isFunction || isUndefined;
 
     if (!isBaseClass && isUnknownType) {
-      const msg = `${ERROR_MSGS.MISSING_INJECT_ANNOTATION} argument ${index} in class ${constructorName}.`;
-      throw new Error(msg);
+      throw new FrameworkError(
+        `${ERROR_MSGS.MISSING_INJECT_ANNOTATION} argument ${index} in class ${constructorName}.`,
+        "EXP1002",
+        {
+          // No type at all means the build emitted no decorator metadata.
+          // `Object` or `Function` means it did, but the declared type
+          // (an interface, a union, `any`) has no runtime value to match.
+          why: isUndefined
+            ? "the parameter's type is not available at runtime. This build does not emit decorator metadata: tsc does when emitDecoratorMetadata is on, while tsx and esbuild do not, so the same code can work in one and fail in the other."
+            : "the parameter's type has no runtime value to look up. An interface, a union or `any` is erased by the compiler.",
+          fix: `add @inject(<Type or token>) to argument ${index} of the ${constructorName} constructor.`,
+        },
+      );
     }
 
     const target = new Target(
@@ -109,6 +121,7 @@ function getConstructorArgsAsTarget(
       serviceIdentifier as interfaces.ServiceIdentifier,
     );
     target.metadata = targetMetadata;
+    target.index = index;
     return target;
   }
 

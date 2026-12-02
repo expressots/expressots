@@ -60,10 +60,7 @@ namespace interfaces {
   }
 
   export type ServiceIdentifier<T = unknown> =
-    | string
-    | symbol
-    | Newable<T>
-    | Abstract<T>;
+    string | symbol | Newable<T> | Abstract<T>;
 
   export interface Clonable<T> {
     clone(): T;
@@ -78,8 +75,9 @@ namespace interfaces {
     injectable: T,
   ) => void | Promise<void>;
 
-  export interface Binding<TActivated = unknown>
-    extends Clonable<Binding<TActivated>> {
+  export interface Binding<TActivated = unknown> extends Clonable<
+    Binding<TActivated>
+  > {
     id: number;
     moduleId: ContainerModuleBase["id"];
     activated: boolean;
@@ -211,6 +209,8 @@ namespace interfaces {
     name: QueryableString;
     identifier: string | symbol;
     metadata: Array<Metadata>;
+    /** Position of the constructor parameter, for constructor targets. */
+    index?: number;
     getNamedTag(): interfaces.Metadata<string> | null;
     getCustomTags(): Array<interfaces.Metadata> | null;
     hasTag(key: string | number | symbol): boolean;
@@ -368,8 +368,7 @@ namespace interfaces {
     onDeactivations: Lookup<BindingDeactivation<unknown>>;
   }
 
-  export interface ModuleActivationStore
-    extends Clonable<ModuleActivationStore> {
+  export interface ModuleActivationStore extends Clonable<ModuleActivationStore> {
     addDeactivation(
       moduleId: ContainerModuleBase["id"],
       serviceIdentifier: ServiceIdentifier<unknown>,
@@ -464,8 +463,7 @@ namespace interfaces {
   }
 
   export interface BindingWhenOnSyntax<T>
-    extends BindingWhenSyntax<T>,
-      BindingOnSyntax<T> {}
+    extends BindingWhenSyntax<T>, BindingOnSyntax<T> {}
 
   export interface BindingInSyntax<T> {
     inSingletonScope(): BindingWhenOnSyntax<T>;
@@ -475,8 +473,7 @@ namespace interfaces {
   }
 
   export interface BindingInWhenOnSyntax<T>
-    extends BindingInSyntax<T>,
-      BindingWhenOnSyntax<T> {}
+    extends BindingInSyntax<T>, BindingWhenOnSyntax<T> {}
 
   export interface BindingToSyntax<T> {
     to(constructor: Newable<T>): BindingInWhenOnSyntax<T>;
