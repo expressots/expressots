@@ -18,6 +18,12 @@ ExpressoTS v4 application (opinionated layout). TypeScript, Express 5 under the 
 - `npm run dev`: dev server with reload.
 - `npm run build` / `npm run prod`: compile to `dist/` and run it.
 - `npm test`, `npm run lint`, `npm run format`.
+- `npx expressots check`: starts the app up to the point of listening and
+  exits, status 0 or 1, without opening a port. Run it after changing
+  providers, `@inject` or modules. `--json` prints the result as one object.
+- `npx expressots inspect --json`: routes, providers, middleware, modules and
+  who depends on whom, read from source.
+- `EXPRESSOTS_LOG=json npm run dev`: one JSON object per log line.
 - `npx expressots g <schematic> <name>`: generate code
   (service, controller, usecase, dto, module, provider, entity,
   middleware, interceptor, event, handler, guard, config).
@@ -35,6 +41,30 @@ ExpressoTS v4 application (opinionated layout). TypeScript, Express 5 under the 
   `configContainer` in `src/app.ts` (or generated modules).
 - Tests in `test/`, using `createTestApp` + `setupExpressoTSMatchers`
   from `@expressots/core`.
+
+## Errors and warnings
+
+A framework error or development warning ends with a `Code: EXPnnnn` line, with
+a `Fix:` line above it.
+
+| Code    | What happened                                                         | Fix                                                     |
+| ------- | --------------------------------------------------------------------- | ------------------------------------------------------- |
+| EXP1001 | A class asked the container for a dependency nothing provides         | Put `@provide(X)` on the class, or bind it in a module  |
+| EXP1002 | The container cannot tell what to inject into a constructor parameter | Add `@inject(X)` to the parameter                       |
+| EXP2001 | `@body()` is `undefined` although the request carried a body          | Call `this.Middleware.parse()` in `configureServices()` |
+| EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime    | Use `@validatedBody(Dto)`                               |
+| EXP3002 | Validation is on, but class-validator or class-transformer is missing | Install both packages                                   |
+
+Three mistakes to avoid:
+
+- Write `@inject(Dep)` on every constructor parameter. `npm run dev` runs
+  through tsx, which emits no decorator metadata, so a parameter typed only by
+  its class fails there (EXP1002) and works after `npm run build`.
+- For a validated body write `@validatedBody(Dto)`, not `@body() dto: Dto`,
+  with `this.Middleware.addValidation()` in `configureServices` and
+  class-validator and class-transformer installed.
+- Call `this.Middleware.parse()` in `configureServices`; without it `@body()`
+  is `undefined` (EXP2001).
 
 ## Do not use v3 APIs
 

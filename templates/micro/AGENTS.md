@@ -21,6 +21,10 @@ ExpressoTS v4 micro API: single-file, functional style. No DI container by defau
 - `npm run dev`: dev server with reload.
 - `npm run build` / `npm run prod`: compile to `dist/` and run it.
 - `npm test`, `npm run lint`, `npm run format`.
+- `npx expressots check`: loads `src/api.ts`, registers its routes and exits,
+  status 0 or 1, without opening a port. `--json` prints the result as one
+  object.
+- `EXPRESSOTS_LOG=json npm run dev`: one JSON object per log line.
 
 ## Config
 

@@ -31,6 +31,44 @@ await bootstrap(App); // App extends AppExpress
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const app = await createTestApp(App)` then fluent `app.request()`.
 
+## Check your work (4.4+)
+
+- `npx expressots check`: starts the application up to the point of listening
+  and exits, status 0 or 1. No port is opened, so it is safe next to a running
+  dev server. Run it after changing providers, `@inject` or modules. `--json`
+  prints one JSON object with the error's code, requester and fix.
+- `npx expressots inspect --json`: routes, controllers, providers, middleware,
+  modules and who depends on whom, read from source. Needs `@expressots/studio`.
+- `EXPRESSOTS_LOG=json`: one JSON object per log line in any environment, with
+  the framework code as a `code` field.
+
+## Error codes
+
+A framework error or development warning ends with a `Code: EXPnnnn` line, with
+a `Fix:` line above it. Development warnings are off in production and with
+`EXPRESSOTS_DEV_WARNINGS=off`.
+
+| Code | What happened | Fix |
+| --- | --- | --- |
+| EXP1001 | A class asked the container for a dependency nothing provides | Put `@provide(X)` on the class, or bind it in a module, and make sure its file is imported before the application starts |
+| EXP1002 | The container cannot tell what to inject into a constructor parameter | Add `@inject(X)` to the parameter |
+| EXP2001 | `@body()` is `undefined` although the request carried a body | Call `this.Middleware.parse()` in `configureServices()`, or add a parser for the content type |
+| EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime, so its rules are not applied | Name the schema in the decorator: `@validatedBody(Dto)` |
+| EXP3002 | Validation is on, but class-validator or class-transformer could not be loaded, so values are accepted unchecked | Install both packages |
+
+## Three mistakes to avoid
+
+1. Leaving `@inject` off a constructor parameter. `expressots dev` runs the code
+   through tsx, which emits no decorator metadata, so a parameter typed only by
+   its class fails there (EXP1002) and works after `expressots build`. Write
+   `constructor(@inject(UserService) private readonly users: UserService)`.
+2. Expecting `@body() dto: CreateUserDto` to be validated. With
+   `this.Middleware.addValidation()` on, that works only in a build that emits
+   decorator metadata (EXP3001 otherwise). `@validatedBody(CreateUserDto)` works
+   in every build. It needs class-validator and class-transformer installed.
+3. Reading `@body()` without a body parser. Call `this.Middleware.parse()` in
+   `configureServices()`; without it the body is `undefined` (EXP2001).
+
 ## Do not use (removed or v3-only)
 
 - `AppFactory` (internal since 4.0; use `bootstrap`)
