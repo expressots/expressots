@@ -1,47 +1,83 @@
 /**
  * Cross-runtime synchronous `require()`.
  *
- * In the CJS build of this package, the per-module `require` function is
- * always available. In the ESM build, `require` is not in scope, so we
- * synthesize one with `node:module#createRequire` keyed on this file's
- * URL.
+ * This package ships a CJS build and an ESM build compiled from the same
+ * source, and only one of them has a `require` in scope. Optional peer
+ * dependencies (class-validator, zod and the like) still have to be loaded
+ * synchronously and only when present, so both builds need a working
+ * `require`.
  *
- * Both branches are guarded behind `eval(...)` so the bare identifiers
- * (`require` / `import.meta.url`) never appear in the AST that TypeScript
- * type-checks - the CJS build has no `import.meta` and the ESM build has
- * no `require`, so a static reference would fail in one or the other.
+ * Two anchors are used, in this order:
  *
- * Used for: optional peer-dependency lookups (class-validator, zod,
- * amqplib) and a handful of sync circular-dependency-avoidance loads
+ * 1. This package. In the CJS build that is the module's own `require`.
+ *    In the ESM build there is none, so one is created at the place this
+ *    package resolves to from the application. `import.meta.url` would be
+ *    the direct way to do that, but it cannot appear in source that also
+ *    compiles to CJS, and it cannot be reached through `eval` either:
+ *    `import.meta` is only valid in module code, and `eval` code is not.
+ * 2. The application's working directory, for a package the application
+ *    installed that is not reachable from this package's own location (a
+ *    strict package-manager layout does not hoist it).
+ *
+ * Used for: optional peer-dependency lookups and a handful of sync loads
  * inside the framework. For everything else, prefer a static `import`.
  */
 import { createRequire } from "node:module";
+import * as path from "node:path";
 
-let cached: NodeRequire | undefined;
+let moduleRequire: NodeRequire | undefined;
 
-function resolveRequire(): NodeRequire {
-  if (cached) return cached;
+/**
+ * A `require` that resolves from the application's working directory.
+ *
+ * Works in both builds, because it does not depend on a `require` being
+ * in scope. Not cached: the working directory can change.
+ *
+ * @internal
+ */
+export function appRequire(): NodeRequire {
+  // Anchored at a file in the directory, which need not exist. Not at the
+  // directory with a trailing slash: Node accepts that, but Jest's own
+  // `createRequire` takes the parent of whatever it is given, and would
+  // resolve from one level too high.
+  return createRequire(path.join(process.cwd(), "index.js"));
+}
 
-  // CJS path: `typeof require` is the only way to test for `require`
-  // without throwing a ReferenceError if it's absent. We hide the bare
-  // identifier inside `eval` so this file compiles in ESM scope too.
+/**
+ * The `require` anchored at this package, or `undefined` when there is
+ * none (ESM build, with this package not resolvable from the working
+ * directory). Only a found one is remembered, so a later call can still
+ * succeed.
+ */
+function resolveModuleRequire(): NodeRequire | undefined {
+  if (moduleRequire) return moduleRequire;
+
+  // CJS build: `typeof require` is the only way to test for `require`
+  // without a ReferenceError when it is absent. The bare identifier is
+  // hidden inside `eval` so this file also compiles in ESM scope.
   try {
     const cjs = eval(
       "typeof require !== 'undefined' ? require : null",
     ) as NodeRequire | null;
     if (cjs) {
-      cached = cjs;
-      return cached;
+      moduleRequire = cjs;
+      return moduleRequire;
     }
   } catch {
-    // Ignore - fall through to ESM path.
+    // Fall through to the ESM path.
   }
 
-  // ESM path: `import.meta.url` is only valid syntax in ESM; we hide it
-  // inside `eval` so the CJS build does not reject this file outright.
-  const url = eval("import.meta.url") as string;
-  cached = createRequire(url);
-  return cached;
+  // ESM build: anchor a require at this package's own location.
+  try {
+    moduleRequire = createRequire(appRequire().resolve("@expressots/core"));
+  } catch {
+    // Left unset: the caller falls back to the working directory.
+  }
+  return moduleRequire;
+}
+
+function isModuleNotFound(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "MODULE_NOT_FOUND";
 }
 
 /**
@@ -51,9 +87,17 @@ function resolveRequire(): NodeRequire {
  * @example
  *   const cv = nodeRequire("class-validator");
  *
- * @throws Whatever the underlying require throws (typically ENOENT for
- *   missing optional peer deps - callers should catch).
+ * @throws Whatever the underlying require throws (typically
+ *   `MODULE_NOT_FOUND` for a missing optional peer; callers should catch).
  */
 export function nodeRequire<T = unknown>(specifier: string): T {
-  return resolveRequire()(specifier) as T;
+  const own = resolveModuleRequire();
+  if (own) {
+    try {
+      return own(specifier) as T;
+    } catch (error) {
+      if (!isModuleNotFound(error)) throw error;
+    }
+  }
+  return appRequire()(specifier) as T;
 }
