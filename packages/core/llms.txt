@@ -75,6 +75,11 @@ a `Fix:` line above it. Development warnings are off in production and with
   message is sent only outside production.
 - With no error handler registered, the same document is sent outside
   production only. Production then answers with Express's HTML page.
+- An application built with `micro()` has no decorators. There it is
+  `app.setErrorHandler({ problemJson: true })`, and a body is validated by
+  middleware in front of the handler:
+  `app.post("/users", validateBody(Schema), (req) => ...)`, with `validateBody`
+  from `@expressots/adapter-express`.
 
 ## Three mistakes to avoid
 

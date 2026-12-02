@@ -54,6 +54,9 @@ export {
   getValidationMetadata,
   hasValidationMetadata,
 } from "./validation-decorators.js";
+
+// Validation for routes written as functions
+export { validateBody } from "./validate-body.js";
 export type {
   ValidationSchemaMetadata,
   SchemaType,

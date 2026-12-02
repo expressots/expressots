@@ -27,7 +27,8 @@
         "@expressots/adapter-express": "4.3.1",
         "@expressots/core": "4.3.1",
         "@expressots/shared": "4.3.1",
-        "express": "5.2.1"
+        "express": "5.2.1",
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "@eslint/js": "9.39.2",
