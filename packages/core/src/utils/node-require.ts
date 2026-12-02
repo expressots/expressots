@@ -26,7 +26,6 @@ function resolveRequire(): NodeRequire {
   // without throwing a ReferenceError if it's absent. We hide the bare
   // identifier inside `eval` so this file compiles in ESM scope too.
   try {
-    // eslint-disable-next-line no-eval
     const cjs = eval(
       "typeof require !== 'undefined' ? require : null",
     ) as NodeRequire | null;
@@ -40,7 +39,6 @@ function resolveRequire(): NodeRequire {
 
   // ESM path: `import.meta.url` is only valid syntax in ESM; we hide it
   // inside `eval` so the CJS build does not reject this file outright.
-  // eslint-disable-next-line no-eval
   const url = eval("import.meta.url") as string;
   cached = createRequire(url);
   return cached;

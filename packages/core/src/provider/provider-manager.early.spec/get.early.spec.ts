@@ -51,9 +51,9 @@ describe("ProviderManager.get() get method", () => {
       mockContainer.isBound.mockReturnValue(false);
 
       // Act & Assert: Call the get method and expect an error
-      expect(() =>
-        providerManager.get(mockServiceIdentifier as any),
-      ).toThrowError(`Provider ${mockServiceIdentifier} not registered`);
+      expect(() => providerManager.get(mockServiceIdentifier as any)).toThrow(
+        `Provider ${mockServiceIdentifier} not registered`,
+      );
       expect(mockContainer.isBound).toHaveBeenCalledWith(mockServiceIdentifier);
     });
 

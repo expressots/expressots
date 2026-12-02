@@ -30,7 +30,7 @@ export class PackageResolver {
         paths: [process.cwd()],
       });
 
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const packageModule = require(packagePath);
 
       if (typeof packageModule === "function") {
@@ -80,7 +80,7 @@ export class PackageResolver {
       const packagePath = require.resolve(`${packageName}/package.json`, {
         paths: [process.cwd()],
       });
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const pkg = require(packagePath);
       return pkg.version || null;
     } catch {

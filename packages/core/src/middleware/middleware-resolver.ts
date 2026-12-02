@@ -138,7 +138,7 @@ function resolveModule<T = unknown>(packageName: string): T | null {
   }
 
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require(packageName);
 
     // Handle various module export patterns:
@@ -218,7 +218,6 @@ function resolveModule<T = unknown>(packageName: string): T | null {
  */
 function middlewareResolver(
   middlewareName: RegisteredMiddlewareName | string,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ...options: Array<any>
 ): ExpressHandler | null {
   const packageName =
@@ -240,7 +239,6 @@ function middlewareResolver(
   }
 
   // Resolve the module (cached)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const middlewareFactory = resolveModule<any>(packageName);
 
   if (!middlewareFactory) {

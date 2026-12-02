@@ -209,7 +209,7 @@ describe("FileUpload() FileUpload method", () => {
 
       expect(() => {
         FileUpload(options, multerOptions as any);
-      }).toThrowError(
+      }).toThrow(
         new Report().error(
           "Invalid options provided for FileUpload.",
           StatusCode.InternalServerError,

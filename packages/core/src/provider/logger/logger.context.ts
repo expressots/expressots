@@ -282,7 +282,6 @@ export class ContextManager {
         column?: number;
       }> = [];
 
-      // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
       Error.prepareStackTrace = (_err, structuredStack): string => {
         for (const frame of structuredStack) {
           stack.push({
@@ -471,7 +470,7 @@ export class ContextManager {
  * @returns Class decorator
  */
 export function LogContext(contextName?: string): ClassDecorator {
-  // eslint-disable-next-line @typescript-eslint/ban-types
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
   return function (target: Function): void {
     // Store context name as metadata
     Reflect.defineMetadata("log:context", contextName || target.name, target);
@@ -484,7 +483,6 @@ export function LogContext(contextName?: string): ClassDecorator {
  * @returns Method decorator
  */
 export function LogMethod(contextName?: string): MethodDecorator {
-  // eslint-disable-next-line @typescript-eslint/ban-types, @typescript-eslint/explicit-function-return-type
   return function (
     _target: object,
     propertyKey: string | symbol,
@@ -493,7 +491,6 @@ export function LogMethod(contextName?: string): MethodDecorator {
     const originalMethod = descriptor.value;
     const methodName = contextName || String(propertyKey);
 
-    // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
     descriptor.value = function (...args: Array<unknown>): unknown {
       const className =
         Reflect.getMetadata("log:context", this.constructor) ||

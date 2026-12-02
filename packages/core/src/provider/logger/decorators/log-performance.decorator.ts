@@ -71,7 +71,6 @@ export function LogPerformance(options?: LogPerformanceOptions) {
 
     if (isAsync) {
       // Async method
-      // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
       descriptor.value = async function (
         ...args: Array<unknown>
       ): Promise<unknown> {
@@ -144,7 +143,7 @@ export function LogPerformance(options?: LogPerformanceOptions) {
       };
     } else {
       // Sync method
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/explicit-function-return-type
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       descriptor.value = function (...args: Array<any>): unknown {
         // Get logger instance
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
