@@ -122,6 +122,9 @@ it only accepts local connections by default.
   version are cleaned the first time the agent starts. Replaying a recorded
   request therefore sends it without those values. Set
   `EXPRESSOTS_STUDIO_REDACT=false` to record everything as sent.
+- **Request bodies.** The parsed request body is recorded once the request has
+  been handled, because the agent's middleware runs before the application's
+  body parser. Raw buffers are not recorded.
 - **Local state.** The agent writes a `.gitignore` into `.studio/` so the
   recording database is not committed.
 

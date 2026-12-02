@@ -24,6 +24,12 @@ export interface StudioConfig {
   /** Port the Studio UI HTTP server listens on. Default: 3333. */
   uiPort: number;
   /**
+   * Interface the Studio UI HTTP server binds to. Defaults to
+   * `127.0.0.1`, so the UI is reachable from this machine only. Falls
+   * back to `EXPRESSOTS_STUDIO_UI_HOST`.
+   */
+  uiHost: string;
+  /**
    * Port of the Studio Agent WebSocket server. In UI-only mode the Studio
    * probes this port for an agent running inside the user's app; in
    * standalone mode the embedded agent binds to it. Default: 3334.
@@ -81,6 +87,9 @@ export class Studio {
   constructor(config: Partial<StudioConfig> = {}) {
     this.config = {
       uiPort: config.uiPort ?? 3333,
+      uiHost:
+        config.uiHost ??
+        (process.env.EXPRESSOTS_STUDIO_UI_HOST?.trim() || "127.0.0.1"),
       agentPort: config.agentPort ?? 3334,
       dbPath: config.dbPath ?? ".studio/studio.db",
       srcPath: config.srcPath ?? "./src",
@@ -228,7 +237,8 @@ export class Studio {
     this.uiServer = createServer(this.uiApp);
 
     return new Promise((resolve, reject) => {
-      this.uiServer!.listen(this.config.uiPort, () => {
+      // Always pass the host: without it Node binds every interface.
+      this.uiServer!.listen(this.config.uiPort, this.config.uiHost, () => {
         resolve();
       });
 

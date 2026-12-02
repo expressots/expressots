@@ -22,8 +22,16 @@ the first time the agent starts. Replaying a recorded request sends it without
 those values. Set `EXPRESSOTS_STUDIO_REDACT=false` to keep the previous
 behaviour.
 
+Request bodies are now recorded. The agent's middleware runs ahead of the
+application's body parser, so the parsed body was never captured; it is now
+stored once the request has been handled, with the same redaction.
+
 The agent also writes a `.gitignore` into `.studio/`, and the project
 templates ignore that directory, so the recording database is not committed.
+
+The Studio UI server binds to `127.0.0.1` as well. Set
+`EXPRESSOTS_STUDIO_UI_HOST` to serve it on another interface. Settings now
+says how to pass a token in the agent URL.
 
 If you run Studio against an agent inside a container or VM, set
 `EXPRESSOTS_STUDIO_HOST=0.0.0.0` and pass the token from Studio by adding

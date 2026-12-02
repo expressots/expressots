@@ -698,6 +698,25 @@ export class RequestRecorder {
   }
 
   /**
+   * Set the body of a request that was recorded before its body was
+   * known. The agent's middleware runs ahead of the application's body
+   * parser, so the parsed body only exists once the request has been
+   * handled.
+   *
+   * @param requestId - Id returned by the matching `recordRequest()` call.
+   * @param body - Parsed request body.
+   */
+  updateRequestBody(requestId: string, body: unknown): void {
+    if (!this.db) return;
+    this.db
+      .prepare("UPDATE requests SET body = ? WHERE id = ?")
+      .run(
+        body === undefined || body === null ? null : JSON.stringify(body),
+        requestId,
+      );
+  }
+
+  /**
    * Remove credentials from exchanges that are already stored.
    *
    * New exchanges are redacted before they reach the recorder; this

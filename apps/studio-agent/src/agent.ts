@@ -2320,6 +2320,18 @@ export class StudioAgent {
       return out;
     };
 
+    // A parser that found nothing leaves `undefined` or `{}`; raw buffers
+    // are skipped because they do not serialise to anything readable.
+    const hasRecordableBody = (body: unknown): boolean => {
+      if (body === undefined || body === null || Buffer.isBuffer(body)) {
+        return false;
+      }
+      if (typeof body === "object" && !Array.isArray(body)) {
+        return Object.keys(body).length > 0;
+      }
+      return true;
+    };
+
     return (
       req: MiddlewareRequest,
       res: MiddlewareResponse,
@@ -2379,6 +2391,20 @@ export class StudioAgent {
             parsedBody = responseBody ? JSON.parse(responseBody) : undefined;
           } catch {
             parsedBody = responseBody;
+          }
+
+          // This middleware runs ahead of the application's body parser,
+          // so `req.body` was not set when the request was recorded. By
+          // now the chain has run; store the parsed body if there is one.
+          if (
+            recordedRequest.body === undefined &&
+            hasRecordableBody(req.body)
+          ) {
+            recordedRequest.body = redact ? redactBody(req.body) : req.body;
+            this.recorder.updateRequestBody(
+              recordedRequest.id,
+              recordedRequest.body,
+            );
           }
 
           const responseHeaders = res.getHeaders() as Record<string, string>;

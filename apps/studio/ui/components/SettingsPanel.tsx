@@ -107,7 +107,7 @@ export function SettingsPanel({ onClose }: Props) {
           <Section icon={Plug} title="Connection">
             <Field
               label="Agent URL"
-              hint="WebSocket URL of the running Studio Agent."
+              hint="WebSocket URL of the running Studio Agent. If the agent requires a token, add ?token=<value> to the URL."
             >
               <div className="flex gap-2">
                 <input

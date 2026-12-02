@@ -20,12 +20,30 @@ describe("Studio configuration", () => {
 
     expect(studio.getConfig()).toEqual({
       uiPort: 3333,
+      uiHost: "127.0.0.1",
       agentPort: 3334,
       dbPath: ".studio/studio.db",
       srcPath: "./src",
       serviceName: "expressots-app",
       standalone: false,
     });
+  });
+
+  it("takes the UI host from the environment when none is configured", () => {
+    const previous = process.env.EXPRESSOTS_STUDIO_UI_HOST;
+    process.env.EXPRESSOTS_STUDIO_UI_HOST = "0.0.0.0";
+    try {
+      expect(new Studio().getConfig().uiHost).toBe("0.0.0.0");
+      expect(new Studio({ uiHost: "127.0.0.1" }).getConfig().uiHost).toBe(
+        "127.0.0.1",
+      );
+    } finally {
+      if (previous === undefined) {
+        delete process.env.EXPRESSOTS_STUDIO_UI_HOST;
+      } else {
+        process.env.EXPRESSOTS_STUDIO_UI_HOST = previous;
+      }
+    }
   });
 
   it("merges partial overrides with defaults", () => {
