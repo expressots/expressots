@@ -317,6 +317,21 @@ describe.runIf(gitAvailable())('computeDiffCoverage (real git repo)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }, 30_000);
 
+  it('compares against the base ref it is given', async () => {
+    const { dir, file, git } = createRepository();
+    // Committed, so the working tree has no changes of its own: the line
+    // is found only by comparing against the commit before.
+    fs.writeFileSync(file, 'const a = 1;\nconst b = 22;\nconst c = 3;\n');
+    git(['commit', '-am', 'change b']);
+
+    const diff = await computeDiffCoverage(dir, coverageWithUncoveredLine(file, 2), 'HEAD~1');
+
+    expect(diff.base).toBe('HEAD~1');
+    expect(diff.files.map((f) => f.uncoveredChanged)).toEqual([[2]]);
+
+    fs.rmSync(dir, { recursive: true, force: true });
+  }, 30_000);
+
   it('reports unavailable outside a git repository', async () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cov-nogit-')));
     const diff = await computeDiffCoverage(tmp, []);
