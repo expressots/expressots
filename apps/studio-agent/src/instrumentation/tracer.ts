@@ -9,11 +9,7 @@ import {
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
 } from "@opentelemetry/semantic-conventions";
-import {
-  SpanProcessor,
-  ReadableSpan,
-  Span,
-} from "@opentelemetry/sdk-trace-node";
+import { SpanProcessor, ReadableSpan, Span } from "@opentelemetry/sdk-trace";
 import { trace, context, SpanKind, SpanStatusCode } from "@opentelemetry/api";
 import type { SpanInfo, TraceInfo } from "../types/index.js";
 
