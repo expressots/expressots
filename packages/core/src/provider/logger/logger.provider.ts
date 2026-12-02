@@ -1,6 +1,7 @@
 import { provideSingleton } from "../../decorator/scope-binding.js";
 import { IProvider } from "../provider-manager.js";
 import { LogLevel, parseLogLevel, shouldLog } from "./utils/log-levels.js";
+import { logFormatFromEnv } from "./utils/log-format.js";
 import { createLogEntry, LogTrace, LogEntry } from "./utils/log-entry.js";
 import { LoggerConfig, getDefaultLoggerConfig } from "./logger.config.js";
 import { ILogTransport } from "./transports/transport.interface.js";
@@ -596,7 +597,8 @@ class Logger implements IProvider {
    */
   private sendGroupedEntry(groupedEntry: GroupedLogEntry): void {
     const isStructured =
-      this.config.structured ?? process.env.NODE_ENV === "production";
+      logFormatFromEnv() === "json" ||
+      (this.config.structured ?? process.env.NODE_ENV === "production");
     const formatOptions = {
       redact:
         this.config.redaction?.enabled ?? process.env.NODE_ENV === "production",

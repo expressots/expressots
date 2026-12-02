@@ -3,6 +3,7 @@ import { LogEntry } from "../utils/log-entry.js";
 import { LogLevel, shouldLog } from "../utils/log-levels.js";
 import { formatDev, formatProd, FormatOptions } from "../logger.formatter.js";
 import { Redactor } from "../logger.redaction.js";
+import { logFormatFromEnv } from "../utils/log-format.js";
 
 /**
  * Decide whether ANSI color codes should be emitted by default.
@@ -18,8 +19,10 @@ import { Redactor } from "../logger.redaction.js";
  * Heroku, Docker, Kubernetes, etc. — which all capture stdout into a
  * non-TTY pipe — receive plain text by default, without users having
  * to configure anything.
+ *
+ * @internal Shared with the startup banner, which writes its own lines.
  */
-function detectColorsDefault(): boolean {
+export function detectColorsDefault(): boolean {
   const noColor = process.env.NO_COLOR;
   if (noColor !== undefined && noColor !== "") return false;
 
@@ -68,10 +71,15 @@ export class ConsoleTransport implements ILogTransport {
   }) {
     this.level = options?.level ?? LogLevel.DEBUG;
     this.enabled = options?.enabled ?? true;
+    // `EXPRESSOTS_LOG=json` wins over the options, `forDevelopment()`
+    // included: it is how a run asks for JSON without touching the code.
+    const json = logFormatFromEnv() === "json";
     this.structured =
-      options?.structured ?? process.env.NODE_ENV === "production";
-    this.colors = options?.colors ?? detectColorsDefault();
-    this.pretty = options?.pretty ?? process.env.NODE_ENV !== "production";
+      json || (options?.structured ?? process.env.NODE_ENV === "production");
+    this.colors = json ? false : (options?.colors ?? detectColorsDefault());
+    this.pretty = json
+      ? false
+      : (options?.pretty ?? process.env.NODE_ENV !== "production");
     // Enable redaction by default in production
     this.redact = options?.redact ?? process.env.NODE_ENV === "production";
     this.redactor = options?.redactor;

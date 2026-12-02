@@ -1,0 +1,116 @@
+// Runs a small application in its own Node process against the BUILT
+// packages (`lib/`), from a folder that has them installed.
+//
+// Some behaviour is decided outside what a test can reach from inside
+// Jest: which build of core is loaded, how it finds optional packages,
+// what the process writes to its output streams. Tests of that behaviour
+// start a real process with this helper. Build before running them on
+// their own; `pnpm test` does.
+
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as ts from "typescript";
+
+/** Root of the adapter-express package. */
+export const packageRoot = path.resolve(__dirname, "..", "..");
+
+/** What an application has installed by default, besides this package. */
+export const defaultInstalled = ["@expressots/core", "class-validator", "class-transformer"];
+
+/**
+ * Create a folder that has this package and `installed` in its
+ * `node_modules`, the way an application's folder does.
+ */
+export function createApplicationFolder(installed: Array<string> = defaultInstalled): string {
+  if (!fs.existsSync(path.join(packageRoot, "lib", "cjs", "index.js"))) {
+    throw new Error("lib/ is missing: build the package before running this test.");
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-app-"));
+  const link = (name: string, target: string): void => {
+    const destination = path.join(dir, "node_modules", name);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.symlinkSync(target, destination, "junction");
+  };
+  link("@expressots/adapter-express", packageRoot);
+  for (const name of installed) {
+    link(name, fs.realpathSync(path.join(packageRoot, "node_modules", name)));
+  }
+  return dir;
+}
+
+/** Compile application source as the framework's users compile theirs. */
+export function compileApplication(source: string, module: ts.ModuleKind): string {
+  return ts.transpileModule(source, {
+    compilerOptions: {
+      module,
+      target: ts.ScriptTarget.ES2021,
+      // Legacy decorators, with parameter types emitted so the class of
+      // a handler's parameter can be read at runtime.
+      experimentalDecorators: true,
+      emitDecoratorMetadata: true,
+      esModuleInterop: true,
+    },
+  }).outputText;
+}
+
+export interface ApplicationRun {
+  /** Files of the application, by name. */
+  files: Record<string, string>;
+  /** Arguments for `node`, run in the application's folder. */
+  command: Array<string>;
+  /** Environment variables added to this process's own. */
+  env?: Record<string, string>;
+  /** Packages the application has installed. */
+  installed?: Array<string>;
+}
+
+export interface ApplicationResult {
+  stdout: string;
+  stderr: string;
+  /** Exit status of the process, `null` when it was killed. */
+  status: number | null;
+  /** Parsed content of `results.json`, when the application wrote one. */
+  results: unknown;
+}
+
+/**
+ * Run an application to completion and collect what it wrote.
+ *
+ * The application starts from a file. `node -e` would not do: it defines
+ * `require` as a global, which hides faults that only show where there is
+ * none (an ES module).
+ */
+export function runApplication(run: ApplicationRun): ApplicationResult {
+  const dir = createApplicationFolder(run.installed);
+  try {
+    for (const [name, content] of Object.entries(run.files)) {
+      fs.writeFileSync(path.join(dir, name), content);
+    }
+    // The inner process must not think it is one of this run's workers,
+    // and must not inherit settings that change what it prints.
+    const {
+      JEST_WORKER_ID: _worker,
+      NO_COLOR: _noColor,
+      FORCE_COLOR: _forceColor,
+      EXPRESSOTS_LOG: _log,
+      ...env
+    } = process.env;
+    const child = spawnSync(process.execPath, run.command, {
+      cwd: dir,
+      encoding: "utf-8",
+      timeout: 60_000,
+      env: { ...env, NODE_ENV: "test", ...run.env },
+    });
+    const saved = path.join(dir, "results.json");
+    return {
+      stdout: child.stdout,
+      stderr: child.stderr,
+      status: child.status,
+      results: fs.existsSync(saved) ? JSON.parse(fs.readFileSync(saved, "utf-8")) : undefined,
+    };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
