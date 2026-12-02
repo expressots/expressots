@@ -17,6 +17,7 @@ import {
 	getExecCommand,
 } from "../utils/package-manager-commands";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
+import { getDescendantPids, waitForPidsToExit } from "../utils/process-tree";
 import {
 	RUNTIMES,
 	RUNTIME_ENV,
@@ -353,92 +354,6 @@ export const prodCommand: CommandModule<object, ProdCommandOptions> = {
 		await runCommand({ command: "prod", runtime: argv.runtime });
 	},
 };
-
-/**
- * Recursively collect the PIDs of every descendant of `rootPid`.
- *
- * `tsx --watch` exits immediately on SIGINT/SIGTERM and *abandons* the
- * server process it spawned, so the server is still running its graceful
- * shutdown after `tsx` is gone. To wait for it we snapshot the process
- * tree (while it's still attached to `tsx`) and later poll those PIDs.
- *
- * Returns an empty list on Windows (no `ps`) or if the lookup fails, in
- * which case the caller simply skips the wait.
- */
-function getDescendantPids(rootPid: number): Array<number> {
-	if (process.platform === "win32" || !rootPid || rootPid < 0) {
-		return [];
-	}
-
-	try {
-		const res = safeSpawnSync("ps", ["-A", "-o", "pid=,ppid="], {
-			encoding: "utf-8",
-		});
-		const out = res.stdout ? String(res.stdout) : "";
-
-		const childrenByParent = new Map<number, Array<number>>();
-		for (const line of out.split("\n")) {
-			const match = line.trim().match(/^(\d+)\s+(\d+)$/);
-			if (!match) continue;
-			const pid = Number(match[1]);
-			const ppid = Number(match[2]);
-			const siblings = childrenByParent.get(ppid) ?? [];
-			siblings.push(pid);
-			childrenByParent.set(ppid, siblings);
-		}
-
-		const descendants: Array<number> = [];
-		const stack = [rootPid];
-		while (stack.length > 0) {
-			const current = stack.pop() as number;
-			for (const child of childrenByParent.get(current) ?? []) {
-				descendants.push(child);
-				stack.push(child);
-			}
-		}
-		return descendants;
-	} catch {
-		return [];
-	}
-}
-
-/**
- * Check whether a process is still alive. `process.kill(pid, 0)` sends no
- * signal but performs the permission/existence check: ESRCH means gone,
- * EPERM means alive but owned by another user.
- */
-function isPidAlive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (err) {
-		return (err as NodeJS.ErrnoException).code === "EPERM";
-	}
-}
-
-/**
- * Resolve once every PID in `pids` has exited, or once `timeoutMs` elapses.
- */
-function waitForPidsToExit(
-	pids: Array<number>,
-	timeoutMs: number,
-): Promise<void> {
-	return new Promise((resolve) => {
-		if (pids.length === 0) {
-			resolve();
-			return;
-		}
-		const deadline = Date.now() + timeoutMs;
-		const poll = (): void => {
-			if (Date.now() >= deadline || !pids.some(isPidAlive)) {
-				resolve();
-				return;
-			}
-			setTimeout(poll, 50);
-		};
-		poll();
-	});
-}
 
 /**
  * Helper function to execute a command
