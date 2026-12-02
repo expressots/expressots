@@ -124,6 +124,45 @@ export function runApplication(run: ApplicationRun): ApplicationResult {
       collected,
     };
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeApplicationFolder(dir);
+  }
+}
+
+/** Block this thread for `ms` milliseconds. */
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Remove an application's folder once its process has exited.
+ *
+ * On Windows the folder stays locked for a moment after that: a
+ * development run watches it and keeps Studio's database in it, and
+ * removing it then fails with EBUSY. The removal is tried again every
+ * 100 ms, for up to 30 seconds. `rmSync` has options for this, but the
+ * wait they gave on Windows was too short to outlast the lock.
+ *
+ * A folder that is still locked after 30 seconds is held by something
+ * that should not be running, and that is reported as the failure it is.
+ */
+function removeApplicationFolder(dir: string): void {
+  const started = Date.now();
+  for (;;) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const locked = code === "EBUSY" || code === "EPERM" || code === "ENOTEMPTY";
+      if (!locked || Date.now() - started > 30_000) throw error;
+      pause(100);
+    }
+  }
+  const waited = Date.now() - started;
+  if (waited > 2_000) {
+    // Worth knowing about before it becomes a failure.
+    console.warn(
+      `Removing ${dir} took ${waited} ms: the folder stayed locked after its process exited.`,
+    );
   }
 }
