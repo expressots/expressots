@@ -14,11 +14,20 @@ jest.mock("../express-utils/utils.js", () => ({
 
 class AuthMiddleware {}
 
+/**
+ * These tests hand the application a made-up list of loaded controllers,
+ * with no module behind it, so it is told to serve whatever is loaded.
+ */
+function serveEveryLoadedController(app: AppExpress): AppExpress {
+  (app as unknown as { controllerSource: string }).controllerSource = "discovered";
+  return app;
+}
+
 describe("AppExpress.collectMiddlewareBindings() method", () => {
   let appExpress: AppExpress;
 
   beforeEach(() => {
-    appExpress = new AppExpress() as AppExpress;
+    appExpress = serveEveryLoadedController(new AppExpress() as AppExpress);
     (appExpress as unknown as { app: express.Application }).app = {
       use: jest.fn(),
     } as unknown as express.Application;

@@ -22,6 +22,7 @@ jest.mock("../express-utils/inversify-express-server", () => {
       setConfig: jest.fn(),
       setErrorConfig: jest.fn(),
       setProblemJson: jest.fn(),
+      setControllerSelection: jest.fn(),
       setValidationService: jest.fn(),
       build: jest.fn().mockReturnValue({
         set: jest.fn(),
@@ -122,6 +123,7 @@ describe("AppExpress.listen() method", () => {
       setConfig: jest.fn(),
       setErrorConfig: jest.fn(),
       setProblemJson: jest.fn(),
+      setControllerSelection: jest.fn(),
       setValidationService: jest.fn(),
       build: jest.fn().mockReturnValue(mockApp),
     }));

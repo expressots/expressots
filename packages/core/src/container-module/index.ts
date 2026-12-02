@@ -2,6 +2,7 @@ export {
   CreateModule,
   combineModules,
   createModule,
+  getModuleControllers,
   scope,
   type BindingsCallback,
   type SimpleBindingsCallback,

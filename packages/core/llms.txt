@@ -61,6 +61,7 @@ a `Fix:` line above it. Development warnings are off in production and with
 | EXP3003 | A value in the request broke a rule of its schema | Read `errors` in the response: each entry names the field and the rule |
 | EXP3004 | A decorator such as `@validatedBody(schema)` names a schema that no registered adapter can apply. class-validator classes, zod schemas and yup schemas work out of the box | Register an adapter for the library: `this.Middleware.addValidation({ adapters: [YourAdapter] })` |
 | EXP4001 | Another process is listening on the application's port. In development the framework stops it and takes the port; anywhere else the start fails | Stop the process named in the message, or start on another port with `PORT=<n>` |
+| EXP4002 | A class decorated with `@controller` is loaded and no module given to `configContainer()` lists it, so the start is refused. An application serves the controllers its modules list | Add it to a module: `CreateModule([XController])`, and give that module to `configContainer()` |
 
 ## Error responses (4.4+)
 

@@ -17,13 +17,22 @@ jest.mock("../express-utils/validation-decorators.js", () => ({
   getValidationMetadata: jest.fn(),
 }));
 
+/**
+ * These tests hand the application a made-up list of loaded controllers,
+ * with no module behind it, so it is told to serve whatever is loaded.
+ */
+function serveEveryLoadedController(app: AppExpress): AppExpress {
+  (app as unknown as { controllerSource: string }).controllerSource = "discovered";
+  return app;
+}
+
 describe("AppExpress.collectRouteSchemas() method", () => {
   let appExpress: AppExpress;
   let schemaSpy: jest.SpyInstance;
 
   beforeEach(async () => {
     const core = await import("@expressots/core");
-    appExpress = new AppExpress() as AppExpress;
+    appExpress = serveEveryLoadedController(new AppExpress() as AppExpress);
     (appExpress as unknown as { app: express.Application }).app = {
       use: jest.fn(),
     } as unknown as express.Application;

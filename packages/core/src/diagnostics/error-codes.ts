@@ -71,6 +71,11 @@ export const frameworkErrorCodes = {
     summary:
       "Another process is listening on the port the application was asked to listen on.",
   },
+  EXP4002: {
+    title: "Controller is in no module",
+    summary:
+      "A class decorated with @controller was loaded, and none of the modules given to configContainer() lists it.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

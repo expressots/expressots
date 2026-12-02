@@ -10,6 +10,51 @@ import { provide } from "../di/binding-decorator/index.js";
 export const BINDING_TYPE_METADATA_KEY = "binding-type";
 
 /**
+ * Where a module keeps the controllers it lists. It is a registered
+ * symbol on the module itself, not a map inside this file, so the list
+ * is found by whichever copy of the package asks for it: an application
+ * can load the ES module build while another package loads the CommonJS
+ * one.
+ */
+const MODULE_CONTROLLERS = Symbol.for("expressots.module.controllers");
+
+type ModuleWithControllers = ContainerModule & {
+  [MODULE_CONTROLLERS]?: ReadonlyArray<NewableFunction>;
+};
+
+function recordModuleControllers(
+  module: ContainerModule,
+  controllers: ReadonlyArray<NewableFunction>,
+): void {
+  Object.defineProperty(module, MODULE_CONTROLLERS, {
+    value: Object.freeze([...controllers]),
+    enumerable: false,
+    writable: false,
+    configurable: true,
+  });
+}
+
+/**
+ * The controllers a module lists.
+ *
+ * A module made with `CreateModule([...])` lists the controllers it was
+ * given, and one made with `combineModules(...)` lists those of every
+ * module in it. Any other container module lists none.
+ *
+ * The HTTP adapter serves the controllers of the modules an application
+ * loads, and only those.
+ *
+ * @param module - A container module.
+ * @returns The controller classes it lists, in the order they were given.
+ * @public API
+ */
+export function getModuleControllers(
+  module: ContainerModule,
+): ReadonlyArray<NewableFunction> {
+  return (module as ModuleWithControllers)?.[MODULE_CONTROLLERS] ?? [];
+}
+
+/**
  * Simple callback type for custom bindings.
  * Only requires the `bind` parameter - the most common use case.
  */
@@ -30,8 +75,7 @@ export type ExtendedBindingsCallback = (
  * Union type for bindings callbacks - supports both simple and extended signatures.
  */
 export type BindingsCallback =
-  | SimpleBindingsCallback
-  | ExtendedBindingsCallback;
+  SimpleBindingsCallback | ExtendedBindingsCallback;
 
 /**
  * Combines multiple ContainerModules into a single ContainerModule.
@@ -78,7 +122,7 @@ export type BindingsCallback =
 export function combineModules(
   ...modules: Array<ContainerModule>
 ): ContainerModule {
-  return new ContainerModule(
+  const combined = new ContainerModule(
     (
       bind: interfaces.Bind,
       unbind: interfaces.Unbind,
@@ -101,6 +145,11 @@ export function combineModules(
       }
     },
   );
+  recordModuleControllers(
+    combined,
+    modules.flatMap((module) => [...getModuleControllers(module)]),
+  );
+  return combined;
 }
 
 /**
@@ -390,7 +439,7 @@ export class BaseModule {
       bindings = customBindings;
     }
 
-    return new ContainerModule(
+    const module = new ContainerModule(
       (
         bind: interfaces.Bind,
         unbind: interfaces.Unbind,
@@ -416,6 +465,8 @@ export class BaseModule {
         }
       },
     );
+    recordModuleControllers(module, controllers);
+    return module;
   }
 }
 

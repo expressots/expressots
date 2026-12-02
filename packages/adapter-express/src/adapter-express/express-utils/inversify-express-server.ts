@@ -32,6 +32,8 @@ import { BaseMiddleware } from "./base-middleware.js";
 import {
   getControllersFromMetadata,
   getControllersFromContainer,
+  selectControllers,
+  type ControllerSelection,
   getControllerMetadata,
   getControllerMethodMetadata,
   getControllerParameterMetadata,
@@ -141,6 +143,7 @@ export class InversifyExpressServer {
   private _routingConfig: RoutingConfig;
   private _AuthProvider!: new () => AuthProvider;
   private _forceControllers: boolean;
+  private _controllerSelection: ControllerSelection | undefined;
   private _contentNegotiationService?: ContentNegotiationService;
   private _validationService?: ValidationService;
   private _problemJson = false;
@@ -214,6 +217,18 @@ export class InversifyExpressServer {
    *
    * @param enabled - Whether problem documents were asked for.
    */
+  /**
+   * Say which controllers this server registers: those the application's
+   * modules list, or every controller that is loaded. Without it every
+   * loaded controller is registered.
+   *
+   * @param selection - The listed controllers and what was asked for.
+   */
+  public setControllerSelection(selection: ControllerSelection): InversifyExpressServer {
+    this._controllerSelection = selection;
+    return this;
+  }
+
   public setProblemJson(enabled: boolean): InversifyExpressServer {
     this._problemJson = enabled;
     this._validationService?.setProblemJson(enabled);
@@ -402,7 +417,7 @@ export class InversifyExpressServer {
     // Initialize interceptor system if not already bound
     this.initializeInterceptorSystem();
 
-    const constructors = getControllersFromMetadata();
+    const constructors = selectControllers(getControllersFromMetadata(), this._controllerSelection);
 
     constructors.forEach((constructor) => {
       const { name } = constructor as { name: string };
