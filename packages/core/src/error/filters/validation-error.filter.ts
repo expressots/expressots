@@ -3,6 +3,7 @@ import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
 import { Catch } from "../exception-filter-decorators.js";
 import { ValidationError } from "../validation.error.js";
+import { errorTypeUri } from "../error-type.js";
 
 /**
  * Built-in exception filter for ValidationError instances.
@@ -14,7 +15,7 @@ export class ValidationErrorFilter extends BaseExceptionFilter {
     this.logError(exception, context);
 
     const response = {
-      type: "https://expressots.dev/errors/validation-failed",
+      type: errorTypeUri("validation-failed"),
       title: "Validation Failed",
       status: StatusCode.BadRequest,
       instance: context.request.path,

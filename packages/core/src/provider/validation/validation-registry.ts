@@ -12,6 +12,7 @@ import {
   ValidationOptions,
   ValidationResult,
 } from "./validation.interface.js";
+import { errorTypeUri } from "../../error/error-type.js";
 
 /**
  * Central registry for validation adapters
@@ -211,7 +212,7 @@ export class ValidationRegistry {
 
       case "rfc7807":
         return {
-          type: "https://expressots.com/errors/validation",
+          type: errorTypeUri("validation-failed"),
           title: "Validation Failed",
           status: 400,
           detail: `${errors.length} validation error(s) occurred`,

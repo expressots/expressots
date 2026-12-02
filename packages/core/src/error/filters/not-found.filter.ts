@@ -3,6 +3,7 @@ import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
 import { Catch } from "../exception-filter-decorators.js";
 import { NotFoundError } from "../not-found.error.js";
+import { errorTypeUri } from "../error-type.js";
 
 /**
  * Built-in exception filter for NotFoundError instances.
@@ -14,7 +15,7 @@ export class NotFoundFilter extends BaseExceptionFilter {
     this.logError(exception, context);
 
     const response = {
-      type: "https://expressots.dev/errors/not-found",
+      type: errorTypeUri("not-found"),
       title: exception.message || "Resource not found",
       status: StatusCode.NotFound,
       instance: context.request.path,

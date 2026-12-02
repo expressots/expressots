@@ -13,7 +13,9 @@ describe("AppError.unauthorized() unauthorized static method", () => {
       expect(error).toBeInstanceOf(AppError);
       expect(error.message).toBe("Unauthorized");
       expect(error.statusCode).toBe(StatusCode.Unauthorized);
-      expect(error.type).toBe("https://expressots.dev/errors/unauthorized");
+      expect(error.type).toBe(
+        "https://doc.expresso-ts.com/docs/errors/unauthorized",
+      );
     });
 
     it("should create Unauthorized error with custom message", () => {

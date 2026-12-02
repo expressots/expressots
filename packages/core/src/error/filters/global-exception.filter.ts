@@ -2,6 +2,7 @@ import { StatusCode } from "../status-code.js";
 import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
 import { Catch } from "../exception-filter-decorators.js";
+import { errorTypeUri } from "../error-type.js";
 
 /**
  * Global exception filter that catches all unhandled exceptions.
@@ -17,7 +18,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
       process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
 
     const response: Record<string, unknown> = {
-      type: "https://expressots.dev/errors/internal-server-error",
+      type: errorTypeUri("internal-server-error"),
       title: isDevelopment ? exception.message : "An unexpected error occurred",
       status: StatusCode.InternalServerError,
       instance: context.request.path,

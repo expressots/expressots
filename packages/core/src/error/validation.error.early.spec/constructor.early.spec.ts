@@ -21,7 +21,7 @@ describe("ValidationError() ValidationError constructor", () => {
       expect(error.message).toBe("Validation failed");
       expect(error.statusCode).toBe(StatusCode.UnprocessableEntity);
       expect(error.type).toBe(
-        "https://expressots.dev/errors/validation-failed",
+        "https://doc.expresso-ts.com/docs/errors/validation-failed",
       );
       expect(error.errors).toEqual(errors);
       expect(error.validationErrors).toEqual(errors);

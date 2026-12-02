@@ -94,7 +94,7 @@ describe("cloudflareAdapter request bodies", () => {
     // only inside listen(). The adapter's plain {"error":"Not Found"} remains
     // as defence in depth for apps that are not micro apps.
     expect(await response.json()).toMatchObject({
-      type: "https://expressots.dev/errors/not-found",
+      type: "https://doc.expresso-ts.com/docs/errors/not-found",
       title: "Route Not Found",
       status: 404,
       detail: "Route 'POST /missing' does not exist",

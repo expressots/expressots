@@ -7,6 +7,7 @@
  */
 
 import { ValidationFieldError } from "./validation.interface.js";
+import { errorTypeUri } from "../../error/error-type.js";
 
 /**
  * Error format options
@@ -136,7 +137,7 @@ export class HelpfulErrorFormatter {
     errors: Array<ValidationFieldError>,
   ): FormattedErrorResponse {
     return {
-      type: "https://expressots.com/errors/validation",
+      type: errorTypeUri("validation-failed"),
       title: "Validation Failed",
       status: 400,
       detail: this.getSummary(errors),

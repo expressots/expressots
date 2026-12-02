@@ -1,4 +1,5 @@
 import { StatusCode } from "./status-code.js";
+import { errorTypeUri, errorTypeUriForStatus } from "./error-type.js";
 
 /**
  * Validation error structure for detailed validation failures
@@ -173,8 +174,7 @@ class AppError extends Error {
     this.errorCode = options?.errorCode;
     this.details = options?.details;
     this.instance = options?.instance;
-    this.type =
-      options?.type || `https://expressots.dev/errors/${this.statusCode}`;
+    this.type = options?.type || errorTypeUriForStatus(this.statusCode);
     this.timestamp = new Date();
     this.requestId = options?.requestId;
     this.validationErrors = options?.validationErrors;
@@ -189,7 +189,7 @@ class AppError extends Error {
     details?: Record<string, unknown>,
   ): AppError {
     return new AppError(message, StatusCode.BadRequest, undefined, {
-      type: "https://expressots.dev/errors/bad-request",
+      type: errorTypeUri("bad-request"),
       details,
     });
   }
@@ -203,7 +203,7 @@ class AppError extends Error {
       StatusCode.NotFound,
       undefined,
       {
-        type: "https://expressots.dev/errors/not-found",
+        type: errorTypeUri("not-found"),
         details: { resource, id },
       },
     );
@@ -214,7 +214,7 @@ class AppError extends Error {
    */
   static unauthorized(message: string = "Unauthorized"): AppError {
     return new AppError(message, StatusCode.Unauthorized, undefined, {
-      type: "https://expressots.dev/errors/unauthorized",
+      type: errorTypeUri("unauthorized"),
     });
   }
 
@@ -223,7 +223,7 @@ class AppError extends Error {
    */
   static forbidden(message: string = "Forbidden"): AppError {
     return new AppError(message, StatusCode.Forbidden, undefined, {
-      type: "https://expressots.dev/errors/forbidden",
+      type: errorTypeUri("forbidden"),
     });
   }
 
@@ -236,7 +236,7 @@ class AppError extends Error {
       StatusCode.UnprocessableEntity,
       undefined,
       {
-        type: "https://expressots.dev/errors/validation-failed",
+        type: errorTypeUri("validation-failed"),
         validationErrors: errors,
       },
     );
@@ -250,7 +250,7 @@ class AppError extends Error {
     details?: Record<string, unknown>,
   ): AppError {
     return new AppError(message, StatusCode.Conflict, undefined, {
-      type: "https://expressots.dev/errors/conflict",
+      type: errorTypeUri("conflict"),
       details,
     });
   }

@@ -1,5 +1,6 @@
 import {
   Logger,
+  errorTypeUri,
   getRouteRegistry,
   getErrorHints,
   getDefaultSuggestionsConfig,
@@ -259,7 +260,7 @@ export function micro<TRequest extends express.Request = express.Request>(
       const requestedMethod = req.method;
 
       const body: Record<string, unknown> = {
-        type: "https://expressots.dev/errors/not-found",
+        type: errorTypeUri("not-found"),
         title: "Route Not Found",
         status: 404,
         detail: `Route '${requestedMethod} ${requestedPath}' does not exist`,
