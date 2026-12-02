@@ -61,6 +61,11 @@ export const frameworkErrorCodes = {
     summary:
       "A value in the request broke a rule of the schema or class it is validated against.",
   },
+  EXP4001: {
+    title: "Port is in use",
+    summary:
+      "Another process is listening on the port the application was asked to listen on.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

@@ -32,6 +32,7 @@ import {
   resolveBannerConfig,
   BannerData,
   ClassValidatorAdapter,
+  FrameworkError,
   describeCheckFailure,
   isCheckRun,
   reportCheckResult,
@@ -705,6 +706,15 @@ export class AppExpress implements Server.IWebServer {
     // Ensure port is available (handles hot-reload scenarios)
     // This will kill the previous process if needed - safest approach for dev experience
     const portAvailable = await this.ensurePortAvailable(this.port);
+    if (!portAvailable && !this.mayTakeOverPort()) {
+      const holders = await this.findPortListeners(this.port);
+      const heldBy =
+        holders.length > 0 ? ` by process ${holders.join(", ")}` : " by another process";
+      throw new FrameworkError(`Port ${this.port} is in use${heldBy}.`, "EXP4001", {
+        why: `outside development the framework does not stop another process to take its port, and this is ${this.displayEnvironment}.`,
+        fix: `stop that process, or start on another port, for example PORT=${this.port + 1}.`,
+      });
+    }
     if (!portAvailable) {
       const errorMessage = `Port ${this.port} is still in use and could not be freed`;
       this.logger.error(errorMessage, "adapter-express");
@@ -964,17 +974,22 @@ export class AppExpress implements Server.IWebServer {
   }
 
   /**
-   * Kill the process using a specific port.
+   * Find the processes that listen on a TCP port.
+   *
+   * Listeners only. A process that merely has a connection to the port,
+   * such as a browser with the application open, or a client of some
+   * other host's service on the same port number, is not holding it.
    *
    * Every external command runs through `execFile` with an argument array,
    * never through a shell, and the port is validated before use, so nothing
-   * from the environment can be interpreted as shell syntax. On POSIX the
-   * kill itself is `process.kill`, with no external command at all.
+   * from the environment can be interpreted as shell syntax.
+   *
+   * @returns Their process ids, without this process's own.
    * @private
    */
-  private async killProcessOnPort(port: number): Promise<boolean> {
+  private async findPortListeners(port: number): Promise<Array<string>> {
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      return false;
+      return [];
     }
 
     const execFileAsync = promisify(execFile);
@@ -996,30 +1011,65 @@ export class AppExpress implements Server.IWebServer {
           )
           .map((parts) => parts[parts.length - 1]);
       } else {
-        const { stdout } = await execFileAsync("lsof", ["-ti", `:${port}`]);
+        // -sTCP:LISTEN keeps to sockets in the listening state; -nP skips
+        // the name lookups that can make lsof slow.
+        const { stdout } = await execFileAsync("lsof", [
+          "-nP",
+          `-iTCP:${port}`,
+          "-sTCP:LISTEN",
+          "-t",
+        ]);
         pids = stdout.trim().split("\n");
       }
 
-      for (const pid of pids) {
-        if (!/^\d+$/.test(pid) || pid === ownPid) {
-          continue;
-        }
-        try {
-          if (process.platform === "win32") {
-            await execFileAsync("taskkill", ["/F", "/PID", pid]);
-          } else {
-            process.kill(Number(pid), "SIGKILL");
-          }
-          return true;
-        } catch {
-          // Process might have already exited
-        }
-      }
+      return [...new Set(pids.filter((pid) => /^\d+$/.test(pid) && pid !== ownPid))];
     } catch {
       // Lookup failed - port might already be free, or the tool is missing
+      return [];
+    }
+  }
+
+  /**
+   * Stop the process that listens on a port, to free it for this one.
+   * Used in development only: see {@link mayTakeOverPort}. On POSIX the
+   * kill itself is `process.kill`, with no external command at all.
+   * @private
+   */
+  private async killProcessOnPort(port: number): Promise<boolean> {
+    const execFileAsync = promisify(execFile);
+
+    for (const pid of await this.findPortListeners(port)) {
+      try {
+        if (process.platform === "win32") {
+          await execFileAsync("taskkill", ["/F", "/PID", pid]);
+        } else {
+          process.kill(Number(pid), "SIGKILL");
+        }
+        return true;
+      } catch {
+        // Process might have already exited
+      }
     }
 
     return false;
+  }
+
+  /**
+   * Whether this start may stop another process to take its port.
+   *
+   * Only in development, where the process on the port is almost always
+   * the previous run of this application that a reload left behind.
+   * Anywhere else the process is something the framework knows nothing
+   * about, and stopping it could take down another service.
+   *
+   * @private
+   */
+  private mayTakeOverPort(): boolean {
+    if (process.env.NODE_ENV === "production") {
+      return false;
+    }
+    const environment = (this.environment || process.env.NODE_ENV || "development").toLowerCase();
+    return environment === "development" || environment === "local";
   }
 
   /**
@@ -1045,14 +1095,20 @@ export class AppExpress implements Server.IWebServer {
   }
 
   /**
-   * Ensure the port is available, killing the existing process if needed.
-   * This is the safest approach for hot-reload scenarios.
+   * Ensure the port is available. In development, the process that
+   * listens on it is stopped if needed, which is what a hot reload that
+   * left the previous run behind calls for. Outside development nothing
+   * is stopped: the port is either free or it is not.
    * @private
    */
   private async ensurePortAvailable(port: number): Promise<boolean> {
     // First, check if port is already available
     if (await this.isPortAvailable(port)) {
       return true;
+    }
+
+    if (!this.mayTakeOverPort()) {
+      return false;
     }
 
     // Try to kill the process on the port
