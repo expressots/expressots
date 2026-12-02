@@ -14,7 +14,7 @@ import { UserCreatedEvent } from "@events/user-created.event";
  * Use `@When(predicate)` for conditional execution and `@OnEvents(...)` to
  * react to multiple event classes from the same handler.
  *
- * See https://expresso-ts.com/docs/features/events for the full reference.
+ * See https://doc.expresso-ts.com/docs/features/events for the full reference.
  */
 @provide(WelcomeEmailHandler)
 @OnEvent(UserCreatedEvent, { priority: 10 })
@@ -22,7 +22,9 @@ export class WelcomeEmailHandler implements IEventHandler<UserCreatedEvent> {
     private readonly logger = new Logger().withContext("WelcomeEmailHandler");
 
     async handle(event: UserCreatedEvent): Promise<void> {
-        this.logger.info(`Sending welcome email to ${event.email} (user ${event.userId})`);
+        this.logger.info(
+            `Sending welcome email to ${event.email} (user ${event.userId})`,
+        );
         // Replace with your transactional email integration.
     }
 }

@@ -14,7 +14,7 @@ import { App } from "./app";
  * `postServerInitialization`), starts the HTTP server, and wires up
  * graceful shutdown on SIGINT / SIGTERM.
  *
- * See https://expresso-ts.com/docs/core/bootstrap for the full reference.
+ * See https://doc.expresso-ts.com/docs/core/bootstrap for the full reference.
  */
 loadEnvSync();
 

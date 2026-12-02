@@ -792,7 +792,7 @@ class EnvFileNotFoundError extends Error {
 💡 Create ${fileName} with:
 ${template}
 
-📖 Docs: https://expresso-ts.com/docs/env
+📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
 🔍 Check existing files: ls -la .env*
     `.trim(),
     );
@@ -823,7 +823,7 @@ ${platformHint}
    2. Ensure variables are available in ${environment} environment
    3. Check variable names match exactly (case-sensitive)
 
-📖 Docs: https://expresso-ts.com/docs/ci-cd
+📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
     `.trim(),
     );
     this.name = "CIEnvValidationError";
@@ -846,7 +846,7 @@ ${missing.map((key) => `   • ${key} (required but empty)`).join("\n")}
 💡 Add values to ${fileName}:
 ${missing.map((key) => `   ${key}=your-value-here`).join("\n")}
 
-📖 Docs: https://expresso-ts.com/docs/env
+📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
     `.trim(),
     );
     this.name = "EnvValidationError";
@@ -1106,7 +1106,7 @@ async function loadAndValidateEnvironment(
 
       if (missingFiles.length > 1) {
         throw new Error(
-          `❌ Missing required environment files:\n${missingFiles.map((f) => `   • ${f}`).join("\n")}\n\n💡 Create these files or set autoCreateTemplate: true to auto-generate them.\n📖 Docs: https://expresso-ts.com/docs/env`,
+          `❌ Missing required environment files:\n${missingFiles.map((f) => `   • ${f}`).join("\n")}\n\n💡 Create these files or set autoCreateTemplate: true to auto-generate them.\n📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration`,
         );
       } else {
         throw new EnvFileNotFoundError(envFileName, currentEnvironment);

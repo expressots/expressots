@@ -48,17 +48,17 @@ jest.config.ts                         # Jest + alias mapping
 
 ## Scripts
 
-| Script           | What it does                                                            |
-| ---------------- | ----------------------------------------------------------------------- |
-| `npm run dev`    | Dev server with hot reload (`expressots dev`).                          |
-| `npm run build`  | Compiles to `dist/`; rewrites `@alias/*` imports to relative paths.      |
-| `npm run prod`   | Runs the compiled output with `node`.                                   |
-| `npm test`       | Jest tests, one worker.                                                  |
-| `npm run test:watch` | Jest in watch mode.                                                  |
-| `npm run test:cov`   | Jest with coverage; same as `npm run coverage`.                      |
-| `npm run lint`   | ESLint with auto-fix.                                                    |
-| `npm run format` | Prettier write.                                                          |
-| `npm run studio` | Launch [ExpressoTS Studio](https://expresso-ts.com/docs/studio/overview). |
+| Script               | What it does                                                                  |
+| -------------------- | ----------------------------------------------------------------------------- |
+| `npm run dev`        | Dev server with hot reload (`expressots dev`).                                |
+| `npm run build`      | Compiles to `dist/`; rewrites `@alias/*` imports to relative paths.           |
+| `npm run prod`       | Runs the compiled output with `node`.                                         |
+| `npm test`           | Jest tests, one worker.                                                       |
+| `npm run test:watch` | Jest in watch mode.                                                           |
+| `npm run test:cov`   | Jest with coverage; same as `npm run coverage`.                               |
+| `npm run lint`       | ESLint with auto-fix.                                                         |
+| `npm run format`     | Prettier write.                                                               |
+| `npm run studio`     | Launch [ExpressoTS Studio](https://doc.expresso-ts.com/docs/studio/overview). |
 
 ## Environment files
 
@@ -68,15 +68,15 @@ jest.config.ts                         # Jest + alias mapping
 2. `.env.${NODE_ENV}` is layered on top when present (e.g. `.env.production`, `.env.test`).
 3. `.env.local` and `.env.${NODE_ENV}.local` are loaded last for machine-only overrides; both are gitignored.
 
-| `NODE_ENV`    | Files loaded (in order)               |
-| ------------- | ------------------------------------- |
-| `development` | `.env` then `.env.local`              |
+| `NODE_ENV`    | Files loaded (in order)                                    |
+| ------------- | ---------------------------------------------------------- |
+| `development` | `.env` then `.env.local`                                   |
 | `production`  | `.env` then `.env.production` then `.env.production.local` |
-| `test`        | `.env` then `.env.test` then `.env.test.local` |
+| `test`        | `.env` then `.env.test` then `.env.test.local`             |
 
 `.env.example` lists the variables the template reads. Copy it to `.env` and adjust. To override the file mapping, pass `loadEnvSync({ files: { production: ".env.prod" } })`.
 
-When you need typed, validated configuration on top of raw env vars, generate a config file (`npx expressots g config app`) and use `defineConfig` + `Env.*` from `@expressots/core`. See the [Configuration reference](https://expresso-ts.com/docs/features/configuration).
+When you need typed, validated configuration on top of raw env vars, generate a config file (`npx expressots g config app`) and use `defineConfig` + `Env.*` from `@expressots/core`. See the [Configuration reference](https://doc.expresso-ts.com/docs/features/configuration).
 
 ## Scaffolding
 
@@ -97,7 +97,7 @@ npx expressots g guard Admin
 npx expressots g config feature-flags
 ```
 
-See [`expressots generate`](https://expresso-ts.com/docs/cli/generate) for every schematic.
+See [`expressots generate`](https://doc.expresso-ts.com/docs/cli/generate) for every schematic.
 
 ## Testing
 
@@ -119,7 +119,7 @@ await testApp.request
 await testApp.cleanup();
 ```
 
-See [Testing](https://expresso-ts.com/docs/features/testing) for `mockProvider`, `loadTest`, `createTestDatabase`, `snapshotRequest`, and matchers.
+See [Testing](https://doc.expresso-ts.com/docs/features/testing) for `mockProvider`, `loadTest`, `createTestDatabase`, `snapshotRequest`, and matchers.
 
 ## Studio
 
@@ -129,20 +129,20 @@ ExpressoTS Studio is enabled in development. Run:
 npm run studio
 ```
 
-The Studio UI opens at <http://localhost:3333> with the Status Dashboard, Architecture Map, Request Timeline, Live Logs, Error Inspector, Security view (supply-chain advisories with reachability scoring and one-click fixes), and API client. See [Studio Overview](https://expresso-ts.com/docs/studio/overview).
+The Studio UI opens at <http://localhost:3333> with the Status Dashboard, Architecture Map, Request Timeline, Live Logs, Error Inspector, Security view (supply-chain advisories with reachability scoring and one-click fixes), and API client. See [Studio Overview](https://doc.expresso-ts.com/docs/studio/overview).
 
 ## Endpoints
 
-| Method | Path           | Description           |
-| ------ | -------------- | --------------------- |
-| `GET`  | `/api/`        | Welcome payload       |
-| `GET`  | `/api/health`  | Liveness + uptime     |
+| Method | Path          | Description       |
+| ------ | ------------- | ----------------- |
+| `GET`  | `/api/`       | Welcome payload   |
+| `GET`  | `/api/health` | Liveness + uptime |
 
 ## Learn more
 
-- [ExpressoTS Documentation](https://expresso-ts.com/docs/)
-- [CLI reference](https://expresso-ts.com/docs/cli/overview)
-- [Configuration](https://expresso-ts.com/docs/features/configuration) · [Interceptors](https://expresso-ts.com/docs/features/interceptors) · [Events](https://expresso-ts.com/docs/features/events) · [Lifecycle](https://expresso-ts.com/docs/core/lifecycle)
-- [Studio](https://expresso-ts.com/docs/studio/overview)
+- [ExpressoTS Documentation](https://doc.expresso-ts.com/)
+- [CLI reference](https://doc.expresso-ts.com/docs/cli/overview)
+- [Configuration](https://doc.expresso-ts.com/docs/features/configuration) · [Interceptors](https://doc.expresso-ts.com/docs/features/interceptors) · [Events](https://doc.expresso-ts.com/docs/features/events) · [Lifecycle](https://doc.expresso-ts.com/docs/core/lifecycle)
+- [Studio](https://doc.expresso-ts.com/docs/studio/overview)
 - [GitHub](https://github.com/expressots)
 - [Discord](https://discord.gg/PyPJfGK)

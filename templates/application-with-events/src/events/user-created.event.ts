@@ -8,7 +8,7 @@
  *
  *   await this.eventEmitter.emit(new UserCreatedEvent("u_123", "ada@example.com"));
  *
- * See https://expresso-ts.com/docs/features/events for the full reference.
+ * See https://doc.expresso-ts.com/docs/features/events for the full reference.
  */
 export class UserCreatedEvent {
     constructor(

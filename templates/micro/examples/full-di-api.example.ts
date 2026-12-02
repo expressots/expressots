@@ -128,6 +128,6 @@ app.listen(3000, {
  * |                      | events, auto-discovery, large codebases              |
  *
  * Going further:
- *  - https://expresso-ts.com/docs/guides/micro-api
- *  - https://expresso-ts.com/docs/core/first-steps
+ *  - https://doc.expresso-ts.com/docs/guides/micro-api
+ *  - https://doc.expresso-ts.com/docs/core/first-steps
  */
