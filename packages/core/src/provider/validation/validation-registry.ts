@@ -13,6 +13,7 @@ import {
   ValidationResult,
 } from "./validation.interface.js";
 import { errorTypeUri } from "../../error/error-type.js";
+import { FrameworkError } from "../../diagnostics/framework-error.js";
 
 /**
  * Central registry for validation adapters
@@ -154,6 +155,12 @@ export class ValidationRegistry {
 
       return result as ValidationResult<T>;
     } catch (error) {
+      // A fault in how validation is set up is not a verdict on the
+      // value: the request fails as a server error, not as a rejected
+      // input with the fault's text sent to the client.
+      if (error instanceof FrameworkError) {
+        throw error;
+      }
       // Convert unexpected errors to validation errors
       return {
         success: false,

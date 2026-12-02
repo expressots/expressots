@@ -6,6 +6,7 @@
  */
 
 import { devWarning } from "../../../diagnostics/dev-warning.js";
+import { FrameworkError } from "../../../diagnostics/framework-error.js";
 import { packageResolver } from "../../dto-validator/package-resolver.js";
 import { nodeRequire } from "../../../utils/node-require.js";
 import {
@@ -90,7 +91,6 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
     // Load packages if not already loaded
     await this.ensurePackagesLoaded();
 
-    // If packages aren't available, skip validation (backward compatible)
     if (!this.classValidator || !this.classTransformer) {
       const missing = [
         this.classValidator ? "" : "class-validator",
@@ -98,6 +98,23 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
       ]
         .filter(Boolean)
         .join(" and ");
+
+      // The class declares rules and nothing can apply them. Letting the
+      // value through would accept exactly what the rules forbid, so the
+      // request is refused, in every environment.
+      if (this.declaresRules(schema)) {
+        throw new FrameworkError(
+          `${schema.name || "A class"} declares validation rules, but ${missing} could not be loaded, so the rules cannot be applied.`,
+          "EXP3002",
+          {
+            why: "accepting the value unchecked would let through what the rules forbid, so the request is refused.",
+            fix: "install class-validator and class-transformer in the application.",
+          },
+        );
+      }
+
+      // A class with no rules has nothing to apply: the value passes, as
+      // it would with the packages installed.
       devWarning("EXP3002", () => ({
         summary: `Validation skipped: ${missing} could not be loaded, so a value typed with a class-validator class is accepted unchecked.`,
         details: {
@@ -325,6 +342,35 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
       return cv.getMetadataStorage?.() || null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Whether a class carries class-validator rules.
+   *
+   * class-validator keeps every rule in one store on the global object,
+   * whichever copy of the package the application's classes were
+   * decorated with. That store is read directly when the package itself
+   * cannot be loaded from here, which is the case this question is asked
+   * in.
+   */
+  private declaresRules(schema: NewableFunction): boolean {
+    const storage =
+      this.getMetadataStorage() ??
+      (globalThis as { classValidatorMetadataStorage?: MetadataStorage })
+        .classValidatorMetadataStorage ??
+      null;
+    if (!storage) return false;
+    try {
+      const rules = storage.getTargetValidationMetadatas(
+        schema,
+        "",
+        false,
+        false,
+      );
+      return Array.isArray(rules) && rules.length > 0;
+    } catch {
+      return false;
     }
   }
 }
