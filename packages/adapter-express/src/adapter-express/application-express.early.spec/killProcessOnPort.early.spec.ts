@@ -62,7 +62,9 @@ describe("AppExpress.killProcessOnPort()", () => {
     await expect(killProcessOnPort(3000)).resolves.toBe(true);
 
     expect(execFileAsync).toHaveBeenCalledTimes(1);
-    expect(execFileAsync).toHaveBeenCalledWith("lsof", ["-ti", ":3000"]);
+    // Listening sockets only: a process with a connection to the port is
+    // not holding it.
+    expect(execFileAsync).toHaveBeenCalledWith("lsof", ["-nP", "-iTCP:3000", "-sTCP:LISTEN", "-t"]);
     // Own pid is skipped; the foreign one is killed without a shell.
     expect(killSpy).toHaveBeenCalledTimes(1);
     expect(killSpy).toHaveBeenCalledWith(4242, "SIGKILL");

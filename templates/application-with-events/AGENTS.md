@@ -60,6 +60,7 @@ a `Fix:` line above it.
 | EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime    | Use `@validatedBody(Dto)`                               |
 | EXP3002 | Validation is on, but class-validator or class-transformer is missing | Install both packages                                   |
 | EXP3003 | A value in the request broke a rule of its schema                     | Read `errors` in the response                           |
+| EXP4001 | Another process is listening on the application's port                | Stop it, or start on another port with `PORT=<n>`       |
 
 Three mistakes to avoid:
 

@@ -59,6 +59,7 @@ a `Fix:` line above it. Development warnings are off in production and with
 | EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime, so its rules are not applied | Name the schema in the decorator: `@validatedBody(Dto)` |
 | EXP3002 | Validation is on, but class-validator or class-transformer could not be loaded. A request for a class that declares rules is answered with 500, because the rules cannot be applied | Install both packages |
 | EXP3003 | A value in the request broke a rule of its schema | Read `errors` in the response: each entry names the field and the rule |
+| EXP4001 | Another process is listening on the application's port. In development the framework stops it and takes the port; anywhere else the start fails | Stop the process named in the message, or start on another port with `PORT=<n>` |
 
 ## Error responses (4.4+)
 

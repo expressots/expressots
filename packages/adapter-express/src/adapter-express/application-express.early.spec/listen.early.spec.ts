@@ -190,6 +190,33 @@ describe("AppExpress.listen() method", () => {
       ).toBe(false);
     });
 
+    it("should reject with a coded error when the port is in use outside development", async () => {
+      jest
+        .spyOn(
+          appExpress as unknown as { ensurePortAvailable: (port: number) => Promise<boolean> },
+          "ensurePortAvailable",
+        )
+        .mockResolvedValue(false);
+      jest
+        .spyOn(appExpress as unknown as { mayTakeOverPort: () => boolean }, "mayTakeOverPort")
+        .mockReturnValue(false);
+      jest
+        .spyOn(
+          appExpress as unknown as { findPortListeners: (port: number) => Promise<Array<string>> },
+          "findPortListeners",
+        )
+        .mockResolvedValue(["4242"]);
+
+      await expect(appExpress.listen(3000)).rejects.toMatchObject({
+        name: "FrameworkError",
+        code: "EXP4001",
+        message: expect.stringContaining("Port 3000 is in use by process 4242."),
+      });
+      await expect(appExpress.listen(3000)).rejects.toThrow(
+        /Fix: stop that process, or start on another port, for example PORT=3001\./,
+      );
+    });
+
     it("should reject when the configured port cannot be freed", async () => {
       jest
         .spyOn(
@@ -197,6 +224,9 @@ describe("AppExpress.listen() method", () => {
           "ensurePortAvailable",
         )
         .mockResolvedValue(false);
+      jest
+        .spyOn(appExpress as unknown as { mayTakeOverPort: () => boolean }, "mayTakeOverPort")
+        .mockReturnValue(true);
 
       await expect(appExpress.listen(3000)).rejects.toThrow(/still in use/);
       expect(mockLogger.error).toHaveBeenCalledWith(
