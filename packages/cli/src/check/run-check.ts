@@ -11,6 +11,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve as resolvePath } from "path";
+import { stopProcessTree } from "../utils/process-tree";
 import { safeSpawn } from "../utils/safe-spawn";
 
 /** What stopped a check run, as the framework reports it. */
@@ -124,9 +125,19 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
+			// A process that outlived the run would otherwise keep the
+			// CLI waiting on output it still holds open.
+			child.stdout?.destroy();
+			child.stderr?.destroy();
 			rmSync(resultDir, { recursive: true, force: true });
 			resolve(outcome);
 		};
+
+		const timeoutFailure = (): CheckOutcome =>
+			failure(
+				`The application did not finish starting within ${Math.round(options.timeoutMs / 1000)} seconds.`,
+				tail(output),
+			);
 
 		const child = safeSpawn(options.command, [...options.args], {
 			cwd: options.cwd,
@@ -140,9 +151,13 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 
 		const timer = setTimeout(() => {
 			timedOut = true;
-			child.kill("SIGTERM");
-			// A process that ignores the request is not waited for.
-			setTimeout(() => child.kill("SIGKILL"), 2000).unref();
+			// `command` is a launcher: it starts the application as a
+			// process of its own. Both are stopped, and the outcome does
+			// not wait for the launcher's output to close, which a
+			// process that ignored the request would hold open.
+			void stopProcessTree(child.pid ?? -1).then(() =>
+				finish(timeoutFailure()),
+			);
 		}, options.timeoutMs);
 
 		child.stdout?.on("data", (chunk: Buffer) => {
@@ -159,15 +174,9 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 		});
 
 		child.on("close", (status: number | null) => {
-			if (timedOut) {
-				finish(
-					failure(
-						`The application did not finish starting within ${Math.round(options.timeoutMs / 1000)} seconds.`,
-						tail(output),
-					),
-				);
-				return;
-			}
+			// Timed out: the outcome is given once the whole tree is
+			// known to be gone, not when the launcher alone has ended.
+			if (timedOut) return;
 
 			let reported: CheckOutcome | undefined;
 			try {

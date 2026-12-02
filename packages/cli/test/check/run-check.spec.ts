@@ -8,7 +8,7 @@
  * The framework's own side is tested in @expressots/adapter-express.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildCheckCommand, describeFailure } from "../../src/check/cli";
@@ -127,6 +127,110 @@ describe("runCheck", () => {
 		);
 		expect(outcome.error?.output).toContain("connecting to the database");
 		expect(Date.now() - started).toBeLessThan(10_000);
+	});
+
+	// `expressots check` does not start the application itself: it starts
+	// `tsx`, which starts it. On Windows `tsx` is a `.cmd` file, so there
+	// is a command interpreter in between as well. Stopping the launcher
+	// must stop the application, or a check that timed out leaves it
+	// running, and holding the output the CLI is waiting on.
+	describe("through the tsx launcher, as the command runs it", () => {
+		const bin = path.resolve(__dirname, "..", "..", "node_modules", ".bin");
+		const pathKey =
+			Object.keys(process.env).find(
+				(key) => key.toLowerCase() === "path",
+			) ?? "PATH";
+		let savedPath: string | undefined;
+
+		beforeAll(() => {
+			savedPath = process.env[pathKey];
+			process.env[pathKey] = `${bin}${path.delimiter}${savedPath ?? ""}`;
+		});
+
+		afterAll(() => {
+			process.env[pathKey] = savedPath;
+		});
+
+		function isRunning(pid: number): boolean {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		}
+
+		async function waitUntilGone(pid: number, withinMs: number) {
+			const deadline = Date.now() + withinMs;
+			while (isRunning(pid) && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			return !isRunning(pid);
+		}
+
+		/** A stand-in application that writes its process id, then `rest`. */
+		function application(name: string, rest: string): string {
+			const pidFile = path.join(dir, `${name}.pid`);
+			writeFileSync(
+				path.join(dir, `${name}.ts`),
+				`import { writeFileSync } from "node:fs";
+const pidFile: string = ${JSON.stringify(pidFile)};
+writeFileSync(pidFile, String(process.pid));
+console.log("connecting to the database...");
+${rest}`,
+			);
+			return pidFile;
+		}
+
+		function check(name: string, timeoutMs: number) {
+			return runCheck({
+				command: "tsx",
+				args: [`./${name}.ts`],
+				cwd: dir,
+				timeoutMs,
+				showOutput: false,
+			});
+		}
+
+		it("stops an application that never finishes starting", async () => {
+			const pidFile = application(
+				"tsx-hangs",
+				"setInterval(() => {}, 1000);",
+			);
+			const started = Date.now();
+
+			const outcome = await check("tsx-hangs", 8_000);
+
+			expect(outcome.ok).toBe(false);
+			expect(outcome.error?.summary).toBe(
+				"The application did not finish starting within 8 seconds.",
+			);
+			expect(outcome.error?.output).toContain(
+				"connecting to the database",
+			);
+			expect(Date.now() - started).toBeLessThan(20_000);
+			const pid = Number(readFileSync(pidFile, "utf8"));
+			expect(pid).toBeGreaterThan(0);
+			expect(await waitUntilGone(pid, 5_000)).toBe(true);
+		}, 40_000);
+
+		it("stops an application that ignores being asked to", async () => {
+			const pidFile = application(
+				"tsx-ignores",
+				`process.on("SIGTERM", () => {});
+process.on("SIGINT", () => {});
+setInterval(() => {}, 1000);`,
+			);
+			const started = Date.now();
+
+			const outcome = await check("tsx-ignores", 8_000);
+
+			expect(outcome.ok).toBe(false);
+			expect(Date.now() - started).toBeLessThan(20_000);
+			const pid = Number(readFileSync(pidFile, "utf8"));
+			expect(pid).toBeGreaterThan(0);
+			expect(await waitUntilGone(pid, 5_000)).toBe(true);
+		}, 40_000);
 	});
 
 	it("reports a program that cannot be started", async () => {
