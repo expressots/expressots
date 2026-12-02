@@ -7,8 +7,8 @@
  * effect without reloading.
  */
 
-import { useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from "react";
+import { createPortal } from "react-dom";
 import {
   X,
   Plug,
@@ -21,38 +21,41 @@ import {
   AlertCircle,
   Copy,
   Settings,
-} from 'lucide-react';
+} from "lucide-react";
 import {
   useSettings,
   EDITOR_SCHEME_LABELS,
   type EditorScheme,
-} from '../stores/settings-store';
-import { useAppStore } from '../stores/app-store';
-import { cn, copyToClipboard } from '../lib/utils';
-import type { LogLevel, ViewMode } from '../types';
+} from "../stores/settings-store";
+import { useAppStore } from "../stores/app-store";
+import { cn, copyToClipboard } from "../lib/utils";
+import type { LogLevel, ViewMode } from "../types";
 
-const LOG_LEVELS: LogLevel[] = ['log', 'info', 'warn', 'error', 'debug'];
+const LOG_LEVELS: LogLevel[] = ["log", "info", "warn", "error", "debug"];
 
 /**
  * Per-level chip colors — kept identical to the Logs view's `LEVEL_STYLES`
  * so the "Default log levels" picker reads exactly like the live filter.
  */
-const LOG_LEVEL_STYLES: Record<LogLevel, { text: string; bg: string; label: string }> = {
-  log: { text: 'text-gray-300', bg: 'bg-gray-700/30', label: 'LOG' },
-  info: { text: 'text-sky-400', bg: 'bg-sky-500/10', label: 'INFO' },
-  warn: { text: 'text-warning-500', bg: 'bg-warning-500/10', label: 'WARN' },
-  error: { text: 'text-error-400', bg: 'bg-error-500/15', label: 'ERROR' },
-  debug: { text: 'text-violet-400', bg: 'bg-violet-500/10', label: 'DEBUG' },
+const LOG_LEVEL_STYLES: Record<
+  LogLevel,
+  { text: string; bg: string; label: string }
+> = {
+  log: { text: "text-gray-300", bg: "bg-gray-700/30", label: "LOG" },
+  info: { text: "text-sky-400", bg: "bg-sky-500/10", label: "INFO" },
+  warn: { text: "text-warning-500", bg: "bg-warning-500/10", label: "WARN" },
+  error: { text: "text-error-400", bg: "bg-error-500/15", label: "ERROR" },
+  debug: { text: "text-violet-400", bg: "bg-violet-500/10", label: "DEBUG" },
 };
 const VIEWS: { id: ViewMode; label: string }[] = [
-  { id: 'status', label: 'Status' },
-  { id: 'requests', label: 'Requests' },
-  { id: 'logs', label: 'Logs' },
-  { id: 'api-client', label: 'API Client' },
-  { id: 'container', label: 'Container' },
-  { id: 'architecture', label: 'Architecture' },
-  { id: 'metrics', label: 'Metrics' },
-  { id: 'replay', label: 'Replay' },
+  { id: "status", label: "Status" },
+  { id: "requests", label: "Requests" },
+  { id: "logs", label: "Logs" },
+  { id: "api-client", label: "API Client" },
+  { id: "container", label: "Container" },
+  { id: "architecture", label: "Architecture" },
+  { id: "metrics", label: "Metrics" },
+  { id: "replay", label: "Replay" },
 ];
 
 interface Props {
@@ -75,8 +78,8 @@ export function SettingsPanel({ onClose }: Props) {
       <div
         className="relative ml-auto w-full max-w-xl overflow-y-auto animate-slide-in-right shadow-elevated"
         style={{
-          backgroundColor: 'rgba(14, 16, 20, 0.96)',
-          borderLeft: '1px solid rgba(255, 255, 255, 0.07)',
+          backgroundColor: "rgba(14, 16, 20, 0.96)",
+          borderLeft: "1px solid rgba(255, 255, 255, 0.07)",
         }}
       >
         {/* Header */}
@@ -102,12 +105,17 @@ export function SettingsPanel({ onClose }: Props) {
         <div className="divide-y divide-white/[0.06]">
           {/* Connection */}
           <Section icon={Plug} title="Connection">
-            <Field label="Agent URL" hint="WebSocket URL of the running Studio Agent.">
+            <Field
+              label="Agent URL"
+              hint="WebSocket URL of the running Studio Agent."
+            >
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={settings.agentUrl}
-                  onChange={(e) => settings.update({ agentUrl: e.target.value })}
+                  onChange={(e) =>
+                    settings.update({ agentUrl: e.target.value })
+                  }
                   className="studio-input flex-1 px-3 py-2 font-mono"
                 />
                 <button
@@ -131,19 +139,23 @@ export function SettingsPanel({ onClose }: Props) {
               <select
                 value={settings.editorScheme}
                 onChange={(e) =>
-                  settings.update({ editorScheme: e.target.value as EditorScheme })
+                  settings.update({
+                    editorScheme: e.target.value as EditorScheme,
+                  })
                 }
                 className="studio-select w-full"
               >
-                {(Object.keys(EDITOR_SCHEME_LABELS) as EditorScheme[]).map((s) => (
-                  <option key={s} value={s}>
-                    {EDITOR_SCHEME_LABELS[s]}
-                  </option>
-                ))}
+                {(Object.keys(EDITOR_SCHEME_LABELS) as EditorScheme[]).map(
+                  (s) => (
+                    <option key={s} value={s}>
+                      {EDITOR_SCHEME_LABELS[s]}
+                    </option>
+                  ),
+                )}
               </select>
             </Field>
 
-            {settings.editorScheme === 'custom' && (
+            {settings.editorScheme === "custom" && (
               <Field
                 label="Custom URL prefix"
                 hint='Path and ":<line>:<col>" will be appended. Example: "vscode-insiders://file"'
@@ -151,7 +163,9 @@ export function SettingsPanel({ onClose }: Props) {
                 <input
                   type="text"
                   value={settings.customEditorPrefix}
-                  onChange={(e) => settings.update({ customEditorPrefix: e.target.value })}
+                  onChange={(e) =>
+                    settings.update({ customEditorPrefix: e.target.value })
+                  }
                   placeholder="vscode://file"
                   className="studio-input w-full px-3 py-2 font-mono"
                 />
@@ -195,10 +209,15 @@ export function SettingsPanel({ onClose }: Props) {
 
           {/* Display */}
           <Section icon={Eye} title="Display">
-            <Field label="Default view on launch" hint="Which tab Studio opens to on a fresh page load.">
+            <Field
+              label="Default view on launch"
+              hint="Which tab Studio opens to on a fresh page load."
+            >
               <select
                 value={settings.defaultView}
-                onChange={(e) => settings.update({ defaultView: e.target.value as ViewMode })}
+                onChange={(e) =>
+                  settings.update({ defaultView: e.target.value as ViewMode })
+                }
                 className="studio-select w-full"
               >
                 {VIEWS.map((v) => (
@@ -219,7 +238,10 @@ export function SettingsPanel({ onClose }: Props) {
               checked={settings.defaultAutoScroll}
               onChange={(v) => settings.update({ defaultAutoScroll: v })}
             />
-            <Field label="Default log levels" hint="Levels checked here are visible by default in the Logs view.">
+            <Field
+              label="Default log levels"
+              hint="Levels checked here are visible by default in the Logs view."
+            >
               <div className="flex flex-wrap gap-1">
                 {LOG_LEVELS.map((level) => {
                   const checked = settings.defaultLogLevels.includes(level);
@@ -234,10 +256,10 @@ export function SettingsPanel({ onClose }: Props) {
                         settings.update({ defaultLogLevels: next });
                       }}
                       className={cn(
-                        'px-2 py-1 text-[11px] font-mono rounded border transition-colors',
+                        "px-2 py-1 text-[11px] font-mono rounded border transition-colors",
                         checked
                           ? `${style.bg} ${style.text} border-current/30`
-                          : 'border-white/[0.08] text-gray-600 hover:text-gray-400 hover:border-white/[0.14]',
+                          : "border-white/[0.08] text-gray-600 hover:text-gray-400 hover:border-white/[0.14]",
                       )}
                     >
                       {style.label}
@@ -252,7 +274,11 @@ export function SettingsPanel({ onClose }: Props) {
           <Section icon={Info} title="About">
             <div className="space-y-2 text-sm text-gray-300">
               <Row label="Studio UI" value={getStudioVersion()} />
-              <Row label="Agent" value={connected ? 'connected' : 'offline'} valueClass={connected ? 'text-success-500' : 'text-error-500'} />
+              <Row
+                label="Agent"
+                value={connected ? "connected" : "offline"}
+                valueClass={connected ? "text-success-500" : "text-error-500"}
+              />
               <Row label="Agent URL" value={agentUrl} mono copy />
               <Row label="Recorded exchanges" value={`${exchanges.length}`} />
               <Row label="Buffered log lines" value={`${logs.length}`} />
@@ -262,7 +288,9 @@ export function SettingsPanel({ onClose }: Props) {
               {confirmReset ? (
                 <div className="flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-warning-500" />
-                  <span className="text-sm text-gray-300">Reset all settings to defaults?</span>
+                  <span className="text-sm text-gray-300">
+                    Reset all settings to defaults?
+                  </span>
                   <button
                     onClick={() => {
                       settings.reset();
@@ -332,7 +360,9 @@ function Field({
 }) {
   return (
     <div>
-      <label className="block text-sm font-medium text-gray-200 mb-1">{label}</label>
+      <label className="block text-sm font-medium text-gray-200 mb-1">
+        {label}
+      </label>
       {hint && <p className="text-xs text-gray-500 mb-2">{hint}</p>}
       {children}
     </div>
@@ -358,14 +388,14 @@ function Toggle({
         aria-checked={checked}
         onClick={() => onChange(!checked)}
         className={cn(
-          'relative inline-flex h-5 w-9 rounded-full transition-colors flex-shrink-0 mt-0.5',
-          checked ? 'bg-primary-500' : 'bg-gray-700',
+          "relative inline-flex h-5 w-9 rounded-full transition-colors flex-shrink-0 mt-0.5",
+          checked ? "bg-primary-500" : "bg-gray-700",
         )}
       >
         <span
           className={cn(
-            'inline-block h-4 w-4 transform rounded-full bg-white transition-transform mt-0.5',
-            checked ? 'translate-x-4' : 'translate-x-0.5',
+            "inline-block h-4 w-4 transform rounded-full bg-white transition-transform mt-0.5",
+            checked ? "translate-x-4" : "translate-x-0.5",
           )}
         />
       </button>
@@ -425,8 +455,8 @@ function Row({
       <span className="text-gray-500 w-32 shrink-0">{label}</span>
       <span
         className={cn(
-          'truncate flex-1',
-          mono && 'font-mono text-xs',
+          "truncate flex-1",
+          mono && "font-mono text-xs",
           valueClass,
         )}
       >
@@ -442,24 +472,34 @@ function Row({
           className="text-gray-500 hover:text-gray-200"
           title="Copy"
         >
-          {copied ? <Check className="w-3.5 h-3.5 text-success-500" /> : <Copy className="w-3.5 h-3.5" />}
+          {copied ? (
+            <Check className="w-3.5 h-3.5 text-success-500" />
+          ) : (
+            <Copy className="w-3.5 h-3.5" />
+          )}
         </button>
       )}
     </div>
   );
 }
 
-function ConnectionStatus({ connected, liveUrl }: { connected: boolean; liveUrl: string }) {
+function ConnectionStatus({
+  connected,
+  liveUrl,
+}: {
+  connected: boolean;
+  liveUrl: string;
+}) {
   return (
     <div className="mt-2 flex items-center gap-2 text-xs">
       <span
         className={cn(
-          'w-2 h-2 rounded-full',
-          connected ? 'bg-success-500 animate-pulse' : 'bg-error-500',
+          "w-2 h-2 rounded-full",
+          connected ? "bg-success-500 animate-pulse" : "bg-error-500",
         )}
       />
-      <span className={connected ? 'text-success-500' : 'text-error-500'}>
-        {connected ? 'Connected' : 'Disconnected'}
+      <span className={connected ? "text-success-500" : "text-error-500"}>
+        {connected ? "Connected" : "Disconnected"}
       </span>
       <span className="text-gray-600 truncate">→ {liveUrl}</span>
     </div>
@@ -471,6 +511,7 @@ function ConnectionStatus({ connected, liveUrl }: { connected: boolean; liveUrl:
  * back to "dev" so users on `npm run dev:ui` aren't shown an empty value.
  */
 function getStudioVersion(): string {
-  const v = (window as unknown as { __STUDIO_VERSION__?: string }).__STUDIO_VERSION__;
-  return v ?? 'dev';
+  const v = (window as unknown as { __STUDIO_VERSION__?: string })
+    .__STUDIO_VERSION__;
+  return v ?? "dev";
 }
