@@ -82,6 +82,16 @@ export class AppExpress implements Server.IWebServer {
   private serverInstance: HTTPServer | null = null;
   private port: number;
   private environment?: Env.Environment;
+  /**
+   * The environment named in startup output.
+   *
+   * `environment` is set by `bootstrap()`. An app started another way
+   * (`createTestApp`, a direct `listen()`) has none, and `NODE_ENV` then
+   * describes it better than assuming development. This only affects what
+   * is printed: `isDevelopment()` and Express's `env` setting keep using
+   * `environment`.
+   */
+  private displayEnvironment: string = "development";
   private appContainer: AppContainer;
   private globalPrefix: string = "/";
   private middlewareManager: IMiddleware;
@@ -636,10 +646,8 @@ export class AppExpress implements Server.IWebServer {
     this.isShuttingDown = false;
 
     // Resolve banner configuration with environment-specific overrides
-    const resolvedBannerConfig = resolveBannerConfig(
-      this.bannerConfig,
-      this.environment || "development",
-    );
+    this.displayEnvironment = this.environment || process.env.NODE_ENV || "development";
+    const resolvedBannerConfig = resolveBannerConfig(this.bannerConfig, this.displayEnvironment);
 
     // Initialize banner generator with resolved config
     this.bannerGenerator = new BannerGenerator(resolvedBannerConfig);
@@ -1971,7 +1979,7 @@ export class AppExpress implements Server.IWebServer {
   private displayStartupBanner(appInfo?: IConsoleMessage): void {
     if (!this.bannerGenerator) {
       // Fallback to old console message if banner generator not initialized
-      this.console.messageServer(this.port, this.environment || "development", appInfo);
+      this.console.messageServer(this.port, this.displayEnvironment, appInfo);
       // Log CI detection after banner, before middleware logs
       this.displayCIDetectionLogs(appInfo);
       // Still display middleware startup logs even in fallback mode
@@ -2053,7 +2061,7 @@ export class AppExpress implements Server.IWebServer {
       // Display banner
       this.bannerGenerator.display(
         this.port,
-        this.environment || "development",
+        this.displayEnvironment,
         finalAppInfo,
         metrics,
         features,
@@ -2077,7 +2085,7 @@ export class AppExpress implements Server.IWebServer {
         "adapter-express",
         error,
       );
-      this.console.messageServer(this.port, this.environment || "development", appInfo);
+      this.console.messageServer(this.port, this.displayEnvironment, appInfo);
       // Log CI detection after banner, before middleware logs
       this.displayCIDetectionLogs(appInfo);
       // Still display middleware startup logs even in fallback mode
