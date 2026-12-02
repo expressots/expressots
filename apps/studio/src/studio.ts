@@ -224,8 +224,16 @@ export class Studio {
       // index 1`. Use the v8-compliant named-splat form `/*splat` (the
       // `splat` identifier is conventional; the captured value is unused
       // because we always serve the same `index.html`).
+      //
+      // The shell is read once and served from memory: it does not change
+      // while Studio runs, and this keeps the fallback, which matches
+      // every unknown path, from reading the disk on each request.
+      const indexHtml = fs.readFileSync(
+        path.join(uiDistPath, "index.html"),
+        "utf-8",
+      );
       this.uiApp.get("/*splat", (_req: Request, res: Response) => {
-        res.sendFile(path.join(uiDistPath, "index.html"));
+        res.type("html").send(indexHtml);
       });
     } else {
       // Development mode - show placeholder. Same v8 wildcard rules apply.
