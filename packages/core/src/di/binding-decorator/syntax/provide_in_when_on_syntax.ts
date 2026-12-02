@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/ban-types */
+/* eslint-disable @typescript-eslint/no-unsafe-function-type */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import interfaces from "../interfaces/interfaces.js";
 import { interfaces as inversifyInterfaces } from "../../inversify.js";

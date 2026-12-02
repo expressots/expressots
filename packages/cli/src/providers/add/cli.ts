@@ -1,7 +1,7 @@
 import { Argv, CommandModule } from "yargs";
 import { addProvider, removeProvider } from "./form";
 
-// eslint-disable-next-line @typescript-eslint/ban-types
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 type CommandModuleArgs = {};
 
 export const addProviderCMD = (): CommandModule<CommandModuleArgs, any> => {

@@ -16,7 +16,7 @@ export function packageResolver(packageName: string): any {
     });
 
     if (hasPackage) {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const packageResolved = require(hasPackage);
 
       if (typeof packageResolved === "function") {

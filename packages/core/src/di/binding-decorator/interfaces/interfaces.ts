@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/ban-types */
+/* eslint-disable @typescript-eslint/no-unsafe-function-type */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-namespace */
 import { interfaces as inversifyInterfaces } from "../../inversify.js";
@@ -25,9 +25,7 @@ namespace interfaces {
   }
 
   export interface ProvideInWhenOnSyntax<T>
-    extends ProvideInSyntax<T>,
-      ProvideWhenSyntax<T>,
-      ProvideOnSyntax<T> {}
+    extends ProvideInSyntax<T>, ProvideWhenSyntax<T>, ProvideOnSyntax<T> {}
 
   export interface ProvideOnSyntax<T> extends ProvideDoneSyntax {
     onActivation(
@@ -59,8 +57,7 @@ namespace interfaces {
   }
 
   export interface ProvideWhenOnSyntax<T>
-    extends ProvideWhenSyntax<T>,
-      ProvideOnSyntax<T> {}
+    extends ProvideWhenSyntax<T>, ProvideOnSyntax<T> {}
 }
 
 export default interfaces;

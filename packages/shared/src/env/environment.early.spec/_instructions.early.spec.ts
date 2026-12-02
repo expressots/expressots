@@ -28,7 +28,7 @@ describe("_instructions() _instructions method", () => {
 
     expect(() => {
       _instructions(mockConfigOutput as any, invalidKey);
-    }).toThrowError(
+    }).toThrow(
       "INVALID_DOTENV_KEY: Wrong format. Must be in valid uri format like dotenv://:key_1234@dotenvx.com/vault/.env.vault?environment=development",
     );
   });
@@ -38,7 +38,7 @@ describe("_instructions() _instructions method", () => {
 
     expect(() => {
       _instructions(mockConfigOutput as any, missingKey);
-    }).toThrowError("INVALID_DOTENV_KEY: Missing key part");
+    }).toThrow("INVALID_DOTENV_KEY: Missing key part");
   });
 
   test("should throw an error for missing environment in dotenvKey", () => {
@@ -46,7 +46,7 @@ describe("_instructions() _instructions method", () => {
 
     expect(() => {
       _instructions(mockConfigOutput as any, missingEnvironment);
-    }).toThrowError("INVALID_DOTENV_KEY: Missing environment part");
+    }).toThrow("INVALID_DOTENV_KEY: Missing environment part");
   });
 
   test("should throw an error if environment key is not found in parsed result", () => {
@@ -55,7 +55,7 @@ describe("_instructions() _instructions method", () => {
 
     expect(() => {
       _instructions(mockConfigOutput as any, validKey);
-    }).toThrowError(
+    }).toThrow(
       "NOT_FOUND_DOTENV_ENVIRONMENT: Cannot locate environment DOTENV_VAULT_PRODUCTION in your .env.vault file.",
     );
   });

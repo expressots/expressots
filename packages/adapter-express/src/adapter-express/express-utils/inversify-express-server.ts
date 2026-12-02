@@ -290,7 +290,6 @@ export class InversifyExpressServer {
                 "router-404",
               );
             } else {
-              // eslint-disable-next-line no-console
               console.warn(
                 `[router-404] Route not found: ${requestedMethod} ${requestedPath}${formatted}`,
               );

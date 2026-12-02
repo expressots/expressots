@@ -172,6 +172,7 @@ export class HotReload {
       const chokidarPath = require.resolve("chokidar", {
         paths: [process.cwd()],
       });
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
       return require(chokidarPath);
     } catch {
       return null;

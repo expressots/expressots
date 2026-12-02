@@ -43,7 +43,7 @@ class Compiler {
 	}
 
 	private static interopRequireDefault(obj: any): { default: any } {
-		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
 		const module = require(obj);
 		return module && module.__esModule ? module : { default: module };
 	}

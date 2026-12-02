@@ -838,6 +838,8 @@ class Container implements interfaces.Container {
   private async _deactivateSingletonsAsync(
     bindings: Array<Binding<unknown>>,
   ): Promise<void> {
+    // Deactivation is synchronous for some bindings and asynchronous for others.
+    // eslint-disable-next-line @typescript-eslint/await-thenable
     await Promise.all(bindings.map((b) => this._deactivateIfSingleton(b)));
   }
 

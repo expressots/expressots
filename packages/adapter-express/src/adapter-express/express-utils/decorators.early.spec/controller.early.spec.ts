@@ -66,7 +66,7 @@ describe("controller() controller method", () => {
       class TestController {}
 
       // Assert
-      expect(injectable).toBeCalledWith();
+      expect(injectable).toHaveBeenCalledWith();
     });
   });
 

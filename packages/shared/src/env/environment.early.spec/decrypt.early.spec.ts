@@ -18,7 +18,7 @@ describe("decrypt() decrypt method", () => {
     const keyStr = "short_key";
     const encrypted = "some_base64_string";
 
-    expect(() => decrypt(encrypted, keyStr)).toThrowError(
+    expect(() => decrypt(encrypted, keyStr)).toThrow(
       new Error("INVALID_DOTENV_KEY: It must be 64 characters long (or more)"),
     );
   });
@@ -28,7 +28,7 @@ describe("decrypt() decrypt method", () => {
     const keyStr = "a".repeat(64);
     const encrypted = "invalid_base64_string";
 
-    expect(() => decrypt(encrypted, keyStr)).toThrowError(
+    expect(() => decrypt(encrypted, keyStr)).toThrow(
       new Error("DECRYPTION_FAILED: Please check your DOTENV_KEY"),
     );
   });
@@ -43,7 +43,7 @@ describe("decrypt() decrypt method", () => {
       throw new Error("Unexpected error");
     });
 
-    expect(() => decrypt(encrypted, keyStr)).toThrowError("Unexpected error");
+    expect(() => decrypt(encrypted, keyStr)).toThrow("Unexpected error");
 
     // Restore the original implementation
     jest.restoreAllMocks();

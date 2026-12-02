@@ -235,7 +235,7 @@ export class ReactAdapter extends BaseEngineAdapter {
     } catch (error: any) {
       // Try require for CJS
       try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const module = require(componentPath);
         const Component = module.default || module;
 
@@ -265,7 +265,7 @@ export class ReactAdapter extends BaseEngineAdapter {
       return this.componentCache.get(componentPath);
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const module = require(componentPath);
     const Component = module.default || module;
 

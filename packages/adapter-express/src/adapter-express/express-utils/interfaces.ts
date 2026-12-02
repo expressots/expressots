@@ -75,6 +75,8 @@ export type Middleware =
 
 export type ControllerHandler = (...params: Array<unknown>) => unknown;
 export type BaseController = Record<string, ControllerHandler>;
+// Marker interface: controllers are plain classes with no required members.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface Controller {}
 
 export interface ControllerMetadata {
@@ -102,9 +104,7 @@ export interface ParameterMetadata {
 }
 
 export type ExtractedParameters =
-  | Array<ParameterMetadata>
-  | [Request, Response, NextFunction]
-  | Array<unknown>;
+  Array<ParameterMetadata> | [Request, Response, NextFunction] | Array<unknown>;
 
 export type HandlerDecorator = (
   target: object,
