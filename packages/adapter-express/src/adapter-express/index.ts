@@ -1,5 +1,6 @@
 export * from "./express-utils/index.js";
-export { AppExpress } from "./application-express.js";
+export { AppExpress, type ConfigContainerOptions } from "./application-express.js";
+export type { ControllerSource } from "./express-utils/utils.js";
 export * from "./micro-api/index.js";
 export {
   IWebServerPublic,

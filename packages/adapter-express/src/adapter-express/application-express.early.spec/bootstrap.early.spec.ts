@@ -9,6 +9,7 @@ const expressServer = {
   setConfig: jest.fn(),
   setErrorConfig: jest.fn(),
   setProblemJson: jest.fn(),
+  setControllerSelection: jest.fn(),
   setContentNegotiationService: jest.fn(),
   setValidationService: jest.fn(),
   build: jest.fn(),

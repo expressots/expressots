@@ -11,6 +11,15 @@ jest.mock("../express-utils/utils.js", () => ({
   getControllerMethodMetadata: jest.fn(),
 }));
 
+/**
+ * These tests hand the application a made-up list of loaded controllers,
+ * with no module behind it, so it is told to serve whatever is loaded.
+ */
+function serveEveryLoadedController(app: AppExpress): AppExpress {
+  (app as unknown as { controllerSource: string }).controllerSource = "discovered";
+  return app;
+}
+
 describe("AppExpress.detectApiVersions() method", () => {
   it("collects controller and method versions with v-prefix normalization", () => {
     class UsersController {}
@@ -18,7 +27,7 @@ describe("AppExpress.detectApiVersions() method", () => {
     (getControllerMetadata as jest.Mock).mockReturnValue({ version: "1" });
     (getControllerMethodMetadata as jest.Mock).mockReturnValue([{ version: "2" }]);
 
-    const appExpress = new AppExpress() as AppExpress;
+    const appExpress = serveEveryLoadedController(new AppExpress() as AppExpress);
     const versions = (
       appExpress as unknown as { detectApiVersions: () => Array<string> }
     ).detectApiVersions();
@@ -31,7 +40,7 @@ describe("AppExpress.detectApiVersions() method", () => {
       throw new Error("metadata unavailable");
     });
 
-    const appExpress = new AppExpress() as AppExpress;
+    const appExpress = serveEveryLoadedController(new AppExpress() as AppExpress);
     const versions = (
       appExpress as unknown as { detectApiVersions: () => Array<string> }
     ).detectApiVersions();

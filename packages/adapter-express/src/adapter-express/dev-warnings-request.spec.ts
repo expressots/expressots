@@ -48,7 +48,10 @@ describe("an application with no body parser", () => {
   }
 
   class UnparsedApp extends AppExpress {
-    private readonly modules = this.configContainer([CreateModule([UnparsedController])]);
+    // This file loads the controllers of two applications. Each serves its own.
+    private readonly modules = this.configContainer([CreateModule([UnparsedController])], {
+      controllers: "listed",
+    });
     globalConfiguration(): void {}
     async configureServices(): Promise<void> {}
     async postServerInitialization(): Promise<void> {}
@@ -120,9 +123,10 @@ describe("an application with a body parser and validation", () => {
   Reflect.deleteMetadata("design:paramtypes", ExplicitController.prototype, "create");
 
   class ValidatedApp extends AppExpress {
-    private readonly modules = this.configContainer([
-      CreateModule([TypedController, UntypedController, ExplicitController]),
-    ]);
+    private readonly modules = this.configContainer(
+      [CreateModule([TypedController, UntypedController, ExplicitController])],
+      { controllers: "listed" },
+    );
     globalConfiguration(): void {}
     async configureServices(): Promise<void> {
       this.Middleware.parse();

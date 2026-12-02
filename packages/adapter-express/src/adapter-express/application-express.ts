@@ -48,7 +48,7 @@ import {
 const PROVIDE_METADATA_KEY = "inversify-binding-decorators:provide";
 import { Env, IWebServerPublic, RenderEngine, Server } from "@expressots/shared";
 
-import { interfaces, schemaToJsonSchema } from "@expressots/core";
+import { getModuleControllers, interfaces, schemaToJsonSchema } from "@expressots/core";
 import { ExpressHandler, MiddlewareConfig } from "./application-express.types.js";
 import { createDefaultErrorHandler } from "./express-utils/default-error-handler.js";
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
@@ -61,6 +61,7 @@ import {
   getControllersFromContainer,
   getControllerMethodMetadata,
   getControllerMetadata,
+  type ControllerSource,
 } from "./express-utils/utils.js";
 import { getValidationMetadata } from "./express-utils/validation-decorators.js";
 import {
@@ -71,6 +72,23 @@ import {
   rescanStudioRoutes,
   refreshStudioContainer,
 } from "./studio/index.js";
+
+/**
+ * Options for `configContainer()`: the container's own, and which
+ * controllers the application serves.
+ * @public API
+ */
+export interface ConfigContainerOptions extends interfaces.ContainerOptions {
+  /**
+   * Which controllers the application serves.
+   *
+   * Left out, it serves the controllers its modules list, and a
+   * controller that is loaded and in no module refuses the start.
+   * `"listed"` serves the listed ones and leaves any other out.
+   * `"discovered"` serves every loaded controller, listed or not.
+   */
+  controllers?: ControllerSource;
+}
 
 /**
  * The AppExpress class provides methods for configuring and running an Express application.
@@ -100,6 +118,10 @@ export class AppExpress implements Server.IWebServer {
    */
   private displayEnvironment: string = "development";
   private appContainer: AppContainer;
+  /** The controllers listed by the modules given to configContainer(). */
+  private listedControllers: Set<NewableFunction> = new Set();
+  /** What the application asked for; `undefined` when it did not say. */
+  private controllerSource: ControllerSource | undefined;
   private globalPrefix: string = "/";
   private middlewareManager: IMiddleware;
   private middlewares: Array<ExpressHandler | MiddlewareConfig | ExpressoMiddleware> = [];
@@ -381,15 +403,23 @@ export class AppExpress implements Server.IWebServer {
    * @option skipBaseClassChecks - Skip the base class checks for the container.
    * @option autoBindInjectable - Automatically bind the injectable classes.
    * @option defaultScope - The default scope to use for bindings.
+   * @option controllers - Which controllers the application serves. By
+   *   default those its modules list: a controller that is loaded and in
+   *   no module refuses the start (EXP4002). `"listed"` serves the listed
+   *   ones and leaves any other out without complaint. `"discovered"`
+   *   serves every loaded controller, listed or not, as every application
+   *   did until 4.3.
    *
    * @returns The configured AppContainer instance.
    * @public API
    */
   public configContainer(
     appModules: Array<interfaces.ContainerModule>,
-    containerOptions?: interfaces.ContainerOptions,
+    containerOptions?: ConfigContainerOptions,
   ): AppContainer {
-    this.appContainer = new AppContainer(containerOptions ? containerOptions : {});
+    const { controllers, ...inversifyOptions } = containerOptions ?? {};
+    this.controllerSource = controllers;
+    this.appContainer = new AppContainer(inversifyOptions);
 
     if (!appModules) {
       this.logger.error("No modules provided for container configuration", "adapter-express");
@@ -397,6 +427,9 @@ export class AppExpress implements Server.IWebServer {
     }
 
     this.appContainer.create(appModules);
+    this.listedControllers = new Set(
+      appModules.flatMap((module) => [...getModuleControllers(module)]),
+    );
 
     this.providerManager = new ProviderManager(this.appContainer.Container);
     const baseMiddleware = new Middleware();
@@ -580,6 +613,13 @@ export class AppExpress implements Server.IWebServer {
       { rootPath: this.globalPrefix as string },
       tempApp, // Pass tempApp to use the same Express app where studio middleware is registered
     );
+
+    // The controllers this application serves are the ones its modules
+    // list, unless it said otherwise.
+    expressServer.setControllerSelection({
+      listed: this.listedControllers,
+      source: this.controllerSource,
+    });
 
     // Pass ContentNegotiationService to InversifyExpressServer if available
     const contentNegotiationService = (
@@ -1402,13 +1442,27 @@ export class AppExpress implements Server.IWebServer {
   }
 
   /**
+   * The controller classes this application serves: those its modules
+   * list, or every loaded one when it asked for `"discovered"`. What is
+   * printed and reported about the application is about these, so it
+   * agrees with the routes that exist.
+   */
+  private servedControllers(): ReturnType<typeof getControllersFromMetadata> {
+    const discovered = getControllersFromMetadata();
+    if (this.controllerSource === "discovered") return discovered;
+    return discovered.filter((target) =>
+      this.listedControllers.has(target as unknown as NewableFunction),
+    );
+  }
+
+  /**
    * Detect API versions from @Version() decorators on controllers.
    * @returns Array of unique API versions (e.g., ["v1", "v2"])
    * @private
    */
   private detectApiVersions(): Array<string> {
     try {
-      const controllers = getControllersFromMetadata();
+      const controllers = this.servedControllers();
       const versions = new Set<string>();
 
       controllers.forEach((controllerTarget) => {
@@ -1570,7 +1624,7 @@ export class AppExpress implements Server.IWebServer {
       }>
     | undefined {
     try {
-      const controllers = getControllersFromMetadata();
+      const controllers = this.servedControllers();
       if (!controllers || controllers.length === 0) return undefined;
 
       const out: Array<{
@@ -1679,7 +1733,7 @@ export class AppExpress implements Server.IWebServer {
       }>
     | undefined {
     try {
-      const controllers = getControllersFromMetadata();
+      const controllers = this.servedControllers();
       if (!controllers || controllers.length === 0) return undefined;
 
       const out: Array<{
@@ -2073,7 +2127,7 @@ export class AppExpress implements Server.IWebServer {
     detectedApiVersions: Array<string>,
   ): ReturnType<typeof MetricsCollector.collect> {
     return MetricsCollector.collect(this.appContainer.Container, {
-      getControllersFromMetadata: () => getControllersFromMetadata(),
+      getControllersFromMetadata: () => this.servedControllers(),
       getControllersFromContainer: () =>
         getControllersFromContainer(this.appContainer.Container, false),
       getControllerMethodMetadata: (constructor: NewableFunction) =>
