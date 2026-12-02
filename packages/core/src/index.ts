@@ -9,6 +9,7 @@ export * from "./config/index.js";
 export * from "./console/index.js";
 export * from "./container-module/index.js";
 export * from "./decorator/index.js";
+export * from "./diagnostics/index.js";
 export * from "./error/index.js";
 export * from "./event/index.js";
 export * from "./interceptor/index.js";

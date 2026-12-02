@@ -209,6 +209,8 @@ namespace interfaces {
     name: QueryableString;
     identifier: string | symbol;
     metadata: Array<Metadata>;
+    /** Position of the constructor parameter, for constructor targets. */
+    index?: number;
     getNamedTag(): interfaces.Metadata<string> | null;
     getCustomTags(): Array<interfaces.Metadata> | null;
     hasTag(key: string | number | symbol): boolean;
