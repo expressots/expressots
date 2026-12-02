@@ -1,6 +1,6 @@
 /**
  * StudioAgent - Main orchestrator for ExpressoTS Studio instrumentation
- * 
+ *
  * Provides:
  * - OpenTelemetry instrumentation
  * - Route discovery
@@ -8,25 +8,25 @@
  * - WebSocket communication with Studio UI
  */
 
-import { Server as SocketIOServer, type Socket } from 'socket.io';
-import { createServer, Server as HttpServer } from 'http';
-import { StudioTracer } from './instrumentation/tracer.js';
-import { RouteScanner } from './discovery/route-scanner.js';
-import { RequestRecorder } from './recording/request-recorder.js';
+import { Server as SocketIOServer, type Socket } from "socket.io";
+import { createServer, Server as HttpServer } from "http";
+import { StudioTracer } from "./instrumentation/tracer.js";
+import { RouteScanner } from "./discovery/route-scanner.js";
+import { RequestRecorder } from "./recording/request-recorder.js";
 import {
   ContainerIntrospector,
   type ContainerSnapshot,
-} from './introspection/container-introspector.js';
-import { DatabaseIntrospector } from './introspection/database-introspector.js';
-import { LogCapture, type LogEntry } from './logging/log-capture.js';
-import { SecurityEngine } from './security/index.js';
-import { CoverageEngine } from './coverage/index.js';
-import { buildOpenApiDocument, diffOpenApiSpec } from './openapi/index.js';
-import { resolveInstallId } from './identity/install-id.js';
-import * as fs from 'node:fs';
-import type { FSWatcher } from 'node:fs';
-import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
+} from "./introspection/container-introspector.js";
+import { DatabaseIntrospector } from "./introspection/database-introspector.js";
+import { LogCapture, type LogEntry } from "./logging/log-capture.js";
+import { SecurityEngine } from "./security/index.js";
+import { CoverageEngine } from "./coverage/index.js";
+import { buildOpenApiDocument, diffOpenApiSpec } from "./openapi/index.js";
+import { resolveInstallId } from "./identity/install-id.js";
+import * as fs from "node:fs";
+import type { FSWatcher } from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import type {
   AgentConfig,
   RouteInfo,
@@ -38,7 +38,7 @@ import type {
   WSMessageType,
   HttpMethod,
   RuntimeInfo,
-} from './types/index.js';
+} from "./types/index.js";
 
 /**
  * Best-effort version lookup for a package installed in the host's
@@ -50,13 +50,18 @@ import type {
 function safePackageVersion(pkgName: string): string | undefined {
   const candidates = [
     // Standard layout: <cwd>/node_modules/<pkg>/package.json
-    path.resolve(process.cwd(), 'node_modules', ...pkgName.split('/'), 'package.json'),
+    path.resolve(
+      process.cwd(),
+      "node_modules",
+      ...pkgName.split("/"),
+      "package.json",
+    ),
     // Walk up from this module's location for nested / hoisted layouts.
     ...walkParentNodeModules(pkgName),
   ];
   for (const file of candidates) {
     try {
-      const raw = fs.readFileSync(file, 'utf-8');
+      const raw = fs.readFileSync(file, "utf-8");
       const parsed = JSON.parse(raw) as { version?: string };
       if (parsed?.version) return parsed.version;
     } catch {
@@ -73,7 +78,10 @@ function safePackageVersion(pkgName: string): string | undefined {
  */
 function readHostAppVersion(): string | undefined {
   try {
-    const raw = fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8');
+    const raw = fs.readFileSync(
+      path.resolve(process.cwd(), "package.json"),
+      "utf-8",
+    );
     const parsed = JSON.parse(raw) as { version?: string };
     return parsed?.version;
   } catch {
@@ -87,7 +95,14 @@ function walkParentNodeModules(pkgName: string): string[] {
   try {
     let dir = path.dirname(fileURLToPath(import.meta.url));
     for (let i = 0; i < 8; i++) {
-      out.push(path.resolve(dir, 'node_modules', ...pkgName.split('/'), 'package.json'));
+      out.push(
+        path.resolve(
+          dir,
+          "node_modules",
+          ...pkgName.split("/"),
+          "package.json",
+        ),
+      );
       const parent = path.dirname(dir);
       if (parent === dir) break;
       dir = parent;
@@ -107,14 +122,14 @@ function walkParentNodeModules(pkgName: string): string[] {
 function resolveOwnVersion(): string {
   try {
     const here = path.dirname(fileURLToPath(import.meta.url));
-    const candidate = path.resolve(here, '..', 'package.json');
-    const raw = fs.readFileSync(candidate, 'utf-8');
+    const candidate = path.resolve(here, "..", "package.json");
+    const raw = fs.readFileSync(candidate, "utf-8");
     const parsed = JSON.parse(raw) as { version?: string };
     if (parsed?.version) return parsed.version;
   } catch {
     // fall through
   }
-  return safePackageVersion('@expressots/studio-agent') ?? 'unknown';
+  return safePackageVersion("@expressots/studio-agent") ?? "unknown";
 }
 
 /**
@@ -183,15 +198,15 @@ export class StudioAgent {
    */
   constructor(config: Partial<AgentConfig> = {}) {
     this.config = {
-      mode: config.mode ?? 'development',
+      mode: config.mode ?? "development",
       installId: resolveInstallId(config.installId || undefined),
       port: config.port ?? 3334,
-      dbPath: config.dbPath ?? '.studio/studio.db',
+      dbPath: config.dbPath ?? ".studio/studio.db",
       enableRecording: config.enableRecording ?? true,
       maxRecordedExchanges: config.maxRecordedExchanges ?? 1000,
       enableProfiling: config.enableProfiling ?? true,
       traceSampleRate: config.traceSampleRate ?? 1.0,
-      serviceName: config.serviceName ?? 'expressots-app',
+      serviceName: config.serviceName ?? "expressots-app",
       expressApp: config.expressApp,
       appContainer: config.appContainer,
       appPort: config.appPort,
@@ -214,7 +229,7 @@ export class StudioAgent {
     this.scanner = new RouteScanner();
     this.recorder = new RequestRecorder(
       this.config.dbPath,
-      this.config.maxRecordedExchanges
+      this.config.maxRecordedExchanges,
     );
 
     this.metrics = {
@@ -244,7 +259,7 @@ export class StudioAgent {
    */
   async start(): Promise<void> {
     if (this.isRunning) {
-      console.warn('StudioAgent is already running');
+      console.warn("StudioAgent is already running");
       return;
     }
 
@@ -258,7 +273,7 @@ export class StudioAgent {
         if (!this.recorder.isAvailable()) {
           this.config.enableRecording = false;
           console.warn(
-            'StudioAgent: request recording disabled (node:sqlite unavailable, requires Node >=22.5). All other Studio features remain active.',
+            "StudioAgent: request recording disabled (node:sqlite unavailable, requires Node >=22.5). All other Studio features remain active.",
           );
         }
       } catch (error) {
@@ -299,7 +314,7 @@ export class StudioAgent {
     // still go through unmodified.
     this.logCapture.install();
     this.logCapture.onLog((entry) => {
-      this.broadcast('log', entry);
+      this.broadcast("log", entry);
       // Each new log line is a potential signal for the posture
       // analyzer (e.g. it may reveal a leaked secret). Cheap to
       // debounce; the engine collapses bursts.
@@ -327,10 +342,10 @@ export class StudioAgent {
    * to avoid taking a chokidar dependency. Failures are non-fatal.
    */
   private startSrcWatcher(): void {
-    if (process.env.NODE_ENV === 'production') return;
-    if (process.env.EXPRESSOTS_STUDIO_FS_WATCH === 'false') return;
+    if (process.env.NODE_ENV === "production") return;
+    if (process.env.EXPRESSOTS_STUDIO_FS_WATCH === "false") return;
 
-    const srcDir = path.resolve(process.cwd(), 'src');
+    const srcDir = path.resolve(process.cwd(), "src");
     if (!fs.existsSync(srcDir)) return;
 
     const debounceMs = 300;
@@ -340,8 +355,8 @@ export class StudioAgent {
       // Only react to source file changes; skip editor swap files and the
       // compiled output to avoid feedback loops.
       if (!/\.(ts|js)$/i.test(name)) return;
-      if (name.includes('node_modules')) return;
-      if (name.includes('dist' + path.sep) || name.startsWith('dist')) return;
+      if (name.includes("node_modules")) return;
+      if (name.includes("dist" + path.sep) || name.startsWith("dist")) return;
 
       if (this.rescanTimer) clearTimeout(this.rescanTimer);
       this.rescanTimer = setTimeout(() => {
@@ -352,7 +367,7 @@ export class StudioAgent {
 
     try {
       this.srcWatcher = fs.watch(srcDir, { recursive: true }, onChange);
-      this.srcWatcher.on('error', () => {
+      this.srcWatcher.on("error", () => {
         // Best-effort: a closed handle / inotify exhaustion shouldn't take
         // down the agent. Disable further reactions until next start().
         this.srcWatcher?.close();
@@ -380,7 +395,10 @@ export class StudioAgent {
       getStructure: () => this.appStructure,
       getExchanges: () =>
         this.config.enableRecording
-          ? this.recorder.getRecentExchanges(this.config.maxRecordedExchanges, 0)
+          ? this.recorder.getRecentExchanges(
+              this.config.maxRecordedExchanges,
+              0,
+            )
           : [],
       getLogs: () => this.logCapture.getBuffer(),
     });
@@ -390,7 +408,7 @@ export class StudioAgent {
       // against a backgrounded tab. The next reconnecting client gets
       // the latest report from the initial-data replay anyway.
       if (!this.io || this.io.engine.clientsCount === 0) return;
-      this.broadcast('security', report);
+      this.broadcast("security", report);
     });
 
     // Kick off the first full scan in the background — never blocks
@@ -415,12 +433,12 @@ export class StudioAgent {
 
     this.coverageEngine.onReport((report) => {
       if (!this.io || this.io.engine.clientsCount === 0) return;
-      this.broadcast('coverage', report);
+      this.broadcast("coverage", report);
     });
 
     this.coverageEngine.onTestResults((summary) => {
       if (!this.io || this.io.engine.clientsCount === 0) return;
-      this.broadcast('coverage_tests', summary);
+      this.broadcast("coverage_tests", summary);
     });
 
     // Parse whatever's already on disk in the background — never blocks
@@ -439,11 +457,11 @@ export class StudioAgent {
    * Best-effort and disabled in production, mirroring `startSrcWatcher`.
    */
   private startCoverageWatcher(): void {
-    if (process.env.NODE_ENV === 'production') return;
-    if (process.env.EXPRESSOTS_STUDIO_FS_WATCH === 'false') return;
+    if (process.env.NODE_ENV === "production") return;
+    if (process.env.EXPRESSOTS_STUDIO_FS_WATCH === "false") return;
 
     const cwd = process.cwd();
-    const coverageDir = path.resolve(cwd, 'coverage');
+    const coverageDir = path.resolve(cwd, "coverage");
 
     const scheduleRescan = () => {
       if (this.coverageRescanTimer) clearTimeout(this.coverageRescanTimer);
@@ -456,12 +474,10 @@ export class StudioAgent {
     const attachDirWatcher = (): boolean => {
       if (!fs.existsSync(coverageDir)) return false;
       try {
-        this.coverageWatcher = fs.watch(
-          coverageDir,
-          { recursive: true },
-          () => scheduleRescan(),
+        this.coverageWatcher = fs.watch(coverageDir, { recursive: true }, () =>
+          scheduleRescan(),
         );
-        this.coverageWatcher.on('error', () => {
+        this.coverageWatcher.on("error", () => {
           this.coverageWatcher?.close();
           this.coverageWatcher = null;
         });
@@ -486,12 +502,12 @@ export class StudioAgent {
     try {
       const bootstrap = fs.watch(cwd, (_event, filename) => {
         if (!filename) return;
-        if (filename.toString() !== 'coverage') return;
+        if (filename.toString() !== "coverage") return;
         if (!fs.existsSync(coverageDir)) return;
         bootstrap.close();
         if (attachDirWatcher()) scheduleRescan();
       });
-      bootstrap.on('error', () => bootstrap.close());
+      bootstrap.on("error", () => bootstrap.close());
       // Keep a handle so stop() can tear it down if the dir is never made.
       this.coverageWatcher = bootstrap;
     } catch {
@@ -514,7 +530,7 @@ export class StudioAgent {
     if (!this.introspector || !this.introspector.isAvailable()) return;
     try {
       this.containerSnapshot = this.introspector.recapture();
-      this.broadcast('container', this.containerSnapshot);
+      this.broadcast("container", this.containerSnapshot);
     } catch {
       // Best-effort; never break the host.
     }
@@ -525,7 +541,7 @@ export class StudioAgent {
    * snapshot when no `InMemoryDBProvider` is registered or no container was
    * provided to the agent.
    */
-  private captureDatabaseSnapshot(): import('./types/index.js').DatabaseSnapshot {
+  private captureDatabaseSnapshot(): import("./types/index.js").DatabaseSnapshot {
     if (this.databaseIntrospector) {
       return this.databaseIntrospector.capture();
     }
@@ -636,8 +652,9 @@ export class StudioAgent {
     // silently no-ops via the optional-call.)
     if (httpServer) {
       try {
-        (httpServer as unknown as { closeAllConnections?: () => void })
-          .closeAllConnections?.();
+        (
+          httpServer as unknown as { closeAllConnections?: () => void }
+        ).closeAllConnections?.();
       } catch {
         // best-effort
       }
@@ -711,7 +728,9 @@ export class StudioAgent {
       // scanner is the source of truth for decorated routes; runtime
       // routes only ever *add* — never replace.
       if (this.config.expressApp) {
-        const runtimeRoutes = RouteScanner.scanExpressApp(this.config.expressApp);
+        const runtimeRoutes = RouteScanner.scanExpressApp(
+          this.config.expressApp,
+        );
         const prefix = this.normaliseGlobalPrefix(this.config.globalPrefix);
 
         for (const runtimeRoute of runtimeRoutes) {
@@ -733,7 +752,9 @@ export class StudioAgent {
             path: fullPath,
             // Keep the un-prefixed form so a later prefix change rewrites
             // this route the same way it does decorator-discovered ones.
-            ...(({ originalPath: runtimeRoute.path }) as { originalPath: string }),
+            ...({ originalPath: runtimeRoute.path } as {
+              originalPath: string;
+            }),
           });
         }
       }
@@ -748,9 +769,9 @@ export class StudioAgent {
       // services, providers, middleware, dependencies) to redraw nodes
       // and edges for newly added classes — without this second emit the
       // map keeps showing the boot-time graph even after a rescan.
-      this.broadcast('routes', this.routes);
+      this.broadcast("routes", this.routes);
       if (this.appStructure) {
-        this.broadcast('structure', this.appStructure);
+        this.broadcast("structure", this.appStructure);
       }
     } catch (error) {
       // `console.error('Failed to scan routes:', error)` prints `{}` for any
@@ -761,10 +782,10 @@ export class StudioAgent {
       const err = error as { message?: string; code?: string; stack?: string };
       const message =
         (err && (err.message || err.code)) ||
-        (typeof error === 'string' ? error : JSON.stringify(error)) ||
-        'unknown error';
+        (typeof error === "string" ? error : JSON.stringify(error)) ||
+        "unknown error";
       console.error(`[StudioAgent] Failed to scan routes: ${message}`);
-      if (err?.stack && process.env.EXPRESSOTS_STUDIO_DEBUG === 'true') {
+      if (err?.stack && process.env.EXPRESSOTS_STUDIO_DEBUG === "true") {
         console.error(err.stack);
       }
     }
@@ -792,9 +813,9 @@ export class StudioAgent {
    *     no-op `'/'` prefix.
    */
   private normaliseGlobalPrefix(value: string | undefined): string {
-    if (!value || typeof value !== 'string') return '';
-    if (value === '/' || value === '') return '';
-    return value.endsWith('/') ? value.slice(0, -1) : value;
+    if (!value || typeof value !== "string") return "";
+    if (value === "/" || value === "") return "";
+    return value.endsWith("/") ? value.slice(0, -1) : value;
   }
 
   /**
@@ -804,8 +825,8 @@ export class StudioAgent {
    * `/api` + `/users` → `/api/users`.
    */
   private joinPrefixWithRoute(prefix: string, path: string): string {
-    if (!path || path === '/') return prefix + '/';
-    return prefix + (path.startsWith('/') ? path : `/${path}`);
+    if (!path || path === "/") return prefix + "/";
+    return prefix + (path.startsWith("/") ? path : `/${path}`);
   }
 
   /**
@@ -840,7 +861,9 @@ export class StudioAgent {
    *   durations array used for percentile calculation is stripped.
    */
   getEndpointStats(): EndpointStats[] {
-    return Array.from(this.endpointStats.values()).map(({ durations: _durations, ...stats }) => stats);
+    return Array.from(this.endpointStats.values()).map(
+      ({ durations: _durations, ...stats }) => stats,
+    );
   }
 
   /**
@@ -859,8 +882,8 @@ export class StudioAgent {
     interceptorCount?: number;
     providerCount?: number;
     middlewareCount?: number;
-    runtimeItems?: import('./types/index.js').RuntimeItems;
-    middlewarePreset?: import('./types/index.js').MiddlewarePresetInfo;
+    runtimeItems?: import("./types/index.js").RuntimeItems;
+    middlewarePreset?: import("./types/index.js").MiddlewarePresetInfo;
   }): void {
     if (patch.appPort !== undefined) this.config.appPort = patch.appPort;
     // Track whether the prefix actually changed before assigning, so we
@@ -871,7 +894,10 @@ export class StudioAgent {
     // the route list still showing un-prefixed paths until the next
     // file-watcher rescan.
     let prefixChanged = false;
-    if (patch.globalPrefix !== undefined && patch.globalPrefix !== this.config.globalPrefix) {
+    if (
+      patch.globalPrefix !== undefined &&
+      patch.globalPrefix !== this.config.globalPrefix
+    ) {
       this.config.globalPrefix = patch.globalPrefix;
       prefixChanged = true;
     }
@@ -908,7 +934,7 @@ export class StudioAgent {
     // with the same payload yields the same structure.
     const merged = this.mergeRuntimeMiddlewareIntoStructure();
     if (merged && this.io) {
-      this.broadcast('structure', this.appStructure!);
+      this.broadcast("structure", this.appStructure!);
     }
 
     // If the global URL prefix changed, splice it onto every cached
@@ -922,11 +948,11 @@ export class StudioAgent {
       this.mergeRouteSchemasIntoRoutes();
     }
     if ((prefixChanged || schemasChanged) && this.io) {
-      this.broadcast('routes', this.routes);
+      this.broadcast("routes", this.routes);
     }
 
     if (this.io) {
-      this.broadcast('runtime', this.getRuntimeInfo());
+      this.broadcast("runtime", this.getRuntimeInfo());
     }
   }
 
@@ -944,8 +970,9 @@ export class StudioAgent {
   private applyGlobalPrefixToRoutes(): void {
     const prefix = this.normaliseGlobalPrefix(this.config.globalPrefix);
     for (const route of this.routes) {
-      const original = (route as RouteInfo & { originalPath?: string }).originalPath;
-      if (typeof original !== 'string') continue;
+      const original = (route as RouteInfo & { originalPath?: string })
+        .originalPath;
+      if (typeof original !== "string") continue;
       route.path = prefix
         ? this.joinPrefixWithRoute(prefix, original)
         : original;
@@ -967,7 +994,8 @@ export class StudioAgent {
 
     for (const route of this.routes) {
       const original =
-        (route as RouteInfo & { originalPath?: string }).originalPath ?? route.path;
+        (route as RouteInfo & { originalPath?: string }).originalPath ??
+        route.path;
       const match = schemas.find((s) => {
         const byHandler =
           s.controllerName === route.controller &&
@@ -1012,27 +1040,27 @@ export class StudioAgent {
     if (!runtime) return false;
 
     let changed = false;
-    const byName = new Map<string, AppStructure['middleware'][number]>();
+    const byName = new Map<string, AppStructure["middleware"][number]>();
     for (const mw of this.appStructure.middleware) {
       byName.set(mw.name, mw);
     }
 
     // Global pipeline middleware → upgrade or create a node.
     for (const item of runtime.middleware ?? []) {
-      if (item.type === 'built-in') continue;
+      if (item.type === "built-in") continue;
       const existing = byName.get(item.name);
       if (existing) {
-        if (existing.scope !== 'global') {
-          existing.scope = 'global';
+        if (existing.scope !== "global") {
+          existing.scope = "global";
           changed = true;
         }
       } else {
         const node = {
           name: item.name,
-          filePath: '',
+          filePath: "",
           dependencies: [],
           methods: [],
-          scope: 'global' as const,
+          scope: "global" as const,
         };
         this.appStructure.middleware.push(node);
         byName.set(item.name, node);
@@ -1062,10 +1090,10 @@ export class StudioAgent {
       if (!knownNodes.has(binding.middlewareName)) {
         const node = {
           name: binding.middlewareName,
-          filePath: '',
+          filePath: "",
           dependencies: [],
           methods: [],
-          scope: binding.scope as 'controller' | 'route',
+          scope: binding.scope as "controller" | "route",
         };
         this.appStructure.middleware.push(node);
         byName.set(binding.middlewareName, node);
@@ -1078,7 +1106,7 @@ export class StudioAgent {
         this.appStructure.dependencies.push({
           source: binding.middlewareName,
           target: binding.controllerName,
-          type: 'middleware',
+          type: "middleware",
         });
         seenEdge.add(key);
         changed = true;
@@ -1086,15 +1114,15 @@ export class StudioAgent {
 
       const mw = byName.get(binding.middlewareName);
       if (mw) {
-        if (binding.scope === 'controller' && mw.scope !== 'controller') {
-          mw.scope = 'controller';
+        if (binding.scope === "controller" && mw.scope !== "controller") {
+          mw.scope = "controller";
           changed = true;
         } else if (
-          binding.scope === 'route' &&
-          mw.scope !== 'controller' &&
-          mw.scope !== 'route'
+          binding.scope === "route" &&
+          mw.scope !== "controller" &&
+          mw.scope !== "route"
         ) {
-          mw.scope = 'route';
+          mw.scope = "route";
           changed = true;
         }
       }
@@ -1105,14 +1133,14 @@ export class StudioAgent {
     // a handful of custom middleware × a handful of controllers) so
     // duplication is cheap and produces a readable layered layout.
     for (const mw of this.appStructure.middleware) {
-      if (mw.scope !== 'global') continue;
+      if (mw.scope !== "global") continue;
       for (const ctrl of this.appStructure.controllers) {
         const key = `${mw.name}->${ctrl.name}@middleware`;
         if (seenEdge.has(key)) continue;
         this.appStructure.dependencies.push({
           source: mw.name,
           target: ctrl.name,
-          type: 'middleware',
+          type: "middleware",
         });
         seenEdge.add(key);
         changed = true;
@@ -1140,7 +1168,9 @@ export class StudioAgent {
     //   2) `PORT` environment variable, which a lot of hosting platforms
     //      (and `expressots dev`) set.
     //   3) ExpressoTS default port (3000).
-    const envPort = process.env.PORT ? parseInt(process.env.PORT, 10) : undefined;
+    const envPort = process.env.PORT
+      ? parseInt(process.env.PORT, 10)
+      : undefined;
     const appPort =
       this.config.appPort ?? (Number.isFinite(envPort) ? envPort : 3000);
     const appUrl = appPort ? `http://localhost:${appPort}` : undefined;
@@ -1154,16 +1184,11 @@ export class StudioAgent {
     //   - interceptors registered via decorators on classes the agent
     //     hasn't reached during file traversal
     const interceptorCount =
-      this.config.interceptorCount ??
-      this.appStructure?.middleware.length;
+      this.config.interceptorCount ?? this.appStructure?.middleware.length;
     const providerCount =
-      this.config.providerCount ??
-      this.appStructure?.providers.length ??
-      0;
+      this.config.providerCount ?? this.appStructure?.providers.length ?? 0;
     const middlewareCount =
-      this.config.middlewareCount ??
-      this.appStructure?.middleware.length ??
-      0;
+      this.config.middlewareCount ?? this.appStructure?.middleware.length ?? 0;
 
     return {
       serviceName: this.config.serviceName,
@@ -1171,18 +1196,18 @@ export class StudioAgent {
       nodeVersion: process.version,
       platform: process.platform,
       arch: process.arch,
-      env: process.env.NODE_ENV || 'development',
+      env: process.env.NODE_ENV || "development",
       agentPort: this.config.port,
       appPort,
       appUrl,
-      globalPrefix: this.config.globalPrefix ?? '/',
+      globalPrefix: this.config.globalPrefix ?? "/",
       startedAt: this.startTime,
       uptimeMs: Date.now() - this.startTime,
       startupMs: this.config.startupMs,
       versions: {
         agent: resolveOwnVersion(),
-        core: safePackageVersion('@expressots/core'),
-        adapterExpress: safePackageVersion('@expressots/adapter-express'),
+        core: safePackageVersion("@expressots/core"),
+        adapterExpress: safePackageVersion("@expressots/adapter-express"),
       },
       counts: {
         controllers: this.appStructure?.controllers.length ?? 0,
@@ -1202,9 +1227,9 @@ export class StudioAgent {
   private async startWebSocketServer(): Promise<void> {
     this.httpServer = createServer((req, res) => {
       // Health check endpoint
-      if (req.url === '/health') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ status: 'ok', agent: 'studio-agent' }));
+      if (req.url === "/health") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "ok", agent: "studio-agent" }));
         return;
       }
       res.writeHead(404);
@@ -1216,45 +1241,48 @@ export class StudioAgent {
     // emits an unhandled error and Node terminates the host app — which is
     // exactly what users hit on hot-reload when the previous tsx-watched
     // process hasn't yet released the port.
-    this.httpServer.on('error', (err) => {
+    this.httpServer.on("error", (err) => {
       const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'EADDRINUSE') {
+      if (code === "EADDRINUSE") {
         // Surfaced so `start()` can retry / degrade gracefully.
         return;
       }
       console.warn(
-        `[studio-agent] WebSocket server error (${code ?? 'unknown'}):`,
+        `[studio-agent] WebSocket server error (${code ?? "unknown"}):`,
         err.message,
       );
     });
 
     this.io = new SocketIOServer(this.httpServer, {
       cors: {
-        origin: '*',
-        methods: ['GET', 'POST'],
+        origin: "*",
+        methods: ["GET", "POST"],
       },
     });
 
-    this.io.on('connection', (socket) => {
+    this.io.on("connection", (socket) => {
       // Client connected
       this.metrics.activeConnections++;
 
       // Send initial data
-      socket.emit('message', this.createMessage('routes', this.routes));
-      socket.emit('message', this.createMessage('metrics', this.getMetrics()));
-      socket.emit('message', this.createMessage('runtime', this.getRuntimeInfo()));
+      socket.emit("message", this.createMessage("routes", this.routes));
+      socket.emit("message", this.createMessage("metrics", this.getMetrics()));
+      socket.emit(
+        "message",
+        this.createMessage("runtime", this.getRuntimeInfo()),
+      );
 
       if (this.appStructure) {
-        socket.emit('message', {
-          type: 'structure',
+        socket.emit("message", {
+          type: "structure",
           timestamp: Date.now(),
           data: this.appStructure,
         });
       }
 
       if (this.containerSnapshot) {
-        socket.emit('message', {
-          type: 'container',
+        socket.emit("message", {
+          type: "container",
           timestamp: Date.now(),
           data: this.containerSnapshot,
         });
@@ -1263,14 +1291,14 @@ export class StudioAgent {
       // Send the in-memory database schema snapshot (when a provider is
       // registered). Always emitted so the UI can render the "not detected"
       // empty state when `available` is false.
-      socket.emit('message', {
-        type: 'database',
+      socket.emit("message", {
+        type: "database",
         timestamp: Date.now(),
         data: this.captureDatabaseSnapshot(),
       });
 
-      socket.emit('message', {
-        type: 'recording_state',
+      socket.emit("message", {
+        type: "recording_state",
         timestamp: Date.now(),
         data: { enabled: this.config.enableRecording },
       });
@@ -1278,8 +1306,8 @@ export class StudioAgent {
       // Replay buffered logs so reconnecting clients catch up to the stream.
       const buffered = this.logCapture.getBuffer();
       if (buffered.length > 0) {
-        socket.emit('message', {
-          type: 'logs',
+        socket.emit("message", {
+          type: "logs",
           timestamp: Date.now(),
           data: buffered,
         });
@@ -1289,8 +1317,8 @@ export class StudioAgent {
       // sit empty until the next analyzer tick. The engine always has
       // a report (it initialises to an empty A-grade one).
       if (this.securityEngine) {
-        socket.emit('message', {
-          type: 'security',
+        socket.emit("message", {
+          type: "security",
           timestamp: Date.now(),
           data: this.securityEngine.getReport(),
         });
@@ -1300,82 +1328,91 @@ export class StudioAgent {
       // empty/missing-artifact state) so the Coverage view renders
       // immediately on connect instead of waiting for a file change.
       if (this.coverageEngine) {
-        socket.emit('message', {
-          type: 'coverage',
+        socket.emit("message", {
+          type: "coverage",
           timestamp: Date.now(),
           data: this.coverageEngine.getReport(),
         });
-        socket.emit('message', {
-          type: 'coverage_tests',
+        socket.emit("message", {
+          type: "coverage_tests",
           timestamp: Date.now(),
           data: this.coverageEngine.getTestResults(),
         });
       }
 
       // Handle client requests
-      socket.on('get_routes', () => {
-        socket.emit('message', this.createMessage('routes', this.routes));
+      socket.on("get_routes", () => {
+        socket.emit("message", this.createMessage("routes", this.routes));
       });
 
-      socket.on('get_metrics', () => {
-        socket.emit('message', this.createMessage('metrics', this.getMetrics()));
+      socket.on("get_metrics", () => {
+        socket.emit(
+          "message",
+          this.createMessage("metrics", this.getMetrics()),
+        );
       });
 
-      socket.on('get_structure', () => {
-        socket.emit('message', {
-          type: 'structure',
+      socket.on("get_structure", () => {
+        socket.emit("message", {
+          type: "structure",
           timestamp: Date.now(),
           data: this.appStructure,
         });
       });
 
-      socket.on('get_runtime', () => {
+      socket.on("get_runtime", () => {
         socket.emit(
-          'message',
-          this.createMessage('runtime', this.getRuntimeInfo()),
+          "message",
+          this.createMessage("runtime", this.getRuntimeInfo()),
         );
       });
 
-      socket.on('get_exchanges', (params: { limit?: number; offset?: number }) => {
-        const exchanges = this.recorder.getRecentExchanges(
-          params.limit || 100,
-          params.offset || 0
-        );
-        socket.emit('message', {
-          type: 'exchanges',
-          timestamp: Date.now(),
-          data: exchanges,
-        });
-      });
+      socket.on(
+        "get_exchanges",
+        (params: { limit?: number; offset?: number }) => {
+          const exchanges = this.recorder.getRecentExchanges(
+            params.limit || 100,
+            params.offset || 0,
+          );
+          socket.emit("message", {
+            type: "exchanges",
+            timestamp: Date.now(),
+            data: exchanges,
+          });
+        },
+      );
 
-      socket.on('get_exchange', (params: { id: string }) => {
+      socket.on("get_exchange", (params: { id: string }) => {
         const exchange = this.recorder.getExchange(params.id);
-        socket.emit('message', {
-          type: 'exchange',
+        socket.emit("message", {
+          type: "exchange",
           timestamp: Date.now(),
           data: exchange,
         });
       });
 
-      socket.on('search_exchanges', (params: { query: string; method?: HttpMethod; limit?: number }) => {
-        const exchanges = this.recorder.searchExchanges(
-          params.query,
-          params.method,
-          params.limit || 100
-        );
-        socket.emit('message', {
-          type: 'exchanges',
-          timestamp: Date.now(),
-          data: exchanges,
-        });
-      });
+      socket.on(
+        "search_exchanges",
+        (params: { query: string; method?: HttpMethod; limit?: number }) => {
+          const exchanges = this.recorder.searchExchanges(
+            params.query,
+            params.method,
+            params.limit || 100,
+          );
+          socket.emit("message", {
+            type: "exchanges",
+            timestamp: Date.now(),
+            data: exchanges,
+          });
+        },
+      );
 
-      socket.on('replay', async (params: { exchangeId: string }) => {
+      socket.on("replay", async (params: { exchangeId: string }) => {
         await this.replayRequest(params.exchangeId, socket);
       });
 
       socket.on(
-        'api_request',
+        "api_request",
         async (params: {
           id?: string;
           method?: string;
@@ -1387,30 +1424,34 @@ export class StudioAgent {
         },
       );
 
-      socket.on('rescan', async () => {
+      socket.on("rescan", async () => {
         await this.scanRoutes();
       });
 
-      socket.on('get_openapi', (params?: { apiVersion?: string | number }) => {
-        socket.emit('message', {
-          type: 'openapi',
+      socket.on("get_openapi", (params?: { apiVersion?: string | number }) => {
+        socket.emit("message", {
+          type: "openapi",
           timestamp: Date.now(),
           data: this.buildOpenApi(params?.apiVersion),
         });
       });
 
       socket.on(
-        'get_openapi_drift',
-        (params?: { spec?: Record<string, unknown>; specPath?: string; apiVersion?: string | number }) => {
-          socket.emit('message', {
-            type: 'openapi_drift',
+        "get_openapi_drift",
+        (params?: {
+          spec?: Record<string, unknown>;
+          specPath?: string;
+          apiVersion?: string | number;
+        }) => {
+          socket.emit("message", {
+            type: "openapi_drift",
             timestamp: Date.now(),
             data: this.buildOpenApiDrift(params),
           });
         },
       );
 
-      socket.on('clear_recordings', () => {
+      socket.on("clear_recordings", () => {
         this.recorder.clearAll();
         this.endpointStats.clear();
         this.responseTimes = [];
@@ -1420,31 +1461,31 @@ export class StudioAgent {
         this.metrics.p50ResponseTime = 0;
         this.metrics.p95ResponseTime = 0;
         this.metrics.p99ResponseTime = 0;
-        this.broadcast('cleared', { success: true });
-        this.broadcast('metrics', this.getMetrics());
-        this.broadcast('endpoint_stats', this.getEndpointStats());
+        this.broadcast("cleared", { success: true });
+        this.broadcast("metrics", this.getMetrics());
+        this.broadcast("endpoint_stats", this.getEndpointStats());
       });
 
-      socket.on('set_recording', (params: { enabled: boolean }) => {
+      socket.on("set_recording", (params: { enabled: boolean }) => {
         this.config.enableRecording = Boolean(params?.enabled);
-        this.broadcast('recording_state', {
+        this.broadcast("recording_state", {
           enabled: this.config.enableRecording,
         });
-        this.broadcast('runtime', this.getRuntimeInfo());
+        this.broadcast("runtime", this.getRuntimeInfo());
       });
 
-      socket.on('get_stats', () => {
+      socket.on("get_stats", () => {
         const stats = this.recorder.getStats();
-        socket.emit('message', {
-          type: 'stats',
+        socket.emit("message", {
+          type: "stats",
           timestamp: Date.now(),
           data: stats,
         });
       });
 
-      socket.on('get_endpoint_stats', () => {
-        socket.emit('message', {
-          type: 'endpoint_stats',
+      socket.on("get_endpoint_stats", () => {
+        socket.emit("message", {
+          type: "endpoint_stats",
           timestamp: Date.now(),
           data: this.getEndpointStats(),
         });
@@ -1453,44 +1494,44 @@ export class StudioAgent {
       // Lightweight round-trip used by the UI to compute agent latency.
       // We echo the client's timestamp so the round-trip can be measured
       // without depending on agent vs. client clock drift.
-      socket.on('ping_studio', (payload: { sentAt?: number } | undefined) => {
-        socket.emit('message', {
-          type: 'pong_studio',
+      socket.on("ping_studio", (payload: { sentAt?: number } | undefined) => {
+        socket.emit("message", {
+          type: "pong_studio",
           timestamp: Date.now(),
           data: { sentAt: payload?.sentAt ?? 0, agentNow: Date.now() },
         });
       });
 
-      socket.on('get_logs', () => {
-        socket.emit('message', {
-          type: 'logs',
+      socket.on("get_logs", () => {
+        socket.emit("message", {
+          type: "logs",
           timestamp: Date.now(),
           data: this.logCapture.getBuffer(),
         });
       });
 
-      socket.on('clear_logs', () => {
+      socket.on("clear_logs", () => {
         this.logCapture.clear();
-        this.broadcast('logs_cleared', { success: true });
+        this.broadcast("logs_cleared", { success: true });
       });
 
-      socket.on('get_container', () => {
-        socket.emit('message', {
-          type: 'container',
+      socket.on("get_container", () => {
+        socket.emit("message", {
+          type: "container",
           timestamp: Date.now(),
           data: this.containerSnapshot,
         });
       });
 
-      socket.on('refresh_container', () => {
+      socket.on("refresh_container", () => {
         this.refreshContainer();
       });
 
       // Re-send the in-memory database schema snapshot on demand. Captured
       // fresh each call so newly created tables / records are reflected.
-      socket.on('get_database_schema', () => {
-        socket.emit('message', {
-          type: 'database',
+      socket.on("get_database_schema", () => {
+        socket.emit("message", {
+          type: "database",
           timestamp: Date.now(),
           data: this.captureDatabaseSnapshot(),
         });
@@ -1498,16 +1539,16 @@ export class StudioAgent {
 
       // Return a page of rows for a single table.
       socket.on(
-        'get_database_table',
+        "get_database_table",
         async (params: { table?: string; offset?: number; limit?: number }) => {
-          const table = typeof params?.table === 'string' ? params.table : '';
+          const table = typeof params?.table === "string" ? params.table : "";
           if (!table) return;
           const offset =
-            typeof params?.offset === 'number' && params.offset >= 0
+            typeof params?.offset === "number" && params.offset >= 0
               ? params.offset
               : 0;
           const limit =
-            typeof params?.limit === 'number' && params.limit > 0
+            typeof params?.limit === "number" && params.limit > 0
               ? Math.min(params.limit, 200)
               : 50;
 
@@ -1515,8 +1556,8 @@ export class StudioAgent {
             ? await this.databaseIntrospector.getTableData(table, offset, limit)
             : { table, rows: [], total: 0, offset, limit };
 
-          socket.emit('message', {
-            type: 'database_table',
+          socket.emit("message", {
+            type: "database_table",
             timestamp: Date.now(),
             data,
           });
@@ -1526,10 +1567,10 @@ export class StudioAgent {
       // Push the latest cached report on demand. Useful when the UI
       // explicitly navigates to the Security view and wants a fresh
       // copy even if nothing has changed.
-      socket.on('get_security_report', () => {
+      socket.on("get_security_report", () => {
         if (!this.securityEngine) return;
-        socket.emit('message', {
-          type: 'security',
+        socket.emit("message", {
+          type: "security",
           timestamp: Date.now(),
           data: this.securityEngine.getReport(),
         });
@@ -1537,36 +1578,36 @@ export class StudioAgent {
 
       // User-initiated rescan: re-run `npm audit` + OSV. The engine
       // coalesces concurrent calls, so spamming this button is safe.
-      socket.on('request_security_scan', () => {
+      socket.on("request_security_scan", () => {
         if (!this.securityEngine) return;
         void this.securityEngine.runFullScan();
       });
 
       // Re-broadcast the cached coverage report on demand (e.g. when the
       // UI navigates to the Coverage view).
-      socket.on('get_coverage_report', () => {
+      socket.on("get_coverage_report", () => {
         if (!this.coverageEngine) return;
-        socket.emit('message', {
-          type: 'coverage',
+        socket.emit("message", {
+          type: "coverage",
           timestamp: Date.now(),
           data: this.coverageEngine.getReport(),
         });
       });
 
       // User clicked "Refresh": re-detect + re-parse the artifact.
-      socket.on('request_coverage_scan', () => {
+      socket.on("request_coverage_scan", () => {
         if (!this.coverageEngine) return;
         void this.coverageEngine.refresh();
       });
 
       // Fetch a single annotated source file for the coverage viewer.
-      socket.on('get_coverage_source', (params: { relPath?: string }) => {
+      socket.on("get_coverage_source", (params: { relPath?: string }) => {
         if (!this.coverageEngine) return;
         const relPath =
-          typeof params?.relPath === 'string' ? params.relPath : '';
+          typeof params?.relPath === "string" ? params.relPath : "";
         if (!relPath) return;
-        socket.emit('message', {
-          type: 'coverage_source',
+        socket.emit("message", {
+          type: "coverage_source",
           timestamp: Date.now(),
           data: this.coverageEngine.readSource(relPath),
         });
@@ -1576,13 +1617,13 @@ export class StudioAgent {
       // line streams over `coverage_run_progress`; the final state lands
       // on `coverage_run_result`, and the engine emits a fresh `coverage`
       // report once it re-parses the artifact.
-      socket.on('run_coverage', async (params: { runner?: string }) => {
+      socket.on("run_coverage", async (params: { runner?: string }) => {
         if (!this.coverageEngine) return;
         const result = await this.coverageEngine.runCoverage(
-          typeof params?.runner === 'string' ? params.runner : undefined,
-          (msg) => this.broadcast('coverage_run_progress', msg),
+          typeof params?.runner === "string" ? params.runner : undefined,
+          (msg) => this.broadcast("coverage_run_progress", msg),
         );
-        this.broadcast('coverage_run_result', result);
+        this.broadcast("coverage_run_result", result);
       });
 
       // User clicked "Apply fix" on a finding or fix group. The engine
@@ -1592,17 +1633,18 @@ export class StudioAgent {
       // also kicks off a full rescan, so the next `security` frame
       // reflects whatever actually changed.
       socket.on(
-        'apply_security_fix',
+        "apply_security_fix",
         async (params: {
-          targetKind?: 'finding' | 'fix-group';
+          targetKind?: "finding" | "fix-group";
           targetId?: string;
           allowMajor?: boolean;
         }) => {
           if (!this.securityEngine) return;
           if (
             !params ||
-            (params.targetKind !== 'finding' && params.targetKind !== 'fix-group') ||
-            typeof params.targetId !== 'string' ||
+            (params.targetKind !== "finding" &&
+              params.targetKind !== "fix-group") ||
+            typeof params.targetId !== "string" ||
             params.targetId.length === 0
           ) {
             return;
@@ -1614,14 +1656,14 @@ export class StudioAgent {
               allowMajor: Boolean(params.allowMajor),
             },
             (msg) => {
-              this.broadcast('fix_progress', msg);
+              this.broadcast("fix_progress", msg);
             },
           );
-          this.broadcast('fix_result', result);
+          this.broadcast("fix_result", result);
         },
       );
 
-      socket.on('disconnect', () => {
+      socket.on("disconnect", () => {
         this.metrics.activeConnections--;
       });
     });
@@ -1654,7 +1696,7 @@ export class StudioAgent {
         return;
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
-        if (code !== 'EADDRINUSE' || i === attempts) {
+        if (code !== "EADDRINUSE" || i === attempts) {
           throw err;
         }
         // Hot-reload race — port hasn't been released yet. Wait and retry.
@@ -1671,15 +1713,15 @@ export class StudioAgent {
   private listenOnce(server: HttpServer, port: number): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const onError = (err: Error) => {
-        server.removeListener('listening', onListening);
+        server.removeListener("listening", onListening);
         reject(err);
       };
       const onListening = () => {
-        server.removeListener('error', onError);
+        server.removeListener("error", onError);
         resolve();
       };
-      server.once('error', onError);
-      server.once('listening', onListening);
+      server.once("error", onError);
+      server.once("listening", onListening);
       server.listen(port);
     });
   }
@@ -1697,17 +1739,23 @@ export class StudioAgent {
         this.responseTimes = this.responseTimes.slice(-1000);
       }
 
-      if (trace.rootSpan.status === 'ERROR') {
+      if (trace.rootSpan.status === "ERROR") {
         this.metrics.errorCount++;
       }
 
-      const httpMethod = trace.rootSpan.attributes['http.method'] as string;
-      const httpPath = trace.rootSpan.attributes['http.target'] as string ||
-                       trace.rootSpan.attributes['http.route'] as string;
+      const httpMethod = trace.rootSpan.attributes["http.method"] as string;
+      const httpPath =
+        (trace.rootSpan.attributes["http.target"] as string) ||
+        (trace.rootSpan.attributes["http.route"] as string);
 
       if (httpMethod && httpPath) {
-        const isError = trace.rootSpan.status === 'ERROR';
-        this.updateEndpointStats(httpMethod as HttpMethod, httpPath, trace.duration, isError);
+        const isError = trace.rootSpan.status === "ERROR";
+        this.updateEndpointStats(
+          httpMethod as HttpMethod,
+          httpPath,
+          trace.duration,
+          isError,
+        );
       }
     }
 
@@ -1715,7 +1763,7 @@ export class StudioAgent {
       this.recorder.recordTrace(trace.traceId, trace);
     }
 
-    this.broadcast('trace', trace);
+    this.broadcast("trace", trace);
   }
 
   /** Update endpoint statistics */
@@ -1723,7 +1771,7 @@ export class StudioAgent {
     method: HttpMethod,
     path: string,
     duration: number,
-    isError: boolean = false
+    isError: boolean = false,
   ): void {
     const key = `${method}:${path}`;
     let stats = this.endpointStats.get(key);
@@ -1750,17 +1798,17 @@ export class StudioAgent {
     stats.lastRequestTime = Date.now();
     stats.minDuration = Math.min(stats.minDuration, duration);
     stats.maxDuration = Math.max(stats.maxDuration, duration);
-    
+
     // Track errors
     if (isError) {
       stats.errorCount++;
     }
-    
+
     // Rolling average
     stats.avgDuration =
       (stats.avgDuration * (stats.requestCount - 1) + duration) /
       stats.requestCount;
-    
+
     // Track durations for percentile calculation (keep last 100 per endpoint)
     if (!stats.durations) {
       stats.durations = [];
@@ -1769,7 +1817,7 @@ export class StudioAgent {
     if (stats.durations.length > 100) {
       stats.durations = stats.durations.slice(-100);
     }
-    
+
     // Calculate percentiles
     if (stats.durations.length > 0) {
       const sorted = [...stats.durations].sort((a, b) => a - b);
@@ -1781,13 +1829,16 @@ export class StudioAgent {
   }
 
   /** Replay a recorded request */
-  private async replayRequest(exchangeId: string, socket: Socket): Promise<void> {
+  private async replayRequest(
+    exchangeId: string,
+    socket: Socket,
+  ): Promise<void> {
     const exchange = this.recorder.getExchange(exchangeId);
     if (!exchange) {
-      socket.emit('message', {
-        type: 'replay_result',
+      socket.emit("message", {
+        type: "replay_result",
         timestamp: Date.now(),
-        data: { success: false, error: 'Exchange not found' },
+        data: { success: false, error: "Exchange not found" },
       });
       return;
     }
@@ -1796,12 +1847,16 @@ export class StudioAgent {
       // The recorder stores only the request path (e.g. "/users/1"). To
       // replay we need an absolute URL — reconstruct it from the original
       // `host` header captured at record time.
-      const recordedHeaders = (exchange.request.headers || {}) as Record<string, string>;
-      const host = recordedHeaders['host'] || recordedHeaders['Host'] || 'localhost';
-      const recordedUrl = exchange.request.url || exchange.request.path || '/';
+      const recordedHeaders = (exchange.request.headers || {}) as Record<
+        string,
+        string
+      >;
+      const host =
+        recordedHeaders["host"] || recordedHeaders["Host"] || "localhost";
+      const recordedUrl = exchange.request.url || exchange.request.path || "/";
       const targetUrl = /^https?:\/\//i.test(recordedUrl)
         ? recordedUrl
-        : `http://${host}${recordedUrl.startsWith('/') ? '' : '/'}${recordedUrl}`;
+        : `http://${host}${recordedUrl.startsWith("/") ? "" : "/"}${recordedUrl}`;
 
       // Strip hop-by-hop and content-length headers so fetch can compute its
       // own. Also drop `host` (browsers/Node set it from the URL).
@@ -1809,12 +1864,12 @@ export class StudioAgent {
       for (const [k, v] of Object.entries(recordedHeaders)) {
         const key = k.toLowerCase();
         if (
-          key === 'host' ||
-          key === 'content-length' ||
-          key === 'connection' ||
-          key.startsWith('sec-') ||
-          key === 'origin' ||
-          key === 'referer'
+          key === "host" ||
+          key === "content-length" ||
+          key === "connection" ||
+          key.startsWith("sec-") ||
+          key === "origin" ||
+          key === "referer"
         ) {
           continue;
         }
@@ -1839,8 +1894,8 @@ export class StudioAgent {
         parsedBody = responseBody;
       }
 
-      socket.emit('message', {
-        type: 'replay_result',
+      socket.emit("message", {
+        type: "replay_result",
         timestamp: Date.now(),
         data: {
           success: true,
@@ -1855,12 +1910,12 @@ export class StudioAgent {
         },
       });
     } catch (error) {
-      socket.emit('message', {
-        type: 'replay_result',
+      socket.emit("message", {
+        type: "replay_result",
         timestamp: Date.now(),
         data: {
           success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
+          error: error instanceof Error ? error.message : "Unknown error",
         },
       });
     }
@@ -1891,26 +1946,26 @@ export class StudioAgent {
     },
     socket: Socket,
   ): Promise<void> {
-    const id = typeof params?.id === 'string' ? params.id : '';
+    const id = typeof params?.id === "string" ? params.id : "";
     const reply = (data: Record<string, unknown>): void => {
-      socket.emit('message', {
-        type: 'api_response',
+      socket.emit("message", {
+        type: "api_response",
         timestamp: Date.now(),
         data: { id, ...data },
       });
     };
 
-    const target = this.resolveProxyTarget(params?.url ?? '');
+    const target = this.resolveProxyTarget(params?.url ?? "");
     if (!target) {
       reply({
         success: false,
         error:
-          'Only requests to the local app (localhost) can be sent from Studio.',
+          "Only requests to the local app (localhost) can be sent from Studio.",
       });
       return;
     }
 
-    const method = (params?.method ?? 'GET').toUpperCase();
+    const method = (params?.method ?? "GET").toUpperCase();
 
     // Forward user-supplied headers, dropping the ones that must be set by
     // the HTTP client (or that would make the app reject us on CORS).
@@ -1918,19 +1973,19 @@ export class StudioAgent {
     for (const [k, v] of Object.entries(params?.headers ?? {})) {
       const key = k.toLowerCase();
       if (
-        key === 'host' ||
-        key === 'content-length' ||
-        key === 'connection' ||
-        key === 'origin' ||
-        key === 'referer' ||
-        key.startsWith('sec-')
+        key === "host" ||
+        key === "content-length" ||
+        key === "connection" ||
+        key === "origin" ||
+        key === "referer" ||
+        key.startsWith("sec-")
       ) {
         continue;
       }
       headers[k] = String(v);
     }
 
-    const hasBody = method !== 'GET' && method !== 'HEAD';
+    const hasBody = method !== "GET" && method !== "HEAD";
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
     const start = Date.now();
@@ -1955,10 +2010,10 @@ export class StudioAgent {
     } catch (error) {
       const message =
         error instanceof Error
-          ? error.name === 'AbortError'
-            ? 'Request timed out after 30s.'
+          ? error.name === "AbortError"
+            ? "Request timed out after 30s."
             : error.message
-          : 'Request failed';
+          : "Request failed";
       reply({ success: false, error: message });
     } finally {
       clearTimeout(timer);
@@ -1973,7 +2028,7 @@ export class StudioAgent {
    * arbitrary hosts.
    */
   private resolveProxyTarget(rawUrl: string): string | null {
-    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    if (!rawUrl || typeof rawUrl !== "string") return null;
 
     let url: URL;
     try {
@@ -1981,22 +2036,22 @@ export class StudioAgent {
         url = new URL(rawUrl);
       } else {
         const port = this.config.appPort ?? 3000;
-        const pathPart = rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
+        const pathPart = rawUrl.startsWith("/") ? rawUrl : `/${rawUrl}`;
         url = new URL(pathPart, `http://localhost:${port}`);
       }
     } catch {
       return null;
     }
 
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
 
     const host = url.hostname.toLowerCase();
     const isLoopback =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '0.0.0.0' ||
-      host === '::1' ||
-      host === '[::1]';
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host === "[::1]";
     if (!isLoopback) return null;
 
     return url.toString();
@@ -2005,7 +2060,10 @@ export class StudioAgent {
   /** Broadcast message to all connected clients */
   private broadcast<T>(type: string, data: T): void {
     if (this.io) {
-      this.io.emit('message', this.createMessage(this.asMessageType(type), data));
+      this.io.emit(
+        "message",
+        this.createMessage(this.asMessageType(type), data),
+      );
     }
   }
 
@@ -2013,17 +2071,19 @@ export class StudioAgent {
    * Build a full-app OpenAPI 3.1 document from the current route
    * inventory enriched with recorded traffic. Dev-time only.
    */
-  private buildOpenApi(apiVersion?: string | number): ReturnType<typeof buildOpenApiDocument> {
+  private buildOpenApi(
+    apiVersion?: string | number,
+  ): ReturnType<typeof buildOpenApiDocument> {
     const exchanges = this.recorder.getRecentExchanges(
       this.config.maxRecordedExchanges,
       0,
     );
     return buildOpenApiDocument(this.routes, exchanges, {
-      title: this.config.serviceName || 'ExpressoTS API',
+      title: this.config.serviceName || "ExpressoTS API",
       // `info.version` is the *host application's* version (from its
       // package.json), not the framework version — the spec describes the
       // user's API, so its version should track their releases.
-      version: readHostAppVersion() ?? '0.0.0',
+      version: readHostAppVersion() ?? "0.0.0",
       apiVersion,
     });
   }
@@ -2042,12 +2102,20 @@ export class StudioAgent {
     let committed: Record<string, unknown> | null = params?.spec ?? null;
 
     if (!committed) {
-      const specPath = path.resolve(process.cwd(), params?.specPath ?? 'openapi.json');
+      const specPath = path.resolve(
+        process.cwd(),
+        params?.specPath ?? "openapi.json",
+      );
       try {
-        committed = JSON.parse(fs.readFileSync(specPath, 'utf-8')) as Record<string, unknown>;
+        committed = JSON.parse(fs.readFileSync(specPath, "utf-8")) as Record<
+          string,
+          unknown
+        >;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        return { error: `Could not read committed spec at ${specPath}: ${message}` };
+        return {
+          error: `Could not read committed spec at ${specPath}: ${message}`,
+        };
       }
     }
 
@@ -2087,20 +2155,19 @@ export class StudioAgent {
         const sorted = [...this.responseTimes].sort((a, b) => a - b);
         const len = sorted.length;
 
-        this.metrics.avgResponseTime =
-          sorted.reduce((a, b) => a + b, 0) / len;
+        this.metrics.avgResponseTime = sorted.reduce((a, b) => a + b, 0) / len;
         this.metrics.p50ResponseTime = sorted[Math.floor(len * 0.5)] || 0;
         this.metrics.p95ResponseTime = sorted[Math.floor(len * 0.95)] || 0;
         this.metrics.p99ResponseTime = sorted[Math.floor(len * 0.99)] || 0;
       }
 
       // Broadcast metrics
-      this.broadcast('metrics', this.getMetrics());
+      this.broadcast("metrics", this.getMetrics());
       // Piggyback runtime info on the metrics tick so the Status page's
       // uptime counter and memory chip stay in sync without a separate
       // timer. The payload is small (~600 B JSON) so the extra traffic is
       // negligible.
-      this.broadcast('runtime', this.getRuntimeInfo());
+      this.broadcast("runtime", this.getRuntimeInfo());
     }, 5000);
     // Don't keep the event loop alive solely for metrics broadcasting;
     // the agent is observability infrastructure, not application logic.
@@ -2135,7 +2202,7 @@ export class StudioAgent {
     };
     type MiddlewareResponse = {
       end: (...args: unknown[]) => unknown;
-      on: (event: 'finish', listener: () => void) => void;
+      on: (event: "finish", listener: () => void) => void;
       statusCode: number;
       statusMessage?: string;
       getHeaders: () => Record<string, string | string[] | number | undefined>;
@@ -2148,18 +2215,22 @@ export class StudioAgent {
       const out: Record<string, string> = {};
       for (const [key, value] of Object.entries(headers)) {
         if (value === undefined) continue;
-        out[key] = Array.isArray(value) ? value.join(', ') : value;
+        out[key] = Array.isArray(value) ? value.join(", ") : value;
       }
       return out;
     };
 
-    return (req: MiddlewareRequest, res: MiddlewareResponse, next: MiddlewareNext) => {
+    return (
+      req: MiddlewareRequest,
+      res: MiddlewareResponse,
+      next: MiddlewareNext,
+    ) => {
       if (!this.config.enableRecording) {
         return next();
       }
 
       const startTime = Date.now();
-      const traceId = (req.headers['x-trace-id'] as string) || '';
+      const traceId = (req.headers["x-trace-id"] as string) || "";
 
       // Record request
       const recordedRequest = this.recorder.recordRequest(
@@ -2180,21 +2251,21 @@ export class StudioAgent {
       res.end = ((chunk?: unknown, ...args: unknown[]) => {
         if (chunk !== undefined && chunk !== null) {
           responseBody =
-            typeof chunk === 'string'
+            typeof chunk === "string"
               ? chunk
               : Buffer.isBuffer(chunk)
                 ? chunk.toString()
                 : String(chunk);
         }
         return originalEnd(chunk, ...args);
-      }) as MiddlewareResponse['end'];
+      }) as MiddlewareResponse["end"];
 
       // Track DI resolutions for this request (if the introspector is wired).
       // We capture the live Set reference and read it on `finish`, which fires
       // after the handler chain has fully drained.
       let resolvedRef: Set<string> | undefined;
 
-      res.on('finish', () => {
+      res.on("finish", () => {
         const duration = Date.now() - startTime;
         const isError = res.statusCode >= 400;
 
@@ -2209,7 +2280,7 @@ export class StudioAgent {
           this.recorder.recordResponse(
             recordedRequest.id,
             res.statusCode,
-            res.statusMessage || '',
+            res.statusMessage || "",
             res.getHeaders() as Record<string, string>,
             parsedBody,
             duration,
@@ -2231,7 +2302,7 @@ export class StudioAgent {
           );
 
           // Emit request to UI
-          this.broadcast('request', {
+          this.broadcast("request", {
             request: recordedRequest,
             response: {
               statusCode: res.statusCode,
@@ -2241,7 +2312,7 @@ export class StudioAgent {
 
           // Per-request DI resolutions (if tracked)
           if (resolvedRef && resolvedRef.size > 0) {
-            this.broadcast('container_resolutions', {
+            this.broadcast("container_resolutions", {
               exchangeId: recordedRequest.id,
               traceId,
               method: req.method,
@@ -2252,15 +2323,15 @@ export class StudioAgent {
           }
 
           // Broadcast updated metrics immediately for real-time updates
-          this.broadcast('metrics', this.getMetrics());
-          this.broadcast('endpoint_stats', this.getEndpointStats());
+          this.broadcast("metrics", this.getMetrics());
+          this.broadcast("endpoint_stats", this.getEndpointStats());
 
           // New exchange = potential signal for the posture analyzer
           // (new route, new header pattern, error leakage, …). Cheap
           // to debounce; the engine collapses bursts.
           this.securityEngine?.scheduleRefresh();
         } catch (error) {
-          console.error('[Studio] Error in middleware:', error);
+          console.error("[Studio] Error in middleware:", error);
         }
       });
 

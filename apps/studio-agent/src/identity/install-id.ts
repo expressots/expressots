@@ -7,12 +7,12 @@
  * cloud routing — without ever exposing PII.
  */
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 
-const CONFIG_DIR = '.studio';
-const CONFIG_FILE = 'config.json';
+const CONFIG_DIR = ".studio";
+const CONFIG_FILE = "config.json";
 
 interface StudioConfig {
   installId: string;
@@ -39,7 +39,7 @@ export function resolveInstallId(explicitId?: string): string {
   // Try to read existing config
   try {
     if (fs.existsSync(configPath)) {
-      const raw = fs.readFileSync(configPath, 'utf-8');
+      const raw = fs.readFileSync(configPath, "utf-8");
       const config: StudioConfig = JSON.parse(raw);
       if (config.installId) return config.installId;
     }
@@ -61,7 +61,7 @@ export function resolveInstallId(explicitId?: string): string {
     let existing: Record<string, unknown> = {};
     try {
       if (fs.existsSync(configPath)) {
-        existing = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+        existing = JSON.parse(fs.readFileSync(configPath, "utf-8"));
       }
     } catch {
       // start fresh
@@ -70,15 +70,19 @@ export function resolveInstallId(explicitId?: string): string {
     const config: StudioConfig = {
       installId: newId,
       createdAt:
-        typeof existing === 'object' &&
+        typeof existing === "object" &&
         existing !== null &&
-        'createdAt' in existing &&
-        typeof (existing as Partial<StudioConfig>).createdAt === 'string'
+        "createdAt" in existing &&
+        typeof (existing as Partial<StudioConfig>).createdAt === "string"
           ? (existing as Partial<StudioConfig>).createdAt!
           : new Date().toISOString(),
     };
 
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', 'utf-8');
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify(config, null, 2) + "\n",
+      "utf-8",
+    );
   } catch {
     // Non-fatal: read-only FS, Docker without volume, etc.
     // The id lives in memory for this session only.

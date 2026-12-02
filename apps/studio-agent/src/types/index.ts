@@ -3,7 +3,8 @@
  */
 
 /** HTTP methods supported */
-export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS';
+export type HttpMethod =
+  "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
 
 /** Route information discovered from the application */
 export interface RouteInfo {
@@ -40,7 +41,7 @@ export interface RouteInfo {
 /** Parameter information for a route */
 export interface ParameterInfo {
   name: string;
-  type: 'path' | 'query' | 'body' | 'header';
+  type: "path" | "query" | "body" | "header";
   required: boolean;
   dataType?: string;
 }
@@ -51,11 +52,11 @@ export interface SpanInfo {
   spanId: string;
   parentSpanId?: string;
   name: string;
-  kind: 'SERVER' | 'CLIENT' | 'INTERNAL' | 'PRODUCER' | 'CONSUMER';
+  kind: "SERVER" | "CLIENT" | "INTERNAL" | "PRODUCER" | "CONSUMER";
   startTime: number;
   endTime: number;
   duration: number;
-  status: 'OK' | 'ERROR' | 'UNSET';
+  status: "OK" | "ERROR" | "UNSET";
   attributes: Record<string, string | number | boolean>;
   events: SpanEvent[];
 }
@@ -128,7 +129,7 @@ export interface AgentConfig {
    *   `development` — reserving the field now ensures a non-breaking
    *   upgrade path for users who set it early.
    */
-  mode: 'development' | 'production';
+  mode: "development" | "production";
   /**
    * Stable anonymous identifier for this install. Used to correlate
    * telemetry, license checks, and multi-tenant cloud routing without
@@ -319,7 +320,7 @@ export interface MiddlewarePipelineItem {
   /** Category: parser, security, logging, session, static, error, validation, other. */
   category: string;
   /** Whether this is a built-in (preset) or custom (user-added) middleware. */
-  type: 'built-in' | 'custom';
+  type: "built-in" | "custom";
   /** Execution order (0-based). */
   order: number;
   /** Route path if scoped, or "Global" for global middleware. */
@@ -341,7 +342,7 @@ export interface MiddlewareBinding {
   /** Display name of the middleware (class / function / registered name). */
   middlewareName: string;
   /** Pipeline scope — see `MiddlewareScope`. Always `controller` or `route` here. */
-  scope: 'controller' | 'route';
+  scope: "controller" | "route";
   /** Class name of the controller this middleware is attached to. */
   controllerName: string;
   /** HTTP method handler (when `scope === 'route'`). */
@@ -378,10 +379,12 @@ export interface MiddlewarePresetInfo {
       methods?: string[];
       allowedHeaders?: string[];
     };
-    rateLimit?: {
-      windowMs?: number;
-      max?: number;
-    } | false;
+    rateLimit?:
+      | {
+          windowMs?: number;
+          max?: number;
+        }
+      | false;
   };
   /** Effective compression configuration. */
   compress?: {
@@ -397,47 +400,47 @@ export interface MiddlewarePresetInfo {
 
 /** Default agent configuration */
 export const defaultAgentConfig: AgentConfig = {
-  mode: 'development',
-  installId: '',
+  mode: "development",
+  installId: "",
   port: 3334,
-  dbPath: '.studio/studio.db',
+  dbPath: ".studio/studio.db",
   enableRecording: true,
   maxRecordedExchanges: 1000,
   enableProfiling: true,
   traceSampleRate: 1.0,
-  serviceName: 'expressots-app',
+  serviceName: "expressots-app",
 };
 
 /** WebSocket message types */
 export type WSMessageType =
-  | 'routes'
-  | 'trace'
-  | 'request'
-  | 'response'
-  | 'metrics'
-  | 'error'
-  | 'replay_result'
-  | 'health'
-  | 'structure'
-  | 'exchanges'
-  | 'exchange'
-  | 'stats'
-  | 'endpoint_stats'
-  | 'cleared'
-  | 'runtime'
-  | 'security'
-  | 'fix_progress'
-  | 'fix_result'
-  | 'database'
-  | 'database_table'
-  | 'openapi'
-  | 'openapi_drift'
-  | 'coverage'
-  | 'coverage_source'
-  | 'coverage_run_progress'
-  | 'coverage_run_result'
-  | 'coverage_tests'
-  | 'api_response';
+  | "routes"
+  | "trace"
+  | "request"
+  | "response"
+  | "metrics"
+  | "error"
+  | "replay_result"
+  | "health"
+  | "structure"
+  | "exchanges"
+  | "exchange"
+  | "stats"
+  | "endpoint_stats"
+  | "cleared"
+  | "runtime"
+  | "security"
+  | "fix_progress"
+  | "fix_result"
+  | "database"
+  | "database_table"
+  | "openapi"
+  | "openapi_drift"
+  | "coverage"
+  | "coverage_source"
+  | "coverage_run_progress"
+  | "coverage_run_result"
+  | "coverage_tests"
+  | "api_response";
 
 /** WebSocket message structure */
 export interface WSMessage<T = unknown> {
@@ -459,7 +462,7 @@ export interface DatabaseFieldSchema {
 /** A relation between two in-memory database entities. */
 export interface DatabaseRelationSchema {
   field: string;
-  type: 'hasOne' | 'hasMany' | 'belongsTo' | 'manyToMany';
+  type: "hasOne" | "hasMany" | "belongsTo" | "manyToMany";
   target: string;
   foreignKey?: string;
   through?: string;
@@ -532,7 +535,7 @@ export interface EndpointStats {
 export interface DependencyInfo {
   source: string;
   target: string;
-  type: 'controller' | 'service' | 'provider' | 'middleware' | 'repository';
+  type: "controller" | "service" | "provider" | "middleware" | "repository";
 }
 
 /** Controller metadata */
@@ -564,11 +567,7 @@ export interface ServiceInfo {
  * Middleware that we discovered statically but cannot tie to a binding
  * yet defaults to `unknown` and is rendered without an edge.
  */
-export type MiddlewareScope =
-  | 'global'
-  | 'controller'
-  | 'route'
-  | 'unknown';
+export type MiddlewareScope = "global" | "controller" | "route" | "unknown";
 
 /**
  * Middleware metadata — a first-class node type in the architecture
@@ -715,7 +714,7 @@ export interface RuntimeInfo {
  * an `INFO` bucket for advisory-grade hints (e.g. heuristic secret
  * detections) that aren't strictly vulnerabilities.
  */
-export type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO';
+export type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO";
 
 /**
  * How likely is it that the vulnerable code is actually executed in the
@@ -724,7 +723,7 @@ export type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO';
  * `confirmed` MEDIUM finding usually deserves attention before an
  * `unreachable` CRITICAL one.
  */
-export type Reachability = 'confirmed' | 'likely' | 'unreachable' | 'unknown';
+export type Reachability = "confirmed" | "likely" | "unreachable" | "unknown";
 
 /** Why a finding got the reachability label it did, plus the evidence trail. */
 export interface ReachabilityInfo {
@@ -754,7 +753,7 @@ export interface ReachabilityInfo {
  *   - `none` → no upstream fix exists yet; advisory-only.
  */
 export interface FixSpec {
-  kind: 'install' | 'audit-fix' | 'audit-fix-force' | 'override' | 'none';
+  kind: "install" | "audit-fix" | "audit-fix-force" | "override" | "none";
   /** Verbatim command the agent will run if "Apply fix" is clicked. */
   command: string;
   /** True when the upgrade crosses a semver-major boundary on the root. */
@@ -868,10 +867,10 @@ export interface FixGroup {
  * / file so they can fix the issue without leaving Studio.
  */
 export type PostureEvidence =
-  | { kind: 'exchange'; exchangeId: string }
-  | { kind: 'route'; method: string; path: string }
-  | { kind: 'log'; logIndex: number }
-  | { kind: 'file'; filePath: string; lineNumber?: number };
+  | { kind: "exchange"; exchangeId: string }
+  | { kind: "route"; method: string; path: string }
+  | { kind: "log"; logIndex: number }
+  | { kind: "file"; filePath: string; lineNumber?: number };
 
 /**
  * A runtime posture finding — a check that the posture analyzer
@@ -913,7 +912,7 @@ export interface SecurityReport {
   /** When the agent finished assembling this report (ms epoch). */
   generatedAt: number;
   /** Aggregate posture score. F = critical issues; A = no findings. */
-  score: 'A' | 'B' | 'C' | 'D' | 'F';
+  score: "A" | "B" | "C" | "D" | "F";
   /** Counts by severity across both dependencies and posture. */
   counts: Record<Severity, number>;
   dependencies: DependencyFinding[];
@@ -929,7 +928,7 @@ export interface SecurityReport {
    * (spinner, error banner) instead of inferring from finding counts.
    */
   scanState: {
-    audit: 'idle' | 'running' | 'error';
+    audit: "idle" | "running" | "error";
     /** When the posture analyzer last produced findings. 0 = never. */
     postureLastRunAt: number;
     /** Short reason when `audit === 'error'`. Surfaced to the user. */
@@ -945,7 +944,7 @@ export interface SecurityReport {
      * agent streams `fix_progress` messages while this is `running`.
      */
     fix?: {
-      state: 'running' | 'success' | 'error';
+      state: "running" | "success" | "error";
       /** The `FixGroup.id` or `DependencyFinding.id` being applied. */
       targetId: string;
       /** Concrete command being executed. */
@@ -968,7 +967,7 @@ export interface SecurityReport {
 export interface FixProgressMessage {
   /** Matches the `FixGroup.id` / `DependencyFinding.id` that was clicked. */
   targetId: string;
-  stream: 'stdout' | 'stderr';
+  stream: "stdout" | "stderr";
   line: string;
   /** Wall-clock at which the agent observed this line. */
   timestamp: number;
@@ -1048,7 +1047,7 @@ export interface CoverageTreeNode {
   name: string;
   /** Path relative to the project root (POSIX separators). */
   path: string;
-  type: 'dir' | 'file';
+  type: "dir" | "file";
   metrics: CoverageMetrics;
   children?: CoverageTreeNode[];
 }
@@ -1089,7 +1088,7 @@ export interface DiffCoverage {
 }
 
 /** Which engine produced the coverage numbers, for explainability. */
-export type CoverageProvider = 'istanbul' | 'v8' | 'lcov' | 'unknown';
+export type CoverageProvider = "istanbul" | "v8" | "lcov" | "unknown";
 
 /** A compact historical data point used for the trend sparkline. */
 export interface CoverageHistoryPoint {
@@ -1133,8 +1132,8 @@ export interface CoverageReport {
   /** Lifecycle of the parse / run, mirroring `SecurityReport.scanState`. */
   scanState: {
     /** Where this report's data came from. */
-    source: 'watch' | 'run';
-    state: 'idle' | 'parsing' | 'running' | 'error';
+    source: "watch" | "run";
+    state: "idle" | "parsing" | "running" | "error";
     /** When coverage was last successfully parsed. 0 = never. */
     lastRunAt: number;
     /**
@@ -1183,7 +1182,7 @@ export interface CoverageSource {
 
 /** Streaming line from an in-flight `run_coverage` job. */
 export interface CoverageRunProgressMessage {
-  stream: 'stdout' | 'stderr';
+  stream: "stdout" | "stderr";
   line: string;
   timestamp: number;
 }
@@ -1204,7 +1203,7 @@ export interface CoverageRunResultMessage {
 export interface TestCaseResult {
   name: string;
   suite?: string;
-  status: 'passed' | 'failed' | 'skipped';
+  status: "passed" | "failed" | "skipped";
   durationMs: number;
   message?: string;
   filePath?: string;
@@ -1220,9 +1219,9 @@ export interface TestRunSummary {
   durationMs: number;
   /** Failed cases first, then slowest — capped for transport. */
   cases: TestCaseResult[];
-  source: 'junit' | 'tap' | 'json' | 'unknown';
+  source: "junit" | "tap" | "json" | "unknown";
   scanState: {
-    state: 'idle' | 'parsing' | 'error';
+    state: "idle" | "parsing" | "error";
     lastRunAt: number;
     error?: string;
     missingArtifact?: boolean;
