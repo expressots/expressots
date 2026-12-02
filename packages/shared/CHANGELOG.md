@@ -1,5 +1,11 @@
 # @expressots/shared
 
+## 4.3.1
+
+### Patch Changes
+
+- Studio accepts local connections only and no longer records credentials.
+
 ## 4.3.0
 
 ### Minor Changes
