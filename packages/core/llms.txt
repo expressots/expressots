@@ -84,8 +84,10 @@ a `Fix:` line above it. Development warnings are off in production and with
    `constructor(@inject(UserService) private readonly users: UserService)`.
 2. Expecting `@body() dto: CreateUserDto` to be validated. With
    `this.Middleware.addValidation()` on, that works only in a build that emits
-   decorator metadata (EXP3001 otherwise). `@validatedBody(CreateUserDto)` works
-   in every build. It needs class-validator and class-transformer installed.
+   decorator metadata (EXP3001 otherwise), and never for an interface. Name the
+   schema in the decorator instead: `@validatedBody(CreateUserSchema)` works in
+   every build, with a zod schema, a yup schema, or a class-validator class
+   (which needs class-validator and class-transformer installed).
 3. Reading `@body()` without a body parser. Call `this.Middleware.parse()` in
    `configureServices()`; without it the body is `undefined` (EXP2001).
 

@@ -231,14 +231,17 @@ export const expressoTSMatchers = {
   },
 
   /**
-   * Assert response has JSON body.
+   * Assert response has JSON body: `application/json`, or a media type
+   * with the `+json` suffix such as `application/problem+json`, which an
+   * error response carries.
    *
    * @example
    * expect(response).toBeJSON();
    */
   toBeJSON(received: FluentResponse): MatcherResult {
+    const mediaType = received.contentType.split(";")[0].trim().toLowerCase();
     const isJSON =
-      received.contentType.includes("application/json") &&
+      (mediaType === "application/json" || mediaType.endsWith("+json")) &&
       typeof received.body === "object";
 
     return {

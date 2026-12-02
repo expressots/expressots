@@ -49,13 +49,38 @@ describe("Users API (postgres)", () => {
         const created = await testApp!.request
             .post("/api/users")
             .send({ email, name: "Test User" })
-            .expectStatus(200)
+            .expectStatus(201)
             .execute();
 
         expect(created.body.email).toBe(email);
 
-        const list = await testApp!.request.get("/api/users").expectStatus(200).execute();
+        const list = await testApp!.request
+            .get("/api/users")
+            .expectStatus(200)
+            .execute();
         expect(Array.isArray(list.body)).toBe(true);
+    });
+
+    it("rejects a body that breaks the schema, before it reaches the database", async () => {
+        if (!dbAvailable) {
+            return;
+        }
+
+        const rejected = await testApp!.request
+            .post("/api/users")
+            .send({ email: "not-an-email", name: "" })
+            .expectStatus(400)
+            .execute();
+
+        expect(rejected.headers["content-type"]).toContain(
+            "application/problem+json",
+        );
+        expect(rejected.body.errorCode).toBe("EXP3003");
+        expect(
+            rejected.body.errors
+                .map((error: { field: string }) => error.field)
+                .sort(),
+        ).toEqual(["email", "name"]);
     });
 
     it("skips when SKIP_DB=true or connection fails", () => {

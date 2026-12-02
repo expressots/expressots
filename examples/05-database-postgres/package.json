@@ -24,7 +24,8 @@
         "@expressots/core": "4.3.1",
         "@expressots/shared": "4.3.1",
         "express": "5.2.1",
-        "pg": "^8.16.0"
+        "pg": "^8.16.0",
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "@types/pg": "^8.15.2",

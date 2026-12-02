@@ -452,7 +452,7 @@ describe("applyCloudflareTarget", () => {
 			expect(readme).not.toContain("3000");
 			expect(readme).not.toContain("app.listen(3000)");
 			expect(readme).not.toContain(
-				"https://expresso-ts.com/docs/guides/micro-api",
+				"https://doc.expresso-ts.com/docs/guides/micro-api",
 			);
 		},
 	);

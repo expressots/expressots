@@ -15,7 +15,7 @@ import { WelcomeEmailHandler } from "@events/welcome-email.handler";
  *   postServerInitialization → HTTP server is listening; warm caches, log readiness.
  *   serverShutdown       → graceful drain on SIGTERM / SIGINT.
  *
- * See https://expresso-ts.com/docs/core/lifecycle for the full lifecycle reference.
+ * See https://doc.expresso-ts.com/docs/core/lifecycle for the full lifecycle reference.
  */
 export class App extends AppExpress {
     private readonly container: AppContainer = this.configContainer([
@@ -28,6 +28,11 @@ export class App extends AppExpress {
 
     async configureServices(): Promise<void> {
         // __MIDDLEWARE_PRESET_PLACEHOLDER__
+
+        // Every failure is answered as application/problem+json (RFC 9457),
+        // in every environment. Throw `new AppError(message, status)` for a
+        // failure you expect; anything else is answered with 500 and logged.
+        this.Middleware.setErrorHandler({ problemJson: true });
 
         setupEventSystemForExpress(this.container.Container);
     }

@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render } from "mustache";
+import { validatorFlags } from "../../src/generate/utils/validator";
 
 const TEMPLATES_DIR = resolve(
 	__dirname,
@@ -17,17 +18,25 @@ const TEMPLATES_DIR = resolve(
 	"templates",
 );
 
-function renderTpl(rel: string, data: Record<string, string>): string {
+function renderTpl(
+	rel: string,
+	data: Record<string, string | boolean>,
+): string {
 	const abs = resolve(TEMPLATES_DIR, rel);
 	const tpl = readFileSync(abs, "utf8");
 	return render(tpl, data);
 }
 
+// A project with no validation library: the output these snapshots
+// recorded before the templates learned to write a schema. The output
+// for each library is covered in validated-dto.spec.ts.
 const data = {
 	className: "User",
 	fileName: "user",
 	route: "user",
 	useCase: "user",
+	method: "Post",
+	...validatorFlags("none"),
 };
 
 describe("generate templates", () => {
