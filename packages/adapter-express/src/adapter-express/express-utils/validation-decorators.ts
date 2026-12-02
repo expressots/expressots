@@ -46,14 +46,37 @@ export interface ValidatedDecoratorOptions extends ValidationOptions {
   adapter?: string;
 }
 
+/** The keys an options object can have. */
+const DECORATOR_OPTION_KEYS: ReadonlySet<string> = new Set([
+  "group",
+  "partial",
+  "stripUnknown",
+  "abortEarly",
+  "smartDetection",
+  "context",
+  "adapter",
+]);
+
 /**
- * Determine whether a plain object passed to a validated decorator is an
- * options bag rather than a schema (e.g. a Zod schema object).
- * @param value - Object received by the decorator
- * @returns true when the object should be treated as ValidatedDecoratorOptions
+ * Whether a decorator argument is an options object and not a schema.
+ *
+ * Options are a plain object literal whose keys are all option names. A
+ * schema is an object a validation library built, and it can have the
+ * same names as methods: a zod or yup object schema has `partial()`.
+ * Telling the two apart by `"partial" in value` took those schemas for
+ * options, so the decorator recorded no schema and nothing was validated.
  */
 function isDecoratorOptions(value: object): value is ValidatedDecoratorOptions {
-  return "group" in value || "partial" in value || "adapter" in value;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return false;
+  }
+  const keys = Object.keys(value);
+  return (
+    keys.length > 0 &&
+    keys.every((key) => DECORATOR_OPTION_KEYS.has(key)) &&
+    keys.every((key) => typeof (value as Record<string, unknown>)[key] !== "function")
+  );
 }
 
 /**

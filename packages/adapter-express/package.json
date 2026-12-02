@@ -116,7 +116,9 @@
     "ts-jest": "29.4.15",
     "ts-node": "^10.9.2",
     "typescript": "5.5.3",
-    "typescript-eslint": "8.74.0"
+    "typescript-eslint": "8.74.0",
+    "yup": "^1.7.1",
+    "zod": "^4.6.7"
   },
   "overrides": {
     "js-yaml": "4.3.2",

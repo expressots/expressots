@@ -47,18 +47,19 @@ ExpressoTS v4 application (opinionated layout). TypeScript, Express 5 under the 
 A framework error or development warning ends with a `Code: EXPnnnn` line, with
 a `Fix:` line above it.
 
-| Code    | What happened                                                         | Fix                                                     |
-| ------- | --------------------------------------------------------------------- | ------------------------------------------------------- |
-| EXP1001 | A class asked the container for a dependency nothing provides         | Put `@provide(X)` on the class, or bind it in a module  |
-| EXP1002 | The container cannot tell what to inject into a constructor parameter | Add `@inject(X)` to the parameter                       |
-| EXP2001 | `@body()` is `undefined` although the request carried a body          | Call `this.Middleware.parse()` in `configureServices()` |
-| EXP2002 | A handler threw an error that nothing caught                          | Fix the error named in the response's `detail`          |
-| EXP2003 | No route matches the request's method and path                        | Check the path, the method and the global prefix        |
-| EXP2004 | The request's `Content-Type` is not one the route accepts             | Send a type named in the response's `detail`            |
-| EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime    | Use `@validatedBody(Dto)`                               |
-| EXP3002 | Validation is on, but class-validator or class-transformer is missing | Install both packages                                   |
-| EXP3003 | A value in the request broke a rule of its schema                     | Read `errors` in the response                           |
-| EXP4001 | Another process is listening on the application's port                | Stop it, or start on another port with `PORT=<n>`       |
+| Code    | What happened                                                          | Fix                                                                      |
+| ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| EXP1001 | A class asked the container for a dependency nothing provides          | Put `@provide(X)` on the class, or bind it in a module                   |
+| EXP1002 | The container cannot tell what to inject into a constructor parameter  | Add `@inject(X)` to the parameter                                        |
+| EXP2001 | `@body()` is `undefined` although the request carried a body           | Call `this.Middleware.parse()` in `configureServices()`                  |
+| EXP2002 | A handler threw an error that nothing caught                           | Fix the error named in the response's `detail`                           |
+| EXP2003 | No route matches the request's method and path                         | Check the path, the method and the global prefix                         |
+| EXP2004 | The request's `Content-Type` is not one the route accepts              | Send a type named in the response's `detail`                             |
+| EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime     | Use `@validatedBody(Dto)`                                                |
+| EXP3002 | Validation is on, but class-validator or class-transformer is missing  | Install both packages                                                    |
+| EXP3003 | A value in the request broke a rule of its schema                      | Read `errors` in the response                                            |
+| EXP3004 | No registered adapter can apply the schema in `@validatedBody(schema)` | Use a class-validator class, a zod or yup schema, or register an adapter |
+| EXP4001 | Another process is listening on the application's port                 | Stop it, or start on another port with `PORT=<n>`                        |
 
 Three mistakes to avoid:
 

@@ -18,6 +18,9 @@ import {
   hasClassValidatorDecorators,
   detectSchemaType,
   ClassValidatorAdapter,
+  FrameworkError,
+  YupValidatorAdapter,
+  ZodValidatorAdapter,
   PROBLEM_JSON,
   errorTypeUri,
   problemInstance,
@@ -76,17 +79,39 @@ export class ValidationService {
   }
 
   /**
-   * Register built-in validation adapters
-   * Additional adapters (Zod, Yup, Joi) can be registered via config.adapters
+   * Enable validation for explicit schemas only: a schema named in a
+   * decorator, as in `@validatedBody(CreateUserSchema)`, is applied, and
+   * nothing is inferred from parameter types or field names.
+   *
+   * This is the state of an application that never called
+   * `this.Middleware.addValidation()`. A decorator that names a schema
+   * says the value is validated, so it is, whether or not the rest of the
+   * validation system was switched on.
+   */
+  enableExplicitOnly(): void {
+    this.enabled = true;
+    this.config = { autoDetection: false, smartDetection: false };
+    this.registry.configure(this.config);
+    this.registerBuiltInAdapters();
+    this.smartDetector.setEnabled(false);
+  }
+
+  /**
+   * Register built-in validation adapters: class-validator classes, zod
+   * schemas and yup schemas. Each recognises its own schemas by shape
+   * and loads its library only to use it, so registering one for a
+   * library the application does not have costs nothing.
+   *
+   * Other libraries are registered via config.adapters.
    * @private
    */
   private registerBuiltInAdapters(): void {
-    // Register class-validator adapter (built-in)
-    try {
-      const classValidatorAdapter = new ClassValidatorAdapter();
-      this.registry.register(classValidatorAdapter);
-    } catch {
-      // class-validator may not be installed
+    for (const Adapter of [ClassValidatorAdapter, ZodValidatorAdapter, YupValidatorAdapter]) {
+      try {
+        this.registry.register(new Adapter());
+      } catch {
+        // Adapter instantiation failed
+      }
     }
 
     // Register user-provided adapters from config
@@ -190,6 +215,7 @@ export class ValidationService {
     const allErrors: Array<ValidationFieldError> = [];
 
     for (const metadata of validationMetadata) {
+      this.assertSchemaCanBeApplied(metadata, controllerConstructor, methodName);
       const paramValue = this.getParameterValue(req, metadata);
       const result = await this.validateValue(paramValue, metadata);
 
@@ -207,6 +233,42 @@ export class ValidationService {
     }
 
     return validatedArgs;
+  }
+
+  /**
+   * Refuse a schema object that a decorator names and no adapter can
+   * apply: a schema built by a library the framework has no adapter for.
+   *
+   * Without this the value was accepted unchecked: the decorator says it
+   * is validated, and nothing validated it.
+   */
+  private assertSchemaCanBeApplied(
+    metadata: ValidationSchemaMetadata,
+    controllerConstructor: NewableFunction,
+    methodName: string,
+  ): void {
+    if (!metadata.schema || metadata.inferred) return;
+    // A class is class-validator's to apply, and one that declares no
+    // rules has nothing to apply: its value passes, as it always has.
+    if (typeof metadata.schema === "function") return;
+
+    const forced = (metadata.options as { adapter?: string } | undefined)?.adapter;
+    const adapter = forced ? this.registry.get(forced) : this.registry.detect(metadata.schema);
+    if (adapter) return;
+
+    const where = `${controllerConstructor.name}.${methodName}`;
+    throw new FrameworkError(
+      forced
+        ? `The validated ${metadata.source} of ${where} asks for the adapter "${forced}", which is not registered.`
+        : `No validator can apply the schema given for the validated ${metadata.source} of ${where}.`,
+      "EXP3004",
+      {
+        why: forced
+          ? "the value would be accepted unchecked, so the request is refused."
+          : "the framework applies class-validator classes, zod schemas and yup schemas, and this is none of them. The value would be accepted unchecked, so the request is refused.",
+        fix: "register an adapter for it: this.Middleware.addValidation({ adapters: [YourAdapter] }).",
+      },
+    );
   }
 
   /**
