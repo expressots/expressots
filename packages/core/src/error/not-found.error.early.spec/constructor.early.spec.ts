@@ -13,7 +13,9 @@ describe("NotFoundError() NotFoundError constructor", () => {
       expect(error).toBeInstanceOf(Error);
       expect(error.message).toBe("User not found");
       expect(error.statusCode).toBe(StatusCode.NotFound);
-      expect(error.type).toBe("https://expressots.dev/errors/not-found");
+      expect(error.type).toBe(
+        "https://doc.expresso-ts.com/docs/errors/not-found",
+      );
       expect(error.details).toEqual({ resource: "User", id: undefined });
     });
 

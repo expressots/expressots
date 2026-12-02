@@ -13,7 +13,9 @@ describe("AppError.conflict() conflict static method", () => {
       expect(error).toBeInstanceOf(AppError);
       expect(error.message).toBe("Resource already exists");
       expect(error.statusCode).toBe(StatusCode.Conflict);
-      expect(error.type).toBe("https://expressots.dev/errors/conflict");
+      expect(error.type).toBe(
+        "https://doc.expresso-ts.com/docs/errors/conflict",
+      );
     });
 
     it("should create Conflict error with message and details", () => {

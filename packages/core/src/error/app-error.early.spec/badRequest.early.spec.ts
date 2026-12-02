@@ -13,7 +13,9 @@ describe("AppError.badRequest() badRequest static method", () => {
       expect(error).toBeInstanceOf(AppError);
       expect(error.message).toBe("Invalid input");
       expect(error.statusCode).toBe(StatusCode.BadRequest);
-      expect(error.type).toBe("https://expressots.dev/errors/bad-request");
+      expect(error.type).toBe(
+        "https://doc.expresso-ts.com/docs/errors/bad-request",
+      );
     });
 
     it("should create BadRequest error with message and details", () => {

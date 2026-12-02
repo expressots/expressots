@@ -3,6 +3,7 @@ import {
   type ValidationError as ValidationErrorType,
 } from "./app-error.js";
 import { StatusCode } from "./status-code.js";
+import { errorTypeUri } from "./error-type.js";
 
 /**
  * ValidationError - Specific error type for validation failures
@@ -12,7 +13,7 @@ export class ValidationError extends AppError {
 
   constructor(errors: Array<ValidationErrorType>) {
     super("Validation failed", StatusCode.UnprocessableEntity, undefined, {
-      type: "https://expressots.dev/errors/validation-failed",
+      type: errorTypeUri("validation-failed"),
       validationErrors: errors,
     });
     this.errors = errors;
