@@ -6,7 +6,12 @@ import {
 } from "./string-utils";
 import { ExpressoConfig } from "@expressots/shared";
 
-import { printGenerateSuccess } from "../../utils/cli-ui";
+import { printGenerateSuccess, printWarning } from "../../utils/cli-ui";
+import {
+	detectProjectValidator,
+	unvalidatedBodyHint,
+	validatorFlags,
+} from "./validator";
 import {
 	FileOutput,
 	getFileNameWithoutExtension,
@@ -304,6 +309,7 @@ async function generateDTO(
 	path: string,
 	schematic: string,
 ): Promise<void> {
+	const validator = detectProjectValidator();
 	writeTemplate({
 		outputPath,
 		template: {
@@ -313,9 +319,12 @@ async function generateDTO(
 				moduleName,
 				path,
 				schematic: anyCaseToPascalCase(schematic),
+				...validatorFlags(validator),
 			},
 		},
 	});
+	const hint = unvalidatedBodyHint(validator);
+	if (hint) printWarning(hint, "dto");
 }
 
 /**

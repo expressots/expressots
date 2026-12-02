@@ -6,7 +6,12 @@ import {
 } from "./string-utils";
 import * as nodePath from "node:path";
 import fs from "fs";
-import { printGenerateSuccess } from "../../utils/cli-ui";
+import { printGenerateSuccess, printWarning } from "../../utils/cli-ui";
+import {
+	detectProjectValidator,
+	unvalidatedBodyHint,
+	validatorFlags,
+} from "./validator";
 import {
 	extractFirstWord,
 	FileOutput,
@@ -275,6 +280,8 @@ async function generateControllerService(
 				route: path.replace(/\/$/, ""),
 				construct: anyCaseToKebabCase(className),
 				method: getHttpMethod(method),
+				// The body is validated with the library the project has.
+				...validatorFlags(detectProjectValidator()),
 			},
 		},
 	});
@@ -409,6 +416,7 @@ async function generateDTO(
 	moduleName: string,
 	path: string,
 ): Promise<void> {
+	const validator = detectProjectValidator();
 	writeTemplate({
 		outputPath,
 		template: {
@@ -417,9 +425,12 @@ async function generateDTO(
 				className,
 				moduleName,
 				path,
+				...validatorFlags(validator),
 			},
 		},
 	});
+	const hint = unvalidatedBodyHint(validator);
+	if (hint) printWarning(hint, "dto");
 }
 
 /**
