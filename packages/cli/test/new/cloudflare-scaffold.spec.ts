@@ -131,7 +131,7 @@ describe("Cloudflare target validation", () => {
 		expect(readme).not.toContain("3000");
 		expect(readme).not.toContain("app.listen(3000)");
 		expect(readme).not.toContain(
-			"https://expresso-ts.com/docs/guides/micro-api",
+			"https://doc.expresso-ts.com/docs/guides/micro-api",
 		);
 		const pkg = JSON.parse(
 			fs.readFileSync(path.join(projectDir, "package.json"), "utf8"),

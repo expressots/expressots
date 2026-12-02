@@ -17,7 +17,7 @@ The serverless example deploys to AWS Lambda — see the bottom of `serverless-l
 
 ### `circuit-breaker.example.ts`
 
-Demonstrates the [Circuit Breaker](https://expresso-ts.com/docs/guides/microservices-architecture#circuit-breaker) pattern to protect downstream services from cascading failures.
+Demonstrates the [Circuit Breaker](https://doc.expresso-ts.com/docs/guides/micro-api#circuit-breaker) pattern to protect downstream services from cascading failures.
 
 - CLOSED → OPEN → HALF_OPEN state machine.
 - Configurable failure / success thresholds, timeouts, monitoring windows.
@@ -48,7 +48,7 @@ Same `micro()` app, deployable to AWS Lambda.
 - Local development still works via `app.listen(3000, ...)`.
 - Inline SAM template + deployment notes.
 
-For Vercel and Cloudflare Workers, swap `awsLambdaAdapter` for `vercelAdapter` / `cloudflareAdapter` — same shape, same handler export pattern. See the [Micro API guide](https://expresso-ts.com/docs/guides/micro-api).
+For Vercel and Cloudflare Workers, swap `awsLambdaAdapter` for `vercelAdapter` / `cloudflareAdapter` — same shape, same handler export pattern. See the [Micro API guide](https://doc.expresso-ts.com/docs/guides/micro-api).
 
 ### `full-di-api.example.ts`
 
@@ -62,17 +62,17 @@ expressots new my-app --template application
 
 ## API decision matrix
 
-| Feature                       | `micro()` | `createMicroAPI()` | `application` template |
-| ----------------------------- | :-------: | :----------------: | :--------------------: |
-| Simple routing                |     ✅    |          ✅        |           ✅           |
-| Return-value auto-response    |     ✅    |          ❌        |           ✅           |
-| Middleware                    |   basic   |       pipeline     |        pipeline        |
-| DI container                  |     ❌    |          ✅        |           ✅           |
-| Provider registration         |     ❌    |          ✅        |           ✅           |
-| Lifecycle hooks               |     ❌    |          ❌        |           ✅           |
-| Interceptors / Guards / Events|     ❌    |       partial      |           ✅           |
-| Auto-discovery via modules    |     ❌    |          ❌        |           ✅           |
-| Best fit                      |  Serverless / single-file | Single-file + DI | Real apps & APIs |
+| Feature                        |        `micro()`         | `createMicroAPI()` | `application` template |
+| ------------------------------ | :----------------------: | :----------------: | :--------------------: |
+| Simple routing                 |            ✅            |         ✅         |           ✅           |
+| Return-value auto-response     |            ✅            |         ❌         |           ✅           |
+| Middleware                     |          basic           |      pipeline      |        pipeline        |
+| DI container                   |            ❌            |         ✅         |           ✅           |
+| Provider registration          |            ❌            |         ✅         |           ✅           |
+| Lifecycle hooks                |            ❌            |         ❌         |           ✅           |
+| Interceptors / Guards / Events |            ❌            |      partial       |           ✅           |
+| Auto-discovery via modules     |            ❌            |         ❌         |           ✅           |
+| Best fit                       | Serverless / single-file |  Single-file + DI  |    Real apps & APIs    |
 
 ## Use the right tool
 
@@ -85,7 +85,7 @@ expressots new my-app --template application
 
 ## Learn more
 
-- [Micro API guide](https://expresso-ts.com/docs/guides/micro-api)
-- [Microservices architecture](https://expresso-ts.com/docs/guides/microservices-architecture)
+- [Micro API guide](https://doc.expresso-ts.com/docs/guides/micro-api)
+- [Microservices architecture](https://doc.expresso-ts.com/docs/guides/micro-api)
 - [Application template README](../README.md)
-- [ExpressoTS docs](https://expresso-ts.com/docs/)
+- [ExpressoTS docs](https://doc.expresso-ts.com/)

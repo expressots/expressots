@@ -19,7 +19,7 @@
   <p align="center">
     Scaffold for building reusable, DI-friendly providers for the ExpressoTS v4 ecosystem.
     <br />
-    <a href="https://expresso-ts.com/docs/4.0.0/cli/providers"><strong>Provider CLI docs »</strong></a>
+    <a href="https://doc.expresso-ts.com/docs/cli/providers"><strong>Provider CLI docs »</strong></a>
     <br />
     <br />
     <a href="https://github.com/expressots/expressots/discussions">Discuss</a>

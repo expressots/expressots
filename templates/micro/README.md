@@ -69,8 +69,8 @@ app.listen(3000);
 ```ts
 // Global
 app.use((req, _res, next) => {
-  console.log(`${req.method} ${req.path}`);
-  next();
+    console.log(`${req.method} ${req.path}`);
+    next();
 });
 
 // Path scoped
@@ -78,8 +78,8 @@ app.use("/api", authMiddleware);
 
 // Per-route, before the handler
 const validate = (req, res, next) => {
-  if (!req.body.name) return res.status(400).json({ error: "Name required" });
-  next();
+    if (!req.body.name) return res.status(400).json({ error: "Name required" });
+    next();
 };
 
 app.post("/users", validate, (req) => req.body);
@@ -89,8 +89,8 @@ app.post("/users", validate, (req) => req.body);
 
 ```ts
 app.setErrorHandler((err, _req, res, _next) => {
-  console.error(err);
-  res.status(500).json({ error: err.message });
+    console.error(err);
+    res.status(500).json({ error: err.message });
 });
 ```
 
@@ -98,9 +98,9 @@ app.setErrorHandler((err, _req, res, _next) => {
 
 ```ts
 const app = micro({
-  autoParseJson: true,        // default true
-  globalPrefix: "/api",       // optional
-  showBanner: true,           // default true
+    autoParseJson: true, // default true
+    globalPrefix: "/api", // optional
+    showBanner: true, // default true
 });
 ```
 
@@ -112,13 +112,15 @@ const app = micro({
 import { CircuitBreaker } from "@expressots/adapter-express";
 
 const breaker = new CircuitBreaker({
-  failureThreshold: 5,
-  successThreshold: 2,
-  timeout: 60_000,
+    failureThreshold: 5,
+    successThreshold: 2,
+    timeout: 60_000,
 });
 
 app.get("/external", async () =>
-  breaker.execute(async () => (await fetch("https://api.example.com/data")).json()),
+    breaker.execute(async () =>
+        (await fetch("https://api.example.com/data")).json(),
+    ),
 );
 ```
 
@@ -129,12 +131,12 @@ import { ServiceDiscovery } from "@expressots/adapter-express";
 
 const discovery = new ServiceDiscovery({ type: "static" });
 discovery.registerService({
-  id: "user-service-1",
-  name: "user-service",
-  host: "localhost",
-  port: 3001,
-  health: "healthy",
-  lastCheck: new Date(),
+    id: "user-service-1",
+    name: "user-service",
+    host: "localhost",
+    port: 3001,
+    health: "healthy",
+    lastCheck: new Date(),
 });
 
 const instance = discovery.getService("user-service"); // round-robin LB
@@ -146,11 +148,11 @@ const instance = discovery.getService("user-service"); // round-robin LB
 import { ServiceClient } from "@expressots/adapter-express";
 
 const client = new ServiceClient({
-  name: "user-service",
-  baseUrl: "http://localhost:3001",
-  timeout: 5_000,
-  retries: 3,
-  circuitBreaker: { failureThreshold: 5, timeout: 60_000 },
+    name: "user-service",
+    baseUrl: "http://localhost:3001",
+    timeout: 5_000,
+    retries: 3,
+    circuitBreaker: { failureThreshold: 5, timeout: 60_000 },
 });
 
 app.get("/users", () => client.get("/api/users"));
@@ -163,11 +165,11 @@ import { awsLambdaAdapter } from "@expressots/adapter-express";
 
 // In your Lambda handler file:
 export const handler = awsLambdaAdapter(app, {
-  binaryContentTypes: ["application/pdf", "image/*"],
+    binaryContentTypes: ["application/pdf", "image/*"],
 });
 ```
 
-See [`examples/serverless-lambda.example.ts`](./examples/serverless-lambda.example.ts) for the full setup including `serverless.yml`. Read [Micro API + serverless](https://expresso-ts.com/docs/guides/micro-api) for body / base64 / binary handling.
+See [`examples/serverless-lambda.example.ts`](./examples/serverless-lambda.example.ts) for the full setup including `serverless.yml`. Read [Micro API + serverless](https://doc.expresso-ts.com/docs/guides/micro-api) for body / base64 / binary handling.
 
 ## Running the examples
 
@@ -195,7 +197,7 @@ Run:
 expressots new my-app --template application
 ```
 
-See the [Application template README](https://github.com/expressots/templates/tree/main/application) for the full layout and the [`application` template starter](https://expresso-ts.com/docs/core/first-steps).
+See the [Application template README](https://github.com/expressots/templates/tree/main/application) for the full layout and the [`application` template starter](https://doc.expresso-ts.com/docs/core/first-steps).
 
 ## Testing
 
@@ -204,35 +206,37 @@ import { micro, MicroApp } from "@expressots/adapter-express";
 import type { AddressInfo } from "net";
 
 describe("Micro API", () => {
-  let api: MicroApp;
-  let baseUrl: string;
+    let api: MicroApp;
+    let baseUrl: string;
 
-  beforeAll(async () => {
-    api = micro({ showBanner: false });
-    api.get("/", () => "Hello from ExpressoTS Micro API!");
-    await api.listen(0);
-    const { port } = api.getHttpServer().address() as AddressInfo;
-    baseUrl = `http://localhost:${port}`;
-  });
+    beforeAll(async () => {
+        api = micro({ showBanner: false });
+        api.get("/", () => "Hello from ExpressoTS Micro API!");
+        await api.listen(0);
+        const { port } = api.getHttpServer().address() as AddressInfo;
+        baseUrl = `http://localhost:${port}`;
+    });
 
-  afterAll(async () => {
-    await new Promise<void>((resolve) => api.getHttpServer().close(() => resolve()));
-  });
+    afterAll(async () => {
+        await new Promise<void>((resolve) =>
+            api.getHttpServer().close(() => resolve()),
+        );
+    });
 
-  it("returns the welcome message", async () => {
-    const response = await fetch(`${baseUrl}/`);
-    expect(response.status).toBe(200);
-    expect(await response.text()).toBe("Hello from ExpressoTS Micro API!");
-  });
+    it("returns the welcome message", async () => {
+        const response = await fetch(`${baseUrl}/`);
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("Hello from ExpressoTS Micro API!");
+    });
 });
 ```
 
 ## Learn more
 
-- [ExpressoTS docs](https://expresso-ts.com/docs/)
-- [Micro API guide](https://expresso-ts.com/docs/guides/micro-api)
-- [Microservices architecture](https://expresso-ts.com/docs/guides/microservices-architecture)
-- [CLI reference](https://expresso-ts.com/docs/cli/overview)
+- [ExpressoTS docs](https://doc.expresso-ts.com/)
+- [Micro API guide](https://doc.expresso-ts.com/docs/guides/micro-api)
+- [Microservices architecture](https://doc.expresso-ts.com/docs/guides/micro-api)
+- [CLI reference](https://doc.expresso-ts.com/docs/cli/overview)
 - [GitHub](https://github.com/expressots) · [Discord](https://discord.gg/PyPJfGK)
 
 ## License

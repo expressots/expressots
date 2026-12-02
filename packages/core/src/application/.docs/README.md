@@ -46,12 +46,14 @@ This directory contains multi-layered documentation for both framework users and
 ### Examples
 
 **Bootstrap Examples:**
+
 - **[Basic Bootstrap](./examples/basic-bootstrap.example.ts)** - Zero-config startup
 - **[Advanced Bootstrap](./examples/advanced-bootstrap.example.ts)** - Production-ready config
 - **[Testing Bootstrap](./examples/testing-bootstrap.example.ts)** - Dynamic ports for tests
 - **[CI/CD Bootstrap](./examples/ci-cd-bootstrap.example.ts)** - Containerized deployments
 
 **Other Examples:**
+
 - **[AppFactory](./examples/app-factory.example.ts)** - Direct factory usage
 - **[AppContainer](./examples/app-container.example.ts)** - Container setup
 
@@ -105,7 +107,7 @@ When updating documentation:
 
 - [ExpressoTS Main Docs](https://doc.expresso-ts.com/)
 - [CLI Documentation](https://doc.expresso-ts.com/docs/cli/overview)
-- [First Steps Guide](https://doc.expresso-ts.com/docs/overview/first-steps)
+- [First Steps Guide](https://doc.expresso-ts.com/docs/core/first-steps)
 
 ---
 
@@ -122,4 +124,3 @@ When updating documentation:
 ---
 
 **Last Updated**: 2024-12-27
-
