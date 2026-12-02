@@ -1,3 +1,4 @@
+import { logFormatFromEnv } from "./utils/log-format.js";
 import { LogLevel, LogLevelString, parseLogLevel } from "./utils/log-levels.js";
 import { ILogTransport } from "./transports/transport.interface.js";
 import { RedactionConfig } from "./logger.redaction.js";
@@ -60,6 +61,8 @@ export interface LoggerConfig {
  * desired log level instead of the development default of `DEBUG`.
  * Falls back to `DEBUG` in development and `INFO` in production.
  *
+ * `EXPRESSOTS_LOG=json` selects structured output in any environment.
+ *
  * @public API
  */
 export function getDefaultLoggerConfig(): LoggerConfig {
@@ -68,14 +71,15 @@ export function getDefaultLoggerConfig(): LoggerConfig {
   const envLevel = process.env.LOG_LEVEL;
   const defaultLevel = isDevelopment ? LogLevel.DEBUG : LogLevel.INFO;
   const level = envLevel ? parseLogLevel(envLevel) : defaultLevel;
+  const json = logFormatFromEnv() === "json";
 
   return {
     level,
     transports: [], // Will be populated with ConsoleTransport by default
     filters: {},
-    structured: !isDevelopment, // JSON in production, pretty in dev
-    colors: isDevelopment,
-    pretty: isDevelopment,
+    structured: json || !isDevelopment, // JSON in production, pretty in dev
+    colors: !json && isDevelopment,
+    pretty: !json && isDevelopment,
     redaction: {
       enabled: !isDevelopment, // Redact in production, not in development by default
     },

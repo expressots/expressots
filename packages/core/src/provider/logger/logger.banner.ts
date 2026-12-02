@@ -8,6 +8,11 @@ import {
 } from "./logger.metrics.js";
 import { MiddlewareCategory } from "../../middleware/middleware-service.js";
 import { FRAMEWORK_VERSION } from "../../framework-version.js";
+import { formatProd } from "./logger.formatter.js";
+import { detectColorsDefault } from "./transports/console.transport.js";
+import { createLogEntry } from "./utils/log-entry.js";
+import { logFormatFromEnv } from "./utils/log-format.js";
+import { LogLevel } from "./utils/log-levels.js";
 
 // eslint-disable-next-line no-control-regex
 const ANSI_STRIP_REGEX = /\x1b\[[0-9;]*m/g;
@@ -58,9 +63,14 @@ export interface BannerData {
   providerView?: ProviderView;
 }
 
-// Helper to write to stdout - uses process.stdout directly to allow runtime interception
+// Helper to write to stdout - uses process.stdout directly to allow runtime interception.
+// The banner colours its text itself, so the codes are taken out here when
+// colour is off, by the rule the console transport follows: off under
+// NO_COLOR, in production, and when output is not a terminal.
 const writeStdout = (text: string): void => {
-  process.stdout.write(text);
+  process.stdout.write(
+    detectColorsDefault() ? text : text.replace(ANSI_STRIP_REGEX, ""),
+  );
 };
 
 /**
@@ -222,6 +232,20 @@ export class BannerGenerator {
     const startupTime = Date.now() - this.startTime;
     const memoryUsage = process.memoryUsage().heapUsed;
     const memoryFormatted = formatMemory(memoryUsage);
+
+    // A run that asked for JSON gets the banner's facts as one log line,
+    // whatever the style: drawn text would break line-by-line parsing.
+    if (logFormatFromEnv() === "json") {
+      this.displayStructuredBanner(
+        port,
+        environment,
+        appInfo,
+        metrics,
+        startupTime,
+        memoryUsage,
+      );
+      return;
+    }
 
     // Display logo based on style
     switch (this.config.style) {
@@ -630,6 +654,42 @@ export class BannerGenerator {
         `Startup: ${startupTime.toFixed(2)}ms | Memory: ${memoryFormatted}`,
       ),
     );
+  }
+
+  /**
+   * Write the banner's facts as one structured log line.
+   */
+  private displayStructuredBanner(
+    port: number,
+    environment: string,
+    appInfo: IConsoleMessage | undefined,
+    metrics: ApplicationMetrics | undefined,
+    startupTime: number,
+    memoryUsage: number,
+  ): void {
+    const entry = createLogEntry(
+      LogLevel.INFO,
+      `ExpressoTS v${FRAMEWORK_VERSION} started on port ${port}`,
+      {
+        context: "app",
+        data: {
+          framework: FRAMEWORK_VERSION,
+          app: appInfo?.appName || "App",
+          appVersion: appInfo?.appVersion || "not provided",
+          node: process.version,
+          environment,
+          port,
+          ...(metrics && {
+            controllers: metrics.controllers,
+            providers: metrics.providers,
+            routes: metrics.routes,
+          }),
+          startupMs: startupTime,
+          heapUsedBytes: memoryUsage,
+        },
+      },
+    );
+    process.stdout.write(`${formatProd(entry)}\n`);
   }
 
   /**

@@ -99,6 +99,28 @@ export function formatDev(entry: LogEntry, options?: FormatOptions): string {
   return output;
 }
 
+/** A framework code on a line of its own, as framework messages end. */
+const FRAMEWORK_CODE_LINE = /^ {2}Code: (EXP\d{4})$/m;
+const FRAMEWORK_CODE = /^EXP\d{4}$/;
+
+/**
+ * The framework code an entry is about, if any.
+ *
+ * Taken from the logged error when it carries one (a `FrameworkError`),
+ * otherwise from the message: framework errors and development warnings
+ * end with a `Code: EXPnnnn` line. In structured output the code becomes
+ * a field of its own, so lines can be selected by it without parsing
+ * message text.
+ */
+function frameworkCodeOf(entry: LogEntry): string | undefined {
+  const fromError = (entry.error as { code?: unknown } | null | undefined)
+    ?.code;
+  if (typeof fromError === "string" && FRAMEWORK_CODE.test(fromError)) {
+    return fromError;
+  }
+  return FRAMEWORK_CODE_LINE.exec(entry.message)?.[1];
+}
+
 /**
  * Format log entry for production (JSON structured).
  * @param entry - Log entry to format
@@ -118,6 +140,11 @@ export function formatProd(entry: LogEntry, options?: FormatOptions): string {
 
   if (processedEntry.context) {
     jsonEntry.context = processedEntry.context;
+  }
+
+  const code = frameworkCodeOf(processedEntry);
+  if (code) {
+    jsonEntry.code = code;
   }
 
   if (processedEntry.pid) {
@@ -484,6 +511,11 @@ export function formatGroupedProd(
 
   if (processedEntry.context) {
     jsonEntry.context = processedEntry.context;
+  }
+
+  const code = frameworkCodeOf(processedEntry);
+  if (code) {
+    jsonEntry.code = code;
   }
 
   if (processedEntry.pid) {
