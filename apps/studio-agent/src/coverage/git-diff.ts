@@ -13,6 +13,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { DiffCoverage, DiffFileCoverage, FileCoverage } from '../types/index.js';
 import { pctOf } from './metrics.js';
@@ -53,10 +54,13 @@ export async function computeDiffCoverage(
   const changedByAbs = parseDiff(diff.stdout, root);
 
   // Index coverage by absolute path so we match regardless of whether the
-  // artifact reported absolute or cwd-relative paths.
+  // artifact reported absolute or cwd-relative paths. Both sides go
+  // through one spelling: git's paths start from the root as git names
+  // it, the report's from the folder as the process was given it.
+  const canonical = createCanonicalizer();
   const covByAbs = new Map<string, FileCoverage>();
   for (const f of files) {
-    covByAbs.set(path.resolve(cwd, f.path), f);
+    covByAbs.set(canonical(path.resolve(cwd, f.path)), f);
   }
 
   const diffFiles: DiffFileCoverage[] = [];
@@ -64,7 +68,7 @@ export async function computeDiffCoverage(
   let coveredTotal = 0;
 
   for (const [abs, addedLines] of changedByAbs) {
-    const cov = covByAbs.get(abs);
+    const cov = covByAbs.get(canonical(abs));
     if (!cov) continue;
 
     const coveredSet = new Set(cov.coveredLines);
@@ -104,6 +108,39 @@ export async function computeDiffCoverage(
     uncoveredLineCount: changedTotal - coveredTotal,
     pct: pctOf(coveredTotal, changedTotal),
     files: diffFiles,
+  };
+}
+
+/**
+ * One spelling per file, so that two paths to the same file compare equal.
+ *
+ * git prints the repository root its own way: links resolved and, on
+ * Windows, short names (`RUNNER~1`) expanded and the drive letter in
+ * upper case. The project may have been opened under another spelling
+ * (through a link, from a terminal that reports `c:\`), and a comparison
+ * of the strings then finds no changed file at all.
+ *
+ * The folder is resolved, once per folder, and the file name is kept as
+ * written, so a file that is no longer on disk still gets its spelling.
+ */
+function createCanonicalizer(): (file: string) => string {
+  const folders = new Map<string, string>();
+  return (file) => {
+    const resolved = path.resolve(file);
+    const folder = path.dirname(resolved);
+    let canonicalFolder = folders.get(folder);
+    if (canonicalFolder === undefined) {
+      try {
+        canonicalFolder = fs.realpathSync.native(folder);
+      } catch {
+        // Not on disk: compare it as written.
+        canonicalFolder = folder;
+      }
+      folders.set(folder, canonicalFolder);
+    }
+    const spelling = path.join(canonicalFolder, path.basename(resolved));
+    // Windows file names are not case-sensitive.
+    return process.platform === 'win32' ? spelling.toLowerCase() : spelling;
   };
 }
 

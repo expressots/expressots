@@ -192,6 +192,50 @@ function gitAvailable(): boolean {
   }
 }
 
+/** A temporary git repository with `src/a.ts` committed in it. */
+function createRepository(): { dir: string; file: string; git: (args: string[]) => void } {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cov-')));
+  const git = (args: string[]) =>
+    execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+      cwd: dir,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@t',
+        GIT_COMMITTER_NAME: 't',
+        GIT_COMMITTER_EMAIL: 't@t',
+      },
+    });
+
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  const file = path.join(dir, 'src', 'a.ts');
+  fs.writeFileSync(file, 'const a = 1;\nconst b = 2;\nconst c = 3;\n');
+  git(['init']);
+  git(['add', '.']);
+  git(['commit', '-m', 'init']);
+  return { dir, file, git };
+}
+
+/** Coverage of a three-line file in which `uncovered` is the one line not run. */
+function coverageWithUncoveredLine(file: string, uncovered: number): FileCoverage[] {
+  return [
+    {
+      path: file,
+      relPath: 'src/a.ts',
+      metrics: {
+        statements: { covered: 2, total: 3, pct: 66.67 },
+        branches: { covered: 0, total: 0, pct: 100 },
+        functions: { covered: 0, total: 0, pct: 100 },
+        lines: { covered: 2, total: 3, pct: 66.67 },
+      },
+      coveredLines: [1, 2, 3].filter((line) => line !== uncovered),
+      uncoveredLines: [uncovered],
+      partialBranchLines: [],
+    },
+  ];
+}
+
 describe.runIf(gitAvailable())('computeDiffCoverage (real git repo)', () => {
   it('intersects changed working-tree lines with coverage', async () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cov-')));
@@ -248,6 +292,29 @@ describe.runIf(gitAvailable())('computeDiffCoverage (real git repo)', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
     // Three git commands and a diff: seconds on Windows, where starting a
     // process costs far more than it does elsewhere.
+  }, 30_000);
+
+  it('finds the changed lines when the project is opened under another spelling of its path', async () => {
+    // git names the repository root its own way: links resolved and, on
+    // Windows, short names expanded and the drive letter in upper case.
+    // A project opened through a link is still the same project.
+    const { dir, file } = createRepository();
+    const link = `${dir}-link`;
+    fs.symlinkSync(dir, link, 'junction');
+    fs.writeFileSync(file, 'const a = 1;\nconst b = 2;\nconst c = 99;\n');
+
+    const diff = await computeDiffCoverage(
+      link,
+      coverageWithUncoveredLine(path.join(link, 'src', 'a.ts'), 3),
+    );
+
+    expect(diff.unavailable).toBeFalsy();
+    expect(diff.files.map((f) => f.uncoveredChanged)).toEqual([[3]]);
+
+    // The link first, and as what it is on each platform.
+    if (process.platform === 'win32') fs.rmdirSync(link);
+    else fs.unlinkSync(link);
+    fs.rmSync(dir, { recursive: true, force: true });
   }, 30_000);
 
   it('reports unavailable outside a git repository', async () => {
