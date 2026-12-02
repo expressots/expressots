@@ -23,6 +23,10 @@ const RESOURCE_GROUPS: HelpGroup[] = [
 				name: "check",
 				desc: "Check that the app would start, without starting it",
 			},
+			{
+				name: "inspect",
+				desc: "Print routes, providers and dependencies, read from source",
+			},
 			{ name: "info", alias: "i", desc: "Display project information" },
 			{ name: "scripts", desc: "Run scripts list or specific scripts" },
 			{ name: "help", alias: "h", desc: "Show command help" },

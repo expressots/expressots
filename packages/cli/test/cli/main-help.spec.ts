@@ -41,6 +41,7 @@ describe("top-level help", () => {
 		"build",
 		"prod",
 		"check",
+		"inspect",
 		"generate",
 		"containerize",
 		"cicd",
