@@ -2,6 +2,7 @@
 
 import {
   getDefaultBannerConfig,
+  isInteractiveTerminal,
   resolveBannerConfig,
   detectFeaturesStatus,
   formatMemory,
@@ -11,7 +12,7 @@ describe("logger.metrics", () => {
   describe("getDefaultBannerConfig()", () => {
     it("should return full config for development environment", () => {
       // Act
-      const config = getDefaultBannerConfig("development");
+      const config = getDefaultBannerConfig("development", true);
 
       // Assert
       expect(config.style).toBe("full");
@@ -44,11 +45,33 @@ describe("logger.metrics", () => {
 
     it("should return full config when environment is undefined", () => {
       // Act
-      const config = getDefaultBannerConfig(undefined);
+      const config = getDefaultBannerConfig(undefined, true);
 
       // Assert
       expect(config.style).toBe("full");
       expect(config.showFeatures).toBe(false); // Disabled by default - user can enable
+    });
+
+    it("should return compact config in development when the output is not a terminal", () => {
+      // Act
+      const config = getDefaultBannerConfig("development", false);
+
+      // Assert
+      expect(config.style).toBe("compact");
+    });
+
+    it("should stay compact in production even at a terminal", () => {
+      // Act
+      const config = getDefaultBannerConfig("production", true);
+
+      // Assert
+      expect(config.style).toBe("compact");
+    });
+
+    it("should detect a non-interactive run by default under test", () => {
+      // Jest sets NODE_ENV=test, so the detected default is not interactive.
+      expect(isInteractiveTerminal()).toBe(false);
+      expect(getDefaultBannerConfig("development").style).toBe("compact");
     });
 
     it("should include showInEnvironments array", () => {
@@ -68,7 +91,7 @@ describe("logger.metrics", () => {
   describe("resolveBannerConfig()", () => {
     it("should return defaults when config is undefined", () => {
       // Act
-      const config = resolveBannerConfig(undefined, "development");
+      const config = resolveBannerConfig(undefined, "development", true);
 
       // Assert
       expect(config.style).toBe("full");

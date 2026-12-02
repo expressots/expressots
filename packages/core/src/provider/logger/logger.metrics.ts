@@ -120,18 +120,39 @@ export interface BannerConfig {
 }
 
 /**
+ * Whether startup output is being read by a person at a terminal.
+ *
+ * False when standard output is piped or captured (a CI job, a log file,
+ * a coding agent running the app) and during test runs.
+ *
+ * @returns `true` when stdout is a TTY and `NODE_ENV` is not `test`.
+ * @public API
+ */
+export function isInteractiveTerminal(): boolean {
+  return Boolean(process.stdout.isTTY) && process.env.NODE_ENV !== "test";
+}
+
+/**
  * Get default banner configuration.
+ *
+ * The full banner is drawn for a person watching a terminal, so it is the
+ * default only in development and only when the output is interactive.
+ * Everywhere else the default is the compact, line-per-fact form.
+ *
  * @param environment - Current environment
+ * @param interactive - Whether a person is reading the output at a
+ *   terminal. Defaults to {@link isInteractiveTerminal}.
  * @returns Default banner config
  * @public API
  */
 export function getDefaultBannerConfig(
   environment?: string,
+  interactive: boolean = isInteractiveTerminal(),
 ): Required<Omit<BannerConfig, "environment" | "customArt">> {
   const isDev = environment === "development" || !environment;
 
   return {
-    style: isDev ? "full" : "compact",
+    style: isDev && interactive ? "full" : "compact",
     showMetrics: true,
     showFeatures: false, // Disabled by default - user can enable
     showConfig: true,
@@ -151,14 +172,17 @@ export function getDefaultBannerConfig(
  * Merge banner configuration with environment-specific overrides.
  * @param config - User config
  * @param environment - Current environment
+ * @param interactive - Whether a person is reading the output at a
+ *   terminal. Defaults to {@link isInteractiveTerminal}.
  * @returns Merged configuration
  * @public API
  */
 export function resolveBannerConfig(
   config: BannerConfig | undefined,
   environment: string,
+  interactive: boolean = isInteractiveTerminal(),
 ): BannerConfig {
-  const defaults = getDefaultBannerConfig(environment);
+  const defaults = getDefaultBannerConfig(environment, interactive);
   const baseConfig = { ...defaults, ...config };
 
   // Apply environment-specific overrides
