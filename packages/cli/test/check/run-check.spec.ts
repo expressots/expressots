@@ -115,15 +115,17 @@ describe("runCheck", () => {
 	it("stops an application that never finishes starting", async () => {
 		const started = Date.now();
 
+		// Long enough for the stand-in to start and print its line on a
+		// busy machine: the line is part of what is asserted below.
 		const outcome = await run(
 			"hangs",
 			`console.log("connecting to the database..."); setInterval(() => {}, 1000);`,
-			700,
+			3_000,
 		);
 
 		expect(outcome.ok).toBe(false);
 		expect(outcome.error?.summary).toBe(
-			"The application did not finish starting within 1 seconds.",
+			"The application did not finish starting within 3 seconds.",
 		);
 		expect(outcome.error?.output).toContain("connecting to the database");
 		expect(Date.now() - started).toBeLessThan(10_000);
