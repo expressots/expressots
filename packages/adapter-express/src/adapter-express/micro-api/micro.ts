@@ -4,6 +4,7 @@ import {
   getErrorHints,
   getDefaultSuggestionsConfig,
   formatSuggestions,
+  isCheckRun,
 } from "@expressots/core";
 import { IConsoleMessage } from "@expressots/shared";
 import express from "express";
@@ -18,6 +19,7 @@ import {
   rescanStudioRoutes,
 } from "../studio/index.js";
 import { SERVERLESS_HOST_SETTING } from "./serverless/serverless-app.js";
+import { finishMicroCheckRun } from "./micro-check-run.js";
 
 /**
  * Minimal configuration for micro API
@@ -396,6 +398,13 @@ export function micro<TRequest extends express.Request = express.Request>(
     async listen(port, appInfo) {
       const normalizedPort = typeof port === "string" ? parseInt(port, 10) : port;
       const listenStartedAt = Date.now();
+
+      // A check run stops here: the routes are registered, and nothing
+      // that listens is started, Studio included.
+      if (isCheckRun()) {
+        finalize();
+        return finishMicroCheckRun(app);
+      }
 
       // Initialize Studio Agent. The agent's middleware is registered via
       // app.use() inside initializeStudio, but that lands AFTER the user's

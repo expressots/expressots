@@ -1,10 +1,11 @@
-import { IMiddleware, interfaces, Logger, Middleware } from "@expressots/core";
+import { IMiddleware, interfaces, isCheckRun, Logger, Middleware } from "@expressots/core";
 import { Env, IConsoleMessage } from "@expressots/shared";
 import express from "express";
 import { Server } from "http";
 import { MiddlewareConfig } from "../application-express.types.js";
 import { IIOC, IOC } from "./application-express-micro-container.js";
 import { IRoute, Route } from "./application-express-micro-route.js";
+import { finishMicroCheckRun } from "./micro-check-run.js";
 
 /**
  * Configuration options for the Express Micro API adapter
@@ -205,6 +206,11 @@ class AppExpressMicro {
 
     if (this.Middleware.getErrorHandler()) {
       this.app.use(this.Middleware.getErrorHandler() as express.ErrorRequestHandler);
+    }
+
+    // A check run stops here, with everything registered and no port opened.
+    if (isCheckRun()) {
+      return finishMicroCheckRun(this.app);
     }
 
     return new Promise((resolve, reject) => {
