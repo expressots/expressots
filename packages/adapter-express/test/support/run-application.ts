@@ -124,6 +124,10 @@ export function runApplication(run: ApplicationRun): ApplicationResult {
       collected,
     };
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    // Retried: on Windows a folder stays locked for a moment after the
+    // process that had files open in it has exited (a development run
+    // leaves Studio's database there), and removing it then fails with
+    // EBUSY.
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 }

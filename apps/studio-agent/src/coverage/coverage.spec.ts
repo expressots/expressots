@@ -246,7 +246,9 @@ describe.runIf(gitAvailable())('computeDiffCoverage (real git repo)', () => {
     expect(diff.files[0].pct).toBe(0);
 
     fs.rmSync(tmp, { recursive: true, force: true });
-  });
+    // Three git commands and a diff: seconds on Windows, where starting a
+    // process costs far more than it does elsewhere.
+  }, 30_000);
 
   it('reports unavailable outside a git repository', async () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cov-nogit-')));
