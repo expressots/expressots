@@ -59,7 +59,7 @@ describe("ValidationErrorFilter.catch()", () => {
       );
       expect(mockContext.response.json).toHaveBeenCalledWith(
         expect.objectContaining({
-          type: "https://expressots.dev/errors/validation-failed",
+          type: "https://doc.expresso-ts.com/docs/errors/validation-failed",
           title: "Validation Failed",
           status: StatusCode.BadRequest,
           instance: "/api/users",

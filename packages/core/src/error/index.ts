@@ -1,4 +1,11 @@
 export { StatusCode } from "./status-code.js";
+export {
+  ERROR_TYPE_BASE_URI,
+  ERROR_TYPE_BLANK,
+  errorTypeUri,
+  errorTypeUriForStatus,
+  type ErrorTypeName,
+} from "./error-type.js";
 export { Report } from "./report.js";
 export {
   AppError,

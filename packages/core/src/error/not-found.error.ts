@@ -1,5 +1,6 @@
 import { AppError } from "./app-error.js";
 import { StatusCode } from "./status-code.js";
+import { errorTypeUri } from "./error-type.js";
 
 /**
  * NotFoundError - Specific error type for resource not found scenarios
@@ -11,7 +12,7 @@ export class NotFoundError extends AppError {
       StatusCode.NotFound,
       undefined,
       {
-        type: "https://expressots.dev/errors/not-found",
+        type: errorTypeUri("not-found"),
         details: { resource, id },
       },
     );

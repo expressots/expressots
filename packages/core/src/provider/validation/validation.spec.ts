@@ -210,7 +210,9 @@ describe("ValidationRegistry", () => {
 
       const formatted = registry.formatErrors(errors);
 
-      expect(formatted.type).toBe("https://expressots.com/errors/validation");
+      expect(formatted.type).toBe(
+        "https://doc.expresso-ts.com/docs/errors/validation-failed",
+      );
       expect(formatted.title).toBe("Validation Failed");
     });
   });
@@ -735,7 +737,9 @@ describe("HelpfulErrorFormatter", () => {
 
       const result = formatter.format(errors, "rfc7807");
 
-      expect(result.type).toBe("https://expressots.com/errors/validation");
+      expect(result.type).toBe(
+        "https://doc.expresso-ts.com/docs/errors/validation-failed",
+      );
       expect(result.title).toBe("Validation Failed");
       expect(result.errors[0]).toMatchObject({
         pointer: "/user/email",

@@ -6,6 +6,7 @@ import {
   type ValidationError,
 } from "./app-error.js";
 import { StatusCode } from "./status-code.js";
+import { errorTypeUri } from "./error-type.js";
 
 /**
  * Error reporting utility with helper methods for common error scenarios.
@@ -164,7 +165,7 @@ export class Report implements IProvider {
     service?: string,
   ): AppError {
     return new AppError(message, StatusCode.InternalServerError, service, {
-      type: "https://expressots.dev/errors/internal-server-error",
+      type: errorTypeUri("internal-server-error"),
     });
   }
 }

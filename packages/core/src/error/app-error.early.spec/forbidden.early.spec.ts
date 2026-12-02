@@ -13,7 +13,9 @@ describe("AppError.forbidden() forbidden static method", () => {
       expect(error).toBeInstanceOf(AppError);
       expect(error.message).toBe("Forbidden");
       expect(error.statusCode).toBe(StatusCode.Forbidden);
-      expect(error.type).toBe("https://expressots.dev/errors/forbidden");
+      expect(error.type).toBe(
+        "https://doc.expresso-ts.com/docs/errors/forbidden",
+      );
     });
 
     it("should create Forbidden error with custom message", () => {

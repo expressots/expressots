@@ -55,7 +55,7 @@ describe("NotFoundFilter.catch()", () => {
       );
       expect(mockContext.response.json).toHaveBeenCalledWith(
         expect.objectContaining({
-          type: "https://expressots.dev/errors/not-found",
+          type: "https://doc.expresso-ts.com/docs/errors/not-found",
           title: "User with id 123 not found",
           status: StatusCode.NotFound,
           instance: "/api/users/123",

@@ -52,51 +52,59 @@ new AppError(
 ```
 
 **Parameters:**
+
 - `message`: Error message
 - `statusCode`: HTTP status code (default: 500)
 - `service`: Service identifier (optional)
 - `options`: Additional metadata (optional)
 
 **Options:**
+
 ```typescript
 interface AppErrorOptions {
-  errorCode?: string;              // Application-specific error code
+  errorCode?: string; // Application-specific error code
   details?: Record<string, unknown>; // Additional error details
-  instance?: string;                // URI reference (RFC 7807)
-  type?: string;                    // Problem type URI (RFC 7807)
+  instance?: string; // URI reference (RFC 7807)
+  type?: string; // Problem type URI (RFC 7807)
   validationErrors?: ValidationError[]; // Validation errors
-  requestId?: string;               // Request correlation ID
+  requestId?: string; // Request correlation ID
 }
 ```
 
 #### Helper Methods
 
 **Bad Request (400)**
+
 ```typescript
 AppError.badRequest(message: string, details?: Record<string, unknown>)
 ```
 
 **Not Found (404)**
+
 ```typescript
 AppError.notFound(resource: string, id?: string)
 ```
 
 **Unauthorized (401)**
+
 ```typescript
 AppError.unauthorized(message?: string)
 ```
 
 **Forbidden (403)**
+
 ```typescript
 AppError.forbidden(message?: string)
 ```
 
 **Validation Failed (422)**
+
 ```typescript
 AppError.validationFailed(errors: ValidationError[])
 ```
 
 **Conflict (409)**
+
 ```typescript
 AppError.conflict(message: string, details?: Record<string, unknown>)
 ```
@@ -111,7 +119,7 @@ const problemDetails = error.toProblemDetails();
 
 // Returns:
 // {
-//   type: "https://expressots.dev/errors/not-found",
+//   type: "https://doc.expresso-ts.com/docs/errors/not-found",
 //   title: "Not found",
 //   status: 404,
 //   timestamp: "2024-01-01T00:00:00.000Z",
@@ -122,24 +130,27 @@ const problemDetails = error.toProblemDetails();
 ### Examples
 
 **Simple Error**
+
 ```typescript
 throw new AppError("Internal server error", 500);
 ```
 
 **Error with Metadata**
+
 ```typescript
 throw new AppError("User not found", 404, "UserService", {
   errorCode: "USER_NOT_FOUND",
   details: { userId: 123 },
-  requestId: "req-abc-123"
+  requestId: "req-abc-123",
 });
 ```
 
 **Validation Error**
+
 ```typescript
 throw AppError.validationFailed([
   { property: "email", messages: ["Invalid email format"] },
-  { property: "age", messages: ["Must be 18 or older"], value: 15 }
+  { property: "age", messages: ["Must be 18 or older"], value: 15 },
 ]);
 ```
 
@@ -171,12 +182,15 @@ export class AppErrorFilter extends BaseExceptionFilter {
 ### BaseExceptionFilter Helpers
 
 **logError()**
+
 ```typescript
 protected logError(exception: Error, context: ExceptionContext): void
 ```
+
 Logs the error with context information and optional stack trace.
 
 **sendErrorResponse()**
+
 ```typescript
 protected sendErrorResponse(
   context: ExceptionContext,
@@ -184,9 +198,11 @@ protected sendErrorResponse(
   body: unknown
 ): void
 ```
+
 Sends an HTTP error response (only if headers not already sent).
 
 **Injected Services**
+
 - `logger`: Logger service for error logging
 - `report`: Report service for error reporting
 
@@ -196,15 +212,15 @@ The `ExceptionContext` provides comprehensive information about the error:
 
 ```typescript
 interface ExceptionContext {
-  request: Request;              // Express request
-  response: Response;            // Express response
-  next: NextFunction;            // Express next function
-  controller?: NewableFunction;  // Controller class
-  handler?: string;              // Handler method name
-  route?: string;                // Route path
-  method?: string;               // HTTP method
-  httpContext?: IHttpContext;    // HTTP context
-  showStackTrace?: boolean;    // Show stack trace flag
+  request: Request; // Express request
+  response: Response; // Express response
+  next: NextFunction; // Express next function
+  controller?: NewableFunction; // Controller class
+  handler?: string; // Handler method name
+  route?: string; // Route path
+  method?: string; // HTTP method
+  httpContext?: IHttpContext; // HTTP context
+  showStackTrace?: boolean; // Show stack trace flag
 }
 ```
 
@@ -222,7 +238,7 @@ export class ValidationErrorFilter extends BaseExceptionFilter {
 ### Global Catch-All Filter
 
 ```typescript
-@Catch()  // No types = catch all exceptions
+@Catch() // No types = catch all exceptions
 export class GlobalExceptionFilter extends BaseExceptionFilter {
   catch(exception: Error, context: ExceptionContext): void {
     // Handle all unhandled exceptions
@@ -235,6 +251,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
 Use `@UseFilters()` decorator to apply filters at controller or method level:
 
 **Controller-Level**
+
 ```typescript
 @UseFilters(AppErrorFilter, ValidationErrorFilter)
 @controller("/users")
@@ -247,11 +264,12 @@ export class UserController {
 ```
 
 **Method-Level**
+
 ```typescript
 @controller("/users")
 export class UserController {
   @Get("/:id")
-  @UseFilters(NotFoundFilter)  // Only this filter applies
+  @UseFilters(NotFoundFilter) // Only this filter applies
   getUser(@param("id") id: string) {
     // Only NotFoundFilter applies
   }
@@ -259,6 +277,7 @@ export class UserController {
 ```
 
 **Filter Execution Order:**
+
 1. Method-level filters
 2. Controller-level filters
 3. Global filters (from registry)
@@ -271,17 +290,17 @@ Use the `StatusCode` enum for HTTP status codes:
 import { StatusCode } from "@expressots/core";
 
 // Client errors
-StatusCode.BadRequest          // 400
-StatusCode.Unauthorized       // 401
-StatusCode.Forbidden          // 403
-StatusCode.NotFound           // 404
-StatusCode.Conflict           // 409
-StatusCode.UnprocessableEntity // 422
+StatusCode.BadRequest; // 400
+StatusCode.Unauthorized; // 401
+StatusCode.Forbidden; // 403
+StatusCode.NotFound; // 404
+StatusCode.Conflict; // 409
+StatusCode.UnprocessableEntity; // 422
 
 // Server errors
-StatusCode.InternalServerError // 500
-StatusCode.BadGateway         // 502
-StatusCode.ServiceUnavailable  // 503
+StatusCode.InternalServerError; // 500
+StatusCode.BadGateway; // 502
+StatusCode.ServiceUnavailable; // 503
 ```
 
 See [status-code.ts](../status-code.ts) for complete list.
@@ -312,6 +331,7 @@ export class UserService {
 ### Report Methods
 
 **error()**
+
 ```typescript
 error(
   error: Error | string | object,
@@ -322,6 +342,7 @@ error(
 ```
 
 **Helper Methods**
+
 ```typescript
 report.badRequest(message: string, details?: Record<string, unknown>)
 report.notFound(resource: string, id?: string)
@@ -343,7 +364,7 @@ export class DatabaseError extends AppError {
   constructor(message: string, query?: string) {
     super(message, StatusCode.InternalServerError, "DatabaseService", {
       errorCode: "DATABASE_ERROR",
-      details: { query }
+      details: { query },
     });
   }
 }
@@ -353,11 +374,11 @@ export class DatabaseError extends AppError {
 export class DatabaseErrorFilter extends BaseExceptionFilter {
   catch(exception: DatabaseError, context: ExceptionContext): void {
     this.logError(exception, context);
-    
+
     // Custom handling
     this.sendErrorResponse(context, 500, {
       error: "Database operation failed",
-      retryable: true
+      retryable: true,
     });
   }
 }
@@ -373,7 +394,11 @@ export class AsyncErrorFilter extends BaseExceptionFilter {
   async catch(exception: AppError, context: ExceptionContext): Promise<void> {
     // Async operations
     await this.sendToErrorTracking(exception);
-    this.sendErrorResponse(context, exception.statusCode, exception.toProblemDetails());
+    this.sendErrorResponse(
+      context,
+      exception.statusCode,
+      exception.toProblemDetails(),
+    );
   }
 }
 ```
@@ -387,11 +412,16 @@ Transform errors before sending response:
 export class ErrorTransformerFilter extends BaseExceptionFilter {
   catch(exception: Error, context: ExceptionContext): void {
     // Transform to AppError if needed
-    const appError = exception instanceof AppError
-      ? exception
-      : new AppError(exception.message, 500);
+    const appError =
+      exception instanceof AppError
+        ? exception
+        : new AppError(exception.message, 500);
 
-    this.sendErrorResponse(context, appError.statusCode, appError.toProblemDetails());
+    this.sendErrorResponse(
+      context,
+      appError.statusCode,
+      appError.toProblemDetails(),
+    );
   }
 }
 ```
@@ -410,7 +440,11 @@ export class CorrelationErrorFilter extends BaseExceptionFilter {
       exception.requestId = requestId;
     }
 
-    this.sendErrorResponse(context, exception.statusCode, exception.toProblemDetails());
+    this.sendErrorResponse(
+      context,
+      exception.statusCode,
+      exception.toProblemDetails(),
+    );
   }
 }
 ```
@@ -422,6 +456,7 @@ export class CorrelationErrorFilter extends BaseExceptionFilter {
 **Problem:** Exception filters are not being executed.
 
 **Solutions:**
+
 1. Ensure filter is decorated with `@Catch()`
 2. Ensure filter extends `BaseExceptionFilter`
 3. Check that filter is registered in DI container (use `@provide()`)
@@ -432,6 +467,7 @@ export class CorrelationErrorFilter extends BaseExceptionFilter {
 **Problem:** Multiple filters are executing for the same error.
 
 **Explanation:** This is expected behavior. Filters execute in order:
+
 1. Method-level filters
 2. Controller-level filters
 3. Global filters (from registry)
@@ -456,7 +492,7 @@ catch(exception: Error, context: ExceptionContext): void {
 ```typescript
 // In bootstrap options
 await bootstrap(App, {
-  showStackTrace: true  // Enable stack traces
+  showStackTrace: true, // Enable stack traces
 });
 ```
 
@@ -469,7 +505,7 @@ await bootstrap(App, {
 ```typescript
 throw AppError.validationFailed([
   { property: "email", messages: ["Invalid format"] },
-  { property: "age", messages: ["Must be 18+"], value: 15 }
+  { property: "age", messages: ["Must be 18+"], value: 15 },
 ]);
 ```
 
@@ -483,4 +519,3 @@ throw AppError.validationFailed([
 6. **Check headers sent** - Prevent duplicate responses
 7. **Use appropriate HTTP status codes** - Follow REST conventions
 8. **Provide actionable error messages** - Help users understand what went wrong
-

@@ -20,7 +20,7 @@ describe("Report.internalServerError() internalServerError method", () => {
       expect(result.message).toBe("Internal Server Error");
       expect(result.statusCode).toBe(StatusCode.InternalServerError);
       expect(result.type).toBe(
-        "https://expressots.dev/errors/internal-server-error",
+        "https://doc.expresso-ts.com/docs/errors/internal-server-error",
       );
     });
 
@@ -36,7 +36,7 @@ describe("Report.internalServerError() internalServerError method", () => {
       expect(result.message).toBe(message);
       expect(result.statusCode).toBe(StatusCode.InternalServerError);
       expect(result.type).toBe(
-        "https://expressots.dev/errors/internal-server-error",
+        "https://doc.expresso-ts.com/docs/errors/internal-server-error",
       );
     });
 
@@ -54,7 +54,7 @@ describe("Report.internalServerError() internalServerError method", () => {
       expect(result.statusCode).toBe(StatusCode.InternalServerError);
       expect(result.service).toBe(service);
       expect(result.type).toBe(
-        "https://expressots.dev/errors/internal-server-error",
+        "https://doc.expresso-ts.com/docs/errors/internal-server-error",
       );
     });
   });

@@ -19,6 +19,7 @@ import {
   InterceptorRegistry,
   INTERCEPTOR_METADATA_KEY,
   Logger,
+  errorTypeUri,
   getErrorHints,
   getDefaultSuggestionsConfig,
   formatSuggestions,
@@ -305,7 +306,7 @@ export class InversifyExpressServer {
       const actionHint = hints.find((hint) => hint.type === "hint");
 
       const body: Record<string, unknown> = {
-        type: "https://expressots.dev/errors/not-found",
+        type: errorTypeUri("not-found"),
         title: "Route Not Found",
         status: 404,
         detail: `Route '${requestedMethod} ${requestedPath}' does not exist`,
@@ -1001,7 +1002,7 @@ export class InversifyExpressServer {
               .status(415)
               .type("application/problem+json")
               .json({
-                type: "https://expressots.dev/errors/unsupported-media-type",
+                type: errorTypeUri("unsupported-media-type"),
                 title: "Unsupported Media Type",
                 status: 415,
                 detail: `Content-Type "${contentType}" is not supported by this route. Supported: ${consumesTypes.join(", ")}`,

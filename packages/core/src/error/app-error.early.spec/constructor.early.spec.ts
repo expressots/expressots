@@ -75,7 +75,7 @@ describe("AppError() AppError constructor", () => {
       expect(error.requestId).toBe(options.requestId);
     });
 
-    it("should set default type when not provided", () => {
+    it("should default the type to the page for its status code", () => {
       // Arrange
       const message = "Test error";
       const statusCode = StatusCode.NotFound;
@@ -84,7 +84,28 @@ describe("AppError() AppError constructor", () => {
       const error = new AppError(message, statusCode);
 
       // Assert
-      expect(error.type).toBe(`https://expressots.dev/errors/${statusCode}`);
+      expect(error.type).toBe(
+        "https://doc.expresso-ts.com/docs/errors/not-found",
+      );
+    });
+
+    it("should default the type to about:blank for a status code with no page", () => {
+      // Act
+      const error = new AppError("I'm a teapot", 418);
+
+      // Assert: RFC 9457 names about:blank for a problem that says no
+      // more than its status code, and it is never a dead link.
+      expect(error.type).toBe("about:blank");
+    });
+
+    it("should default the type of an error with no status code to internal-server-error", () => {
+      // Act
+      const error = new AppError("boom");
+
+      // Assert
+      expect(error.type).toBe(
+        "https://doc.expresso-ts.com/docs/errors/internal-server-error",
+      );
     });
 
     it("should handle null message by setting empty string", () => {
