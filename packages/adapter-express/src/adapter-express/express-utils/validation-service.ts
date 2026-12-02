@@ -215,7 +215,7 @@ export class ValidationService {
     const allErrors: Array<ValidationFieldError> = [];
 
     for (const metadata of validationMetadata) {
-      this.assertSchemaCanBeApplied(metadata, controllerConstructor, methodName);
+      this.assertSchemaCanBeApplied(metadata, `${controllerConstructor.name}.${methodName}`);
       const paramValue = this.getParameterValue(req, metadata);
       const result = await this.validateValue(paramValue, metadata);
 
@@ -244,8 +244,8 @@ export class ValidationService {
    */
   private assertSchemaCanBeApplied(
     metadata: ValidationSchemaMetadata,
-    controllerConstructor: NewableFunction,
-    methodName: string,
+    where: string,
+    fix = "register an adapter for it: this.Middleware.addValidation({ adapters: [YourAdapter] }).",
   ): void {
     if (!metadata.schema || metadata.inferred) return;
     // A class is class-validator's to apply, and one that declares no
@@ -256,7 +256,6 @@ export class ValidationService {
     const adapter = forced ? this.registry.get(forced) : this.registry.detect(metadata.schema);
     if (adapter) return;
 
-    const where = `${controllerConstructor.name}.${methodName}`;
     throw new FrameworkError(
       forced
         ? `The validated ${metadata.source} of ${where} asks for the adapter "${forced}", which is not registered.`
@@ -266,9 +265,42 @@ export class ValidationService {
         why: forced
           ? "the value would be accepted unchecked, so the request is refused."
           : "the framework applies class-validator classes, zod schemas and yup schemas, and this is none of them. The value would be accepted unchecked, so the request is refused.",
-        fix: "register an adapter for it: this.Middleware.addValidation({ adapters: [YourAdapter] }).",
+        fix,
       },
     );
+  }
+
+  /**
+   * Validate one value of a request against the schema a route names,
+   * outside a controller. It is what a validated decorator does, for a
+   * route written as a function.
+   *
+   * A value that does not pass is answered here, with the same response a
+   * controller's validated parameter gets.
+   *
+   * @param res - Response to answer on when the value does not pass.
+   * @param value - The value to validate, e.g. `req.body`.
+   * @param metadata - The schema and where the value came from.
+   * @param where - The route, for the message when no adapter applies.
+   * @returns The validated value, or that a response was sent.
+   */
+  async validateForRoute(
+    res: Response,
+    value: unknown,
+    metadata: ValidationSchemaMetadata,
+    where: string,
+  ): Promise<{ passed: true; data: unknown } | { passed: false }> {
+    this.assertSchemaCanBeApplied(
+      metadata,
+      where,
+      "give it a class-validator class, a zod schema or a yup schema.",
+    );
+    const result = await this.validateValue(value, metadata);
+    if (!result.success) {
+      this.sendValidationError(res, this.scopeErrorsToParam(result.errors || [], metadata));
+      return { passed: false };
+    }
+    return { passed: true, data: result.data };
   }
 
   /**

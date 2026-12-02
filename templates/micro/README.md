@@ -39,7 +39,7 @@ examples/                           # Reference recipes — run with npm run exa
 └── full-di-api.example.ts          # When to graduate to the application template
 
 test/
-└── api.spec.ts                     # Jest + native fetch
+└── api.spec.ts                     # Jest, against the app from src/api.ts
 ```
 
 ## Defining routes
@@ -77,20 +77,61 @@ app.use((req, _res, next) => {
 app.use("/api", authMiddleware);
 
 // Per-route, before the handler
-const validate = (req, res, next) => {
-    if (!req.body.name) return res.status(400).json({ error: "Name required" });
-    next();
-};
+app.get("/admin", requireAdmin, () => ({ ok: true }));
+```
 
-app.post("/users", validate, (req) => req.body);
+## Validating a body
+
+Put `validateBody(schema)` in front of the handler. The schema is a zod schema, a yup schema or a class-validator class. The handler only runs for a body that satisfies it; any other body is answered with 400 and the list of fields that failed.
+
+```ts
+import { micro, validateBody } from "@expressots/adapter-express";
+import { z } from "zod";
+
+const CreateUser = z.object({
+    name: z.string().min(1),
+    email: z.email(),
+});
+
+app.post("/users", validateBody(CreateUser), (req) => {
+    const user = req.body as z.infer<typeof CreateUser>;
+    return { created: user.name };
+});
 ```
 
 ## Error handling
 
+`src/api.ts` calls `app.setErrorHandler({ problemJson: true })`. Every failure is then answered in one shape, an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem document sent as `application/problem+json`:
+
+```json
+{
+    "type": "https://doc.expresso-ts.com/docs/errors/not-found",
+    "title": "Not Found",
+    "status": 404,
+    "detail": "User with id 42 not found",
+    "instance": "/users/42"
+}
+```
+
+Throw an `AppError` for a failure you expect. Its message is sent as `detail`:
+
+```ts
+import { AppError } from "@expressots/core";
+
+app.get("/users/:id", (req) => {
+    const user = users.get(req.params.id);
+    if (!user) throw AppError.notFound("User", req.params.id);
+    return user;
+});
+```
+
+Any other error is answered with 500 and logged. Its message is sent outside production only.
+
+To answer errors your own way, pass a function instead:
+
 ```ts
 app.setErrorHandler((err, _req, res, _next) => {
-    console.error(err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: "Something went wrong" });
 });
 ```
 
@@ -202,34 +243,38 @@ See the [Application template README](https://github.com/expressots/templates/tr
 ## Testing
 
 ```ts
-import { micro, MicroApp } from "@expressots/adapter-express";
+import { request } from "@expressots/core/testing";
 import type { AddressInfo } from "net";
+import { app } from "../src/api";
 
 describe("Micro API", () => {
-    let api: MicroApp;
-    let baseUrl: string;
+    let api: ReturnType<typeof request>;
 
     beforeAll(async () => {
-        api = micro({ showBanner: false });
-        api.get("/", () => "Hello from ExpressoTS Micro API!");
-        await api.listen(0);
-        const { port } = api.getHttpServer().address() as AddressInfo;
-        baseUrl = `http://localhost:${port}`;
+        await app.listen(0);
+        const { port } = app.getHttpServer()!.address() as AddressInfo;
+        api = request(`http://localhost:${port}`);
     });
 
     afterAll(async () => {
         await new Promise<void>((resolve) =>
-            api.getHttpServer().close(() => resolve()),
+            app.getHttpServer()!.close(() => resolve()),
         );
     });
 
-    it("returns the welcome message", async () => {
-        const response = await fetch(`${baseUrl}/`);
-        expect(response.status).toBe(200);
-        expect(await response.text()).toBe("Hello from ExpressoTS Micro API!");
+    it("answers a body that breaks the schema with 400", async () => {
+        const response = await api
+            .post("/echo")
+            .send({ message: "" })
+            .expectStatus(400)
+            .execute();
+
+        expect(response.body.errors[0].field).toBe("message");
     });
 });
 ```
+
+The test imports the app that `src/api.ts` exports, so it exercises the routes the service really has.
 
 ## Learn more
 

@@ -5,8 +5,16 @@ ExpressoTS v4 micro API: single-file, functional style. No DI container by defau
 ## Entry points
 
 - `src/api.ts` is the whole app: `micro()` from `@expressots/adapter-express`
-  creates the app; routes are `app.get("/path", handler)`; errors via
-  `app.setErrorHandler`; start with `app.listen(port, { appName, appVersion })`.
+  creates the app and exports it; routes are `app.get("/path", handler)`.
+  It listens only when the file is started, not when a test imports `app`.
+- Validate a body by putting `validateBody(schema)` in front of the handler:
+  `app.post("/users", validateBody(CreateUser), (req) => ...)`. The schema is
+  a zod schema (zod is installed), a yup schema or a class-validator class.
+  Never read `req.body` in a POST, PUT or PATCH route without it.
+- Errors: `app.setErrorHandler({ problemJson: true })` is already called, so
+  every failure is an RFC 9457 problem document. Throw
+  `AppError.notFound("User", id)` and its siblings from `@expressots/core`
+  for a failure you expect; do not write `res.status(4xx).json(...)` by hand.
 - Keep the single-file style. Add routes to `src/api.ts`; do not create
   controllers, modules, or usecases here.
 - Need DI, `@provide` classes, `CreateModule`, or `AppExpress`? That is the
@@ -26,10 +34,24 @@ ExpressoTS v4 micro API: single-file, functional style. No DI container by defau
   object.
 - `EXPRESSOTS_LOG=json npm run dev`: one JSON object per log line.
 
+## Error codes
+
+A framework error or development warning ends with a `Code: EXPnnnn` line, and
+an error response carries the code as `errorCode`.
+
+| Code    | What happened                                               | What to change                                                |
+| ------- | ----------------------------------------------------------- | ------------------------------------------------------------- |
+| EXP2002 | A route threw an error that nothing caught                  | Fix the error named in the response's `detail`                |
+| EXP2003 | No route matches the request's method and path              | Check the path and the method                                 |
+| EXP3003 | The body broke a rule of the schema given to `validateBody` | Read `errors` in the response                                 |
+| EXP3004 | Nothing can apply the schema given to `validateBody`        | Give it a zod schema, a yup schema or a class-validator class |
+| EXP4001 | Another process is listening on the application's port      | Stop it, or start on another port with `PORT=<n>`             |
+
 ## Config
 
 - Env vars only: `PORT`, `NODE_ENV` (see `.env.example`).
-- Tests in `test/`, spinning up the app with `micro()` directly.
+- Tests in `test/` import `app` from `src/api.ts`, listen on port 0 and send
+  requests with `request(baseUrl)` from `@expressots/core/testing`.
 
 ## Do not use v3 APIs
 

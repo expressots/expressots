@@ -1,6 +1,10 @@
 import {
   Logger,
+  PROBLEM_JSON,
   errorTypeUri,
+  problemFromError,
+  problemInstance,
+  sendProblem,
   getRouteRegistry,
   getErrorHints,
   getDefaultSuggestionsConfig,
@@ -21,6 +25,7 @@ import {
 } from "../studio/index.js";
 import { SERVERLESS_HOST_SETTING } from "./serverless/serverless-app.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
+import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
 
 /**
  * Minimal configuration for micro API
@@ -63,6 +68,20 @@ type RouteHandler<TRequest extends express.Request = express.Request> = (
 type Middleware = express.RequestHandler | express.ErrorRequestHandler;
 
 /**
+ * How a micro application answers errors, for `setErrorHandler()`.
+ */
+export interface MicroErrorHandlerOptions {
+  /**
+   * Answer every failure as an RFC 9457 problem document
+   * (`application/problem+json`), in every environment: an error a route
+   * throws and a request for a route that does not exist. An unexpected
+   * error is answered with 500 and logged; its message is sent outside
+   * production only.
+   */
+  problemJson?: boolean;
+}
+
+/**
  * Pure simplicity micro API interface
  *
  * `TRequest` is the request type route handlers receive. It defaults to
@@ -91,8 +110,11 @@ export interface MicroApp<TRequest extends express.Request = express.Request> {
   use(...middleware: Array<Middleware>): this;
   use(path: string, ...middleware: Array<Middleware>): this;
 
-  /** Set custom error handler */
-  setErrorHandler(handler: express.ErrorRequestHandler): this;
+  /**
+   * Set how errors are answered: with a handler of your own, or with
+   * `{ problemJson: true }` for the framework's problem documents.
+   */
+  setErrorHandler(handler: express.ErrorRequestHandler | MicroErrorHandlerOptions): this;
 
   /** Start listening for requests */
   listen(port: number | string, appInfo?: IConsoleMessage): Promise<void>;
@@ -139,6 +161,7 @@ export function micro<TRequest extends express.Request = express.Request>(
   const globalPrefix = config?.globalPrefix?.replace(/\/$/, "") || "";
   let httpServer: Server;
   let errorHandler: express.ErrorRequestHandler | null = null;
+  let problemJson = false;
   let studioConfig: NonNullable<MicroConfig["studio"]> = config?.studio ?? {};
 
   // Lazy proxy for the Studio Agent middleware. Installed at position 0 so
@@ -265,6 +288,7 @@ export function micro<TRequest extends express.Request = express.Request>(
         status: 404,
         detail: `Route '${requestedMethod} ${requestedPath}' does not exist`,
         instance: requestedPath,
+        errorCode: "EXP2003",
         timestamp: new Date().toISOString(),
       };
 
@@ -309,7 +333,11 @@ export function micro<TRequest extends express.Request = express.Request>(
         }
       }
 
-      res.status(404).json(body);
+      if (problemJson) {
+        res.status(404).type(PROBLEM_JSON).json(body);
+      } else {
+        res.status(404).json(body);
+      }
     });
   };
 
@@ -322,6 +350,27 @@ export function micro<TRequest extends express.Request = express.Request>(
    * `setErrorHandler` type-checked and did nothing, and unmatched routes fell
    * through to whatever the adapter did on its own.
    */
+  /**
+   * Answer an error as a problem document, in every environment. An error
+   * meant for the client (an `AppError`, or one that carries a 4xx status)
+   * keeps its status and message. Anything else is a 500, is logged, and
+   * has its message sent outside production only.
+   */
+  const answerWithProblem: express.ErrorRequestHandler = (err, req, res, next) => {
+    if (res.headersSent) {
+      return next(err);
+    }
+    const path = problemInstance(req.originalUrl || req.url);
+    const problem = problemFromError(err, {
+      instance: path,
+      exposeUnexpected: process.env.NODE_ENV !== "production",
+    });
+    sendProblem(res, problem);
+    if (problem.status >= 500) {
+      logger.error(`Unhandled error in ${req.method} ${path ?? ""}`, "micro", err);
+    }
+  };
+
   let finalized = false;
   const finalize = (): void => {
     if (finalized) {
@@ -343,13 +392,23 @@ export function micro<TRequest extends express.Request = express.Request>(
     //
     // Registered unconditionally and resolved at call time, so
     // `setErrorHandler()` still takes effect when it is called after the
-    // stack has been finalized. With no handler set, `next(err)` restores
-    // Express's default behaviour exactly.
+    // stack has been finalized.
+    //
+    // With no handler set, the answer is the one an application class
+    // gets: a problem document outside production, and in production
+    // `next(err)`, which leaves Express's own response exactly as it was.
+    const defaultErrorHandler = createDefaultErrorHandler(logger, {
+      register: "app.setErrorHandler({ problemJson: true })",
+      context: "micro",
+    });
     const wrappedErrorHandler: express.ErrorRequestHandler = (err, req, res, next) => {
-      if (!errorHandler) {
-        return next(err);
+      if (errorHandler) {
+        return errorHandler(err, req, res, next);
       }
-      return errorHandler(err, req, res, next);
+      if (problemJson) {
+        return answerWithProblem(err, req, res, next);
+      }
+      return defaultErrorHandler(err, req, res, next);
     };
     app.use(wrappedErrorHandler);
   };
@@ -392,7 +451,13 @@ export function micro<TRequest extends express.Request = express.Request>(
     },
 
     setErrorHandler(handler) {
-      errorHandler = handler;
+      if (typeof handler === "function") {
+        errorHandler = handler;
+        problemJson = false;
+      } else {
+        errorHandler = null;
+        problemJson = handler.problemJson === true;
+      }
       return microApp;
     },
 

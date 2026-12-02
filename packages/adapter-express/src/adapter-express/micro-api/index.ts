@@ -1,5 +1,5 @@
 // Primary API - pure simplicity
-export { micro, type MicroApp, type MicroConfig } from "./micro.js";
+export { micro, type MicroApp, type MicroConfig, type MicroErrorHandlerOptions } from "./micro.js";
 
 // Advanced features - import separately when needed
 export * from "./gateway/index.js"; // CircuitBreaker, ServiceProxy

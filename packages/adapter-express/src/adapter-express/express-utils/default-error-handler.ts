@@ -38,9 +38,19 @@ function inProduction(req: Request): boolean {
  * default changes in 5.0.0.
  *
  * @param logger - Where an unexpected error is logged.
+ * @param options - What differs between the two kinds of application:
+ *   the call that registers a handler, and the name the log line carries.
  * @returns An Express error-handling middleware.
  */
-export function createDefaultErrorHandler(logger: Logger): ErrorRequestHandler {
+export function createDefaultErrorHandler(
+  logger: Logger,
+  options: { register?: string; context?: string } = {},
+): ErrorRequestHandler {
+  const register =
+    options.register ??
+    "this.Middleware.setErrorHandler({ problemJson: true }) in configureServices()";
+  const context = options.context ?? "adapter-express";
+
   return (error: unknown, req: Request, res: Response, next: NextFunction): void => {
     if (res.headersSent || inProduction(req)) {
       next(error);
@@ -57,7 +67,7 @@ export function createDefaultErrorHandler(logger: Logger): ErrorRequestHandler {
       sendProblem(res, problem);
 
       if (problem.status >= 500) {
-        logger.error(`Unhandled error in ${req.method} ${path ?? ""}`, "adapter-express", error);
+        logger.error(`Unhandled error in ${req.method} ${path ?? ""}`, context, error);
       }
     } catch (failure) {
       next(failure);
@@ -68,7 +78,7 @@ export function createDefaultErrorHandler(logger: Logger): ErrorRequestHandler {
       summary: "No error handler is registered, so the framework answered an error itself.",
       details: {
         why: "outside production it answers with a problem document (application/problem+json). In production it does not: the response there is still Express's HTML error page.",
-        fix: "call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices() to answer errors with a problem document in every environment.",
+        fix: `call ${register} to answer errors with a problem document in every environment.`,
       },
     }));
   };
