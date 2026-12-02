@@ -21,6 +21,7 @@ import { templatesCommand } from "./templates";
 import { generateProject } from "./generate";
 import { helpCommand } from "./help/cli";
 import { infoProject } from "./info";
+import { inspectCommand } from "./inspect";
 import { llmsCommand } from "./llms";
 import { createProject } from "./new";
 import { addProviderCMD, removeProviderCMD } from "./providers";
@@ -98,6 +99,7 @@ yargs(hideBin(process.argv))
 	.command(buildCommand)
 	.command(prodCommand)
 	.command(checkCommand())
+	.command(inspectCommand())
 	.command(createExternalProviderCMD())
 	.command(addProviderCMD())
 	.command(removeProviderCMD())

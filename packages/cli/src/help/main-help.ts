@@ -14,6 +14,10 @@ const COMMAND_GROUPS: HelpGroup[] = [
 				name: "check",
 				desc: "Check that the app would start, without starting it",
 			},
+			{
+				name: "inspect",
+				desc: "Print routes, providers and dependencies, read from source",
+			},
 			{ name: "info", alias: "i", desc: "Display project information" },
 			{
 				name: "llms",

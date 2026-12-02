@@ -34,6 +34,11 @@ interface InfoOptions {
   src: string;
 }
 
+interface InspectOptions {
+  src: string;
+  json: boolean;
+}
+
 interface CleanOptions {
   dbPath: string;
 }
@@ -167,6 +172,56 @@ program
     } catch (error) {
       spinner.fail(chalk.red("Failed to scan project"));
       console.error(error instanceof Error ? error.message : error);
+      process.exit(1);
+    }
+  });
+
+program
+  .command("inspect")
+  .description(
+    "Print the project's structure, read from source: routes, providers, middleware and who depends on whom",
+  )
+  .option("--src <path>", "Source directory to scan", "./src")
+  .option("--json", "Print the whole report as one JSON object", false)
+  .action(async (options: InspectOptions) => {
+    try {
+      const {
+        RouteScanner,
+        applyGlobalPrefix,
+        buildInspectReport,
+        detectGlobalPrefix,
+        formatInspectReport,
+      } = await import("@expressots/studio-agent");
+
+      // A folder that is not there is a mistake in the command, not a
+      // project with nothing in it: an empty report would say the latter.
+      const fs = await import("node:fs");
+      if (!fs.existsSync(options.src)) {
+        console.error(chalk.red(`Source directory not found: ${options.src}`));
+        process.exit(1);
+      }
+
+      const scanner = new RouteScanner(options.src);
+      const structure = await scanner.scan();
+      // Routes are listed as the running application serves them, with
+      // the prefix from `setGlobalRoutePrefix("...")` when there is one.
+      const globalPrefix = detectGlobalPrefix(options.src);
+      const report = buildInspectReport(structure, {
+        src: options.src,
+        cwd: process.cwd(),
+        globalPrefix,
+        routes: applyGlobalPrefix(scanner.getRoutes(), globalPrefix),
+      });
+
+      // Nothing else is printed, so the JSON form can be piped to a parser.
+      process.stdout.write(
+        `${options.json ? JSON.stringify(report) : formatInspectReport(report)}\n`,
+      );
+    } catch (error) {
+      console.error(
+        chalk.red("Failed to scan project:"),
+        error instanceof Error ? error.message : error,
+      );
       process.exit(1);
     }
   });
