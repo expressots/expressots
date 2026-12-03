@@ -227,6 +227,7 @@ describe("InversifyExpressServer.executeRouteHandler()", () => {
     const server = buildExecuteServer();
     server.getContentNegotiationService = jest.fn().mockReturnValue({
       isEnabled: () => true,
+      appliesWithoutSchema: () => true,
       handleResponse: jest.fn().mockResolvedValue(true),
     });
 
@@ -320,6 +321,7 @@ describe("InversifyExpressServer.executeRouteHandler()", () => {
     };
     const flowTracker = {
       isEnabled: jest.fn().mockReturnValue(true),
+      appliesWithoutSchema: () => true,
       startStep: jest.fn(),
       endStep: jest.fn(),
       failStep: jest.fn(),
@@ -381,6 +383,7 @@ describe("InversifyExpressServer.executeRouteHandler()", () => {
     const validateParameters = jest.fn().mockResolvedValue(null);
     server.setValidationService({
       isEnabled: () => true,
+      appliesWithoutSchema: () => true,
       validateParameters,
       setProblemJson: () => undefined,
     } as unknown as ValidationService);

@@ -8,8 +8,18 @@ import { HTTP_CODE_METADATA } from "./constants.js";
  * Middleware that applies the status code to the response.
  * @returns express.RequestHandler
  */
+function isEmpty(record: Record<string, unknown>): boolean {
+  for (const _key in record) {
+    return false;
+  }
+  return true;
+}
+
 export class HttpStatusCodeMiddleware extends ExpressoMiddleware {
   private globalPrefix: string;
+  private compiled:
+    | { mapping: Record<string, number>; size: number; patterns: Array<[RegExp, number]> }
+    | undefined;
 
   constructor(globalPrefix: string = "/") {
     super();
@@ -17,7 +27,16 @@ export class HttpStatusCodeMiddleware extends ExpressoMiddleware {
   }
 
   use(req: Request, res: Response, next: NextFunction): void | Promise<void> {
-    const statusCodeMapping = Reflect.getMetadata(HTTP_CODE_METADATA.httpCode, Reflect);
+    const statusCodeMapping = Reflect.getMetadata(HTTP_CODE_METADATA.httpCode, Reflect) as
+      Record<string, number> | undefined;
+
+    // No route declares a status code: there is no path to look up, and
+    // the default for the method is the answer.
+    if (!statusCodeMapping || isEmpty(statusCodeMapping)) {
+      this.setDefaultStatusCode(req, res);
+      next();
+      return;
+    }
 
     let path = req.path;
     if (this.globalPrefix !== "/" && path.startsWith(this.globalPrefix)) {
@@ -89,15 +108,35 @@ export class HttpStatusCodeMiddleware extends ExpressoMiddleware {
    * @returns The status code if found, otherwise null.
    **/
   private findMatchingParameterPath(path: string, mapping: Record<string, number>): number | null {
-    for (const pathCode in mapping) {
-      const patternCheck = new RegExp("^" + pathCode.replace(/:[^\s/]+/g, "([^/]+)") + "$");
-
-      if (patternCheck.test(path)) {
-        return mapping[pathCode];
+    for (const [pattern, statusCode] of this.patternsOf(mapping)) {
+      if (pattern.test(path)) {
+        return statusCode;
       }
     }
 
     return null;
+  }
+
+  /**
+   * The patterns of a mapping, compiled once. They used to be compiled for
+   * every request that had no exact match: one regular expression per
+   * route that declares a status code, each time.
+   *
+   * The mapping grows when a controller is decorated later (a module
+   * loaded on demand), so the patterns are rebuilt when its size changes.
+   */
+  private patternsOf(mapping: Record<string, number>): Array<[RegExp, number]> {
+    const keys = Object.keys(mapping);
+    const cached = this.compiled;
+    if (cached && cached.mapping === mapping && cached.size === keys.length) {
+      return cached.patterns;
+    }
+    const patterns = keys.map((pathCode): [RegExp, number] => [
+      new RegExp("^" + pathCode.replace(/:[^\s/]+/g, "([^/]+)") + "$"),
+      mapping[pathCode],
+    ]);
+    this.compiled = { mapping, size: keys.length, patterns };
+    return patterns;
   }
 
   /**

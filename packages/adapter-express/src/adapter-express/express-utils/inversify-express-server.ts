@@ -79,6 +79,7 @@ import { ValidationService } from "./validation-service.js";
 import { warnIfBodyNotParsed } from "./dev-warnings.js";
 import { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
 import { getHttpContext, setHttpContext } from "./http-context-store.js";
+import { installRouteInfoAccessors, setRouteInfo, type RouteInfo } from "./route-info-store.js";
 
 // Lazy-load route registry from @expressots/core. Static import because
 // `getRouteRegistry` is part of the core's public surface; we just guard
@@ -134,6 +135,45 @@ function joinRoutePaths(...segments: Array<string | undefined>): string {
   return parts.join("").replace(/\/+/g, "/");
 }
 
+/**
+ * What a route's handler needs to know about the route on every request,
+ * read from the decorators' metadata once, when the route is registered.
+ */
+interface RouteFacts {
+  /** `Controller.method`, as the flow tracker and the warnings name it. */
+  stepName: string;
+  /** What `@Render` declared. Absent when the controller class is unknown. */
+  render?: ReturnType<typeof getRenderMetadata>;
+  /** What the content negotiation decorators declared. */
+  negotiation?: ReturnType<typeof getContentNegotiationMetadata>;
+  /** Whether a parameter names a schema, as in `@validatedBody(Schema)`. */
+  hasValidatedParams: boolean;
+}
+
+const notAuthenticated = (): Promise<boolean> => Promise.resolve(false);
+
+/**
+ * The user of a request when there is no auth provider: nobody. The three
+ * answers are the same for every request, so they are one function and
+ * not three made per request.
+ */
+function anonymousPrincipal(): Principal {
+  return {
+    details: null,
+    isAuthenticated: notAuthenticated,
+    isInRole: notAuthenticated,
+    isResourceOwner: notAuthenticated,
+  };
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
 export class InversifyExpressServer {
   private _router: Router;
   private _container: interfaces.Container;
@@ -173,6 +213,9 @@ export class InversifyExpressServer {
       rootPath: DEFAULT_ROUTING_ROOT_PATH,
     };
     this._app = customApp || express();
+    // The route's controller, method and guards are read from the request
+    // as `req.__expressots…`; they are served from beside it.
+    installRouteInfoAccessors(this._app);
     if (authProvider) {
       this._AuthProvider = authProvider;
       container.bind<AuthProvider>(TYPE.AuthProvider).to(this._AuthProvider);
@@ -249,6 +292,27 @@ export class InversifyExpressServer {
     // `app.all("*", ...)` registration but without a path-to-regexp pattern,
     // so it is forward-compatible with Express 5 / path-to-regexp v8.
     this._app.use((req: Request, res: Response, next: NextFunction) => {
+      // With no auth provider there is no user to look up and nothing to
+      // wait for: the context is made here and the request goes on in the
+      // same tick, without a promise. The question is the one
+      // `_getCurrentUser` asks, and it is asked for every request because
+      // a provider can be bound after the server is built.
+      if (this._AuthProvider === undefined && !this._container.isBound(TYPE.AuthProvider)) {
+        try {
+          setHttpContext(req, {
+            container: this._container.createChild(),
+            request: req,
+            response: res,
+            user: anonymousPrincipal(),
+          });
+        } catch (error) {
+          next(error);
+          return;
+        }
+        next();
+        return;
+      }
+
       this._createHttpContext(req, res, next)
         .then((httpContext) => {
           setHttpContext(req, httpContext);
@@ -1030,6 +1094,31 @@ export class InversifyExpressServer {
           Array<string> | undefined)
       : undefined;
 
+    // Read once here, where they used to be read on every request: what
+    // the route renders, how its response is negotiated, and whether any
+    // of its parameters names a schema.
+    const prototype = controllerConstructor?.prototype as object | undefined;
+    const facts: RouteFacts = {
+      stepName: `${controllerName}.${key}`,
+      render: prototype ? getRenderMetadata(prototype, key) : undefined,
+      negotiation: prototype ? getContentNegotiationMetadata(prototype, key) : undefined,
+      hasValidatedParams: controllerConstructor
+        ? getValidationMetadata(controllerConstructor, key).length > 0
+        : false,
+    };
+
+    // What the exception filters and the guards read about this route,
+    // built once: it is the same for every request the route handles.
+    const routeInfo: RouteInfo | undefined = controllerConstructor
+      ? Object.freeze({
+          controller: controllerConstructor,
+          method: key,
+          controllerName,
+          controllerGuards,
+          methodGuards,
+        })
+      : undefined;
+
     // Create handler function
     const handler = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
       try {
@@ -1052,21 +1141,11 @@ export class InversifyExpressServer {
           }
         }
 
-        // Attach controller and method metadata to request for exception handler middleware
-        // This provides a reliable fallback if route stack extraction fails
-        if (controllerConstructor) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (req as any).__expressotsController = controllerConstructor;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (req as any).__expressotsMethod = key;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (req as any).__expressotsControllerName = controllerName;
-
-          // Attach guards to request for guard middleware
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (req as any).__expressotsControllerGuards = controllerGuards;
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          (req as any).__expressotsMethodGuards = methodGuards;
+        // Say which route is handling the request. The exception filters
+        // and the guards read it as `req.__expressotsController` and its
+        // siblings, which are accessors over this (see route-info-store).
+        if (routeInfo) {
+          setRouteInfo(req, routeInfo);
         }
 
         // Execute guard middleware if guards exist
@@ -1090,6 +1169,7 @@ export class InversifyExpressServer {
               key,
               parameterMetadata,
               controllerConstructor,
+              facts,
             );
           });
           return;
@@ -1104,6 +1184,7 @@ export class InversifyExpressServer {
           key,
           parameterMetadata,
           controllerConstructor,
+          facts,
         );
       } catch (error) {
         next(error);
@@ -1121,12 +1202,20 @@ export class InversifyExpressServer {
     key: string,
     parameterMetadata: Array<ParameterMetadata>,
     controllerConstructor?: NewableFunction,
+    facts: RouteFacts = {
+      // A caller that did not read them at registration: read here, and
+      // leave what the controller instance carries to be read from it.
+      stepName: `${controllerName}.${key}`,
+      hasValidatedParams: controllerConstructor
+        ? getValidationMetadata(controllerConstructor, key).length > 0
+        : false,
+    },
   ): Promise<void> {
     // Get request ID for flow tracking
     const requestContext = ContextManager.getCurrentContext();
     const requestId = requestContext?.requestId;
     const flowTracker = requestId ? findFlowTracker(requestId) : undefined;
-    const controllerStepName = `${controllerName}.${key}`;
+    const controllerStepName = facts.stepName;
 
     try {
       let args = this.extractParameters(req, res, next, parameterMetadata);
@@ -1137,11 +1226,7 @@ export class InversifyExpressServer {
       // Validate parameters if validation service is enabled
       const validationService = this.getValidationService();
       if (validationService?.isEnabled() && controllerConstructor) {
-        // Check if there are actually validation metadata (has @validatedBody, @validatedQuery, etc.)
-        const validationMetadata = getValidationMetadata(controllerConstructor, key);
-        const hasValidatedParams = validationMetadata.length > 0;
-
-        if (hasValidatedParams) {
+        if (facts.hasValidatedParams) {
           // Start validation step only if there are validated parameters
           if (flowTracker?.isEnabled()) {
             flowTracker.startStep("validation", `Validation: ${controllerName}.${key}`);
@@ -1174,9 +1259,10 @@ export class InversifyExpressServer {
           }
 
           args = validatedArgs as ExtractedParameters;
-        } else {
-          // No validation metadata, but validation service might still run smart detection
-          // Only track if smart detection actually finds something to validate
+        } else if (validationService.appliesWithoutSchema()) {
+          // No parameter names a schema. The service can still have work:
+          // inferring one from the parameter types, or detecting fields.
+          // When it has neither, calling it would wait for nothing.
           const validatedArgs = await validationService.validateParameters(
             req,
             res,
@@ -1207,14 +1293,17 @@ export class InversifyExpressServer {
         TYPE.Controller,
         controllerName,
       );
-      const value = await (controller[key] as ControllerHandler)(...args);
+      // Most handlers return a value. Waiting on one that is not a
+      // promise only puts the response off to a later tick.
+      const returned = (controller[key] as ControllerHandler)(...args) as unknown;
+      const value = isPromiseLike(returned) ? await returned : returned;
 
       // End controller step
       if (flowTracker?.isEnabled()) {
         flowTracker.endStep("success");
       }
 
-      const { template, defaultData } = getRenderMetadata(controller, key);
+      const { template, defaultData } = facts.render ?? getRenderMetadata(controller, key);
 
       if (template) {
         const data = value || defaultData || {};
@@ -1259,7 +1348,7 @@ export class InversifyExpressServer {
           }
         } else {
           // Try content negotiation if enabled
-          const cnMetadata = getContentNegotiationMetadata(controller, key);
+          const cnMetadata = facts.negotiation ?? getContentNegotiationMetadata(controller, key);
           const contentNegotiationService = this.getContentNegotiationService();
 
           if (contentNegotiationService?.isEnabled()) {
@@ -1361,12 +1450,7 @@ export class InversifyExpressServer {
       const authProvider = this._container.get<AuthProvider>(TYPE.AuthProvider);
       return authProvider.getUser(req, res, next);
     }
-    return Promise.resolve<Principal>({
-      details: null,
-      isAuthenticated: () => Promise.resolve(false),
-      isInRole: (_role: string) => Promise.resolve(false),
-      isResourceOwner: (_resourceId: unknown) => Promise.resolve(false),
-    });
+    return anonymousPrincipal();
   }
 
   private extractParameters(

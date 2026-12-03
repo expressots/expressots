@@ -137,6 +137,16 @@ export class ValidationService {
   /**
    * Check if validation is enabled
    */
+  /**
+   * Whether the service can have work for a handler none of whose
+   * parameters names a schema: it infers one from the parameter types, or
+   * it detects fields by name. With both off, such a handler has nothing
+   * to validate.
+   */
+  appliesWithoutSchema(): boolean {
+    return this.config.autoDetection !== false || this.smartDetector.isEnabled();
+  }
+
   isEnabled(): boolean {
     return this.enabled;
   }
