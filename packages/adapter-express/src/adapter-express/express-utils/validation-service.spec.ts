@@ -133,3 +133,33 @@ describe("ValidationService", () => {
     expect(res.status).toHaveBeenCalledWith(400);
   });
 });
+
+describe("ValidationService.appliesWithoutSchema()", () => {
+  it("is false when only a schema named in a decorator is applied", () => {
+    const service = new ValidationService();
+    service.enableExplicitOnly();
+
+    expect(service.appliesWithoutSchema()).toBe(false);
+  });
+
+  it("is true when a schema is inferred from the parameter types", () => {
+    const service = new ValidationService();
+    service.enable({ smartDetection: false });
+
+    expect(service.appliesWithoutSchema()).toBe(true);
+  });
+
+  it("is true when fields are detected by name", () => {
+    const service = new ValidationService();
+    service.enable({ autoDetection: false, smartDetection: true });
+
+    expect(service.appliesWithoutSchema()).toBe(true);
+  });
+
+  it("is false with both switched off", () => {
+    const service = new ValidationService();
+    service.enable({ autoDetection: false, smartDetection: false });
+
+    expect(service.appliesWithoutSchema()).toBe(false);
+  });
+});
