@@ -15,6 +15,7 @@ import type {
   DependencyInfo,
   ModuleInfo,
   MiddlewareInfo,
+  ConfiguredMiddlewareInfo,
 } from "../types/index.js";
 
 // NOTE: HTTP method decorators, controller decorators, and the
@@ -535,6 +536,179 @@ function middlewareIdentifierFromArg(arg: string): string | null {
   return head;
 }
 
+/**
+ * The source with its comments turned into spaces.
+ *
+ * Positions and line breaks stay where they were, so an index into the
+ * result is an index into the source. Strings are left alone: a `//`
+ * inside one is not a comment. Used where a call is looked for by its
+ * text, so that an example in a doc comment or a line that is commented
+ * out is not taken for the call.
+ */
+export function blankComments(source: string): string {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      // A string: copy it whole.
+      out += ch;
+      i++;
+      while (i < source.length) {
+        const inner = source[i];
+        out += inner;
+        i++;
+        if (inner === "\\" && i < source.length) {
+          out += source[i];
+          i++;
+          continue;
+        }
+        if (inner === ch) break;
+        // A quote that is never closed ends with its line.
+        if (inner === "\n" && ch !== "`") break;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "/" && source[i - 1] !== "\\") {
+      while (i < source.length && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      const stop = end === -1 ? source.length : end + 2;
+      for (; i < stop; i++) out += source[i] === "\n" ? "\n" : " ";
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/** The line a position is on, counted from 1. */
+function lineAt(source: string, position: number): number {
+  let line = 1;
+  for (let i = 0; i < position && i < source.length; i++) {
+    if (source[i] === "\n") line++;
+  }
+  return line;
+}
+
+/**
+ * The names listed in a module's array, read from the position just
+ * after its opening bracket.
+ *
+ * Only names are kept: `CreateModule([A, Feature.B, Other])` gives
+ * `A`, `B` and `Other`. Returns `null` when the bracket is never closed.
+ */
+function readModuleItems(content: string, arrayStart: number): string[] | null {
+  let depth = 1;
+  let i = arrayStart;
+  for (; i < content.length && depth > 0; i++) {
+    const ch = content[i];
+    if (ch === "[") depth++;
+    else if (ch === "]") depth--;
+  }
+  if (depth !== 0) return null; // malformed — skip
+  const arrayBody = content.slice(arrayStart, i - 1);
+
+  // Split on commas at depth 0 (so `CreateModule([…])` nested
+  // expressions stay intact). Then trim whitespace / trailing
+  // commas, and accept identifiers only.
+  const items: string[] = [];
+  let bracketDepth = 0;
+  let parenDepth = 0;
+  let buf = "";
+  for (const ch of arrayBody) {
+    if (ch === "[" || ch === "{") bracketDepth++;
+    else if (ch === "]" || ch === "}") bracketDepth--;
+    else if (ch === "(") parenDepth++;
+    else if (ch === ")") parenDepth--;
+    if (ch === "," && bracketDepth === 0 && parenDepth === 0) {
+      const id = buf.trim();
+      if (/^[A-Za-z_$][\w.$]*$/.test(id)) items.push(id.split(".").pop()!);
+      buf = "";
+    } else {
+      buf += ch;
+    }
+  }
+  const tail = buf.trim();
+  if (/^[A-Za-z_$][\w.$]*$/.test(tail)) items.push(tail.split(".").pop()!);
+  return items;
+}
+
+/**
+ * The text between a call's parentheses, read from the position just
+ * after the opening one. Strings are skipped over, so a parenthesis
+ * inside one does not end the call. `null` when it is never closed.
+ */
+function readCallArguments(content: string, start: number): string | null {
+  let depth = 1;
+  let i = start;
+  while (i < content.length) {
+    const ch = content[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      i++;
+      while (i < content.length && content[i] !== ch) {
+        if (content[i] === "\\") i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return content.slice(start, i);
+    }
+    i++;
+  }
+  return null;
+}
+
+/**
+ * What a call on the middleware service sets up, by the method called.
+ *
+ * `scope` is where it takes effect. A method that is absent sets up
+ * nothing a request passes through (`optimize`, `enableProfiling`, the
+ * getters), or hands back something a route uses itself (`upload`).
+ */
+const MIDDLEWARE_SETUP: Record<
+  string,
+  { name: string; scope: "global" | "registered" }
+> = {
+  applyPreset: { name: "preset", scope: "global" },
+  parse: { name: "parse", scope: "global" },
+  logger: { name: "logger", scope: "global" },
+  security: { name: "security", scope: "global" },
+  compress: { name: "compress", scope: "global" },
+  session: { name: "session", scope: "global" },
+  static: { name: "static", scope: "global" },
+  add: { name: "custom", scope: "global" },
+  addConditional: { name: "conditional", scope: "global" },
+  when: { name: "conditional", scope: "global" },
+  addContentNegotiation: { name: "contentNegotiation", scope: "global" },
+  addValidation: { name: "validation", scope: "global" },
+  addHealthCheck: { name: "healthCheck", scope: "global" },
+  setErrorHandler: { name: "errorHandler", scope: "global" },
+  register: { name: "registered", scope: "registered" },
+};
+
+const MIDDLEWARE_SETUP_RE = new RegExp(
+  `\\.\\s*Middleware\\s*\\.\\s*(${Object.keys(MIDDLEWARE_SETUP).join("|")})\\s*\\(`,
+  "g",
+);
+
+/** The value of an argument that is one plain string, or `null`. */
+function stringLiteralValue(arg: string | undefined): string | null {
+  const match = arg?.trim().match(/^(["'`])([^"'`\\$]*)\1$/);
+  return match ? match[2] : null;
+}
+
 function stripLeadingDecorators(segment: string): {
   injectToken: string | null;
   rest: string;
@@ -633,8 +807,25 @@ export class RouteScanner {
    * leaf module without re-doing the resolution.
    */
   private modules: ModuleInfo[] = [];
-  private moduleRawItems: Map<string, { filePath: string; items: string[] }> =
-    new Map();
+  private moduleRawItems: Map<
+    string,
+    { filePath: string; line: number; items: string[] }
+  > = new Map();
+  /**
+   * `CreateModule(...)` calls that are not given a name, in the order
+   * they were found. Most applications have exactly one: the module
+   * written inside `configContainer([...])`.
+   */
+  private inlineModules: ModuleInfo[] = [];
+  private inlineModuleRawItems: Array<{
+    filePath: string;
+    line: number;
+    items: string[];
+  }> = [];
+  /** What the application sets up by calling its middleware service. */
+  private configuredMiddleware: ConfiguredMiddlewareInfo[] = [];
+  /** Middleware classes handed to `Middleware.add()`, which run for every request. */
+  private globallyAddedClasses: Set<string> = new Set();
   /**
    * DTO class name → sample JSON body (e.g. `{ name: "", age: 0 }`).
    * Built from class field declarations during the file pre-pass and
@@ -675,6 +866,10 @@ export class RouteScanner {
     this.dtoSamples.clear();
     this.modules = [];
     this.moduleRawItems.clear();
+    this.inlineModules = [];
+    this.inlineModuleRawItems = [];
+    this.configuredMiddleware = [];
+    this.globallyAddedClasses.clear();
 
     // Find all TypeScript files
     const files = await this.findTypeScriptFiles();
@@ -698,6 +893,12 @@ export class RouteScanner {
     // Build dependency graph
     this.buildDependencyGraph();
 
+    // A class handed to `Middleware.add()` runs for every request,
+    // whatever controllers also name it in their decorators.
+    for (const mw of this.middleware) {
+      if (this.globallyAddedClasses.has(mw.name)) mw.scope = "global";
+    }
+
     // Resolve nested module references after every file has been parsed
     // (modules can reference other modules declared in different files).
     this.resolveModules();
@@ -709,6 +910,8 @@ export class RouteScanner {
       middleware: this.middleware,
       dependencies: this.dependencies,
       modules: this.modules,
+      inlineModules: this.inlineModules,
+      configuredMiddleware: this.configuredMiddleware,
     };
   }
 
@@ -776,7 +979,28 @@ export class RouteScanner {
       this.modules.push({
         name,
         filePath: raw.filePath,
+        line: raw.line,
         members: expand(name, new Set()),
+      });
+    }
+
+    // A module with no name lists classes and named modules the same
+    // way; a named module in its list stands for that module's members.
+    for (const raw of this.inlineModuleRawItems) {
+      const members = new Set<string>();
+      for (const item of raw.items) {
+        if (moduleNames.has(item)) {
+          for (const sub of expand(item, new Set())) members.add(sub);
+        } else {
+          members.add(item);
+        }
+      }
+      this.inlineModules.push({
+        name: "(inline)",
+        filePath: raw.filePath,
+        line: raw.line,
+        inline: true,
+        members: [...members],
       });
     }
   }
@@ -996,46 +1220,107 @@ export class RouteScanner {
     // and nested `CreateModule(...)` calls aren't truncated.
     const moduleHeadRe =
       /(?:export\s+)?const\s+(\w+)\s*(?::\s*[\w<>,\s]+)?\s*=\s*CreateModule\s*\(\s*\[/g;
+    const namedModuleStarts = new Set<number>();
     let mhMatch: RegExpExecArray | null;
     while ((mhMatch = moduleHeadRe.exec(content)) !== null) {
       const moduleName = mhMatch[1];
       const arrayStart = mhMatch.index + mhMatch[0].length;
-      let depth = 1;
-      let i = arrayStart;
-      for (; i < content.length && depth > 0; i++) {
-        const ch = content[i];
-        if (ch === "[") depth++;
-        else if (ch === "]") depth--;
+      namedModuleStarts.add(arrayStart);
+      const items = readModuleItems(content, arrayStart);
+      if (items && items.length > 0) {
+        this.moduleRawItems.set(moduleName, {
+          filePath,
+          line: lineAt(content, mhMatch.index),
+          items,
+        });
       }
-      if (depth !== 0) continue; // malformed — skip
-      const arrayBody = content.slice(arrayStart, i - 1);
+    }
 
-      // Split on commas at depth 0 (so `CreateModule([…])` nested
-      // expressions stay intact). Then trim whitespace / trailing
-      // commas, and accept identifiers only.
-      const items: string[] = [];
-      let bracketDepth = 0;
-      let parenDepth = 0;
-      let buf = "";
-      for (const ch of arrayBody) {
-        if (ch === "[" || ch === "{") bracketDepth++;
-        else if (ch === "]" || ch === "}") bracketDepth--;
-        else if (ch === "(") parenDepth++;
-        else if (ch === ")") parenDepth--;
-        if (ch === "," && bracketDepth === 0 && parenDepth === 0) {
-          const id = buf.trim();
-          if (/^[A-Za-z_$][\w.$]*$/.test(id)) items.push(id.split(".").pop()!);
-          buf = "";
-        } else {
-          buf += ch;
+    this.scanApplicationSetup(content, filePath, namedModuleStarts);
+  }
+
+  /**
+   * Find what an application declares where it is put together: the
+   * modules it does not give a name to, and the middleware it sets up
+   * through its middleware service.
+   *
+   * Both are looked for by the text of a call, so comments are blanked
+   * first: an example in a doc comment is not the application's code.
+   *
+   * @param content - The file's source.
+   * @param filePath - The file, for the report.
+   * @param namedModuleStarts - Positions of the arrays of modules that
+   *   have a name, which `parseFile` has already recorded.
+   */
+  private scanApplicationSetup(
+    content: string,
+    filePath: string,
+    namedModuleStarts: ReadonlySet<number>,
+  ): void {
+    const code = blankComments(content);
+
+    const inlineModuleRe = /\bCreateModule\s*\(\s*\[/g;
+    let moduleMatch: RegExpExecArray | null;
+    while ((moduleMatch = inlineModuleRe.exec(code)) !== null) {
+      const arrayStart = moduleMatch.index + moduleMatch[0].length;
+      if (namedModuleStarts.has(arrayStart)) continue;
+      const items = readModuleItems(code, arrayStart);
+      if (!items) continue;
+      this.inlineModuleRawItems.push({
+        filePath,
+        line: lineAt(code, moduleMatch.index),
+        items,
+      });
+    }
+
+    MIDDLEWARE_SETUP_RE.lastIndex = 0;
+    let setupMatch: RegExpExecArray | null;
+    while ((setupMatch = MIDDLEWARE_SETUP_RE.exec(code)) !== null) {
+      const method = setupMatch[1];
+      const argsStart = setupMatch.index + setupMatch[0].length;
+      const args = readCallArguments(code, argsStart);
+      if (args === null) continue;
+      const parts = splitTopLevelArgs(args);
+      const setup = MIDDLEWARE_SETUP[method];
+      let name = setup.name;
+
+      if (method === "applyPreset") {
+        const preset = stringLiteralValue(parts[0]);
+        if (preset) name = `preset ${preset}`;
+      } else if (method === "register") {
+        const registered = stringLiteralValue(parts[0]);
+        if (registered) name = registered;
+      } else if (method === "add" || method === "when") {
+        // `when(condition, handler)`: the handler is what is set up.
+        const subject = (method === "when" ? parts[1] : parts[0]) ?? "";
+        // A handler that itself calls the middleware service is found
+        // where it makes that call; listing `when` too would say it twice.
+        if (method === "when" && /\.\s*Middleware\s*\./.test(subject)) continue;
+        const reference = middlewareIdentifierFromArg(
+          subject.replace(/^new\s+/, ""),
+        );
+        const isFunctionOrObject = /^(?:async\b|function\b|\(|\{|\[)/.test(
+          subject.trim(),
+        );
+        if (reference && !isFunctionOrObject) {
+          if (this.middlewareClassNames.has(reference)) {
+            // One of the project's middleware classes: it is in the
+            // middleware list already, and this says where it runs.
+            this.globallyAddedClasses.add(reference);
+            continue;
+          }
+          name = reference;
         }
       }
-      const tail = buf.trim();
-      if (/^[A-Za-z_$][\w.$]*$/.test(tail)) items.push(tail.split(".").pop()!);
 
-      if (items.length > 0) {
-        this.moduleRawItems.set(moduleName, { filePath, items });
-      }
+      const call = `Middleware.${method}(${args.replace(/\s+/g, " ").trim()})`;
+      this.configuredMiddleware.push({
+        name,
+        call: call.length > 160 ? `${call.slice(0, 157)}...` : call,
+        filePath,
+        line: lineAt(code, setupMatch.index),
+        scope: setup.scope,
+      });
     }
   }
 
