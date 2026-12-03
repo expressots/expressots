@@ -292,21 +292,18 @@ export class InversifyExpressServer {
     // `app.all("*", ...)` registration but without a path-to-regexp pattern,
     // so it is forward-compatible with Express 5 / path-to-regexp v8.
     this._app.use((req: Request, res: Response, next: NextFunction) => {
-      // With no auth provider there is no user to look up and nothing to
-      // wait for: the context is made here and the request goes on in the
-      // same tick, without a promise.
-      if (!this._hasAuthProvider()) {
-        try {
-          setHttpContext(req, {
-            container: this._container.createChild(),
-            request: req,
-            response: res,
-            user: anonymousPrincipal(),
-          });
-        } catch (error) {
-          next(error);
-          return;
-        }
+      // When the request has no user to look up there is nothing to wait
+      // for: the context is made here and the request goes on in the same
+      // tick, without a promise.
+      let ready: HttpContext | undefined;
+      try {
+        ready = this._createHttpContextNow(req, res);
+      } catch (error) {
+        next(error);
+        return;
+      }
+      if (ready) {
+        setHttpContext(req, ready);
         next();
         return;
       }
@@ -1435,6 +1432,24 @@ export class InversifyExpressServer {
       request: req,
       response: res,
       user: principal,
+    };
+  }
+
+  /**
+   * The context of a request whose user does not have to be looked up,
+   * made without waiting. `undefined` when a provider has to be asked for
+   * the user, which `_createHttpContext` does.
+   *
+   * Asked for every request, not once when the server is built: a
+   * provider can be bound in the container after that.
+   */
+  private _createHttpContextNow(req: Request, res: Response): HttpContext | undefined {
+    if (this._hasAuthProvider()) return undefined;
+    return {
+      container: this._container.createChild(),
+      request: req,
+      response: res,
+      user: anonymousPrincipal(),
     };
   }
 

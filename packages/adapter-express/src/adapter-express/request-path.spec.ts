@@ -86,9 +86,80 @@ export async function run() {
 }
 `;
 
-const files = {
-  "app.cjs": compileApplication(application, ts.ModuleKind.CommonJS),
-  "main.cjs": `const fs = require("node:fs");
+// The same application with its user looked up by an auth provider. The
+// provider is bound once the server is listening: an application can do
+// that, so the server asks for every request whether there is one.
+const applicationWithProvider = `
+import { AppExpress, controller, Get, principal, TYPE } from "@expressots/adapter-express";
+import { bootstrap, CreateModule } from "@expressots/core";
+
+@controller("/who")
+class WhoController {
+  @Get("/")
+  async who(@principal() user: {
+    details: unknown;
+    isAuthenticated(): Promise<boolean>;
+    isInRole(role: string): Promise<boolean>;
+  }) {
+    return {
+      details: user.details,
+      authenticated: await user.isAuthenticated(),
+      admin: await user.isInRole("admin"),
+    };
+  }
+}
+
+// Answers a turn of the event loop later, as a provider that reads a
+// token store does, and fails when it is told to.
+class HeaderProvider {
+  async getUser(req: { headers: Record<string, unknown> }) {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (req.headers["x-fail"]) throw new Error("the token store is down");
+    const name = req.headers["x-user"];
+    return {
+      details: name ? { name } : null,
+      isAuthenticated: async () => Boolean(name),
+      isInRole: async (role: string) => name === "root" && role === "admin",
+      isResourceOwner: async () => false,
+    };
+  }
+}
+
+let container: { bind(key: unknown): { toConstantValue(value: unknown): unknown } };
+
+class App extends AppExpress {
+  private readonly appContainer = this.configContainer([CreateModule([WhoController])]);
+  globalConfiguration() {}
+  async configureServices() {
+    container = this.appContainer.Container as never;
+  }
+  async postServerInitialization() {}
+  async serverShutdown() {}
+}
+
+export async function run() {
+  const server = await bootstrap(App);
+  const address = (await server.getHttpServer()).address();
+  const url = "http://127.0.0.1:" + (address as { port: number }).port + "/who";
+  const ask = async (headers: Record<string, string>) => {
+    const response = await fetch(url, { headers });
+    return { status: response.status, body: await response.json().catch(() => null) };
+  };
+  const beforeBinding = await ask({ "x-user": "root" });
+  container.bind(TYPE.AuthProvider).toConstantValue(new HeaderProvider());
+  return {
+    beforeBinding,
+    known: await ask({ "x-user": "root" }),
+    other: await ask({ "x-user": "someone" }),
+    nobody: await ask({}),
+    failing: await ask({ "x-fail": "1" }),
+    // The server still answers after a provider failed.
+    afterFailing: await ask({ "x-user": "root" }),
+  };
+}
+`;
+
+const main = `const fs = require("node:fs");
 require("./app.cjs").run().then(
   (results) => {
     fs.writeFileSync("results.json", JSON.stringify(results));
@@ -98,26 +169,41 @@ require("./app.cjs").run().then(
     console.error(error);
     process.exit(1);
   },
-);`,
-};
+);`;
 
-let run: ApplicationResult;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let results: Record<string, any>;
+const filesOf = (source: string): Record<string, string> => ({
+  "app.cjs": compileApplication(source, ts.ModuleKind.CommonJS),
+  "main.cjs": main,
+});
 
-beforeAll(() => {
-  run = runApplication({
-    files,
+const start = (source: string): ApplicationResult =>
+  runApplication({
+    files: filesOf(source),
     command: ["main.cjs"],
     env: { PORT: "0", NO_COLOR: "1", NODE_ENV: "production" },
   });
+
+let run: ApplicationResult;
+let runWithProvider: ApplicationResult;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let results: Record<string, any>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let provided: Record<string, any>;
+
+beforeAll(() => {
+  run = start(application);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   results = run.results as Record<string, any>;
-}, 120_000);
+  runWithProvider = start(applicationWithProvider);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  provided = runWithProvider.results as Record<string, any>;
+}, 240_000);
 
 it("starts and answers every request", () => {
   expect(run.status).toBe(0);
   expect(results).toBeDefined();
+  expect(runWithProvider.status).toBe(0);
+  expect(provided).toBeDefined();
 });
 
 describe("what the framework says about the route", () => {
@@ -162,5 +248,35 @@ describe("the user of a request, with no auth provider", () => {
       "isInRole",
       "isResourceOwner",
     ]);
+  });
+});
+
+describe("the user of a request, with an auth provider", () => {
+  it("is nobody until the provider is bound", () => {
+    expect(provided.beforeBinding).toEqual({
+      status: 200,
+      body: { details: null, authenticated: false, admin: false },
+    });
+  });
+
+  it("is the provider's answer from the request after it is bound", () => {
+    expect(provided.known).toEqual({
+      status: 200,
+      body: { details: { name: "root" }, authenticated: true, admin: true },
+    });
+    expect(provided.other).toEqual({
+      status: 200,
+      body: { details: { name: "someone" }, authenticated: true, admin: false },
+    });
+    expect(provided.nobody).toEqual({
+      status: 200,
+      body: { details: null, authenticated: false, admin: false },
+    });
+  });
+
+  it("is an error for the request when the provider fails, and only for that one", () => {
+    expect(provided.failing.status).toBe(500);
+    expect(provided.afterFailing.status).toBe(200);
+    expect(provided.afterFailing.body.details).toEqual({ name: "root" });
   });
 });
