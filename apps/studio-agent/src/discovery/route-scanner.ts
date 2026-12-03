@@ -16,6 +16,7 @@ import type {
   ModuleInfo,
   MiddlewareInfo,
   ConfiguredMiddlewareInfo,
+  FunctionAppInfo,
 } from "../types/index.js";
 
 // NOTE: HTTP method decorators, controller decorators, and the
@@ -826,6 +827,8 @@ export class RouteScanner {
   private configuredMiddleware: ConfiguredMiddlewareInfo[] = [];
   /** Middleware classes handed to `Middleware.add()`, which run for every request. */
   private globallyAddedClasses: Set<string> = new Set();
+  /** Calls to `micro()` or `createMicroAPI()`, whose routes the scan does not read. */
+  private functionApps: FunctionAppInfo[] = [];
   /**
    * DTO class name → sample JSON body (e.g. `{ name: "", age: 0 }`).
    * Built from class field declarations during the file pre-pass and
@@ -870,6 +873,7 @@ export class RouteScanner {
     this.inlineModuleRawItems = [];
     this.configuredMiddleware = [];
     this.globallyAddedClasses.clear();
+    this.functionApps = [];
 
     // Find all TypeScript files
     const files = await this.findTypeScriptFiles();
@@ -912,6 +916,7 @@ export class RouteScanner {
       modules: this.modules,
       inlineModules: this.inlineModules,
       configuredMiddleware: this.configuredMiddleware,
+      functionApps: this.functionApps,
     };
   }
 
@@ -1271,6 +1276,34 @@ export class RouteScanner {
         line: lineAt(code, moduleMatch.index),
         items,
       });
+    }
+
+    // An application built with micro() registers its routes by calling
+    // functions. Only the call that builds it is recorded: enough for a
+    // report to say that there is more than it shows. The name has to
+    // be the framework's, so a project's own `micro()` is not taken for it.
+    const imported = [
+      ...code.matchAll(
+        /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["']@expressots\/adapter-express["']/g,
+      ),
+    ]
+      .flatMap((match) => match[1].split(","))
+      .map((entry) => entry.trim().split(/\s+as\s+/))
+      .filter(([name]) => name === "micro" || name === "createMicroAPI");
+    // `import { micro as build }` is called as build().
+    const calledAs = new Map(
+      imported.map(([name, alias]) => [alias ?? name, name]),
+    );
+    for (const [local, factory] of calledAs) {
+      const callRe = new RegExp(`(?<![\\w$.])${local}\\s*\\(`, "g");
+      let callMatch: RegExpExecArray | null;
+      while ((callMatch = callRe.exec(code)) !== null) {
+        this.functionApps.push({
+          factory,
+          filePath,
+          line: lineAt(code, callMatch.index),
+        });
+      }
     }
 
     MIDDLEWARE_SETUP_RE.lastIndex = 0;

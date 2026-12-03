@@ -283,6 +283,8 @@ describe("the inspect report of an empty project", () => {
       dependencies: 0,
     });
     expect(report).not.toHaveProperty("globalPrefix");
+    // Nothing is there and unread, so there is nothing to say.
+    expect(report).not.toHaveProperty("notRead");
     expect(formatInspectReport(report)).toBe(
       "0 controllers, 0 routes, 0 services, 0 providers, 0 middleware, 0 modules. Read from ./src; nothing was run.",
     );
@@ -545,6 +547,57 @@ describe("the inspect report of an application as a template makes it", () => {
       "Modules",
       "  (inline, src/app.ts:18): AppController, FeatureController, FeatureService",
       "  FeatureModule: FeatureController, FeatureService",
+    ]);
+  });
+});
+
+describe("the inspect report of an application built with micro()", () => {
+  let cwd: string;
+  let report: InspectReport;
+
+  beforeAll(async () => {
+    cwd = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "inspect-micro-")),
+    );
+    fs.mkdirSync(path.join(cwd, "src"));
+    fs.writeFileSync(
+      path.join(cwd, "src", "api.ts"),
+      `
+import { micro } from "@expressots/adapter-express";
+
+export const app = micro({ logger: false });
+
+app.setErrorHandler({ problemJson: true });
+app.get("/", () => "Hello");
+app.get("/health", () => ({ status: "ok" }));
+`,
+    );
+    const src = path.join(cwd, "src");
+    const scanner = new RouteScanner(src);
+    report = buildInspectReport(await scanner.scan(), {
+      src: "./src",
+      cwd,
+      routes: scanner.getRoutes(),
+    });
+  });
+
+  afterAll(() => {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("says that the application's routes are not read, where it would only show zeroes", () => {
+    expect(report.summary.routes).toBe(0);
+    expect(report.notRead).toEqual([
+      "src/api.ts:4 builds an application with micro(). The routes and middleware it registers by calling functions, such as app.get() and app.use(), are not read and are not in this report.",
+    ]);
+  });
+
+  it("says it to a person too, after the counts", () => {
+    expect(formatInspectReport(report).split("\n")).toEqual([
+      "0 controllers, 0 routes, 0 services, 0 providers, 0 middleware, 0 modules. Read from ./src; nothing was run.",
+      "",
+      "Not in this report",
+      "  src/api.ts:4 builds an application with micro(). The routes and middleware it registers by calling functions, such as app.get() and app.use(), are not read and are not in this report.",
     ]);
   });
 });

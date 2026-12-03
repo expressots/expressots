@@ -108,6 +108,13 @@ export interface InspectReport {
   middleware: Array<InspectMiddleware>;
   modules: Array<InspectModule>;
   dependencies: Array<InspectDependency>;
+  /**
+   * What the project holds that the report does not show, in words.
+   * Absent when there is nothing to say. Present for an application
+   * built with `micro()`, whose routes are registered by function calls
+   * that the scan does not read.
+   */
+  notRead?: Array<string>;
 }
 
 export interface InspectReportOptions {
@@ -236,6 +243,16 @@ export function buildInspectReport(
     }))
     .sort(byNameThenPlace);
 
+  // A report of an application built with micro() would be all zeroes
+  // and read as "nothing here". Say what is there and is not read.
+  const notRead = (structure.functionApps ?? [])
+    .map((app) => ({ ...app, file: relative(app.filePath) }))
+    .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
+    .map(
+      (app) =>
+        `${app.file}:${app.line} builds an application with ${app.factory}(). The routes and middleware it registers by calling functions, such as app.get() and app.use(), are not read and are not in this report.`,
+    );
+
   return {
     schemaVersion: 1,
     source: "static",
@@ -262,6 +279,7 @@ export function buildInspectReport(
     middleware,
     modules,
     dependencies,
+    ...(notRead.length > 0 && { notRead }),
   };
 }
 
@@ -335,6 +353,11 @@ export function formatInspectReport(report: InspectReport): string {
         : module.name;
       lines.push(`  ${name}: ${module.members.join(", ") || "(empty)"}`);
     }
+  }
+
+  if (report.notRead?.length) {
+    lines.push("", "Not in this report");
+    for (const note of report.notRead) lines.push(`  ${note}`);
   }
 
   return lines.join("\n");

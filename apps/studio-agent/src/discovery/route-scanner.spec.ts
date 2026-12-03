@@ -364,3 +364,50 @@ this.Middleware . parse ( { json: { limit: ")" } } );
     }
   });
 });
+
+describe("RouteScanner: applications built with micro()", () => {
+  it("records where one is built, under whatever name the function was imported", async () => {
+    const structure = await scanProject({
+      "src/api.ts": `
+import { micro, validateBody } from "@expressots/adapter-express";
+
+export const app = micro({ logger: false });
+app.get("/", () => "hello");
+`,
+      "src/second.ts": `
+import { createMicroAPI as build } from "@expressots/adapter-express";
+
+const api = build();
+`,
+    });
+
+    expect(
+      structure.functionApps
+        ?.map(({ factory, line, filePath }) => ({
+          factory,
+          line,
+          file: path.basename(filePath),
+        }))
+        .sort((a, b) => a.file.localeCompare(b.file)),
+    ).toEqual([
+      { factory: "micro", line: 4, file: "api.ts" },
+      { factory: "createMicroAPI", line: 4, file: "second.ts" },
+    ]);
+  });
+
+  it("does not take a function of the project's own, or a method, for the framework's", async () => {
+    const structure = await scanProject({
+      "src/own.ts": `
+import { micro } from "./helpers";
+const service = micro("payments");
+`,
+      "src/method.ts": `
+import { controller } from "@expressots/adapter-express";
+const size = units.micro(3);
+// const app = micro();
+`,
+    });
+
+    expect(structure.functionApps).toEqual([]);
+  });
+});

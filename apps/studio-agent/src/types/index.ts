@@ -703,6 +703,23 @@ export interface AppStructure {
   inlineModules?: ModuleInfo[];
   /** What the application sets up through its middleware service. */
   configuredMiddleware?: ConfiguredMiddlewareInfo[];
+  /**
+   * Where the project builds an application with `micro()` or
+   * `createMicroAPI()`. Such an application registers its routes and
+   * middleware by calling functions (`app.get(...)`, `app.use(...)`),
+   * which the scan does not read: it reads decorators. Recorded so a
+   * report can say so, where it would otherwise show an empty project.
+   */
+  functionApps?: FunctionAppInfo[];
+}
+
+/** A call that builds an application whose routes are registered by function calls. */
+export interface FunctionAppInfo {
+  /** The function called: `micro` or `createMicroAPI`. */
+  factory: string;
+  filePath: string;
+  /** Line of the call, counted from 1. */
+  line: number;
 }
 
 /**
