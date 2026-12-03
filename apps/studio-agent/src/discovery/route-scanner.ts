@@ -3,9 +3,9 @@
  * Discovers routes, controllers, and services from the application
  */
 
-import * as fs from 'fs';
-import * as path from 'path';
-import { glob } from 'glob';
+import * as fs from "fs";
+import * as path from "path";
+import { glob } from "glob";
 import type {
   RouteInfo,
   ControllerInfo,
@@ -15,7 +15,7 @@ import type {
   DependencyInfo,
   ModuleInfo,
   MiddlewareInfo,
-} from '../types/index.js';
+} from "../types/index.js";
 
 // NOTE: HTTP method decorators, controller decorators, and the
 // `extends ExpressoMiddleware` pattern are matched inline below — the
@@ -28,25 +28,25 @@ import type {
  * want to plot on the architecture graph. Lowercased for cheap comparison.
  */
 const PRIMITIVE_TYPES = new Set([
-  'string',
-  'number',
-  'boolean',
-  'bigint',
-  'symbol',
-  'any',
-  'unknown',
-  'void',
-  'never',
-  'object',
-  'null',
-  'undefined',
-  'date',
-  'array',
-  'map',
-  'set',
-  'promise',
-  'function',
-  'buffer',
+  "string",
+  "number",
+  "boolean",
+  "bigint",
+  "symbol",
+  "any",
+  "unknown",
+  "void",
+  "never",
+  "object",
+  "null",
+  "undefined",
+  "date",
+  "array",
+  "map",
+  "set",
+  "promise",
+  "function",
+  "buffer",
 ]);
 
 /** Minimal Express router layer shape for runtime route scanning. */
@@ -82,14 +82,14 @@ function findConstructorParams(content: string): string | null {
   const ctorIdx = content.search(/\bconstructor\s*\(/);
   if (ctorIdx < 0) return null;
   // Position the cursor at the `(` that opens the parameter list.
-  const openIdx = content.indexOf('(', ctorIdx);
+  const openIdx = content.indexOf("(", ctorIdx);
   if (openIdx < 0) return null;
 
   let depth = 0;
   for (let i = openIdx; i < content.length; i++) {
     const ch = content[i];
-    if (ch === '(') depth++;
-    else if (ch === ')') {
+    if (ch === "(") depth++;
+    else if (ch === ")") {
       depth--;
       if (depth === 0) {
         return content.slice(openIdx + 1, i);
@@ -133,7 +133,7 @@ function sampleForType(typeName: string): unknown {
   const t = typeName.trim();
 
   // Strip wrapping `()`s and trailing whitespace.
-  const head = t.replace(/^\(+|\)+$/g, '').trim();
+  const head = t.replace(/^\(+|\)+$/g, "").trim();
 
   // Array types: `Foo[]` or `Array<Foo>`.
   if (/\[\]$/.test(head) || /^Array\s*</i.test(head)) {
@@ -141,33 +141,33 @@ function sampleForType(typeName: string): unknown {
   }
 
   // Union — pick the first non-null/undefined arm.
-  if (head.includes('|')) {
+  if (head.includes("|")) {
     const arms = head
-      .split('|')
+      .split("|")
       .map((a) => a.trim())
-      .filter((a) => a && a !== 'null' && a !== 'undefined');
+      .filter((a) => a && a !== "null" && a !== "undefined");
     if (arms.length > 0) return sampleForType(arms[0]);
     return null;
   }
 
   // Strip generics: `Promise<Foo>` → `Promise`. Unhandled below ⇒ null.
-  const bare = head.replace(/<.*$/, '').toLowerCase();
+  const bare = head.replace(/<.*$/, "").toLowerCase();
 
   switch (bare) {
-    case 'string':
-      return '';
-    case 'number':
-    case 'bigint':
+    case "string":
+      return "";
+    case "number":
+    case "bigint":
       return 0;
-    case 'boolean':
+    case "boolean":
       return false;
-    case 'date':
+    case "date":
       return new Date(0).toISOString();
-    case 'object':
-    case 'record':
+    case "object":
+    case "record":
       return {};
-    case 'any':
-    case 'unknown':
+    case "any":
+    case "unknown":
       return null;
     default:
       return null;
@@ -185,9 +185,9 @@ function splitTopLevel(body: string): string[] {
   let start = 0;
   for (let i = 0; i < body.length; i++) {
     const ch = body[i];
-    if (ch === '(' || ch === '[' || ch === '{') depth++;
-    else if (ch === ')' || ch === ']' || ch === '}') depth--;
-    else if (ch === ',' && depth === 0) {
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    else if (ch === "," && depth === 0) {
       parts.push(body.slice(start, i));
       start = i + 1;
     }
@@ -201,9 +201,9 @@ function splitKeyValue(part: string): [string, string] | null {
   let depth = 0;
   for (let i = 0; i < part.length; i++) {
     const ch = part[i];
-    if (ch === '(' || ch === '[' || ch === '{') depth++;
-    else if (ch === ')' || ch === ']' || ch === '}') depth--;
-    else if (ch === ':' && depth === 0) {
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    else if (ch === ":" && depth === 0) {
       return [part.slice(0, i).trim(), part.slice(i + 1).trim()];
     }
   }
@@ -214,11 +214,11 @@ function splitKeyValue(part: string): [string, string] | null {
 function parseLiteralToken(raw: string): unknown {
   const s = raw.trim();
   if (/^['"`]/.test(s)) return s.slice(1, -1);
-  if (s === 'true') return true;
-  if (s === 'false') return false;
-  if (s === 'null') return null;
+  if (s === "true") return true;
+  if (s === "false") return false;
+  if (s === "null") return null;
   const n = Number(s);
-  if (s !== '' && !Number.isNaN(n)) return n;
+  if (s !== "" && !Number.isNaN(n)) return n;
   return s;
 }
 
@@ -241,7 +241,7 @@ function sampleForZodExpr(expr: string): unknown {
   // resolves to `[]`, not `""`.
   if (/\.(array|tuple)\s*\(/.test(e)) return [];
   if (/\.(object|record)\s*\(/.test(e)) return {};
-  if (/\.(string|email|url|uuid|cuid|ulid|datetime)\s*\(/.test(e)) return '';
+  if (/\.(string|email|url|uuid|cuid|ulid|datetime)\s*\(/.test(e)) return "";
   if (/\.(number|int|bigint)\s*\(/.test(e)) return 0;
   if (/\.boolean\s*\(/.test(e)) return false;
   if (/\.date\s*\(/.test(e)) return new Date(0).toISOString();
@@ -260,8 +260,8 @@ function matchBraces(content: string, openBraceIdx: number): string | null {
   let depth = 0;
   for (let i = openBraceIdx; i < content.length; i++) {
     const ch = content[i];
-    if (ch === '{') depth++;
-    else if (ch === '}') {
+    if (ch === "{") depth++;
+    else if (ch === "}") {
       depth--;
       if (depth === 0) return content.slice(openBraceIdx + 1, i);
     }
@@ -280,7 +280,7 @@ function parseZodObjectFields(objectBody: string): Record<string, unknown> {
     if (!kv) continue;
     const [rawKey, valueExpr] = kv;
     if (!/z\s*\./.test(valueExpr)) continue;
-    const key = rawKey.replace(/^['"`]|['"`]$/g, '').trim();
+    const key = rawKey.replace(/^['"`]|['"`]$/g, "").trim();
     if (!key || /[^A-Za-z0-9_$]/.test(key)) continue;
     sample[key] = sampleForZodExpr(valueExpr);
   }
@@ -310,7 +310,8 @@ function findNextMethodSignature(
   // We anchor on `name(` — once located we use balanced paren matching to
   // capture the parameter list, then verify a `{` follows (to skip
   // forward-declared arrow types or call expressions).
-  const HEAD = /(?:public\s+|private\s+|protected\s+)?(?:static\s+)?(?:async\s+)?([A-Za-z_$][\w$]*)\s*\(/g;
+  const HEAD =
+    /(?:public\s+|private\s+|protected\s+)?(?:static\s+)?(?:async\s+)?([A-Za-z_$][\w$]*)\s*\(/g;
   HEAD.lastIndex = fromIndex;
 
   let match: RegExpExecArray | null;
@@ -318,12 +319,12 @@ function findNextMethodSignature(
     const name = match[1];
     // Skip control-flow keywords that look like method names.
     if (
-      name === 'if' ||
-      name === 'for' ||
-      name === 'while' ||
-      name === 'switch' ||
-      name === 'catch' ||
-      name === 'return'
+      name === "if" ||
+      name === "for" ||
+      name === "while" ||
+      name === "switch" ||
+      name === "catch" ||
+      name === "return"
     ) {
       continue;
     }
@@ -333,8 +334,8 @@ function findNextMethodSignature(
     let i = openParen + 1;
     for (; i < content.length && depth > 0; i++) {
       const ch = content[i];
-      if (ch === '(') depth++;
-      else if (ch === ')') depth--;
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
     }
     if (depth !== 0) return null; // unbalanced — give up
 
@@ -347,15 +348,20 @@ function findNextMethodSignature(
     // (uncommon in controllers but harmless to allow).
     let j = closeParen + 1;
     while (j < content.length && /\s/.test(content[j])) j++;
-    if (content[j] === ':') {
+    if (content[j] === ":") {
       // Skip `: ReturnType`
-      while (j < content.length && content[j] !== '{' && content[j] !== ';' && content[j] !== '\n') {
+      while (
+        j < content.length &&
+        content[j] !== "{" &&
+        content[j] !== ";" &&
+        content[j] !== "\n"
+      ) {
         j++;
       }
       while (j < content.length && /\s/.test(content[j])) j++;
     }
 
-    if (content[j] === '{') {
+    if (content[j] === "{") {
       return { name, params, absoluteEndIndex: j };
     }
     // Not a method body — keep scanning.
@@ -396,7 +402,7 @@ function extractFieldInjectionTypes(classBody: string): string[] {
     const typeName = match[2];
     const candidate = injectToken || typeName;
     if (!candidate) continue;
-    const head = candidate.split('.').pop() || candidate;
+    const head = candidate.split(".").pop() || candidate;
     if (PRIMITIVE_TYPES.has(head.toLowerCase())) continue;
     if (seen.has(head)) continue;
     seen.add(head);
@@ -421,16 +427,16 @@ function extractBalancedArgs(
   content: string,
   openParenIdx: number,
 ): string | null {
-  if (content[openParenIdx] !== '(') return null;
+  if (content[openParenIdx] !== "(") return null;
   let depth = 1;
   let i = openParenIdx + 1;
   while (i < content.length && depth > 0) {
     const ch = content[i];
-    if (ch === '"' || ch === "'" || ch === '`') {
+    if (ch === '"' || ch === "'" || ch === "`") {
       const close = ch;
       i++;
       while (i < content.length) {
-        if (content[i] === '\\') {
+        if (content[i] === "\\") {
           i += 2;
           continue;
         }
@@ -442,8 +448,8 @@ function extractBalancedArgs(
       }
       continue;
     }
-    if (ch === '(') depth++;
-    else if (ch === ')') depth--;
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
     i++;
   }
   if (depth !== 0) return null;
@@ -457,19 +463,19 @@ function extractBalancedArgs(
  */
 function splitTopLevelArgs(args: string): string[] {
   const out: string[] = [];
-  let buf = '';
+  let buf = "";
   let paren = 0;
   let bracket = 0;
   let brace = 0;
   for (let i = 0; i < args.length; i++) {
     const ch = args[i];
-    if (ch === '"' || ch === "'" || ch === '`') {
+    if (ch === '"' || ch === "'" || ch === "`") {
       const close = ch;
       buf += ch;
       i++;
       while (i < args.length) {
         buf += args[i];
-        if (args[i] === '\\' && i + 1 < args.length) {
+        if (args[i] === "\\" && i + 1 < args.length) {
           buf += args[i + 1];
           i += 2;
           continue;
@@ -479,15 +485,15 @@ function splitTopLevelArgs(args: string): string[] {
       }
       continue;
     }
-    if (ch === '(') paren++;
-    else if (ch === ')') paren--;
-    else if (ch === '[') bracket++;
-    else if (ch === ']') bracket--;
-    else if (ch === '{') brace++;
-    else if (ch === '}') brace--;
-    if (ch === ',' && paren === 0 && bracket === 0 && brace === 0) {
+    if (ch === "(") paren++;
+    else if (ch === ")") paren--;
+    else if (ch === "[") bracket++;
+    else if (ch === "]") bracket--;
+    else if (ch === "{") brace++;
+    else if (ch === "}") brace--;
+    if (ch === "," && paren === 0 && bracket === 0 && brace === 0) {
       out.push(buf.trim());
-      buf = '';
+      buf = "";
       continue;
     }
     buf += ch;
@@ -513,18 +519,26 @@ function middlewareIdentifierFromArg(arg: string): string | null {
   // Strip a trailing `(...)` so `RoleGuard("admin")` → `RoleGuard`.
   const match = trimmed.match(/^([A-Za-z_$][\w.$]*)/);
   if (!match) return null;
-  const head = match[1].split('.').pop();
+  const head = match[1].split(".").pop();
   if (!head) return null;
   // Skip JS reserved words and the path-style identifiers that aren't
   // class references (e.g. `'/path'` would already have failed the
   // regex; this catches `null`, `undefined`, `true`, `false`).
-  if (head === 'null' || head === 'undefined' || head === 'true' || head === 'false') {
+  if (
+    head === "null" ||
+    head === "undefined" ||
+    head === "true" ||
+    head === "false"
+  ) {
     return null;
   }
   return head;
 }
 
-function stripLeadingDecorators(segment: string): { injectToken: string | null; rest: string } {
+function stripLeadingDecorators(segment: string): {
+  injectToken: string | null;
+  rest: string;
+} {
   let injectToken: string | null = null;
   let rest = segment.trimStart();
   const DECORATOR_RE = /^@\w+\s*\(\s*([\w.$]+)?\s*\)\s*/;
@@ -549,7 +563,7 @@ function extractParamTypes(params: string): string[] {
     const candidate = injectToken || typeMatch[1];
     if (!candidate) continue;
 
-    const head = candidate.split('.').pop() || candidate;
+    const head = candidate.split(".").pop() || candidate;
     if (PRIMITIVE_TYPES.has(head.toLowerCase())) continue;
     out.push(head);
   }
@@ -600,7 +614,7 @@ export class RouteScanner {
   private staticMiddlewareBindings: Array<{
     middlewareName: string;
     controllerName: string;
-    scope: 'controller' | 'route';
+    scope: "controller" | "route";
     controllerMethod?: string;
   }> = [];
   /**
@@ -635,7 +649,7 @@ export class RouteScanner {
    * @param srcPath - Directory to scan for TypeScript sources. Resolved
    *   to an absolute path. Default: "./src".
    */
-  constructor(srcPath: string = './src') {
+  constructor(srcPath: string = "./src") {
     this.srcPath = path.resolve(srcPath);
   }
 
@@ -707,7 +721,7 @@ export class RouteScanner {
    * middleware added via `Middleware.add()`).
    */
   private preScanForMiddlewareClasses(filePath: string): void {
-    const content = fs.readFileSync(filePath, 'utf-8');
+    const content = fs.readFileSync(filePath, "utf-8");
     const re = /class\s+(\w+)(?:\s*<[^>]*>)?\s+extends\s+ExpressoMiddleware\b/g;
     let match: RegExpExecArray | null;
     while ((match = re.exec(content)) !== null) {
@@ -719,7 +733,7 @@ export class RouteScanner {
         filePath,
         dependencies: [],
         methods: [],
-        scope: 'unknown',
+        scope: "unknown",
       });
     }
   }
@@ -784,9 +798,14 @@ export class RouteScanner {
       return [];
     }
 
-    const pattern = path.join(this.srcPath, '**/*.{ts,js}').replace(/\\/g, '/');
+    const pattern = path.join(this.srcPath, "**/*.{ts,js}").replace(/\\/g, "/");
     const files = await glob(pattern, {
-      ignore: ['**/node_modules/**', '**/*.spec.ts', '**/*.test.ts', '**/*.d.ts'],
+      ignore: [
+        "**/node_modules/**",
+        "**/*.spec.ts",
+        "**/*.test.ts",
+        "**/*.d.ts",
+      ],
     });
 
     return files;
@@ -794,8 +813,8 @@ export class RouteScanner {
 
   /** Parse a single file for routes and services */
   private async parseFile(filePath: string): Promise<void> {
-    const content = fs.readFileSync(filePath, 'utf-8');
-    const lines = content.split('\n');
+    const content = fs.readFileSync(filePath, "utf-8");
+    const lines = content.split("\n");
 
     // Record every `class X implements IY[, IZ]` so the dependency graph
     // can redirect interface-typed edges to the concrete class node.
@@ -807,8 +826,8 @@ export class RouteScanner {
     while ((implMatch = implementsRe.exec(content)) !== null) {
       const className = implMatch[1];
       const ifaces = implMatch[2]
-        .split(',')
-        .map((s) => s.trim().replace(/<.*$/, '').split('.').pop()!)
+        .split(",")
+        .map((s) => s.trim().replace(/<.*$/, "").split(".").pop()!)
         .filter(Boolean);
       for (const iface of ifaces) {
         // Only register if not already mapped — first hit wins, which
@@ -826,12 +845,16 @@ export class RouteScanner {
     // with `I` (the interface-prefix convention) — under the
     // I-stripped name too, so a route typed `@body() x: IFooDto` finds
     // the sample built from `interface IFooDto` or class `FooDto`.
-    const isDtoLike = (n: string) => /(Dto|Request|Payload|Input|Body)$/i.test(n);
+    const isDtoLike = (n: string) =>
+      /(Dto|Request|Payload|Input|Body)$/i.test(n);
 
-    const registerSample = (declaredName: string, sample: Record<string, unknown>) => {
+    const registerSample = (
+      declaredName: string,
+      sample: Record<string, unknown>,
+    ) => {
       if (Object.keys(sample).length === 0) return;
       this.dtoSamples.set(declaredName, sample);
-      if (declaredName.startsWith('I') && declaredName.length > 1) {
+      if (declaredName.startsWith("I") && declaredName.length > 1) {
         const stripped = declaredName.slice(1);
         if (!this.dtoSamples.has(stripped)) {
           this.dtoSamples.set(stripped, sample);
@@ -849,7 +872,7 @@ export class RouteScanner {
       while ((fieldMatch = fieldRe.exec(body)) !== null) {
         const fieldName = fieldMatch[1];
         const typeName = fieldMatch[2];
-        if (fieldName === 'constructor') continue;
+        if (fieldName === "constructor") continue;
         sample[fieldName] = sampleForType(typeName);
       }
       return sample;
@@ -878,8 +901,7 @@ export class RouteScanner {
 
     // (c) Type aliases — `type FooDto = { … }`. Generic + intersection
     // forms are out of scope; we only care about the inline-object case.
-    const typeAliasRe =
-      /type\s+(\w+)\s*=\s*\{([\s\S]*?)\n\}/g;
+    const typeAliasRe = /type\s+(\w+)\s*=\s*\{([\s\S]*?)\n\}/g;
     let typeAliasMatch;
     while ((typeAliasMatch = typeAliasRe.exec(content)) !== null) {
       const declaredName = typeAliasMatch[1];
@@ -894,7 +916,8 @@ export class RouteScanner {
     // runtime bridge (adapter `collectRouteSchemas`) supersedes this when
     // the app is actually running; this keeps coverage for static/offline
     // scans where no schema object exists.
-    const zodConstRe = /(?:export\s+)?const\s+(\w+)\s*=\s*z\s*\.\s*object\s*\(\s*\{/g;
+    const zodConstRe =
+      /(?:export\s+)?const\s+(\w+)\s*=\s*z\s*\.\s*object\s*\(\s*\{/g;
     let zodMatch;
     while ((zodMatch = zodConstRe.exec(content)) !== null) {
       const declaredName = zodMatch[1];
@@ -905,10 +928,17 @@ export class RouteScanner {
     }
 
     // Check if this is a controller
-    const controllerMatch = content.match(/@controller\s*\(\s*['"`]([^'"`]+)['"`]/i);
+    const controllerMatch = content.match(
+      /@controller\s*\(\s*['"`]([^'"`]+)['"`]/i,
+    );
     if (controllerMatch) {
       const controllerPath = controllerMatch[1];
-      const controller = this.parseController(content, filePath, controllerPath, lines);
+      const controller = this.parseController(
+        content,
+        filePath,
+        controllerPath,
+        lines,
+      );
       if (controller) {
         this.controllers.push(controller);
       }
@@ -950,8 +980,8 @@ export class RouteScanner {
       if (!service) continue;
       // Determine if it's a service or provider based on naming
       if (
-        filePath.includes('provider') ||
-        service.name.toLowerCase().includes('provider')
+        filePath.includes("provider") ||
+        service.name.toLowerCase().includes("provider")
       ) {
         this.providers.push(service);
       } else {
@@ -974,8 +1004,8 @@ export class RouteScanner {
       let i = arrayStart;
       for (; i < content.length && depth > 0; i++) {
         const ch = content[i];
-        if (ch === '[') depth++;
-        else if (ch === ']') depth--;
+        if (ch === "[") depth++;
+        else if (ch === "]") depth--;
       }
       if (depth !== 0) continue; // malformed — skip
       const arrayBody = content.slice(arrayStart, i - 1);
@@ -986,22 +1016,22 @@ export class RouteScanner {
       const items: string[] = [];
       let bracketDepth = 0;
       let parenDepth = 0;
-      let buf = '';
+      let buf = "";
       for (const ch of arrayBody) {
-        if (ch === '[' || ch === '{') bracketDepth++;
-        else if (ch === ']' || ch === '}') bracketDepth--;
-        else if (ch === '(') parenDepth++;
-        else if (ch === ')') parenDepth--;
-        if (ch === ',' && bracketDepth === 0 && parenDepth === 0) {
+        if (ch === "[" || ch === "{") bracketDepth++;
+        else if (ch === "]" || ch === "}") bracketDepth--;
+        else if (ch === "(") parenDepth++;
+        else if (ch === ")") parenDepth--;
+        if (ch === "," && bracketDepth === 0 && parenDepth === 0) {
           const id = buf.trim();
-          if (/^[A-Za-z_$][\w.$]*$/.test(id)) items.push(id.split('.').pop()!);
-          buf = '';
+          if (/^[A-Za-z_$][\w.$]*$/.test(id)) items.push(id.split(".").pop()!);
+          buf = "";
         } else {
           buf += ch;
         }
       }
       const tail = buf.trim();
-      if (/^[A-Za-z_$][\w.$]*$/.test(tail)) items.push(tail.split('.').pop()!);
+      if (/^[A-Za-z_$][\w.$]*$/.test(tail)) items.push(tail.split(".").pop()!);
 
       if (items.length > 0) {
         this.moduleRawItems.set(moduleName, { filePath, items });
@@ -1014,7 +1044,7 @@ export class RouteScanner {
     content: string,
     filePath: string,
     basePath: string,
-    lines: string[]
+    lines: string[],
   ): ControllerInfo | null {
     // Get class name
     const classMatch = content.match(/class\s+(\w+)/);
@@ -1029,8 +1059,9 @@ export class RouteScanner {
     // (`RoleGuard("admin")`) and multi-line decorators are handled.
     const ctrlDecoratorIdx = content.search(/@controller\s*\(/i);
     if (ctrlDecoratorIdx >= 0) {
-      const openParen = content.indexOf('(', ctrlDecoratorIdx);
-      const args = openParen >= 0 ? extractBalancedArgs(content, openParen) : null;
+      const openParen = content.indexOf("(", ctrlDecoratorIdx);
+      const args =
+        openParen >= 0 ? extractBalancedArgs(content, openParen) : null;
       if (args) {
         const parts = splitTopLevelArgs(args);
         // First entry is always the path string — skip it.
@@ -1040,7 +1071,7 @@ export class RouteScanner {
           this.staticMiddlewareBindings.push({
             middlewareName: ident,
             controllerName: className,
-            scope: 'controller',
+            scope: "controller",
           });
         }
       }
@@ -1061,7 +1092,7 @@ export class RouteScanner {
     const ctrlBodyRe = new RegExp(
       `class\\s+${className}\\b(?:\\s+extends\\s+[\\w.<>,\\s]+)?(?:\\s+implements\\s+[\\w.<>,\\s]+)?\\s*\\{([\\s\\S]*?)\\n\\}`,
     );
-    const ctrlBody = content.match(ctrlBodyRe)?.[1] ?? '';
+    const ctrlBody = content.match(ctrlBodyRe)?.[1] ?? "";
     if (ctrlBody) {
       for (const dep of extractFieldInjectionTypes(ctrlBody)) {
         if (!dependencies.includes(dep)) dependencies.push(dep);
@@ -1075,8 +1106,7 @@ export class RouteScanner {
     // the first `)` — fine for `@Get('/x')` but breaks for
     // `@Get('/x', AuthMw, RoleGuard("admin"))`. Instead we walk the
     // full balanced arg list ourselves and split on top-level commas.
-    const httpDecoratorRe =
-      /@(Get|Post|Put|Patch|Delete|Head|Options)\s*\(/gi;
+    const httpDecoratorRe = /@(Get|Post|Put|Patch|Delete|Head|Options)\s*\(/gi;
     let match: RegExpExecArray | null;
     while ((match = httpDecoratorRe.exec(content)) !== null) {
       const method = match[1].toLowerCase();
@@ -1085,11 +1115,11 @@ export class RouteScanner {
       const parts = args !== null ? splitTopLevelArgs(args) : [];
 
       // First arg is the path. May be quoted; strip the quotes.
-      let routePath = '/';
+      let routePath = "/";
       if (parts.length > 0) {
         const raw = parts[0].trim();
         const m = raw.match(/^['"`]([^'"`]*)['"`]$/);
-        if (m) routePath = m[1] || '/';
+        if (m) routePath = m[1] || "/";
       }
       const lineNumber = this.getLineNumber(content, match.index, lines);
 
@@ -1117,7 +1147,7 @@ export class RouteScanner {
         this.staticMiddlewareBindings.push({
           middlewareName: ident,
           controllerName: className,
-          scope: 'route',
+          scope: "route",
           controllerMethod: sig.name,
         });
       }
@@ -1142,13 +1172,13 @@ export class RouteScanner {
 
       if (bodyMatch || validateMatch) {
         const schemaArg = bodyMatch?.[1]
-          ? bodyMatch[1].split('.').pop()
+          ? bodyMatch[1].split(".").pop()
           : undefined;
         const paramType = bodyMatch?.[3]
-          ? bodyMatch[3].split('.').pop()
+          ? bodyMatch[3].split(".").pop()
           : undefined;
         const validateArg = validateMatch?.[1]
-          ? validateMatch[1].split('.').pop()
+          ? validateMatch[1].split(".").pop()
           : undefined;
 
         // Display name: prefer an explicit schema/DTO over the param type.
@@ -1163,7 +1193,9 @@ export class RouteScanner {
         for (const name of candidates) {
           const sample =
             this.dtoSamples.get(name) ??
-            (name.startsWith('I') ? this.dtoSamples.get(name.slice(1)) : undefined);
+            (name.startsWith("I")
+              ? this.dtoSamples.get(name.slice(1))
+              : undefined);
           if (sample) {
             route.bodySample = sample;
             break;
@@ -1225,7 +1257,7 @@ export class RouteScanner {
     const classBodyRe = new RegExp(
       `class\\s+${className}\\b(?:\\s+extends\\s+[\\w.<>,\\s]+)?(?:\\s+implements\\s+[\\w.<>,\\s]+)?\\s*\\{([\\s\\S]*?)\\n\\}`,
     );
-    const classBody = content.match(classBodyRe)?.[1] ?? '';
+    const classBody = content.match(classBodyRe)?.[1] ?? "";
 
     // Field-injection dependencies — `@inject(Foo) private foo: Foo;`.
     // Required for any service that wires its collaborators via
@@ -1242,30 +1274,30 @@ export class RouteScanner {
     // get reported as methods (which produced bogus services like
     // "is" with 1 method on the architecture map).
     const KEYWORD_BLOCKLIST = new Set([
-      'if',
-      'else',
-      'for',
-      'while',
-      'do',
-      'switch',
-      'case',
-      'try',
-      'catch',
-      'finally',
-      'return',
-      'throw',
-      'new',
-      'await',
-      'yield',
-      'typeof',
-      'instanceof',
-      'in',
-      'of',
-      'function',
-      'class',
-      'this',
-      'super',
-      'is',
+      "if",
+      "else",
+      "for",
+      "while",
+      "do",
+      "switch",
+      "case",
+      "try",
+      "catch",
+      "finally",
+      "return",
+      "throw",
+      "new",
+      "await",
+      "yield",
+      "typeof",
+      "instanceof",
+      "in",
+      "of",
+      "function",
+      "class",
+      "this",
+      "super",
+      "is",
     ]);
     // Method declarations start at the beginning of a line (modulo
     // indentation). Anchoring to ^/`m` flag prevents matches inside
@@ -1277,8 +1309,8 @@ export class RouteScanner {
     for (const match of methodMatches) {
       const methodName = match[1];
       if (
-        methodName === 'constructor' ||
-        methodName.startsWith('_') ||
+        methodName === "constructor" ||
+        methodName.startsWith("_") ||
         KEYWORD_BLOCKLIST.has(methodName) ||
         seenMethods.has(methodName)
       ) {
@@ -1325,7 +1357,7 @@ export class RouteScanner {
         this.dependencies.push({
           source: controller.name,
           target: resolveTarget(dep),
-          type: 'controller',
+          type: "controller",
         });
       }
     }
@@ -1336,9 +1368,9 @@ export class RouteScanner {
         this.dependencies.push({
           source: service.name,
           target: resolveTarget(dep),
-          type: service.name.toLowerCase().includes('provider')
-            ? 'provider'
-            : 'service',
+          type: service.name.toLowerCase().includes("provider")
+            ? "provider"
+            : "service",
         });
       }
     }
@@ -1366,7 +1398,7 @@ export class RouteScanner {
       this.dependencies.push({
         source: sourceName,
         target: binding.controllerName,
-        type: 'middleware',
+        type: "middleware",
       });
 
       // Promote the middleware's scope based on how it's wired.
@@ -1374,17 +1406,21 @@ export class RouteScanner {
       // both levels is most usefully described as controller-scoped.
       const mw = this.middleware.find((m) => m.name === sourceName);
       if (mw) {
-        if (binding.scope === 'controller') {
-          mw.scope = 'controller';
-        } else if (mw.scope !== 'controller') {
-          mw.scope = 'route';
+        if (binding.scope === "controller") {
+          mw.scope = "controller";
+        } else if (mw.scope !== "controller") {
+          mw.scope = "route";
         }
       }
     }
   }
 
   /** Get line number for a position in content */
-  private getLineNumber(_content: string, position: number, lines: string[]): number {
+  private getLineNumber(
+    _content: string,
+    position: number,
+    lines: string[],
+  ): number {
     let currentPos = 0;
     for (let i = 0; i < lines.length; i++) {
       currentPos += lines[i].length + 1; // +1 for newline
@@ -1398,19 +1434,19 @@ export class RouteScanner {
   /** Normalize and combine paths */
   private normalizePath(basePath: string, routePath: string): string {
     // Ensure basePath starts with /
-    if (!basePath.startsWith('/')) {
-      basePath = '/' + basePath;
+    if (!basePath.startsWith("/")) {
+      basePath = "/" + basePath;
     }
     // Handle empty routePath
-    if (!routePath || routePath === '/') {
+    if (!routePath || routePath === "/") {
       return basePath;
     }
     // Ensure routePath starts with /
-    if (!routePath.startsWith('/')) {
-      routePath = '/' + routePath;
+    if (!routePath.startsWith("/")) {
+      routePath = "/" + routePath;
     }
     // Combine paths, avoiding double slashes
-    return (basePath + routePath).replace(/\/+/g, '/');
+    return (basePath + routePath).replace(/\/+/g, "/");
   }
 
   /**
@@ -1444,16 +1480,19 @@ export class RouteScanner {
     // chips list 30+ entries per `app.use(middleware)` layer. Filtering
     // here keeps the picker focused on what users actually expose.
     const STANDARD_METHODS = new Set<HttpMethod>([
-      'GET',
-      'POST',
-      'PUT',
-      'PATCH',
-      'DELETE',
-      'HEAD',
-      'OPTIONS',
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      "HEAD",
+      "OPTIONS",
     ]);
 
-    const extractRoutes = (stack: ExpressRouteLayer[], basePath: string = '') => {
+    const extractRoutes = (
+      stack: ExpressRouteLayer[],
+      basePath: string = "",
+    ) => {
       for (const layer of stack) {
         if (layer.route) {
           const route = layer.route;
@@ -1461,7 +1500,7 @@ export class RouteScanner {
           // always framework / middleware artefacts (e.g. `app.use(...)`
           // promoted to a route in some Express 5 builds), not user
           // endpoints worth surfacing in the API client.
-          if (!route.path || route.path === '*' || route.path === '/*') {
+          if (!route.path || route.path === "*" || route.path === "/*") {
             continue;
           }
 
@@ -1474,11 +1513,11 @@ export class RouteScanner {
             routes.push({
               path: basePath + route.path,
               method,
-              controller: 'Unknown',
-              controllerMethod: 'Unknown',
+              controller: "Unknown",
+              controllerMethod: "Unknown",
             });
           }
-        } else if (layer.name === 'router' && layer.handle?.stack) {
+        } else if (layer.name === "router" && layer.handle?.stack) {
           // This is a nested router. Express 5 attaches the mount path
           // directly as `layer.path` (a literal string like `/api`), so
           // we prefer that. Older Express 4 layers only exposed
@@ -1489,16 +1528,16 @@ export class RouteScanner {
           // 5 omits `regexp` entirely. Treating that as an empty
           // prefix is correct; trying to read `.source` blew up the
           // whole scan with "Cannot read properties of undefined".
-          let routerPath = '';
-          if (typeof layer.path === 'string') {
+          let routerPath = "";
+          if (typeof layer.path === "string") {
             routerPath = layer.path;
           } else if (layer.regexp?.source) {
             routerPath = layer.regexp.source
-              .replace('\\/?(?=\\/|$)', '')
-              .replace(/\\\//g, '/')
-              .replace(/\^/g, '')
-              .replace(/\$/g, '')
-              .replace(/\(\?:\(\[\^\\\/\]\+\?\)\)/g, ':param');
+              .replace("\\/?(?=\\/|$)", "")
+              .replace(/\\\//g, "/")
+              .replace(/\^/g, "")
+              .replace(/\$/g, "")
+              .replace(/\(\?:\(\[\^\\\/\]\+\?\)\)/g, ":param");
           }
 
           extractRoutes(layer.handle.stack, basePath + routerPath);

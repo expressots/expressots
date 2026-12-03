@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import { RouteScanner } from './route-scanner.js';
-import type { RouteInfo } from '../types/index.js';
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { RouteScanner } from "./route-scanner.js";
+import type { RouteInfo } from "../types/index.js";
 
 /**
  * The scanner reads `.ts` files from disk, so each test writes a fixture
@@ -63,13 +63,17 @@ function routeFor(suffix: string): RouteInfo | undefined {
   return routes.find((r) => r.path.endsWith(suffix));
 }
 
-describe('RouteScanner DTO discovery', () => {
+describe("RouteScanner DTO discovery", () => {
   beforeAll(async () => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'route-scanner-'));
-    fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
-    fs.writeFileSync(path.join(tmpDir, 'src', 'test.controller.ts'), FIXTURE, 'utf-8');
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "route-scanner-"));
+    fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpDir, "src", "test.controller.ts"),
+      FIXTURE,
+      "utf-8",
+    );
 
-    const scanner = new RouteScanner(path.join(tmpDir, 'src'));
+    const scanner = new RouteScanner(path.join(tmpDir, "src"));
     await scanner.scan();
     routes = scanner.getRoutes();
   });
@@ -78,31 +82,33 @@ describe('RouteScanner DTO discovery', () => {
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('discovers all four routes', () => {
-    expect(routes.filter((r) => r.controller === 'TestController')).toHaveLength(4);
+  it("discovers all four routes", () => {
+    expect(
+      routes.filter((r) => r.controller === "TestController"),
+    ).toHaveLength(4);
   });
 
-  it('builds a sample from a class DTO', () => {
-    const route = routeFor('/class');
-    expect(route?.bodyDto).toBe('CreateClassDTO');
-    expect(route?.bodySample).toEqual({ name: '', age: 0 });
+  it("builds a sample from a class DTO", () => {
+    const route = routeFor("/class");
+    expect(route?.bodyDto).toBe("CreateClassDTO");
+    expect(route?.bodySample).toEqual({ name: "", age: 0 });
   });
 
-  it('builds a sample from an interface DTO', () => {
-    const route = routeFor('/iface');
-    expect(route?.bodyDto).toBe('IUserDto');
-    expect(route?.bodySample).toEqual({ email: '', active: false });
+  it("builds a sample from an interface DTO", () => {
+    const route = routeFor("/iface");
+    expect(route?.bodyDto).toBe("IUserDto");
+    expect(route?.bodySample).toEqual({ email: "", active: false });
   });
 
-  it('builds a sample from a Zod schema passed to @body(Schema)', () => {
-    const route = routeFor('/zod');
-    expect(route?.bodyDto).toBe('CreateZodSchema');
-    expect(route?.bodySample).toEqual({ title: '', count: 0, enabled: false });
+  it("builds a sample from a Zod schema passed to @body(Schema)", () => {
+    const route = routeFor("/zod");
+    expect(route?.bodyDto).toBe("CreateZodSchema");
+    expect(route?.bodySample).toEqual({ title: "", count: 0, enabled: false });
   });
 
-  it('builds a sample from a schema passed to @validatedBody(Schema)', () => {
-    const route = routeFor('/validated');
-    expect(route?.bodyDto).toBe('CreateClassDTO');
-    expect(route?.bodySample).toEqual({ name: '', age: 0 });
+  it("builds a sample from a schema passed to @validatedBody(Schema)", () => {
+    const route = routeFor("/validated");
+    expect(route?.bodyDto).toBe("CreateClassDTO");
+    expect(route?.bodySample).toEqual({ name: "", age: 0 });
   });
 });
