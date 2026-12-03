@@ -1,5 +1,11 @@
 # @expressots/shared
 
+## 4.4.0
+
+### Minor Changes
+
+- Errors that say what to change, check and inspect, one JSON error shape.
+
 ## 4.3.1
 
 ### Patch Changes

@@ -1,5 +1,117 @@
 # @expressots/cli
 
+## 4.4.0
+
+### Minor Changes
+
+- 64ed89b: `expressots check` tells you whether the application would start, without starting it.
+
+    It runs the project's entry point the way `expressots dev` does, as a check
+    run: the framework builds the container, runs the application's configuration
+    and resolves every controller with its dependencies, then exits before it
+    would listen. A wiring mistake is reported as the error a real start would
+    raise, with its code and fix (`EXP1001`, `EXP1002`).
+
+    - No port is opened and nothing is stopped, so it is safe next to a running
+      dev server and usable in CI.
+    - Exit status `0` when the check passes, `1` when it does not.
+    - `expressots check --json` prints one JSON object: the counts of controllers,
+      routes and providers on success, or the error with its code, requester,
+      dependency chain and fix.
+    - `--timeout <seconds>` (default 60) stops an application that never finishes
+      starting.
+
+    Without the CLI, the same run is `EXPRESSOTS_CHECK=1` in front of the command
+    that starts the application, e.g. `EXPRESSOTS_CHECK=1 node dist/main.js`.
+    `EXPRESSOTS_CHECK_RESULT=<file>` also writes the outcome to a file as JSON.
+
+    It finds what starting finds. The application's own startup code runs, so a
+    provider that connects to a database in its constructor still connects.
+    `postServerInitialization()` is not called, and Studio is not started.
+
+    `@expressots/core` exports `isCheckRun()`, `reportCheckResult()` and
+    `describeCheckFailure()` for adapters.
+
+- 512eb61: New projects and generated endpoints validate their input and answer errors as JSON.
+
+    **`expressots g service` and `expressots g dto` write a schema.** A generated
+    endpoint typed its body with an empty interface, which does not exist at
+    runtime, so nothing could check the body against it. The generators now look at
+    the project's `package.json` and write the request DTO in the validation
+    library it has, and the controller names it in `@validatedBody`:
+
+    | Installed                             | The request DTO is                              | The controller takes                      |
+    | ------------------------------------- | ----------------------------------------------- | ----------------------------------------- |
+    | zod                                   | `z.object({})` with the type inferred from it   | `@validatedBody(CreateUserRequestSchema)` |
+    | class-validator and class-transformer | a class                                         | `@validatedBody(CreateUserRequestDTO)`    |
+    | yup                                   | `yup.object({})` with the type inferred from it | `@validatedBody(CreateUserRequestSchema)` |
+    | none of them                          | the interface, as before                        | `@body()`, as before                      |
+
+    zod is used when more than one is installed. With none installed the output is
+    what it was, and the command says how to get a checked body (`npm install zod`,
+    then generate again). `I<Name>RequestDTO` is exported in every case, so a use
+    case that imports it needs no change. Files already in a project are not
+    touched.
+
+    **`expressots new` starts on the safe path.** The `application` and
+    `application-with-events` templates now:
+
+    - call `this.Middleware.setErrorHandler({ problemJson: true })`, so every
+      failure is answered as `application/problem+json`;
+    - ship one validated endpoint, `POST /api/echo`, with a zod schema in
+      `@validatedBody`, and tests for a valid body, a rejected body and a missing
+      route;
+    - depend on zod;
+    - import test helpers from `@expressots/core/testing`.
+
+    Their `AGENTS.md` describes both patterns.
+
+- 5740bed: `expressots inspect` prints the project's structure in one call: routes, controllers, services, providers, middleware, modules, and who asks the container for what.
+
+    Until now that picture existed only in the Studio UI, or had to be pieced
+    together by reading the source file by file. `expressots inspect` prints it as
+    text; `expressots inspect --json` prints one JSON object and nothing else, so it
+    can be piped into a parser.
+
+    - Read from source: nothing in the project is executed, and no application has
+      to be running. It shows what the code declares.
+    - Routes are listed as the application serves them, with the global prefix
+      applied, each with its controller, handler, file and line, and the class of
+      its body when one is declared.
+    - File paths are relative to the project and every list is sorted, so the
+      output is the same on any machine and can be compared between runs.
+    - `--src <path>` picks the folder to scan (default `./src`). A folder that
+      does not exist is an error, not an empty report.
+
+    It needs `@expressots/studio` in the project and does not install it for you.
+
+    The report carries `"schemaVersion": 1`. Fields may be added without changing
+    it; a renamed or removed field will change it.
+
+- Errors that say what to change, check and inspect, one JSON error shape.
+
+### Patch Changes
+
+- bb563dd: `expressots check` stops the application when it times out, and always returns.
+
+    The command starts a launcher (`tsx`, or a `.cmd` file on Windows), and the
+    launcher starts the application. On a timeout only the launcher was stopped.
+    An application that ignored the request to end kept running, and because it
+    still held the launcher's output open, the command waited on it and never
+    returned. A timed-out check now ends the launcher together with every process
+    it started, asks first and insists after two seconds, and reports the timeout
+    once they are gone.
+
+- d4a92e2: Raise dependency versions to patched releases.
+
+    - `@expressots/cli`: `cross-spawn` 7.1.2 (command injection on Windows when
+      spawning batch files) and `glob` 14.0.7.
+    - `@expressots/adapter-express`: `qs` ^6.16.1.
+    - `@expressots/studio-agent`: `glob` ^14.0.6.
+
+- Updated dependencies
+    - @expressots/shared@4.4.0
+
 ## 4.3.1
 
 ### Patch Changes

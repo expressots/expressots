@@ -1,5 +1,383 @@
 # @expressots/core
 
+## 4.4.0
+
+### Minor Changes
+
+- 64ed89b: `expressots check` tells you whether the application would start, without starting it.
+
+  It runs the project's entry point the way `expressots dev` does, as a check
+  run: the framework builds the container, runs the application's configuration
+  and resolves every controller with its dependencies, then exits before it
+  would listen. A wiring mistake is reported as the error a real start would
+  raise, with its code and fix (`EXP1001`, `EXP1002`).
+
+  - No port is opened and nothing is stopped, so it is safe next to a running
+    dev server and usable in CI.
+  - Exit status `0` when the check passes, `1` when it does not.
+  - `expressots check --json` prints one JSON object: the counts of controllers,
+    routes and providers on success, or the error with its code, requester,
+    dependency chain and fix.
+  - `--timeout <seconds>` (default 60) stops an application that never finishes
+    starting.
+
+  Without the CLI, the same run is `EXPRESSOTS_CHECK=1` in front of the command
+  that starts the application, e.g. `EXPRESSOTS_CHECK=1 node dist/main.js`.
+  `EXPRESSOTS_CHECK_RESULT=<file>` also writes the outcome to a file as JSON.
+
+  It finds what starting finds. The application's own startup code runs, so a
+  provider that connects to a database in its constructor still connects.
+  `postServerInitialization()` is not called, and Studio is not started.
+
+  `@expressots/core` exports `isCheckRun()`, `reportCheckResult()` and
+  `describeCheckFailure()` for adapters.
+
+- a342db4: Development warnings for three cases where a request is served and the framework does less than the source says.
+
+  Each prints once, names the handler where it applies, says why and what to
+  change, and carries a code:
+
+  - `EXP2001`: a handler takes `@body()` and gets `undefined` although the
+    request carried a body, because no body parser handled it. The handler used
+    to fail later with an unrelated `TypeError`.
+  - `EXP3001`: validation is on, but the build emitted no decorator metadata
+    (tsx, esbuild), so the class of a handler's `@body()` is unknown and its
+    rules are not applied. The same source built with `tsc` rejects the body.
+    `@validatedBody(YourDto)` works in both.
+  - `EXP3002`: validation is on, but class-validator or class-transformer could
+    not be loaded, so values are accepted unchecked.
+
+  The warnings are off in production (`NODE_ENV=production`), and
+  `EXPRESSOTS_DEV_WARNINGS=off` turns them off anywhere. Nothing else changes:
+  the same requests are accepted and rejected as before.
+
+  `@expressots/core` exports `devWarning()` and `devWarningsEnabled()` for
+  packages that build on the framework.
+
+- ab2f1e8: Dependency-injection errors now say who asked and what to change.
+
+  - An unbound dependency (`No matching bindings found for serviceIdentifier: X`)
+    now names the class and constructor argument or property that asked for it,
+    shows the dependency chain when it is more than one step, and says how to
+    fix it. Code `EXP1001`.
+  - A constructor parameter the container cannot type
+    (`Missing required @inject or @multiInject annotation`) now explains why it
+    happens, including the case where the code works when compiled with `tsc`
+    and fails under `tsx`, and says what to add. Code `EXP1002`.
+
+  The first line of each message is unchanged. Both errors are now instances of
+  the new `FrameworkError` class, which carries the code as `error.code`.
+
+  New exports: `FrameworkError`, `formatFrameworkError`, `frameworkErrorCodes`
+  and their types.
+
+- 52ef21a: Error responses name a problem type the project can publish a page for.
+
+  The `type` member of an error response pointed at `expressots.dev` (27
+  places) and `expressots.com` (4). The project owns neither domain, and neither
+  answers. Every type now lives under the documentation site:
+  `https://doc.expresso-ts.com/docs/errors/<name>`.
+
+  - **A value changes.** A client that compares `type` against the old address
+    has to compare against the new one. The names after `/errors/` are the same,
+    with one exception: validation responses in the `rfc7807` format used
+    `…/errors/validation` and now use `…/errors/validation-failed`, like every
+    other validation error.
+  - An `AppError` created with a status code that has no page of its own (402,
+    418, 429, 503 and the like) used to get `…/errors/<status>`. It now gets
+    `about:blank`, which is what RFC 9457 names for a problem that says no more
+    than its status code, and which is never a dead link. Statuses 400, 401,
+    403, 404, 409, 415, 422 and 500 get their named type.
+  - `errorTypeUri(name)`, `errorTypeUriForStatus(status)`, `ERROR_TYPE_BASE_URI`
+    and `ERROR_TYPE_BLANK` are exported from `@expressots/core`, for a filter or
+    handler that builds its own problem document.
+
+  A type passed explicitly (`new AppError(message, status, service, { type })`)
+  is sent unchanged.
+
+- faa616a: `EXPRESSOTS_LOG=json` makes the framework write one JSON object per line in any environment.
+
+  Until now JSON output was tied to production, and getting it in development
+  meant editing the logger's configuration. The variable is set by whoever runs
+  the process, a CI job or a coding agent included, and nothing in the project
+  changes. It wins over the logger's configuration, `ConsoleTransport.forDevelopment()`
+  included.
+
+  With it:
+
+  - log lines are the same JSON the logger writes in production, with no colour
+    codes;
+  - the startup banner is one line, `ExpressoTS v4.4.0 started on port 3000`,
+    with the banner's facts (environment, port, counts of controllers, providers
+    and routes, startup time, memory) as fields;
+  - a line about a framework error or a development warning carries its code as
+    a field of its own, e.g. `"code":"EXP2001"`. Production JSON lines gain the
+    same field.
+
+  Also fixed: the startup banner wrote colour codes even when its output was not
+  a terminal, in production too, where they ended up in collected logs. It now
+  follows the rule the logger follows: no colour under `NO_COLOR`, in production,
+  or when output is piped; colour at a terminal or under `FORCE_COLOR`.
+
+  Not covered: an error that no handler catches is still printed by Express as a
+  plain stack trace.
+
+- 6f73411: An application serves the controllers its modules list, and only those.
+
+  Until now every class decorated with `@controller` was served as soon as its file was loaded, whether or not a module given to `configContainer()` listed it. The module list had no say in which routes existed.
+
+  **This can stop an application from starting after the upgrade.** If a controller is loaded and no module lists it, the start is refused with `EXP4002`, which names the controller. Its routes would otherwise have turned into 404s without a word. There are three ways out, and the message gives all three:
+
+  - Add the controller to a module: `CreateModule([UserController])`, and give that module to `configContainer()`. This is what the templates, the examples and `expressots generate` have always done, so an application built that way is not affected.
+  - `configContainer(modules, { controllers: "listed" })`: serve the listed controllers and leave any other loaded controller out, without complaint. For a process that loads the controllers of more than one application, such as a test file that builds two.
+  - `configContainer(modules, { controllers: "discovered" })`: serve every loaded controller, as before.
+
+  `expressots check` reports the refusal with its code, so it can be caught in CI before a deploy.
+
+  `getModuleControllers(module)` is exported from `@expressots/core` and returns the controllers a module lists.
+
+- 2d6e166: A start no longer stops another process to take its port, except in development.
+
+  When the port was taken, every start looked up the processes using it and
+  killed one, in every environment. Two things were wrong with that.
+
+  - **It ran in production.** A second service on the same host and port, or the
+    instance a deployment was about to replace, was killed without a word.
+  - **It did not look for the listener.** The lookup returned every process with
+    a socket on that port number, including a client with a connection to it: a
+    browser with the application open, or a process talking to another host's
+    service on the same port number.
+
+  Now:
+
+  - Only a process that **listens** on the port is ever stopped.
+  - That happens only in **development** (environment `development` or `local`,
+    and never with `NODE_ENV=production`), where the process on the port is
+    almost always the previous run a hot reload left behind.
+  - Anywhere else the start fails, the other process keeps running, and the
+    error says who holds the port and what to do:
+
+  ```text
+  Port 3000 is in use by process 48213.
+    Why: outside development the framework does not stop another process to take its port, and this is production.
+    Fix: stop that process, or start on another port, for example PORT=3001.
+    Code: EXP4001
+  ```
+
+  **If a deployment relied on the new instance killing the old one,** stop the
+  old instance first. Process managers and container platforms already do.
+
+- 66923e4: One shape for an error response: an RFC 9457 problem document.
+
+  A failed request was answered in three shapes, depending on what caught the
+  error: Express's HTML page, `{ code, error }` from the built-in handler, and a
+  problem document for a few specific failures.
+
+  **Opt in for every environment.** `setErrorHandler` takes a new option:
+
+  ```ts
+  this.Middleware.setErrorHandler({ problemJson: true });
+  ```
+
+  With it, an error a handler throws, an error no exception filter handled, a
+  request for a missing route and a request that fails validation are all sent as
+  `application/problem+json`:
+
+  ```json
+  {
+    "type": "https://doc.expresso-ts.com/docs/errors/not-found",
+    "title": "Not Found",
+    "status": 404,
+    "detail": "User 42 not found",
+    "instance": "/users/42",
+    "code": 404,
+    "error": "User 42 not found"
+  }
+  ```
+
+  - `code` and `error` are the two members of the response the built-in handler
+    sent before, kept so a client that reads them keeps working. The media type
+    is what changes, which is why this is opt-in.
+  - An unexpected error is answered with 500 and logged through the framework's
+    logger. Its message is sent as `detail` outside production only; in
+    production `detail` is a fixed sentence.
+  - A malformed request body is answered with 400, not 500: an error from
+    middleware keeps the status it carries.
+  - Without the option, `setErrorHandler()` answers exactly as before.
+
+  **A default that changes outside production.** An application that registers no
+  error handler answered an uncaught error with Express's HTML page, stack trace
+  included. Outside production it now answers with a problem document that
+  carries the same information as data: the error's message in `detail` and its
+  stack trace in `stack`. The error is logged through the framework's logger, so
+  it follows the log format, `EXPRESSOTS_LOG=json` included. A development
+  warning (`EXP2002`) says once that production does not behave this way.
+
+  A missing route outside production was already answered with a problem-shaped
+  body; it is now sent as `application/problem+json` instead of
+  `application/json`.
+
+  **Production is unchanged** for an application that registers no error handler:
+  Express's page, as before. That default changes in 5.0.0.
+
+  **Codes.** Problem documents for failures the framework detects carry an
+  `errorCode`: `EXP2002` (unhandled error), `EXP2003` (route not found),
+  `EXP2004` (unsupported media type) and, with `problemJson`, `EXP3003`
+  (validation failed).
+
+  `problemFromError`, `sendProblem`, `statusOfError`, `statusTitle`,
+  `problemInstance` and `PROBLEM_JSON` are exported from `@expressots/core` for
+  a custom handler or filter that wants the same document.
+
+- e653f28: Print the full startup banner only for a person at a terminal.
+
+  - The default banner style in development is now `full` only when standard
+    output is a TTY and `NODE_ENV` is not `test`. Otherwise it is `compact`:
+    four log lines, about 0.7 KB, where the full banner was about 3.4 KB. This
+    is what a CI job, a log file or a coding agent running the app now gets.
+    An explicit `style` passed to `setBanner()` still wins.
+  - An application started without `bootstrap()`, such as one under
+    `createTestApp`, is now named by `NODE_ENV` in its startup output. A test
+    run reads `Environment: test`; it used to read `development`. Only the
+    printed label changes: `isDevelopment()` and Express's `env` setting are as
+    before.
+
+  New export: `isInteractiveTerminal()`. `getDefaultBannerConfig()` and
+  `resolveBannerConfig()` take an optional `interactive` argument.
+
+- Errors that say what to change, check and inspect, one JSON error shape.
+- be2b6b0: `@validatedBody(schema)` applies its schema: zod and yup included, and without further setup.
+
+  A decorator that names a schema says the value is validated. In three cases it
+  was not, and nothing said so.
+
+  - **A zod or yup object schema was never recorded.** The decorator took it for
+    an options object, because both libraries give an object schema a `partial`
+    method and options were recognised by `"partial" in value`.
+    `@validatedBody(z.object({ … }))` validated nothing. Options are now
+    recognised as a plain object literal whose keys are all option names.
+  - **Only class-validator had an adapter registered.** A zod or yup schema found
+    no adapter, and the value passed. The zod and yup adapters, which ship in
+    `@expressots/core`, are now registered by default. They recognise their
+    schemas by shape and load nothing until used, so this costs an application
+    without those libraries nothing. `addValidation({ adapters: [ZodValidatorAdapter] })`
+    still works and is no longer needed.
+  - **Without `this.Middleware.addValidation()` the decorators did nothing.** A
+    schema named in `@validatedBody`, `@validatedQuery`, `@validatedParam` or
+    `@validatedHeaders` is now applied either way. `addValidation()` still
+    switches on what is inferred: validation from a parameter's type, and smart
+    field detection.
+
+  A schema that no registered adapter can apply is refused instead of ignored:
+  the request is answered with 500 and the log carries `EXP3004`, the handler's
+  name and the fix (register an adapter with `addValidation({ adapters })`).
+
+  **If you upgrade and a route starts answering 400,** its `@validatedBody`
+  schema is being applied for the first time. Until now that route accepted
+  every body.
+
+- 4276516: A request is refused when its validation rules cannot be applied.
+
+  With `this.Middleware.addValidation()` on and class-validator or
+  class-transformer missing, a body typed with a class-validator class was
+  accepted unchecked. Outside production a warning (`EXP3002`) said so; in
+  production nothing did. The usual way to get there is to install
+  class-validator and forget class-transformer, which it does not depend on.
+
+  A request for a class that **declares rules** is now answered with 500 in every
+  environment, and the log names the class, the missing package and the fix:
+
+  ```text
+  CreateUserDto declares validation rules, but class-transformer could not be loaded, so the rules cannot be applied.
+    Why: accepting the value unchecked would let through what the rules forbid, so the request is refused.
+    Fix: install class-validator and class-transformer in the application.
+    Code: EXP3002
+  ```
+
+  - A class that declares no rules has nothing to apply. Its requests are served
+    as before, with the development warning.
+  - An application that has both packages installed is not affected.
+  - The failure is a server error, not a validation error: the client is not told
+    about the application's setup.
+
+  **If you upgrade and a route starts answering 500 with `EXP3002` in the log,**
+  install both packages: `npm install class-validator class-transformer`. Until
+  now that route accepted every body.
+
+### Patch Changes
+
+- 59877ed: `llms.txt` now carries the error-code table, the three most common mistakes with their fixes, and the `check` and `inspect` commands.
+
+  The file ships with `@expressots/core` and is what `expressots llms` prints, so
+  a coding tool with no access to the documentation can still look up what
+  `EXP1002` means and what to change. The `AGENTS.md` of the application
+  templates carries the same table and commands.
+
+  A test keeps the tables complete: a code added to the framework's catalogue
+  without an entry in `llms.txt` fails the build.
+
+- 8104c75: Documentation links lead to pages that exist.
+
+  Links in error messages, templates and READMEs pointed at
+  `https://expresso-ts.com/docs/…`, which answers 404 for every path. The
+  documentation is served from `https://doc.expresso-ts.com/docs/…`. Each link
+  now uses that host, and five that named a page which exists on neither were
+  repointed to the page that covers the subject (the `.env` and CI messages from
+  `bootstrap()` now lead to the environment section of the bootstrap page, for
+  example). Every resulting address was requested and answered 200.
+
+- 96e9c91: Applications built with `micro()` can answer errors as problem documents and validate a request body.
+
+  - `app.setErrorHandler({ problemJson: true })` answers every failure as an RFC 9457 problem document (`application/problem+json`), in every environment: an error a route throws, and a request for a route that does not exist. An `AppError` keeps its status and message. Any other error is answered with 500 and logged, and its message is sent outside production only. Passing a function still installs a handler of your own.
+  - `validateBody(schema)` is middleware for a route written as a function, where there is no parameter to put `@validatedBody` on: `app.post("/users", validateBody(CreateUser), (req) => ...)`. The schema is a zod schema, a yup schema or a class-validator class. A body that does not pass is answered with 400 and the list of fields that failed, and the handler does not run.
+  - With no error handler set, a micro application now answers an uncaught error with a problem document outside production, as an application class does since this release. In production it answers as before.
+  - The 404 response of a micro application carries the code `EXP2003`.
+
+  The `micro` template uses both: it calls `setErrorHandler({ problemJson: true })`, ships one validated route, and its test runs against the application the template exports.
+
+- 512eb61: `expect(response).toBeJSON()` passes for `application/problem+json`.
+
+  The matcher required the content type to contain `application/json`, so an
+  error response sent as a problem document failed it although its body is JSON.
+  It now accepts `application/json` and any media type with the `+json` suffix.
+
+- 8a08f1b: Body validation with a class-validator class now runs. It was being skipped.
+
+  With `this.Middleware.addValidation()` on, a body typed with a class-validator
+  class (`@body() dto: CreateUserDto`) was never checked against the class's
+  rules. The framework reported class-validator and class-transformer as "not
+  installed" although they were, skipped validation, and let the request through.
+
+  **What changes for an application:** a body that breaks the class's rules is
+  now answered with `400`, as documented. Requests that were wrongly accepted
+  before will start to be rejected.
+
+  What was wrong, and is fixed:
+
+  - CommonJS applications: the adapter loaded the validation adapter with a
+    dynamic `import("@expressots/core")`, which loads core's ESM build as a
+    second copy of the framework. It is now a static import.
+  - ES module applications: core's ESM build could not load any optional package
+    (class-validator, class-transformer, zod, render engines, multer), nor write
+    an in-memory database snapshot to a file, because it relied on `require` and
+    on `import.meta` read through `eval`. It now resolves packages from the
+    application in both builds.
+  - Applications tested with Jest: an application with validation on could not
+    start, because Jest refuses an `import()` made by the code it runs. The
+    import is static now, and optional packages are loaded with `require` where
+    `import()` is refused.
+  - The warning for a package that is installed but fails to load no longer says
+    "not installed": it gives the reason.
+  - `class-transformer` is declared as an optional peer dependency of
+    `@expressots/core`, next to `class-validator`. Validation needs both.
+
+  Validation is still skipped, with a warning, when one of the two packages is
+  missing. A build that does not emit decorator metadata (tsx, esbuild) still
+  cannot tell which class a body is.
+
+- Updated dependencies
+  - @expressots/shared@4.4.0
+
 ## 4.3.1
 
 ### Patch Changes
