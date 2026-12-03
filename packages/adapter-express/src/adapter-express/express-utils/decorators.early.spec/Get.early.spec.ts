@@ -58,7 +58,9 @@ describe("Get() Get method", () => {
       expect(metadataList[0]).toEqual({
         key: mockKey,
         method: "get",
-        middleware: [expect.any(Function), mockMiddleware],
+        // The method declares no typed path parameter, so nothing is
+        // put in front of the route's own middleware.
+        middleware: [mockMiddleware],
         path,
         target: mockTarget,
       });

@@ -40,9 +40,7 @@ export function controller(path: string, ...middleware: Array<Middleware>) {
   return (target: NewableFunction): void => {
     // Check for version metadata on the controller class
     const controllerVersion = Reflect.getOwnMetadata(METADATA_KEY.version, target) as
-      | string
-      | number
-      | undefined;
+      string | number | undefined;
 
     // Translate any inline regex constraints in the controller-level
     // prefix (`@controller("/users/:tenant(\\d+)")`) into a
@@ -183,8 +181,7 @@ export function Version(version: string | number) {
 
       // Also update existing metadata if it exists
       const controllerMetadata = Reflect.getOwnMetadata(METADATA_KEY.controller, target) as
-        | ControllerMetadata
-        | undefined;
+        ControllerMetadata | undefined;
 
       if (controllerMetadata) {
         controllerMetadata.version = normalizedVersion;
@@ -276,9 +273,7 @@ function enhancedHttpMethod(
   return (target: object, key: string | symbol): void => {
     // Check for version metadata on the method
     const methodVersion = Reflect.getOwnMetadata(METADATA_KEY.version, target, key) as
-      | string
-      | number
-      | undefined;
+      string | number | undefined;
 
     // Express 5 / path-to-regexp v8 dropped inline regex constraints
     // (`:id(\\d+)`). Split them out into a v8-compatible path + a
@@ -328,17 +323,68 @@ function enhancedHttpMethod(
     }
     metadataList.push(metadata);
 
-    const paramsInfo: Array<unknown> = Reflect.getMetadata("design:paramtypes", target, key) || [];
-    metadataList.forEach((m) => {
-      m.middleware.unshift((req, res, next) => {
-        req.params &&
-          Object.keys(req.params).forEach((param, idx) => {
-            const type = paramsInfo[idx];
-            req.params[param] = convertToType(req.params[param], type) as string;
-          });
-        next();
-      });
-    });
+    // This route's own conversion, and only on this route. It used to be
+    // added to every route the controller had declared so far as well, so
+    // the path parameters of a route were converted once more for each
+    // route declared after it, with that route's parameter types.
+    const convertParams = createParamConversion(target, key);
+    if (convertParams) {
+      metadata.middleware.unshift(convertParams);
+    }
+  };
+}
+
+/**
+ * Build the middleware that converts a route's path parameters to the
+ * types its own method declares for them, or nothing when no parameter
+ * needs converting.
+ *
+ * `@param("id") id: number` asks for `req.params.id` as a number, and
+ * `@param("on") on: boolean` as a boolean. Each is matched by its name.
+ * The declared type is read from the metadata the compiler emits, so a
+ * build that emits none (tsx, esbuild) converts nothing.
+ *
+ * @param target - The controller's prototype.
+ * @param key - The method the route calls.
+ */
+function createParamConversion(target: object, key: string | symbol): Middleware | undefined {
+  const types =
+    (Reflect.getMetadata("design:paramtypes", target, key) as Array<unknown> | undefined) ?? [];
+  const declared =
+    (
+      Reflect.getOwnMetadata(METADATA_KEY.controllerParameter, target.constructor) as
+        ControllerParameterMetadata | undefined
+    )?.[String(key)] ?? [];
+
+  const conversions = declared
+    .filter(
+      (parameter) =>
+        parameter.type === PARAMETER_TYPE.PARAMS &&
+        !parameter.injectRoot &&
+        parameter.parameterName !== undefined,
+    )
+    .map((parameter) => ({
+      name: parameter.parameterName as string,
+      type: types[parameter.index],
+    }))
+    .filter((conversion) => conversion.type === Number || conversion.type === Boolean);
+
+  if (conversions.length === 0) {
+    return undefined;
+  }
+
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const params = req.params as Record<string, unknown> | undefined;
+    if (params) {
+      for (const { name, type } of conversions) {
+        const value = params[name];
+        // Only what Express parsed from the path, and only once.
+        if (typeof value === "string") {
+          params[name] = convertToType(value, type);
+        }
+      }
+    }
+    next();
   };
 }
 
@@ -357,9 +403,7 @@ export function Method(
   return (target: object, key: string | symbol): void => {
     // Check for version metadata on the method
     const methodVersion = Reflect.getOwnMetadata(METADATA_KEY.version, target, key) as
-      | string
-      | number
-      | undefined;
+      string | number | undefined;
 
     // Same path-to-regexp v8 compatibility shim as `enhancedHttpMethod`.
     const split = splitPathConstraints(path);
