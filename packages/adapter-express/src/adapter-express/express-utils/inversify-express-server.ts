@@ -292,25 +292,28 @@ export class InversifyExpressServer {
     // `app.all("*", ...)` registration but without a path-to-regexp pattern,
     // so it is forward-compatible with Express 5 / path-to-regexp v8.
     this._app.use((req: Request, res: Response, next: NextFunction) => {
-      let provider: AuthProvider | undefined;
-      try {
-        provider = this._getAuthProvider();
-        if (!provider) {
-          // No user to look up, so nothing to wait for: the context is
-          // made here and the request goes on in the same tick, without
-          // a promise.
-          setHttpContext(req, this._httpContextOf(req, res, anonymousPrincipal()));
+      // With no auth provider there is no user to look up and nothing to
+      // wait for: the context is made here and the request goes on in the
+      // same tick, without a promise. The question is the one
+      // `_getCurrentUser` asks, and it is asked for every request because
+      // a provider can be bound after the server is built.
+      if (this._AuthProvider === undefined && !this._container.isBound(TYPE.AuthProvider)) {
+        try {
+          setHttpContext(req, {
+            container: this._container.createChild(),
+            request: req,
+            response: res,
+            user: anonymousPrincipal(),
+          });
+        } catch (error) {
+          next(error);
+          return;
         }
-      } catch (error) {
-        next(error);
-        return;
-      }
-      if (!provider) {
         next();
         return;
       }
 
-      this._createHttpContext(req, res, next, provider)
+      this._createHttpContext(req, res, next)
         .then((httpContext) => {
           setHttpContext(req, httpContext);
           next();
@@ -1421,41 +1424,33 @@ export class InversifyExpressServer {
     return this._validationService;
   }
 
-  /** The context of a request whose user a provider has to be asked for. */
   private async _createHttpContext(
     req: Request,
     res: Response,
     next: NextFunction,
-    authProvider: AuthProvider,
   ): Promise<HttpContext> {
-    return this._httpContextOf(req, res, await authProvider.getUser(req, res, next));
-  }
-
-  /** A request's context: a container of its own, and its user. */
-  private _httpContextOf(req: Request, res: Response, user: Principal): HttpContext {
+    const principal = await this._getCurrentUser(req, res, next);
     return {
       // We use a childContainer for each request so we can be
       // sure that the binding is unique for each HTTP request
       container: this._container.createChild(),
       request: req,
       response: res,
-      user,
+      user: principal,
     };
   }
 
-  /**
-   * The provider that says who the user of a request is, or `undefined`
-   * when the application has none: one given to the server, or one bound
-   * in the container, as `setupAuthorizationForExpress` does.
-   *
-   * Looked up for every request and not once when the server is built,
-   * because a provider can be bound after that.
-   */
-  private _getAuthProvider(): AuthProvider | undefined {
-    if (this._AuthProvider === undefined && !this._container.isBound(TYPE.AuthProvider)) {
-      return undefined;
+  private async _getCurrentUser(
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<Principal> {
+    // Check if AuthProvider is available (either via constructor or bound via setupAuthorizationForExpress)
+    if (this._AuthProvider !== undefined || this._container.isBound(TYPE.AuthProvider)) {
+      const authProvider = this._container.get<AuthProvider>(TYPE.AuthProvider);
+      return authProvider.getUser(req, res, next);
     }
-    return this._container.get<AuthProvider>(TYPE.AuthProvider);
+    return anonymousPrincipal();
   }
 
   private extractParameters(
