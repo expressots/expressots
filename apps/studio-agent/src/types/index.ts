@@ -630,8 +630,10 @@ export interface MiddlewareInfo {
  * Architecture Map renders one bounded box per module so that a 50-
  * controller app reads as a small set of feature areas rather than a
  * flat soup. Anonymous inline modules (e.g. the root one passed to
- * `configContainer([CreateModule([...])])`) are skipped — only named
- * exports are surfaced because they're the ones users reason about.
+ * `configContainer([CreateModule([...])])`) are not in `modules`, which
+ * holds the named ones the map draws a box for. They are reported apart,
+ * in `inlineModules`, so that a project that only has inline modules is
+ * not described as having none.
  */
 export interface ModuleInfo {
   /** Variable name the module is exported under (e.g. "UserModule"). */
@@ -645,6 +647,36 @@ export interface ModuleInfo {
    * `["AppController", "UserCreateController"]`.
    */
   members: string[];
+  /** Line of the `CreateModule(` call, counted from 1. */
+  line?: number;
+  /** True for a module that has no name of its own. */
+  inline?: boolean;
+}
+
+/**
+ * Middleware an application sets up by calling its middleware service:
+ * `this.Middleware.applyPreset("api")`, `this.Middleware.parse()`,
+ * `this.Middleware.setErrorHandler(...)`.
+ *
+ * These are calls, not classes, so they are not nodes of the
+ * Architecture Map and are kept out of `middleware`. They are read from
+ * the source as written: a preset is reported by its name, not by what
+ * the framework registers for it.
+ */
+export interface ConfiguredMiddlewareInfo {
+  /** What is set up: "preset api", "parse", "errorHandler", or the name of what is added. */
+  name: string;
+  /** The call as it is written, on one line. */
+  call: string;
+  filePath: string;
+  /** Line of the call, counted from 1. */
+  line: number;
+  /**
+   * `global` for what runs for every request. `registered` for a
+   * middleware given a name with `register()`, which routes pick by
+   * that name.
+   */
+  scope: "global" | "registered";
 }
 
 /** Application structure for architecture visualization */
@@ -662,6 +694,32 @@ export interface AppStructure {
   dependencies: DependencyInfo[];
   /** Discovered `CreateModule(...)` groupings — empty when the project is module-less. */
   modules: ModuleInfo[];
+  /**
+   * Modules with no name of their own, such as the one written inside
+   * `configContainer([CreateModule([...])])`. Kept apart from `modules`
+   * so the Architecture Map, which draws a box per named module, is not
+   * changed by them.
+   */
+  inlineModules?: ModuleInfo[];
+  /** What the application sets up through its middleware service. */
+  configuredMiddleware?: ConfiguredMiddlewareInfo[];
+  /**
+   * Where the project builds an application with `micro()` or
+   * `createMicroAPI()`. Such an application registers its routes and
+   * middleware by calling functions (`app.get(...)`, `app.use(...)`),
+   * which the scan does not read: it reads decorators. Recorded so a
+   * report can say so, where it would otherwise show an empty project.
+   */
+  functionApps?: FunctionAppInfo[];
+}
+
+/** A call that builds an application whose routes are registered by function calls. */
+export interface FunctionAppInfo {
+  /** The function called: `micro` or `createMicroAPI`. */
+  factory: string;
+  filePath: string;
+  /** Line of the call, counted from 1. */
+  line: number;
 }
 
 /**

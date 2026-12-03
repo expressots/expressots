@@ -37,16 +37,34 @@ export interface InspectClass {
   dependencies: Array<string>;
 }
 
+/**
+ * A middleware: a class of the project, or something the application
+ * sets up by calling its middleware service, such as
+ * `this.Middleware.applyPreset("api")`.
+ */
 export interface InspectMiddleware extends InspectClass {
-  /** Where it runs: for every request, a controller's routes, or one route. */
+  /**
+   * Where it runs: `global` for every request, `controller` for a
+   * controller's routes, `route` for one route, `registered` for a
+   * middleware given a name that routes pick it by.
+   */
   scope: string;
   /** Controllers it is attached to in their decorators. */
   appliesTo: Array<string>;
+  /** For what the application sets up by a call: the call as written. */
+  call?: string;
+  /** Line of that call. */
+  line?: number;
 }
 
 export interface InspectModule {
+  /** The module's name, or `(inline)` for one that has none. */
   name: string;
   file: string;
+  /** Line of its `CreateModule(` call. */
+  line?: number;
+  /** True for a module with no name, as in `configContainer([CreateModule([...])])`. */
+  inline?: boolean;
   /** Classes the module lists, nested modules expanded. */
   members: Array<string>;
 }
@@ -90,6 +108,13 @@ export interface InspectReport {
   middleware: Array<InspectMiddleware>;
   modules: Array<InspectModule>;
   dependencies: Array<InspectDependency>;
+  /**
+   * What the project holds that the report does not show, in words.
+   * Absent when there is nothing to say. Present for an application
+   * built with `micro()`, whose routes are registered by function calls
+   * that the scan does not read.
+   */
+  notRead?: Array<string>;
 }
 
 export interface InspectReportOptions {
@@ -172,6 +197,62 @@ export function buildInspectReport(
       .map((edge) => edge.target)
       .sort();
 
+  // By name, and for two of one name by where they are written.
+  const byNameThenPlace = <
+    T extends { name: string; file: string; line?: number },
+  >(
+    a: T,
+    b: T,
+  ): number =>
+    a.name.localeCompare(b.name) ||
+    a.file.localeCompare(b.file) ||
+    (a.line ?? 0) - (b.line ?? 0);
+
+  // Middleware is of two kinds: the project's own classes, and what the
+  // application sets up by calling its middleware service. A project
+  // that only does the second still has middleware.
+  const middleware: Array<InspectMiddleware> = [
+    ...structure.middleware.map((item) => ({
+      ...describe(item),
+      scope: item.scope,
+      appliesTo: attachedTo(item.name),
+    })),
+    ...(structure.configuredMiddleware ?? []).map((item) => ({
+      name: item.name,
+      file: relative(item.filePath),
+      dependencies: [],
+      scope: item.scope,
+      appliesTo: [],
+      call: item.call,
+      line: item.line,
+    })),
+  ].sort(byNameThenPlace);
+
+  // Modules too: the ones with a name, and the ones written where they
+  // are used, which is how a new application declares its only module.
+  const modules: Array<InspectModule> = [
+    ...structure.modules,
+    ...(structure.inlineModules ?? []),
+  ]
+    .map((module) => ({
+      name: module.name,
+      file: relative(module.filePath),
+      ...(module.line !== undefined && { line: module.line }),
+      ...(module.inline && { inline: true }),
+      members: [...module.members],
+    }))
+    .sort(byNameThenPlace);
+
+  // A report of an application built with micro() would be all zeroes
+  // and read as "nothing here". Say what is there and is not read.
+  const notRead = (structure.functionApps ?? [])
+    .map((app) => ({ ...app, file: relative(app.filePath) }))
+    .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
+    .map(
+      (app) =>
+        `${app.file}:${app.line} builds an application with ${app.factory}(). The routes and middleware it registers by calling functions, such as app.get() and app.use(), are not read and are not in this report.`,
+    );
+
   return {
     schemaVersion: 1,
     source: "static",
@@ -182,8 +263,8 @@ export function buildInspectReport(
       routes: routes.length,
       services: structure.services.length,
       providers: structure.providers.length,
-      middleware: structure.middleware.length,
-      modules: structure.modules.length,
+      middleware: middleware.length,
+      modules: modules.length,
       dependencies: dependencies.length,
     },
     routes,
@@ -195,21 +276,10 @@ export function buildInspectReport(
       .sort(byName),
     services: structure.services.map(describe).sort(byName),
     providers: structure.providers.map(describe).sort(byName),
-    middleware: structure.middleware
-      .map((item) => ({
-        ...describe(item),
-        scope: item.scope,
-        appliesTo: attachedTo(item.name),
-      }))
-      .sort(byName),
-    modules: structure.modules
-      .map((module) => ({
-        name: module.name,
-        file: relative(module.filePath),
-        members: [...module.members],
-      }))
-      .sort(byName),
+    middleware,
+    modules,
     dependencies,
+    ...(notRead.length > 0 && { notRead }),
   };
 }
 
@@ -264,17 +334,30 @@ export function formatInspectReport(report: InspectReport): string {
   if (report.middleware.length > 0) {
     lines.push("", "Middleware");
     for (const item of report.middleware) {
-      lines.push(
-        `  ${item.name}  (${item.scope}${item.appliesTo.length ? `: ${item.appliesTo.join(", ")}` : ""})`,
-      );
+      // A call is shown with where it is written: that is where to
+      // change it. A class is shown with what it is attached to.
+      const detail = item.call
+        ? `, ${item.file}:${item.line}`
+        : item.appliesTo.length
+          ? `: ${item.appliesTo.join(", ")}`
+          : "";
+      lines.push(`  ${item.name}  (${item.scope}${detail})`);
     }
   }
 
   if (report.modules.length > 0) {
     lines.push("", "Modules");
     for (const module of report.modules) {
-      lines.push(`  ${module.name}: ${module.members.join(", ") || "(empty)"}`);
+      const name = module.inline
+        ? `(inline, ${module.file}:${module.line})`
+        : module.name;
+      lines.push(`  ${name}: ${module.members.join(", ") || "(empty)"}`);
     }
+  }
+
+  if (report.notRead?.length) {
+    lines.push("", "Not in this report");
+    for (const note of report.notRead) lines.push(`  ${note}`);
   }
 
   return lines.join("\n");

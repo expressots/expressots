@@ -226,6 +226,7 @@ describe("the inspect report", () => {
       {
         name: "UserModule",
         file: "src/user/user.module.ts",
+        line: 5,
         members: ["UserController"],
       },
     ]);
@@ -282,8 +283,321 @@ describe("the inspect report of an empty project", () => {
       dependencies: 0,
     });
     expect(report).not.toHaveProperty("globalPrefix");
+    // Nothing is there and unread, so there is nothing to say.
+    expect(report).not.toHaveProperty("notRead");
     expect(formatInspectReport(report)).toBe(
       "0 controllers, 0 routes, 0 services, 0 providers, 0 middleware, 0 modules. Read from ./src; nothing was run.",
     );
+  });
+});
+
+/**
+ * An application as `expressots new` makes it: its one module is written
+ * where it is given to the container, and its middleware is set up by
+ * calls on the middleware service. Neither is a named module or a
+ * middleware class, and the report used to say the project had none of
+ * either.
+ */
+const SCAFFOLDED: Record<string, string> = {
+  "src/app.ts": `
+import { AppExpress } from "@expressots/adapter-express";
+import { AppContainer, CreateModule } from "@expressots/core";
+import cors from "cors";
+import { AppController } from "./app.controller";
+import { RequestIdMiddleware } from "./request-id.middleware";
+import { FeatureModule } from "./feature/feature.module";
+
+/**
+ * The application.
+ *
+ * @example
+ * this.Middleware.applyPreset("web");
+ * this.configContainer([CreateModule([Documented])]);
+ */
+export class App extends AppExpress {
+    private readonly container: AppContainer = this.configContainer([
+        CreateModule([
+            AppController,
+            FeatureModule,
+        ]),
+    ]);
+
+    globalConfiguration(): void {
+        this.setGlobalRoutePrefix("/api");
+    }
+
+    async configureServices(): Promise<void> {
+        this.Middleware.applyPreset("api");
+        // this.Middleware.parse();
+        this.Middleware.add(new RequestIdMiddleware());
+        this.Middleware.add(cors({ origin: "https://example.com" }));
+        this.Middleware.add((req, res, next) => next());
+        this.Middleware.register("auth", verifyToken);
+        this.Middleware.when(process.env.NODE_ENV !== "production", () =>
+            this.Middleware.logger({ implementation: "morgan" }),
+        );
+        this.Middleware.setErrorHandler({ problemJson: true });
+    }
+}
+`,
+  "src/app.controller.ts": `
+import { controller, Get } from "@expressots/adapter-express";
+
+@controller("/")
+export class AppController {
+  @Get("/")
+  welcome() {
+    return { message: "hello" };
+  }
+}
+`,
+  "src/request-id.middleware.ts": `
+import { ExpressoMiddleware, provide } from "@expressots/core";
+
+@provide(RequestIdMiddleware)
+export class RequestIdMiddleware extends ExpressoMiddleware {
+  use(req: unknown, res: unknown, next: () => void): void {
+    next();
+  }
+}
+`,
+  "src/feature/feature.module.ts": `
+import { CreateModule } from "@expressots/core";
+import { FeatureController } from "./feature.controller";
+import { FeatureService } from "./feature.service";
+
+export const FeatureModule = CreateModule([
+  FeatureController,
+  FeatureService,
+]);
+`,
+  "src/feature/feature.controller.ts": `
+import { controller, Get } from "@expressots/adapter-express";
+
+@controller("/feature")
+export class FeatureController {
+  @Get("/")
+  list() {
+    return [];
+  }
+}
+`,
+  "src/feature/feature.service.ts": `
+import { provide } from "@expressots/core";
+
+@provide(FeatureService)
+export class FeatureService {}
+`,
+};
+
+describe("the inspect report of an application as a template makes it", () => {
+  let cwd: string;
+  let report: InspectReport;
+
+  beforeAll(async () => {
+    cwd = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "inspect-scaffolded-")),
+    );
+    for (const [file, source] of Object.entries(SCAFFOLDED)) {
+      fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+      fs.writeFileSync(path.join(cwd, file), source);
+    }
+    const src = path.join(cwd, "src");
+    const scanner = new RouteScanner(src);
+    const structure = await scanner.scan();
+    const globalPrefix = detectGlobalPrefix(src);
+    report = buildInspectReport(structure, {
+      src: "./src",
+      cwd,
+      globalPrefix,
+      routes: applyGlobalPrefix(scanner.getRoutes(), globalPrefix),
+    });
+  });
+
+  afterAll(() => {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("counts the module written inside configContainer() and the middleware set up by calls", () => {
+    expect(report.summary.modules).toBe(2);
+    expect(report.summary.middleware).toBe(7);
+  });
+
+  it("lists the module with no name beside the named one, with a named module in its list expanded", () => {
+    expect(report.modules).toEqual([
+      {
+        name: "(inline)",
+        file: "src/app.ts",
+        line: 18,
+        inline: true,
+        members: ["AppController", "FeatureController", "FeatureService"],
+      },
+      {
+        name: "FeatureModule",
+        file: "src/feature/feature.module.ts",
+        line: 6,
+        members: ["FeatureController", "FeatureService"],
+      },
+    ]);
+  });
+
+  it("lists what the middleware service is asked to set up, as the calls are written", () => {
+    expect(report.middleware.filter((item) => item.call)).toEqual([
+      {
+        name: "auth",
+        file: "src/app.ts",
+        dependencies: [],
+        scope: "registered",
+        appliesTo: [],
+        call: 'Middleware.register("auth", verifyToken)',
+        line: 34,
+      },
+      {
+        name: "cors",
+        file: "src/app.ts",
+        dependencies: [],
+        scope: "global",
+        appliesTo: [],
+        call: 'Middleware.add(cors({ origin: "https://example.com" }))',
+        line: 32,
+      },
+      {
+        name: "custom",
+        file: "src/app.ts",
+        dependencies: [],
+        scope: "global",
+        appliesTo: [],
+        call: "Middleware.add((req, res, next) => next())",
+        line: 33,
+      },
+      {
+        name: "errorHandler",
+        file: "src/app.ts",
+        dependencies: [],
+        scope: "global",
+        appliesTo: [],
+        call: "Middleware.setErrorHandler({ problemJson: true })",
+        line: 38,
+      },
+      {
+        name: "logger",
+        file: "src/app.ts",
+        dependencies: [],
+        scope: "global",
+        appliesTo: [],
+        call: 'Middleware.logger({ implementation: "morgan" })',
+        line: 36,
+      },
+      {
+        name: "preset api",
+        file: "src/app.ts",
+        dependencies: [],
+        scope: "global",
+        appliesTo: [],
+        call: 'Middleware.applyPreset("api")',
+        line: 29,
+      },
+    ]);
+  });
+
+  it("says a middleware class handed to add() runs for every request, and lists it once", () => {
+    expect(
+      report.middleware.filter((item) => item.name === "RequestIdMiddleware"),
+    ).toEqual([
+      {
+        name: "RequestIdMiddleware",
+        file: "src/request-id.middleware.ts",
+        dependencies: [],
+        scope: "global",
+        appliesTo: [],
+      },
+    ]);
+  });
+
+  it("takes nothing from a comment: not the call that is commented out, not the example in the doc comment", () => {
+    const names = report.middleware.map((item) => item.name);
+    expect(names).not.toContain("parse");
+    expect(names).not.toContain("preset web");
+    expect(report.modules.flatMap((module) => module.members)).not.toContain(
+      "Documented",
+    );
+  });
+
+  it("lists a conditional setup once, where the middleware is set up", () => {
+    expect(
+      report.middleware.filter((item) => item.name === "conditional"),
+    ).toEqual([]);
+  });
+
+  it("reads the same for a person", () => {
+    const text = formatInspectReport(report).split("\n");
+    expect(text[0]).toBe(
+      "2 controllers, 2 routes, 1 service, 0 providers, 7 middleware, 2 modules. Read from ./src; nothing was run.",
+    );
+    expect(text.slice(text.indexOf("Middleware"))).toEqual([
+      "Middleware",
+      "  auth  (registered, src/app.ts:34)",
+      "  cors  (global, src/app.ts:32)",
+      "  custom  (global, src/app.ts:33)",
+      "  errorHandler  (global, src/app.ts:38)",
+      "  logger  (global, src/app.ts:36)",
+      "  preset api  (global, src/app.ts:29)",
+      "  RequestIdMiddleware  (global)",
+      "",
+      "Modules",
+      "  (inline, src/app.ts:18): AppController, FeatureController, FeatureService",
+      "  FeatureModule: FeatureController, FeatureService",
+    ]);
+  });
+});
+
+describe("the inspect report of an application built with micro()", () => {
+  let cwd: string;
+  let report: InspectReport;
+
+  beforeAll(async () => {
+    cwd = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "inspect-micro-")),
+    );
+    fs.mkdirSync(path.join(cwd, "src"));
+    fs.writeFileSync(
+      path.join(cwd, "src", "api.ts"),
+      `
+import { micro } from "@expressots/adapter-express";
+
+export const app = micro({ logger: false });
+
+app.setErrorHandler({ problemJson: true });
+app.get("/", () => "Hello");
+app.get("/health", () => ({ status: "ok" }));
+`,
+    );
+    const src = path.join(cwd, "src");
+    const scanner = new RouteScanner(src);
+    report = buildInspectReport(await scanner.scan(), {
+      src: "./src",
+      cwd,
+      routes: scanner.getRoutes(),
+    });
+  });
+
+  afterAll(() => {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it("says that the application's routes are not read, where it would only show zeroes", () => {
+    expect(report.summary.routes).toBe(0);
+    expect(report.notRead).toEqual([
+      "src/api.ts:4 builds an application with micro(). The routes and middleware it registers by calling functions, such as app.get() and app.use(), are not read and are not in this report.",
+    ]);
+  });
+
+  it("says it to a person too, after the counts", () => {
+    expect(formatInspectReport(report).split("\n")).toEqual([
+      "0 controllers, 0 routes, 0 services, 0 providers, 0 middleware, 0 modules. Read from ./src; nothing was run.",
+      "",
+      "Not in this report",
+      "  src/api.ts:4 builds an application with micro(). The routes and middleware it registers by calling functions, such as app.get() and app.use(), are not read and are not in this report.",
+    ]);
   });
 });
