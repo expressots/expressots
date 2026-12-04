@@ -1,0 +1,31 @@
+# Worker for the bindings acceptance suite, built on @expressots/micro, with
+# the bindings of the adapter's fixture. No compatibility_flags: the Worker
+# needs no nodejs_compat.
+name = "expressots-micro-bindings-fixture"
+main = "src/worker.ts"
+compatibility_date = "2026-07-29"
+
+[[kv_namespaces]]
+binding = "SETTINGS"
+id = "00000000000000000000000000000001"
+
+[[kv_namespaces]]
+binding = "QUEUE_RESULTS"
+id = "00000000000000000000000000000002"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "expressots-micro-bindings-fixture"
+database_id = "00000000-0000-0000-0000-000000000001"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "expressots-micro-bindings-fixture"
+
+[[queues.producers]]
+binding = "JOBS"
+queue = "expressots-micro-bindings-jobs"
+
+[[queues.consumers]]
+queue = "expressots-micro-bindings-jobs"
+max_batch_timeout = 1

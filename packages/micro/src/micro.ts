@@ -57,7 +57,7 @@ export interface RouteContext<TEnv = unknown> {
    * The request body, read once and parsed by its `Content-Type`: JSON, a
    * form (an object, a repeated field becoming an array), text, or bytes
    * (`Uint8Array`). `undefined` when there is no body. A malformed JSON body
-   * is answered with 400.
+   * is answered with 400, and one over {@link MicroOptions.maxBodySize} with 413.
    */
   body<T = unknown>(): Promise<T>;
   /** Values a middleware leaves for the handlers after it. */
@@ -133,6 +133,12 @@ export interface MicroOptions {
    * and `"production"` on Cloudflare Workers and runtimes with no `process`.
    */
   environment?: string;
+  /**
+   * The largest body `ctx.body()` reads, in bytes; a larger one is answered
+   * with 413. Defaults to 1 MiB. `0` reads any size, which on Workers lets one
+   * request use up the isolate's 128 MB.
+   */
+  maxBodySize?: number;
 }
 
 /**
@@ -202,26 +208,71 @@ function parseQuery(params: URLSearchParams): Query {
   return query;
 }
 
-async function readBody(request: Request): Promise<unknown> {
+/** Default of {@link MicroOptions.maxBodySize}: 1 MiB, as the Cloudflare adapter has. */
+const DEFAULT_MAX_BODY_SIZE = 1024 * 1024;
+
+function tooLarge(limit: number): HttpError {
+  return new HttpError(413, `The request body is larger than ${limit} bytes.`, {
+    details: { limit },
+  });
+}
+
+/**
+ * Read a body, stopping at `limit` bytes (0 for none): refused from its
+ * declared length before a byte is read, and counted as it streams when it
+ * declares none.
+ */
+async function readBytes(
+  body: ReadableStream<Uint8Array>,
+  declared: number,
+  limit: number,
+): Promise<Uint8Array> {
+  if (limit > 0 && declared > limit) throw tooLarge(limit);
+  const reader = body.getReader();
+  const chunks: Array<Uint8Array> = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (limit > 0 && total > limit) {
+      await reader.cancel();
+      throw tooLarge(limit);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function readBody(request: Request, limit: number): Promise<unknown> {
   if (request.body === null) return undefined;
-  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  const contentType = request.headers.get("content-type") ?? "";
+  const type = contentType.split(";")[0].trim().toLowerCase();
+  const declared = Number(request.headers.get("content-length"));
+  const bytes = await readBytes(request.body, Number.isFinite(declared) ? declared : 0, limit);
+  if (bytes.byteLength === 0) return undefined;
+  // Text is decoded from the bytes: workerd warns that `text()` on a form
+  // body may corrupt it.
+  const text = (): string => new TextDecoder().decode(bytes);
 
   if (type === "application/json" || type.endsWith("+json")) {
-    const text = await request.text();
-    if (text === "") return undefined;
     try {
-      return JSON.parse(text);
+      return JSON.parse(text());
     } catch {
       throw new HttpError(400, "The request body is not valid JSON.");
     }
   }
   if (type === "application/x-www-form-urlencoded") {
-    // Decoded from bytes: workerd warns that `text()` on a form body may corrupt it.
-    const text = new TextDecoder().decode(await request.arrayBuffer());
-    return parseQuery(new URLSearchParams(text));
+    return parseQuery(new URLSearchParams(text()));
   }
   if (type === "multipart/form-data") {
-    const form = await request.formData();
+    const form = await new Response(bytes, { headers: { "content-type": contentType } }).formData();
     const fields: Record<string, unknown> = {};
     form.forEach((value, key) => {
       const existing = fields[key];
@@ -231,9 +282,8 @@ async function readBody(request: Request): Promise<unknown> {
     });
     return fields;
   }
-  if (type.startsWith("text/")) return request.text();
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  return bytes.byteLength > 0 ? bytes : undefined;
+  if (type.startsWith("text/")) return text();
+  return bytes;
 }
 
 function environmentOf(options: MicroOptions): string {
@@ -267,6 +317,7 @@ function environmentOf(options: MicroOptions): string {
 export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv> {
   const prefix = joinPath(options.globalPrefix ?? "", "");
   const production = environmentOf(options) === "production";
+  const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
   const stack: Array<Layer<TEnv>> = [];
   let errorHandler: ErrorHandler<TEnv> | undefined;
 
@@ -362,7 +413,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         if (executionContext) executionContext.waitUntil(promise);
         else promise.catch((error) => console.error("[micro] waitUntil promise failed", error));
       },
-      body: <T>() => (body ??= readBody(request)) as Promise<T>,
+      body: <T>() => (body ??= readBody(request, maxBodySize)) as Promise<T>,
       state: {},
     };
 

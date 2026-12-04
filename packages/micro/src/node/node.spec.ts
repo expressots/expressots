@@ -79,6 +79,25 @@ describe("the Node adapter", () => {
     expect(JSON.parse(answer.body.toString())).toEqual({ name: "Ada" });
   });
 
+  it("refuses a body over the limit from its declared length", async () => {
+    let read = false;
+    const app = micro({ maxBodySize: 8 }).post("/echo", async (request, ctx) => {
+      const body = await ctx.body();
+      read = true;
+      return { body };
+    });
+    server = await serve(app, { port: 0, hostname: "127.0.0.1" });
+    const answer = await exchange(server, {
+      method: "POST",
+      path: "/echo",
+      headers: { "content-type": "text/plain" },
+      body: Buffer.from("0123456789"),
+    });
+    expect(answer.status).toBe(413);
+    expect(answer.headers["content-type"]).toBe("application/problem+json");
+    expect(read).toBe(false);
+  });
+
   it("writes each Set-Cookie header separately", async () => {
     const app = micro().get("/login", () => {
       const headers = new Headers();

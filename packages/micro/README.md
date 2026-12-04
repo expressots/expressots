@@ -35,7 +35,7 @@ What a handler returns is the response:
 | a `ReadableStream`, `Blob`, `ArrayBuffer` or typed array | the body, streamed                                               |
 | anything else                                            | JSON                                                             |
 
-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, and `body()`, which reads the body once and parses it by its `Content-Type`.
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit.
 
 Paths match as Express matches them: in any case, with or without a trailing slash. `:name` is a parameter, also inside a segment (`/files/:name.:ext`), and `*name` as the last segment is the rest of the path. `app.routes()` lists the routes.
 
@@ -71,6 +71,27 @@ The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node
 ```ts
 export default { fetch: app.handler };
 ```
+
+On Workers, `@expressots/micro/cloudflare` gives typed tokens for KV, D1, R2 and Queue bindings, resolved from the env of the request being answered:
+
+```ts
+import { cloudflareBindings, servicesOf } from "@expressots/micro/cloudflare";
+
+interface Env {
+  SETTINGS: KVNamespace;
+}
+
+const Settings = cloudflareBindings<Env>().kv("SETTINGS");
+
+const app = micro<Env>();
+app.get("/theme", async (request, ctx) => ({
+  theme: await servicesOf(ctx.env).get(Settings).get("theme"),
+}));
+
+export default { fetch: app.handler };
+```
+
+A token names a binding of the right kind, or the code does not compile. A Worker built this way needs no `nodejs_compat` flag. `cloudflareAdapter` in `@expressots/adapter-express` is unchanged.
 
 **Node:**
 
