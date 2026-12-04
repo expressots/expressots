@@ -93,11 +93,20 @@ function createMicroFixture(): string {
 					"example:full-di-api":
 						"tsx examples/full-di-api.example.ts",
 				},
+				dependencies: {
+					"@expressots/adapter-express": "4.1.1",
+					"@expressots/core": "4.1.1",
+					"@expressots/shared": "4.1.1",
+					express: "5.2.1",
+					zod: "^4.6.7",
+				},
 				devDependencies: {
 					"@expressots/cli": "4.1.1",
 					"@expressots/studio": "4.1.1",
 					"@expressots/studio-agent": "4.1.1",
 					tsx: "4.21.0",
+					"@types/express": "5.0.6",
+					"@types/node": "25.0.3",
 				},
 			},
 			null,
@@ -131,13 +140,8 @@ describe("applyCloudflareTarget", () => {
 				'name = "my-worker"',
 				'main = "src/api.ts"',
 				'compatibility_date = "2026-07-29"',
-				'compatibility_flags = ["nodejs_compat"]',
-				"",
-				"# express -> body-parser -> iconv-lite bundles ~485 KiB of encoding",
-				"# tables that this target never executes, because the adapter parses",
-				"# request bodies and Express's body middleware is disabled. The same",
-				"# alias is repeated in vitest.config.mts, which does not read this file.",
-				'alias = { "iconv-lite" = "./src/shims/iconv-lite.cjs" }',
+				"# No compatibility_flags: @expressots/micro uses only the Web APIs",
+				"# workerd provides, so the Worker needs no nodejs_compat.",
 				"",
 			].join("\n"),
 		);
@@ -146,21 +150,20 @@ describe("applyCloudflareTarget", () => {
 			path.join(targetDir, "src", "api.ts"),
 			"utf8",
 		);
-		expect(api).toContain("cloudflareAdapter");
-		expect(api).toContain("cloudflareAdapter(app.getApp())");
-		expect(api).not.toContain("autoParseJson");
+		expect(api).toContain("export default { fetch: app.handler };");
+		expect(api).not.toContain("cloudflareAdapter");
+		expect(api).not.toMatch(/from "express"|adapter-express/);
 		expect(api).not.toContain("app.listen");
 
 		const workerTest = fs.readFileSync(
 			path.join(targetDir, "test", "api.spec.ts"),
 			"utf8",
 		);
-		// The suite must run inside workerd, not Node: undici hides the
-		// body-parser failures and invents a 204 failure of its own.
+		// The suite must run inside workerd, the runtime the Worker ships to.
 		expect(workerTest).toContain('import { SELF } from "cloudflare:test";');
 		expect(workerTest).toContain('from "vitest"');
 		expect(workerTest).toContain('SELF.fetch("https://example.com/")');
-		expect(workerTest).toContain("content-length");
+		expect(workerTest).toContain("application/problem+json");
 		expect(workerTest).not.toContain('import worker from "../src/api"');
 		expect(workerTest).not.toContain("micro(");
 		expect(workerTest).not.toContain(".listen(");
@@ -183,12 +186,15 @@ describe("applyCloudflareTarget", () => {
 		expect(pkg.devDependencies["@expressots/studio"]).toBeUndefined();
 		expect(pkg.devDependencies["@expressots/studio-agent"]).toBeUndefined();
 		expect(pkg.engines.node).toBe(">=22.0.0");
+		// The Worker depends on @expressots/micro alone, at the version of the
+		// release the template was fetched for.
+		expect(pkg.dependencies).toEqual({ "@expressots/micro": "4.1.1" });
 
 		const readme = fs.readFileSync(
 			path.join(targetDir, "README.md"),
 			"utf8",
 		);
-		expect(readme.match(/## Cloudflare Workers/g)).toHaveLength(1);
+		expect(readme.match(/^# ExpressoTS Cloudflare Worker$/gm)).toHaveLength(1);
 	});
 
 	it("formats the generated Worker entrypoint", () => {
@@ -199,9 +205,7 @@ describe("applyCloudflareTarget", () => {
 
 		expect(
 			fs.readFileSync(path.join(targetDir, "src", "api.ts"), "utf8"),
-		).toContain(
-			'import { cloudflareAdapter, micro } from "@expressots/adapter-express";',
-		);
+		).toContain('import { micro } from "@expressots/micro";');
 	});
 
 	it("removes Node-only scaffold files and metadata", () => {
@@ -220,6 +224,8 @@ describe("applyCloudflareTarget", () => {
 		expect(pkg.scripts["example:full-di-api"]).toBeUndefined();
 		expect(pkg.devDependencies["@expressots/cli"]).toBeUndefined();
 		expect(pkg.devDependencies.tsx).toBeUndefined();
+		expect(pkg.devDependencies["@types/express"]).toBeUndefined();
+		expect(pkg.devDependencies["@types/node"]).toBeUndefined();
 		expect(pkg.description).toBe(
 			"ExpressoTS micro API running on Cloudflare Workers via Wrangler",
 		);
@@ -236,45 +242,34 @@ describe("applyCloudflareTarget", () => {
 		}
 	});
 
-	it("aliases iconv-lite away in both the wrangler and vitest builds", () => {
+	it("builds a Worker that needs nothing from Node.js", () => {
 		const targetDir = createMicroFixture();
 		temporaryDirectories.push(targetDir);
 
 		applyCloudflareTarget({ targetDir, projectName: "edge-api" });
 
-		const shimPath = path.join(targetDir, "src", "shims", "iconv-lite.cjs");
-		expect(fs.existsSync(shimPath)).toBe(true);
-
-		// CommonJS: raw-body and body-parser require() it, and an ESM shim
-		// breaks their interop under Vitest.
-		const shim = fs.readFileSync(shimPath, "utf8");
-		expect(shim).toContain("module.exports");
-		for (const api of [
-			"encodingExists",
-			"decode",
-			"encode",
-			"getDecoder",
-			"getEncoder",
-		]) {
-			expect(shim).toContain(api);
-		}
-
+		// No Express in the bundle, so no iconv-lite shim and no alias for it.
+		expect(fs.existsSync(path.join(targetDir, "src", "shims"))).toBe(false);
 		const wrangler = fs.readFileSync(
 			path.join(targetDir, "wrangler.toml"),
 			"utf8",
 		);
-		expect(wrangler).toContain(
-			'alias = { "iconv-lite" = "./src/shims/iconv-lite.cjs" }',
-		);
-
-		// Both builds must agree, or the suite tests a different bundle than
-		// the one that deploys.
+		expect(wrangler).not.toContain("compatibility_flags =");
+		expect(wrangler).not.toContain("alias");
 		const vitestConfig = fs.readFileSync(
 			path.join(targetDir, "vitest.config.mts"),
 			"utf8",
 		);
-		expect(vitestConfig).toContain("iconv-lite");
-		expect(vitestConfig).toContain("./src/shims/iconv-lite.cjs");
+		expect(vitestConfig).not.toContain("alias");
+		expect(vitestConfig).toContain('configPath: "./wrangler.toml"');
+
+		// Node's types would type-check APIs the Worker does not have.
+		const tsconfig = JSON.parse(
+			fs.readFileSync(path.join(targetDir, "tsconfig.json"), "utf8"),
+		);
+		expect(tsconfig.compilerOptions.types).toEqual([
+			"@cloudflare/vitest-pool-workers/types",
+		]);
 	});
 
 	it("rewrites AGENTS.md for the Worker runtime instead of deleting it", () => {
@@ -295,10 +290,12 @@ describe("applyCloudflareTarget", () => {
 
 		// ...and the Worker constraints must be stated, since this is the
 		// first file a coding agent reads.
-		expect(agents).toContain("Never add Express body-parsing middleware");
 		expect(agents).toContain("Never call `app.listen()`");
-		expect(agents).toContain("Responses are buffered, not streamed");
-		expect(agents).toContain("cloudflareAdapter(app.getApp())");
+		expect(agents).toContain("No Node.js APIs");
+		expect(agents).toContain("No `req`/`res`");
+		expect(agents).toContain("{ fetch: app.handler }");
+		expect(agents).toContain("@expressots/micro/cloudflare");
+		expect(agents).not.toContain("cloudflareAdapter");
 	});
 
 	it("configures generated Worker tooling artifacts", () => {
@@ -450,9 +447,9 @@ describe("applyCloudflareTarget", () => {
 			expect(readme).toContain("wrangler dev");
 			expect(readme).toContain("ex dev");
 			expect(readme).toContain("dry-run");
-			expect(readme).toContain("nodejs_compat");
-			expect(readme).toContain("Express body-parsing middleware does not work");
-			expect(readme).toContain("do not add Express body parsers");
+			expect(readme).toContain("no `nodejs_compat` flag");
+			expect(readme).toContain("@expressots/micro");
+			expect(readme).not.toContain("cloudflareAdapter");
 			expect(readme).not.toContain("## Learn more");
 			expect(readme).not.toMatch(/\bprod\b/);
 			expect(readme).not.toContain("3000");
