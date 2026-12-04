@@ -16,22 +16,23 @@
 
 This repository hosts the entire ExpressoTS framework: core, CLI, adapters, shared libraries, Studio, official templates, and examples.
 
-📖 **Documentation:** [doc.expresso-ts.com](https://doc.expresso-ts.com) · **Website:** [expresso-ts.com](https://expresso-ts.com)
+📖 **Documentation:** [doc.expresso-ts.com](https://doc.expresso-ts.com) · **Website:** [expresso-ts.com](https://expresso-ts.com) · **Wiki:** [roadmap, architecture, benchmark, release process](https://github.com/expressots/expressots/wiki)
 
 ## Packages
 
-| Package | npm | Description |
-| ------- | --- | ----------- |
-| [`packages/core`](packages/core) | [@expressots/core](https://www.npmjs.com/package/@expressots/core) | Framework core: DI container, providers, application lifecycle |
-| [`packages/adapter-express`](packages/adapter-express) | [@expressots/adapter-express](https://www.npmjs.com/package/@expressots/adapter-express) | Express.js adapter |
-| [`packages/cli`](packages/cli) | [@expressots/cli](https://www.npmjs.com/package/@expressots/cli) | CLI for scaffolding and managing projects (`expressots` / `ex`) |
-| [`packages/shared`](packages/shared) | [@expressots/shared](https://www.npmjs.com/package/@expressots/shared) | Shared internals used across packages |
-| [`packages/boost-ts`](packages/boost-ts) | [@expressots/boost-ts](https://www.npmjs.com/package/@expressots/boost-ts) | Standalone TypeScript utility libraries (pattern matching, text utils) |
-| [`apps/studio`](apps/studio) | [@expressots/studio](https://www.npmjs.com/package/@expressots/studio) | ExpressoTS Studio — developer experience platform |
-| [`apps/studio-agent`](apps/studio-agent) | [@expressots/studio-agent](https://www.npmjs.com/package/@expressots/studio-agent) | Studio runtime agent |
-| [`apps/mcp-server`](apps/mcp-server) | — (private) | MCP server for AI-assisted development |
-| [`templates`](templates) | — | Official project templates used by the CLI |
-| [`examples`](examples) | — | Runnable example applications |
+| Package                                                | npm                                                                                      | Description                                                                                                     |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| [`packages/core`](packages/core)                       | [@expressots/core](https://www.npmjs.com/package/@expressots/core)                       | Framework core: DI container, providers, application lifecycle                                                  |
+| [`packages/adapter-express`](packages/adapter-express) | [@expressots/adapter-express](https://www.npmjs.com/package/@expressots/adapter-express) | Express.js adapter: application classes, controllers, `micro()`, serverless adapters                            |
+| [`packages/micro`](packages/micro)                     | [@expressots/micro](https://www.npmjs.com/package/@expressots/micro)                     | Fetch-native micro runtime for Node and Cloudflare Workers, with no Node.js dependency outside its Node adapter |
+| [`packages/cli`](packages/cli)                         | [@expressots/cli](https://www.npmjs.com/package/@expressots/cli)                         | CLI for scaffolding and managing projects (`expressots` / `ex`)                                                 |
+| [`packages/shared`](packages/shared)                   | [@expressots/shared](https://www.npmjs.com/package/@expressots/shared)                   | Shared internals used across packages                                                                           |
+| [`packages/boost-ts`](packages/boost-ts)               | [@expressots/boost-ts](https://www.npmjs.com/package/@expressots/boost-ts)               | Standalone TypeScript utility libraries (pattern matching, text utils)                                          |
+| [`apps/studio`](apps/studio)                           | [@expressots/studio](https://www.npmjs.com/package/@expressots/studio)                   | ExpressoTS Studio — developer experience platform                                                               |
+| [`apps/studio-agent`](apps/studio-agent)               | [@expressots/studio-agent](https://www.npmjs.com/package/@expressots/studio-agent)       | Studio runtime agent                                                                                            |
+| [`apps/mcp-server`](apps/mcp-server)                   | — (private)                                                                              | MCP server for AI-assisted development                                                                          |
+| [`templates`](templates)                               | —                                                                                        | Official project templates used by the CLI                                                                      |
+| [`examples`](examples)                                 | —                                                                                        | Runnable example applications                                                                                   |
 
 ## Quickstart (users)
 
@@ -54,11 +55,11 @@ pnpm test
 
 Common tasks are orchestrated with [Turborepo](https://turbo.build) from the repo root:
 
-| Command | What it does |
-| ------- | ------------ |
-| `pnpm build` | Build all packages in dependency order |
-| `pnpm test` | Run every package's test suite |
-| `pnpm lint` | Lint all packages |
+| Command          | What it does                                                                                  |
+| ---------------- | --------------------------------------------------------------------------------------------- |
+| `pnpm build`     | Build all packages in dependency order                                                        |
+| `pnpm test`      | Run every package's test suite                                                                |
+| `pnpm lint`      | Lint all packages                                                                             |
 | `pnpm changeset` | Record a change for the next release ([Changesets](https://github.com/changesets/changesets)) |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
