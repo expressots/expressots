@@ -1,4 +1,5 @@
 import type { Application } from "express";
+import { micro } from "../micro";
 import { awsLambdaAdapter, LambdaContext, LambdaEvent } from "./aws-lambda.adapter";
 
 function makeContext(): LambdaContext {
@@ -66,10 +67,54 @@ describe("awsLambdaAdapter", () => {
     };
 
     const handler = awsLambdaAdapter(expressApp as unknown as Application);
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
     const response = await handler({ httpMethod: "GET", path: "/" }, makeContext());
+    jest.restoreAllMocks();
 
+    // The message stays in the log: it can name a host, a table or a secret.
     expect(response.statusCode).toBe(500);
-    expect(JSON.parse(response.body)).toEqual({ error: "kaboom" });
+    expect(JSON.parse(response.body)).toEqual({ error: "Internal Server Error" });
+  });
+
+  describe("on a deployed function with no NODE_ENV", () => {
+    const savedEnv = process.env.NODE_ENV;
+    const secret = "connect ECONNREFUSED db.internal:5432 user=admin";
+
+    beforeEach(() => {
+      // What Lambda sets, and what it does not.
+      delete process.env.NODE_ENV;
+      process.env.AWS_LAMBDA_FUNCTION_NAME = "orders";
+      jest.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      if (savedEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = savedEnv;
+      delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+      jest.restoreAllMocks();
+    });
+
+    function failing(problemJson: boolean): ReturnType<typeof awsLambdaAdapter> {
+      const app = micro({ showBanner: false, studio: { enabled: false } });
+      app.get("/boom", () => {
+        throw new Error(secret);
+      });
+      if (problemJson) app.setErrorHandler({ problemJson: true });
+      return awsLambdaAdapter(app);
+    }
+
+    it("sends neither the message nor the stack when no error handler is set", async () => {
+      const response = await failing(false)({ httpMethod: "GET", path: "/boom" }, makeContext());
+      expect(response.statusCode).toBe(500);
+      expect(response.body).not.toContain("ECONNREFUSED");
+      expect(response.body).not.toContain("at ");
+    });
+
+    it("answers with the fixed sentence when problem documents are on", async () => {
+      const response = await failing(true)({ httpMethod: "GET", path: "/boom" }, makeContext());
+      expect(response.statusCode).toBe(500);
+      expect(JSON.parse(response.body).detail).toBe("An unexpected error occurred.");
+    });
   });
 
   it("accepts a wrapper exposing getExpressApp()", async () => {

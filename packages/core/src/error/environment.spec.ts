@@ -36,6 +36,19 @@ describe("isProductionEnvironment", () => {
     expect(isProductionEnvironment()).toBe(true);
   });
 
+  it("treats an AWS Lambda function with no NODE_ENV as production", () => {
+    delete process.env.NODE_ENV;
+    runOn("Node.js/22");
+    process.env.AWS_LAMBDA_FUNCTION_NAME = "orders";
+    try {
+      expect(isProductionEnvironment()).toBe(true);
+      process.env.NODE_ENV = "development";
+      expect(isProductionEnvironment()).toBe(false);
+    } finally {
+      delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+    }
+  });
+
   it("treats Node with no NODE_ENV as development, as before", () => {
     delete process.env.NODE_ENV;
     runOn("Node.js/22");
