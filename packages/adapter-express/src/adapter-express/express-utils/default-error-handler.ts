@@ -9,6 +9,7 @@
 import type { ErrorRequestHandler, NextFunction, Request, Response } from "express";
 import {
   devWarning,
+  isProductionEnvironment,
   problemFromError,
   problemInstance,
   sendProblem,
@@ -17,11 +18,12 @@ import {
 
 /**
  * Whether the request is served in production. The application's own
- * setting and `NODE_ENV` are both asked: either one saying production is
- * enough to leave the response as it was.
+ * setting and the environment are both asked: either one saying production
+ * is enough to leave the response as it was. A Cloudflare Worker with no
+ * `NODE_ENV` is production (see `isProductionEnvironment`).
  */
 function inProduction(req: Request): boolean {
-  return req.app?.get?.("env") === "production" || process.env.NODE_ENV === "production";
+  return req.app?.get?.("env") === "production" || isProductionEnvironment();
 }
 
 /**

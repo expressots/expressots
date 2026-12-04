@@ -71,6 +71,12 @@ app.get("/health", () => ({
 export default cloudflareAdapter(app.getApp());
 `;
 
+const CLOUDFLARE_DEV_VARS = `# Read by \`wrangler dev\` only, and never deployed. With NODE_ENV set to
+# development, a local error response says what failed. A deployed Worker has
+# no NODE_ENV and answers errors as production: no messages, no stack traces.
+NODE_ENV=development
+`;
+
 const CLOUDFLARE_TEST_SOURCE = `import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
@@ -234,6 +240,9 @@ functional style. No DI container. Runs on workerd, not Node.js.
   body before returning it.
 - **No \`.env\` files.** Configuration comes from \`wrangler.toml\` vars and
   secrets, reachable through the bindings on the request context.
+  \`.dev.vars\` holds values for \`wrangler dev\` only and is never deployed.
+  It sets \`NODE_ENV=development\`, so local error responses say what failed;
+  a deployed Worker answers errors as production, with no message or stack.
 - Request bodies are parsed by content type. JSON, \`application/*+json\` and
   URL-encoded forms arrive as objects (with \`qs\` semantics, so \`a=1&a=2\`
   and \`u[name]=jo\` behave as they do on Node); text arrives as a string;
@@ -462,7 +471,7 @@ function configureWorkerGitignore(targetDir: string): void {
 			/^#.*environment files/i.test(line) ? "# Environment files" : line,
 		);
 
-	const entries = ["/.wrangler/", "/worker-configuration.d.ts"];
+	const entries = ["/.wrangler/", "/worker-configuration.d.ts", "/.dev.vars"];
 	const existing = new Set(cleanedLines.map((line) => line.trim()));
 	const additions = entries.filter((entry) => !existing.has(entry));
 
@@ -690,6 +699,12 @@ export function applyCloudflareTarget({
 			`alias = { "iconv-lite" = "${ICONV_SHIM_PATH}" }`,
 			"",
 		].join("\n"),
+		"utf8",
+	);
+
+	fs.writeFileSync(
+		path.join(targetDir, ".dev.vars"),
+		CLOUDFLARE_DEV_VARS,
 		"utf8",
 	);
 

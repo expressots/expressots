@@ -10,6 +10,8 @@
  * - Configurable suggestion display
  */
 
+import { isProductionEnvironment } from "../../error/environment.js";
+
 /**
  * Route information for suggestions.
  */
@@ -64,7 +66,7 @@ export interface SuggestionsConfig {
  * @public API
  */
 export function getDefaultSuggestionsConfig(): SuggestionsConfig {
-  const isDevelopment = process.env.NODE_ENV !== "production";
+  const isDevelopment = !isProductionEnvironment();
   return {
     enabled: isDevelopment, // Enabled in dev, disabled in prod by default
     showRouteSuggestions: true,

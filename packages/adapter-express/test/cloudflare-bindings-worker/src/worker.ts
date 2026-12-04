@@ -79,6 +79,12 @@ app.get("/has/:name", (req) => ({
   present: req.services.has(cloudflareBindings().kv(String(req.params.name))),
 }));
 
+// An unexpected failure, for the test that a deployed Worker keeps its
+// details to itself.
+app.get("/boom", () => {
+  throw new Error("connect ECONNREFUSED db.internal:5432 user=admin");
+});
+
 const adapter = cloudflareAdapter<Env>(app);
 
 export default {

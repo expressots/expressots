@@ -1,4 +1,5 @@
 export { StatusCode } from "./status-code.js";
+export { isProductionEnvironment } from "./environment.js";
 export {
   ERROR_TYPE_BASE_URI,
   ERROR_TYPE_BLANK,

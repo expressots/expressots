@@ -10,6 +10,7 @@ import {
   getDefaultSuggestionsConfig,
   formatSuggestions,
   isCheckRun,
+  isProductionEnvironment,
 } from "@expressots/core";
 import { IConsoleMessage } from "@expressots/shared";
 import express from "express";
@@ -363,7 +364,7 @@ export function micro<TRequest extends express.Request = express.Request>(
     const path = problemInstance(req.originalUrl || req.url);
     const problem = problemFromError(err, {
       instance: path,
-      exposeUnexpected: process.env.NODE_ENV !== "production",
+      exposeUnexpected: !isProductionEnvironment(),
     });
     sendProblem(res, problem);
     if (problem.status >= 500) {
