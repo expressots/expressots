@@ -90,19 +90,16 @@ describe("Cloudflare target validation", () => {
 		);
 		expect(
 			fs.readFileSync(path.join(projectDir, "src", "api.ts"), "utf8"),
-		).toContain(
-			'import { cloudflareAdapter, micro } from "@expressots/adapter-express";',
-		);
+		).toContain('import { micro } from "@expressots/micro";');
 		const workerTest = fs.readFileSync(
 			path.join(projectDir, "test", "api.spec.ts"),
 			"utf8",
 		);
-		// The suite must run inside workerd, not Node: undici hides the
-		// body-parser failures and invents a 204 failure of its own.
+		// The suite must run inside workerd, the runtime the Worker ships to.
 		expect(workerTest).toContain('import { SELF } from "cloudflare:test";');
 		expect(workerTest).toContain('from "vitest"');
 		expect(workerTest).toContain('SELF.fetch("https://example.com/")');
-		expect(workerTest).toContain("content-length");
+		expect(workerTest).toContain("application/problem+json");
 		expect(workerTest).not.toContain('import worker from "../src/api"');
 		expect(workerTest).not.toContain("micro(");
 		expect(workerTest).not.toContain(".listen(");
@@ -124,9 +121,8 @@ describe("Cloudflare target validation", () => {
 		expect(readme).toContain("pnpm run deploy");
 		expect(readme).toContain("wrangler dev");
 		expect(readme).toContain("ex dev");
-		expect(readme).toContain("nodejs_compat");
-		expect(readme).toContain("Express body-parsing middleware does not work");
-		expect(readme).toContain("do not add Express body parsers");
+		expect(readme).toContain("no `nodejs_compat` flag");
+		expect(readme).toContain("@expressots/micro");
 		expect(readme).not.toMatch(/\bprod\b/);
 		expect(readme).not.toContain("3000");
 		expect(readme).not.toContain("app.listen(3000)");
@@ -144,6 +140,9 @@ describe("Cloudflare target validation", () => {
 		expect(pkg.scripts["example:circuit-breaker"]).toBeUndefined();
 		expect(pkg.devDependencies["@expressots/cli"]).toBeUndefined();
 		expect(pkg.devDependencies.tsx).toBeUndefined();
+		// The Worker depends on @expressots/micro alone, at the version the
+		// micro template gives the rest of the framework.
+		expect(Object.keys(pkg.dependencies)).toEqual(["@expressots/micro"]);
 
 		// Worker tests run on workerd via Vitest, not on Node via Jest.
 		expect(pkg.scripts.test).toBe("vitest run");
@@ -167,30 +166,15 @@ describe("Cloudflare target validation", () => {
 		expect(vitestConfig).toContain("cloudflareTest");
 		expect(vitestConfig).toContain("./wrangler.toml");
 
-		// iconv-lite is aliased away: express -> body-parser pulls in ~485 KiB
-		// of encoding tables that this target never executes.
-		const shim = fs.readFileSync(
-			// .cjs on purpose — raw-body/body-parser reach it via require(),
-			// and an ESM shim breaks their interop under Vitest.
-			path.join(projectDir, "src", "shims", "iconv-lite.cjs"),
-			"utf8",
-		);
-		expect(shim).toContain("module.exports");
-		expect(shim).toContain("encodingExists");
-		expect(shim).toContain("getDecoder");
-
+		// No Express, so no iconv-lite shim, no alias and no nodejs_compat.
+		expect(fs.existsSync(path.join(projectDir, "src", "shims"))).toBe(false);
 		const wrangler = fs.readFileSync(
 			path.join(projectDir, "wrangler.toml"),
 			"utf8",
 		);
-		expect(wrangler).toContain(
-			'alias = { "iconv-lite" = "./src/shims/iconv-lite.cjs" }',
-		);
-		// The pool does not read wrangler.toml, so the alias must be repeated
-		// in the Vitest config or tests would run against a different bundle
-		// than production.
-		expect(vitestConfig).toContain("iconv-lite");
-		expect(vitestConfig).toContain("./src/shims/iconv-lite.cjs");
+		expect(wrangler).not.toContain("compatibility_flags =");
+		expect(wrangler).not.toContain("alias");
+		expect(vitestConfig).not.toContain("alias");
 		for (const nodeOnlyPath of [
 			".env.example",
 			"examples",
@@ -206,7 +190,7 @@ describe("Cloudflare target validation", () => {
 			"utf8",
 		);
 		expect(agents).toContain("Cloudflare Workers");
-		expect(agents).toContain("Never add Express body-parsing middleware");
+		expect(agents).toContain("No Node.js APIs");
 		expect(agents).not.toContain("npm run prod");
 		const gitignore = fs.readFileSync(
 			path.join(projectDir, ".gitignore"),
@@ -226,6 +210,7 @@ describe("Cloudflare target validation", () => {
 		expect(tsconfig).toContain('"module": "esnext"');
 		expect(tsconfig).toContain('"@cloudflare/vitest-pool-workers/types"');
 		expect(tsconfig).not.toContain('"jest"');
+		expect(tsconfig).not.toMatch(/"types":\s*\[[^\]]*"node"/);
 		expect(`${result.stdout}\n${result.stderr}`).toContain(
 			"$ pnpm run dev",
 		);
