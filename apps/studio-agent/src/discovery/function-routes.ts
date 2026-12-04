@@ -67,7 +67,9 @@ const IMPORT_FROM_ADAPTER =
 const IMPORT_FROM_PROJECT =
   /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["']\.[^"']*["']/g;
 
-const escapeForRegExp = (name: string): string => name.replace(/[$]/g, "\\$");
+/** A name as text for a regular expression, every special character escaped. */
+const escapeForRegExp = (name: string): string =>
+  name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Whether an argument is a function written in place. */
 function isInlineFunction(arg: string): boolean {
