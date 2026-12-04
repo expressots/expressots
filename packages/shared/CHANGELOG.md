@@ -1,5 +1,11 @@
 # @expressots/shared
 
+## 4.4.1
+
+### Patch Changes
+
+- Introspection and Route performance adjustments
+
 ## 4.4.0
 
 ### Minor Changes

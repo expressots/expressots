@@ -1,5 +1,14 @@
 # @expressots/adapter-express
 
+## 4.4.1
+
+### Patch Changes
+
+- Introspection and Route performance adjustments
+- Updated dependencies
+  - @expressots/core@4.4.1
+  - @expressots/shared@4.4.1
+
 ## 4.4.0
 
 ### Minor Changes
