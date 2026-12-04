@@ -110,3 +110,45 @@ jobs:
 
       - name: Bundle gate
         run: pnpm measure
+
+  # @expressots/micro where it has to run: its behaviour suite, the file Jest
+  # runs on Node, runs again inside workerd against the built package, and
+  # the bundle gate builds a Worker with no nodejs_compat flag. Standalone
+  # for the same reason as the job above.
+  micro-workerd:
+    name: micro on workerd + bundle gate
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    defaults:
+      run:
+        working-directory: packages/micro/test/workerd
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install workspace
+        working-directory: .
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the package
+        working-directory: .
+        run: pnpm --filter @expressots/micro build
+
+      - name: Install fixture (standalone lockfile, no install scripts)
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check fixture
+        run: pnpm typecheck
+
+      - name: Behaviour suite on workerd
+        run: pnpm test
+
+      - name: Bundle gate
+        run: pnpm measure

@@ -1,0 +1,361 @@
+/**
+ * What a micro application does, checked through its fetch handler alone.
+ *
+ * This file runs twice: under Jest on Node, against the source, and inside
+ * workerd, against the built package (test/workerd). It uses only the
+ * globals both runners provide, so a difference between the runtimes is a
+ * failing test rather than a report from production.
+ */
+
+import { HttpError, micro, type MicroApp } from "@expressots/micro";
+
+const call = (app: MicroApp, path: string, init?: RequestInit): Promise<Response> =>
+  app.handler(new Request(`https://example.test${path}`, init));
+
+describe("micro routing", () => {
+  it("answers a route and decodes its parameters", async () => {
+    const app = micro().get("/users/:id", (request, ctx) => ({ id: ctx.params.id }));
+    const response = await call(app, "/users/caf%C3%A9");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ id: "café" });
+  });
+
+  it("matches as Express does: any case, with or without a trailing slash", async () => {
+    const app = micro().get("/Users", () => "ok");
+    expect((await call(app, "/users")).status).toBe(200);
+    expect((await call(app, "/USERS/")).status).toBe(200);
+  });
+
+  it("puts the global prefix before every route", async () => {
+    const app = micro({ globalPrefix: "/api/" }).get("/health", () => ({ ok: true }));
+    expect((await call(app, "/api/health")).status).toBe(200);
+    expect((await call(app, "/health")).status).toBe(404);
+    expect(app.routes()).toEqual([{ method: "GET", path: "/api/health" }]);
+  });
+
+  it("takes parameters inside a segment and a named wildcard at the end", async () => {
+    const app = micro()
+      .get("/files/:name.:ext", (request, ctx) => ctx.params)
+      .get("/static/*rest", (request, ctx) => ctx.params);
+    expect(await (await call(app, "/files/report.pdf")).json()).toEqual({
+      name: "report",
+      ext: "pdf",
+    });
+    expect(await (await call(app, "/static/css/site.css")).json()).toEqual({
+      rest: "css/site.css",
+    });
+  });
+
+  it("refuses a wildcard with no name, saying how to write one", () => {
+    expect(() => micro().get("/*", () => "x")).toThrow('as in "/*rest"');
+  });
+
+  it("answers HEAD with the GET route's status and headers and no body", async () => {
+    const app = micro().get("/page", () => "<p>hello</p>");
+    const response = await call(app, "/page", { method: "HEAD" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(await response.text()).toBe("");
+  });
+
+  it("answers OPTIONS with the methods the path has", async () => {
+    const app = micro()
+      .get("/items", () => [])
+      .post("/items", () => ({}));
+    const response = await call(app, "/items", { method: "OPTIONS" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("allow")).toBe("GET,HEAD,POST");
+  });
+});
+
+describe("micro responses", () => {
+  it("sends what a handler returns by its type", async () => {
+    const app = micro()
+      .get("/html", () => "<b>hi</b>")
+      .get("/json", () => ({ a: 1 }))
+      .get("/null", () => null)
+      .get("/nothing", () => undefined)
+      .get("/bytes", () => new Uint8Array([0, 255, 128]))
+      .get("/own", () => new Response("made", { status: 202, headers: { "x-own": "yes" } }));
+
+    const html = await call(app, "/html");
+    expect(html.headers.get("content-type")).toContain("text/html");
+    expect(await html.text()).toBe("<b>hi</b>");
+    expect(await (await call(app, "/json")).json()).toEqual({ a: 1 });
+    expect(await (await call(app, "/null")).json()).toBeNull();
+    const nothing = await call(app, "/nothing");
+    expect(nothing.status).toBe(204);
+    expect(nothing.body).toBeNull();
+    expect([...new Uint8Array(await (await call(app, "/bytes")).arrayBuffer())]).toEqual([
+      0, 255, 128,
+    ]);
+    const own = await call(app, "/own");
+    expect(own.status).toBe(202);
+    expect(own.headers.get("x-own")).toBe("yes");
+  });
+
+  it("answers with the status a handler sets, whatever the method", async () => {
+    const app = micro().patch("/users/:id", (request, ctx) => ({ id: ctx.params.id }));
+    const response = await call(app, "/users/7", { method: "PATCH" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ id: "7" });
+  });
+
+  it("streams a ReadableStream as it is produced", async () => {
+    const app = micro().get(
+      "/stream",
+      () =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            const encoder = new TextEncoder();
+            controller.enqueue(encoder.encode("one,"));
+            controller.enqueue(encoder.encode("two"));
+            controller.close();
+          },
+        }),
+    );
+    expect(await (await call(app, "/stream")).text()).toBe("one,two");
+  });
+
+  it("keeps every Set-Cookie header", async () => {
+    const app = micro().get("/login", () => {
+      const headers = new Headers();
+      headers.append("set-cookie", "a=1; Path=/");
+      headers.append("set-cookie", "b=2; Path=/");
+      return new Response(null, { status: 204, headers });
+    });
+    const response = await call(app, "/login");
+    expect(response.headers.getSetCookie()).toEqual(["a=1; Path=/", "b=2; Path=/"]);
+  });
+});
+
+describe("micro requests", () => {
+  it("keeps every value of a repeated query key, in order", async () => {
+    const app = micro().get("/search", (request, ctx) => ctx.query);
+    const body = await (await call(app, "/search?tag=a&tag=b&q=x")).json();
+    expect(body).toEqual({ tag: ["a", "b"], q: "x" });
+  });
+
+  it("parses a body by its content type", async () => {
+    const app = micro().post("/echo", async (request, ctx) => ({ body: await ctx.body() }));
+    const json = await call(app, "/echo", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Ada" }),
+    });
+    expect(await json.json()).toEqual({ body: { name: "Ada" } });
+
+    const form = await call(app, "/echo", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "a=1&a=2&b=3",
+    });
+    expect(await form.json()).toEqual({ body: { a: ["1", "2"], b: "3" } });
+
+    const text = await call(app, "/echo", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "plain",
+    });
+    expect(await text.json()).toEqual({ body: "plain" });
+  });
+
+  it("keeps a binary body byte for byte", async () => {
+    const app = micro().post("/upload", async (request, ctx) => {
+      const bytes = await ctx.body<Uint8Array>();
+      return { length: bytes.byteLength, first: bytes[0], last: bytes[bytes.byteLength - 1] };
+    });
+    const sent = new Uint8Array([0xff, 0x00, 0xfe, 0x80, 0x01]);
+    const response = await call(app, "/upload", {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: sent,
+    });
+    expect(await response.json()).toEqual({ length: 5, first: 0xff, last: 0x01 });
+  });
+
+  it("answers a malformed JSON body with 400", async () => {
+    const app = micro().post("/echo", async (request, ctx) => ctx.body());
+    const response = await call(app, "/echo", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{not json",
+    });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("content-type")).toBe("application/problem+json");
+    expect((await response.json()).detail).toBe("The request body is not valid JSON.");
+  });
+
+  it("gives a Worker's env and execution context to handlers", async () => {
+    const waited: Array<Promise<unknown>> = [];
+    const app = micro<{ GREETING: string }>().get("/greet", (request, ctx) => {
+      ctx.waitUntil(Promise.resolve("later"));
+      return { greeting: ctx.env.GREETING };
+    });
+    const response = await app.handler(
+      new Request("https://example.test/greet"),
+      { GREETING: "hello" },
+      { waitUntil: (promise) => waited.push(promise) },
+    );
+    expect(await response.json()).toEqual({ greeting: "hello" });
+    expect(waited).toHaveLength(1);
+  });
+});
+
+describe("micro middleware", () => {
+  it("runs in the order it was added among the routes", async () => {
+    const order: Array<string> = [];
+    const app = micro()
+      .use(async (request, ctx, next) => {
+        order.push("before");
+        const response = await next();
+        order.push("after");
+        response.headers.set("x-seen", "yes");
+        return response;
+      })
+      .get("/a", () => {
+        order.push("handler");
+        return "a";
+      })
+      .use(() => {
+        order.push("late");
+      });
+    const response = await call(app, "/a");
+    expect(response.headers.get("x-seen")).toBe("yes");
+    expect(order).toEqual(["before", "handler", "after"]);
+  });
+
+  it("answers in place of the route when it returns a value", async () => {
+    const app = micro()
+      .use("/admin", (request) =>
+        request.headers.get("authorization") ? undefined : new Response(null, { status: 401 }),
+      )
+      .get("/admin/stats", () => ({ visits: 3 }))
+      .get("/public", () => ({ open: true }));
+    expect((await call(app, "/admin/stats")).status).toBe(401);
+    expect(
+      (await call(app, "/admin/stats", { headers: { authorization: "Bearer x" } })).status,
+    ).toBe(200);
+    expect((await call(app, "/public")).status).toBe(200);
+  });
+
+  it("runs route middleware with the route's parameters and passes state on", async () => {
+    const app = micro().get(
+      "/orders/:id",
+      (request, ctx) => {
+        ctx.state.loaded = `order ${ctx.params.id}`;
+      },
+      (request, ctx) => ({ loaded: ctx.state.loaded }),
+    );
+    expect(await (await call(app, "/orders/9")).json()).toEqual({ loaded: "order 9" });
+  });
+});
+
+describe("micro errors", () => {
+  it("answers a route that does not exist with a problem document and close matches", async () => {
+    const app = micro({ environment: "development" }).get("/users", () => []);
+    const response = await call(app, "/user?page=2");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).toBe("application/problem+json");
+    const problem = await response.json();
+    expect(problem).toMatchObject({
+      type: "https://doc.expresso-ts.com/docs/errors/not-found",
+      title: "Route Not Found",
+      status: 404,
+      detail: "Route 'GET /user' does not exist",
+      instance: "/user",
+      errorCode: "EXP2003",
+    });
+    expect(problem.suggestions[0]).toMatchObject({ method: "GET", path: "/users" });
+  });
+
+  it("names the method a path does have", async () => {
+    const app = micro({ environment: "development" }).post("/users", () => ({}));
+    const problem = await (await call(app, "/users")).json();
+    expect(problem.suggestions[0].reason).toBe("Route exists but method is POST (you used GET)");
+  });
+
+  it("takes the environment from NODE_ENV, and treats a Worker without one as production", async () => {
+    const runtime = globalThis as {
+      process?: { env?: Record<string, string | undefined> };
+      navigator?: { userAgent?: string };
+    };
+    const named = runtime.process?.env?.NODE_ENV;
+    const production = named
+      ? named === "production"
+      : runtime.navigator?.userAgent === "Cloudflare-Workers" || !runtime.process;
+    const problem = await (
+      await call(
+        micro().get("/users", () => []),
+        "/user",
+      )
+    ).json();
+    expect(problem.suggestions === undefined).toBe(production);
+  });
+
+  it("lists no routes in production", async () => {
+    const app = micro({ environment: "production" }).get("/users", () => []);
+    const problem = await (await call(app, "/user")).json();
+    expect(problem.errorCode).toBe("EXP2003");
+    expect(problem.suggestions).toBeUndefined();
+  });
+
+  it("answers an HttpError with its status and message", async () => {
+    const app = micro().get("/users/:id", (request, ctx) => {
+      throw new HttpError(404, `User ${ctx.params.id} not found`, { errorCode: "USER_404" });
+    });
+    const response = await call(app, "/users/4");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      type: "https://doc.expresso-ts.com/docs/errors/not-found",
+      title: "Not Found",
+      status: 404,
+      detail: "User 4 not found",
+      instance: "/users/4",
+      errorCode: "USER_404",
+    });
+  });
+
+  it("hides an unexpected error's message in production and shows it elsewhere", async () => {
+    const failing = (environment: string): MicroApp =>
+      micro({ environment }).get("/boom", () => {
+        throw new Error("database password rejected");
+      });
+    const quiet = console.error;
+    console.error = (): void => undefined;
+    try {
+      const production = await (await call(failing("production"), "/boom")).json();
+      expect(production).toMatchObject({
+        status: 500,
+        detail: "An unexpected error occurred.",
+        errorCode: "EXP2002",
+      });
+      const development = await (await call(failing("development"), "/boom")).json();
+      expect(development.detail).toBe("database password rejected");
+    } finally {
+      console.error = quiet;
+    }
+  });
+
+  it("lets an error handler answer, and falls back when it answers nothing", async () => {
+    const app = micro()
+      .get("/teapot", () => {
+        throw new HttpError(418, "short and stout");
+      })
+      .get("/other", () => {
+        throw new HttpError(409, "taken");
+      })
+      .setErrorHandler((error) =>
+        error instanceof HttpError && error.status === 418
+          ? new Response("custom", { status: 418 })
+          : undefined,
+      );
+    const custom = await call(app, "/teapot");
+    expect(custom.status).toBe(418);
+    expect(await custom.text()).toBe("custom");
+    const fallback = await call(app, "/other");
+    expect(fallback.status).toBe(409);
+    expect((await fallback.json()).detail).toBe("taken");
+  });
+});

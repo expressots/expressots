@@ -1,0 +1,4 @@
+# Config for the bundle measurement only. No compatibility_flags: the package
+# has to build and run on workerd without nodejs_compat.
+name = "expressots-micro-bundle"
+compatibility_date = "2026-07-29"

@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "declaration": true,
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node", "jest"],
+    // test/behaviour.spec.ts imports the package by its name, so the same
+    // file can run against the built package on workerd.
+    "paths": { "@expressots/micro": ["./src/index.ts"] }
+  },
+  "include": ["./src/**/*.ts"],
+  "exclude": ["node_modules", "src/**/*.spec.ts", "scripts/**/*"]
+}
