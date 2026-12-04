@@ -69,6 +69,15 @@ export interface LambdaAdapterConfig {
   timeout?: number;
 }
 
+function internalServerError(): LambdaResponse {
+  return {
+    statusCode: 500,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ error: "Internal Server Error" }),
+    isBase64Encoded: false,
+  };
+}
+
 /**
  * Create an AWS Lambda handler from an Express app
  *
@@ -272,23 +281,14 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
         expressApp(req, res, (err: any) => {
           if (err) {
             console.error("[Lambda] Express error:", err);
-            resolve({
-              statusCode: 500,
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ error: err.message }),
-              isBase64Encoded: false,
-            });
+            // Details stay in the log; the response body must not leak
+            // internal error messages to the client.
+            resolve(internalServerError());
           }
         });
       } catch (error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
         console.error("[Lambda] Handler error:", error);
-        resolve({
-          statusCode: 500,
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ error: errorMessage }),
-          isBase64Encoded: false,
-        });
+        resolve(internalServerError());
       }
     });
   };
