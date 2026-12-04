@@ -175,6 +175,52 @@ describe("micro requests", () => {
     expect(await response.json()).toEqual({ length: 5, first: 0xff, last: 0x01 });
   });
 
+  it("parses a multipart form, a repeated field becoming an array and a file a File", async () => {
+    const form = new FormData();
+    form.append("name", "Ada");
+    form.append("tag", "a");
+    form.append("tag", "b");
+    form.append("file", new Blob([new Uint8Array([1, 2, 3])]), "f.bin");
+    const app = micro().post("/form", async (request, ctx) => {
+      const fields = await ctx.body<Record<string, unknown>>();
+      const file = fields.file as File;
+      return { name: fields.name, tag: fields.tag, file: [file.name, file.size] };
+    });
+    const response = await call(app, "/form", { method: "POST", body: form });
+    expect(await response.json()).toEqual({ name: "Ada", tag: ["a", "b"], file: ["f.bin", 3] });
+  });
+
+  it("answers a body over the limit with 413 as it streams in", async () => {
+    const app = micro({ maxBodySize: 8 }).post("/echo", async (request, ctx) => ({
+      body: await ctx.body(),
+    }));
+    const chunks = ["01234", "56789"];
+    const streamed = await call(app, "/echo", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const chunk = chunks.shift();
+          if (chunk === undefined) controller.close();
+          else controller.enqueue(new TextEncoder().encode(chunk));
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    expect(streamed.status).toBe(413);
+    expect(await streamed.json()).toMatchObject({
+      title: "Content Too Large",
+      details: { limit: 8 },
+    });
+
+    const small = await call(app, "/echo", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "short",
+    });
+    expect(await small.json()).toEqual({ body: "short" });
+  });
+
   it("answers a malformed JSON body with 400", async () => {
     const app = micro().post("/echo", async (request, ctx) => ctx.body());
     const response = await call(app, "/echo", {

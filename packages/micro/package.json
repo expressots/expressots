@@ -27,12 +27,25 @@
         "default": "./lib/cjs/node/index.js"
       }
     },
+    "./cloudflare": {
+      "import": {
+        "types": "./lib/esm/types/cloudflare/index.d.ts",
+        "default": "./lib/esm/cloudflare/index.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/cloudflare/index.d.ts",
+        "default": "./lib/cjs/cloudflare/index.js"
+      }
+    },
     "./package.json": "./package.json"
   },
   "typesVersions": {
     "*": {
       "node": [
         "./lib/cjs/types/node/index.d.ts"
+      ],
+      "cloudflare": [
+        "./lib/cjs/types/cloudflare/index.d.ts"
       ]
     }
   },
