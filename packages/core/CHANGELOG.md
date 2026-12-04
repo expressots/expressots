@@ -1,5 +1,25 @@
 # @expressots/core
 
+## 4.5.0
+
+### Minor Changes
+
+- 4.5.0: a new fetch-native runtime, `@expressots/micro`, with typed Cloudflare bindings and a Node adapter. New Cloudflare Workers are built on it at 6 KiB, against about 202 KiB, with no `nodejs_compat`. Workers and Lambda with no `NODE_ENV` no longer send error details to clients. Existing applications are otherwise unchanged.
+
+### Patch Changes
+
+- 60ac03e: An AWS Lambda function with no `NODE_ENV` answers errors as production, as a Cloudflare Worker does since the previous fix. Lambda does not set `NODE_ENV`, so a `micro()` application behind `awsLambdaAdapter` sent an unexpected error's message, and with no error handler its stack trace, to the client. `isProductionEnvironment()` now treats a runtime with `AWS_LAMBDA_FUNCTION_NAME` set as production when `NODE_ENV` is not set.
+
+  The adapter's own fallback for an error nothing else answered sent the error's message as `{ error }`. It now sends `{ "error": "Internal Server Error" }`, as the Cloudflare and Vercel adapters do, and the message goes to the log.
+
+- 0a8adae: A Cloudflare Worker with no `NODE_ENV` answers errors as production. A Worker has no `NODE_ENV` unless one is configured, and an unset one used to count as development, so a deployed `micro()` application sent an unexpected error's message, and with no error handler its stack trace too, to the client, and listed the routes close to a path that matched none.
+
+  - `isProductionEnvironment()` in `@expressots/core` decides it for everything an error response may tell: `NODE_ENV` when it is set, and production on Cloudflare Workers when it is not. Elsewhere an unset `NODE_ENV` is still development.
+  - To keep detailed errors under `wrangler dev`, set `NODE_ENV=development` in `.dev.vars`. `expressots new` with the Cloudflare target now writes that file, and keeps it out of git.
+
+- Updated dependencies
+  - @expressots/shared@4.5.0
+
 ## 4.4.1
 
 ### Patch Changes

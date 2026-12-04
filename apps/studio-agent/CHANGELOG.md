@@ -1,5 +1,11 @@
 # @expressots/studio-agent
 
+## 4.5.0
+
+### Minor Changes
+
+- 4.5.0: a new fetch-native runtime, `@expressots/micro`, with typed Cloudflare bindings and a Node adapter. New Cloudflare Workers are built on it at 6 KiB, against about 202 KiB, with no `nodejs_compat`. Workers and Lambda with no `NODE_ENV` no longer send error details to clients. Existing applications are otherwise unchanged.
+
 ## 4.4.1
 
 ### Patch Changes

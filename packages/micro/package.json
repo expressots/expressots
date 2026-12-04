@@ -1,6 +1,6 @@
 {
   "name": "@expressots/micro",
-  "version": "4.4.1",
+  "version": "4.5.0",
   "description": "Expressots - a fetch-native micro runtime: one router for Node, Cloudflare Workers, Vercel Edge, Deno and Bun",
   "author": "Richard Zampieri",
   "type": "commonjs",

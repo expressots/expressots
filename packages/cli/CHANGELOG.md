@@ -1,5 +1,27 @@
 # @expressots/cli
 
+## 4.5.0
+
+### Minor Changes
+
+- de2d210: `expressots new` with the Cloudflare target generates a Worker built on `@expressots/micro`: handlers take the Fetch `Request` and `ctx` and return the response, and the default export is `{ fetch: app.handler }`. The Worker needs no `nodejs_compat` flag and builds to 6.1 KiB gzip, where the Express-based one was about 202 KiB. It depends on `@expressots/micro` alone, at the version of the release.
+
+    Gone with Express: the `iconv-lite` shim and its two aliases, the `nodejs_compat` flag, and Node's types in `tsconfig.json`, so a Node API used by mistake is a type error rather than a failure on workerd. `AGENTS.md` and the README describe the new API, and the generated test checks that a missing route is answered with a problem document.
+
+    Projects created before are unchanged: `micro()` and `cloudflareAdapter` in `@expressots/adapter-express` work as they did.
+
+- 4.5.0: a new fetch-native runtime, `@expressots/micro`, with typed Cloudflare bindings and a Node adapter. New Cloudflare Workers are built on it at 6 KiB, against about 202 KiB, with no `nodejs_compat`. Workers and Lambda with no `NODE_ENV` no longer send error details to clients. Existing applications are otherwise unchanged.
+
+### Patch Changes
+
+- 0a8adae: A Cloudflare Worker with no `NODE_ENV` answers errors as production. A Worker has no `NODE_ENV` unless one is configured, and an unset one used to count as development, so a deployed `micro()` application sent an unexpected error's message, and with no error handler its stack trace too, to the client, and listed the routes close to a path that matched none.
+
+    - `isProductionEnvironment()` in `@expressots/core` decides it for everything an error response may tell: `NODE_ENV` when it is set, and production on Cloudflare Workers when it is not. Elsewhere an unset `NODE_ENV` is still development.
+    - To keep detailed errors under `wrangler dev`, set `NODE_ENV=development` in `.dev.vars`. `expressots new` with the Cloudflare target now writes that file, and keeps it out of git.
+
+- Updated dependencies
+    - @expressots/shared@4.5.0
+
 ## 4.4.1
 
 ### Patch Changes
