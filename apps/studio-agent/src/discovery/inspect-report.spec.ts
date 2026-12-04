@@ -551,53 +551,277 @@ describe("the inspect report of an application as a template makes it", () => {
   });
 });
 
-describe("the inspect report of an application built with micro()", () => {
-  let cwd: string;
-  let report: InspectReport;
-
-  beforeAll(async () => {
-    cwd = fs.realpathSync(
-      fs.mkdtempSync(path.join(os.tmpdir(), "inspect-micro-")),
-    );
-    fs.mkdirSync(path.join(cwd, "src"));
-    fs.writeFileSync(
-      path.join(cwd, "src", "api.ts"),
-      `
-import { micro } from "@expressots/adapter-express";
-
-export const app = micro({ logger: false });
-
-app.setErrorHandler({ problemJson: true });
-app.get("/", () => "Hello");
-app.get("/health", () => ({ status: "ok" }));
-`,
-    );
+/** Write a project to a throwaway folder, scan it, and build its report. */
+async function reportOf(
+  project: Record<string, string>,
+): Promise<{ report: InspectReport; cwd: string }> {
+  const cwd = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "inspect-function-")),
+  );
+  try {
+    for (const [file, source] of Object.entries(project)) {
+      fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+      fs.writeFileSync(path.join(cwd, file), source);
+    }
     const src = path.join(cwd, "src");
     const scanner = new RouteScanner(src);
-    report = buildInspectReport(await scanner.scan(), {
-      src: "./src",
+    const structure = await scanner.scan();
+    const globalPrefix = detectGlobalPrefix(src);
+    return {
       cwd,
-      routes: scanner.getRoutes(),
-    });
-  });
-
-  afterAll(() => {
+      report: buildInspectReport(structure, {
+        src: "./src",
+        cwd,
+        globalPrefix,
+        routes: applyGlobalPrefix(scanner.getRoutes(), globalPrefix),
+      }),
+    };
+  } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+describe("the inspect report of an application built with micro()", () => {
+  let report: InspectReport;
+  let cwd: string;
+
+  beforeAll(async () => {
+    ({ report, cwd } = await reportOf({
+      "src/api.ts": `
+import { micro, validateBody } from "@expressots/adapter-express";
+import { z } from "zod";
+
+const EchoSchema = z.object({ message: z.string() });
+
+export const app = micro({ showBanner: false, globalPrefix: "/api/" });
+
+app.setErrorHandler({ problemJson: true });
+app.use(cors());
+
+app.get("/", () => "Hello");
+app.get("/health", health);
+app.post("/echo", auth, validateBody(EchoSchema), (req) => req.body);
+`,
+    }));
   });
 
-  it("says that the application's routes are not read, where it would only show zeroes", () => {
-    expect(report.summary.routes).toBe(0);
-    expect(report.notRead).toEqual([
-      "src/api.ts:4 builds an application with micro(). The routes and middleware it registers by calling functions, such as app.get() and app.use(), are not read and are not in this report.",
+  it("lists the routes its calls register, at the path they are served on", () => {
+    expect(report.routes).toEqual([
+      {
+        method: "GET",
+        path: "/api/",
+        app: "app",
+        handler: "(inline)",
+        file: "src/api.ts",
+        line: 12,
+      },
+      {
+        method: "POST",
+        path: "/api/echo",
+        app: "app",
+        handler: "(inline)",
+        file: "src/api.ts",
+        line: 14,
+        middleware: ["auth"],
+        body: "EchoSchema",
+      },
+      {
+        method: "GET",
+        path: "/api/health",
+        app: "app",
+        handler: "health",
+        file: "src/api.ts",
+        line: 13,
+      },
     ]);
   });
 
-  it("says it to a person too, after the counts", () => {
+  it("gives such a route no controller, and counts none", () => {
+    expect(report.routes.every((route) => !("controller" in route))).toBe(true);
+    expect(report.summary).toMatchObject({
+      controllers: 0,
+      routes: 3,
+      middleware: 2,
+    });
+    expect(report.controllers).toEqual([]);
+  });
+
+  it("takes the prefix the application was built with as the project's", () => {
+    expect(report.globalPrefix).toBe("/api");
+  });
+
+  it("lists the middleware its calls set up", () => {
+    expect(
+      report.middleware.map(({ name, scope, call, line }) => ({
+        name,
+        scope,
+        call,
+        line,
+      })),
+    ).toEqual([
+      { name: "cors", scope: "global", call: "app.use(cors())", line: 10 },
+      {
+        name: "errorHandler",
+        scope: "global",
+        call: "app.setErrorHandler({ problemJson: true })",
+        line: 9,
+      },
+    ]);
+  });
+
+  it("says nothing is unread, and holds no path from the machine it ran on", () => {
+    expect(report).not.toHaveProperty("notRead");
+    expect(JSON.stringify(report)).not.toContain(cwd);
+  });
+
+  it("reads the same for a person", () => {
     expect(formatInspectReport(report).split("\n")).toEqual([
-      "0 controllers, 0 routes, 0 services, 0 providers, 0 middleware, 0 modules. Read from ./src; nothing was run.",
+      "0 controllers, 3 routes, 0 services, 0 providers, 2 middleware, 0 modules. Read from ./src; nothing was run.",
+      "Global prefix: /api",
+      "",
+      "Routes",
+      "  GET   /api/        app -> (inline)",
+      "  POST  /api/echo    app -> (inline)  (body EchoSchema; middleware auth)",
+      "  GET   /api/health  app -> health",
+      "",
+      "Middleware",
+      "  cors  (global, src/api.ts:10)",
+      "  errorHandler  (global, src/api.ts:9)",
+    ]);
+  });
+});
+
+describe("the inspect report of an application built with createMicroAPI()", () => {
+  it("serves its routes under the prefix the project sets", async () => {
+    const { report } = await reportOf({
+      "src/main.ts": `
+import { createMicroAPI } from "@expressots/adapter-express";
+
+const app = createMicroAPI();
+app.setGlobalRoutePrefix("/v1");
+const server = app.build();
+server.Middleware.parse();
+server.Route.get("users", listUsers, auth);
+server.Route.define("post", "/users", createUser);
+`,
+    });
+
+    expect(report.globalPrefix).toBe("/v1");
+    expect(report.routes).toEqual([
+      {
+        method: "GET",
+        path: "/v1/users",
+        app: "server.Route",
+        handler: "listUsers",
+        file: "src/main.ts",
+        line: 8,
+        middleware: ["auth"],
+      },
+      {
+        method: "POST",
+        path: "/v1/users",
+        app: "server.Route",
+        handler: "createUser",
+        file: "src/main.ts",
+        line: 9,
+      },
+    ]);
+    expect(report.middleware.map((item) => item.name)).toEqual(["parse"]);
+  });
+});
+
+describe("the inspect report of a project with controllers and a micro application", () => {
+  it("lists both kinds of route together, each saying which it is", async () => {
+    const { report } = await reportOf({
+      "src/app.controller.ts": `
+import { controller, Get } from "@expressots/adapter-express";
+
+@controller("/items")
+export class ItemController {
+  @Get("/")
+  list() {
+    return [];
+  }
+}
+`,
+      "src/internal.ts": `
+import { micro } from "@expressots/adapter-express";
+const internal = micro();
+internal.get("/metrics", metrics);
+`,
+    });
+
+    expect(report.summary).toMatchObject({ controllers: 1, routes: 2 });
+    expect(
+      report.routes.map(({ path, controller, app, handler }) => ({
+        path,
+        controller,
+        app,
+        handler,
+      })),
+    ).toEqual([
+      {
+        path: "/items",
+        controller: "ItemController",
+        app: undefined,
+        handler: "list",
+      },
+      {
+        path: "/metrics",
+        controller: undefined,
+        app: "internal",
+        handler: "metrics",
+      },
+    ]);
+    expect(formatInspectReport(report).split("\n").slice(2, 5)).toEqual([
+      "Routes",
+      "  GET  /items    ItemController.list",
+      "  GET  /metrics  internal -> metrics",
+    ]);
+  });
+});
+
+describe("what the inspect report says it could not read", () => {
+  it("names a route whose path is not written as a string, and still lists the others", async () => {
+    const { report } = await reportOf({
+      "src/api.ts": `
+import { micro } from "@expressots/adapter-express";
+const app = micro();
+app.get("/fine", fine);
+app.get(ROUTES.users, list);
+`,
+    });
+
+    expect(report.summary.routes).toBe(1);
+    expect(report.notRead).toEqual([
+      "src/api.ts:5 registers a route whose path is not written as a string, so it is not listed: app.get(ROUTES.users, list)",
+    ]);
+    expect(formatInspectReport(report).split("\n").slice(-3)).toEqual([
       "",
       "Not in this report",
-      "  src/api.ts:4 builds an application with micro(). The routes and middleware it registers by calling functions, such as app.get() and app.use(), are not read and are not in this report.",
+      "  src/api.ts:5 registers a route whose path is not written as a string, so it is not listed: app.get(ROUTES.users, list)",
+    ]);
+  });
+
+  it("says so when an application is built and no route is found on it", async () => {
+    const { report } = await reportOf({
+      "src/api.ts": `
+import { micro } from "@expressots/adapter-express";
+
+export function createApp() {
+  return micro({ showBanner: false });
+}
+`,
+      "src/routes.ts": `
+import { createApp } from "./api";
+const server = createApp();
+server.get("/hidden", handler);
+`,
+    });
+
+    expect(report.summary.routes).toBe(0);
+    expect(report.notRead).toEqual([
+      "src/api.ts:5 builds an application with micro(), and no route registered on it was found. A route registered on it under another name, or in code the scan does not follow, is not in this report.",
     ]);
   });
 });

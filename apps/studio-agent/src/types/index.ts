@@ -674,9 +674,9 @@ export interface ConfiguredMiddlewareInfo {
   /**
    * `global` for what runs for every request. `registered` for a
    * middleware given a name with `register()`, which routes pick by
-   * that name.
+   * that name. `path` for one mounted under a path, `app.use("/admin", ...)`.
    */
-  scope: "global" | "registered";
+  scope: "global" | "registered" | "path";
 }
 
 /** Application structure for architecture visualization */
@@ -707,10 +707,17 @@ export interface AppStructure {
    * Where the project builds an application with `micro()` or
    * `createMicroAPI()`. Such an application registers its routes and
    * middleware by calling functions (`app.get(...)`, `app.use(...)`),
-   * which the scan does not read: it reads decorators. Recorded so a
-   * report can say so, where it would otherwise show an empty project.
+   * not with decorators.
    */
   functionApps?: FunctionAppInfo[];
+  /**
+   * The routes those applications register, read from the calls. Kept
+   * apart from the controllers' routes: they have no controller, and
+   * what Studio draws and lists from the scan is the controllers'.
+   */
+  functionRoutes?: FunctionRouteInfo[];
+  /** Route registrations that were found and could not be read. */
+  unreadFunctionRoutes?: UnreadFunctionRouteInfo[];
 }
 
 /** A call that builds an application whose routes are registered by function calls. */
@@ -1315,4 +1322,37 @@ export interface TestRunSummary {
     error?: string;
     missingArtifact?: boolean;
   };
+}
+
+/** A route registered by a call: `app.get("/users", listUsers)`. */
+export interface FunctionRouteInfo {
+  method: HttpMethod;
+  /** The path as it is written in the call, without any prefix. */
+  path: string;
+  /**
+   * The global prefix the application was built with, when the source
+   * says so: `micro({ globalPrefix: "/api" })`.
+   */
+  prefix?: string;
+  /** Which of the two ways of building such an application this is. */
+  api: "micro" | "createMicroAPI";
+  /** What the route is registered on, as written: `app`, `server.Route`. */
+  app: string;
+  /** The handler's name, or `(inline)` for a function written in the call. */
+  handler: string;
+  filePath: string;
+  /** Line of the call, counted from 1. */
+  line: number;
+  /** Names of the middleware given in the call. */
+  middleware: string[];
+  /** The schema given to `validateBody()` in the call, when there is one. */
+  body?: string;
+}
+
+/** A call that registers a route and that the scan could not turn into one. */
+export interface UnreadFunctionRouteInfo {
+  /** The call as written, on one line. */
+  call: string;
+  filePath: string;
+  line: number;
 }

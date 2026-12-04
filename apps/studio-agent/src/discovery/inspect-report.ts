@@ -11,15 +11,35 @@
  */
 
 import * as path from "node:path";
-import type { AppStructure, RouteInfo } from "../types/index.js";
+import {
+  joinPrefixWithRoute,
+  normaliseGlobalPrefix,
+} from "../openapi/path-utils.js";
+import type {
+  AppStructure,
+  FunctionRouteInfo,
+  RouteInfo,
+} from "../types/index.js";
 
-/** One route, as the application serves it. */
+/**
+ * One route, as the application serves it.
+ *
+ * A route is declared in one of two ways, and says which by the member
+ * it has: `controller` for a decorated method of a controller, `app`
+ * for a route registered by a call such as `app.get("/users", listUsers)`.
+ */
 export interface InspectRoute {
   method: string;
   /** Path including the global prefix, when one is set. */
   path: string;
-  controller: string;
-  /** Method of the controller that handles the route. */
+  /** The controller, for a route declared on one. */
+  controller?: string;
+  /** What the route is registered on, for a route registered by a call. */
+  app?: string;
+  /**
+   * What handles the route: the controller's method, or the function
+   * given in the call, `(inline)` when it is written there.
+   */
   handler: string;
   file?: string;
   line?: number;
@@ -110,9 +130,9 @@ export interface InspectReport {
   dependencies: Array<InspectDependency>;
   /**
    * What the project holds that the report does not show, in words.
-   * Absent when there is nothing to say. Present for an application
-   * built with `micro()`, whose routes are registered by function calls
-   * that the scan does not read.
+   * Absent when there is nothing to say. Present for a route registered
+   * by a call whose path is not written as a string, and for an
+   * application built with `micro()` on which no route was found.
    */
   notRead?: Array<string>;
 }
@@ -161,8 +181,19 @@ export function buildInspectReport(
     dependencies: [...item.dependencies].sort(),
   });
 
-  const routes = options.routes
-    .map((route): InspectRoute => ({
+  // A route registered by a call gets its application's own prefix:
+  // the one micro() was built with, or the project's for createMicroAPI().
+  const servedAt = (route: FunctionRouteInfo): string => {
+    const prefix = normaliseGlobalPrefix(
+      route.api === "micro" ? route.prefix : options.globalPrefix,
+    );
+    const path = route.path.startsWith("/") ? route.path : `/${route.path}`;
+    return prefix ? joinPrefixWithRoute(prefix, path) : path;
+  };
+  const functionRoutes = structure.functionRoutes ?? [];
+
+  const routes = [
+    ...options.routes.map((route): InspectRoute => ({
       method: route.method,
       path: route.path,
       controller: route.controller,
@@ -171,11 +202,20 @@ export function buildInspectReport(
       ...(route.lineNumber !== undefined && { line: route.lineNumber }),
       ...(route.middleware?.length && { middleware: [...route.middleware] }),
       ...(route.bodyDto && { body: route.bodyDto }),
-    }))
-    .sort(
-      (a, b) =>
-        a.path.localeCompare(b.path) || a.method.localeCompare(b.method),
-    );
+    })),
+    ...functionRoutes.map((route): InspectRoute => ({
+      method: route.method,
+      path: servedAt(route),
+      app: route.app,
+      handler: route.handler,
+      file: relative(route.filePath),
+      line: route.line,
+      ...(route.middleware.length > 0 && { middleware: [...route.middleware] }),
+      ...(route.body && { body: route.body }),
+    })),
+  ].sort(
+    (a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method),
+  );
 
   // The scanner keeps two kinds of edge in one list: a class asking the
   // container for another, and a middleware attached to a controller.
@@ -243,21 +283,50 @@ export function buildInspectReport(
     }))
     .sort(byNameThenPlace);
 
-  // A report of an application built with micro() would be all zeroes
-  // and read as "nothing here". Say what is there and is not read.
-  const notRead = (structure.functionApps ?? [])
-    .map((app) => ({ ...app, file: relative(app.filePath) }))
-    .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
-    .map(
-      (app) =>
-        `${app.file}:${app.line} builds an application with ${app.factory}(). The routes and middleware it registers by calling functions, such as app.get() and app.use(), are not read and are not in this report.`,
+  // What is in the project and not in the report, said in words: zeroes
+  // alone would read as "nothing here".
+  const place = (item: { filePath: string; line: number }): string =>
+    `${relative(item.filePath)}:${item.line}`;
+  const inOrder = <T extends { filePath: string; line: number }>(
+    items: ReadonlyArray<T>,
+  ): Array<T> =>
+    [...items].sort(
+      (a, b) =>
+        relative(a.filePath).localeCompare(relative(b.filePath)) ||
+        a.line - b.line,
     );
+  const unread = structure.unreadFunctionRoutes ?? [];
+  const notRead = [
+    ...inOrder(unread).map(
+      (item) =>
+        `${place(item)} registers a route whose path is not written as a string, so it is not listed: ${item.call}`,
+    ),
+    // An application with no route found on it: its routes are
+    // registered somewhere the scan does not follow.
+    ...(functionRoutes.length === 0 && unread.length === 0
+      ? inOrder(structure.functionApps ?? []).map(
+          (app) =>
+            `${place(app)} builds an application with ${app.factory}(), and no route registered on it was found. A route registered on it under another name, or in code the scan does not follow, is not in this report.`,
+        )
+      : []),
+  ];
+
+  // The prefix one micro() application was built with is the project's,
+  // when the project sets none in another way.
+  const builtWith = new Set(
+    functionRoutes
+      .filter((route) => route.api === "micro")
+      .map((route) => normaliseGlobalPrefix(route.prefix) ?? ""),
+  );
+  const globalPrefix =
+    options.globalPrefix ??
+    (builtWith.size === 1 ? [...builtWith][0] || undefined : undefined);
 
   return {
     schemaVersion: 1,
     source: "static",
     src: options.src,
-    ...(options.globalPrefix && { globalPrefix: options.globalPrefix }),
+    ...(globalPrefix && { globalPrefix }),
     summary: {
       controllers: structure.controllers.length,
       routes: routes.length,
@@ -318,8 +387,12 @@ export function formatInspectReport(report: InspectReport): string {
           ? `middleware ${entry.middleware.join(", ")}`
           : "",
       ].filter(Boolean);
+      // A controller's method, or what a call registered on an application.
+      const handledBy = entry.controller
+        ? `${entry.controller}.${entry.handler}`
+        : `${entry.app} -> ${entry.handler}`;
       lines.push(
-        `  ${entry.method.padEnd(method)}  ${entry.path.padEnd(route)}  ${entry.controller}.${entry.handler}${extras.length ? `  (${extras.join("; ")})` : ""}`,
+        `  ${entry.method.padEnd(method)}  ${entry.path.padEnd(route)}  ${handledBy}${extras.length ? `  (${extras.join("; ")})` : ""}`,
       );
     }
   }

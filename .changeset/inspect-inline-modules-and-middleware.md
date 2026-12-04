@@ -14,8 +14,6 @@ Both are reported now:
 - **Middleware set up through the middleware service** is listed by what the call sets up (`preset api`, `parse`, `security`, `errorHandler`, the name of what is given to `add()`, the name given to `register()`), with the call as written, its file and line, and the scope `global` or `registered`. A preset is reported by its name: the report says what the source declares, not what the framework registers for it.
 - A middleware class handed to `Middleware.add()` is reported with the scope `global`.
 
-For an application built with `micro()` or `createMicroAPI()` the report still shows no routes: such an application registers them by calling functions, which the scan does not read. It now says so, under "Not in this report" and in a `notRead` member of the JSON report, where it used to print only zeroes.
-
 In the JSON report these are new entries in `middleware` and `modules`, with new optional members: `call` and `line` on a middleware, `line` and `inline` on a module. Named modules gain `line`. `schemaVersion` stays 1: nothing was renamed or removed. A commented-out call or an example in a doc comment is not reported.
 
 The Architecture Map of Studio draws what it drew: a box for each named module and a node for each middleware class. One detail of it can change: a class handed to `Middleware.add()` is marked as global from the scan, where it used to wait for the running application to say so.
