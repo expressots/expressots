@@ -6,7 +6,7 @@
 
 `expressots inspect` reads the routes of an application built with `micro()` or `createMicroAPI()`.
 
-It printed six zeroes for such a project: the scan read decorators, and these applications register their routes and middleware by calling functions. The calls are read now.
+It printed six zeroes for such a project: the scan read decorators, and these applications register their routes and middleware by calling functions. The calls are read now. For the `micro` template:
 
 ```text
 0 controllers, 3 routes, 0 services, 0 providers, 1 middleware, 0 modules. Read from ./src; nothing was run.
@@ -14,7 +14,7 @@ It printed six zeroes for such a project: the scan read decorators, and these ap
 Routes
   GET   /        app -> (inline)
   POST  /echo    app -> (inline)  (body EchoSchema)
-  GET   /health  app -> health
+  GET   /health  app -> (inline)
 
 Middleware
   errorHandler  (global, src/api.ts:15)
