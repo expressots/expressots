@@ -1,6 +1,6 @@
 # @expressots/micro
 
-A micro HTTP runtime built on the Fetch API. A handler takes a `Request` and returns a `Response` or a value, so the same application runs on Node, Cloudflare Workers, Vercel Edge, Deno and Bun. The package imports nothing from Node outside its Node adapter, and needs no `nodejs_compat` flag on Workers.
+A micro HTTP runtime built on the Fetch API. A handler takes a `Request` and returns a `Response` or a value, so the same application runs on Node and on Cloudflare Workers, where its test suite runs, and is written for any runtime with the Fetch API, such as Vercel Edge, Deno and Bun. The package imports nothing from Node outside its Node adapter, and needs no `nodejs_compat` flag on Workers.
 
 ```sh
 npm install @expressots/micro
