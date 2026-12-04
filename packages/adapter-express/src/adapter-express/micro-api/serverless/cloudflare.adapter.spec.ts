@@ -451,3 +451,71 @@ describe("cloudflareAdapter request fidelity", () => {
     expect(response.status).toBe(200);
   });
 });
+
+describe("cloudflareAdapter errors on a deployed Worker", () => {
+  const savedEnv = process.env.NODE_ENV;
+  const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const secret = "connect ECONNREFUSED db.internal:5432 user=admin";
+
+  beforeEach(() => {
+    // What a Worker looks like at runtime: no NODE_ENV unless one is
+    // configured, and the user agent workerd reports.
+    delete process.env.NODE_ENV;
+    Object.defineProperty(globalThis, "navigator", {
+      value: { userAgent: "Cloudflare-Workers" },
+      configurable: true,
+    });
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    if (savedEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = savedEnv;
+    if (savedNavigator) Object.defineProperty(globalThis, "navigator", savedNavigator);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+    jest.restoreAllMocks();
+  });
+
+  function failingWorker(problemJson: boolean): CloudflareHandler {
+    const app = micro({ showBanner: false, studio: { enabled: false } });
+    app.get("/boom", () => {
+      throw new Error(secret);
+    });
+    if (problemJson) app.setErrorHandler({ problemJson: true });
+    return cloudflareAdapter(app.getApp());
+  }
+
+  it("sends neither the message nor the stack when no error handler is set", async () => {
+    const response = await failingWorker(false).fetch(
+      new Request("https://worker.example/boom"),
+      {},
+      context,
+    );
+    const text = await response.text();
+    expect(response.status).toBe(500);
+    expect(text).not.toContain("ECONNREFUSED");
+    expect(text).not.toContain("at ");
+  });
+
+  it("answers with the fixed sentence when problem documents are on", async () => {
+    const response = await failingWorker(true).fetch(
+      new Request("https://worker.example/boom"),
+      {},
+      context,
+    );
+    const problem = await response.json();
+    expect(response.status).toBe(500);
+    expect(problem.detail).toBe("An unexpected error occurred.");
+    expect(JSON.stringify(problem)).not.toContain("ECONNREFUSED");
+  });
+
+  it("still tells everything when NODE_ENV says development, as in .dev.vars", async () => {
+    process.env.NODE_ENV = "development";
+    const response = await failingWorker(true).fetch(
+      new Request("https://worker.example/boom"),
+      {},
+      context,
+    );
+    expect((await response.json()).detail).toBe(secret);
+  });
+});

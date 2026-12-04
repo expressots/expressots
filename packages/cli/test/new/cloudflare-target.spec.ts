@@ -313,7 +313,13 @@ describe("applyCloudflareTarget", () => {
 		);
 		expect(gitignore).toContain("/.wrangler/");
 		expect(gitignore).toContain("/worker-configuration.d.ts");
+		expect(gitignore).toContain("/.dev.vars");
 		expect(gitignore).not.toContain("!.env.example");
+
+		// Local runs keep detailed errors; it is ignored, so never deployed.
+		expect(
+			fs.readFileSync(path.join(targetDir, ".dev.vars"), "utf8"),
+		).toMatch(/^NODE_ENV=development$/m);
 
 		const tsconfig = JSON.parse(
 			fs.readFileSync(path.join(targetDir, "tsconfig.json"), "utf8"),

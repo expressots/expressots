@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import { AppError } from "./app-error.js";
+import { isProductionEnvironment } from "./environment.js";
 import { problemInstance, problemFromError, sendProblem } from "./problem.js";
 import { StatusCode } from "./status-code.js";
 import { beautifyStackTrace } from "./utils.js";
@@ -84,7 +85,7 @@ export function problemErrorHandler(
   try {
     const problem = problemFromError(error, {
       instance: problemInstance(req.originalUrl || req.url),
-      exposeUnexpected: process.env.NODE_ENV !== "production",
+      exposeUnexpected: !isProductionEnvironment(),
       includeStack: showStackTrace,
       legacyMembers: true,
     });
