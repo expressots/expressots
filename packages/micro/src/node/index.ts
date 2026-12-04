@@ -140,7 +140,7 @@ export function toNodeHandler<TEnv = unknown>(
     fetch(request, options.env)
       .then((response) => writeResponse(response, res, request.method === "HEAD"))
       .catch((error) => {
-        console.error(`[micro] Could not answer ${req.method} ${req.url}`, error);
+        console.error("[micro] Could not answer %s %s", req.method, req.url, error);
         if (res.headersSent) {
           res.destroy();
         } else {

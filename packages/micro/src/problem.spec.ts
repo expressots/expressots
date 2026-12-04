@@ -39,11 +39,24 @@ describe("problem documents, compared with @expressots/core", () => {
     ["a body parser's 400", Object.assign(new Error("Unexpected token"), { status: 400 })],
     ["a withheld 400", Object.assign(new Error("secret"), { status: 400, expose: false })],
     ["a framework code", Object.assign(new Error("No route"), { code: "EXP2003", status: 404 })],
-    ["a string", "thrown text"],
   ])("builds the same document as core for %s", (_, error) => {
     for (const exposeUnexpected of [false, true]) {
       const options = { instance: "/users/42", exposeUnexpected };
       expect(problemFromError(error, options)).toEqual(coreProblemFromError(error, options));
+    }
+  });
+
+  // The one difference from core: core sends a thrown string as `detail`
+  // outside production. Here only an error's message is ever sent.
+  it("never sends back a thrown value that is not an error", () => {
+    for (const exposeUnexpected of [false, true]) {
+      expect(problemFromError("token=abc123", { exposeUnexpected })).toEqual({
+        type: "https://doc.expresso-ts.com/docs/errors/internal-server-error",
+        title: "Internal Server Error",
+        status: 500,
+        detail: "An unexpected error occurred.",
+        errorCode: "EXP2002",
+      });
     }
   });
 

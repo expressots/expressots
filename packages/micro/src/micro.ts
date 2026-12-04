@@ -343,7 +343,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       exposeUnexpected: !production,
     });
     if (problem.status >= 500) {
-      console.error(`[micro] Unhandled error in ${request.method} ${ctx.url.pathname}`, error);
+      console.error("[micro] Unhandled error in %s %s", request.method, ctx.url.pathname, error);
     }
     return problemResponse(problem);
   };

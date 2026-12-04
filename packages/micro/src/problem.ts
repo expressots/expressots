@@ -201,8 +201,9 @@ export function problemFromError(
   const status = statusOfError(error);
   const meantForClient = isMeantForClient(error, status);
   const like = (error ?? {}) as ErrorLike;
-  const message =
-    typeof like.message === "string" ? like.message : typeof error === "string" ? error : "";
+  // Only an error's message is ever sent. A thrown value that is not an
+  // error, such as a string, is not echoed back, even outside production.
+  const message = typeof like.message === "string" ? like.message : "";
 
   const problem: ProblemDocument = {
     type:
@@ -215,7 +216,8 @@ export function problemFromError(
     status,
   };
 
-  const detail = meantForClient || options.exposeUnexpected ? message : UNEXPECTED_ERROR;
+  const detail =
+    meantForClient || (options.exposeUnexpected && message) ? message : UNEXPECTED_ERROR;
   if (detail) problem.detail = detail;
 
   const instance =
