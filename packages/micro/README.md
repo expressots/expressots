@@ -1,0 +1,87 @@
+# @expressots/micro
+
+A micro HTTP runtime built on the Fetch API. A handler takes a `Request` and returns a `Response` or a value, so the same application runs on Node, Cloudflare Workers, Vercel Edge, Deno and Bun. The package imports nothing from Node outside its Node adapter, and needs no `nodejs_compat` flag on Workers.
+
+```sh
+npm install @expressots/micro
+```
+
+## An application
+
+```ts
+import { HttpError, micro } from "@expressots/micro";
+
+const app = micro({ globalPrefix: "/api" });
+
+app.get("/users/:id", (request, ctx) => {
+  const user = users.get(ctx.params.id);
+  if (!user) throw new HttpError(404, `User ${ctx.params.id} not found`);
+  return user;
+});
+
+app.post("/users", async (request, ctx) => {
+  const body = await ctx.body<{ name: string }>();
+  return new Response(JSON.stringify(users.create(body.name)), { status: 201 });
+});
+```
+
+What a handler returns is the response:
+
+| Returned                                                 | Response                                                         |
+| -------------------------------------------------------- | ---------------------------------------------------------------- |
+| a `Response`                                             | sent as it is, so a status, headers or a stream are yours to set |
+| a string                                                 | `text/html`                                                      |
+| `undefined`                                              | 204 No Content                                                   |
+| a `ReadableStream`, `Blob`, `ArrayBuffer` or typed array | the body, streamed                                               |
+| anything else                                            | JSON                                                             |
+
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, and `body()`, which reads the body once and parses it by its `Content-Type`.
+
+Paths match as Express matches them: in any case, with or without a trailing slash. `:name` is a parameter, also inside a segment (`/files/:name.:ext`), and `*name` as the last segment is the rest of the path. `app.routes()` lists the routes.
+
+## Middleware
+
+```ts
+app.use(async (request, ctx, next) => {
+  const started = Date.now();
+  const response = await next();
+  response.headers.set("server-timing", `total;dur=${Date.now() - started}`);
+  return response;
+});
+
+app.use("/admin", (request) => {
+  if (!request.headers.get("authorization")) return new Response(null, { status: 401 });
+});
+```
+
+Middleware answers by returning a value, as a handler does, or lets the request go on by returning `next()` or nothing. It runs in the order it was added among the routes, as in Express. Middleware for one route goes before its handler: `app.get("/orders/:id", loadOrder, showOrder)`.
+
+## Errors
+
+Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; outside production the document lists the closest routes in `suggestions`. An `HttpError`, or an error carrying a 4xx `status`, keeps its status and message. Anything else is a 500 with code `EXP2002`, and its message is sent outside production only.
+
+The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node, Bun and Deno, as in the rest of ExpressoTS, and `"production"` on Cloudflare Workers, which have no `NODE_ENV`. `micro({ environment })` sets it explicitly.
+
+`app.setErrorHandler((error, request, ctx) => ...)` answers errors your way. When it returns nothing, the problem document is sent.
+
+## Running it
+
+**Cloudflare Workers, Deno, Bun, Vercel Edge:** export the handler.
+
+```ts
+export default { fetch: app.handler };
+```
+
+**Node:**
+
+```ts
+import { serve } from "@expressots/micro/node";
+
+await serve(app, { port: 3000 });
+```
+
+`toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
+
+## License
+
+[MIT](LICENSE.md)

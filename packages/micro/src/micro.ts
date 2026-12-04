@@ -1,0 +1,442 @@
+/**
+ * The micro application: routes, middleware and error handling over the
+ * Fetch API's `Request` and `Response`, so one application runs unchanged
+ * on Node, Cloudflare Workers, Vercel Edge, Deno and Bun.
+ */
+
+import {
+  errorTypeUri,
+  HttpError,
+  problemFromError,
+  problemResponse,
+  type ProblemDocument,
+} from "./problem.js";
+import {
+  compilePath,
+  joinPath,
+  matchPath,
+  suggestRoutes,
+  underMount,
+  type CompiledPath,
+} from "./router.js";
+
+/**
+ * The query string as an object. A key given more than once is an array of
+ * its values, in order; brackets have no meaning.
+ * @public API
+ */
+export type Query = Record<string, string | Array<string>>;
+
+/**
+ * What the runtime hands a request besides the request itself: on Workers
+ * the execution context, whose `waitUntil` keeps work running after the
+ * response.
+ * @public API
+ */
+export interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException?(): void;
+}
+
+/**
+ * Everything a handler or middleware gets besides the `Request`.
+ * @public API
+ */
+export interface RouteContext<TEnv = unknown> {
+  /** Path parameters of the matched route, decoded. Empty in middleware that runs before a route matches. */
+  params: Record<string, string>;
+  /** The query string. See {@link Query}. */
+  query: Query;
+  /** The request's URL, parsed. */
+  url: URL;
+  /** The runtime's bindings: a Worker's `env`. `undefined` where the runtime has none. */
+  env: TEnv;
+  /** Keep a promise running after the response is sent, where the runtime allows it. */
+  waitUntil(promise: Promise<unknown>): void;
+  /**
+   * The request body, read once and parsed by its `Content-Type`: JSON, a
+   * form (an object, a repeated field becoming an array), text, or bytes
+   * (`Uint8Array`). `undefined` when there is no body. A malformed JSON body
+   * is answered with 400.
+   */
+  body<T = unknown>(): Promise<T>;
+  /** Values a middleware leaves for the handlers after it. */
+  state: Record<string, unknown>;
+}
+
+/**
+ * A route handler. What it returns is the response: a `Response` as it is,
+ * a string as HTML, `undefined` as 204 No Content, a stream, `Blob` or bytes
+ * as the body, and anything else as JSON.
+ * @public API
+ */
+export type Handler<TEnv = unknown> = (request: Request, ctx: RouteContext<TEnv>) => unknown;
+
+/**
+ * Middleware. It answers by returning a value, as a handler does, or lets
+ * the request go on by returning `next()` (whose response it may change)
+ * or by returning nothing.
+ * @public API
+ */
+export type Middleware<TEnv = unknown> = (
+  request: Request,
+  ctx: RouteContext<TEnv>,
+  next: () => Promise<Response>,
+) => unknown;
+
+/**
+ * Answers an error thrown by a handler or middleware. What it returns is the
+ * response, as for a handler; when it returns nothing, the error is answered
+ * with the default problem document.
+ * @public API
+ */
+export type ErrorHandler<TEnv = unknown> = (
+  error: unknown,
+  request: Request,
+  ctx: RouteContext<TEnv>,
+) => unknown;
+
+/**
+ * The application's entry point for the runtime: `export default { fetch:
+ * app.handler }` on Workers, `serve(app)` from `@expressots/micro/node` on
+ * Node.
+ * @public API
+ */
+export type FetchHandler<TEnv = unknown> = (
+  request: Request,
+  env?: TEnv,
+  executionContext?: ExecutionContextLike,
+) => Promise<Response>;
+
+/**
+ * A route of the application, as {@link MicroApp.routes} lists it.
+ * @public API
+ */
+export interface RouteInfo {
+  method: string;
+  /** The full path, global prefix included. */
+  path: string;
+}
+
+/**
+ * Options of {@link micro}.
+ * @public API
+ */
+export interface MicroOptions {
+  /** A prefix for every route, e.g. `"/api"`. Middleware paths are not prefixed. */
+  globalPrefix?: string;
+  /**
+   * The environment, which decides what an error response tells. Outside
+   * `"production"` a 404 lists the closest routes and an unexpected error's
+   * message is sent. Defaults to `NODE_ENV`. Where it is not set, that is
+   * `"development"` on Node, Bun and Deno, as in the rest of the framework,
+   * and `"production"` on Cloudflare Workers and runtimes with no `process`.
+   */
+  environment?: string;
+}
+
+/**
+ * A micro application.
+ * @public API
+ */
+export interface MicroApp<TEnv = unknown> {
+  /** Add a route for GET (and HEAD). Middleware for the route alone goes before the handler. */
+  get(path: string, ...handlers: [...Array<Middleware<TEnv>>, Handler<TEnv>]): this;
+  post(path: string, ...handlers: [...Array<Middleware<TEnv>>, Handler<TEnv>]): this;
+  put(path: string, ...handlers: [...Array<Middleware<TEnv>>, Handler<TEnv>]): this;
+  patch(path: string, ...handlers: [...Array<Middleware<TEnv>>, Handler<TEnv>]): this;
+  delete(path: string, ...handlers: [...Array<Middleware<TEnv>>, Handler<TEnv>]): this;
+  /**
+   * Add middleware, for every request or for those under a path. As in
+   * Express, it runs in the order it was added among the routes: middleware
+   * added after a route does not run for requests that route answers.
+   */
+  use(...middleware: Array<Middleware<TEnv>>): this;
+  use(path: string, ...middleware: Array<Middleware<TEnv>>): this;
+  /** Answer errors with a handler of your own instead of the default problem document. */
+  setErrorHandler(handler: ErrorHandler<TEnv>): this;
+  /** The routes, in the order they match. */
+  routes(): Array<RouteInfo>;
+  /** The application's entry point for the runtime. Bound: pass it on as it is. */
+  readonly handler: FetchHandler<TEnv>;
+}
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+type Layer<TEnv> =
+  | { kind: "middleware"; mount: string; middleware: Array<Middleware<TEnv>> }
+  | {
+      kind: "route";
+      method: Method;
+      compiled: CompiledPath;
+      middleware: Array<Middleware<TEnv>>;
+      handler: Handler<TEnv>;
+    };
+
+/** Turn what a handler returned into the response. */
+export function toResponse(value: unknown): Response {
+  if (value instanceof Response) return value;
+  if (value === undefined) return new Response(null, { status: 204 });
+  if (typeof value === "string") {
+    return new Response(value, { headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  if (
+    value instanceof ReadableStream ||
+    value instanceof Blob ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value)
+  ) {
+    return new Response(value as BodyInit);
+  }
+  return Response.json(value);
+}
+
+function parseQuery(params: URLSearchParams): Query {
+  const query: Query = {};
+  params.forEach((value, key) => {
+    const existing = query[key];
+    if (existing === undefined) query[key] = value;
+    else if (Array.isArray(existing)) existing.push(value);
+    else query[key] = [existing, value];
+  });
+  return query;
+}
+
+async function readBody(request: Request): Promise<unknown> {
+  if (request.body === null) return undefined;
+  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+
+  if (type === "application/json" || type.endsWith("+json")) {
+    const text = await request.text();
+    if (text === "") return undefined;
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new HttpError(400, "The request body is not valid JSON.");
+    }
+  }
+  if (type === "application/x-www-form-urlencoded") {
+    // Decoded from bytes: workerd warns that `text()` on a form body may corrupt it.
+    const text = new TextDecoder().decode(await request.arrayBuffer());
+    return parseQuery(new URLSearchParams(text));
+  }
+  if (type === "multipart/form-data") {
+    const form = await request.formData();
+    const fields: Record<string, unknown> = {};
+    form.forEach((value, key) => {
+      const existing = fields[key];
+      if (existing === undefined) fields[key] = value;
+      else if (Array.isArray(existing)) existing.push(value);
+      else fields[key] = [existing, value];
+    });
+    return fields;
+  }
+  if (type.startsWith("text/")) return request.text();
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  return bytes.byteLength > 0 ? bytes : undefined;
+}
+
+function environmentOf(options: MicroOptions): string {
+  if (options.environment) return options.environment;
+  const runtime = globalThis as {
+    process?: { env?: Record<string, string | undefined> };
+    navigator?: { userAgent?: string };
+  };
+  const named = runtime.process?.env?.NODE_ENV;
+  if (named) return named;
+  // A Worker has no NODE_ENV, nodejs_compat or not, and a deployed one is
+  // production. Elsewhere an unset NODE_ENV means development, as in core.
+  if (runtime.navigator?.userAgent === "Cloudflare-Workers") return "production";
+  return runtime.process ? "development" : "production";
+}
+
+/**
+ * Create a micro application.
+ *
+ * @example
+ * ```typescript
+ * import { micro } from "@expressots/micro";
+ *
+ * const app = micro({ globalPrefix: "/api" });
+ * app.get("/users/:id", (request, ctx) => ({ id: ctx.params.id }));
+ *
+ * export default { fetch: app.handler };
+ * ```
+ * @public API
+ */
+export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv> {
+  const prefix = joinPath(options.globalPrefix ?? "", "");
+  const production = environmentOf(options) === "production";
+  const stack: Array<Layer<TEnv>> = [];
+  let errorHandler: ErrorHandler<TEnv> | undefined;
+
+  const addRoute = (
+    method: Method,
+    path: string,
+    handlers: Array<Middleware<TEnv> | Handler<TEnv>>,
+  ): MicroApp<TEnv> => {
+    const handler = handlers[handlers.length - 1] as Handler<TEnv> | undefined;
+    if (typeof handler !== "function") {
+      throw new TypeError(`Route ${method} ${path} has no handler.`);
+    }
+    stack.push({
+      kind: "route",
+      method,
+      compiled: compilePath(joinPath(prefix, path)),
+      middleware: handlers.slice(0, -1) as Array<Middleware<TEnv>>,
+      handler,
+    });
+    return app;
+  };
+
+  const routeLayers = (): Array<Extract<Layer<TEnv>, { kind: "route" }>> =>
+    stack.filter(
+      (layer): layer is Extract<Layer<TEnv>, { kind: "route" }> => layer.kind === "route",
+    );
+
+  const notFound = (method: string, pathname: string): Response => {
+    const problem: ProblemDocument = {
+      type: errorTypeUri("not-found"),
+      title: "Route Not Found",
+      status: 404,
+      detail: `Route '${method} ${pathname}' does not exist`,
+      instance: pathname,
+      errorCode: "EXP2003",
+      timestamp: new Date().toISOString(),
+    };
+    if (!production) {
+      const suggestions = suggestRoutes(app.routes(), method, pathname);
+      if (suggestions.length > 0) problem.suggestions = suggestions;
+    }
+    return problemResponse(problem);
+  };
+
+  /** An OPTIONS request no route answers: the methods its path has, as Express answers it. */
+  const allowed = (pathname: string): Response | undefined => {
+    const methods = new Set<string>();
+    for (const layer of routeLayers()) {
+      if (layer.compiled.regex.test(pathname)) {
+        methods.add(layer.method);
+        if (layer.method === "GET") methods.add("HEAD");
+      }
+    }
+    if (methods.size === 0) return undefined;
+    const allow = [...methods].join(",");
+    return new Response(allow, { headers: { allow, "content-type": "text/plain; charset=utf-8" } });
+  };
+
+  const answerError = async (
+    error: unknown,
+    request: Request,
+    ctx: RouteContext<TEnv>,
+  ): Promise<Response> => {
+    if (errorHandler) {
+      try {
+        const answer = await errorHandler(error, request, ctx);
+        if (answer !== undefined) return toResponse(answer);
+      } catch (thrown) {
+        error = thrown;
+      }
+    }
+    const problem = problemFromError(error, {
+      instance: ctx.url.pathname,
+      exposeUnexpected: !production,
+    });
+    if (problem.status >= 500) {
+      console.error(`[micro] Unhandled error in ${request.method} ${ctx.url.pathname}`, error);
+    }
+    return problemResponse(problem);
+  };
+
+  const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+    const method = request.method.toUpperCase();
+    let body: Promise<unknown> | undefined;
+    const ctx: RouteContext<TEnv> = {
+      params: {},
+      query: parseQuery(url.searchParams),
+      url,
+      env: env as TEnv,
+      waitUntil: (promise) => {
+        if (executionContext) executionContext.waitUntil(promise);
+        else promise.catch((error) => console.error("[micro] waitUntil promise failed", error));
+      },
+      body: <T>() => (body ??= readBody(request)) as Promise<T>,
+      state: {},
+    };
+
+    const chain = async (
+      middleware: Array<Middleware<TEnv>>,
+      index: number,
+      last: () => Promise<Response>,
+    ): Promise<Response> => {
+      if (index === middleware.length) return last();
+      let downstream: Promise<Response> | undefined;
+      const next = (): Promise<Response> => (downstream ??= chain(middleware, index + 1, last));
+      const answer = await middleware[index](request, ctx, next);
+      return answer === undefined ? next() : toResponse(answer);
+    };
+
+    const dispatch = async (from: number): Promise<Response> => {
+      for (let i = from; i < stack.length; i++) {
+        const layer = stack[i];
+        if (layer.kind === "middleware") {
+          if (!underMount(layer.mount, pathname)) continue;
+          return chain(layer.middleware, 0, () => dispatch(i + 1));
+        }
+        const answersMethod =
+          layer.method === method || (method === "HEAD" && layer.method === "GET");
+        if (!answersMethod) continue;
+        const params = matchPath(layer.compiled, pathname);
+        if (!params) continue;
+        ctx.params = params;
+        return chain(layer.middleware, 0, async () =>
+          toResponse(await layer.handler(request, ctx)),
+        );
+      }
+      return (method === "OPTIONS" && allowed(pathname)) || notFound(method, pathname);
+    };
+
+    let response: Response;
+    try {
+      response = await dispatch(0);
+    } catch (error) {
+      response = await answerError(error, request, ctx);
+    }
+    if (method === "HEAD" && response.body !== null) {
+      void response.body.cancel().catch(() => undefined);
+      return new Response(null, response);
+    }
+    return response;
+  };
+
+  const app: MicroApp<TEnv> = {
+    get: (path, ...handlers) => addRoute("GET", path, handlers),
+    post: (path, ...handlers) => addRoute("POST", path, handlers),
+    put: (path, ...handlers) => addRoute("PUT", path, handlers),
+    patch: (path, ...handlers) => addRoute("PATCH", path, handlers),
+    delete: (path, ...handlers) => addRoute("DELETE", path, handlers),
+
+    use(...args: Array<string | Middleware<TEnv>>) {
+      const mount = typeof args[0] === "string" ? joinPath(args.shift() as string, "") : "/";
+      const middleware = args as Array<Middleware<TEnv>>;
+      if (middleware.some((item) => typeof item !== "function")) {
+        throw new TypeError("use() takes middleware functions, after an optional path.");
+      }
+      stack.push({ kind: "middleware", mount, middleware });
+      return app;
+    },
+
+    setErrorHandler(handlerOfErrors) {
+      errorHandler = handlerOfErrors;
+      return app;
+    },
+
+    routes: () =>
+      routeLayers().map((layer) => ({ method: layer.method, path: layer.compiled.path })),
+
+    handler,
+  };
+  return app;
+}

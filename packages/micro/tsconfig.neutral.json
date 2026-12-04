@@ -1,0 +1,12 @@
+{
+  // The runtime-neutral entry point, checked without Node's types: a use of
+  // Buffer, process or any other Node global is a type error here, not a
+  // ReferenceError on Workers.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": []
+  },
+  "include": ["./src/**/*.ts"],
+  "exclude": ["node_modules", "src/**/*.spec.ts", "src/node/**"]
+}

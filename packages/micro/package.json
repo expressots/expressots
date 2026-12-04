@@ -1,0 +1,109 @@
+{
+  "name": "@expressots/micro",
+  "version": "4.4.1",
+  "description": "Expressots - a fetch-native micro runtime: one router for Node, Cloudflare Workers, Vercel Edge, Deno and Bun",
+  "author": "Richard Zampieri",
+  "type": "commonjs",
+  "main": "./lib/cjs/index.js",
+  "types": "./lib/cjs/types/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./lib/esm/types/index.d.ts",
+        "default": "./lib/esm/index.mjs"
+      },
+      "require": {
+        "types": "./lib/cjs/types/index.d.ts",
+        "default": "./lib/cjs/index.js"
+      }
+    },
+    "./node": {
+      "import": {
+        "types": "./lib/esm/types/node/index.d.ts",
+        "default": "./lib/esm/node/index.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/node/index.d.ts",
+        "default": "./lib/cjs/node/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "node": [
+        "./lib/cjs/types/node/index.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "README.md",
+    "LICENSE.md",
+    "CHANGELOG.md",
+    "lib/**/*"
+  ],
+  "sideEffects": false,
+  "license": "MIT",
+  "homepage": "https://expresso-ts.com",
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/expressots"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/expressots/expressots.git",
+    "directory": "packages/micro"
+  },
+  "bugs": {
+    "url": "https://github.com/expressots/expressots/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "keywords": [
+    "expressots",
+    "fetch",
+    "edge",
+    "cloudflare-workers",
+    "serverless",
+    "microservices",
+    "typescript",
+    "framework"
+  ],
+  "scripts": {
+    "clean": "node scripts/rm.js lib",
+    "copy": "node scripts/copy.js README.md CHANGELOG.md lib",
+    "build": "npm run clean && npm run build:cjs && npm run build:esm && npm run copy",
+    "build:cjs": "tsc -p tsconfig.cjs.json",
+    "build:esm": "node scripts/build-esm.js",
+    "release:prepare": "node scripts/release/prepare-publish.mjs",
+    "release:restore": "node scripts/release/restore-package-json.mjs",
+    "release:publish": "npm run build && npm run release:prepare && npm publish --tag next --access public && npm run release:restore",
+    "prepublish": "npm run build",
+    "prepublishOnly": "node scripts/release/guard-no-file-deps.mjs",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "coverage": "jest --coverage",
+    "format": "prettier --write \"src/**/*.ts\" \"test/*.ts\" --cache",
+    "lint": "tsc -p tsconfig.neutral.json && eslint \"src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
+    "lint:fix": "eslint \"src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@expressots/core": "workspace:*",
+    "@types/jest": "30.0.0",
+    "@types/node": "20.19.43",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "globals": "17.15.0",
+    "jest": "30.5.2",
+    "prettier": "^3.10.1",
+    "reflect-metadata": "0.2.2",
+    "ts-jest": "29.4.15",
+    "typescript": "5.5.3",
+    "typescript-eslint": "8.74.0"
+  }
+}
