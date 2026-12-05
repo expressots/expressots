@@ -1,5 +1,13 @@
 # @expressots/studio
 
+## 4.5.1
+
+### Patch Changes
+
+- `@expressots/micro` on AWS Lambda without `NODE_ENV` now answers errors as production, with no error messages or nearby routes leaked, matching core; and `cloudflareBindings<Env>()` in adapter-express accepts optional bindings under `strictNullChecks`.
+- Updated dependencies
+  - @expressots/studio-agent@4.5.1
+
 ## 4.5.0
 
 ### Minor Changes

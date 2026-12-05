@@ -1,5 +1,15 @@
 # @expressots/adapter-express
 
+## 4.5.1
+
+### Patch Changes
+
+- 2085a99: `cloudflareBindings<Env>()` accepts an optional binding in a project compiled with `strictNullChecks`. With `CACHE?: KVNamespace` in `Env`, `bindings.kv("CACHE")` did not compile, because the binding's type includes `undefined`. The token's value type keeps the `undefined`, and a binding of the wrong kind is still rejected. Types only; nothing changes at runtime.
+- `@expressots/micro` on AWS Lambda without `NODE_ENV` now answers errors as production, with no error messages or nearby routes leaked, matching core; and `cloudflareBindings<Env>()` in adapter-express accepts optional bindings under `strictNullChecks`.
+- Updated dependencies
+  - @expressots/core@4.5.1
+  - @expressots/shared@4.5.1
+
 ## 4.5.0
 
 ### Minor Changes

@@ -1,5 +1,12 @@
 # @expressots/micro
 
+## 4.5.1
+
+### Patch Changes
+
+- 2085a99: An application on AWS Lambda with no `NODE_ENV` answers errors as production: no unexpected error's message, and no close routes in a 404. Lambda does not set `NODE_ENV`, and `@expressots/micro` treated an unset one as development there, where `isProductionEnvironment()` in core already treats it as production since 4.5.0. The two now follow the same rule. `NODE_ENV=development` keeps the details in a local run.
+- `@expressots/micro` on AWS Lambda without `NODE_ENV` now answers errors as production, with no error messages or nearby routes leaked, matching core; and `cloudflareBindings<Env>()` in adapter-express accepts optional bindings under `strictNullChecks`.
+
 ## 4.5.0
 
 ### Minor Changes
