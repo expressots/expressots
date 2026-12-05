@@ -330,7 +330,9 @@ describe("micro errors", () => {
     const named = runtime.process?.env?.NODE_ENV;
     const production = named
       ? named === "production"
-      : runtime.navigator?.userAgent === "Cloudflare-Workers" || !runtime.process;
+      : Boolean(runtime.process?.env?.AWS_LAMBDA_FUNCTION_NAME) ||
+        runtime.navigator?.userAgent === "Cloudflare-Workers" ||
+        !runtime.process;
     const problem = await (
       await call(
         micro().get("/users", () => []),

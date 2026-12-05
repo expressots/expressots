@@ -55,9 +55,12 @@ type KindsOf<T> = {
   [K in CloudflareBindingKind]: HasMethods<T, KindSignatures[K]> extends true ? K : never;
 }[CloudflareBindingKind];
 
+// The kind is read without `undefined`, so an optional binding
+// (`CACHE?: KVNamespace`) is accepted in a project compiled with
+// strictNullChecks; its token's value type keeps the `undefined`.
 type KeysOfKind<TEnv, K extends CloudflareBindingKind> = {
-  [P in keyof TEnv]-?: [KindsOf<TEnv[P]>] extends [K]
-    ? [K] extends [KindsOf<TEnv[P]>]
+  [P in keyof TEnv]-?: [KindsOf<NonNullable<TEnv[P]>>] extends [K]
+    ? [K] extends [KindsOf<NonNullable<TEnv[P]>>]
       ? P
       : never
     : never;
