@@ -294,8 +294,11 @@ function environmentOf(options: MicroOptions): string {
   };
   const named = runtime.process?.env?.NODE_ENV;
   if (named) return named;
-  // A Worker has no NODE_ENV, nodejs_compat or not, and a deployed one is
-  // production. Elsewhere an unset NODE_ENV means development, as in core.
+  // Neither a Worker nor a Lambda function has NODE_ENV unless one is
+  // configured, and a deployed one is production. Elsewhere an unset
+  // NODE_ENV means development. The same rule as isProductionEnvironment()
+  // in core.
+  if (runtime.process?.env?.AWS_LAMBDA_FUNCTION_NAME) return "production";
   if (runtime.navigator?.userAgent === "Cloudflare-Workers") return "production";
   return runtime.process ? "development" : "production";
 }
