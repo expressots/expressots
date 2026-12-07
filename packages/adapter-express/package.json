@@ -83,7 +83,7 @@
   "dependencies": {
     "@expressots/core": "workspace:*",
     "@expressots/shared": "workspace:*",
-    "express": "^5.1.0",
+    "express": "^5.3.0",
     "qs": "^6.16.1",
     "reflect-metadata": "0.2.2"
   },
@@ -112,7 +112,7 @@
     "husky": "9.1.7",
     "jest": "30.5.2",
     "lint-staged": "^15.2.10",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "ts-jest": "29.4.15",
     "ts-node": "^10.9.2",
     "typescript": "5.5.3",
