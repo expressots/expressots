@@ -9,8 +9,13 @@
 
 import { HttpError, micro, type MicroApp } from "@expressots/micro";
 
-const call = (app: MicroApp, path: string, init?: RequestInit): Promise<Response> =>
-  app.handler(new Request(`https://example.test${path}`, init));
+type Call = (app: MicroApp, path: string, init?: RequestInit) => Promise<Response>;
+
+// test/behaviour-node.spec.ts sets microCall to send each request over HTTP
+// through the Node adapter, and runs this file a second time.
+const call: Call =
+  (globalThis as { microCall?: Call }).microCall ??
+  ((app, path, init) => app.handler(new Request(`https://example.test${path}`, init)));
 
 describe("micro routing", () => {
   it("answers a route and decodes its parameters", async () => {
