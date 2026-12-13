@@ -1,25 +1,31 @@
-# RFC: The v5 API, decorator-first on standard decorators
+# RFC: The v5 API, standard decorators over a data core
 
-- **Status:** Draft for the maintainer's review
-- **Date:** 2026-12-05
-- **Decision it implements:** D1 in the [roadmap](https://github.com/expressots/expressots/wiki/Roadmap#decisions), decided 2026-12-05: v5 is decorator-first, on standard (TC39) decorators
+- **Status:** Decided by the maintainer on 2026-12-12; for review before 4.6.0 work starts
+- **Date:** 2026-12-05, revised 2026-12-12
+- **Decisions it records:** D1 in the [roadmap](https://github.com/expressots/expressots/wiki/Roadmap#decisions), refined, and the six questions the first draft asked ([Decisions](#decisions))
 - **Rescopes:** #944 (decorator-based module and container declaration), whose five questions are answered [below](#answers-to-944)
-- **Evidence:** [expressots/benchmark#2](https://github.com/expressots/benchmark/pull/2): three prototypes, their speed, the compiler's behaviour, and 96 agent runs
+- **Evidence:**
+  - [expressots/benchmark#2](https://github.com/expressots/benchmark/pull/2): three v5 prototypes, their speed, the compiler's behaviour and 96 agent runs.
+  - [The cross-framework run of 12 December](https://github.com/expressots/benchmark/blob/main/agent/results/2026-12-12-cross-framework.md): ExpressoTS 4.5.1 and the v5 prototype against Express, Hono and NestJS, 60 agent runs.
+  - The measurements in [What the decisions rest on](#what-the-decisions-rest-on), made on 12 December.
 
 ## Summary
 
-ExpressoTS v5 keeps the shape ExpressoTS applications have today: controllers, injectable services and modules, declared with decorators. What changes is the kind of decorator and what a route declares:
+ExpressoTS v5 keeps the shape ExpressoTS applications have today: modules, controllers and injectable services, declared with decorators. Underneath, everything changes.
 
-- **Standard decorators, not `experimentalDecorators`.** No `reflect-metadata`, no emitted type metadata, nothing a toolchain can drop.
-- **A route declares its schemas, and the compiler holds the handler to them.** A handler receives one object, `{ body, params, query, request }`. If its type disagrees with the route's schemas, or names a value the route has no schema for, the program does not compile.
-- **Dependencies are asked for in fields:** `private readonly users = inject(UserService);`.
-- **It runs on the fetch-native runtime** that shipped in 4.5.0 (`@expressots/micro`): on Node and Cloudflare Workers, where that runtime is tested, and on any runtime with the Fetch API.
+- **The core is data.** An application is a route table and a module graph made of plain values. The core needs no decorators and runs without a compiler. `inspect`, `check`, ExpressoTS Studio and an MCP server read the same data.
+- **Decorators are the one style v5 teaches.** They are standard (TC39) decorators, a thin layer that only records data for the core. No `experimentalDecorators`, no `reflect-metadata`.
+- **A route declares its schemas and its guards, and the compiler holds the handler to them.** A handler receives one object, `{ body, params, query, request, principal }`. A handler whose type disagrees with the route's schemas does not compile. Nor does one that reads the principal on a route with no guard.
+- **Dependencies are asked for in fields** (`private readonly users = inject(UserService)`) from our own container. One instance per application by default, wired once at start.
+- **It runs on our own fetch-native runtime,** `@expressots/micro` (4.5.0): on Node and Cloudflare Workers, where it is tested, and on any runtime with the Fetch API. There is no Express, Fastify or native server in core.
 
-The 4.6.0 preview ships this API next to v4, opt-in. A v4 application moves to it in steps, inside one project and one process, without a day on which everything changes at once ([Coexistence and migration](#coexistence-and-migration)).
+The 4.6.0 preview ships this API next to v4, opt-in, under `@expressots/core/next`. A v4 application moves to it in steps, inside one project and one process ([Coexistence and migration](#coexistence-and-migration)).
 
-## What the decision rests on
+## What the decisions rest on
 
-Three prototypes of the v5 API were built on `@expressots/micro`, each the smallest API that can build the benchmark's tasks: decorators on legacy `experimentalDecorators`, decorators on the standard, and a functional style. They were measured against each other and against ExpressoTS 4.5.0 ([benchmark#2](https://github.com/expressots/benchmark/pull/2), [`agent/prototypes/`](https://github.com/expressots/benchmark/tree/main/agent/prototypes)).
+### Three prototypes
+
+Three prototypes of the v5 API were built on `@expressots/micro`, each the smallest API that can build the benchmark's tasks: decorators on legacy `experimentalDecorators`, decorators on the standard, and a functional style ([benchmark#2](https://github.com/expressots/benchmark/pull/2)).
 
 |                                                           | Legacy decorators               | Standard decorators | Functional       |
 | --------------------------------------------------------- | ------------------------------- | ------------------- | ---------------- |
@@ -28,33 +34,101 @@ Three prototypes of the v5 API were built on `@expressots/micro`, each the small
 | A body typed without a schema, or against a different one | compiles                        | does not compile    | does not compile |
 | A path parameter typed as a number with no schema         | compiles; the value is a string | does not compile    | does not compile |
 | Agent tokens next to 4.5.0, Claude Code / Codex           | −42% / −63%                     | −51% / −60%         | −39% / −62%      |
-| Agent runs passed                                         | 24 of 24                        | 24 of 24            | 24 of 24         |
 
-- **Speed does not separate them.** Each does its wiring once at start, so a request costs the same. All three start about 2.6 times faster than a v4 application, because none loads Express, inversify or `reflect-metadata`.
-- **Agents do not separate them either.** Every v5 style roughly halved the work against 4.5.0, partly because a prototype is far smaller than v4, and the two agents ranked the three styles differently.
-- **Safety separates the legacy style from the other two.** A legacy parameter decorator's type is an annotation nobody checks. A standard method decorator is checked against the method it decorates, so the route decorator can require the handler to accept what the schemas produce.
+- **Speed and agents do not separate the three.**
+- **Safety separates the legacy style from the other two.** A standard method decorator is checked against the method it decorates, so a route decorator can require the handler to accept what the schemas produce.
 
-Decorator-first on the standard therefore matches the functional style where it was measured, and keeps the direction ExpressoTS applications already follow. That is decision D1.
+### Decorators are at Stage 2.7
 
-Toolchains, checked on the standard-decorator prototype: `tsc`, `tsx` (esbuild), `ts-jest` and Bun 1.4.5 run it. Node's own TypeScript support does not: it removes types and does not transform decorators, so a v5 application, like a v4 one today, runs through a compiler or a loader.
+In May 2026 TC39 moved Decorators and Decorator Metadata from Stage 3 back to Stage 2.7, because no engine has committed to implementing them ([proposals list](https://github.com/tc39/proposals)). TypeScript compiles standard decorators today, as do esbuild (`tsx`), `ts-jest` and Bun. But the design may still change, no engine runs them natively, and their emitted helpers are larger than legacy decorators'.
+
+That is why the core is data and the decorators are a layer over it. A change in the proposal changes that layer, about 55 lines in the sketch below, and nothing else. The core and the data it holds stay as they are.
+
+### A data core with a decorator layer, sketched
+
+A sketch built on 12 December: a core of about 280 lines with no decorators, a decorator layer of about 55 lines, and one controller written in both styles over the same services.
+
+| Check                                               | Data style                                                 | Decorator style        |
+| --------------------------------------------------- | ---------------------------------------------------------- | ---------------------- |
+| Five requests (404, create, read, bad id, bad body) | same answers                                               | same answers           |
+| Route table and dependency graph read as data       | identical                                                  | identical              |
+| Cost per request through `app.handler`, GET / POST  | 18.5 µs / 31.9 µs                                          | 18.3 µs / 32.2 µs      |
+| Runs in Node with no compiler                       | yes                                                        | no                     |
+| Three planted mistakes                              | all fail to compile                                        | all fail to compile    |
+| What the compiler says                              | the mismatch itself ("string is not assignable to number") | TS1241, then the types |
+| Compiled size of the controller file                | 981 bytes                                                  | 4,647 bytes            |
+
+The decorator style costs nothing per request: decorators run once, when a class is defined. What it costs is a compile step, larger output, and a less direct first line of error.
+
+### Agents: v4 is far behind, and the prototype is not yet level
+
+The four build tasks, three runs each, with Claude Code and Sonnet, in one session on 12 December ([results](https://github.com/expressots/benchmark/blob/main/agent/results/2026-12-12-cross-framework.md)). All 60 runs passed.
+
+| Framework                         | Turns | Tokens    | Against Express |
+| --------------------------------- | ----- | --------- | --------------- |
+| Express 5.2                       | 51    | 1,317,653 |                 |
+| NestJS 12.6                       | 50    | 1,379,360 | +5%             |
+| Hono 5.0                          | 54    | 1,423,672 | +8%             |
+| v5 prototype, standard decorators | 61    | 1,788,162 | +36%            |
+| ExpressoTS 4.5.1                  | 113   | 3,946,413 | +199%           |
+
+- **The redesign is needed:** an agent spends about three times as much on 4.5.1 as on the other three.
+- **The prototype is not enough:** it halves 4.5.1's cost and is still 26–36% behind. Express, NestJS and Hono are in the models' training data; v5 has to be learned in every run. The closer v5 stays to patterns agents already know, and the less there is to learn, the smaller that gap. That is one reason the taught style is decorators, close to what NestJS users write.
+
+### The HTTP layer
+
+CPU time of the server process per request on one pinned core, a JSON `GET` and a small JSON `POST`, medians of three rounds, 12 December. Every row but the last is one session. The last row is a second session, run next to the same micro 4.5.1 server, Fastify (25.1 / 35.9 µs) and Hono (24.3 / 40.9 µs).
+
+| Server                            | GET, µs  | POST, µs | Installed packages |
+| --------------------------------- | -------- | -------- | ------------------ |
+| Bun.serve, no framework           | 13.5     | 20.9     |                    |
+| `@expressots/micro` on Bun        | 14.5     | 34.8     | 1                  |
+| `node:http`, no framework         | 23.0     | 32.7     |                    |
+| Hono on Node                      | 24.6     | 41.4     | 2                  |
+| Fastify 5.12                      | 29.1     | 36.4     | 48                 |
+| `@expressots/micro` 4.5.1 on Node | 71.9     | 103.6    | 1                  |
+| Express 5.2                       | 142.1    | 172.6    | 68                 |
+| NestJS 12.6                       | 157.5    |          | 95                 |
+| ExpressoTS 4.4 controllers        | 174.9    |          | 72                 |
+| **micro with lazy Fetch objects** | **29.3** | **43.9** | 1                  |
+
+- **micro's own code is fast:** on Bun it is within 1 µs of Bun itself.
+- **On Node it pays for Fetch objects.** Building a `Request` and reading a `Response` body back cost about 24 µs of its 31 µs in-process.
+- **Stand-ins fix it.** Objects that become real Fetch objects only when code touches them bring micro to 29.3 / 43.9 µs, in the range of Fastify and Hono. They answered 12 checked requests the same as 4.5.1, and sent a `Content-Length` where 4.5.1 sends every JSON body chunked.
+- **v4's request path is the slowest measured.** Express is most of it. The container is a measured part: v4's per-request `createChild()` and `getNamed()` cost 7.12 µs for a controller with two dependencies, and grow with the graph.
 
 ## Goals
 
 - A wrong program does not compile, and a failing one says how to fix it: the [claim](https://github.com/expressots/expressots/wiki/Roadmap#the-claim) 5.0 has to earn.
-- The shape of an ExpressoTS application stays: an existing user recognises a v5 application.
-- Standard TypeScript only (principle 3): no `experimentalDecorators`, no `reflect-metadata`.
-- One runtime under every target: the 4.5.0 runtime.
+- The shape of an ExpressoTS application stays: an existing user, or one coming from NestJS, recognises a v5 application.
+- Standard TypeScript only: no `experimentalDecorators`, no `reflect-metadata`. The core runs without a compiler.
+- One runtime under every target, at the speed of the fastest Node servers measured above, with no runtime dependencies.
+- An application readable as data, without starting it, by every tool.
 - A migration in steps, with a tool for the mechanical part.
 
 ## Non-goals
 
-- A functional API in core. `@expressots/micro` stays for a handler without classes.
-- Running without a compiler under Node's type stripping (see above).
+- Two taught styles. The data style exists for tools, generated code and tests. Documentation, templates, generators and `AGENTS.md` teach decorators.
+- Running a decorated application without a compiler. Node's type stripping does not transform decorators. The core and data-style code run without one.
 - Changing services' own code: a service class is plain TypeScript in both versions.
+- A native (Rust) HTTP server. Bun already gives native speed to the same core.
 
-## The API
+## The design
 
-What an application writes, the same API as the [side-by-side demo](#appendix-the-same-api-in-v4-and-v5):
+### Two layers
+
+1. **The core** holds an application as data:
+   - controller records: a prefix, the dependencies, and the routes with their method, path, schemas, guards and status;
+   - modules: their controllers, providers and imports;
+   - the container's dependency graph.
+
+   `createApp()` reads these records, wires every dependency once and registers the routes on the micro router. The core is plain TypeScript and runs under Node's type stripping.
+
+2. **The decorators** only record data. `@Controller`, `@Get` and the rest write to the class's decorator metadata, and `@Controller` turns what its methods recorded into the same controller record the data style produces. Standard decorators, so the route decorator checks the handler against the route's schemas and guards.
+
+What reads the data: `createApp()`, `expressots inspect` and `check`, ExpressoTS Studio, and an MCP server. The exact names of the data API are settled in the 4.6.0 implementation.
+
+### What an application writes
 
 ```ts
 // app.ts
@@ -90,9 +164,15 @@ export class UserController {
     return user;
   }
 
-  @Post("/", { body: CreateUser, status: 201 })
-  create({ body }: { body: CreateUser }): User {
-    return this.users.create(body);
+  @Post("/", { body: CreateUser, status: 201, guards: [RequireAuth()] })
+  create({
+    body,
+    principal,
+  }: {
+    body: CreateUser;
+    principal: Principal<Account>;
+  }): User {
+    return this.users.create(body, principal.details.id);
   }
 }
 
@@ -104,92 +184,267 @@ export class UserService {
 }
 ```
 
-The parts:
+- **`createApp(RootModule, options)`** returns a value: the routes, the container and a fetch handler. Two applications in one process share nothing. Options: `prefix`, `middleware`, `environment`.
+- **`serve(app, options)`** runs the providers' `onBootstrap()` hooks, then serves on Node. On Workers the application is the export. `app.handler(request)` answers a request in a test without a server.
+- **`@Module({ controllers, providers, imports })`:** every controller and provider is listed, as 4.4 already requires for controllers (`EXP4002`). A service no longer registers itself by being imported.
+- **`@Controller(prefix)`** and **`@Get/@Post/@Put/@Patch/@Delete(path, options)`**. Route options: `body`, `params`, `query`, `status`, `guards`, `middleware`.
+  - A schema is any [Standard Schema](https://standardschema.dev) library, such as zod or valibot. The libraries v4 validates with that are not Standard Schema (yup, class-validator) go through v4's validation registry.
+- **A route method receives one object,** `{ body, params, query, request, principal }`, and returns the response:
+  - a value as JSON, with the route's status;
+  - a `Response` as it is;
+  - `undefined` as 204.
 
-- **`createApp(RootModule, options)`** returns a value: the routes of the controllers its modules list, a container, and a fetch handler. Two applications in one process share nothing (principle 2). Options: `prefix`, `middleware`, `environment`.
-- **`serve(app, options)`** serves it on Node; on Workers the application is the export; `app.handler(request)` answers a request in a test without a server.
-- **`@Module({ controllers, providers, imports })`**: every controller and provider an application uses is listed, as 4.4 already requires for controllers (`EXP4002`). A service no longer registers itself by being imported.
-- **`@Controller(prefix)`** and **`@Get/@Post/@Put/@Patch/@Delete(path, options)`**. Route options: `body`, `params`, `query`, `status`, `middleware`. A schema is any [Standard Schema](https://standardschema.dev) library, such as zod or valibot, directly; the other libraries v4 validates with (yup, class-validator) are proposed to go through v4's validation registry.
-- **A route method receives one object**, `{ body, params, query, request }`, and returns the response: a value as JSON with the route's status, a `Response` as it is, `undefined` as 204. Without a `body` schema `body` is `unknown`; without `params` or `query` schemas their values are strings. A handler type that disagrees fails with TS1241 ("Unable to resolve signature of method decorator"), followed by the two types; the `AGENTS.md` the CLI writes says what that means.
-- **`@Injectable(options?)`** and **`inject(Token)`** in a field or the constructor. Values: `{ provide, useValue }`, then `inject<string>("API_KEY")`. The default scope is one instance per application. v4's default is one per request, which loses state an author expects to keep; the benchmark's audit-log task is built on that trap.
-- **Errors:** `throw new HttpError(status, message)`. Every error is a problem document with a code.
-- **Wiring mistakes stop the start**, naming the class and the fix: a constructor that expects parameters, a dependency no module provides, a provider without `@Injectable()`, a controller without `@Controller()`.
+  Without a `body` schema `body` is `unknown`. Without `params` or `query` schemas their values are strings. A handler type that disagrees fails with TS1241, followed by the two types, and the `AGENTS.md` the CLI writes says what that means.
+
+- **`@Injectable(options?)`** and **`inject(Token)`** in a field or the constructor ([The container](#the-container)).
+- **Errors:** `throw new HttpError(status, message)`. Every error is a problem document with a code ([Errors](#errors)).
 
 The rest of v4's application model carries over, with these changes:
 
-| v4                                                                                                                | v5                                                                                                                                                                            |
-| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@Guard`, `@UseGuards`, `@RequireRoles` and the other guard decorators                                            | Kept: class and method decorators work under the standard. A guard receives a v5 context (the Fetch `Request`, the route, the principal) instead of Express's `req` and `res` |
-| `@Interceptor`, `@UseInterceptors`                                                                                | Kept, with the same change of context                                                                                                                                         |
-| `@OnEvent`, `EventEmitter`                                                                                        | Kept; the emitter is injected with `inject(EventEmitter)`                                                                                                                     |
-| `onBootstrap` / `onShutdown` on providers                                                                         | Kept: they are interfaces, not decorators                                                                                                                                     |
-| `this.Middleware.parse()`, `.addCors()`, `.applyPreset()` in `AppExpress`                                         | `createApp(..., { middleware: [...] })`, with middleware of the form `(request, ctx, next)`; bodies are parsed on demand, so `parse()` has no equivalent                      |
-| `@provideTransient`, `provideInScope`                                                                             | `@Injectable({ scope: "transient" \| "request" })`                                                                                                                            |
-| `@validatedBody(schema)`, `@body()`, `@param()`, `@query()`, `@headers()`, `@request()`, `@response()`, `@next()` | The route's options and the handler's object. Parameter decorators do not exist in the standard                                                                               |
-| `AppError(message, status)`                                                                                       | `HttpError(status, message)`                                                                                                                                                  |
-| Express middleware (`helmet`, `multer`, ...)                                                                      | Not in core. On Node, through the fallback below; on Workers it never ran                                                                                                     |
+| v4                                                                                                                | v5                                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `@Guard`, `@UseGuards`, `@RequireRoles`, `@RequireAuthentication`                                                 | `guards` in the route's options. The decorators stay in the compatibility package ([Guards](#guards-and-the-principal)) |
+| `@principal() principal: Principal`                                                                               | `principal` in the handler's object, typed by the route's guards                                                        |
+| `@Interceptor`, `@UseInterceptors`                                                                                | Kept, with a v5 context (the Fetch `Request`, the route, the principal) instead of Express's `req` and `res`            |
+| `@OnEvent`, `EventEmitter`                                                                                        | Kept; the emitter is injected with `inject(EventEmitter)`                                                               |
+| `onBootstrap` / `onShutdown` on providers                                                                         | Kept, and `onBootstrap` is where side effects go ([The container](#the-container))                                      |
+| `this.Middleware.parse()`, `.addCors()`, `.applyPreset()` in `AppExpress`                                         | `createApp(..., { middleware: [...] })`, middleware of the form `(request, ctx, next)`; bodies are parsed on demand     |
+| `@provideTransient`, `provideInScope`                                                                             | `@Injectable({ scope: "transient" \| "request" })`                                                                      |
+| `@validatedBody(schema)`, `@body()`, `@param()`, `@query()`, `@headers()`, `@request()`, `@response()`, `@next()` | The route's options and the handler's object. Parameter decorators do not exist in the standard                         |
+| `AppError(message, status)`                                                                                       | `HttpError(status, message)`                                                                                            |
+| Express middleware (`helmet`, `multer`, ...)                                                                      | Not in core. On Node, through the fallback below; on Workers it never ran                                               |
+
+### The container
+
+Our own container replaces the inversify fork in `packages/core/src/di` (5,947 lines). The sketch's container is about 100 lines and needs neither `reflect-metadata` nor legacy decorators. Four rules:
+
+1. **Every provider is listed in a module.** A missing one stops the start, naming the fix: _"UserController needs UserService, but no module provides it. Add UserService to a module's providers."_
+2. **The default scope is one instance per application.** A provider is created once per `createApp()` and lives as long as the application. A request costs no container work.
+   - `@Injectable({ scope: "request" })` and `{ scope: "transient" }` are there when asked for.
+   - v4's default, one instance per request, loses state an author expects to keep. The benchmark's audit-log task is built on that trap: v4's container built a new `UserService` for every request in the test above.
+3. **Constructors and fields only wire. Side effects go in `onBootstrap()`.** Connecting to a database or reading remote configuration happens in `onBootstrap()`, which `serve()` runs before listening. So `createApp()` builds the whole graph with no I/O, and `check`, `inspect`, Studio and an MCP server can read it, and report a missing provider, without touching a database or opening a port.
+4. **A singleton that injects a request-scoped provider stops the start:** _"AuditLog is created once per application but injects RequestContext, which is created per request. Make AuditLog request-scoped or pass the value as an argument."_
+   - Request scope then costs only on the routes whose graph contains a request-scoped provider. That is known at start.
+   - It works on Workers without `AsyncLocalStorage` or `nodejs_compat`.
+   - NestJS instead makes the whole chain request-scoped without saying so.
+
+### The HTTP layer
+
+- **Our own core, `@expressots/micro`,** with a thin adapter per runtime: `node:http` on Node, and the runtime's own server on Bun, Deno and Workers.
+- **The server sits behind a small interface.** A native server could be added later if Node ever falls behind; none is built.
+- **The Node adapter uses lazy Fetch objects.**
+  - It hands handlers a `Request` stand-in, and writes a returned value straight to the socket. A real `Request` or `Response` is built only when code touches more than the basics.
+  - `instanceof` still holds, and the global `Request` and `Response` are not replaced.
+  - This goes into a 4.5.x release first, with the test suite on Node and workerd and a test of passing the request on with `fetch(request)`.
+- **Express** is not in core. It stays in the compatibility package, and runs behind v5 through `serve(app, { fallback })` while an application migrates.
+- **Fastify:** the planned adapter (#940, roadmap item F3) is dropped. The core reaches Fastify's speed without it, and an adapter would add 48 packages and a second request layer.
+
+### Errors
+
+**Every error is a problem document** (RFC 9457, `application/problem+json`) with an `EXP` code and a page on doc.expresso-ts.com. That includes a route that does not exist (`EXP2003`) and an uncaught error (`EXP2002`).
+
+**Wiring mistakes stop the start,** each naming the class and the fix:
+
+- a constructor that expects parameters;
+- a dependency no module provides;
+- a provider without `@Injectable()`;
+- a controller without `@Controller()`;
+- `inject()` called outside a field or a constructor;
+- a singleton injecting a request-scoped provider.
+
+**A request that breaks a route's schema** is answered before the handler runs:
+
+```json
+{
+  "type": "https://doc.expresso-ts.com/docs/errors/validation-failed",
+  "title": "Validation Failed",
+  "status": 400,
+  "detail": "3 validation errors in the request body",
+  "instance": "/api/users/1",
+  "errorCode": "EXP3003",
+  "errors": [
+    {
+      "in": "body",
+      "field": "name",
+      "message": "Too small: expected string to have >=2 characters",
+      "code": "too_small"
+    },
+    {
+      "in": "body",
+      "field": "email",
+      "message": "Invalid email address",
+      "code": "invalid_format"
+    },
+    {
+      "in": "body",
+      "field": "role",
+      "message": "Unrecognized key: \"role\"",
+      "code": "unrecognized_keys"
+    }
+  ]
+}
+```
+
+1. It is the shape a v4 application made by `expressots new` answers today (`setErrorHandler({ problemJson: true })`), so a client written against v4 keeps working.
+2. `in` says which part of the request was wrong: `body`, `params`, `query` or `headers`. Clients that do not know it ignore it, as RFC 9457 requires.
+3. `field` always names the location: nested as `items.0.quantity`, and an unknown key by its name. v4 4.5.1 answers an unknown key with `field: ""`; that is fixed in 4.5.x too.
+4. `code` is the schema library's code when it gives one. A Standard Schema issue has only `message` and `path`, so the documentation tells clients to rely on `field` and `message`.
+5. The submitted value is never echoed back, as in v4 today.
+6. The status is 400, as in v4 and the common frameworks. RFC 9457's own example of a validation error uses 422 and `errors[].pointer`, but it calls that example fictional, and it would break v4 clients.
+
+### Guards and the principal
+
+A guard runs before the handler and either refuses the request or lets it through with a principal: the authenticated caller, as v4's `Principal` describes it (`details`, `isAuthenticated()`, `isInRole()`, `isResourceOwner()`).
+
+**Guards are declared in the route's options.** The route decorator then knows the route is guarded, and types the principal:
+
+```ts
+@Get("/me", { guards: [RequireAuth()] })
+me({ principal }: { principal: Principal<Account> }) { ... }   // compiles
+
+@Get("/oops")
+oops({ principal }: { principal: Principal<Account> }) { ... } // does not compile: no guard on this route
+```
+
+Checked on 12 December. Of four routes (an authentication guard, a role guard, a public route and a route reading the principal with no guard), only the last failed to compile. So forgetting the guard on a route that reads the caller is a compile error, not a hole found in production.
+
+- **The principal is in the handler's object from 4.6.0,** so v4 handlers using `@principal()` can move to the preview.
+- **A guard decorator cannot change a method's type.** Guards given as decorators (`@UseGuards`, `@RequireRoles`, `@RequireAuthentication`) would leave the principal as `Principal | undefined`. They stay in the compatibility package, and `expressots upgrade` rewrites them into route options.
+- **Controller-level guards have the same limit.** Guards on a whole controller protect every route, but its handlers see `Principal | undefined`. A handler that reads the principal carries the guard in its own route's options.
+
+### Studio, inspect, check and MCP
+
+All four read the application's data instead of reverse-engineering it:
+
+- **Routes:** the route table, the same for v5 controllers and micro applications. Today the route scanner finds no routes in an application built on `@expressots/micro`, because it recognises only `@expressots/adapter-express`. Reading `app.routes()` fixes that in 4.5.x.
+- **Dependencies:** the container's graph: providers, scopes, and who injects whom.
+- **Request recording:** a Studio middleware of the form `(request, ctx, next)`, so it runs on every runtime micro runs on.
+- **Tracing:** OpenTelemetry on Node, as today.
+
+Studio support for v5 is part of 4.6.0. Live recording inside a Cloudflare Worker, where the Studio agent's Node server cannot run, is an open question.
 
 ## Coexistence and migration
 
 A v4 application cannot switch in one step, and should not have to. Three mechanisms let it move a route or a module at a time.
 
-**1. v5 decorators compile under either setting.** `experimentalDecorators` applies to a whole project, so legacy and standard decorators cannot be mixed in one project. v5's decorators work under both: a decorator called as a legacy decorator receives `(target, key, descriptor)`, as a standard one `(value, context)`, and its type is an overload of both, so TypeScript accepts it either way. Checked on 2026-12-05: the same decorator compiles and records its route under both settings; under the standard a handler typed without its schema fails with TS1241, under the legacy setting it compiles, as legacy decorators always have. So a project keeps `experimentalDecorators`, mixes v4 and v5 controllers, and turns the setting off when its last parameter decorator is gone. That is when the compiler starts checking handlers.
+**1. v5 decorators compile under either setting.** `experimentalDecorators` applies to a whole project, so legacy and standard decorators cannot be mixed in one project.
 
-**2. One process: v5 first, v4 behind it.** On Node, `serve(app, { fallback })` takes a Node request listener and passes it every request no v5 route matches. A v4 `AppExpress` application is such a listener. Routes move from v4 controllers to v5 ones without a second port or a proxy. Not yet built: `serve()` has no `fallback` today.
+- v5's decorators work under both. Called as a legacy decorator, one receives `(target, key, descriptor)`; as a standard one, `(value, context)`. Its type is an overload of both, so TypeScript accepts it either way.
+- Checked on 2026-12-05: the same decorator compiles and records its route under both settings. Under the standard, a handler typed without its schema fails with TS1241. Under the legacy setting it compiles, as legacy decorators always have.
+- So a project keeps `experimentalDecorators`, mixes v4 and v5 controllers, and turns the setting off when its last parameter decorator is gone. That is when the compiler starts checking handlers.
 
-**3. Shared services.** A service the two halves both use is created once and handed to v5 as a value: `{ provide: UserService, useValue: v4Container.get(UserService) }`.
+**2. One process: v5 first, v4 behind it.** On Node, `serve(app, { fallback })` takes a Node request listener and passes it every request no v5 route matches. A v4 `AppExpress` application is such a listener. Routes move from v4 controllers to v5 ones without a second port or a proxy.
 
-**`expressots upgrade`** does the mechanical part and lists the rest:
+**3. Shared services.** A service both halves use is created once and handed to v5 as a value: `{ provide: UserService, useValue: v4Container.get(UserService) }`.
 
-- **Rewritten:** `@inject` constructor parameters into `inject()` fields; `@controller` into `@Controller`; `@Http(n)` into `status`; `@validatedBody(S) body: T` into `{ body: S }` and `{ body }: { body: T }`; `@param("id") id: string` into a `params` schema of `z.string()` (the tool cannot know a parameter is a number, so it keeps strings and says so); `AppError(m, s)` into `HttpError(s, m)`, swapping the arguments; `@provideSingleton(X)` into `@Injectable()` plus an entry in the module's `providers`.
-- **Reported, not rewritten:** `@response()` and `@next()` handlers, Express middleware, guards and interceptors that read Express's `req` or `res`, and `AppExpress` hooks with custom code.
+**`expressots upgrade`** does the mechanical part and lists the rest.
 
-## The validation error
+**Rewritten:**
 
-An application made by `expressots new` answers an invalid body with a problem document carrying `errorCode: "EXP3003"` and a top-level `errors[]` of `{ field, message, code }`: its templates call `setErrorHandler({ problemJson: true })`. Without that call the controller path answers the bare `"type": "validation-error"` body with the same `errors[]`. `@expressots/micro` does not validate, and the prototypes answered a third shape, with `details.errors[].path`. Proposed: v5 answers the shape the templates already produce, so a client written against a v4 application keeps working.
+- `@inject` constructor parameters into `inject()` fields.
+- `@controller` into `@Controller`, and `@Http(n)` into `status`.
+- `@validatedBody(S) body: T` into `{ body: S }` and `{ body }: { body: T }`.
+- `@param("id") id: string` into a `params` schema of `z.string()`. The tool cannot know a parameter is a number, so it keeps strings and says so.
+- `@RequireRoles("admin")` and the other guard decorators into `guards` in the route's options, and `@principal()` into `{ principal }`.
+- `AppError(m, s)` into `HttpError(s, m)`, swapping the arguments.
+- `@provideSingleton(X)` into `@Injectable()` plus an entry in the module's `providers`.
+
+**Reported, not rewritten:**
+
+- `@response()` and `@next()` handlers.
+- Express middleware.
+- Guards and interceptors that read Express's `req` or `res`.
+- `AppExpress` hooks with custom code.
+- **Every provider that relied on v4's default request scope.** One that keeps per-request data in a field would now share it between requests, so each is listed for review.
 
 ## Answers to #944
 
-1. **TC39 standard decorators or legacy?** The standard, with decorators that also run under the legacy setting during a migration. Core depends on neither `reflect-metadata` nor emitted metadata.
-2. **Can `@Module()` and `CreateModule()` both work for a while?** Yes: `CreateModule` and the v4 container move to the compatibility package in 5.0, and the fallback serves both in one process.
-3. **What does the CLI generate during the transition?** v4 by default in 4.6; v5 with `expressots new --preview`, and generators follow the project's style. In 5.0 the default flips and `--compat` keeps v4.
-4. **Does decorator metadata survive esbuild, tsx and Bun?** There is no emitted metadata to lose. Routes are recorded through the standard's `context.metadata`, which needs `Symbol.metadata`. Neither Node 22 nor Bun 1.4 defines it, so core sets it on import, as the prototype does. Checked under `tsc`, `tsx`, `ts-jest` and Bun.
-5. **Cold start?** 106 ms from process start to first response, against 100 ms for the functional prototype and 273 ms for a v4 4.5.1 application, median of 15 starts each on one machine.
+1. **TC39 standard decorators or legacy?**
+   - The standard, as a layer over a data core. Decorators record data and nothing else.
+   - They also run under the legacy setting during a migration.
+   - Core depends on neither `reflect-metadata` nor emitted metadata. If the Stage 2.7 proposal changes, only that layer follows it.
+2. **Can `@Module()` and `CreateModule()` both work for a while?** Yes. `CreateModule` and the v4 container move to the compatibility package in 5.0, and the fallback serves both in one process.
+3. **What does the CLI generate during the transition?**
+   - 4.6: v4 by default, and v5 with `expressots new --preview`. Generators follow the project's style.
+   - 5.0: the default flips, and `--compat` keeps v4.
+4. **Does decorator metadata survive esbuild, tsx and Bun?**
+   - There is no emitted metadata to lose. Routes are recorded through the standard's `context.metadata`, which needs `Symbol.metadata`.
+   - Neither Node 22 nor Bun 1.4 defines `Symbol.metadata`, so core sets it on import.
+   - Checked under `tsc`, `tsx`, `ts-jest` and Bun.
+5. **Cold start?** 106 ms from process start to first response, against 100 ms for the functional prototype and 273 ms for a v4 4.5.1 application. Median of 15 starts each, on one machine.
 
 ## Changes to the roadmap
 
-- **D1** becomes decided: decorator-first, on standard decorators. #944 is rescoped to this RFC.
-- **4.6.0's example and bullets** describe this API instead of route values. The gate is unchanged: on the benchmark, the preview matches 4.4 on pass rate and uses at least 15% fewer tokens. The benchmark still needs tasks agents can fail first.
-- **Principle 1, one declaration per fact:** the schema is the declaration. The handler's annotation repeats its type, but the compiler holds the two together, so they cannot drift. A helper type that removes the repetition is an open question.
-- **Principle 3, standard TypeScript only:** holds. The claim "runs under Node's own type stripping" is withdrawn.
-- **5.0.0:** core keeps classes and standard decorators. The compatibility package holds legacy decorators, the inversify container, `AppExpress` and the Express parameter decorators. The bridge becomes the fallback in [Coexistence](#coexistence-and-migration).
+- **D1 is decided:** a data core, with standard decorators as the one taught style. #944 is rescoped to this RFC.
+- **F3, the Fastify adapter (#940), is dropped.**
+- **The claim drops "first".** Several frameworks already ship agent tooling: Laravel Boost, Next.js, Encore, Hono 5 and `@nestjs/mcp`. The 5.0 launch says what the benchmark shows and nothing more. The candidate parts:
+  - the structure of NestJS at the speed of Fastify;
+  - no runtime dependencies;
+  - a wrong program does not compile, and every error carries a code and a fix;
+  - the fewest agent tokens against NestJS, Hono and Express.
+
+  The last part is not true today ([Agents](#agents-v4-is-far-behind-and-the-prototype-is-not-yet-level)).
+
+- **The 4.6.0 gate is unchanged:** on the benchmark, the preview matches 4.4 on pass rate and uses at least 15% fewer tokens. The cross-framework results decide what 5.0 claims, not whether 4.6.0 ships. The benchmark still needs tasks agents can fail.
+- **5.0.0:** core keeps classes and standard decorators over the data core. The compatibility package holds:
+  - legacy decorators, guard decorators and the Express parameter decorators;
+  - the inversify container and `AppExpress`.
 
 ## What 4.6.0 has to build
 
-1. The decorators, the container and `createApp` in `@expressots/core`, under an opt-in entry point, from the prototype, with the dual-mode decorators.
-2. Guards, interceptors and events on the v5 context.
-3. `serve(app, { fallback })` in `@expressots/micro/node`.
+1. In `@expressots/core/next`:
+   - the data core;
+   - the decorator layer, in both decorator modes;
+   - the container and its four rules;
+   - `createApp`.
+2. Guards in route options with the typed principal. Interceptors and events on the v5 context.
+3. `serve(app, { fallback })` in `@expressots/micro/node`, and `onBootstrap()` before listening.
 4. The validation error above for v5 routes.
-5. `expressots new --preview`, generators that follow the project, and `AGENTS.md` for the v5 style.
-6. `inspect` and `check` reading a v5 application from its module graph, and ExpressoTS Studio fed from the same data. Until then Studio shows v4 applications only.
-7. `expressots upgrade` for the mechanical rewrites.
-8. The benchmark: v5 starting projects and solutions for every task, and the gate run.
+5. `expressots new --preview`, generators that follow the project, and an `AGENTS.md` for the v5 style that explains TS1241.
+6. `inspect`, `check` and ExpressoTS Studio reading a v5 application's data.
+7. `expressots upgrade` for the rewrites and reports above.
+8. The benchmark: v5 starting projects and solutions for every task, tasks agents can fail, and the gate run.
+
+Before 4.6.0, in 4.5.x:
+
+- the lazy Fetch objects in micro's Node adapter;
+- `inspect` and Studio reading `@expressots/micro` applications;
+- the unknown-key `field` fix.
 
 ## Risks
 
-- **Two decorator modes are two code paths.** Each decorator needs tests in both modes; CI compiles a fixture project both ways.
+- **The agent gap.**
+  - The prototype is 26–36% behind Express, NestJS and Hono in tokens. A full v5 is larger than a 300-line prototype.
+  - What should narrow the gap: fewer concepts per task, error messages that name the fix, and a short `AGENTS.md`.
+  - Each change is measured on the benchmark before it is kept.
+- **The decorator proposal may change.** That is contained in the decorator layer. Its larger emitted helpers are a cost for Workers bundles; compiling with shared helpers (`importHelpers`) is to be measured.
+- **Two decorator modes are two code paths.** Each decorator is tested in both, and CI compiles a fixture project both ways.
+- **TS1241 is a poor first line of error.** The `AGENTS.md` the CLI writes explains it, and the decorator types are to be shaped so the compiler's following lines name the mismatch.
+- **Stand-in Fetch objects must behave like the real ones everywhere.** Each must turn into the real object whenever code reaches past what it covers. Passing the request on with `fetch(request)` is the first case to test.
+- **The new default scope changes behaviour on migration.** `expressots upgrade` lists every provider that relied on request scope.
 - **Guards and interceptors change their context.** Every guard written against Express's `req` needs editing; the upgrade tool can only report them.
-- **The repeated handler type is a cost in every route.** If agents or users find it heavy, a helper type is the first follow-up.
-- **The prototype is not the framework.** The agent results measured 160–300 lines of API; a full v5 is larger, so the gate has to be passed by the real preview.
+- **The repeated handler type is a cost in every route.** A helper type that removes it is the first follow-up if agents or users find it heavy.
 
-## Decisions requested
+## Decisions
 
-1. Approve the direction: the API above, on the 4.5.0 runtime, as 4.6.0's preview.
-2. The entry point: `@expressots/core/next` (the roadmap's working name) or a separate package.
-3. The validation error shape above.
-4. The default scope: one instance per application.
-5. Whether a route's input carries the guard's principal (`{ principal }`) in 4.6, or later.
-6. Whether Studio support for v5 is part of 4.6.0 or follows it.
+Decided by the maintainer on 2026-12-12:
+
+| Question                            | Decision                                                                                                                                                         |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The direction (D1)                  | A data core; standard decorators are the one taught style. The data style stays available for tools, generated code and tests                                    |
+| The entry point                     | `@expressots/core/next` until the full release                                                                                                                   |
+| ExpressoTS Studio                   | Supported in 4.6.0, reading the application's data                                                                                                               |
+| The HTTP layer                      | Our own fetch-native core. No Express, Fastify or native server in core; the Fastify adapter is dropped                                                          |
+| The container and the default scope | Our own container; one instance per application; constructors wire and `onBootstrap()` connects; a singleton injecting a request-scoped provider stops the start |
+| The validation error                | v4's problem document with `errors[{ in, field, message, code? }]`, values never echoed                                                                          |
+| The principal                       | In the handler's object in 4.6.0; guards in route options; guard decorators in the compatibility package                                                         |
+| The claim                           | No "first"; the launch says what the benchmark shows                                                                                                             |
+
+Open:
+
+- Live request recording in Studio inside a Cloudflare Worker.
+- A helper type that removes the repeated handler type.
+- The wording of the 5.0 claim, after the benchmark has tasks agents can fail and a second agent.
 
 ## Appendix: the same API in v4 and v5
 
@@ -201,6 +456,7 @@ The demo application (users with validation, an injected audit log) written both
 | Dependencies     | `constructor(@inject(UserService) private users: UserService)`         | `private readonly users = inject(UserService);`                              |
 | A validated body | `create(@validatedBody(CreateUser) body: CreateUser)`                  | `@Post("/", { body: CreateUser })`, `create({ body }: { body: CreateUser })` |
 | A path parameter | `@param("id") id: string`, then `Number(id)`                           | `{ params: UserParams }`, then `params.id` is a number                       |
+| A guarded route  | `@RequireAuthentication()` and `@principal() principal: Principal`     | `{ guards: [RequireAuth()] }` and `{ principal }`, typed                     |
 | `GET /users/abc` | 404, after the handler ran with `NaN`                                  | 400, before the handler runs                                                 |
 | `tsconfig.json`  | `experimentalDecorators`, `emitDecoratorMetadata`                      | neither                                                                      |
 
