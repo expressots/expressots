@@ -162,26 +162,56 @@ describe("the Node adapter", () => {
     expect(body.host).not.toBe("evil.example");
   });
 
-  it("aborts the request's signal when the client goes away", async () => {
-    let aborted: (reason: unknown) => void = () => undefined;
-    const sawAbort = new Promise((resolve) => (aborted = resolve));
-    const app = micro().get(
-      "/slow",
-      (request) =>
-        new Promise((resolve) => {
-          request.signal.addEventListener("abort", () => {
-            aborted(true);
-            resolve("never sent");
-          });
-        }),
-    );
+  it.each([true, false])(
+    "aborts the request's signal when the client goes away (lightweight: %s)",
+    async (lightweight) => {
+      let started: () => void = () => undefined;
+      const handlerStarted = new Promise<void>((resolve) => (started = resolve));
+      let aborted: (reason: unknown) => void = () => undefined;
+      const sawAbort = new Promise((resolve) => (aborted = resolve));
+      const app = micro().get(
+        "/slow",
+        (request) =>
+          new Promise((resolve) => {
+            request.signal.addEventListener("abort", () => {
+              aborted(true);
+              resolve("never sent");
+            });
+            started();
+          }),
+      );
+      server = await serve(app, { port: 0, hostname: "127.0.0.1", lightweight });
+      const { port } = server.address() as AddressInfo;
+      const req = httpRequest({ host: "127.0.0.1", port, path: "/slow" });
+      req.on("error", () => undefined);
+      req.end();
+      // Only once the server has the request: on a slow runner a fixed delay
+      // could close the connection before the request arrived.
+      await handlerStarted;
+      req.destroy();
+      await expect(sawAbort).resolves.toBe(true);
+    },
+  );
+
+  it("gives a signal already aborted to code that first reads it after the client left", async () => {
+    let read: (aborted: boolean) => void = () => undefined;
+    const readLate = new Promise<boolean>((resolve) => (read = resolve));
+    let started: () => void = () => undefined;
+    const handlerStarted = new Promise<void>((resolve) => (started = resolve));
+    const app = micro().get("/late", async (request) => {
+      started();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      read(request.signal.aborted);
+      return "never sent";
+    });
     server = await serve(app, { port: 0, hostname: "127.0.0.1" });
     const { port } = server.address() as AddressInfo;
-    const req = httpRequest({ host: "127.0.0.1", port, path: "/slow" });
+    const req = httpRequest({ host: "127.0.0.1", port, path: "/late" });
     req.on("error", () => undefined);
     req.end();
-    setTimeout(() => req.destroy(), 50);
-    await expect(sawAbort).resolves.toBe(true);
+    await handlerStarted;
+    req.destroy();
+    await expect(readLate).resolves.toBe(true);
   });
 
   it("answers 400 to a request whose Host header makes no URL", async () => {
@@ -199,5 +229,228 @@ describe("the Node adapter", () => {
       res as never,
     );
     expect(status).toBe(400);
+  });
+});
+
+describe("the Node adapter's light objects", () => {
+  let server: Server;
+  const json = { "content-type": "application/json" };
+
+  afterEach(async () => {
+    server?.closeAllConnections();
+    await new Promise((resolve) => server?.close(resolve));
+  });
+
+  async function start(app: ReturnType<typeof micro>): Promise<string> {
+    server = await serve(app, { port: 0, hostname: "127.0.0.1" });
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  it("pass for a Request and a Response", async () => {
+    let seen: Record<string, unknown> = {};
+    const app = micro().get("/check", (request) => {
+      seen = {
+        request: request instanceof Request,
+        tag: Object.prototype.toString.call(request),
+        method: request.method,
+        url: request.url,
+      };
+      return { ok: true };
+    });
+    const base = await start(app);
+    expect((await fetch(`${base}/check?q=1`)).status).toBe(200);
+    expect(seen).toEqual({
+      request: true,
+      tag: "[object Request]",
+      method: "GET",
+      url: `${base}/check?q=1`,
+    });
+    // A Request built after the global was replaced is still a Request.
+    expect(new Request("http://x.test/") instanceof Request).toBe(true);
+    expect(new Response("x") instanceof Response).toBe(true);
+  });
+
+  it("send a Content-Length with a JSON or HTML answer", async () => {
+    const app = micro()
+      .get("/json", () => ({ name: "Ada" }))
+      .get("/html", () => "<p>é</p>");
+    server = await serve(app, { port: 0, hostname: "127.0.0.1" });
+    const jsonAnswer = await exchange(server, { path: "/json" });
+    expect(jsonAnswer.headers["content-length"]).toBe(String(jsonAnswer.body.byteLength));
+    expect(jsonAnswer.headers["content-type"]).toBe("application/json");
+    const htmlAnswer = await exchange(server, { path: "/html" });
+    expect(htmlAnswer.headers["content-length"]).toBe(String(Buffer.byteLength("<p>é</p>")));
+    expect(htmlAnswer.body.toString()).toBe("<p>é</p>");
+  });
+
+  it("let middleware change the response a handler's value became", async () => {
+    const app = micro()
+      .use(async (request, ctx, next) => {
+        const response = await next();
+        response.headers.set("server-timing", "total;dur=1");
+        return response;
+      })
+      .get("/timed", () => ({ timed: true }));
+    const base = await start(app);
+    const answer = await fetch(`${base}/timed`);
+    expect(answer.headers.get("server-timing")).toBe("total;dur=1");
+    expect(await answer.json()).toEqual({ timed: true });
+  });
+
+  it("let new Request(request) copy the request, body included", async () => {
+    const app = micro().post("/copy", async (request) => {
+      const copy = new Request(request);
+      return { method: copy.method, path: new URL(copy.url).pathname, body: await copy.json() };
+    });
+    const base = await start(app);
+    const answer = await fetch(`${base}/copy`, {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ a: 1 }),
+    });
+    expect(await answer.json()).toEqual({ method: "POST", path: "/copy", body: { a: 1 } });
+  });
+
+  it("forward with fetch(new Request(url, request)) and request.clone()", async () => {
+    const app = micro()
+      .post("/echo", async (request, ctx) => ({ got: await ctx.body() }))
+      .post("/proxy", (request) => fetch(new Request(`${base}/echo`, request)))
+      .post("/clone", (request) => fetch(new Request(`${base}/echo`, request.clone())));
+    const base = await start(app);
+    for (const path of ["/proxy", "/clone"]) {
+      const answer = await fetch(`${base}${path}`, {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({ n: 2 }),
+      });
+      expect(await answer.json()).toEqual({ got: { n: 2 } });
+    }
+  });
+
+  it("say what to do instead when the request goes to fetch() as it is", async () => {
+    const app = micro({ environment: "development" }).post("/self", (request) => fetch(request));
+    const base = await start(app);
+    const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = await fetch(`${base}/self`, { method: "POST", body: "x" });
+    errors.mockRestore();
+    expect(answer.status).toBe(500);
+    expect((await answer.json()).detail).toContain("Pass request.clone()");
+  });
+
+  it("leave the same words from the application's own code as they are", async () => {
+    const app = micro({ environment: "development" }).get("/own", () => {
+      const missing = undefined as unknown as { window: unknown };
+      return { value: missing.window };
+    });
+    const base = await start(app);
+    const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = await fetch(`${base}/own`);
+    errors.mockRestore();
+    expect((await answer.json()).detail).toBe(
+      "Cannot read properties of undefined (reading 'window')",
+    );
+  });
+
+  it("read the body as the handler's own stream when no ctx.body() comes first", async () => {
+    const app = micro().post("/text", async (request) => ({ text: await request.text() }));
+    const base = await start(app);
+    const answer = await fetch(`${base}/text`, { method: "POST", body: "plain" });
+    expect(await answer.json()).toEqual({ text: "plain" });
+  });
+
+  it("give a binary body as its own Uint8Array, not a view of Node's buffer pool", async () => {
+    let bytes = new Uint8Array();
+    const app = micro().post("/upload", async (request, ctx) => {
+      bytes = await ctx.body<Uint8Array>();
+      return { length: bytes.byteLength };
+    });
+    const base = await start(app);
+    await fetch(`${base}/upload`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: new Uint8Array([1, 2, 3]),
+    });
+    expect(Object.getPrototypeOf(bytes)).toBe(Uint8Array.prototype);
+    expect([...bytes]).toEqual([1, 2, 3]);
+    expect(bytes.buffer.byteLength).toBe(3);
+  });
+
+  it("parse JSON, a form and text sent in many chunks, a byte order mark dropped", async () => {
+    const app = micro().post("/echo", async (request, ctx) => ({ got: await ctx.body() }));
+    server = await serve(app, { port: 0, hostname: "127.0.0.1" });
+    const { port } = server.address() as AddressInfo;
+    const send = (type: string, parts: Array<Buffer>): Promise<unknown> =>
+      new Promise((resolve, reject) => {
+        const req = httpRequest(
+          {
+            host: "127.0.0.1",
+            port,
+            method: "POST",
+            path: "/echo",
+            headers: { "content-type": type },
+          },
+          (res) => {
+            const chunks: Array<Buffer> = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () => resolve(JSON.parse(Buffer.concat(chunks).toString()).got));
+          },
+        );
+        req.on("error", reject);
+        for (const part of parts) req.write(part);
+        req.end();
+      });
+    const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    // "é" split across two chunks, as a multi-byte character may arrive.
+    const name = Buffer.from(JSON.stringify({ name: "José" }));
+    const cut = name.indexOf(0xc3) + 1;
+    expect(
+      await send("application/json", [bom, name.subarray(0, cut), name.subarray(cut)]),
+    ).toEqual({ name: "José" });
+    expect(
+      await send("application/x-www-form-urlencoded; charset=utf-8", [Buffer.from("a=1&a=2&b=x")]),
+    ).toEqual({ a: ["1", "2"], b: "x" });
+    expect(await send("text/plain", [Buffer.from("one "), Buffer.from("two")])).toBe("one two");
+  });
+
+  it("let request.text() read a body ctx.body() has read", async () => {
+    const app = micro().post("/twice", async (request, ctx) => ({
+      parsed: await ctx.body(),
+      raw: await request.text(),
+    }));
+    const base = await start(app);
+    const answer = await fetch(`${base}/twice`, {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({ a: 1 }),
+    });
+    expect(await answer.json()).toEqual({ parsed: { a: 1 }, raw: '{"a":1}' });
+  });
+
+  it("answer 413 to a streamed body over the limit and close the connection", async () => {
+    const app = micro({ maxBodySize: 8 }).post("/echo", async (request, ctx) => ({
+      body: await ctx.body(),
+    }));
+    server = await serve(app, { port: 0, hostname: "127.0.0.1" });
+    const { port } = server.address() as AddressInfo;
+    const answer = await new Promise<{ status: number; connection?: string }>((resolve, reject) => {
+      const req = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/echo" }, (res) => {
+        res.resume();
+        resolve({ status: res.statusCode ?? 0, connection: res.headers.connection });
+      });
+      req.on("error", reject);
+      // A body with no declared length that keeps coming.
+      req.write("0123456789");
+      req.write("0123456789");
+    });
+    expect(answer).toEqual({ status: 413, connection: "close" });
+  });
+
+  it("answer HEAD with the headers of a light response and no body", async () => {
+    const app = micro().get("/page", () => ({ page: 1 }));
+    server = await serve(app, { port: 0, hostname: "127.0.0.1" });
+    const answer = await exchange(server, { method: "HEAD", path: "/page" });
+    expect(answer.status).toBe(200);
+    expect(answer.headers["content-length"]).toBe(String(JSON.stringify({ page: 1 }).length));
+    expect(answer.body.byteLength).toBe(0);
   });
 });

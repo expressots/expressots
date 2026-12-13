@@ -1,0 +1,92 @@
+import { compilePath, matchPath, RouteIndex } from "./router";
+
+/** A small seeded generator, so a failure names a case that comes back. */
+function random(seed: number): () => number {
+  return () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+}
+
+describe("the route index", () => {
+  it("picks the route a scan of every route picks, for any table and path", () => {
+    const next = random(42);
+    const pick = <T>(items: Array<T>): T => items[Math.floor(next() * items.length)];
+    const literals = ["api", "API", "users", "v1", "a.b", "caf%C3%A9", "x-y", "me"];
+    const requestSegments = [
+      "api",
+      "Api",
+      "users",
+      "USERS",
+      "v1",
+      "a.b",
+      "axb",
+      "caf%c3%a9",
+      "me",
+      "7",
+      "x-y",
+      "",
+    ];
+    const methods = ["GET", "POST", "DELETE"];
+
+    for (let table = 0; table < 300; table++) {
+      const index = new RouteIndex();
+      const routes: Array<{ method: string; compiled: ReturnType<typeof compilePath> }> = [];
+      const count = 1 + Math.floor(next() * 25);
+      for (let r = 0; r < count; r++) {
+        const depth = 1 + Math.floor(next() * 3);
+        const segments: Array<string> = [];
+        for (let d = 0; d < depth; d++) {
+          const roll = next();
+          if (roll < 0.6) segments.push(pick(literals));
+          else if (roll < 0.85) segments.push(`:p${d}`);
+          else if (roll < 0.95) segments.push(`v:p${d}`);
+          else {
+            segments.push(`*rest`);
+            break;
+          }
+        }
+        const compiled = compilePath("/" + segments.join("/"));
+        const method = pick(methods);
+        routes.push({ method, compiled });
+        index.addRoute(r, method, compiled.path);
+      }
+
+      for (let request = 0; request < 40; request++) {
+        const depth = Math.floor(next() * 4);
+        const segments: Array<string> = [];
+        for (let d = 0; d < depth; d++) segments.push(pick(requestSegments));
+        const pathname = "/" + segments.join("/") + (next() < 0.2 ? "/" : "");
+        const method = pick([...methods, "HEAD", "OPTIONS"]);
+        const wanted = method === "HEAD" ? "GET" : method;
+
+        const scanned = routes.findIndex(
+          (route) => route.method === wanted && matchPath(route.compiled, pathname) !== undefined,
+        );
+        const indexed =
+          index
+            .candidates(method, pathname)
+            .find((at) => matchPath(routes[at].compiled, pathname) !== undefined) ?? -1;
+        if (indexed !== scanned) {
+          throw new Error(
+            `table ${table}: ${method} ${pathname} -> index ${indexed}, scan ${scanned}; ` +
+              routes.map((route) => `${route.method} ${route.compiled.path}`).join(", "),
+          );
+        }
+      }
+    }
+  });
+
+  it("keeps every middleware layer, in order, among the routes", () => {
+    const index = new RouteIndex();
+    index.addMiddleware(0);
+    index.addRoute(1, "GET", "/a");
+    index.addMiddleware(2);
+    index.addRoute(3, "GET", "/b/:id");
+    index.addRoute(4, "POST", "/a");
+    expect(index.candidates("GET", "/a")).toEqual([0, 1, 2]);
+    expect(index.candidates("HEAD", "/b/1")).toEqual([0, 2, 3]);
+    expect(index.candidates("POST", "/A/")).toEqual([0, 2, 4]);
+    expect(index.candidates("OPTIONS", "/a")).toEqual([0, 2]);
+  });
+});

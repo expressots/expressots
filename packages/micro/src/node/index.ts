@@ -4,6 +4,8 @@
  * It converts in the direction the runtime-neutral core needs: Node's
  * request becomes a Fetch `Request` whose body streams from the socket,
  * and the `Response` is written back to Node's response as it streams.
+ * By default both are light objects (./light.ts) that become real Fetch
+ * objects only when code needs one.
  */
 
 import {
@@ -15,6 +17,7 @@ import {
 } from "node:http";
 import { Readable } from "node:stream";
 import type { FetchHandler } from "../micro.js";
+import { installRequestShim, LIGHT_PARTS, NodeRequest, type LightResponse } from "./light.js";
 
 /**
  * An application, or its fetch handler.
@@ -29,6 +32,17 @@ export type Fetchable<TEnv = unknown> = FetchHandler<TEnv> | { handler: FetchHan
 export interface NodeHandlerOptions<TEnv = unknown> {
   /** What handlers receive as `ctx.env`. */
   env?: TEnv;
+  /**
+   * Hand handlers a light request, and write a plain value's response
+   * without building a Fetch `Response`: two to three times less work per
+   * request. The request becomes a real `Request` the first time code needs
+   * one, and `globalThis.Request` is replaced, once, by a subclass that
+   * accepts it, so `new Request(request)` works; `instanceof Request` still
+   * holds for every request. Node's `fetch()` takes no light request as it
+   * is: pass `request.clone()`. `false` builds a full `Request` for every
+   * request and touches no global. Defaults to `true`.
+   */
+  lightweight?: boolean;
 }
 
 /**
@@ -122,6 +136,46 @@ export function toNodeHandler<TEnv = unknown>(
   options: NodeHandlerOptions<TEnv> = {},
 ): RequestListener {
   const fetch = typeof app === "function" ? app : app.handler;
+  if (options.lightweight === false) return standardHandler(fetch, options);
+  installRequestShim();
+  return (req, res) => {
+    let url: URL;
+    try {
+      url = urlOf(req);
+    } catch {
+      res.statusCode = 400;
+      res.end();
+      return;
+    }
+    const head = req.method === "HEAD";
+    fetch(new NodeRequest(req, res, url) as unknown as Request, options.env)
+      .then((response) => {
+        const parts = (response as unknown as LightResponse)[LIGHT_PARTS];
+        if (!parts) return writeResponse(response, res, head);
+        const [body, status, headers] = parts;
+        if (body !== null) headers["content-length"] = String(Buffer.byteLength(body));
+        res.writeHead(status, headers);
+        res.end(head ? undefined : (body ?? undefined));
+      })
+      .catch((error) => fail(error, req, res));
+  };
+}
+
+function fail(error: unknown, req: IncomingMessage, res: ServerResponse): void {
+  console.error("[micro] Could not answer %s %s", req.method, req.url, error);
+  if (res.headersSent) {
+    res.destroy();
+  } else {
+    res.statusCode = 500;
+    res.end();
+  }
+}
+
+/** A full Fetch `Request` for every request, as before the light objects. */
+function standardHandler<TEnv>(
+  fetch: FetchHandler<TEnv>,
+  options: NodeHandlerOptions<TEnv>,
+): RequestListener {
   return (req, res) => {
     const aborted = new AbortController();
     res.once("close", () => {
@@ -139,15 +193,7 @@ export function toNodeHandler<TEnv = unknown>(
 
     fetch(request, options.env)
       .then((response) => writeResponse(response, res, request.method === "HEAD"))
-      .catch((error) => {
-        console.error("[micro] Could not answer %s %s", req.method, req.url, error);
-        if (res.headersSent) {
-          res.destroy();
-        } else {
-          res.statusCode = 500;
-          res.end();
-        }
-      });
+      .catch((error) => fail(error, req, res));
   };
 }
 
