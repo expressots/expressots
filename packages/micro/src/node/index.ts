@@ -18,6 +18,9 @@ import {
 import { Readable } from "node:stream";
 import type { FetchHandler } from "../micro.js";
 import { installRequestShim, LIGHT_PARTS, NodeRequest, type LightResponse } from "./light.js";
+import { startStudio, type StudioOptions } from "./studio.js";
+
+export type { StudioOptions } from "./studio.js";
 
 /**
  * An application, or its fetch handler.
@@ -54,6 +57,13 @@ export interface ServeOptions<TEnv = unknown> extends NodeHandlerOptions<TEnv> {
   port?: number | string;
   /** Address to listen on. Defaults to every address. */
   hostname?: string;
+  /**
+   * ExpressoTS Studio. Left out, the agent starts in development when
+   * `@expressots/studio-agent` is installed, as with adapter-express;
+   * `true` or options start it in any environment, `false` never.
+   * `EXPRESSOTS_STUDIO=false` turns it off too.
+   */
+  studio?: boolean | StudioOptions;
 }
 
 function urlOf(req: IncomingMessage): URL {
@@ -213,15 +223,28 @@ function standardHandler<TEnv>(
  * @returns The listening server, once it listens.
  * @public API
  */
-export function serve<TEnv = unknown>(
+export async function serve<TEnv = unknown>(
   app: Fetchable<TEnv>,
   options: ServeOptions<TEnv> = {},
 ): Promise<Server> {
-  const server = createServer(toNodeHandler(app, options));
+  type Listed = { routes: () => Array<{ method: string; path: string }> };
+  const routes =
+    typeof app === "object" && typeof (app as Partial<Listed>).routes === "function"
+      ? (): ReturnType<Listed["routes"]> => (app as unknown as Listed).routes()
+      : undefined;
+  const studio = await startStudio(routes, options.studio);
+  const handler = typeof app === "function" ? app : app.handler;
+  const server = createServer(toNodeHandler(studio ? studio.wrap(handler) : handler, options));
+  if (studio) server.once("close", () => void studio.stop().catch(() => undefined));
   return new Promise((resolve, reject) => {
-    server.once("error", reject);
+    server.once("error", (error) => {
+      void studio?.stop().catch(() => undefined);
+      reject(error);
+    });
     server.listen(Number(options.port ?? 3000), options.hostname, () => {
-      server.off("error", reject);
+      server.removeAllListeners("error");
+      const address = server.address();
+      if (studio && address && typeof address === "object") studio.listening(address.port);
       resolve(server);
     });
   });

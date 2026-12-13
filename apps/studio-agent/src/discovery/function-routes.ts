@@ -1,7 +1,8 @@
 /**
  * Routes and middleware registered by calling functions.
  *
- * An application built with `micro()` has no controllers. It registers a
+ * An application built with `micro()`, from `@expressots/adapter-express`
+ * or from `@expressots/micro`, has no controllers. It registers a
  * route with `app.get("/users", listUsers)` and a middleware with
  * `app.use(cors())`. One built with `createMicroAPI()` does it through
  * what `build()` returns: `server.Route.get("/users", listUsers)`.
@@ -62,8 +63,11 @@ const ROUTE_MEMBER_CALL = new RegExp(
   `(?:([\\w$.]+)|\\))\\s*\\.\\s*Route\\s*\\.\\s*(${ROUTE_VERBS.join("|")}|define)\\s*\\(`,
   "g",
 );
+// `micro()` comes from either package: adapter-express's, on Express, and
+// @expressots/micro's, on the Fetch API. Both take `globalPrefix` and
+// register routes and middleware the same way.
 const IMPORT_FROM_ADAPTER =
-  /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["']@expressots\/adapter-express["']/g;
+  /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["']@expressots\/(?:adapter-express|micro)["']/g;
 const IMPORT_FROM_PROJECT =
   /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*["']\.[^"']*["']/g;
 

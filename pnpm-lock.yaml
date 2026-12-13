@@ -550,6 +550,9 @@ importers:
       '@expressots/core':
         specifier: workspace:*
         version: link:../core
+      '@expressots/studio-agent':
+        specifier: workspace:*
+        version: link:../../apps/studio-agent
       '@types/jest':
         specifier: 30.0.0
         version: 30.0.0
