@@ -1,5 +1,14 @@
 # @expressots/core
 
+## 4.5.2
+
+### Patch Changes
+
+- ExpressoTS 4.5.2 fixes two things: console.error(err) in an application class prints the error and its stack again instead of {} (most visible in production with Express 5.3.0), and a validation error now names a key the schema doesn't allow in its field.
+- b799a29: A validation error for a key the schema does not allow names that key in `field`. With a zod `strictObject`, a body carrying `role` was answered with `{ "field": "", "message": "Unrecognized key: \"role\"" }`, so a client could not tell which key to remove. Each unknown key is now its own error, `{ "field": "role", "message": "Unrecognized key: \"role\"", "code": "unrecognized_keys" }`, and a nested one carries its full path, such as `profile.admin`. Other validation errors are unchanged.
+- Updated dependencies
+  - @expressots/shared@4.5.2
+
 ## 4.5.1
 
 ### Patch Changes

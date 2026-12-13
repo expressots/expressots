@@ -1,5 +1,11 @@
 # @expressots/micro
 
+## 4.5.2
+
+### Patch Changes
+
+- ExpressoTS 4.5.2 fixes two things: console.error(err) in an application class prints the error and its stack again instead of {} (most visible in production with Express 5.3.0), and a validation error now names a key the schema doesn't allow in its field.
+
 ## 4.5.1
 
 ### Patch Changes
