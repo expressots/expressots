@@ -63,6 +63,8 @@ interface ZodIssue {
   message: string;
   code?: string;
   received?: unknown;
+  /** For `unrecognized_keys`: the keys the object does not allow. */
+  keys?: Array<string>;
 }
 
 /**
@@ -174,8 +176,7 @@ export class ZodValidatorAdapter implements IValidationAdapter<ZodLikeSchema> {
         const native =
           (zod?.toJSONSchema as ((s: unknown) => unknown) | undefined) ??
           ((zod?.z as Record<string, unknown> | undefined)?.toJSONSchema as
-            | ((s: unknown) => unknown)
-            | undefined);
+            ((s: unknown) => unknown) | undefined);
         if (typeof native === "function") {
           return native(schema) as Record<string, unknown>;
         }
@@ -201,12 +202,31 @@ export class ZodValidatorAdapter implements IValidationAdapter<ZodLikeSchema> {
   }
 
   private mapIssues(issues: Array<ZodIssue>): Array<ValidationFieldError> {
-    return issues.map((issue) => ({
-      path: issue.path.join("."),
-      message: issue.message,
-      code: issue.code ?? "validation_error",
-      received: issue.received,
-    }));
+    return issues.flatMap((issue) => {
+      // A strict object reports its unknown keys in one issue whose path is
+      // the object itself, so the field would name nothing at the top level.
+      // Report each key at its own path instead.
+      if (
+        issue.code === "unrecognized_keys" &&
+        Array.isArray(issue.keys) &&
+        issue.keys.length > 0
+      ) {
+        return issue.keys.map((key) => ({
+          path: [...issue.path, key].join("."),
+          message: `Unrecognized key: "${key}"`,
+          code: issue.code as string,
+          received: issue.received,
+        }));
+      }
+      return [
+        {
+          path: issue.path.join("."),
+          message: issue.message,
+          code: issue.code ?? "validation_error",
+          received: issue.received,
+        },
+      ];
+    });
   }
 }
 
