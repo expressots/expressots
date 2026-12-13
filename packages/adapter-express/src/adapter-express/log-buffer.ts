@@ -15,6 +15,7 @@
  * `startLogBuffering()` is called explicitly.
  */
 import * as fs from "node:fs";
+import { formatWithOptions } from "node:util";
 
 type ConsoleMethods = {
   log: (...args: Array<unknown>) => void;
@@ -29,6 +30,17 @@ let originalStderrWrite: typeof process.stderr.write | null = null;
 let logBuffer: Array<string> = [];
 let buffering = false;
 let originalGlobalConsole: ConsoleMethods | null = null;
+
+/**
+ * Format console arguments the way Node's own `console` does: an `Error`
+ * with its message and stack, objects inspected (circular ones included),
+ * and printf-style placeholders such as `%s` and `%d` filled in.
+ * `JSON.stringify` was used before, and it prints an `Error` as `{}`
+ * because its `message` and `stack` are not enumerable.
+ */
+function formatArgs(args: Array<unknown>): string {
+  return formatWithOptions({ colors: false }, ...args) + "\n";
+}
 
 /**
  * Whether output is currently being captured.
@@ -57,21 +69,8 @@ export function startLogBuffering(): void {
   const createOriginalConsoleMethod =
     (useStderr: boolean = false) =>
     (...args: Array<unknown>): void => {
-      const message =
-        args
-          .map((a) => {
-            if (typeof a === "object" && a !== null) {
-              try {
-                return JSON.stringify(a, null, 2);
-              } catch {
-                return String(a);
-              }
-            }
-            return String(a);
-          })
-          .join(" ") + "\n";
       // Use fs.writeSync directly - this always works
-      fs.writeSync(useStderr ? 2 : 1, message);
+      fs.writeSync(useStderr ? 2 : 1, formatArgs(args));
     };
 
   originalGlobalConsole = {
@@ -89,11 +88,7 @@ export function startLogBuffering(): void {
   const bufferConsoleMethod =
     () =>
     (...args: Array<unknown>): void => {
-      const message =
-        args
-          .map((a) => (typeof a === "object" && a !== null ? JSON.stringify(a) : String(a)))
-          .join(" ") + "\n";
-      logBuffer.push(message);
+      logBuffer.push(formatArgs(args));
     };
 
   // Override console methods directly (not replacing the console object)
