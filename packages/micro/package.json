@@ -76,6 +76,14 @@
   "engines": {
     "node": ">=20.19.0"
   },
+  "peerDependencies": {
+    "@expressots/studio-agent": ">=4.0.0-0"
+  },
+  "peerDependenciesMeta": {
+    "@expressots/studio-agent": {
+      "optional": true
+    }
+  },
   "keywords": [
     "expressots",
     "fetch",
@@ -107,6 +115,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@expressots/core": "workspace:*",
+    "@expressots/studio-agent": "workspace:*",
     "@types/jest": "30.0.0",
     "@types/node": "20.19.43",
     "eslint": "10.16.0",

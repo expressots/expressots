@@ -52,6 +52,7 @@ import type {
   WSMessageType,
   HttpMethod,
   RuntimeInfo,
+  RecordedRequest,
 } from "./types/index.js";
 
 /**
@@ -237,6 +238,7 @@ export class StudioAgent {
       traceSampleRate: config.traceSampleRate ?? 1.0,
       serviceName: config.serviceName ?? "expressots-app",
       expressApp: config.expressApp,
+      appRoutes: config.appRoutes,
       appContainer: config.appContainer,
       appPort: config.appPort,
       globalPrefix: config.globalPrefix,
@@ -794,6 +796,28 @@ export class StudioAgent {
             ...({ originalPath: runtimeRoute.path } as {
               originalPath: string;
             }),
+          });
+        }
+      }
+
+      // A fetch-native application (`@expressots/micro`) lists its own
+      // routes, prefix included. Like Express's runtime routes they only
+      // add what the static scan missed.
+      if (this.config.appRoutes) {
+        for (const route of this.config.appRoutes()) {
+          const method = route.method.toUpperCase() as HttpMethod;
+          if (
+            this.routes.some(
+              (r) => r.path === route.path && r.method === method,
+            )
+          ) {
+            continue;
+          }
+          this.routes.push({
+            path: route.path,
+            method,
+            controller: "Unknown",
+            controllerMethod: "Unknown",
           });
         }
       }
@@ -2275,6 +2299,216 @@ export class StudioAgent {
   }
 
   /**
+   * Store a finished exchange and tell the UI: the response, the metrics,
+   * the endpoint's stats, and the bindings the request resolved. Shared by
+   * the Express middleware and {@link wrapFetch}.
+   */
+  private finishExchange(exchange: {
+    recorded: RecordedRequest;
+    method: string;
+    path: string;
+    status: number;
+    statusText: string;
+    headers: Record<string, string>;
+    body: unknown;
+    duration: number;
+    traceId: string;
+    resolved?: Set<string>;
+  }): void {
+    const { recorded, method, path, status, duration, traceId, resolved } =
+      exchange;
+    const redact = this.config.redactSecrets;
+    const isError = status >= 400;
+    this.recorder.recordResponse(
+      recorded.id,
+      status,
+      exchange.statusText,
+      redact
+        ? (redactHeaders(exchange.headers) as Record<string, string>)
+        : exchange.headers,
+      redact ? redactBody(exchange.body) : exchange.body,
+      duration,
+      traceId,
+    );
+
+    this.metrics.requestCount++;
+    if (isError) this.metrics.errorCount++;
+    this.responseTimes.push(duration);
+    if (this.responseTimes.length > 1000) {
+      this.responseTimes = this.responseTimes.slice(-1000);
+    }
+    this.updateEndpointStats(method as HttpMethod, path, duration, isError);
+
+    this.broadcast("request", {
+      request: recorded,
+      response: { statusCode: status, duration },
+    });
+
+    if (resolved && resolved.size > 0) {
+      this.broadcast("container_resolutions", {
+        exchangeId: recorded.id,
+        traceId,
+        method,
+        path,
+        resolved: Array.from(resolved),
+        timestamp: Date.now(),
+      });
+    }
+
+    this.broadcast("metrics", this.getMetrics());
+    this.broadcast("endpoint_stats", this.getEndpointStats());
+
+    // New exchange = potential signal for the posture analyzer
+    // (new route, new header pattern, error leakage, …). Cheap
+    // to debounce; the engine collapses bursts.
+    this.securityEngine?.scheduleRefresh();
+  }
+
+  /**
+   * Record the requests of a fetch-native application, such as one built
+   * with `@expressots/micro`: wrap its fetch handler, and serve the wrapped
+   * one. It works on any server, since it sees only the `Request` and the
+   * `Response`.
+   *
+   * A JSON, form or text request body up to 1 MiB is read from a copy, so
+   * the handler still reads it. A response micro builds from a plain value
+   * is read without turning it into a `Response`; another JSON or text
+   * response is read from a copy after it is returned, up to 1 MiB, so a
+   * stream is never held up. Requests run inside the agent's log and
+   * container scopes, as with {@link createMiddleware}.
+   *
+   * @example
+   * ```typescript
+   * await serve({ handler: agent.wrapFetch(app.handler) });
+   * ```
+   */
+  wrapFetch<Rest extends Array<unknown>>(
+    handler: (request: Request, ...rest: Rest) => Promise<Response>,
+  ): (request: Request, ...rest: Rest) => Promise<Response> {
+    return async (request, ...rest) => {
+      if (!this.config.enableRecording) return handler(request, ...rest);
+
+      const startTime = Date.now();
+      const url = new URL(request.url);
+      const headers: Record<string, string> = {};
+      request.headers.forEach((value, name) => {
+        headers[name] = value;
+      });
+      const query: Record<string, string> = {};
+      url.searchParams.forEach((value, name) => {
+        query[name] = name in query ? `${query[name]}, ${value}` : value;
+      });
+      const traceId = headers["x-trace-id"] ?? "";
+      const redact = this.config.redactSecrets;
+      const cookies = cookiesOf(headers.cookie);
+      const requestBody = textOfRequest(request, headers);
+
+      const recorded = this.recorder.recordRequest(
+        request.method.toUpperCase() as HttpMethod,
+        url.pathname,
+        url.pathname + url.search,
+        redact ? (redactHeaders(headers) as Record<string, string>) : headers,
+        query,
+        undefined,
+        redact ? redactCookies(cookies) : cookies,
+        traceId,
+      );
+      const scopedTraceId = String(traceId || recorded.id);
+      let resolved: Set<string> | undefined;
+      const run = (): Promise<Response> => handler(request, ...rest);
+
+      const finish = (
+        status: number,
+        statusText: string,
+        responseHeaders: Record<string, string>,
+        body: unknown,
+        duration: number,
+        bodyOfRequest: unknown,
+      ): void => {
+        try {
+          if (bodyOfRequest !== undefined) {
+            recorded.body = redact ? redactBody(bodyOfRequest) : bodyOfRequest;
+            this.recorder.updateRequestBody(recorded.id, recorded.body);
+          }
+          this.finishExchange({
+            recorded,
+            method: recorded.method,
+            path: url.pathname,
+            status,
+            statusText,
+            headers: responseHeaders,
+            body,
+            duration,
+            traceId,
+            resolved,
+          });
+        } catch (error) {
+          console.error("[Studio] Error recording a request:", error);
+        }
+      };
+
+      let response: Response;
+      try {
+        response = await this.logCapture.runWith(scopedTraceId, () => {
+          if (!this.introspector) return run();
+          const scoped = this.introspector.runWithRequest(scopedTraceId, run);
+          resolved = scoped.resolved;
+          return scoped.result;
+        });
+      } catch (error) {
+        const duration = Date.now() - startTime;
+        void requestBody.then((body) =>
+          finish(500, "Internal Server Error", {}, undefined, duration, body),
+        );
+        throw error;
+      }
+
+      const duration = Date.now() - startTime;
+      const responseHeaders: Record<string, string> = {};
+      const light = (response as unknown as Record<symbol, unknown>)[
+        MICRO_LIGHT_PARTS
+      ] as [string | null, number, Record<string, string>] | undefined;
+      if (light) {
+        // micro's own response to a plain value: read as it is, so the
+        // response is written without becoming a Fetch Response.
+        const [body, status, lightHeaders] = light;
+        void requestBody.then((bodyOfRequest) =>
+          finish(
+            status,
+            "",
+            { ...lightHeaders },
+            body === null ? undefined : parsedText(body),
+            duration,
+            bodyOfRequest,
+          ),
+        );
+        return response;
+      }
+
+      response.headers.forEach((value, name) => {
+        responseHeaders[name] = value;
+      });
+      const copy = recordableText(response.headers.get("content-type"))
+        ? response.clone()
+        : undefined;
+      void Promise.all([
+        copy ? readUpTo(copy) : Promise.resolve(undefined),
+        requestBody,
+      ]).then(([text, bodyOfRequest]) =>
+        finish(
+          response.status,
+          response.statusText,
+          responseHeaders,
+          text === undefined ? undefined : parsedText(text),
+          duration,
+          bodyOfRequest,
+        ),
+      );
+      return response;
+    };
+  }
+
+  /**
    * Create the Express middleware that powers request/response recording.
    *
    * The middleware records each request and its response into the
@@ -2383,7 +2617,6 @@ export class StudioAgent {
 
       res.on("finish", () => {
         const duration = Date.now() - startTime;
-        const isError = res.statusCode >= 400;
 
         try {
           let parsedBody: unknown;
@@ -2408,61 +2641,18 @@ export class StudioAgent {
           }
 
           const responseHeaders = res.getHeaders() as Record<string, string>;
-          this.recorder.recordResponse(
-            recordedRequest.id,
-            res.statusCode,
-            res.statusMessage || "",
-            redact
-              ? (redactHeaders(responseHeaders) as Record<string, string>)
-              : responseHeaders,
-            redact ? redactBody(parsedBody) : parsedBody,
+          this.finishExchange({
+            recorded: recordedRequest,
+            method: req.method,
+            path: req.path,
+            status: res.statusCode,
+            statusText: res.statusMessage || "",
+            headers: responseHeaders,
+            body: parsedBody,
             duration,
             traceId,
-          );
-
-          // Update metrics
-          this.metrics.requestCount++;
-          if (isError) this.metrics.errorCount++;
-          this.responseTimes.push(duration);
-          if (this.responseTimes.length > 1000) {
-            this.responseTimes = this.responseTimes.slice(-1000);
-          }
-          this.updateEndpointStats(
-            req.method as HttpMethod,
-            req.path,
-            duration,
-            isError,
-          );
-
-          // Emit request to UI
-          this.broadcast("request", {
-            request: recordedRequest,
-            response: {
-              statusCode: res.statusCode,
-              duration,
-            },
+            resolved: resolvedRef,
           });
-
-          // Per-request DI resolutions (if tracked)
-          if (resolvedRef && resolvedRef.size > 0) {
-            this.broadcast("container_resolutions", {
-              exchangeId: recordedRequest.id,
-              traceId,
-              method: req.method,
-              path: req.path,
-              resolved: Array.from(resolvedRef),
-              timestamp: Date.now(),
-            });
-          }
-
-          // Broadcast updated metrics immediately for real-time updates
-          this.broadcast("metrics", this.getMetrics());
-          this.broadcast("endpoint_stats", this.getEndpointStats());
-
-          // New exchange = potential signal for the posture analyzer
-          // (new route, new header pattern, error leakage, …). Cheap
-          // to debounce; the engine collapses bursts.
-          this.securityEngine?.scheduleRefresh();
         } catch (error) {
           console.error("[Studio] Error in middleware:", error);
         }
@@ -2492,6 +2682,95 @@ export class StudioAgent {
       }
     };
   }
+}
+
+/** micro's light response parts, shared through the global symbol registry. */
+const MICRO_LIGHT_PARTS = Symbol.for("expressots.micro.lightParts");
+
+/** The largest request or response body {@link StudioAgent.wrapFetch} keeps. */
+const RECORDED_BODY_LIMIT = 1024 * 1024;
+
+/** Whether a body of this type is text worth keeping: JSON, a form or text, not a stream of events. */
+function recordableText(contentType: string | null | undefined): boolean {
+  const type = (contentType ?? "").split(";")[0].trim().toLowerCase();
+  if (type === "text/event-stream") return false;
+  return (
+    type === "application/json" ||
+    type.endsWith("+json") ||
+    type === "application/x-www-form-urlencoded" ||
+    type.startsWith("text/")
+  );
+}
+
+/** JSON as a value, anything else as the text it is. */
+function parsedText(text: string): unknown {
+  if (text === "") return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** Read a body up to {@link RECORDED_BODY_LIMIT}, then stop reading it. */
+async function readUpTo(
+  message: Request | Response,
+): Promise<string | undefined> {
+  if (!message.body) return undefined;
+  const reader = message.body.getReader();
+  const chunks: Array<Uint8Array> = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > RECORDED_BODY_LIMIT) {
+        await reader.cancel();
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return undefined;
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** A request's text body, read from a copy when it is small and textual. */
+function textOfRequest(
+  request: Request,
+  headers: Record<string, string>,
+): Promise<unknown> {
+  const method = request.method.toUpperCase();
+  if (method === "GET" || method === "HEAD") return Promise.resolve(undefined);
+  if (!recordableText(headers["content-type"]))
+    return Promise.resolve(undefined);
+  const length = Number(headers["content-length"]);
+  if (Number.isFinite(length) && length > RECORDED_BODY_LIMIT) {
+    return Promise.resolve(undefined);
+  }
+  return readUpTo(request.clone()).then((text) =>
+    text === undefined ? undefined : parsedText(text),
+  );
+}
+
+/** A Cookie header as an object. */
+function cookiesOf(header: string | undefined): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  for (const pair of (header ?? "").split(";")) {
+    const at = pair.indexOf("=");
+    if (at <= 0) continue;
+    const name = pair.slice(0, at).trim();
+    let value = pair.slice(at + 1).trim();
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      // keep the raw value
+    }
+    if (name && !(name in cookies)) cookies[name] = value;
+  }
+  return cookies;
 }
 
 export type { LogEntry };

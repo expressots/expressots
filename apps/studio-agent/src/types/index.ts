@@ -185,6 +185,13 @@ export interface AgentConfig {
   /** Express app instance (if available) */
   expressApp?: unknown;
   /**
+   * The routes of a fetch-native application, such as one built with
+   * `@expressots/micro`, read when the agent scans: `() => app.routes()`.
+   * Paths are full, global prefix included. Merged with the static scan as
+   * an Express app's routes are: they only add, never replace.
+   */
+  appRoutes?: () => Array<{ method: string; path: string }>;
+  /**
    * ExpressoTS AppContainer instance (if available). When provided the agent
    * will capture a DI snapshot (bindings + dependency graph) and track which
    * bindings are resolved during each request.

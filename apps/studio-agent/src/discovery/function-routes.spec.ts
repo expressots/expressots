@@ -203,6 +203,64 @@ app.get("/users", list);
     ]);
   });
 
+  it("reads an application built with micro() from @expressots/micro the same way", () => {
+    const scan = read({
+      "src/app.ts": `
+import { micro, type MicroApp } from "@expressots/micro";
+import { serve } from "@expressots/micro/node";
+
+export const app = micro({ globalPrefix: "/api" })
+  .get("/users/:id", (request, ctx) => ({ id: ctx.params.id }))
+  .post("/users", createUser);
+app.use("/admin", requireAdmin);
+app.delete("/users/:id", removeUser);
+
+await serve(app, { port: 3000 });
+`,
+      "src/health.ts": `
+import type { MicroApp } from "@expressots/micro";
+export function health(app: MicroApp): void {
+  app.get("/health", () => ({ ok: true }));
+}
+`,
+    });
+
+    expect(brief(scan)).toEqual([
+      // Direct calls are read before the ones chained on micro(), as for adapter-express.
+      {
+        method: "DELETE",
+        path: "/users/:id",
+        app: "app",
+        handler: "removeUser",
+        prefix: "/api",
+      },
+      {
+        method: "GET",
+        path: "/users/:id",
+        app: "app",
+        handler: "(inline)",
+        prefix: "/api",
+      },
+      {
+        method: "POST",
+        path: "/users",
+        app: "app",
+        handler: "createUser",
+        prefix: "/api",
+      },
+      {
+        method: "GET",
+        path: "/health",
+        app: "app",
+        handler: "(inline)",
+        prefix: "/api",
+      },
+    ]);
+    expect(scan.middleware.map((entry) => entry.name)).toContain(
+      "requireAdmin",
+    );
+  });
+
   it("finds the function under another name, with a type argument, and awaited", () => {
     const scan = read({
       "src/worker.ts": `
@@ -321,11 +379,14 @@ describe("what is not a route, and what cannot be read", () => {
       "src/server.ts": `
 import express from "express";
 import { micro } from "./helpers";
+import { micro as other } from "@expressots/micro-tools";
 
 const app = express();
 app.get("/x", handler);
 const service = micro("payments");
 service.get("/y", handler);
+const lookalike = other();
+lookalike.get("/z", handler);
 `,
     });
 

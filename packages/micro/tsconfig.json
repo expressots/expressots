@@ -6,6 +6,9 @@
     "skipLibCheck": true,
     "declaration": true,
     "target": "ES2022",
+    // As the CommonJS build: the type check and Jest then read the source as it is built.
+    "module": "node16",
+    "moduleResolution": "node16",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node", "jest"],
     // test/behaviour.spec.ts imports the package by its name, so the same
