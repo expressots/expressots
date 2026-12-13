@@ -23,6 +23,7 @@ import {
   compilePath,
   joinPath,
   matchPath,
+  RouteIndex,
   suggestRoutes,
   underMount,
   type CompiledPath,
@@ -371,6 +372,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
   const production = environmentOf(options) === "production";
   const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
   const stack: Array<Layer<TEnv>> = [];
+  const index = new RouteIndex();
   let errorHandler: ErrorHandler<TEnv> | undefined;
 
   const addRoute = (
@@ -382,13 +384,15 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     if (typeof handler !== "function") {
       throw new TypeError(`Route ${method} ${path} has no handler.`);
     }
+    const compiled = compilePath(joinPath(prefix, path));
     stack.push({
       kind: "route",
       method,
-      compiled: compilePath(joinPath(prefix, path)),
+      compiled,
       middleware: handlers.slice(0, -1) as Array<Middleware<TEnv>>,
       handler,
     });
+    index.addRoute(stack.length - 1, method, compiled.path);
     return app;
   };
 
@@ -484,16 +488,16 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       return answer === undefined ? next() : toResponse(answer, hooks);
     };
 
+    // The layers this request can reach, in stack order: every middleware
+    // layer, and only the routes for its method whose paths can match.
+    const reachable = index.candidates(method, pathname);
     const dispatch = async (from: number): Promise<Response> => {
-      for (let i = from; i < stack.length; i++) {
-        const layer = stack[i];
+      for (let position = from; position < reachable.length; position++) {
+        const layer = stack[reachable[position]];
         if (layer.kind === "middleware") {
           if (!underMount(layer.mount, pathname)) continue;
-          return chain(layer.middleware, 0, () => dispatch(i + 1));
+          return chain(layer.middleware, 0, () => dispatch(position + 1));
         }
-        const answersMethod =
-          layer.method === method || (method === "HEAD" && layer.method === "GET");
-        if (!answersMethod) continue;
         const params = matchPath(layer.compiled, pathname);
         if (!params) continue;
         ctx.params = params;
@@ -532,6 +536,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         throw new TypeError("use() takes middleware functions, after an optional path.");
       }
       stack.push({ kind: "middleware", mount, middleware });
+      index.addMiddleware(stack.length - 1);
       return app;
     },
 

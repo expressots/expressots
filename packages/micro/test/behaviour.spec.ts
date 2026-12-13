@@ -74,6 +74,41 @@ describe("micro routing", () => {
   });
 });
 
+describe("micro routing among many routes", () => {
+  it("answers the first route that matches, in the order they were added", async () => {
+    const app = micro()
+      .get("/users/:id", (request, ctx) => ({ route: "param", id: ctx.params.id }))
+      .get("/users/me", () => ({ route: "static" }))
+      .get("/teams/me", () => ({ route: "static" }))
+      .get("/teams/:id", (request, ctx) => ({ route: "param", id: ctx.params.id }));
+    expect(await (await call(app, "/users/me")).json()).toEqual({ route: "param", id: "me" });
+    expect(await (await call(app, "/teams/me")).json()).toEqual({ route: "static" });
+    expect(await (await call(app, "/teams/7")).json()).toEqual({ route: "param", id: "7" });
+  });
+
+  it("answers each of many routes, and one added after the first request", async () => {
+    const app = micro({ globalPrefix: "/api" });
+    for (let i = 0; i < 150; i++) {
+      app.get(`/items${i}`, () => ({ list: i }));
+      app.get(`/items${i}/:id`, (request, ctx) => ({ item: i, id: ctx.params.id }));
+      app.post(`/items${i}`, () => ({ created: i }));
+    }
+    expect(await (await call(app, "/api/items0")).json()).toEqual({ list: 0 });
+    expect(await (await call(app, "/api/ITEMS149/9/")).json()).toEqual({ item: 149, id: "9" });
+    expect(await (await call(app, "/api/items77", { method: "POST" })).json()).toEqual({
+      created: 77,
+    });
+    expect((await call(app, "/api/items150")).status).toBe(404);
+    app.get("/items150", () => ({ late: true }));
+    expect(await (await call(app, "/api/items150")).json()).toEqual({ late: true });
+  });
+
+  it("matches a percent-encoded path segment in any case", async () => {
+    const app = micro().get("/caf%C3%A9/menu", () => ({ ok: true }));
+    expect((await call(app, "/CAF%c3%a9/MENU")).status).toBe(200);
+  });
+});
+
 describe("micro responses", () => {
   it("sends what a handler returns by its type", async () => {
     const app = micro()

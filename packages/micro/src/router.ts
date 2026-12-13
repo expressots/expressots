@@ -202,3 +202,105 @@ export function suggestRoutes(
   }
   return found.slice(0, 3);
 }
+
+/** The methods a route can have; HEAD is answered by GET routes. */
+const ROUTE_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * The literal segments a route path starts with, lowercased: a request can
+ * match the path only when its own first segments are these. Stops at a
+ * parameter, a wildcard, or a segment with characters other than printable
+ * ASCII, whose case-insensitive match a lowercase compare might not mirror.
+ */
+function literalPrefix(path: string): Array<string> {
+  const literal: Array<string> = [];
+  for (const segment of path.split("/")) {
+    if (segment === "") continue;
+    if (segment.startsWith("*") || segment.includes(":") || !/^[\x20-\x7e]+$/.test(segment)) break;
+    literal.push(segment.toLowerCase());
+  }
+  return literal;
+}
+
+interface IndexNode {
+  children: Map<string, IndexNode>;
+  /** Routes whose literal prefix ends here: their position in the stack, and method. */
+  routes: Array<{ at: number; method: string }>;
+  parent: IndexNode | undefined;
+  /** For each method, the stack positions a request reaching this node has to try, in order. */
+  lists: Map<string, Array<number>>;
+}
+
+const indexNode = (parent: IndexNode | undefined): IndexNode => ({
+  children: new Map(),
+  routes: [],
+  parent,
+  lists: new Map(),
+});
+
+/**
+ * Which layers of the stack a request can reach, so it tries a few routes
+ * instead of every one. Routes sit in a tree under the literal segments
+ * their paths start with; a request walks the tree along its own segments,
+ * and only routes on that walk can match. The answer keeps the stack's
+ * order and every middleware layer, so the first route that matches is the
+ * one it always was, and the route's regular expression still decides.
+ */
+export class RouteIndex {
+  readonly #root = indexNode(undefined);
+  readonly #middleware: Array<number> = [];
+  readonly #nodes: Array<IndexNode> = [this.#root];
+
+  addRoute(at: number, method: string, path: string): void {
+    let node = this.#root;
+    for (const segment of literalPrefix(path)) {
+      let child = node.children.get(segment);
+      if (!child) {
+        child = indexNode(node);
+        node.children.set(segment, child);
+        this.#nodes.push(child);
+      }
+      node = child;
+    }
+    node.routes.push({ at, method });
+    this.#forget();
+  }
+
+  addMiddleware(at: number): void {
+    this.#middleware.push(at);
+    this.#forget();
+  }
+
+  /** The stack positions to try for a request, in stack order. */
+  candidates(method: string, pathname: string): Array<number> {
+    let node = this.#root;
+    let start = 1;
+    while (start < pathname.length) {
+      let end = pathname.indexOf("/", start);
+      if (end === -1) end = pathname.length;
+      if (end > start) {
+        const child = node.children.get(pathname.slice(start, end).toLowerCase());
+        if (!child) break;
+        node = child;
+      }
+      start = end + 1;
+    }
+    // A method no route can have reaches only middleware, under one key.
+    const key = method === "HEAD" ? "GET" : ROUTE_METHODS.has(method) ? method : "";
+    let list = node.lists.get(key);
+    if (!list) {
+      list = [...this.#middleware];
+      for (let at: IndexNode | undefined = node; at; at = at.parent) {
+        for (const route of at.routes) if (route.method === key) list.push(route.at);
+      }
+      list.sort((a, b) => a - b);
+      node.lists.set(key, list);
+    }
+    return list;
+  }
+
+  /** A route or middleware added after requests came in changes every list. */
+  #forget(): void {
+    for (const node of this.#nodes) node.lists.clear();
+  }
+}
