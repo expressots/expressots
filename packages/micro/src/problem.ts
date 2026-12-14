@@ -4,7 +4,8 @@
  * The same documents `@expressots/core` sends, with the same type URIs,
  * titles and `EXP` codes, built without Express so they work on every
  * runtime. Core cannot be imported here: it brings the dependency
- * injection stack and Node's modules with it. A test compares the two.
+ * injection stack and Node's modules with it. A test in core
+ * (`src/error/micro-problem.spec.ts`) compares the two.
  */
 
 /** Media type of a problem document. */

@@ -6,7 +6,8 @@ import {
   errorTypeUriForStatus as coreTypeUriForStatus,
   problemFromError as coreProblemFromError,
   statusTitle as coreStatusTitle,
-} from "@expressots/core";
+} from "../index";
+// micro's own copy, from its source: the package exports none of these.
 import {
   ERROR_TYPE_BASE_URI,
   HttpError,
@@ -14,10 +15,12 @@ import {
   errorTypeUriForStatus,
   problemFromError,
   statusTitle,
-} from "./problem";
+} from "../../../micro/src/problem";
 
-// The package cannot import core, so it carries its own copy of the
-// problem document rules. These tests keep the copy equal to core.
+// @expressots/micro cannot import core, so it carries its own copy of the
+// problem document rules. These tests keep that copy equal to core's. They
+// live here, not in micro, so micro does not depend on core: core depends
+// on micro.
 describe("problem documents, compared with @expressots/core", () => {
   it("uses the same media type and type URIs", () => {
     expect(PROBLEM_JSON).toBe(CORE_PROBLEM_JSON);
@@ -27,22 +30,39 @@ describe("problem documents, compared with @expressots/core", () => {
         status,
         coreTypeUriForStatus(status),
       ]);
-      expect([status, statusTitle(status)]).toEqual([status, coreStatusTitle(status)]);
+      expect([status, statusTitle(status)]).toEqual([
+        status,
+        coreStatusTitle(status),
+      ]);
     }
   });
 
   it.each([
     ["an AppError", new AppError("User 42 not found", 404)],
-    ["an AppError with a code", new AppError("Taken", 409, undefined, { errorCode: "TAKEN" })],
+    [
+      "an AppError with a code",
+      new AppError("Taken", 409, undefined, { errorCode: "TAKEN" }),
+    ],
     ["a 500 AppError", new AppError("Payment provider is down", 500)],
     ["a plain error", new Error("database password rejected")],
-    ["a body parser's 400", Object.assign(new Error("Unexpected token"), { status: 400 })],
-    ["a withheld 400", Object.assign(new Error("secret"), { status: 400, expose: false })],
-    ["a framework code", Object.assign(new Error("No route"), { code: "EXP2003", status: 404 })],
+    [
+      "a body parser's 400",
+      Object.assign(new Error("Unexpected token"), { status: 400 }),
+    ],
+    [
+      "a withheld 400",
+      Object.assign(new Error("secret"), { status: 400, expose: false }),
+    ],
+    [
+      "a framework code",
+      Object.assign(new Error("No route"), { code: "EXP2003", status: 404 }),
+    ],
   ])("builds the same document as core for %s", (_, error) => {
     for (const exposeUnexpected of [false, true]) {
       const options = { instance: "/users/42", exposeUnexpected };
-      expect(problemFromError(error, options)).toEqual(coreProblemFromError(error, options));
+      expect(problemFromError(error, options)).toEqual(
+        coreProblemFromError(error, options),
+      );
     }
   });
 
@@ -61,7 +81,9 @@ describe("problem documents, compared with @expressots/core", () => {
   });
 
   it("answers an HttpError as core answers the same AppError", () => {
-    const ours = problemFromError(new HttpError(422, "Too short", { errorCode: "SHORT" }));
+    const ours = problemFromError(
+      new HttpError(422, "Too short", { errorCode: "SHORT" }),
+    );
     const core = coreProblemFromError(
       new AppError("Too short", 422, undefined, { errorCode: "SHORT" }),
     );

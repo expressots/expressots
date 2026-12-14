@@ -465,6 +465,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@expressots/micro':
+        specifier: workspace:*
+        version: link:../micro
       '@expressots/shared':
         specifier: workspace:*
         version: link:../shared
@@ -547,9 +550,6 @@ importers:
       '@eslint/js':
         specifier: 10.0.1
         version: 10.0.1(eslint@10.16.0(jiti@2.7.0))
-      '@expressots/core':
-        specifier: workspace:*
-        version: link:../core
       '@expressots/studio-agent':
         specifier: workspace:*
         version: link:../../apps/studio-agent
@@ -574,9 +574,6 @@ importers:
       prettier:
         specifier: ^3.10.1
         version: 3.10.1
-      reflect-metadata:
-        specifier: 0.2.2
-        version: 0.2.2
       ts-jest:
         specifier: 29.4.15
         version: 29.4.15(@babel/core@7.29.7)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.7))(jest-util@30.5.1)(jest@30.5.2(@types/node@20.19.43))(typescript@5.5.3)
