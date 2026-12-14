@@ -1,7 +1,7 @@
 # RFC: The v5 API, standard decorators over a data core
 
 - **Status:** Decided by the maintainer on 2026-12-12; for review before 4.6.0 work starts
-- **Date:** 2026-12-05, revised 2026-12-12
+- **Date:** 2026-12-05, revised 2026-12-12, amended 2026-12-14 (the data core's design and first implementation; see [Decisions](#decisions))
 - **Decisions it records:** D1 in the [roadmap](https://github.com/expressots/expressots/wiki/Roadmap#decisions), refined, and the six questions the first draft asked ([Decisions](#decisions))
 - **Rescopes:** #944 (decorator-based module and container declaration), whose five questions are answered [below](#answers-to-944)
 - **Evidence:**
@@ -15,7 +15,7 @@ ExpressoTS v5 keeps the shape ExpressoTS applications have today: modules, contr
 
 - **The core is data.** An application is a route table and a module graph made of plain values. The core needs no decorators and runs without a compiler. `inspect`, `check`, ExpressoTS Studio and an MCP server read the same data.
 - **Decorators are the one style v5 teaches.** They are standard (TC39) decorators, a thin layer that only records data for the core. No `experimentalDecorators`, no `reflect-metadata`.
-- **A route declares its schemas and its guards, and the compiler holds the handler to them.** A handler receives one object, `{ body, params, query, request, principal }`. A handler whose type disagrees with the route's schemas does not compile. Nor does one that reads the principal on a route with no guard.
+- **A route declares its schemas and its guards, and the compiler holds the handler to them.** A handler receives one object, `{ body, params, query, request, principal, env }`. A handler whose type disagrees with the route's schemas does not compile. Nor does one that reads the principal on a route with no guard.
 - **Dependencies are asked for in fields** (`private readonly users = inject(UserService)`) from our own container. One instance per application by default, wired once at start.
 - **It runs on our own fetch-native runtime,** `@expressots/micro` (4.5.0): on Node and Cloudflare Workers, where it is tested, and on any runtime with the Fetch API. There is no Express, Fastify or native server in core.
 
@@ -126,7 +126,7 @@ CPU time of the server process per request on one pinned core, a JSON `GET` and 
 
 2. **The decorators** only record data. `@Controller`, `@Get` and the rest write to the class's decorator metadata, and `@Controller` turns what its methods recorded into the same controller record the data style produces. Standard decorators, so the route decorator checks the handler against the route's schemas and guards.
 
-What reads the data: `createApp()`, `expressots inspect` and `check`, ExpressoTS Studio, and an MCP server. The exact names of the data API are settled in the 4.6.0 implementation.
+What reads the data: `createApp()`, `expressots inspect` and `check`, ExpressoTS Studio, and an MCP server. They read it through `app.describe()`: the routes, modules, providers and who needs whom, as versioned JSON with names and never a provider's value (#1053).
 
 ### What an application writes
 
@@ -140,13 +140,16 @@ export const app = createApp(AppModule, {
 // main.ts
 await serve(app, { port: Number(process.env.PORT) || 3000 });
 
+// tokens.ts: a typed token, so inject(API_KEY) is a string
+export const API_KEY = token<string>("API_KEY");
+
 // app.module.ts
 @Module({
   controllers: [UserController, AuditController],
   providers: [
     UserService,
     AuditLog,
-    { provide: "API_KEY", useValue: process.env.API_KEY },
+    { provide: API_KEY, useValue: process.env.API_KEY },
   ],
   imports: [BillingModule],
 })
@@ -189,7 +192,7 @@ export class UserService {
 - **`@Module({ controllers, providers, imports })`:** every controller and provider is listed, as 4.4 already requires for controllers (`EXP4002`). A service no longer registers itself by being imported.
 - **`@Controller(prefix)`** and **`@Get/@Post/@Put/@Patch/@Delete(path, options)`**. Route options: `body`, `params`, `query`, `status`, `guards`, `middleware`.
   - A schema is any [Standard Schema](https://standardschema.dev) library, such as zod or valibot. The libraries v4 validates with that are not Standard Schema (yup, class-validator) go through v4's validation registry.
-- **A route method receives one object,** `{ body, params, query, request, principal }`, and returns the response:
+- **A route method receives one object,** `{ body, params, query, request, principal, env }`, and returns the response. `env` holds the runtime's bindings, a Worker's `env`, typed by `createApp<Env>()`:
   - a value as JSON, with the route's status;
   - a `Response` as it is;
   - `undefined` as 204.
@@ -218,15 +221,17 @@ The rest of v4's application model carries over, with these changes:
 
 Our own container replaces the inversify fork in `packages/core/src/di` (5,947 lines). The sketch's container is about 100 lines and needs neither `reflect-metadata` nor legacy decorators. Four rules:
 
-1. **Every provider is listed in a module.** A missing one stops the start, naming the fix: _"UserController needs UserService, but no module provides it. Add UserService to a module's providers."_
+1. **Every provider is listed in a module.** A missing one stops the start, naming the fix: _"UserController needs UserService, but no module provides it. Add UserService to a module's providers."_ (EXP1001, as in v4)
 2. **The default scope is one instance per application.** A provider is created once per `createApp()` and lives as long as the application. A request costs no container work.
    - `@Injectable({ scope: "request" })` and `{ scope: "transient" }` are there when asked for.
    - v4's default, one instance per request, loses state an author expects to keep. The benchmark's audit-log task is built on that trap: v4's container built a new `UserService` for every request in the test above.
 3. **Constructors and fields only wire. Side effects go in `onBootstrap()`.** Connecting to a database or reading remote configuration happens in `onBootstrap()`, which `serve()` runs before listening. So `createApp()` builds the whole graph with no I/O, and `check`, `inspect`, Studio and an MCP server can read it, and report a missing provider, without touching a database or opening a port.
-4. **A singleton that injects a request-scoped provider stops the start:** _"AuditLog is created once per application but injects RequestContext, which is created per request. Make AuditLog request-scoped or pass the value as an argument."_
+4. **A singleton that injects a request-scoped provider stops the start:** _"AuditLog is created once per application but injects RequestContext, which is created per request. Make AuditLog request-scoped or pass the value as an argument."_ (EXP1003)
    - Request scope then costs only on the routes whose graph contains a request-scoped provider. That is known at start.
    - It works on Workers without `AsyncLocalStorage` or `nodejs_compat`.
    - NestJS instead makes the whole chain request-scoped without saying so.
+
+Each failure is a `FrameworkError` with a code, a fix line and the dependency chain, raised by `createApp()` before anything starts. Besides EXP1001 and EXP1003: a cycle (EXP1004), `inject()` called outside the application (EXP1005) and a token provided twice (EXP1006). A provider whose `onBootstrap()` fails leaves the application answering 503 (EXP4003) until a restart, without retrying. A value is provided under a typed token, `token<string>("API_KEY")`, never a string, so `inject()` returns its type. Every provider in the module tree is visible to every class in it: there are no `exports` lists.
 
 ### The HTTP layer
 
@@ -234,8 +239,9 @@ Our own container replaces the inversify fork in `packages/core/src/di` (5,947 l
 - **The server sits behind a small interface.** A native server could be added later if Node ever falls behind; none is built.
 - **The Node adapter uses lazy Fetch objects.**
   - It hands handlers a `Request` stand-in, and writes a returned value straight to the socket. A real `Request` or `Response` is built only when code touches more than the basics.
-  - `instanceof` still holds, and the global `Request` and `Response` are not replaced.
-  - This goes into a 4.5.x release first, with the test suite on Node and workerd and a test of passing the request on with `fetch(request)`.
+  - `instanceof Request` still holds. So that `new Request(request)` works, the adapter replaces `globalThis.Request` once with a subclass that accepts the stand-in, as Hono's Node server does; `Response` is not replaced. `serve(app, { lightweight: false })` builds a full `Request` for every request and touches no global.
+  - One difference remains, as in Hono: Node's `fetch()` takes no stand-in as it is. In development the error says to pass `request.clone()`, or `new Request(url, request)`.
+  - Merged in #1049, with a route index (a request tries only the routes whose literal path segments match), and released with 4.6.0, not in a 4.5.x patch (decided on 2026-12-14).
 - **Express** is not in core. It stays in the compatibility package, and runs behind v5 through `serve(app, { fallback })` while an application migrates.
 - **Fastify:** the planned adapter (#940, roadmap item F3) is dropped. The core reaches Fastify's speed without it, and an adapter would add 48 packages and a second request layer.
 
@@ -405,11 +411,12 @@ A v4 application cannot switch in one step, and should not have to. Three mechan
 7. `expressots upgrade` for the rewrites and reports above.
 8. The benchmark: v5 starting projects and solutions for every task, tasks agents can fail, and the gate run.
 
-Before 4.6.0, in 4.5.x:
+Done before 4.6.0's own items:
 
-- the lazy Fetch objects in micro's Node adapter;
-- `inspect` and Studio reading `@expressots/micro` applications;
-- the unknown-key `field` fix.
+- the lazy Fetch objects in micro's Node adapter (#1049) and `inspect` and Studio reading `@expressots/micro` applications (#1050), released with 4.6.0, not in a 4.5.x patch;
+- the unknown-key `field` fix, released in 4.5.2 (#1046).
+
+Item 1 was designed and approved on 2026-12-14 and merged the same day (#1052, #1053).
 
 ## Risks
 
@@ -439,6 +446,18 @@ Decided by the maintainer on 2026-12-12:
 | The validation error                | v4's problem document with `errors[{ in, field, message, code? }]`, values never echoed                                                                          |
 | The principal                       | In the handler's object in 4.6.0; guards in route options; guard decorators in the compatibility package                                                         |
 | The claim                           | No "first"; the launch says what the benchmark shows                                                                                                             |
+
+Decided by the maintainer on 2026-12-14, with the design of item 1 (the data core, the container and `createApp`):
+
+| Question                       | Decision                                                                                                                     |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Tokens for values              | Typed tokens only, `token<string>("API_KEY")`; no string tokens                                                              |
+| Provider visibility            | Flat: every provider in the module tree is visible to every class in it; no `exports` lists                                  |
+| `env` in the handler's object  | Yes, typed by `createApp<Env>()`                                                                                             |
+| Starting without `serve()`     | The handler starts the application on its first request; a failed `onBootstrap()` answers 503 until a restart, with no retry |
+| Where the v5 core ships        | `@expressots/core/next`, with core depending on `@expressots/micro`                                                          |
+| A returned string              | Sent as text, as micro sends it                                                                                              |
+| The lazy Fetch objects (#1049) | Released with 4.6.0, not in a 4.5.x patch                                                                                    |
 
 Open:
 
