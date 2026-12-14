@@ -58,7 +58,7 @@ export const frameworkErrorCodes = {
     preview: true,
   },
   EXP1008: {
-    title: "Event listener on a short-lived provider",
+    title: "Event handler made per request",
     summary:
       "An event handler (@onEvent) is created per request or per injection, and a handler needs an instance that lives as long as the application.",
     preview: true,
