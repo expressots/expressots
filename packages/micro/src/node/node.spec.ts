@@ -1,5 +1,5 @@
 import { request as httpRequest, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, createServer as createNetServer, type AddressInfo } from "node:net";
 import { micro } from "../micro";
 import { serve, toNodeHandler } from "./index";
 
@@ -32,6 +32,27 @@ function exchange(
     );
     req.on("error", reject);
     req.end(options.body);
+  });
+}
+
+/** A port nothing listens on. */
+async function freePort(): Promise<number> {
+  const probe = createNetServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+/** Whether something accepts a connection on the port. */
+function connects(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const client = connect(port, "127.0.0.1");
+    client.once("connect", () => {
+      client.destroy();
+      resolve(true);
+    });
+    client.once("error", () => resolve(false));
   });
 }
 
@@ -212,6 +233,59 @@ describe("the Node adapter", () => {
     await handlerStarted;
     req.destroy();
     await expect(readLate).resolves.toBe(true);
+  });
+
+  it("starts an application before it listens, and stops it after it closes", async () => {
+    const steps: Array<string> = [];
+    const routes = micro().get("/state", () => ({ steps: [...steps] }));
+    const app = {
+      handler: routes.handler,
+      async start() {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        steps.push("started");
+      },
+      async stop() {
+        steps.push("stopped");
+      },
+    };
+    server = await serve(app, { port: 0, hostname: "127.0.0.1" });
+    const answer = await exchange(server, { path: "/state" });
+    expect(JSON.parse(answer.body.toString())).toEqual({ steps: ["started"] });
+    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(steps).toEqual(["started", "stopped"]);
+  });
+
+  it("opens no port when the application cannot start", async () => {
+    const port = await freePort();
+    const app = {
+      handler: micro().handler,
+      start: () => Promise.reject(new Error("database unreachable")),
+    };
+    await expect(serve(app, { port, hostname: "127.0.0.1" })).rejects.toThrow(
+      "database unreachable",
+    );
+    await expect(connects(port)).resolves.toBe(false);
+  });
+
+  it("stops a started application when the port is taken", async () => {
+    const taken = createNetServer();
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as AddressInfo;
+    let stopped = false;
+    const app = {
+      handler: micro().handler,
+      start: async () => undefined,
+      stop: async () => {
+        stopped = true;
+      },
+    };
+    try {
+      await expect(serve(app, { port, hostname: "127.0.0.1" })).rejects.toThrow(/EADDRINUSE/);
+      expect(stopped).toBe(true);
+    } finally {
+      await new Promise((resolve) => taken.close(resolve));
+    }
   });
 
   it("answers 400 to a request whose Host header makes no URL", async () => {

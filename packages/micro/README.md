@@ -101,7 +101,7 @@ import { serve } from "@expressots/micro/node";
 await serve(app, { port: 3000 });
 ```
 
-`toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
+An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened. `toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
 
 Handlers on Node get a light request, which builds a full Fetch `Request` only when code needs one, and a value a handler returns is written without building a `Response`. That makes a request two to three times cheaper than building both. `instanceof Request` holds, and so that `new Request(request)` works, the adapter replaces `globalThis.Request` once with a subclass that accepts the light request, as Hono's Node server does. One difference remains: Node's `fetch()` does not take the light request as it is. Pass `request.clone()`, or `new Request(url, request)` to send it to another URL; in development the error says so. `serve(app, { lightweight: false })` builds a full `Request` for every request and changes no global.
 

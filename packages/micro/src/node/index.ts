@@ -26,7 +26,21 @@ export type { StudioOptions } from "./studio.js";
  * An application, or its fetch handler.
  * @public API
  */
-export type Fetchable<TEnv = unknown> = FetchHandler<TEnv> | { handler: FetchHandler<TEnv> };
+export type Fetchable<TEnv = unknown> = FetchHandler<TEnv> | ServableApp<TEnv>;
+
+/**
+ * An application with its fetch handler and, optionally, what has to run
+ * before it serves and after it stops, such as the `onBootstrap()` and
+ * `onShutdown()` hooks of an ExpressoTS v5 application.
+ * @public API
+ */
+export interface ServableApp<TEnv = unknown> {
+  handler: FetchHandler<TEnv>;
+  /** Awaited by {@link serve} before the server listens. If it fails, no port is opened. */
+  start?(): unknown;
+  /** Awaited by {@link serve} once the server has closed, or when it could not listen. */
+  stop?(): unknown;
+}
 
 /**
  * Options of {@link toNodeHandler}.
@@ -220,6 +234,8 @@ function standardHandler<TEnv>(
  *
  * await serve(app, { port: 3000 });
  * ```
+ * An application with `start()` is started before the server listens, and
+ * one with `stop()` is stopped after it closes.
  * @returns The listening server, once it listens.
  * @public API
  */
@@ -232,14 +248,27 @@ export async function serve<TEnv = unknown>(
     typeof app === "object" && typeof (app as Partial<Listed>).routes === "function"
       ? (): ReturnType<Listed["routes"]> => (app as unknown as Listed).routes()
       : undefined;
+  const lifecycle = typeof app === "object" ? app : undefined;
+  // First, so an application that cannot start opens nothing: no agent, no port.
+  await lifecycle?.start?.();
+  const stopApp = async (): Promise<void> => {
+    try {
+      await lifecycle?.stop?.();
+    } catch (error) {
+      console.error("[micro] The application did not stop cleanly:", error);
+    }
+  };
   const studio = await startStudio(routes, options.studio);
   const handler = typeof app === "function" ? app : app.handler;
   const server = createServer(toNodeHandler(studio ? studio.wrap(handler) : handler, options));
-  if (studio) server.once("close", () => void studio.stop().catch(() => undefined));
+  server.once("close", () => {
+    void studio?.stop().catch(() => undefined);
+    void stopApp();
+  });
   return new Promise((resolve, reject) => {
     server.once("error", (error) => {
       void studio?.stop().catch(() => undefined);
-      reject(error);
+      void stopApp().then(() => reject(error));
     });
     server.listen(Number(options.port ?? 3000), options.hostname, () => {
       server.removeAllListeners("error");
