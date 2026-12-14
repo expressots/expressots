@@ -4,7 +4,9 @@
  */
 
 import type { Middleware } from "@expressots/micro";
-import type { Class, Token } from "./tokens.js";
+import type { GuardInput, Principal } from "./auth.js";
+import type { InterceptorInput } from "./interceptors.js";
+import type { Class, EventClass, Token } from "./tokens.js";
 
 /**
  * Any Standard Schema library's schema: zod, valibot, arktype and others.
@@ -58,7 +60,22 @@ export interface RouteOptions {
   status?: number;
   /** micro middleware for this route alone, run before the handler. */
   middleware?: ReadonlyArray<Middleware>;
+  /**
+   * Who may call the route: run before the schemas, after the
+   * application's and the controller's guards. With guards here, the
+   * handler's `principal` is typed and never undefined.
+   */
+  guards?: ReadonlyArray<GuardInput>;
+  /** Run around the handler, after the application's and the controller's. */
+  interceptors?: ReadonlyArray<InterceptorInput>;
+  /** Open to every caller: the application's guards do not apply. Listed by `describe()`. */
+  public?: boolean;
 }
+
+/** The principal a route's handler gets: typed where the route has guards. */
+type PrincipalFor<O> = O extends { guards: ReadonlyArray<GuardInput<infer T>> }
+  ? Principal<T>
+  : Principal | undefined;
 
 /**
  * What a route's handler receives: each part typed by the route's schema,
@@ -72,6 +89,12 @@ export interface Input<O extends RouteOptions = RouteOptions, Env = unknown> {
   request: Request;
   /** The runtime's bindings: a Worker's `env`. `undefined` where there are none. */
   env: Env;
+  /**
+   * The authenticated caller. Typed and always present on a route with
+   * guards in its options; elsewhere `undefined` unless the application's
+   * or the controller's guards authenticated the request.
+   */
+  principal: PrincipalFor<O>;
 }
 
 /**
@@ -118,6 +141,10 @@ export type ProviderRecord =
 export interface ControllerRecord {
   readonly name: string;
   readonly prefix: string;
+  /** Guards for every route of the controller, after the application's. */
+  readonly guards?: ReadonlyArray<GuardInput>;
+  /** Interceptors around every handler of the controller, inside the application's. */
+  readonly interceptors?: ReadonlyArray<InterceptorInput>;
   /** How the container creates the instance its routes run on. */
   readonly provider: ProviderRecord;
   readonly routes: ReadonlyArray<RouteRecord>;
@@ -133,6 +160,8 @@ export interface ModuleRecord {
   readonly controllers: ReadonlyArray<ControllerRecord>;
   readonly providers: ReadonlyArray<ProviderRecord>;
   readonly imports: ReadonlyArray<ModuleRecord>;
+  /** Data-style event listeners, made with `on()`. */
+  readonly listeners?: ReadonlyArray<ListenerRecord>;
   readonly source?: SourceLocation;
 }
 
@@ -153,3 +182,20 @@ export type ProviderInput =
       readonly useFactory: () => unknown;
       readonly scope?: Scope;
     };
+
+/**
+ * An event listener: an event class, and what runs when one is emitted.
+ * `@OnEvent` records one per method; `on()` builds one as data.
+ * @public API
+ */
+export interface ListenerRecord {
+  readonly event: EventClass;
+  readonly name: string;
+  readonly priority: number;
+  /** For a decorated method: the provider whose instance handles it. */
+  readonly provider?: Token;
+  /** Run the listener: on the provider's instance, or with its dependencies. */
+  readonly call: (target: unknown, event: unknown) => unknown;
+  /** A data-style listener's dependencies, made as a factory provider. */
+  readonly deps?: ProviderRecord;
+}

@@ -21,6 +21,8 @@ import {
   moduleRecords,
   type ModuleSpec,
 } from "./registry.js";
+import type { GuardInput } from "./auth.js";
+import type { InterceptorInput } from "./interceptors.js";
 import type { Class } from "./tokens.js";
 
 // Standard decorators keep metadata under Symbol.metadata, which Node and
@@ -67,6 +69,13 @@ function ownRoutes(
 export interface ControllerOptions {
   /** One instance per application (the default), or one per request. */
   scope?: Scope;
+  /**
+   * Guards for every route of the controller, after the application's. A
+   * handler's principal is typed only by its own route's guards.
+   */
+  guards?: ReadonlyArray<GuardInput>;
+  /** Interceptors around every handler of the controller. */
+  interceptors?: ReadonlyArray<InterceptorInput>;
 }
 
 /**
@@ -103,6 +112,12 @@ export function Controller(prefix: string, options: ControllerOptions = {}) {
           scope: options.scope ?? "application",
         }),
         routes: Object.freeze(routes),
+        ...(options.guards?.length
+          ? { guards: Object.freeze([...options.guards]) }
+          : {}),
+        ...(options.interceptors?.length
+          ? { interceptors: Object.freeze([...options.interceptors]) }
+          : {}),
         ...(source ? { source } : {}),
       }),
     );
