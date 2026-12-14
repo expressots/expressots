@@ -1,0 +1,84 @@
+# ExpressoTS v5 preview
+
+An application written with the v5 API, which ExpressoTS 4.6 ships as a preview in `@expressots/core/next`. It keeps v4's shape and names (controllers, use cases, providers, DTOs, `createModule`, `@provide`, `@onEvent`, `AppError`) and shows what v5 adds:
+
+- one object for the handler, typed by the route's schemas;
+- deny-by-default guards with a typed principal;
+- standard decorators, with no `reflect-metadata`;
+- the same code on Node and on Workers;
+- ExpressoTS Studio, drawn from the application's own data.
+
+> **Preview.** Until 5.0 the v5 API can change between minor releases. The versions here are pinned exactly.
+
+## Run it
+
+```sh
+npm install
+cp .env.example .env
+npm run dev          # http://localhost:3000/api, with the Studio agent
+npm run studio       # in a second terminal: ExpressoTS Studio on http://localhost:3333
+```
+
+The demo authenticator accepts two Bearer tokens from `.env`:
+
+| Token          | Caller | Roles         |
+| -------------- | ------ | ------------- |
+| `admin-token`  | Ada    | admin, member |
+| `member-token` | Bo     | member        |
+
+## Try it
+
+```sh
+curl localhost:3000/api/health                                    # 200: public
+curl -i localhost:3000/api/users                                  # 401 + WWW-Authenticate: deny by default
+curl -X POST localhost:3000/api/users -H 'authorization: Bearer member-token' \
+     -H 'content-type: application/json' -d '{"name":"Grace","email":"grace@example.com"}'   # 201
+curl -X POST localhost:3000/api/users -H 'authorization: Bearer member-token' \
+     -H 'content-type: application/json' -d '{"name":"A","email":"nope","role":"x"}'        # 400, each field named
+curl -i -X DELETE localhost:3000/api/users/1 -H 'authorization: Bearer member-token'     # 403: admin only
+curl localhost:3000/api/admin/audit -H 'authorization: Bearer admin-token'              # the event's audit trail
+curl localhost:3000/api/admin/metrics -H 'authorization: Bearer admin-token'            # the interceptor's timings
+```
+
+## What to look at
+
+| File                                | What it shows                                                                                                                                  |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app.ts`                        | `createApp()` with the modules, the authenticator, deny-by-default guards, and an interceptor for every route                                  |
+| `src/users/user.controller.ts`      | `@controller`, `@GET`/`@POST`/`@DELETE` with schemas and guards; the handler's one object; `principal` typed by the route's guard; typed roles |
+| `src/users/create-user.usecase.ts`  | A use case: `@provideSingleton()`, `inject()`, `execute()`, and an event published after the response                                          |
+| `src/users/user.dto.ts`             | The DTOs: zod schemas and the types they give                                                                                                  |
+| `src/users/user.repository.ts`      | A repository, bound by `@provideSingleton()`: no module lists it                                                                               |
+| `src/users/user.module.ts`          | `createModule([...])`: the controllers and event handlers                                                                                      |
+| `src/audit/user-created.handler.ts` | `@onEvent(UserCreated)` with `handle(event)`                                                                                                   |
+| `src/audit/admin.controller.ts`     | Guards for a whole controller                                                                                                                  |
+| `src/auth/token.authenticator.ts`   | An authenticator: who is calling, once per request, only on guarded routes                                                                     |
+| `src/auth/roles.ts`                 | `defineRoles`: `Roles.require("admni")` does not compile                                                                                       |
+| `src/common/timing.interceptor.ts`  | An interceptor that injects a provider                                                                                                         |
+| `src/health.controller.ts`          | `public: true`: the one route open without a token                                                                                             |
+| `test/app.spec.ts`                  | Tests through `app.handler`: no server, no port                                                                                                |
+
+Change a handler's type so it no longer fits its route, for example `params: { id: string }` on `GET /users/:id`, and the compiler stops with `TS1241`. Read `principal` in a route with no guard of its own, and it does not compile either.
+
+**Scopes, as in v4.** `@provide()` makes an instance per request; `@provideSingleton()` makes one for the application, which suits use cases, repositories and providers that keep no per-request state. A controller lives once per application unless it injects something made per request, and is then frozen: keep a caller's data in the handler, not on `this`.
+
+## In Studio
+
+Open http://localhost:3333 while `npm run dev` runs:
+
+- **Routes:** every route with its guards and interceptors, and which are public.
+- **Requests:** each call recorded with its response, with tokens and secrets redacted.
+- **Map:** controllers, use cases, providers, modules, the event handler, and who needs whom, drawn from `app.describe()` rather than by reading the source.
+
+## Scripts
+
+| Script                           | What it does                    |
+| -------------------------------- | ------------------------------- |
+| `npm run dev`                    | Runs `src/main.ts` with reload  |
+| `npm run build` / `npm run prod` | Compiles to `dist/` and runs it |
+| `npm test`                       | Runs the tests                  |
+| `npm run studio`                 | Starts the Studio UI            |
+
+## Documentation
+
+The v5 preview section of the docs: https://doc.expresso-ts.com/docs/category/v5-preview
