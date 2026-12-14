@@ -52,6 +52,14 @@ describe("Studio for a micro application", () => {
     expect(agent.made[0].stopped).toBe(true);
   });
 
+  it("gives the agent the application's description when it has one", async () => {
+    process.env.NODE_ENV = "development";
+    const agent = fakeAgent();
+    const describe = () => ({ version: 1 });
+    await startStudio(undefined, undefined, agent.load, describe);
+    expect(agent.made[0].options).toMatchObject({ appDescription: describe });
+  });
+
   it("starts where NODE_ENV is not set, as adapter-express does", async () => {
     delete process.env.NODE_ENV;
     const agent = fakeAgent();

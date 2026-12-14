@@ -258,7 +258,11 @@ export async function serve<TEnv = unknown>(
       console.error("[micro] The application did not stop cleanly:", error);
     }
   };
-  const studio = await startStudio(routes, options.studio);
+  const describe =
+    typeof app === "object" && typeof (app as { describe?: unknown }).describe === "function"
+      ? (): unknown => (app as unknown as { describe: () => unknown }).describe()
+      : undefined;
+  const studio = await startStudio(routes, options.studio, undefined, describe);
   const handler = typeof app === "function" ? app : app.handler;
   const server = createServer(toNodeHandler(studio ? studio.wrap(handler) : handler, options));
   server.once("close", () => {

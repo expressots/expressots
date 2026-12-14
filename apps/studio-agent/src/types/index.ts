@@ -192,6 +192,12 @@ export interface AgentConfig {
    */
   appRoutes?: () => Array<{ method: string; path: string }>;
   /**
+   * The whole application as data, from an ExpressoTS v5 application's
+   * `app.describe()` (`@expressots/core/next`). When given, the map and the
+   * route list are drawn from it: exact where a source scan has to guess.
+   */
+  appDescription?: () => AppDescriptionInput;
+  /**
    * ExpressoTS AppContainer instance (if available). When provided the agent
    * will capture a DI snapshot (bindings + dependency graph) and track which
    * bindings are resolved during each request.
@@ -1362,4 +1368,39 @@ export interface UnreadFunctionRouteInfo {
   call: string;
   filePath: string;
   line: number;
+}
+
+/**
+ * What the agent reads from an ExpressoTS v5 application's `describe()`.
+ * Kept structural, so the agent needs no dependency on core.
+ */
+export interface AppDescriptionInput {
+  version: number;
+  modules: Array<{
+    name: string;
+    controllers: string[];
+    providers: string[];
+    imports: string[];
+    source?: { file: string; line: number };
+  }>;
+  routes: Array<{
+    method: string;
+    path: string;
+    controller: string;
+    handler: string;
+    guards?: string[];
+    interceptors?: string[];
+    public?: boolean;
+    source?: { file: string; line: number };
+  }>;
+  providers: Array<{
+    token: string;
+    kind: "class" | "value" | "factory";
+    scope: string;
+    module: string;
+  }>;
+  edges: Array<{ from: string; to: string }>;
+  middleware: string[];
+  authenticator?: string;
+  listeners?: Array<{ event: string; listener: string; priority: number }>;
 }

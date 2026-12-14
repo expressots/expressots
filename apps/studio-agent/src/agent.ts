@@ -53,6 +53,9 @@ import type {
   HttpMethod,
   RuntimeInfo,
   RecordedRequest,
+  AppDescriptionInput,
+  ServiceInfo,
+  DependencyInfo,
 } from "./types/index.js";
 
 /**
@@ -239,6 +242,7 @@ export class StudioAgent {
       serviceName: config.serviceName ?? "expressots-app",
       expressApp: config.expressApp,
       appRoutes: config.appRoutes,
+      appDescription: config.appDescription,
       appContainer: config.appContainer,
       appPort: config.appPort,
       globalPrefix: config.globalPrefix,
@@ -821,6 +825,11 @@ export class StudioAgent {
           });
         }
       }
+
+      // An ExpressoTS v5 application describes itself: its routes and
+      // map come from that data rather than from reading the source.
+      if (this.config.appDescription)
+        this.applyDescription(this.config.appDescription());
 
       // Fold any runtime-reported body schemas (Zod / class-validator)
       // onto the freshly scanned routes so the API client auto-fills work
@@ -2296,6 +2305,100 @@ export class StudioAgent {
     // Don't keep the event loop alive solely for metrics broadcasting;
     // the agent is observability infrastructure, not application logic.
     this.metricsTimer.unref?.();
+  }
+
+  /**
+   * Draw the routes and the architecture map from a v5 application's
+   * `describe()`. It replaces what the source scan found for the parts it
+   * covers (controllers, providers, modules, who needs whom, guards and
+   * interceptors as middleware nodes) and keeps the rest of the scan.
+   */
+  private applyDescription(description: AppDescriptionInput): void {
+    if (description.version !== 1) return;
+    const controllers = new Set(
+      description.routes.map((route) => route.controller),
+    );
+    const dependenciesOf = (name: string): string[] =>
+      description.edges
+        .filter((edge) => edge.from === name)
+        .map((edge) => edge.to);
+    const routes: RouteInfo[] = description.routes.map((route) => ({
+      path: route.path,
+      method: route.method.toUpperCase() as HttpMethod,
+      controller: route.controller,
+      controllerMethod: route.handler,
+      ...(route.source
+        ? { filePath: route.source.file, lineNumber: route.source.line }
+        : {}),
+      middleware: [...(route.guards ?? []), ...(route.interceptors ?? [])],
+    }));
+    this.routes = routes;
+
+    const sourceOf = (name: string): string =>
+      description.routes.find((route) => route.controller === name)?.source
+        ?.file ?? "";
+    const structure: AppStructure = this.appStructure ?? {
+      controllers: [],
+      services: [],
+      providers: [],
+      middleware: [],
+      dependencies: [],
+      modules: [],
+    };
+    structure.controllers = [...controllers].map((name) => ({
+      name,
+      filePath: sourceOf(name),
+      routes: routes.filter((route) => route.controller === name),
+      dependencies: dependenciesOf(name),
+    }));
+    const providerInfo = (token: string): ServiceInfo => ({
+      name: token,
+      filePath: "",
+      dependencies: dependenciesOf(token),
+      methods: [],
+    });
+    structure.services = description.providers
+      .filter((provider) => provider.kind === "class")
+      .map((provider) => providerInfo(provider.token));
+    structure.providers = description.providers
+      .filter((provider) => provider.kind !== "class")
+      .map((provider) => providerInfo(provider.token));
+    const kindOf = (name: string): DependencyInfo["type"] =>
+      controllers.has(name) ? "controller" : "service";
+    structure.dependencies = description.edges.map((edge) => ({
+      source: edge.from,
+      target: edge.to,
+      type: kindOf(edge.from),
+    }));
+    structure.modules = description.modules.map((module) => ({
+      name: module.name,
+      filePath: module.source?.file ?? "",
+      members: [...module.controllers, ...module.providers],
+      ...(module.source ? { line: module.source.line } : {}),
+    }));
+    const guards = new Set(
+      description.routes.flatMap((route) => [
+        ...(route.guards ?? []),
+        ...(route.interceptors ?? []),
+      ]),
+    );
+    structure.middleware = [
+      ...description.middleware.map((name) => ({
+        name,
+        filePath: "",
+        dependencies: [],
+        methods: [],
+        scope: "global" as const,
+      })),
+      ...[...guards].map((name) => ({
+        name,
+        filePath: "",
+        dependencies: [],
+        methods: [],
+        scope: "route" as const,
+      })),
+    ];
+    this.appStructure = structure;
   }
 
   /**
