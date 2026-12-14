@@ -11,7 +11,7 @@ import type { Class } from "./tokens.js";
  * What an interceptor is given.
  * @public API
  */
-export interface InterceptContext {
+export interface InterceptorContext {
   readonly request: Request;
   readonly route: {
     readonly method: Method;
@@ -31,7 +31,7 @@ export interface InterceptContext {
  */
 export interface Interceptor {
   readonly name?: string;
-  intercept(context: InterceptContext, next: () => Promise<unknown>): unknown;
+  intercept(context: InterceptorContext, next: () => Promise<unknown>): unknown;
 }
 
 /**

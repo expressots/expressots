@@ -4,30 +4,32 @@
 import { z } from "zod";
 import { FrameworkError } from "../diagnostics/framework-error";
 import {
-  Controller,
-  Delete,
+  AppError,
+  DELETE,
   EventEmitter,
-  Get,
-  HttpError,
-  Injectable,
-  OnEvent,
-  Post,
-  RequireAuth,
-  RequireRoles,
-  allOf,
-  anyOf,
+  GET,
+  POST,
+  anyGuards,
+  combineGuards,
   controller,
   createApp,
+  createModule,
+  defineController,
   defineRoles,
   inject,
-  module,
   on,
+  onEvent,
+  provide,
+  provideSingleton,
+  requireAuth,
+  requireRoles,
   type Authenticator,
+  type EventHandler,
   type Guard,
   type GuardContext,
   type Identity,
-  type InterceptContext,
   type Interceptor,
+  type InterceptorContext,
   type Principal,
 } from "./index";
 
@@ -38,7 +40,7 @@ const accounts: Record<string, Identity<Account>> = {
 };
 let authentications = 0;
 
-@Injectable()
+@provideSingleton()
 class TokenAuth implements Authenticator<Account> {
   authenticate(request: Request): Identity<Account> | undefined {
     authentications++;
@@ -58,14 +60,14 @@ const call = (
 const UserParams = z.object({ id: z.coerce.number() });
 const Roles = defineRoles(["admin", "editor"] as const);
 
-@Controller("/users")
+@controller("/users")
 class Users {
-  @Get("/health", { public: true })
+  @GET("/health", { public: true })
   health(): { ok: boolean } {
     return { ok: true };
   }
 
-  @Get("/me", { guards: [RequireAuth<Account>()] })
+  @GET("/me", { guards: [requireAuth<Account>()] })
   me({ principal }: { principal: Principal<Account> }): {
     name: string;
     roles: ReadonlyArray<string>;
@@ -73,26 +75,26 @@ class Users {
     return { name: principal.details.name, roles: principal.roles };
   }
 
-  @Delete("/:id", { params: UserParams, guards: [Roles.require("admin")] })
+  @DELETE("/:id", { params: UserParams, guards: [Roles.require("admin")] })
   remove({ params }: { params: { id: number } }): { removed: number } {
     return { removed: params.id };
   }
 
-  @Get("/either", {
-    guards: [anyOf(RequireRoles("admin"), RequireRoles("editor"))],
+  @GET("/either", {
+    guards: [anyGuards(requireRoles("admin"), requireRoles("editor"))],
   })
   either(): string {
     return "ok";
   }
 
-  @Get("/both", {
-    guards: [allOf(RequireRoles("admin"), RequireRoles("editor"))],
+  @GET("/both", {
+    guards: [combineGuards(requireRoles("admin"), requireRoles("editor"))],
   })
   both(): string {
     return "ok";
   }
 
-  @Get("/open")
+  @GET("/open")
   open({ principal }: { principal: Principal | undefined }): {
     anonymous: boolean;
   } {
@@ -101,7 +103,7 @@ class Users {
 }
 
 const appOf = (extra: Parameters<typeof createApp>[1] = {}) =>
-  createApp(module({ name: "Root", controllers: [Users] }), {
+  createApp(createModule([Users], { name: "Root" }), {
     authenticate: TokenAuth,
     ...extra,
   });
@@ -159,7 +161,7 @@ describe("v5 guards and the principal", () => {
     expect(response.status).toBe(401);
   });
 
-  it("combines guards with anyOf and allOf", async () => {
+  it("combines guards with anyGuards and combineGuards", async () => {
     const app = appOf();
     expect((await call(app, "/users/either", as("token-bo"))).status).toBe(200);
     expect((await call(app, "/users/both", as("token-bo"))).status).toBe(403);
@@ -174,7 +176,7 @@ describe("v5 guards and the principal", () => {
   });
 
   it("denies by default with the application's guards, and opens only what is public", async () => {
-    const app = appOf({ guards: [RequireAuth()] });
+    const app = appOf({ guards: [requireAuth()] });
     expect((await call(app, "/users/open")).status).toBe(401);
     expect(
       await (await call(app, "/users/open", as("token-bo"))).json(),
@@ -187,25 +189,25 @@ describe("v5 guards and the principal", () => {
     });
     expect(routes.find((route) => route.handler === "remove")).toMatchObject({
       public: false,
-      guards: ["RequireAuth", "RequireRoles(admin)"],
+      guards: ["requireAuth", "requireRoles(admin)"],
     });
   });
 
-  it("runs a guard that comes twice once, as when a route repeats the application's RequireAuth", async () => {
+  it("runs a guard that comes twice once, as when a route repeats the application's requireAuth", async () => {
     let checks = 0;
     const counted: Guard = { name: "Counted", check: () => (checks++, true) };
-    @Controller("/twice", { guards: [counted] })
+    @controller("/twice", { guards: [counted] })
     class Twice {
-      @Get("/", { guards: [RequireAuth<Account>(), counted] })
+      @GET("/", { guards: [requireAuth<Account>(), counted] })
       get({ principal }: { principal: Principal<Account> }): string {
         return principal.details.name;
       }
     }
-    const app = createApp(module({ name: "Root", controllers: [Twice] }), {
+    const app = createApp(createModule([Twice], { name: "Root" }), {
       authenticate: TokenAuth,
-      guards: [RequireAuth()],
+      guards: [requireAuth()],
     });
-    expect(app.describe().routes[0].guards).toEqual(["RequireAuth", "Counted"]);
+    expect(app.describe().routes[0].guards).toEqual(["requireAuth", "Counted"]);
     expect(await (await call(app, "/twice", as("token-ada"))).text()).toBe(
       "Ada",
     );
@@ -218,14 +220,14 @@ describe("v5 guards and the principal", () => {
       name,
       check: () => (order.push(name), true),
     });
-    @Controller("/ordered", { guards: [mark("controller")] })
+    @controller("/ordered", { guards: [mark("controller")] })
     class Ordered {
-      @Get("/", { guards: [mark("route")] })
+      @GET("/", { guards: [mark("route")] })
       get(): string {
         return "ok";
       }
     }
-    const app = createApp(module({ name: "Root", controllers: [Ordered] }), {
+    const app = createApp(createModule([Ordered], { name: "Root" }), {
       authenticate: TokenAuth,
       guards: [mark("application")],
     });
@@ -233,56 +235,75 @@ describe("v5 guards and the principal", () => {
     expect(order).toEqual(["application", "controller", "route"]);
   });
 
-  it("creates a guard class with its dependencies, and lets a guard or authenticator answer with an HttpError", async () => {
-    @Injectable()
+  it("creates a guard class with its dependencies, and lets a guard or authenticator answer with an AppError", async () => {
+    @provideSingleton()
     class Clock {
       readonly open = false;
     }
-    @Injectable()
+    @provideSingleton()
     class OfficeHours implements Guard {
       readonly name = "OfficeHours";
       private readonly clock = inject(Clock);
       check(context: GuardContext): boolean {
         if (!this.clock.open)
-          throw new HttpError(423, "Closed outside office hours");
+          throw new AppError("Closed outside office hours", 423);
         return context.principal !== undefined;
       }
     }
-    @Injectable()
+    @provideSingleton()
     class Strict implements Authenticator {
       authenticate(request: Request): Identity | undefined {
         if (request.headers.get("authorization") === "Bearer expired")
-          throw new HttpError(401, "The token has expired");
+          throw new AppError("The token has expired", 401);
         return undefined;
       }
     }
-    @Controller("/office")
+    @controller("/office")
     class Office {
-      @Get("/", { guards: [OfficeHours] })
+      @GET("/", { guards: [OfficeHours] })
       get(): string {
         return "ok";
       }
     }
-    const app = createApp(
-      module({ name: "Root", controllers: [Office], providers: [Clock] }),
-      { authenticate: TokenAuth },
-    );
+    const app = createApp(createModule([Office, Clock], { name: "Root" }), {
+      authenticate: TokenAuth,
+    });
     expect((await call(app, "/office", as("token-ada"))).status).toBe(423);
     expect(app.describe().routes[0].guards).toEqual(["OfficeHours"]);
 
-    const strict = createApp(
-      module({ name: "Root", controllers: [Office], providers: [Clock] }),
-      { authenticate: Strict },
-    );
+    const strict = createApp(createModule([Office, Clock], { name: "Root" }), {
+      authenticate: Strict,
+    });
     const expired = await call(strict, "/office", as("expired"));
     expect(expired.status).toBe(401);
     expect((await expired.json()).detail).toBe("The token has expired");
   });
 
+  it("refuses an authenticator or guard that @provide() makes per request (EXP1003)", () => {
+    @provide()
+    class PerRequestAuth implements Authenticator {
+      authenticate(): undefined {
+        return undefined;
+      }
+    }
+    let error: unknown;
+    try {
+      createApp(createModule([Users], { name: "Root" }), {
+        authenticate: PerRequestAuth,
+      });
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect((error as FrameworkError).code).toBe("EXP1003");
+    expect((error as Error).message.split("\n")[0]).toBe(
+      "createApp() keeps one PerRequestAuth for the application, but @provide() makes it per request.",
+    );
+  });
+
   it("stops the start when a route has guards and there is no authenticator (EXP1007)", () => {
     let error: unknown;
     try {
-      createApp(module({ name: "Root", controllers: [Users] }));
+      createApp(createModule([Users], { name: "Root" }));
     } catch (thrown) {
       error = thrown;
     }
@@ -294,13 +315,13 @@ describe("v5 guards and the principal", () => {
   });
 
   it("warns in development about a write route nobody guards, not about a public one", () => {
-    @Controller("/notes")
+    @controller("/notes")
     class Notes {
-      @Post("/")
+      @POST("/")
       create(): string {
         return "made";
       }
-      @Post("/ping", { public: true })
+      @POST("/ping", { public: true })
       ping(): string {
         return "pong";
       }
@@ -308,11 +329,11 @@ describe("v5 guards and the principal", () => {
     const warn = jest
       .spyOn(console, "warn")
       .mockImplementation(() => undefined);
-    createApp(module({ name: "Root", controllers: [Notes] }), {
+    createApp(createModule([Notes], { name: "Root" }), {
       authenticate: TokenAuth,
       environment: "development",
     });
-    createApp(module({ name: "Root", controllers: [Notes] }), {
+    createApp(createModule([Notes], { name: "Root" }), {
       authenticate: TokenAuth,
       environment: "production",
     });
@@ -323,17 +344,17 @@ describe("v5 guards and the principal", () => {
   });
 
   it("gives the data style the same guards and typed principal", async () => {
-    const Data = controller("/data", {
+    const Data = defineController("/data", {
       name: "Data",
       routes: (route) => ({
-        me: route.get(
+        me: route.GET(
           "/me",
-          { guards: [RequireAuth<Account>()] },
+          { guards: [requireAuth<Account>()] },
           ({ principal }) => ({ id: principal.details.id }),
         ),
       }),
     });
-    const app = createApp(module({ name: "Root", controllers: [Data] }), {
+    const app = createApp(createModule([Data], { name: "Root" }), {
       authenticate: TokenAuth,
     });
     expect(await (await call(app, "/data/me", as("token-bo"))).json()).toEqual({
@@ -347,7 +368,7 @@ describe("v5 interceptors", () => {
     const order: Array<string> = [];
     const wrap = (name: string): Interceptor => ({
       name,
-      intercept: async (context: InterceptContext, next) => {
+      intercept: async (context: InterceptorContext, next) => {
         order.push(
           `${name} before ${context.route.controller}.${context.route.handler}`,
         );
@@ -358,10 +379,10 @@ describe("v5 interceptors", () => {
           : result;
       },
     });
-    @Controller("/wrapped", { interceptors: [wrap("controller")] })
+    @controller("/wrapped", { interceptors: [wrap("controller")] })
     class Wrapped {
-      @Get("/", {
-        guards: [RequireAuth<Account>()],
+      @GET("/", {
+        guards: [requireAuth<Account>()],
         interceptors: [wrap("route")],
       })
       get(): { ok: boolean } {
@@ -369,7 +390,7 @@ describe("v5 interceptors", () => {
         return { ok: true };
       }
     }
-    const app = createApp(module({ name: "Root", controllers: [Wrapped] }), {
+    const app = createApp(createModule([Wrapped], { name: "Root" }), {
       authenticate: TokenAuth,
       interceptors: [wrap("application")],
     });
@@ -399,10 +420,10 @@ describe("v5 interceptors", () => {
   });
 
   it("can catch what the handler throws", async () => {
-    @Injectable()
+    @provideSingleton()
     class Recover implements Interceptor {
       async intercept(
-        context: InterceptContext,
+        context: InterceptorContext,
         next: () => Promise<unknown>,
       ): Promise<unknown> {
         try {
@@ -412,14 +433,14 @@ describe("v5 interceptors", () => {
         }
       }
     }
-    @Controller("/fragile")
+    @controller("/fragile")
     class Fragile {
-      @Get("/", { interceptors: [Recover] })
+      @GET("/", { interceptors: [Recover] })
       get(): never {
         throw new Error("boom");
       }
     }
-    const app = createApp(module({ name: "Root", controllers: [Fragile] }));
+    const app = createApp(createModule([Fragile], { name: "Root" }));
     expect(await (await call(app, "/fragile")).json()).toEqual({
       recovered: "/fragile",
     });
@@ -433,29 +454,29 @@ class UserCreated {
 describe("v5 events", () => {
   it("runs listeners in priority order, keeps going past a failing one, and awaits them", async () => {
     const seen: Array<string> = [];
-    @Injectable()
-    class Audit {
-      @OnEvent(UserCreated, { priority: 2 })
-      record(event: UserCreated): void {
+    @onEvent(UserCreated, { priority: 2 })
+    class Audit implements EventHandler<UserCreated> {
+      handle(event: UserCreated): void {
         seen.push(`audit ${event.id}`);
       }
     }
-    @Injectable()
-    class Mail {
-      @OnEvent(UserCreated, { priority: 1 })
-      async welcome(event: UserCreated): Promise<void> {
+    @onEvent(UserCreated, { priority: 1 })
+    class Mail implements EventHandler<UserCreated> {
+      async handle(event: UserCreated): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, 5));
         seen.push(`mail ${event.id}`);
       }
-      @OnEvent(UserCreated, { priority: 3 })
-      broken(): void {
+    }
+    @onEvent(UserCreated, { priority: 3 })
+    class Broken implements EventHandler<UserCreated> {
+      handle(): void {
         throw new Error("smtp down");
       }
     }
-    @Controller("/signup")
+    @controller("/signup")
     class Signup {
       private readonly events = inject(EventEmitter);
-      @Post("/", { public: true })
+      @POST("/", { public: true })
       async create(): Promise<{ seen: Array<string> }> {
         await this.events.emit(new UserCreated(9));
         return { seen: [...seen] };
@@ -465,7 +486,7 @@ describe("v5 events", () => {
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
     const app = createApp(
-      module({ name: "Root", controllers: [Signup], providers: [Audit, Mail] }),
+      createModule([Signup, Audit, Mail, Broken], { name: "Root" }),
     );
     expect(
       await (await call(app, "/signup", { method: "POST" })).json(),
@@ -473,9 +494,9 @@ describe("v5 events", () => {
     expect(errors).toHaveBeenCalledTimes(1);
     errors.mockRestore();
     expect(app.describe().listeners).toEqual([
-      { event: "UserCreated", listener: "Mail.welcome", priority: 1 },
-      { event: "UserCreated", listener: "Audit.record", priority: 2 },
-      { event: "UserCreated", listener: "Mail.broken", priority: 3 },
+      { event: "UserCreated", listener: "Mail", priority: 1 },
+      { event: "UserCreated", listener: "Audit", priority: 2 },
+      { event: "UserCreated", listener: "Broken", priority: 3 },
     ]);
   });
 
@@ -487,19 +508,17 @@ describe("v5 events", () => {
       await gate;
       done = true;
     });
-    @Controller("/later")
+    @controller("/later")
     class Later {
       private readonly events = inject(EventEmitter);
-      @Post("/")
+      @POST("/")
       async create(): Promise<string> {
         await this.events.emit(new UserCreated(1), { defer: true });
         return "answered";
       }
     }
     const kept: Array<Promise<unknown>> = [];
-    const app = createApp(
-      module({ name: "Root", controllers: [Later], listeners: [Slow] }),
-    );
+    const app = createApp(createModule([Later, Slow], { name: "Root" }));
     const response = await app.handler(
       new Request("https://app.test/later", { method: "POST" }),
       undefined,
@@ -515,24 +534,45 @@ describe("v5 events", () => {
     expect(done).toBe(true);
   });
 
-  it("stops the start when a listener's provider is request-scoped (EXP1008)", () => {
-    @Injectable({ scope: "request" })
-    class PerRequest {
-      @OnEvent(UserCreated)
+  it("makes an event handler once per application, and stops the start when @provide() makes it per request (EXP1008)", () => {
+    @provide()
+    @onEvent(UserCreated)
+    class Below implements EventHandler<UserCreated> {
       handle(): void {}
     }
-    let error: unknown;
-    try {
-      createApp(module({ name: "Root", providers: [PerRequest] }));
-    } catch (thrown) {
-      error = thrown;
+    @onEvent(UserCreated)
+    @provide()
+    class Above implements EventHandler<UserCreated> {
+      handle(): void {}
     }
-    expect((error as FrameworkError).code).toBe("EXP1008");
+    for (const handler of [Below, Above]) {
+      let error: unknown;
+      try {
+        createApp(createModule([handler], { name: "Root" }));
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect((error as FrameworkError).code).toBe("EXP1008");
+      expect((error as Error).message.split("\n")[0]).toBe(
+        `${handler.name} handles events (@onEvent) but is created per request.`,
+      );
+    }
+    @onEvent(UserCreated)
+    class Alone implements EventHandler<UserCreated> {
+      handle(): void {}
+    }
+    const app = createApp(createModule([Alone], { name: "Root" }));
+    expect(app.describe().providers).toContainEqual({
+      token: "Alone",
+      kind: "class",
+      scope: "application",
+      module: "Root",
+    });
   });
 
   it("gives data-style listeners their dependencies", async () => {
     const seen: Array<number> = [];
-    @Injectable()
+    @provideSingleton()
     class Store {
       add(id: number): void {
         seen.push(id);
@@ -543,9 +583,7 @@ describe("v5 events", () => {
       { name: "store", deps: { store: Store } },
       (event, { store }) => store.add(event.id),
     );
-    const app = createApp(
-      module({ name: "Root", providers: [Store], listeners: [Listener] }),
-    );
+    const app = createApp(createModule([Store, Listener], { name: "Root" }));
     await app.start();
     const emitter = (
       app as unknown as { describe: () => { listeners: unknown } }

@@ -58,9 +58,9 @@ export const frameworkErrorCodes = {
     preview: true,
   },
   EXP1008: {
-    title: "Event listener on a short-lived provider",
+    title: "Event handler made per request",
     summary:
-      "A provider created per request or per injection has an @OnEvent listener, which needs an instance that lives as long as the application.",
+      "An event handler (@onEvent) is created per request or per injection, and a handler needs an instance that lives as long as the application.",
     preview: true,
   },
   EXP2001: {
@@ -126,7 +126,7 @@ export const frameworkErrorCodes = {
   EXP4003: {
     title: "Application did not start",
     summary:
-      "A provider's onBootstrap() failed, so the application answers no request until it is restarted.",
+      "A provider's bootstrap() failed, so the application answers no request until it is restarted.",
     preview: true,
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;

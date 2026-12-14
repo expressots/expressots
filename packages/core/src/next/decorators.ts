@@ -1,12 +1,17 @@
 /**
- * The decorators: a layer that only records data. `@Controller` turns what
- * its methods recorded into the same record `controller()` builds,
- * `@Module` into the record `module()` builds. Each works in both
- * decorator modes: standard (the taught one, TypeScript's default) and
- * legacy (`experimentalDecorators`, as v4 projects have).
+ * The decorators: a layer that only records data. `@controller` turns what
+ * its methods recorded into the same record `defineController()` builds;
+ * `@provide()` and its siblings record a provider's scope. Each works in
+ * both decorator modes: standard (the taught one, TypeScript's default)
+ * and legacy (`experimentalDecorators`, as v4 projects have).
+ *
+ * Names follow one rule: what you call is camelCase, as v4's `@controller`
+ * and `@provide` are; HTTP methods are spelled as HTTP spells them
+ * (`@GET`, `@DELETE`), since `delete` cannot name a function.
  */
 
 import type {
+  ControllerRecord,
   Input,
   Method,
   RouteOptions,
@@ -16,18 +21,16 @@ import type {
 import {
   callerLocation,
   controllerRecords,
-  injectableScopes,
-  module,
-  moduleRecords,
-  type ModuleSpec,
+  inferredScope,
+  provideAliases,
+  provideScopes,
 } from "./registry.js";
 import type { GuardInput } from "./auth.js";
 import type { InterceptorInput } from "./interceptors.js";
-import type { Class } from "./tokens.js";
+import type { Class, Token } from "./tokens.js";
 
-// Standard decorators keep metadata under Symbol.metadata, which Node and
-// Bun do not define yet. It has to exist before a decorated class is.
-(Symbol as { metadata?: symbol }).metadata ??= Symbol.for("Symbol.metadata");
+// Symbol.metadata is polyfilled by registry.ts, imported above, before
+// any class here is decorated.
 
 const ROUTES = Symbol.for("expressots.next.routes");
 /** Routes recorded in legacy mode, by the class's prototype. */
@@ -63,11 +66,16 @@ function ownRoutes(
 }
 
 /**
- * Options of {@link Controller}.
+ * Options of {@link controller}.
  * @public API
  */
 export interface ControllerOptions {
-  /** One instance per application (the default), or one per request. */
+  /**
+   * One instance per application, or one per request. Left out, the
+   * controller lives once per application unless something it injects is
+   * created per request; once per application, it is frozen, so a handler
+   * cannot keep one caller's data on it for the next.
+   */
   scope?: Scope;
   /**
    * Guards for every route of the controller, after the application's. A
@@ -83,7 +91,7 @@ export interface ControllerOptions {
  * decorator, served under `prefix`.
  * @public API
  */
-export function Controller(prefix: string, options: ControllerOptions = {}) {
+export function controller(prefix: string, options: ControllerOptions = {}) {
   const source = callerLocation();
   return <T extends Class>(
     target: T,
@@ -101,26 +109,25 @@ export function Controller(prefix: string, options: ControllerOptions = {}) {
           ),
       }),
     );
-    controllerRecords.set(
-      target,
-      Object.freeze({
-        name: target.name,
-        prefix,
-        provider: Object.freeze({
-          token: target,
-          useClass: target,
-          scope: options.scope ?? "application",
-        }),
-        routes: Object.freeze(routes),
-        ...(options.guards?.length
-          ? { guards: Object.freeze([...options.guards]) }
-          : {}),
-        ...(options.interceptors?.length
-          ? { interceptors: Object.freeze([...options.interceptors]) }
-          : {}),
-        ...(source ? { source } : {}),
+    const record: ControllerRecord = Object.freeze({
+      name: target.name,
+      prefix,
+      provider: Object.freeze({
+        token: target,
+        useClass: target,
+        scope: options.scope ?? "application",
       }),
-    );
+      routes: Object.freeze(routes),
+      ...(options.guards?.length
+        ? { guards: Object.freeze([...options.guards]) }
+        : {}),
+      ...(options.interceptors?.length
+        ? { interceptors: Object.freeze([...options.interceptors]) }
+        : {}),
+      ...(source ? { source } : {}),
+    });
+    if (options.scope === undefined) inferredScope.add(record);
+    controllerRecords.set(target, record);
   };
 }
 
@@ -174,51 +181,43 @@ function route(method: Method) {
 }
 
 /** @public API */
-export const Get = route("GET");
+export const GET = /* @__PURE__ */ route("GET");
 /** @public API */
-export const Post = route("POST");
+export const POST = /* @__PURE__ */ route("POST");
 /** @public API */
-export const Put = route("PUT");
+export const PUT = /* @__PURE__ */ route("PUT");
 /** @public API */
-export const Patch = route("PATCH");
+export const PATCH = /* @__PURE__ */ route("PATCH");
 /** @public API */
-export const Delete = route("DELETE");
+export const DELETE = /* @__PURE__ */ route("DELETE");
 
-/**
- * Options of {@link Injectable}.
- * @public API
- */
-export interface InjectableOptions {
-  /** One instance per application (the default), per request, or per injection. */
-  scope?: Scope;
+function provider(scope: Scope) {
+  return (token?: Token) =>
+    <T extends Class>(target: T, context?: ClassDecoratorContext<T>): void => {
+      void context;
+      provideScopes.set(target, scope);
+      if (token !== undefined && token !== target)
+        provideAliases.set(token, target);
+    };
 }
 
 /**
- * Mark a class as a provider, with its scope. A module still lists it.
+ * Provide a class, created once per request, as v4's `@provide` is. No
+ * module has to list it: `inject()` finds it. Given a token, the class is
+ * what `inject(token)` gives.
  * @public API
  */
-export function Injectable(options: InjectableOptions = {}) {
-  return <T extends Class>(
-    target: T,
-    context?: ClassDecoratorContext<T>,
-  ): void => {
-    void context;
-    injectableScopes.set(target, options.scope ?? "application");
-  };
-}
+export const provide = /* @__PURE__ */ provider("request");
 
 /**
- * Mark a class as a module: the controllers it serves, the providers it
- * lists and the modules it brings in.
+ * Provide a class, created once per application: for a use case or a
+ * provider with no per-request state, which is most of them.
  * @public API
  */
-export function Module(spec: Omit<ModuleSpec, "name">) {
-  const source = callerLocation();
-  return <T extends Class>(
-    target: T,
-    context?: ClassDecoratorContext<T>,
-  ): void => {
-    void context;
-    moduleRecords.set(target, module({ ...spec, name: target.name }, source));
-  };
-}
+export const provideSingleton = /* @__PURE__ */ provider("application");
+
+/**
+ * Provide a class, created anew each time it is injected.
+ * @public API
+ */
+export const provideTransient = /* @__PURE__ */ provider("transient");

@@ -1,14 +1,14 @@
-import { controller, createApp, module } from "@expressots/core/next";
+import { createApp, createModule, defineController } from "@expressots/core/next";
 
-const Users = controller("/", {
+const Users = defineController("/", {
   name: "Users",
   routes: (route) => ({
-    root: route.get("/", {}, () => ({ ok: true })),
-    user: route.get("/users/:id", {}, ({ params }) => ({ id: params.id })),
-    create: route.post("/users", {}, ({ body }) => body),
+    root: route.GET("/", {}, () => ({ ok: true })),
+    user: route.GET("/users/:id", {}, ({ params }) => ({ id: params.id })),
+    create: route.POST("/users", {}, ({ body }) => body),
   }),
 });
 
-const app = createApp(module({ name: "Root", controllers: [Users] }), { prefix: "/api" });
+const app = createApp(createModule([Users], { name: "Root" }), { prefix: "/api" });
 
 export default { fetch: app.handler };

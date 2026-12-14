@@ -12,7 +12,7 @@ import type {
 } from "./records.js";
 
 /** The parts of a request a route can check. */
-export type Part = "body" | "params" | "query";
+export type Part = "body" | "params" | "query" | "headers";
 
 /** One error of a failed check, as the problem document lists it. */
 export interface FieldError {
