@@ -18,6 +18,7 @@ export default defineConfig(
       "scripts/**",
       "vitest.config.ts",
       "jest.config.ts",
+      "jest.next-standard.config.ts",
       "**/__mocks__/**",
       "eslint.config.mjs",
     ],
@@ -46,6 +47,36 @@ export default defineConfig(
       "@typescript-eslint/await-thenable": "error",
       "@typescript-eslint/class-literal-property-style": "error",
       "@typescript-eslint/explicit-function-return-type": "error",
+    },
+  },
+  {
+    // The v5 API stays apart from v4 and from Node: it runs on Workers
+    // without nodejs_compat (tsconfig.next-neutral.json checks the types).
+    files: ["src/next/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex:
+                "^node:|^(fs|path|http|https|net|os|util|stream|crypto|events|url|module|child_process)$",
+              message: "src/next runs on every runtime: no Node built-ins.",
+            },
+            {
+              regex: "^reflect-metadata$",
+              message:
+                "src/next takes its dependencies from inject(), not from reflected types.",
+            },
+            {
+              regex:
+                "^\\.\\./(?!diagnostics/(framework-error|error-codes)\\.js$|error/error-type\\.js$)",
+              message:
+                "src/next imports nothing from v4 but the error catalogue, FrameworkError and the error type URIs.",
+            },
+          ],
+        },
+      ],
     },
   },
 );

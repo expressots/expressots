@@ -16,6 +16,16 @@
         "default": "./lib/cjs/index.js"
       }
     },
+    "./next": {
+      "import": {
+        "types": "./lib/esm/types/next/index.d.ts",
+        "default": "./lib/esm/next/index.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/next/index.d.ts",
+        "default": "./lib/cjs/next/index.js"
+      }
+    },
     "./testing": {
       "import": {
         "types": "./lib/esm/types/testing/index.d.ts",
@@ -73,7 +83,9 @@
     "./lib/**/validation/adapters/class-validator.adapter.js",
     "./lib/**/validation/type-inference.js",
     "./lib/**/validation/validation-registry.js",
-    "./lib/**/dto-validator/dto-validator.provider.js"
+    "./lib/**/dto-validator/dto-validator.provider.js",
+    "./lib/**/next/decorators.js",
+    "./lib/**/next/registry.js"
   ],
   "files": [
     "README.md",
@@ -123,11 +135,11 @@
     "release:prepare": "node scripts/release/prepare-publish.mjs",
     "release:restore": "node scripts/release/restore-package-json.mjs",
     "release:publish": "npm run build && npm run release:prepare && npm publish --tag next --access public && npm run release:restore",
-    "test": "jest",
+    "test": "jest && jest -c jest.next-standard.config.ts",
     "test:watch": "jest --watch",
     "coverage": "jest --coverage",
     "format": "prettier --write \"packages/**/*.ts\" --cache",
-    "lint": "eslint \"src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
+    "lint": "tsc -p tsconfig.next-neutral.json && eslint \"src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
     "lint:fix": "eslint \"src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/",
     "docs:generate": "node scripts/generate-docs.js",
     "docs:clean": "node scripts/rm.js docs"
@@ -189,6 +201,9 @@
   },
   "typesVersions": {
     "*": {
+      "next": [
+        "./lib/cjs/types/next/index.d.ts"
+      ],
       "testing": [
         "./lib/cjs/types/testing/index.d.ts"
       ],

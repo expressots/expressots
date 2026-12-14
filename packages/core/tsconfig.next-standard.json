@@ -1,0 +1,9 @@
+{
+  // The v5 API's tests in the taught mode: standard decorators, no
+  // reflect-metadata. jest.next-standard.config.ts compiles with this.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "experimentalDecorators": false,
+    "emitDecoratorMetadata": false
+  }
+}

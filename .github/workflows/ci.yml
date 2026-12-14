@@ -137,9 +137,11 @@ jobs:
         working-directory: .
         run: pnpm install --frozen-lockfile
 
-      - name: Build the package
+      # Core too: the v5 API in @expressots/core/next runs on micro, and has
+      # to run on workerd as micro does (its suite and bundle are here).
+      - name: Build the packages
         working-directory: .
-        run: pnpm --filter @expressots/micro build
+        run: pnpm --filter "@expressots/core..." build
 
       - name: Install fixture (standalone lockfile, no install scripts)
         run: pnpm install --frozen-lockfile

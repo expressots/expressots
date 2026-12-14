@@ -27,6 +27,30 @@ export const frameworkErrorCodes = {
     summary:
       "The container cannot tell what to inject into a constructor parameter.",
   },
+  EXP1003: {
+    title: "Singleton injects a request-scoped provider",
+    summary:
+      "A provider created once per application injects one created per request, which would leak one request's state into the next.",
+    preview: true,
+  },
+  EXP1004: {
+    title: "Dependency cycle",
+    summary:
+      "Two or more providers need each other, so none of them can be created first.",
+    preview: true,
+  },
+  EXP1005: {
+    title: "inject() called outside the application",
+    summary:
+      "inject() was called somewhere the container is not creating a provider or controller, so there is nothing to inject from.",
+    preview: true,
+  },
+  EXP1006: {
+    title: "Provider listed twice",
+    summary:
+      "Two modules provide the same token, so it is not clear which one the application should use.",
+    preview: true,
+  },
   EXP2001: {
     title: "Request body was not parsed",
     summary:
@@ -76,6 +100,12 @@ export const frameworkErrorCodes = {
     summary:
       "A class decorated with @controller was loaded, and none of the modules given to configContainer() lists it.",
   },
+  EXP4003: {
+    title: "Application did not start",
+    summary:
+      "A provider's onBootstrap() failed, so the application answers no request until it is restarted.",
+    preview: true,
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**
@@ -87,6 +117,11 @@ export interface FrameworkErrorCodeInfo {
   readonly title: string;
   /** One sentence saying what went wrong. */
   readonly summary: string;
+  /**
+   * Raised only by the v5 preview in `@expressots/core/next`. Such codes are
+   * documented with the v5 `AGENTS.md`, not in the tables v4 projects read.
+   */
+  readonly preview?: true;
 }
 
 /**

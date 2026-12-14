@@ -1,11 +1,12 @@
 /**
  * Bundle gate for @expressots/micro.
  *
- * Builds two Workers with `wrangler deploy --dry-run`, under a config with no
+ * Builds three Workers with `wrangler deploy --dry-run`, under a config with no
  * compatibility_flags:
  *   base      three routes on micro()
  *   bindings  the same, resolving all four binding kinds through
  *             @expressots/micro/cloudflare
+ *   next      the same three routes on the v5 API, @expressots/core/next
  *
  * Fails when either bundle imports a Node module (the package must run on
  * workerd without nodejs_compat), when the base passes BASE_LIMIT gzip bytes,
@@ -35,7 +36,17 @@ const BASE_LIMIT = 12 * 1024;
 // A token factory and a per-request resolver, as for the adapter's bindings.
 const ADDED_LIMIT = 1024;
 
-const scenarios = { base: "bundle/base.ts", bindings: "bundle/bindings.ts" };
+// The same three routes on the v5 API in @expressots/core/next: micro plus
+// the data core, the container and the decorator layer. Measured at 12.94
+// KiB gzip on 2026-12-14 (5.7 KiB over micro alone); the ceiling leaves room
+// for 4.6.0's later items and fails on a dependency of any size.
+const NEXT_LIMIT = 16 * 1024;
+
+const scenarios = {
+  base: "bundle/base.ts",
+  bindings: "bundle/bindings.ts",
+  next: "bundle/next.ts",
+};
 
 if (!existsSync(wranglerBin)) {
   throw new Error(
@@ -103,8 +114,9 @@ console.log(
     {
       base: { raw: kib(measured.base.rawBytes), gzip: kib(measured.base.gzipBytes) },
       bindings: { raw: kib(measured.bindings.rawBytes), gzip: kib(measured.bindings.gzipBytes) },
+      next: { raw: kib(measured.next.rawBytes), gzip: kib(measured.next.gzipBytes) },
       added: `${added} B gzip`,
-      limits: { base: kib(BASE_LIMIT), added: `${ADDED_LIMIT} B` },
+      limits: { base: kib(BASE_LIMIT), added: `${ADDED_LIMIT} B`, next: kib(NEXT_LIMIT) },
       nodeImports: Object.fromEntries(Object.entries(measured).map(([n, m]) => [n, m.nodeImports])),
     },
     null,
@@ -123,6 +135,9 @@ for (const [name, measurement] of Object.entries(measured)) {
 }
 if (measured.base.gzipBytes > BASE_LIMIT) {
   failures.push(`the base bundle is ${kib(measured.base.gzipBytes)} gzip, over ${kib(BASE_LIMIT)}`);
+}
+if (measured.next.gzipBytes > NEXT_LIMIT) {
+  failures.push(`the v5 bundle is ${kib(measured.next.gzipBytes)} gzip, over ${kib(NEXT_LIMIT)}`);
 }
 if (added > ADDED_LIMIT) {
   failures.push(`the bindings add ${added} B gzip, over ${ADDED_LIMIT} B`);

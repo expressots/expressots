@@ -1,6 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { frameworkErrorCodes } from "./diagnostics/error-codes";
+import {
+  frameworkErrorCodes,
+  type FrameworkErrorCodeInfo,
+} from "./diagnostics/error-codes";
+
+/** The codes v4 projects can meet; the v5 preview's are documented with it. */
+const v4Codes = Object.entries(
+  frameworkErrorCodes as Record<string, FrameworkErrorCodeInfo>,
+)
+  .filter(([, info]) => !info.preview)
+  .map(([code]) => code);
 
 // The package.json `files` list names llms.txt, and npm silently skips a
 // listed file that does not exist: 4.2.1 shipped without it because the file
@@ -35,7 +45,7 @@ describe("llms.txt", () => {
   // a code added to the catalogue has to be added there too.
   it("lists every framework error code with what to do about it", () => {
     const text = readFileSync(llmsPath, "utf8");
-    for (const code of Object.keys(frameworkErrorCodes)) {
+    for (const code of v4Codes) {
       expect(text).toMatch(new RegExp(`^\\| ${code} \\| .+ \\| .+ \\|$`, "m"));
     }
   });
@@ -65,7 +75,7 @@ describe("AGENTS.md in the application templates", () => {
     "%s lists every framework error code and the check command",
     (template) => {
       const text = readFileSync(join(templates, template, "AGENTS.md"), "utf8");
-      for (const code of Object.keys(frameworkErrorCodes)) {
+      for (const code of v4Codes) {
         expect(text).toMatch(
           new RegExp(`^\\| ${code} +\\| .+ \\| .+ \\|$`, "m"),
         );

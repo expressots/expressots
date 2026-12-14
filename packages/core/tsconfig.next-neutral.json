@@ -1,0 +1,16 @@
+{
+  // The v5 API, checked without Node's types: a Node global or built-in in
+  // src/next is a type error here, not a ReferenceError on Workers.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": [],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "node16",
+    "moduleResolution": "node16"
+  },
+  // The base lists src/index.ts, which would bring in all of v4.
+  "files": [],
+  "include": ["./src/next/**/*.ts"],
+  "exclude": ["./src/next/**/*.spec.ts"]
+}
