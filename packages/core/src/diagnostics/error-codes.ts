@@ -51,6 +51,18 @@ export const frameworkErrorCodes = {
       "Two modules provide the same token, so it is not clear which one the application should use.",
     preview: true,
   },
+  EXP1007: {
+    title: "Guarded route with no authenticator",
+    summary:
+      "A route has guards, which need to know who is calling, and createApp() was given no authenticate.",
+    preview: true,
+  },
+  EXP1008: {
+    title: "Event listener on a short-lived provider",
+    summary:
+      "A provider created per request or per injection has an @OnEvent listener, which needs an instance that lives as long as the application.",
+    preview: true,
+  },
   EXP2001: {
     title: "Request body was not parsed",
     summary:
@@ -69,6 +81,17 @@ export const frameworkErrorCodes = {
     title: "Unsupported media type",
     summary:
       "The request's Content-Type is not one the route accepts with @Consumes().",
+  },
+  EXP2005: {
+    title: "No authenticated caller",
+    summary:
+      "A route's guards need an authenticated caller, and the request has none.",
+    preview: true,
+  },
+  EXP2006: {
+    title: "Caller not allowed",
+    summary: "A route's guards refused the authenticated caller.",
+    preview: true,
   },
   EXP3001: {
     title: "Body type is unknown at runtime",

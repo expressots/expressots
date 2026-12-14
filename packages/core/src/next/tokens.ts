@@ -48,3 +48,12 @@ export function token<T>(name: string): TypedToken<T> {
 export function nameOf(token: Token): string {
   return token.name || "(anonymous)";
 }
+
+/**
+ * An event's class: any class, whatever its constructor takes, since the
+ * application creates events itself and the container never does.
+ * @public API
+ */
+export type EventClass<T extends object = object> = abstract new (
+  ...args: Array<never>
+) => T;

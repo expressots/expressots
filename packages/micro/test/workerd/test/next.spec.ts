@@ -7,7 +7,14 @@
 import { describe, expect, it } from "vitest";
 import {
   Controller,
+  EventEmitter,
   Get,
+  OnEvent,
+  RequireAuth,
+  RequireRoles,
+  type Authenticator,
+  type Identity,
+  type Principal,
   Injectable,
   Module,
   Post,
@@ -133,5 +140,86 @@ describe("@expressots/core/next on workerd", () => {
       }),
     );
     expect(again.routes()).toEqual([{ method: "GET", path: "/data/:name" }]);
+  });
+});
+
+class Ordered {
+  constructor(readonly id: number) {}
+}
+
+@Injectable()
+class HeaderAuth implements Authenticator<{ name: string }> {
+  authenticate(request: Request): Identity<{ name: string }> | undefined {
+    const name = request.headers.get("x-user");
+    return name ? { details: { name }, roles: name === "ada" ? ["admin"] : [] } : undefined;
+  }
+}
+
+@Injectable()
+class Shipping {
+  shipped: Array<number> = [];
+  @OnEvent(Ordered)
+  async ship(event: Ordered): Promise<void> {
+    // Still running when the response goes out, as real work would be.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    this.shipped.push(event.id);
+  }
+}
+
+@Controller("/orders")
+class Orders {
+  private readonly events = inject(EventEmitter);
+  private readonly shipping = inject(Shipping);
+
+  @Post("/", { guards: [RequireRoles<{ name: string }>("admin")] })
+  async create({ principal }: { principal: Principal<{ name: string }> }): Promise<{ by: string }> {
+    await this.events.emit(new Ordered(1), { defer: true });
+    return { by: principal.details.name };
+  }
+
+  @Get("/shipped", { guards: [RequireAuth()] })
+  shipped(): Array<number> {
+    return this.shipping.shipped;
+  }
+}
+
+describe("@expressots/core/next guards and events on workerd", () => {
+  const guarded = createApp(
+    module({ name: "Guarded", controllers: [Orders], providers: [Shipping] }),
+    {
+      authenticate: HeaderAuth,
+      environment: "production",
+    },
+  );
+  const send = (
+    path: string,
+    user?: string,
+    method = "GET",
+    waitUntil?: (p: Promise<unknown>) => void,
+  ) =>
+    guarded.handler(
+      new Request(`https://worker.test${path}`, {
+        method,
+        headers: user ? { "x-user": user } : {},
+      }),
+      undefined,
+      waitUntil ? { waitUntil } : undefined,
+    );
+
+  it("refuses with 401 and 403, with the headers a cache and a client need", async () => {
+    const anonymous = await send("/orders", undefined, "POST");
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.headers.get("www-authenticate")).toBe("Bearer");
+    expect(anonymous.headers.get("cache-control")).toBe("no-store");
+    expect((await send("/orders", "bo", "POST")).status).toBe(403);
+  });
+
+  it("runs a deferred listener after the response, through waitUntil", async () => {
+    const kept: Array<Promise<unknown>> = [];
+    const created = await send("/orders", "ada", "POST", (promise) => kept.push(promise));
+    expect(await created.json()).toEqual({ by: "ada" });
+    expect(kept.length).toBe(1);
+    await Promise.all(kept);
+    expect(await (await send("/orders/shipped", "bo")).json()).toEqual([1]);
   });
 });

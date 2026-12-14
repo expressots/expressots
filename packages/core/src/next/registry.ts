@@ -6,6 +6,7 @@
 
 import type {
   ControllerRecord,
+  ListenerRecord,
   ModuleRecord,
   ProviderInput,
   ProviderRecord,
@@ -14,9 +15,15 @@ import type {
 } from "./records.js";
 import type { Class } from "./tokens.js";
 
+// Standard decorators keep metadata under Symbol.metadata, which Node and
+// Bun do not define yet. It has to exist before a decorated class is.
+(Symbol as { metadata?: symbol }).metadata ??= Symbol.for("Symbol.metadata");
+
 /** Records of decorated controllers and modules, by class. */
 export const controllerRecords = new WeakMap<object, ControllerRecord>();
 export const moduleRecords = new WeakMap<object, ModuleRecord>();
+/** `@OnEvent` listeners recorded in legacy decorator mode, by class. */
+export const listenerRecords = new WeakMap<object, Array<ListenerRecord>>();
 /** Scopes set with `@Injectable({ scope })`, by class. */
 export const injectableScopes = new WeakMap<object, Scope>();
 
@@ -77,6 +84,8 @@ export interface ModuleSpec {
   controllers?: ReadonlyArray<ControllerRecord | Class>;
   providers?: ReadonlyArray<ProviderInput>;
   imports?: ReadonlyArray<ModuleRecord | Class>;
+  /** Data-style event listeners, made with `on()`. */
+  listeners?: ReadonlyArray<ListenerRecord>;
 }
 
 /**
@@ -92,6 +101,9 @@ export function module(
     controllers: Object.freeze((spec.controllers ?? []).map(controllerOf)),
     providers: Object.freeze((spec.providers ?? []).map(providerRecord)),
     imports: Object.freeze((spec.imports ?? []).map(moduleOf)),
+    ...(spec.listeners?.length
+      ? { listeners: Object.freeze([...spec.listeners]) }
+      : {}),
     ...(source ? { source } : {}),
   });
 }

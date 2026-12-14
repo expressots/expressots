@@ -9,7 +9,32 @@ export {
   type AppDescription,
   type CreateAppOptions,
 } from "./app.js";
+export {
+  RequireAuth,
+  RequireRoles,
+  allOf,
+  anyOf,
+  defineRoles,
+  type Authenticator,
+  type Guard,
+  type GuardContext,
+  type GuardInput,
+  type Identity,
+  type Principal,
+} from "./auth.js";
 export { inject, type InjectOptions } from "./container.js";
+export {
+  EventEmitter,
+  OnEvent,
+  on,
+  type EmitOptions,
+  type OnEventOptions,
+} from "./events.js";
+export type {
+  InterceptContext,
+  Interceptor,
+  InterceptorInput,
+} from "./interceptors.js";
 export {
   controller,
   type ControllerSpec,
@@ -32,6 +57,7 @@ export {
 export type {
   ControllerRecord,
   Input,
+  ListenerRecord,
   Method,
   ModuleRecord,
   ProviderInput,
@@ -45,5 +71,11 @@ export type {
   StandardSchema,
 } from "./records.js";
 export { module, type ModuleSpec } from "./registry.js";
-export { token, type Class, type Token, type TypedToken } from "./tokens.js";
+export {
+  token,
+  type Class,
+  type EventClass,
+  type Token,
+  type TypedToken,
+} from "./tokens.js";
 export { HttpError } from "@expressots/micro";

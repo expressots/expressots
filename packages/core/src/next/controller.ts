@@ -4,7 +4,9 @@
  * builds the same record from a class.
  */
 
+import type { GuardInput } from "./auth.js";
 import { inject } from "./container.js";
+import type { InterceptorInput } from "./interceptors.js";
 import type {
   ControllerRecord,
   Input,
@@ -43,6 +45,10 @@ export interface ControllerSpec<D extends Record<string, Token>> {
   name?: string;
   scope?: Scope;
   deps?: D;
+  /** Guards for every route, after the application's. */
+  guards?: ReadonlyArray<GuardInput>;
+  /** Interceptors around every handler. */
+  interceptors?: ReadonlyArray<InterceptorInput>;
   routes: (route: RouteBuilders<D>) => Record<string, RouteDeclaration<D>>;
 }
 
@@ -101,6 +107,10 @@ export function controller<
   return Object.freeze({
     name,
     prefix,
+    ...(spec.guards?.length ? { guards: Object.freeze([...spec.guards]) } : {}),
+    ...(spec.interceptors?.length
+      ? { interceptors: Object.freeze([...spec.interceptors]) }
+      : {}),
     // Its dependencies are a factory provider, so the container creates a
     // data-style controller as it creates a decorated one.
     provider: Object.freeze({
