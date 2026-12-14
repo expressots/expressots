@@ -6,7 +6,13 @@
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"]
+    // Vite's compiler (Oxc) transforms legacy decorators only, so
+    // test/next.spec.ts runs the v5 decorators in that mode on workerd.
+    // Standard mode is covered on Node by core's jest.next-standard.config.ts.
+    "experimentalDecorators": true,
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"],
+    // The fixture does not depend on core; it reads the built v5 API, as the tests and the bundle do.
+    "paths": { "@expressots/core/next": ["../../../core/lib/esm/types/next/index.d.ts"] }
   },
   "include": ["src/**/*.ts", "bundle/**/*.ts", "test/**/*.ts"]
 }

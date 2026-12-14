@@ -1,0 +1,115 @@
+/**
+ * A controller written as data: its dependencies by name and its routes,
+ * whose handlers are typed from each route's schemas. `@Controller()`
+ * builds the same record from a class.
+ */
+
+import { inject } from "./container.js";
+import type {
+  ControllerRecord,
+  Input,
+  Method,
+  RouteOptions,
+  RouteRecord,
+  Scope,
+} from "./records.js";
+import { callerLocation } from "./registry.js";
+import { token, type Token } from "./tokens.js";
+
+type Instances<D> = { [K in keyof D]: D[K] extends Token<infer T> ? T : never };
+
+/** A route declared in a data-style controller. */
+export interface RouteDeclaration<D> {
+  readonly method: Method;
+  readonly path: string;
+  readonly options: RouteOptions;
+  readonly handler: (input: never, deps: Instances<D>) => unknown;
+}
+
+/** The builders a data-style controller's `routes` receives. */
+export type RouteBuilders<D> = {
+  [M in "get" | "post" | "put" | "patch" | "delete"]: <O extends RouteOptions>(
+    path: string,
+    options: O,
+    handler: (input: Input<O>, deps: Instances<D>) => unknown,
+  ) => RouteDeclaration<D>;
+};
+
+/**
+ * What a data-style controller declares.
+ * @public API
+ */
+export interface ControllerSpec<D extends Record<string, Token>> {
+  name?: string;
+  scope?: Scope;
+  deps?: D;
+  routes: (route: RouteBuilders<D>) => Record<string, RouteDeclaration<D>>;
+}
+
+const builders = Object.fromEntries(
+  (["get", "post", "put", "patch", "delete"] as const).map((verb) => [
+    verb,
+    (
+      path: string,
+      options: RouteOptions,
+      handler: RouteDeclaration<never>["handler"],
+    ): RouteDeclaration<never> => ({
+      method: verb.toUpperCase() as Method,
+      path,
+      options,
+      handler,
+    }),
+  ]),
+);
+
+/**
+ * A controller written as data.
+ *
+ * @example
+ * ```typescript
+ * export const UserController = controller("/users", {
+ *   name: "UserController",
+ *   deps: { users: UserService },
+ *   routes: (route) => ({
+ *     get: route.get("/:id", { params: UserParams }, ({ params }, { users }) => users.find(params.id)),
+ *   }),
+ * });
+ * ```
+ * @public API
+ */
+export function controller<
+  D extends Record<string, Token> = Record<string, never>,
+>(prefix: string, spec: ControllerSpec<D>): ControllerRecord {
+  const name = spec.name ?? `controller(${prefix})`;
+  const deps = Object.entries(spec.deps ?? {}) as Array<[string, Token]>;
+  const declared = spec.routes(builders as unknown as RouteBuilders<D>);
+  const routes: Array<RouteRecord> = Object.entries(declared).map(
+    ([routeName, route]) =>
+      Object.freeze({
+        name: routeName,
+        method: route.method,
+        path: route.path,
+        options: Object.freeze({ ...route.options }),
+        call: (instance: unknown, input: Input) =>
+          (route.handler as (input: Input, deps: unknown) => unknown)(
+            input,
+            instance,
+          ),
+      }),
+  );
+  const source = callerLocation();
+  return Object.freeze({
+    name,
+    prefix,
+    // Its dependencies are a factory provider, so the container creates a
+    // data-style controller as it creates a decorated one.
+    provider: Object.freeze({
+      token: token(name),
+      useFactory: () =>
+        Object.fromEntries(deps.map(([key, dep]) => [key, inject(dep)])),
+      scope: spec.scope ?? "application",
+    }),
+    routes: Object.freeze(routes),
+    ...(source ? { source } : {}),
+  });
+}
