@@ -1,18 +1,21 @@
 # Agent instructions
 
-ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`. Do not use v4 APIs (`AppExpress`, `@provide`, `@controller`, `@body()`, `@inject` from `@expressots/core`).
+ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v4's names. Do not use v4's `AppExpress`, `CreateModule` from `@expressots/core`, parameter decorators (`@body()`, `@param()`), or NestJS's names (`@Injectable`, `@Module`, `@UseGuards`, `canActivate`, `ExecutionContext`).
 
 ## Writing code
 
-- Import everything from `@expressots/core/next`; `serve` from `@expressots/micro/node`.
-- A provider is `@Injectable()` and listed in a module's `providers`. Get dependencies with `inject(Service)` in a field. Values use a typed token: `token<string>("NAME")`.
-- A route: `@Get("/:id", { params, query, body, status, guards, interceptors, public })`. Schemas are zod. The handler takes one object: `{ body, params, query, principal, request, env }`, and returns the response: a value as JSON, a `Response`, or `undefined` for 204.
-- Errors: `throw new HttpError(status, message)`.
-- **Every route needs a caller** (`guards: [RequireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
-- To read `principal`, the route itself names a guard: `guards: [RequireAuth<Account>()]` or `Roles.require<Account>("admin")`. Without one it does not compile.
-- Roles come from `src/auth/roles.ts` (`Roles.require(...)`).
-- Side effects (connecting to a database) go in `onBootstrap()`, not a constructor.
-- Events: a class, published with `inject(EventEmitter).emit(new Event(...))`, handled by `@OnEvent(Event)` on a provider.
+- Import from `@expressots/core/next`; `serve` from `@expressots/micro/node`.
+- Case: what you call is camelCase (`@controller`, `@provideSingleton()`, `createModule`, `requireAuth()`); types are PascalCase with no `I` prefix; HTTP methods are `@GET`, `@POST`, `@PUT`, `@PATCH`, `@DELETE`.
+- Layout: a feature folder with `x.controller.ts`, `verb-x.usecase.ts`, `x.dto.ts`, `x.entity.ts`, `x.repository.ts`, `x.module.ts`; infrastructure in `src/providers/x.provider.ts`.
+- A use case, repository or provider is `@provideSingleton()` (one per application) unless it keeps per-request state (`@provide()`). No module lists it. Get dependencies with `inject(Class)` in a field. Values use a typed token, `token<string>("NAME")`, listed in a module: `{ provide: NAME, useValue }`.
+- A module: `export const XModule = createModule([XController, XHandler])`, added to `createApp([...])` in `src/app.ts`.
+- A route: `@GET("/:id", { params, query, body, headers, status, guards, interceptors, public })`. Schemas are zod. The handler takes one object, `{ body, params, query, headers, cookies, principal, request, env }`, and returns the response: a value as JSON, a `Response`, or `undefined` for 204.
+- Errors: `throw new AppError(message, StatusCode.NotFound)`.
+- **Every route needs a caller** (`guards: [requireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
+- To read `principal`, the route names a guard: `guards: [requireAuth<Account>()]` or `Roles.require<Account>("admin")`. Without one it does not compile.
+- Do not keep request data on `this` in a controller: it is frozen.
+- Side effects (connecting to a database) go in `bootstrap()`, not a constructor.
+- Events: a class, published with `inject(EventEmitter).emit(new Event(...))`; handled by a class marked `@onEvent(Event)` with `handle(event)`, listed in a module.
 
 ## Commands
 
@@ -21,16 +24,16 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`. Do not
 
 ## Error codes
 
-| Code    | Meaning                                       | Fix                                                                       |
-| ------- | --------------------------------------------- | ------------------------------------------------------------------------- |
-| EXP1001 | Nothing provides a dependency                 | Add the class to a module's `providers`                                   |
-| EXP1003 | A singleton injects a request-scoped provider | Make the injecting class request-scoped, or pass the value as an argument |
-| EXP1004 | Dependency cycle                              | Move what both need into a third provider                                 |
-| EXP1005 | `inject()` outside a field or constructor     | Call it in a field of a provider or controller                            |
-| EXP1006 | A token provided twice                        | Keep one provider                                                         |
-| EXP1007 | A guarded route, no authenticator             | `createApp(..., { authenticate })`                                        |
-| EXP1008 | `@OnEvent` on a request-scoped provider       | Make the provider application-scoped                                      |
-| EXP2005 | 401: no authenticated caller                  | Send a valid Bearer token, or mark the route public                       |
-| EXP2006 | 403: the caller lacks a role                  | Check the route's guards                                                  |
-| EXP3003 | 400: a schema refused the request             | Read `errors[].in` and `errors[].field`                                   |
-| EXP4003 | 503: `onBootstrap()` failed                   | Fix the logged error and restart                                          |
+| Code    | Meaning                                                                | Fix                                                                                         |
+| ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| EXP1001 | Nothing provides a dependency                                          | Mark the class `@provideSingleton()` (or `@provide()`), or list a token's value in a module |
+| EXP1003 | Something made once per application injects something made per request | Make the injected class `@provideSingleton()`, or pass the value as an argument             |
+| EXP1004 | Dependency cycle                                                       | Move what both need into a third class                                                      |
+| EXP1005 | `inject()` outside a field or constructor                              | Call it in a field of a provider or controller                                              |
+| EXP1006 | A token provided twice                                                 | Keep one                                                                                    |
+| EXP1007 | A guarded route, no authenticator                                      | `createApp(..., { authenticate })`                                                          |
+| EXP1008 | An `@onEvent` handler made per request                                 | Remove `@provide()` from it                                                                 |
+| EXP2005 | 401: no authenticated caller                                           | Send a valid Bearer token, or mark the route public                                         |
+| EXP2006 | 403: the caller lacks a role                                           | Check the route's guards                                                                    |
+| EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`                                                     |
+| EXP4003 | 503: `bootstrap()` failed                                              | Fix the logged error and restart                                                            |

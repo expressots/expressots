@@ -1,18 +1,18 @@
 import {
-    Injectable,
     inject,
-    type InterceptContext,
+    provideSingleton,
     type Interceptor,
+    type InterceptorContext,
 } from "@expressots/core/next";
-import { Metrics } from "./metrics.service";
+import { MetricsProvider } from "../providers/metrics.provider";
 
 /** Records how long each handler takes, by route. */
-@Injectable()
-export class Timing implements Interceptor {
-    private readonly metrics = inject(Metrics);
+@provideSingleton()
+export class TimingInterceptor implements Interceptor {
+    private readonly metrics = inject(MetricsProvider);
 
     async intercept(
-        context: InterceptContext,
+        context: InterceptorContext,
         next: () => Promise<unknown>,
     ): Promise<unknown> {
         const started = performance.now();

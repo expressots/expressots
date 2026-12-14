@@ -1,5 +1,5 @@
 import {
-    Injectable,
+    provideSingleton,
     type Authenticator,
     type Identity,
 } from "@expressots/core/next";
@@ -10,10 +10,11 @@ export interface Account {
 
 /**
  * Who is calling, from `Authorization: Bearer <token>`. A demo: replace it
- * with a JWT or session check. It runs only on guarded routes.
+ * with a JWT or session check. It runs only on guarded routes, and returns
+ * `undefined` for an anonymous caller.
  */
-@Injectable()
-export class TokenAuth implements Authenticator<Account> {
+@provideSingleton()
+export class TokenAuthenticator implements Authenticator<Account> {
     authenticate(request: Request): Identity<Account> | undefined {
         const header = request.headers.get("authorization") ?? "";
         if (!header.startsWith("Bearer ")) return undefined;

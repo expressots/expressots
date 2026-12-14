@@ -1,11 +1,11 @@
 # ExpressoTS v5 preview
 
-An application written with the v5 API, which ExpressoTS 4.6 ships as a preview in `@expressots/core/next`. It shows the new signatures end to end:
+An application written with the v5 API, which ExpressoTS 4.6 ships as a preview in `@expressots/core/next`. It keeps v4's shape and names (controllers, use cases, providers, DTOs, `createModule`, `@provide`, `@onEvent`, `AppError`) and shows what v5 adds:
 
+- one object for the handler, typed by the route's schemas;
 - deny-by-default guards with a typed principal;
-- zod-checked routes;
-- an event with a deferred listener;
-- an interceptor;
+- standard decorators, with no `reflect-metadata`;
+- the same code on Node and on Workers;
 - ExpressoTS Studio, drawn from the application's own data.
 
 > **Preview.** Until 5.0 the v5 API can change between minor releases. The versions here are pinned exactly.
@@ -42,20 +42,25 @@ curl localhost:3000/api/admin/metrics -H 'authorization: Bearer admin-token'    
 
 ## What to look at
 
-| File                               | What it shows                                                                                                        |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `src/app.ts`                       | `createApp()`: a prefix, the authenticator, deny-by-default guards, an interceptor for every route                   |
-| `src/users/user.controller.ts`     | Route options with schemas and guards; the handler's one object; `principal` typed by the route's guard; typed roles |
-| `src/health.controller.ts`         | `public: true`: the one route open without a token                                                                   |
-| `src/auth/token.auth.ts`           | An authenticator: who is calling, once per request, only on guarded routes                                           |
-| `src/auth/roles.ts`                | `defineRoles`: `Roles.require("admni")` does not compile                                                             |
-| `src/users/user.service.ts`        | `inject()`, one instance per application, `emit(event, { defer: true })`                                             |
-| `src/audit/audit.listener.ts`      | `@OnEvent`, running after the response                                                                               |
-| `src/audit/admin.controller.ts`    | Guards for a whole controller                                                                                        |
-| `src/common/timing.interceptor.ts` | An interceptor that injects a service                                                                                |
-| `test/app.spec.ts`                 | Tests through `app.handler`: no server, no port                                                                      |
+| File                                | What it shows                                                                                                                                  |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app.ts`                        | `createApp()` with the modules, the authenticator, deny-by-default guards, and an interceptor for every route                                  |
+| `src/users/user.controller.ts`      | `@controller`, `@GET`/`@POST`/`@DELETE` with schemas and guards; the handler's one object; `principal` typed by the route's guard; typed roles |
+| `src/users/create-user.usecase.ts`  | A use case: `@provideSingleton()`, `inject()`, `execute()`, and an event published after the response                                          |
+| `src/users/user.dto.ts`             | The DTOs: zod schemas and the types they give                                                                                                  |
+| `src/users/user.repository.ts`      | A repository, bound by `@provideSingleton()`: no module lists it                                                                               |
+| `src/users/user.module.ts`          | `createModule([...])`: the controllers and event handlers                                                                                      |
+| `src/audit/user-created.handler.ts` | `@onEvent(UserCreated)` with `handle(event)`                                                                                                   |
+| `src/audit/admin.controller.ts`     | Guards for a whole controller                                                                                                                  |
+| `src/auth/token.authenticator.ts`   | An authenticator: who is calling, once per request, only on guarded routes                                                                     |
+| `src/auth/roles.ts`                 | `defineRoles`: `Roles.require("admni")` does not compile                                                                                       |
+| `src/common/timing.interceptor.ts`  | An interceptor that injects a provider                                                                                                         |
+| `src/health.controller.ts`          | `public: true`: the one route open without a token                                                                                             |
+| `test/app.spec.ts`                  | Tests through `app.handler`: no server, no port                                                                                                |
 
 Change a handler's type so it no longer fits its route, for example `params: { id: string }` on `GET /users/:id`, and the compiler stops with `TS1241`. Read `principal` in a route with no guard of its own, and it does not compile either.
+
+**Scopes, as in v4.** `@provide()` makes an instance per request; `@provideSingleton()` makes one for the application, which suits use cases, repositories and providers that keep no per-request state. A controller lives once per application unless it injects something made per request, and is then frozen: keep a caller's data in the handler, not on `this`.
 
 ## In Studio
 
@@ -63,7 +68,7 @@ Open http://localhost:3333 while `npm run dev` runs:
 
 - **Routes:** every route with its guards and interceptors, and which are public.
 - **Requests:** each call recorded with its response, with tokens and secrets redacted.
-- **Map:** controllers, services, the module, and who needs whom, drawn from `app.describe()` rather than by reading the source.
+- **Map:** controllers, use cases, providers, modules, the event handler, and who needs whom, drawn from `app.describe()` rather than by reading the source.
 
 ## Scripts
 

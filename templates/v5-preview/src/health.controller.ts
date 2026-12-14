@@ -1,9 +1,9 @@
-import { Controller, Get } from "@expressots/core/next";
+import { GET, controller } from "@expressots/core/next";
 
-@Controller("/health")
+@controller("/health")
 export class HealthController {
     // Open to every caller, though createApp() denies by default.
-    @Get("/", { public: true })
+    @GET("/", { public: true })
     check(): { status: string } {
         return { status: "ok" };
     }

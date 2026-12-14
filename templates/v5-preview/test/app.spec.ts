@@ -60,7 +60,7 @@ describe("the v5 preview application", () => {
         const user = await created.json();
         expect(user).toMatchObject({ name: "Grace" });
 
-        // The audit listener runs after the response (emit with defer).
+        // The audit handler runs after the response (emit with defer).
         await new Promise((resolve) => setTimeout(resolve, 10));
         const trail = await (
             await call("/admin/audit", { headers: ADMIN })
@@ -107,10 +107,12 @@ describe("the v5 preview application", () => {
         ).toEqual(["/api/health"]);
         expect(
             routes.find((route) => route.method === "DELETE")?.guards,
-        ).toEqual(["RequireAuth", "RequireRoles(admin)"]);
+        ).toEqual(["requireAuth", "requireRoles(admin)"]);
         expect(edges).toEqual(
             expect.arrayContaining([
-                { from: "UserController", to: "UserService" },
+                { from: "UserController", to: "CreateUserUseCase" },
+                { from: "CreateUserUseCase", to: "UserRepository" },
+                { from: "UserCreatedHandler", to: "AuditLogRepository" },
             ]),
         );
     });

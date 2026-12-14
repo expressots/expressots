@@ -1,21 +1,21 @@
-import { Controller, Get, inject } from "@expressots/core/next";
+import { GET, controller, inject } from "@expressots/core/next";
 import { Roles } from "../auth/roles";
-import { Metrics } from "../common/metrics.service";
-import { AuditLog, type AuditEntry } from "./audit.listener";
+import { MetricsProvider } from "../providers/metrics.provider";
+import { AuditLogRepository, type AuditEntry } from "./audit-log.repository";
 
 /** For administrators only: every route under this controller. */
-@Controller("/admin", { guards: [Roles.require("admin")] })
+@controller("/admin", { guards: [Roles.require("admin")] })
 export class AdminController {
-    private readonly audit = inject(AuditLog);
-    private readonly metrics = inject(Metrics);
+    private readonly audit = inject(AuditLogRepository);
+    private readonly metrics = inject(MetricsProvider);
 
-    @Get("/audit")
+    @GET("/audit")
     trail(): AuditEntry[] {
         return this.audit.entries;
     }
 
-    @Get("/metrics")
-    timings(): ReturnType<Metrics["report"]> {
+    @GET("/metrics")
+    timings(): ReturnType<MetricsProvider["report"]> {
         return this.metrics.report();
     }
 }

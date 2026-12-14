@@ -1,57 +1,66 @@
 import {
-    Controller,
-    Delete,
-    Get,
-    HttpError,
-    Post,
-    RequireAuth,
+    DELETE,
+    GET,
+    POST,
+    StatusCode,
+    controller,
     inject,
+    requireAuth,
     type Principal,
 } from "@expressots/core/next";
-import type { Account } from "../auth/token.auth";
+import type { Account } from "../auth/token.authenticator";
 import { Roles } from "../auth/roles";
-import { CreateUser, UserParams, type CreateUserBody } from "./user.schemas";
-import { UserService, type User } from "./user.service";
+import { CreateUserUseCase } from "./create-user.usecase";
+import { DeleteUserUseCase } from "./delete-user.usecase";
+import { FindUserUseCase } from "./find-user.usecase";
+import { ListUsersUseCase } from "./list-users.usecase";
+import {
+    CreateUserRequestSchema,
+    UserParamsSchema,
+    type CreateUserRequestDTO,
+    type UserParamsDTO,
+} from "./user.dto";
+import type { User } from "./user.entity";
 
-@Controller("/users")
+@controller("/users")
 export class UserController {
-    private readonly users = inject(UserService);
+    private readonly listUsers = inject(ListUsersUseCase);
+    private readonly findUser = inject(FindUserUseCase);
+    private readonly createUser = inject(CreateUserUseCase);
+    private readonly deleteUser = inject(DeleteUserUseCase);
 
     // Every route here needs a caller: createApp() denies by default.
-    @Get("/")
+    @GET("/")
     list(): User[] {
-        return this.users.list();
+        return this.listUsers.execute();
     }
 
-    @Get("/:id", { params: UserParams })
-    get({ params }: { params: { id: number } }): User {
-        const user = this.users.find(params.id);
-        if (!user) throw new HttpError(404, `No user has id ${params.id}`);
-        return user;
+    @GET("/:id", { params: UserParamsSchema })
+    get({ params }: { params: UserParamsDTO }): User {
+        return this.findUser.execute(params.id);
     }
 
     // The guard in the route's options types the principal.
-    @Post("/", {
-        body: CreateUser,
-        status: 201,
-        guards: [RequireAuth<Account>()],
+    @POST("/", {
+        body: CreateUserRequestSchema,
+        status: StatusCode.Created,
+        guards: [requireAuth<Account>()],
     })
     create({
         body,
         principal,
     }: {
-        body: CreateUserBody;
+        body: CreateUserRequestDTO;
         principal: Principal<Account>;
     }): Promise<User> {
-        return this.users.create(body, principal.details.name);
+        return this.createUser.execute(body, principal.details.name);
     }
 
-    @Delete("/:id", {
-        params: UserParams,
+    @DELETE("/:id", {
+        params: UserParamsSchema,
         guards: [Roles.require<Account>("admin")],
     })
-    remove({ params }: { params: { id: number } }): void {
-        if (!this.users.remove(params.id))
-            throw new HttpError(404, `No user has id ${params.id}`);
+    remove({ params }: { params: UserParamsDTO }): void {
+        this.deleteUser.execute(params.id);
     }
 }

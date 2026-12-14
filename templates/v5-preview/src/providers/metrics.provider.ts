@@ -1,8 +1,8 @@
-import { Injectable } from "@expressots/core/next";
+import { provideSingleton } from "@expressots/core/next";
 
-/** Calls and time per route, kept in memory. One instance per application. */
-@Injectable()
-export class Metrics {
+/** Calls and time per route, kept in memory, once per application. */
+@provideSingleton()
+export class MetricsProvider {
     private readonly routes = new Map<
         string,
         { calls: number; totalMs: number }
