@@ -30,7 +30,9 @@ export interface RouteDeclaration<D> {
 
 /** The builders a data-style controller's `routes` receives. */
 export type RouteBuilders<D> = {
-  [M in "get" | "post" | "put" | "patch" | "delete"]: <O extends RouteOptions>(
+  [M in "get" | "post" | "put" | "patch" | "delete"]: <
+    const O extends RouteOptions,
+  >(
     path: string,
     options: O,
     handler: (input: Input<O>, deps: Instances<D>) => unknown,
