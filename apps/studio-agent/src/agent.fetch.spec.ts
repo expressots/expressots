@@ -189,3 +189,116 @@ describe("StudioAgent appRoutes", () => {
     );
   });
 });
+
+describe("StudioAgent appDescription", () => {
+  it("draws the routes and the map from a v5 application's describe()", async () => {
+    const agent = new StudioAgent({
+      port: 0,
+      enableRecording: false,
+      appDescription: () => ({
+        version: 1,
+        modules: [
+          {
+            name: "AppModule",
+            controllers: ["UserController"],
+            providers: ["UserService", "API_KEY"],
+            imports: [],
+            source: { file: "src/app.module.ts", line: 4 },
+          },
+        ],
+        routes: [
+          {
+            method: "GET",
+            path: "/api/users/:id",
+            controller: "UserController",
+            handler: "get",
+            guards: ["RequireAuth"],
+            interceptors: [],
+            public: false,
+            source: { file: "src/user.controller.ts", line: 9 },
+          },
+          {
+            method: "GET",
+            path: "/api/health",
+            controller: "UserController",
+            handler: "health",
+            guards: [],
+            interceptors: ["Timing"],
+            public: true,
+          },
+        ],
+        providers: [
+          {
+            token: "UserService",
+            kind: "class",
+            scope: "application",
+            module: "AppModule",
+          },
+          {
+            token: "API_KEY",
+            kind: "value",
+            scope: "application",
+            module: "AppModule",
+          },
+        ],
+        edges: [
+          { from: "UserController", to: "UserService" },
+          { from: "UserService", to: "API_KEY" },
+        ],
+        middleware: [],
+      }),
+    });
+    await agent.scanRoutes();
+
+    expect(
+      agent
+        .getRoutes()
+        .map(({ method, path, controller, controllerMethod, middleware }) => ({
+          method,
+          path,
+          controller,
+          controllerMethod,
+          middleware,
+        })),
+    ).toEqual([
+      {
+        method: "GET",
+        path: "/api/users/:id",
+        controller: "UserController",
+        controllerMethod: "get",
+        middleware: ["RequireAuth"],
+      },
+      {
+        method: "GET",
+        path: "/api/health",
+        controller: "UserController",
+        controllerMethod: "health",
+        middleware: ["Timing"],
+      },
+    ]);
+    const structure = agent.getAppStructure();
+    expect(
+      structure?.controllers.map((c) => [c.name, c.dependencies, c.filePath]),
+    ).toEqual([["UserController", ["UserService"], "src/user.controller.ts"]]);
+    expect(structure?.services.map((s) => [s.name, s.dependencies])).toEqual([
+      ["UserService", ["API_KEY"]],
+    ]);
+    expect(structure?.providers.map((p) => p.name)).toEqual(["API_KEY"]);
+    expect(structure?.dependencies).toEqual([
+      { source: "UserController", target: "UserService", type: "controller" },
+      { source: "UserService", target: "API_KEY", type: "service" },
+    ]);
+    expect(structure?.modules).toEqual([
+      {
+        name: "AppModule",
+        filePath: "src/app.module.ts",
+        members: ["UserController", "UserService", "API_KEY"],
+        line: 4,
+      },
+    ]);
+    expect(structure?.middleware.map((m) => [m.name, m.scope])).toEqual([
+      ["RequireAuth", "route"],
+      ["Timing", "route"],
+    ]);
+  });
+});

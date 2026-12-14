@@ -64,6 +64,7 @@ function isMissing(error: unknown, specifier: string): boolean {
  * environment allow it and the package is installed.
  *
  * @param routes - The application's routes, when it can list them.
+ * @param describe - The application as data, when it can describe itself.
  * @param setting - `false` never starts it; `true` or options start it in
  *   any environment; left out, it starts in development only.
  */
@@ -71,6 +72,7 @@ export async function startStudio(
   routes: (() => Array<{ method: string; path: string }>) | undefined,
   setting: boolean | StudioOptions | undefined,
   load: () => Promise<AgentClass | undefined> = loadStudioAgent,
+  describe?: () => unknown,
 ): Promise<StudioSession | undefined> {
   if (setting === false || process.env.EXPRESSOTS_STUDIO === "false") return undefined;
   const environment = process.env.NODE_ENV;
@@ -95,6 +97,9 @@ export async function startStudio(
     enableRecording: true,
     enableProfiling: true,
     appRoutes: routes,
+    // An application that describes itself (ExpressoTS v5) gives Studio its
+    // map as data, not by reading the source.
+    ...(describe ? { appDescription: describe } : {}),
   });
   try {
     await agent.start();
