@@ -10,7 +10,8 @@
  *
  * Fails when either bundle imports a Node module (the package must run on
  * workerd without nodejs_compat), when the base passes BASE_LIMIT gzip bytes,
- * or when the bindings add more than ADDED_LIMIT.
+ * when the bindings add more than ADDED_LIMIT, or when the v5 Worker passes
+ * NEXT_LIMIT as wrangler builds it by default or NEXT_MINIFIED_LIMIT minified.
  *
  * Run from this directory after `pnpm install` here; the package is linked
  * from the monorepo, so build it first.
@@ -38,9 +39,19 @@ const ADDED_LIMIT = 1024;
 
 // The same three routes on the v5 API in @expressots/core/next: micro plus
 // the data core, the container and the decorator layer. Measured at 12.94
-// KiB gzip on 2026-12-14 (5.7 KiB over micro alone); the ceiling leaves room
-// for 4.6.0's later items and fails on a dependency of any size.
-const NEXT_LIMIT = 16 * 1024;
+// KiB gzip on 2026-12-14 after step 1, and 15.52 KiB after step 2 (guards,
+// interceptors, events). Raised from 16 to 17 KiB on 2026-12-14, by the
+// maintainer's decision, when v4's names (#1059) measured 16.61 KiB: the
+// handler's headers and cookies, v4's auto-binding and module names, and
+// controller scope inference. That cost no request time and well under a
+// millisecond of parsing at start. The ceiling still fails on a dependency of
+// any size, and the next feature that adds weight meets it again.
+const NEXT_LIMIT = 17 * 1024;
+// The same Worker minified, as production usually ships it: 12.07 KiB on
+// 2026-12-14, against 9.00 KiB for Hono 4.13 with the same three routes
+// (`new Hono()`, the same wrangler build), which has no container, schema
+// checks, guards, events or describe().
+const NEXT_MINIFIED_LIMIT = 13 * 1024;
 
 const scenarios = {
   base: "bundle/base.ts",
@@ -60,7 +71,7 @@ const nodeImport = new RegExp(
   "g",
 );
 
-function build(name, entry) {
+function build(name, entry, minify = false) {
   const outDir = join(outRoot, name);
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -75,6 +86,7 @@ function build(name, entry) {
       "--dry-run",
       "--outdir",
       outDir,
+      ...(minify ? ["--minify"] : []),
     ],
     {
       cwd: here,
@@ -106,6 +118,7 @@ function build(name, entry) {
 const measured = Object.fromEntries(
   Object.entries(scenarios).map(([name, entry]) => [name, build(name, entry)]),
 );
+measured["next-minified"] = build("next-minified", scenarios.next, true);
 const added = measured.bindings.gzipBytes - measured.base.gzipBytes;
 
 const kib = (bytes) => `${(bytes / 1024).toFixed(2)} KiB`;
@@ -115,8 +128,17 @@ console.log(
       base: { raw: kib(measured.base.rawBytes), gzip: kib(measured.base.gzipBytes) },
       bindings: { raw: kib(measured.bindings.rawBytes), gzip: kib(measured.bindings.gzipBytes) },
       next: { raw: kib(measured.next.rawBytes), gzip: kib(measured.next.gzipBytes) },
+      nextMinified: {
+        raw: kib(measured["next-minified"].rawBytes),
+        gzip: kib(measured["next-minified"].gzipBytes),
+      },
       added: `${added} B gzip`,
-      limits: { base: kib(BASE_LIMIT), added: `${ADDED_LIMIT} B`, next: kib(NEXT_LIMIT) },
+      limits: {
+        base: kib(BASE_LIMIT),
+        added: `${ADDED_LIMIT} B`,
+        next: kib(NEXT_LIMIT),
+        nextMinified: kib(NEXT_MINIFIED_LIMIT),
+      },
       nodeImports: Object.fromEntries(Object.entries(measured).map(([n, m]) => [n, m.nodeImports])),
     },
     null,
@@ -138,6 +160,11 @@ if (measured.base.gzipBytes > BASE_LIMIT) {
 }
 if (measured.next.gzipBytes > NEXT_LIMIT) {
   failures.push(`the v5 bundle is ${kib(measured.next.gzipBytes)} gzip, over ${kib(NEXT_LIMIT)}`);
+}
+if (measured["next-minified"].gzipBytes > NEXT_MINIFIED_LIMIT) {
+  failures.push(
+    `the minified v5 bundle is ${kib(measured["next-minified"].gzipBytes)} gzip, over ${kib(NEXT_MINIFIED_LIMIT)}`,
+  );
 }
 if (added > ADDED_LIMIT) {
   failures.push(`the bindings add ${added} B gzip, over ${ADDED_LIMIT} B`);

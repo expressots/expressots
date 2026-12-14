@@ -474,15 +474,16 @@ Decided by the maintainer on 2026-12-14, with the design of item 1 (the data cor
 
 Decided by the maintainer on 2026-12-14, after running the preview template with Studio. The preview read as NestJS's API; v5 has its own names, v4's:
 
-| Question             | Decision                                                                                                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Names                | v4's names where v4 has one, with v4's meaning; NestJS's own names retired; one rule for case ([Names](#what-an-application-writes))                                           |
-| Registration         | v4's auto-binding: `@provide()` registers a class, and no module lists it. This replaces "every controller and provider is listed"                                             |
-| Default scope        | Replaces "one instance per application": `@provide()` is per request, as in v4; `@provideSingleton()` is once per application, which templates use for use cases and providers |
-| Controllers          | Once per application unless one injects something made per request; frozen when once per application, so a handler cannot keep a caller's data                                 |
-| Parameter decorators | None (the standard has none): the handler's object carries v4's names, `headers` and `cookies` included                                                                        |
-| Guard method         | `check(context)`, returning a boolean, so an allowed request needs no promise; v4's `canActivate` is NestJS's name                                                             |
-| An anonymous caller  | `Authenticator.authenticate()` returns `undefined`; v4's `AuthProvider` returns an anonymous principal, which v5 would take for a caller, so the name differs                  |
+| Question             | Decision                                                                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Names                | v4's names where v4 has one, with v4's meaning; NestJS's own names retired; one rule for case ([Names](#what-an-application-writes))                                                      |
+| Registration         | v4's auto-binding: `@provide()` registers a class, and no module lists it. This replaces "every controller and provider is listed"                                                        |
+| Default scope        | Replaces "one instance per application": `@provide()` is per request, as in v4; `@provideSingleton()` is once per application, which templates use for use cases and providers            |
+| Controllers          | Once per application unless one injects something made per request; frozen when once per application, so a handler cannot keep a caller's data                                            |
+| Parameter decorators | None (the standard has none): the handler's object carries v4's names, `headers` and `cookies` included                                                                                   |
+| Guard method         | `check(context)`, returning a boolean, so an allowed request needs no promise; v4's `canActivate` is NestJS's name                                                                        |
+| An anonymous caller  | `Authenticator.authenticate()` returns `undefined`; v4's `AuthProvider` returns an anonymous principal, which v5 would take for a caller, so the name differs                             |
+| Worker bundle budget | Raised from 16 to 17 KiB gzip for the three-route v5 Worker as wrangler builds it (16.61 KiB with v4's names), plus 13 KiB minified (12.07 KiB; Hono 4.13 with the same routes: 9.00 KiB) |
 
 Open:
 
