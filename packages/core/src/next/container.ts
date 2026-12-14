@@ -7,6 +7,7 @@
 
 import { FrameworkError } from "../diagnostics/framework-error.js";
 import type { ProviderRecord, Scope } from "./records.js";
+import { providedRecord } from "./registry.js";
 import { nameOf, type Token } from "./tokens.js";
 
 /** One request's instances of its request-scoped providers. */
@@ -40,9 +41,9 @@ export interface InjectOptions {
  *
  * @example
  * ```typescript
- * @Injectable()
- * export class UserService {
- *   private readonly audit = inject(AuditLog);
+ * @provideSingleton()
+ * export class CreateUserUseCase {
+ *   private readonly users = inject(UserRepository);
  * }
  * ```
  * @public API
@@ -84,6 +85,8 @@ export class Container {
   readonly created: Array<unknown> = [];
   /** Who needs whom, by name. */
   readonly edges: Array<{ from: string; to: string }> = [];
+  /** Providers no module lists, found by `@provide()` when first injected. */
+  readonly provided: Array<ProviderRecord> = [];
 
   constructor(records: Iterable<ProviderRecord>) {
     for (const record of records) this.records.set(record.token, record);
@@ -101,19 +104,39 @@ export class Container {
     ) as T;
   }
 
+  /** Replace how a token is made: `createApp()` settling a controller's scope. */
+  replace(record: ProviderRecord): void {
+    this.records.set(record.token, record);
+  }
+
+  /** The record for a token: listed, or bound by `@provide()`. */
+  recordOf(token: Token): ProviderRecord | undefined {
+    const listed = this.records.get(token);
+    if (listed) return listed;
+    const found = providedRecord(token);
+    if (found) {
+      this.records.set(token, found);
+      this.provided.push(found);
+    }
+    return found;
+  }
+
   /** Called by `inject()` and by {@link get}. */
   resolve(token: Token, from: Resolution, optional: boolean): unknown {
     const name = nameOf(token);
-    const record = this.records.get(token);
+    const record = this.recordOf(token);
     if (!record) {
       if (optional) return undefined;
       throw new FrameworkError(
-        `${from.owner || "The application"} needs ${name}, but no module provides it.`,
+        `${from.owner || "The application"} needs ${name}, but nothing provides it.`,
         "EXP1001",
         {
           ...(from.owner ? { requestedBy: from.owner } : {}),
           dependencyChain: [...from.chain.map((link) => link.name), name],
-          fix: `Add ${name} to a module's providers.`,
+          fix:
+            typeof token === "function"
+              ? `Mark ${name} with @provide(), @provideSingleton() or @provideTransient().`
+              : `List { provide: ${name}, useValue } (or useClass, useFactory) in a module.`,
         },
       );
     }
@@ -131,7 +154,7 @@ export class Container {
           "EXP1003",
           {
             dependencyChain: [...from.chain.map((link) => link.name), name],
-            fix: `Make ${holder} request-scoped ({ scope: "request" }), or pass the value as an argument.`,
+            fix: `Make ${holder} per request too (@provide(), or { scope: "request" } on a controller), make ${name} @provideSingleton(), or pass the value as an argument.`,
           },
         );
       }

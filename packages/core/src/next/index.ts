@@ -10,11 +10,11 @@ export {
   type CreateAppOptions,
 } from "./app.js";
 export {
-  RequireAuth,
-  RequireRoles,
-  allOf,
-  anyOf,
+  anyGuards,
+  combineGuards,
   defineRoles,
+  requireAuth,
+  requireRoles,
   type Authenticator,
   type Guard,
   type GuardContext,
@@ -25,35 +25,38 @@ export {
 export { inject, type InjectOptions } from "./container.js";
 export {
   EventEmitter,
-  OnEvent,
   on,
+  onEvent,
   type EmitOptions,
+  type EventHandler,
   type OnEventOptions,
 } from "./events.js";
 export type {
-  InterceptContext,
   Interceptor,
+  InterceptorContext,
   InterceptorInput,
 } from "./interceptors.js";
 export {
-  controller,
+  defineController,
   type ControllerSpec,
   type RouteBuilders,
   type RouteDeclaration,
 } from "./controller.js";
 export {
-  Controller,
-  Delete,
-  Get,
-  Injectable,
-  Module,
-  Patch,
-  Post,
-  Put,
+  DELETE,
+  GET,
+  PATCH,
+  POST,
+  PUT,
+  controller,
+  provide,
+  provideSingleton,
+  provideTransient,
   type ControllerOptions,
-  type InjectableOptions,
   type RouteDecorator,
 } from "./decorators.js";
+export { AppError, StatusCode } from "./errors.js";
+export type { Bootstrap, Shutdown } from "./lifecycle.js";
 export type {
   ControllerRecord,
   Input,
@@ -70,7 +73,12 @@ export type {
   StandardResult,
   StandardSchema,
 } from "./records.js";
-export { module, type ModuleSpec } from "./registry.js";
+export {
+  combineModules,
+  createModule,
+  type ModuleEntry,
+  type ModuleOptions,
+} from "./registry.js";
 export {
   token,
   type Class,
@@ -78,4 +86,3 @@ export {
   type Token,
   type TypedToken,
 } from "./tokens.js";
-export { HttpError } from "@expressots/micro";

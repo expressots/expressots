@@ -1,13 +1,13 @@
 /**
- * Events: classes published with `emit()` and handled by `@OnEvent`
- * methods, as in v4, on an emitter `createApp()` provides. It is in memory:
+ * Events: classes published with `emit()` and handled by classes marked
+ * `@onEvent`, as in v4, on an emitter `createApp()` provides. It is in memory:
  * an event a process has not finished handling is lost if it stops, so
  * work that must not be lost belongs on a queue.
  */
 
 import { inject } from "./container.js";
 import type { ListenerRecord, ProviderRecord } from "./records.js";
-import { listenerRecords } from "./registry.js";
+import { listenerRecords, provideScopes } from "./registry.js";
 import { token, type Class, type EventClass, type Token } from "./tokens.js";
 
 /**
@@ -75,7 +75,15 @@ export class EventEmitter {
 }
 
 /**
- * Options of {@link OnEvent}.
+ * Handles one event class: the class `@onEvent` marks implements it.
+ * @public API
+ */
+export interface EventHandler<E = unknown> {
+  handle(event: E): unknown;
+}
+
+/**
+ * Options of {@link onEvent}.
  * @public API
  */
 export interface OnEventOptions {
@@ -83,93 +91,56 @@ export interface OnEventOptions {
   priority?: number;
 }
 
-const LISTENERS = Symbol.for("expressots.next.listeners");
-
-interface PendingListener {
-  method: string;
-  event: EventClass;
-  priority: number;
-}
-
-function isContext(value: unknown): value is {
-  kind: string;
-  name?: unknown;
-  metadata?: Record<PropertyKey, unknown>;
-} {
-  return typeof value === "object" && value !== null && "kind" in value;
-}
-
 /**
- * Mark a provider's method as a listener for an event class. The provider
- * must live once per application.
+ * Mark a class as the handler of an event class, as in v4: its `handle()`
+ * runs for each event emitted. List the class in a module so the
+ * application knows it. It lives once per application, unless a
+ * `@provide()` says otherwise, which stops the start (EXP1008).
+ *
+ * @example
+ * ```typescript
+ * @onEvent(UserCreated)
+ * export class WelcomeEmail implements EventHandler<UserCreated> {
+ *   handle(event: UserCreated) { ... }
+ * }
+ * ```
  * @public API
  */
-export function OnEvent<E extends EventClass>(
+export function onEvent<E extends EventClass>(
   event: E,
   options: OnEventOptions = {},
 ) {
-  return (value: unknown, context: unknown, descriptor?: unknown): void => {
-    void descriptor;
-    const entry = { event, priority: options.priority ?? 0 };
-    if (isContext(context)) {
-      // Standard mode: kept in the class's metadata, read by createApp().
-      const metadata = (context.metadata ?? {}) as Record<PropertyKey, unknown>;
-      if (!Object.prototype.hasOwnProperty.call(metadata, LISTENERS)) {
-        metadata[LISTENERS] = [
-          ...((metadata[LISTENERS] as Array<PendingListener> | undefined) ??
-            []),
-        ];
-      }
-      (metadata[LISTENERS] as Array<PendingListener>).push({
-        method: String(context.name),
-        ...entry,
-      });
-      return;
-    }
-    // Legacy mode: `value` is the prototype.
-    const owner = (value as { constructor: object }).constructor;
-    const list = listenerRecords.get(owner) ?? [];
+  return <T extends Class<EventHandler<InstanceType<E>>>>(
+    target: T,
+    context?: ClassDecoratorContext<T>,
+  ): void => {
+    void context;
+    // Decorators below this one run first: a scope they set stays.
+    if (!provideScopes.has(target)) provideScopes.set(target, "application");
+    const list = listenerRecords.get(target) ?? [];
     list.push(
-      listenerOf(owner as Class, String(context), entry.event, entry.priority),
+      Object.freeze({
+        event,
+        name: target.name,
+        priority: options.priority ?? 0,
+        provider: target,
+        call: (instance: unknown, payload: unknown) =>
+          (instance as EventHandler).handle(payload),
+      }),
     );
-    listenerRecords.set(owner, list);
+    listenerRecords.set(target, list);
   };
 }
 
-function listenerOf(
-  owner: Class,
-  method: string,
-  event: EventClass,
-  priority: number,
-): ListenerRecord {
-  return Object.freeze({
-    event,
-    name: `${owner.name}.${method}`,
-    priority,
-    provider: owner,
-    call: (target: unknown, payload: unknown) =>
-      (target as Record<string, (event: unknown) => unknown>)[method](payload),
-  });
-}
-
-/** The `@OnEvent` listeners a class declares, in either decorator mode. */
+/** The `@onEvent` listeners a class declares. */
 export function listenersOf(owner: Class): ReadonlyArray<ListenerRecord> {
-  const legacy = listenerRecords.get(owner) ?? [];
-  const metadata = (
-    owner as unknown as Record<symbol, Record<PropertyKey, unknown> | undefined>
-  )[(Symbol as { metadata?: symbol }).metadata as symbol];
-  const standard = (
-    (metadata?.[LISTENERS] as Array<PendingListener> | undefined) ?? []
-  ).map((entry) =>
-    listenerOf(owner, entry.method, entry.event, entry.priority),
-  );
-  return [...legacy, ...standard];
+  return listenerRecords.get(owner) ?? [];
 }
 
 type Instances<D> = { [K in keyof D]: D[K] extends Token<infer T> ? T : never };
 
 /**
- * A listener written as data, for `module({ listeners })`.
+ * A listener written as data: list it in a module, as an event handler class is.
  *
  * @example
  * ```typescript

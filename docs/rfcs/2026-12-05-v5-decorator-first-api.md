@@ -124,7 +124,7 @@ CPU time of the server process per request on one pinned core, a JSON `GET` and 
 
    `createApp()` reads these records, wires every dependency once and registers the routes on the micro router. The core is plain TypeScript and runs under Node's type stripping.
 
-2. **The decorators** only record data. `@Controller`, `@Get` and the rest write to the class's decorator metadata, and `@Controller` turns what its methods recorded into the same controller record the data style produces. Standard decorators, so the route decorator checks the handler against the route's schemas and guards.
+2. **The decorators** only record data. `@controller`, `@GET` and the rest write to the class's decorator metadata, and `@controller` turns what its methods recorded into the same controller record the data style produces. Standard decorators, so the route decorator checks the handler against the route's schemas and guards.
 
 What reads the data: `createApp()`, `expressots inspect` and `check`, ExpressoTS Studio, and an MCP server. They read it through `app.describe()`: the routes, modules, providers and who needs whom, as versioned JSON with names and never a provider's value (#1053).
 
@@ -132,9 +132,11 @@ What reads the data: `createApp()`, `expressots inspect` and `check`, ExpressoTS
 
 ```ts
 // app.ts
-export const app = createApp(AppModule, {
+export const app = createApp([UserModule, BillingModule], {
   prefix: "/api",
   middleware: [cors()],
+  authenticate: JwtAuthenticator,
+  guards: [requireAuth()], // every route needs a caller unless it is public
 });
 
 // main.ts
@@ -143,95 +145,107 @@ await serve(app, { port: Number(process.env.PORT) || 3000 });
 // tokens.ts: a typed token, so inject(API_KEY) is a string
 export const API_KEY = token<string>("API_KEY");
 
-// app.module.ts
-@Module({
-  controllers: [UserController, AuditController],
-  providers: [
-    UserService,
-    AuditLog,
-    { provide: API_KEY, useValue: process.env.API_KEY },
-  ],
-  imports: [BillingModule],
-})
-export class AppModule {}
+// users/user.module.ts
+export const UserModule = createModule([
+  UserController,
+  UserCreatedHandler,
+  { provide: API_KEY, useValue: process.env.API_KEY },
+]);
 
 // users/user.controller.ts
-@Controller("/users")
+@controller("/users")
 export class UserController {
-  private readonly users = inject(UserService);
+  private readonly findUser = inject(FindUserUseCase);
+  private readonly createUser = inject(CreateUserUseCase);
 
-  @Get("/:id", { params: UserParams })
+  @GET("/:id", { params: UserParams })
   get({ params }: { params: UserParams }): User {
-    const user = this.users.find(params.id);
-    if (!user) throw new HttpError(404, `No user has id ${params.id}`);
+    const user = this.findUser.execute(params.id);
+    if (!user)
+      throw new AppError(`No user has id ${params.id}`, StatusCode.NotFound);
     return user;
   }
 
-  @Post("/", { body: CreateUser, status: 201, guards: [RequireAuth()] })
+  @POST("/", {
+    body: CreateUserRequestSchema,
+    status: StatusCode.Created,
+    guards: [requireAuth<Account>()],
+  })
   create({
     body,
     principal,
   }: {
-    body: CreateUser;
+    body: CreateUserRequestDTO;
     principal: Principal<Account>;
-  }): User {
-    return this.users.create(body, principal.details.id);
+  }): Promise<User> {
+    return this.createUser.execute(body, principal.details.id);
   }
 }
 
-// users/user.service.ts
-@Injectable()
-export class UserService {
-  private readonly audit = inject(AuditLog);
+// users/create/create-user.usecase.ts
+@provideSingleton()
+export class CreateUserUseCase {
+  private readonly users = inject(UserRepository);
+  private readonly events = inject(EventEmitter);
   // ...
+}
+
+// users/user-created.handler.ts
+@onEvent(UserCreated)
+export class UserCreatedHandler implements EventHandler<UserCreated> {
+  handle(event: UserCreated): void {
+    // ...
+  }
 }
 ```
 
-- **`createApp(RootModule, options)`** returns a value: the routes, the container and a fetch handler. Two applications in one process share nothing. Options: `prefix`, `middleware`, `environment`.
-- **`serve(app, options)`** runs the providers' `onBootstrap()` hooks, then serves on Node. On Workers the application is the export. `app.handler(request)` answers a request in a test without a server.
-- **`@Module({ controllers, providers, imports })`:** every controller and provider is listed, as 4.4 already requires for controllers (`EXP4002`). A service no longer registers itself by being imported.
-- **`@Controller(prefix)`** and **`@Get/@Post/@Put/@Patch/@Delete(path, options)`**. Route options: `body`, `params`, `query`, `status`, `guards`, `middleware`.
+- **`createApp(modules, options)`** returns a value: the routes, the container and a fetch handler. Two applications in one process share nothing. Options: `prefix`, `middleware`, `environment`, `authenticate`, `guards`, `interceptors`.
+- **`serve(app, options)`** runs the providers' `bootstrap()` hooks, then serves on Node. On Workers the application is the export. `app.handler(request)` answers a request in a test without a server.
+- **`createModule([...])`**, as v4's `CreateModule`: it lists controllers, event handlers and value providers. As in v4, a class marked `@provide()` needs no module to list it: `inject()` finds it. `combineModules()` joins modules; `createApp()` also takes a list.
+- **`@controller(prefix)`** and **`@GET/@POST/@PUT/@PATCH/@DELETE(path, options)`**. Route options: `body`, `params`, `query`, `headers`, `status`, `guards`, `interceptors`, `public`, `middleware`.
   - A schema is any [Standard Schema](https://standardschema.dev) library, such as zod or valibot. The libraries v4 validates with that are not Standard Schema (yup, class-validator) go through v4's validation registry.
-- **A route method receives one object,** `{ body, params, query, request, principal, env }`, and returns the response. `env` holds the runtime's bindings, a Worker's `env`, typed by `createApp<Env>()`:
+- **A route method receives one object,** `{ body, params, query, headers, cookies, request, principal, env }`, and returns the response. `env` holds the runtime's bindings, a Worker's `env`, typed by `createApp<Env>()`:
   - a value as JSON, with the route's status;
   - a `Response` as it is;
   - `undefined` as 204.
 
   Without a `body` schema `body` is `unknown`. Without `params` or `query` schemas their values are strings. A handler type that disagrees fails with TS1241, followed by the two types, and the `AGENTS.md` the CLI writes says what that means.
 
-- **`@Injectable(options?)`** and **`inject(Token)`** in a field or the constructor ([The container](#the-container)).
-- **Errors:** `throw new HttpError(status, message)`. Every error is a problem document with a code ([Errors](#errors)).
+- **`@provide()`, `@provideSingleton()`, `@provideTransient()`** and **`inject(Token)`** in a field or the constructor ([The container](#the-container)).
+- **Errors:** `throw new AppError(message, StatusCode.NotFound)`, as in v4. Every error is a problem document with a code ([Errors](#errors)).
+
+**Names.** v5 keeps v4's names wherever v4 has one, with v4's meaning; a v4 habit either works the same or fails to compile. It retires the names v4 took from NestJS letter for letter (`@UseGuards`, `@UseInterceptors`, `canActivate`, `ExecutionContext`, `CallHandler`). One rule for case: what you call is camelCase (functions and decorators, as `@controller`, `@provide`, `createModule`, `requireAuth()`); types are PascalCase with no `I` prefix (`Guard`, `EventHandler`, `Bootstrap`); acronyms as the platform writes them (`CreateUserRequestDTO`); files are kebab-case with a role suffix (`create-user.usecase.ts`). The one exception is forced: `delete` cannot name a function, so HTTP methods are spelled as HTTP spells them, `@GET` to `@DELETE`, as Next.js and SvelteKit route handlers are.
 
 The rest of v4's application model carries over, with these changes:
 
-| v4                                                                                                                | v5                                                                                                                      |
-| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `@Guard`, `@UseGuards`, `@RequireRoles`, `@RequireAuthentication`                                                 | `guards` in the route's options. The decorators stay in the compatibility package ([Guards](#guards-and-the-principal)) |
-| `@principal() principal: Principal`                                                                               | `principal` in the handler's object, typed by the route's guards                                                        |
-| `@Interceptor`, `@UseInterceptors`                                                                                | Kept, with a v5 context (the Fetch `Request`, the route, the principal) instead of Express's `req` and `res`            |
-| `@OnEvent`, `EventEmitter`                                                                                        | Kept; the emitter is injected with `inject(EventEmitter)`                                                               |
-| `onBootstrap` / `onShutdown` on providers                                                                         | Kept, and `onBootstrap` is where side effects go ([The container](#the-container))                                      |
-| `this.Middleware.parse()`, `.addCors()`, `.applyPreset()` in `AppExpress`                                         | `createApp(..., { middleware: [...] })`, middleware of the form `(request, ctx, next)`; bodies are parsed on demand     |
-| `@provideTransient`, `provideInScope`                                                                             | `@Injectable({ scope: "transient" \| "request" })`                                                                      |
-| `@validatedBody(schema)`, `@body()`, `@param()`, `@query()`, `@headers()`, `@request()`, `@response()`, `@next()` | The route's options and the handler's object. Parameter decorators do not exist in the standard                         |
-| `AppError(message, status)`                                                                                       | `HttpError(status, message)`                                                                                            |
-| Express middleware (`helmet`, `multer`, ...)                                                                      | Not in core. On Node, through the fallback below; on Workers it never ran                                               |
+| v4                                                                                                                              | v5                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@Guard`, `@UseGuards`, `@RequireRoles`, `@RequireAuthentication`                                                               | `guards` in the route's options: `requireAuth()`, `requireRoles()`, `combineGuards()`, `anyGuards()`. A guard is `{ name, check(context) }`, not `canActivate` |
+| `@principal() principal: Principal`                                                                                             | `principal` in the handler's object, typed by the route's guards                                                                                               |
+| `@Interceptor`, `@UseInterceptors`, `ExecutionContext`, `CallHandler`                                                           | `interceptors` in the options; `intercept(context, next)` with a plain `next()` and an `InterceptorContext`                                                    |
+| `@provide(X) @OnEvent(E)` on a class with `handle(event)`, `EventEmitter`                                                       | `@onEvent(E)` on the class, `implements EventHandler<E>`, listed in a module; `inject(EventEmitter)`                                                           |
+| `IBootstrap.bootstrap()`, `IShutdown.shutdown()`                                                                                | `Bootstrap` and `Shutdown`, the same methods; `bootstrap()` is where side effects go ([The container](#the-container))                                         |
+| `this.Middleware.parse()`, `.addCors()`, `.applyPreset()` in `AppExpress`                                                       | `createApp(..., { middleware: [...] })`, middleware of the form `(request, ctx, next)`; bodies are parsed on demand                                            |
+| `@provide`, `@provideSingleton`, `@provideTransient`, `CreateModule`                                                            | The same names and scopes, with no argument needed; `createModule([...])`. `provideInScope` has no v5 form yet                                                 |
+| `@validatedBody(schema)`, `@body()`, `@param()`, `@query()`, `@headers()`, `@cookies()`, `@request()`, `@response()`, `@next()` | The route's options and the handler's object, with the same names. Parameter decorators do not exist in the standard                                           |
+| `AppError(message, status)`, `StatusCode`                                                                                       | The same                                                                                                                                                       |
+| Express middleware (`helmet`, `multer`, ...)                                                                                    | Not in core. On Node, through the fallback below; on Workers it never ran                                                                                      |
 
 ### The container
 
 Our own container replaces the inversify fork in `packages/core/src/di` (5,947 lines). The sketch's container is about 100 lines and needs neither `reflect-metadata` nor legacy decorators. Four rules:
 
-1. **Every provider is listed in a module.** A missing one stops the start, naming the fix: _"UserController needs UserService, but no module provides it. Add UserService to a module's providers."_ (EXP1001, as in v4)
-2. **The default scope is one instance per application.** A provider is created once per `createApp()` and lives as long as the application. A request costs no container work.
-   - `@Injectable({ scope: "request" })` and `{ scope: "transient" }` are there when asked for.
-   - v4's default, one instance per request, loses state an author expects to keep. The benchmark's audit-log task is built on that trap: v4's container built a new `UserService` for every request in the test above.
-3. **Constructors and fields only wire. Side effects go in `onBootstrap()`.** Connecting to a database or reading remote configuration happens in `onBootstrap()`, which `serve()` runs before listening. So `createApp()` builds the whole graph with no I/O, and `check`, `inspect`, Studio and an MCP server can read it, and report a missing provider, without touching a database or opening a port.
+1. **A provider registers itself, as in v4.** `@provide()` binds a class, and `inject()` finds it with no module listing it. A module lists controllers, event handlers and values. A class nothing provides stops the start, naming the fix: _"UserController needs UserService, but nothing provides it. Mark UserService with @provide(), @provideSingleton() or @provideTransient()."_ (EXP1001, as in v4)
+2. **v4's scopes, with v4's meaning.** `@provide()` is one instance per request, `@provideSingleton()` one per application, `@provideTransient()` one per injection. Templates and generators use `@provideSingleton()` for use cases and providers, which keep no per-request state, so a request costs no container work.
+   - A controller lives once per application unless it injects something made per request; then it is made per request. `createApp()` finds out at start.
+   - A controller made once per application is frozen, so a handler that keeps a caller's data on it throws instead of handing it to the next caller.
+3. **Constructors and fields only wire. Side effects go in `bootstrap()`.** Connecting to a database or reading remote configuration happens in `bootstrap()` (v4's `IBootstrap`), which `serve()` runs before listening. So `createApp()` builds the whole graph with no I/O, and `check`, `inspect`, Studio and an MCP server can read it, and report a missing provider, without touching a database or opening a port.
 4. **A singleton that injects a request-scoped provider stops the start:** _"AuditLog is created once per application but injects RequestContext, which is created per request. Make AuditLog request-scoped or pass the value as an argument."_ (EXP1003)
    - Request scope then costs only on the routes whose graph contains a request-scoped provider. That is known at start.
    - It works on Workers without `AsyncLocalStorage` or `nodejs_compat`.
    - NestJS instead makes the whole chain request-scoped without saying so.
 
-Each failure is a `FrameworkError` with a code, a fix line and the dependency chain, raised by `createApp()` before anything starts. Besides EXP1001 and EXP1003: a cycle (EXP1004), `inject()` called outside the application (EXP1005) and a token provided twice (EXP1006). A provider whose `onBootstrap()` fails leaves the application answering 503 (EXP4003) until a restart, without retrying. A value is provided under a typed token, `token<string>("API_KEY")`, never a string, so `inject()` returns its type. Every provider in the module tree is visible to every class in it: there are no `exports` lists.
+Each failure is a `FrameworkError` with a code, a fix line and the dependency chain, raised by `createApp()` before anything starts. Besides EXP1001 and EXP1003: a cycle (EXP1004), `inject()` called outside the application (EXP1005) and a token provided twice (EXP1006). A provider whose `bootstrap()` fails leaves the application answering 503 (EXP4003) until a restart, without retrying. A value is provided under a typed token, `token<string>("API_KEY")`, never a string, so `inject()` returns its type. Every provider in the module tree is visible to every class in it: there are no `exports` lists.
 
 ### The HTTP layer
 
@@ -252,9 +266,8 @@ Each failure is a `FrameworkError` with a code, a fix line and the dependency ch
 **Wiring mistakes stop the start,** each naming the class and the fix:
 
 - a constructor that expects parameters;
-- a dependency no module provides;
-- a provider without `@Injectable()`;
-- a controller without `@Controller()`;
+- a dependency nothing provides (no `@provide()`, and no module lists it);
+- an event handler made per request;
 - `inject()` called outside a field or a constructor;
 - a singleton injecting a request-scoped provider.
 
@@ -305,10 +318,10 @@ A guard runs before the handler and either refuses the request or lets it throug
 **Guards are declared in the route's options.** The route decorator then knows the route is guarded, and types the principal:
 
 ```ts
-@Get("/me", { guards: [RequireAuth()] })
+@GET("/me", { guards: [requireAuth<Account>()] })
 me({ principal }: { principal: Principal<Account> }) { ... }   // compiles
 
-@Get("/oops")
+@GET("/oops")
 oops({ principal }: { principal: Principal<Account> }) { ... } // does not compile: no guard on this route
 ```
 
@@ -348,12 +361,12 @@ A v4 application cannot switch in one step, and should not have to. Three mechan
 **Rewritten:**
 
 - `@inject` constructor parameters into `inject()` fields.
-- `@controller` into `@Controller`, and `@Http(n)` into `status`.
+- `@Get`/`@Post`/... into `@GET`/`@POST`/..., and `@Http(n)` into `status`.
 - `@validatedBody(S) body: T` into `{ body: S }` and `{ body }: { body: T }`.
 - `@param("id") id: string` into a `params` schema of `z.string()`. The tool cannot know a parameter is a number, so it keeps strings and says so.
 - `@RequireRoles("admin")` and the other guard decorators into `guards` in the route's options, and `@principal()` into `{ principal }`.
-- `AppError(m, s)` into `HttpError(s, m)`, swapping the arguments.
-- `@provideSingleton(X)` into `@Injectable()` plus an entry in the module's `providers`.
+- `@provide(X)` and its siblings into `@provide()`, with no argument; `CreateModule` into `createModule`.
+- `@OnEvent(E)` with `IEventHandler` into `@onEvent(E)` with `EventHandler`; `IBootstrap`/`IShutdown` into `Bootstrap`/`Shutdown`.
 
 **Reported, not rewritten:**
 
@@ -361,7 +374,7 @@ A v4 application cannot switch in one step, and should not have to. Three mechan
 - Express middleware.
 - Guards and interceptors that read Express's `req` or `res`.
 - `AppExpress` hooks with custom code.
-- **Every provider that relied on v4's default request scope.** One that keeps per-request data in a field would now share it between requests, so each is listed for review.
+- **Every controller that keeps data in a field between calls.** v5 freezes a controller made once per application, so each is listed for review.
 
 ## Answers to #944
 
@@ -369,7 +382,7 @@ A v4 application cannot switch in one step, and should not have to. Three mechan
    - The standard, as a layer over a data core. Decorators record data and nothing else.
    - They also run under the legacy setting during a migration.
    - Core depends on neither `reflect-metadata` nor emitted metadata. If the Stage 2.7 proposal changes, only that layer follows it.
-2. **Can `@Module()` and `CreateModule()` both work for a while?** Yes. `CreateModule` and the v4 container move to the compatibility package in 5.0, and the fallback serves both in one process.
+2. **Can v4's `CreateModule()` and v5's `createModule()` both work for a while?** Yes. `CreateModule` and the v4 container move to the compatibility package in 5.0, and the fallback serves both in one process.
 3. **What does the CLI generate during the transition?**
    - 4.6: v4 by default, and v5 with `expressots new --preview`. Generators follow the project's style.
    - 5.0: the default flips, and `--compat` keeps v4.
@@ -404,7 +417,7 @@ A v4 application cannot switch in one step, and should not have to. Three mechan
    - the container and its four rules;
    - `createApp`.
 2. Guards in route options with the typed principal. Interceptors and events on the v5 context.
-3. `serve(app, { fallback })` in `@expressots/micro/node`, and `onBootstrap()` before listening.
+3. `serve(app, { fallback })` in `@expressots/micro/node`, and `bootstrap()` before listening.
 4. The validation error above for v5 routes.
 5. `expressots new --preview`, generators that follow the project, and an `AGENTS.md` for the v5 style that explains TS1241.
 6. `inspect`, `check` and ExpressoTS Studio reading a v5 application's data.
@@ -436,28 +449,40 @@ Item 1 was designed and approved on 2026-12-14 and merged the same day (#1052, #
 
 Decided by the maintainer on 2026-12-12:
 
-| Question                            | Decision                                                                                                                                                         |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The direction (D1)                  | A data core; standard decorators are the one taught style. The data style stays available for tools, generated code and tests                                    |
-| The entry point                     | `@expressots/core/next` until the full release                                                                                                                   |
-| ExpressoTS Studio                   | Supported in 4.6.0, reading the application's data                                                                                                               |
-| The HTTP layer                      | Our own fetch-native core. No Express, Fastify or native server in core; the Fastify adapter is dropped                                                          |
-| The container and the default scope | Our own container; one instance per application; constructors wire and `onBootstrap()` connects; a singleton injecting a request-scoped provider stops the start |
-| The validation error                | v4's problem document with `errors[{ in, field, message, code? }]`, values never echoed                                                                          |
-| The principal                       | In the handler's object in 4.6.0; guards in route options; guard decorators in the compatibility package                                                         |
-| The claim                           | No "first"; the launch says what the benchmark shows                                                                                                             |
+| Question                            | Decision                                                                                                                                                                          |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The direction (D1)                  | A data core; standard decorators are the one taught style. The data style stays available for tools, generated code and tests                                                     |
+| The entry point                     | `@expressots/core/next` until the full release                                                                                                                                    |
+| ExpressoTS Studio                   | Supported in 4.6.0, reading the application's data                                                                                                                                |
+| The HTTP layer                      | Our own fetch-native core. No Express, Fastify or native server in core; the Fastify adapter is dropped                                                                           |
+| The container and the default scope | Our own container; one instance per application (superseded below); constructors wire and `bootstrap()` connects; a singleton injecting a request-scoped provider stops the start |
+| The validation error                | v4's problem document with `errors[{ in, field, message, code? }]`, values never echoed                                                                                           |
+| The principal                       | In the handler's object in 4.6.0; guards in route options; guard decorators in the compatibility package                                                                          |
+| The claim                           | No "first"; the launch says what the benchmark shows                                                                                                                              |
 
 Decided by the maintainer on 2026-12-14, with the design of item 1 (the data core, the container and `createApp`):
 
-| Question                       | Decision                                                                                                                     |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| Tokens for values              | Typed tokens only, `token<string>("API_KEY")`; no string tokens                                                              |
-| Provider visibility            | Flat: every provider in the module tree is visible to every class in it; no `exports` lists                                  |
-| `env` in the handler's object  | Yes, typed by `createApp<Env>()`                                                                                             |
-| Starting without `serve()`     | The handler starts the application on its first request; a failed `onBootstrap()` answers 503 until a restart, with no retry |
-| Where the v5 core ships        | `@expressots/core/next`, with core depending on `@expressots/micro`                                                          |
-| A returned string              | Sent as text, as micro sends it                                                                                              |
-| The lazy Fetch objects (#1049) | Released with 4.6.0, not in a 4.5.x patch                                                                                    |
+| Question                       | Decision                                                                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Tokens for values              | Typed tokens only, `token<string>("API_KEY")`; no string tokens                                                            |
+| Provider visibility            | Flat: every provider in the module tree is visible to every class in it; no `exports` lists                                |
+| `env` in the handler's object  | Yes, typed by `createApp<Env>()`                                                                                           |
+| Starting without `serve()`     | The handler starts the application on its first request; a failed `bootstrap()` answers 503 until a restart, with no retry |
+| Where the v5 core ships        | `@expressots/core/next`, with core depending on `@expressots/micro`                                                        |
+| A returned string              | Sent as text, as micro sends it                                                                                            |
+| The lazy Fetch objects (#1049) | Released with 4.6.0, not in a 4.5.x patch                                                                                  |
+
+Decided by the maintainer on 2026-12-14, after running the preview template with Studio. The preview read as NestJS's API; v5 has its own names, v4's:
+
+| Question             | Decision                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Names                | v4's names where v4 has one, with v4's meaning; NestJS's own names retired; one rule for case ([Names](#what-an-application-writes))                                           |
+| Registration         | v4's auto-binding: `@provide()` registers a class, and no module lists it. This replaces "every controller and provider is listed"                                             |
+| Default scope        | Replaces "one instance per application": `@provide()` is per request, as in v4; `@provideSingleton()` is once per application, which templates use for use cases and providers |
+| Controllers          | Once per application unless one injects something made per request; frozen when once per application, so a handler cannot keep a caller's data                                 |
+| Parameter decorators | None (the standard has none): the handler's object carries v4's names, `headers` and `cookies` included                                                                        |
+| Guard method         | `check(context)`, returning a boolean, so an allowed request needs no promise; v4's `canActivate` is NestJS's name                                                             |
+| An anonymous caller  | `Authenticator.authenticate()` returns `undefined`; v4's `AuthProvider` returns an anonymous principal, which v5 would take for a caller, so the name differs                  |
 
 Open:
 
@@ -473,9 +498,9 @@ The demo application (users with validation, an injected audit log) written both
 | ---------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | Starting the app | `class App extends AppExpress { ... }` and `bootstrap(App)` (19 lines) | `createApp(AppModule, { prefix })` and `serve(app)` (4 lines)                |
 | Dependencies     | `constructor(@inject(UserService) private users: UserService)`         | `private readonly users = inject(UserService);`                              |
-| A validated body | `create(@validatedBody(CreateUser) body: CreateUser)`                  | `@Post("/", { body: CreateUser })`, `create({ body }: { body: CreateUser })` |
+| A validated body | `create(@validatedBody(CreateUser) body: CreateUser)`                  | `@POST("/", { body: CreateUser })`, `create({ body }: { body: CreateUser })` |
 | A path parameter | `@param("id") id: string`, then `Number(id)`                           | `{ params: UserParams }`, then `params.id` is a number                       |
-| A guarded route  | `@RequireAuthentication()` and `@principal() principal: Principal`     | `{ guards: [RequireAuth()] }` and `{ principal }`, typed                     |
+| A guarded route  | `@RequireAuthentication()` and `@principal() principal: Principal`     | `{ guards: [requireAuth()] }` and `{ principal }`, typed                     |
 | `GET /users/abc` | 404, after the handler ran with `NaN`                                  | 400, before the handler runs                                                 |
 | `tsconfig.json`  | `experimentalDecorators`, `emitDecoratorMetadata`                      | neither                                                                      |
 

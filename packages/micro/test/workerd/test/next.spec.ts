@@ -6,23 +6,23 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  Controller,
   EventEmitter,
-  Get,
-  OnEvent,
-  RequireAuth,
-  RequireRoles,
-  type Authenticator,
-  type Identity,
-  type Principal,
-  Injectable,
-  Module,
-  Post,
+  GET,
+  POST,
   controller,
   createApp,
+  createModule,
+  defineController,
   inject,
-  module,
+  onEvent,
+  provideSingleton,
+  requireAuth,
+  requireRoles,
   token,
+  type Authenticator,
+  type EventHandler,
+  type Identity,
+  type Principal,
   type StandardSchema,
 } from "@expressots/core/next";
 
@@ -42,11 +42,11 @@ const NameBody: StandardSchema<{ name: string }> = {
 
 const GREETING = token<string>("GREETING");
 
-@Injectable()
+@provideSingleton()
 class Greeter {
   private readonly greeting = inject(GREETING);
   started = false;
-  onBootstrap(): void {
+  bootstrap(): void {
     this.started = true;
   }
   greet(name: string): string {
@@ -54,36 +54,34 @@ class Greeter {
   }
 }
 
-@Controller("/decorated")
+@controller("/decorated")
 class Decorated {
   private readonly greeter = inject(Greeter);
 
-  @Get("/:name")
+  @GET("/:name")
   hello({ params }: { params: Record<string, string> }): { text: string; started: boolean } {
     return { text: this.greeter.greet(params.name), started: this.greeter.started };
   }
 
-  @Post("/", { body: NameBody, status: 201 })
+  @POST("/", { body: NameBody, status: 201 })
   create({ body }: { body: { name: string } }): { created: string } {
     return { created: body.name };
   }
 }
 
-const Data = controller("/data", {
+const Data = defineController("/data", {
   name: "Data",
   deps: { greeter: Greeter },
   routes: (route) => ({
-    hello: route.get("/:name", {}, ({ params }, { greeter }) => ({
+    hello: route.GET("/:name", {}, ({ params }, { greeter }) => ({
       text: greeter.greet(params.name),
     })),
   }),
 });
 
-@Module({
-  controllers: [Decorated, Data],
-  providers: [Greeter, { provide: GREETING, useValue: "Hello" }],
-})
-class AppModule {}
+const AppModule = createModule([Decorated, Data, { provide: GREETING, useValue: "Hello" }], {
+  name: "AppModule",
+});
 
 const app = createApp(AppModule, { environment: "production" });
 const call = (path: string, init?: RequestInit): Promise<Response> =>
@@ -131,14 +129,8 @@ describe("@expressots/core/next on workerd", () => {
     );
   });
 
-  it("builds the same records with module() as with @Module()", () => {
-    const again = createApp(
-      module({
-        name: "Again",
-        controllers: [Data],
-        providers: [Greeter, { provide: GREETING, useValue: "Hi" }],
-      }),
-    );
+  it("serves a data-style controller from its own module", () => {
+    const again = createApp(createModule([Data, { provide: GREETING, useValue: "Hi" }]));
     expect(again.routes()).toEqual([{ method: "GET", path: "/data/:name" }]);
   });
 });
@@ -147,7 +139,7 @@ class Ordered {
   constructor(readonly id: number) {}
 }
 
-@Injectable()
+@provideSingleton()
 class HeaderAuth implements Authenticator<{ name: string }> {
   authenticate(request: Request): Identity<{ name: string }> | undefined {
     const name = request.headers.get("x-user");
@@ -155,42 +147,38 @@ class HeaderAuth implements Authenticator<{ name: string }> {
   }
 }
 
-@Injectable()
-class Shipping {
+@onEvent(Ordered)
+class Shipping implements EventHandler<Ordered> {
   shipped: Array<number> = [];
-  @OnEvent(Ordered)
-  async ship(event: Ordered): Promise<void> {
+  async handle(event: Ordered): Promise<void> {
     // Still running when the response goes out, as real work would be.
     await new Promise((resolve) => setTimeout(resolve, 10));
     this.shipped.push(event.id);
   }
 }
 
-@Controller("/orders")
+@controller("/orders")
 class Orders {
   private readonly events = inject(EventEmitter);
   private readonly shipping = inject(Shipping);
 
-  @Post("/", { guards: [RequireRoles<{ name: string }>("admin")] })
+  @POST("/", { guards: [requireRoles<{ name: string }>("admin")] })
   async create({ principal }: { principal: Principal<{ name: string }> }): Promise<{ by: string }> {
     await this.events.emit(new Ordered(1), { defer: true });
     return { by: principal.details.name };
   }
 
-  @Get("/shipped", { guards: [RequireAuth()] })
+  @GET("/shipped", { guards: [requireAuth()] })
   shipped(): Array<number> {
     return this.shipping.shipped;
   }
 }
 
 describe("@expressots/core/next guards and events on workerd", () => {
-  const guarded = createApp(
-    module({ name: "Guarded", controllers: [Orders], providers: [Shipping] }),
-    {
-      authenticate: HeaderAuth,
-      environment: "production",
-    },
-  );
+  const guarded = createApp(createModule([Orders, Shipping], { name: "Guarded" }), {
+    authenticate: HeaderAuth,
+    environment: "production",
+  });
   const send = (
     path: string,
     user?: string,

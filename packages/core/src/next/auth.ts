@@ -23,8 +23,8 @@ export interface Identity<T = unknown> {
 export interface Principal<T = unknown> {
   readonly details: T;
   readonly roles: ReadonlyArray<string>;
-  /** Whether the caller holds the role. */
-  hasRole(role: string): boolean;
+  /** Whether the caller holds the role, as v4's `isInRole`; at once, with no promise. */
+  isInRole(role: string): boolean;
 }
 
 /**
@@ -35,7 +35,7 @@ export interface Principal<T = unknown> {
 export interface Authenticator<T = unknown> {
   /**
    * The caller, or `undefined` for an anonymous or invalid request. Throw an
-   * `HttpError` to answer with it; anything else thrown is a 500, so an
+   * `AppError` to answer with it; anything else thrown is a 500, so an
    * outage is never taken for a logged-out caller.
    */
   authenticate(
@@ -62,7 +62,7 @@ export interface GuardContext<T = unknown> {
 /**
  * Decides whether a request goes on. `false` refuses it: with 401 when
  * there is no caller, with 403 when there is. A check may also throw an
- * `HttpError` to answer with it.
+ * `AppError` to answer with it.
  * @public API
  */
 export interface Guard<T = unknown> {
@@ -88,7 +88,7 @@ class CallerPrincipal<T> implements Principal<T> {
     this.details = identity.details;
     this.roles = identity.roles ?? NO_ROLES;
   }
-  hasRole(role: string): boolean {
+  isInRole(role: string): boolean {
     return this.roles.includes(role);
   }
 }
@@ -116,25 +116,25 @@ export function isBuiltInGuard(guard: unknown): guard is Guard {
  * Any authenticated caller. Types the route's principal as `Principal<T>`.
  * @public API
  */
-export function RequireAuth<T = unknown>(): Guard<T> {
+export function requireAuth<T = unknown>(): Guard<T> {
   return mark({
-    name: "RequireAuth",
+    name: "requireAuth",
     check: (context) => context.principal !== undefined,
   });
 }
 
 /**
- * A caller holding at least one of the roles.
+ * A caller holding at least one of the roles, as v4's `RequireRoles`.
  * @public API
  */
-export function RequireRoles<T = unknown>(
+export function requireRoles<T = unknown>(
   ...roles: ReadonlyArray<string>
 ): Guard<T> {
   return mark({
-    name: `RequireRoles(${roles.join(", ")})`,
+    name: `requireRoles(${roles.join(", ")})`,
     check: (context) =>
       context.principal !== undefined &&
-      roles.some((role) => context.principal!.hasRole(role)),
+      roles.some((role) => context.principal!.isInRole(role)),
   });
 }
 
@@ -144,7 +144,7 @@ export function RequireRoles<T = unknown>(
  * @example
  * ```typescript
  * export const Roles = defineRoles(["admin", "editor"] as const);
- * @Delete("/:id", { guards: [Roles.require("admin")] })
+ * @DELETE("/:id", { guards: [Roles.require("admin")] })
  * ```
  * @public API
  */
@@ -158,7 +158,7 @@ export function defineRoles<const R extends string>(
   return Object.freeze({
     names,
     require: <T = unknown>(...wanted: ReadonlyArray<R>): Guard<T> =>
-      RequireRoles<T>(...wanted),
+      requireRoles<T>(...wanted),
   });
 }
 
@@ -181,14 +181,16 @@ async function some<T>(
 }
 
 /**
- * A guard that lets a request through when all of the guards do.
+ * A guard that lets a request through when all of the guards do, as v4's
+ * `combineGuards`. A route's own list already needs all of them: this is
+ * for a guard made of others, as one entry of `anyGuards`.
  * @public API
  */
-export function allOf<T = unknown>(
+export function combineGuards<T = unknown>(
   ...guards: ReadonlyArray<Guard<T>>
 ): Guard<T> {
   return mark({
-    name: `allOf(${guards.map((guard) => guard.name).join(", ")})`,
+    name: `combineGuards(${guards.map((guard) => guard.name).join(", ")})`,
     check: (context) => every(guards, context),
   });
 }
@@ -197,11 +199,11 @@ export function allOf<T = unknown>(
  * A guard that lets a request through when any of the guards does.
  * @public API
  */
-export function anyOf<T = unknown>(
+export function anyGuards<T = unknown>(
   ...guards: ReadonlyArray<Guard<T>>
 ): Guard<T> {
   return mark({
-    name: `anyOf(${guards.map((guard) => guard.name).join(", ")})`,
+    name: `anyGuards(${guards.map((guard) => guard.name).join(", ")})`,
     check: (context) => some(guards, context),
   });
 }

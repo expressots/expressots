@@ -1,6 +1,6 @@
 /**
  * A controller written as data: its dependencies by name and its routes,
- * whose handlers are typed from each route's schemas. `@Controller()`
+ * whose handlers are typed from each route's schemas. `@controller()`
  * builds the same record from a class.
  */
 
@@ -15,7 +15,7 @@ import type {
   RouteRecord,
   Scope,
 } from "./records.js";
-import { callerLocation } from "./registry.js";
+import { callerLocation, inferredScope } from "./registry.js";
 import { token, type Token } from "./tokens.js";
 
 type Instances<D> = { [K in keyof D]: D[K] extends Token<infer T> ? T : never };
@@ -30,9 +30,7 @@ export interface RouteDeclaration<D> {
 
 /** The builders a data-style controller's `routes` receives. */
 export type RouteBuilders<D> = {
-  [M in "get" | "post" | "put" | "patch" | "delete"]: <
-    const O extends RouteOptions,
-  >(
+  [M in Method]: <const O extends RouteOptions>(
     path: string,
     options: O,
     handler: (input: Input<O>, deps: Instances<D>) => unknown,
@@ -55,14 +53,14 @@ export interface ControllerSpec<D extends Record<string, Token>> {
 }
 
 const builders = Object.fromEntries(
-  (["get", "post", "put", "patch", "delete"] as const).map((verb) => [
+  (["GET", "POST", "PUT", "PATCH", "DELETE"] as const).map((verb) => [
     verb,
     (
       path: string,
       options: RouteOptions,
       handler: RouteDeclaration<never>["handler"],
     ): RouteDeclaration<never> => ({
-      method: verb.toUpperCase() as Method,
+      method: verb,
       path,
       options,
       handler,
@@ -75,20 +73,20 @@ const builders = Object.fromEntries(
  *
  * @example
  * ```typescript
- * export const UserController = controller("/users", {
+ * export const UserController = defineController("/users", {
  *   name: "UserController",
  *   deps: { users: UserService },
  *   routes: (route) => ({
- *     get: route.get("/:id", { params: UserParams }, ({ params }, { users }) => users.find(params.id)),
+ *     get: route.GET("/:id", { params: UserParams }, ({ params }, { users }) => users.find(params.id)),
  *   }),
  * });
  * ```
  * @public API
  */
-export function controller<
+export function defineController<
   D extends Record<string, Token> = Record<string, never>,
 >(prefix: string, spec: ControllerSpec<D>): ControllerRecord {
-  const name = spec.name ?? `controller(${prefix})`;
+  const name = spec.name ?? `defineController(${prefix})`;
   const deps = Object.entries(spec.deps ?? {}) as Array<[string, Token]>;
   const declared = spec.routes(builders as unknown as RouteBuilders<D>);
   const routes: Array<RouteRecord> = Object.entries(declared).map(
@@ -106,7 +104,7 @@ export function controller<
       }),
   );
   const source = callerLocation();
-  return Object.freeze({
+  const record: ControllerRecord = Object.freeze({
     name,
     prefix,
     ...(spec.guards?.length ? { guards: Object.freeze([...spec.guards]) } : {}),
@@ -124,4 +122,6 @@ export function controller<
     routes: Object.freeze(routes),
     ...(source ? { source } : {}),
   });
+  if (spec.scope === undefined) inferredScope.add(record);
+  return record;
 }

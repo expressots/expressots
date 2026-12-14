@@ -56,6 +56,8 @@ export interface RouteOptions {
   body?: StandardSchema;
   params?: StandardSchema;
   query?: StandardSchema;
+  /** Checks the headers, as a plain object with lower-case names. */
+  headers?: StandardSchema;
   /** The status of a value the handler returns. Defaults to 200. */
   status?: number;
   /** micro middleware for this route alone, run before the handler. */
@@ -104,6 +106,10 @@ export interface Input<O extends RouteOptions = RouteOptions, Env = unknown> {
   body: Output<O["body"], unknown>;
   params: Output<O["params"], Record<string, string>>;
   query: Output<O["query"], Record<string, string | Array<string>>>;
+  /** The headers, names in lower case: read only if the handler asks. */
+  headers: Output<O["headers"], Record<string, string>>;
+  /** The cookies, by name: read only if the handler asks. */
+  readonly cookies: Record<string, string>;
   request: Request;
   /** The runtime's bindings: a Worker's `env`. `undefined` where there are none. */
   env: Env;
@@ -203,14 +209,14 @@ export type ProviderInput =
 
 /**
  * An event listener: an event class, and what runs when one is emitted.
- * `@OnEvent` records one per method; `on()` builds one as data.
+ * `@onEvent` records one per class; `on()` builds one as data.
  * @public API
  */
 export interface ListenerRecord {
   readonly event: EventClass;
   readonly name: string;
   readonly priority: number;
-  /** For a decorated method: the provider whose instance handles it. */
+  /** For a class marked `@onEvent`: the provider whose instance handles it. */
   readonly provider?: Token;
   /** Run the listener: on the provider's instance, or with its dependencies. */
   readonly call: (target: unknown, event: unknown) => unknown;

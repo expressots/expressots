@@ -5,13 +5,13 @@
 
 import { z } from "zod";
 import {
-  Controller,
-  Get,
-  Post,
-  RequireAuth,
-  RequireRoles,
+  GET,
+  POST,
   controller,
+  defineController,
   defineRoles,
+  requireAuth,
+  requireRoles,
   type Principal,
 } from "./index";
 
@@ -21,32 +21,32 @@ const Roles = defineRoles(["admin", "editor"] as const);
 const Params = z.object({ id: z.coerce.number() });
 const Body = z.object({ name: z.string() });
 
-@Controller("/checked")
+@controller("/checked")
 export class Checked {
-  @Get("/:id", { params: Params })
+  @GET("/:id", { params: Params })
   right({ params }: { params: { id: number } }): number {
     return params.id;
   }
 
   // @ts-expect-error the schema makes `id` a number, not a string
-  @Get("/:id/wrong", { params: Params })
+  @GET("/:id/wrong", { params: Params })
   wrongParam({ params }: { params: { id: string } }): string {
     return params.id;
   }
 
   // @ts-expect-error the schema makes `body` an object with a name
-  @Post("/", { body: Body })
+  @POST("/", { body: Body })
   wrongBody({ body }: { body: number }): number {
     return body;
   }
 }
 
-export const Data = controller("/data", {
+export const Data = defineController("/data", {
   routes: (route) => ({
-    right: route.get("/:id", { params: Params }, ({ params }) =>
+    right: route.GET("/:id", { params: Params }, ({ params }) =>
       params.id.toFixed(0),
     ),
-    wrong: route.get("/:id", { params: Params }, ({ params }) =>
+    wrong: route.GET("/:id", { params: Params }, ({ params }) =>
       // @ts-expect-error `id` is a number: it has no toUpperCase()
       params.id.toUpperCase(),
     ),
@@ -55,27 +55,27 @@ export const Data = controller("/data", {
 
 // The RFC's four routes: only the one that reads the principal with no
 // guard fails to compile.
-@Controller("/guarded")
+@controller("/guarded")
 export class Guarded {
-  @Get("/me", { guards: [RequireAuth<Account>()] })
+  @GET("/me", { guards: [requireAuth<Account>()] })
   me({ principal }: { principal: Principal<Account> }): string {
     return principal.details.name;
   }
 
-  @Get("/admin", { guards: [RequireRoles("admin")] })
+  @GET("/admin", { guards: [requireRoles("admin")] })
   admin({ principal }: { principal: Principal }): boolean {
     // Synchronous: nothing here can be forgotten without `await`.
-    const isAdmin: boolean = principal.hasRole("admin");
+    const isAdmin: boolean = principal.isInRole("admin");
     return isAdmin;
   }
 
-  @Get("/public", { public: true })
+  @GET("/public", { public: true })
   open(): string {
     return "ok";
   }
 
   // @ts-expect-error no guard on this route, so the principal may be undefined
-  @Get("/oops")
+  @GET("/oops")
   oops({ principal }: { principal: Principal<Account> }): string {
     return principal.details.name;
   }
@@ -87,14 +87,14 @@ export const typedRoles = [
   Roles.require("admni"),
 ];
 
-export const DataGuarded = controller("/data-guarded", {
+export const DataGuarded = defineController("/data-guarded", {
   routes: (route) => ({
-    me: route.get(
+    me: route.GET(
       "/me",
-      { guards: [RequireAuth<Account>()] },
+      { guards: [requireAuth<Account>()] },
       ({ principal }) => principal.details.name,
     ),
-    oops: route.get(
+    oops: route.GET(
       "/oops",
       {},
       ({ principal }) =>

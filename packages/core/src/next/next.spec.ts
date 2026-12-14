@@ -7,19 +7,22 @@ import { serve } from "@expressots/micro/node";
 import { z } from "zod";
 import { FrameworkError } from "../diagnostics/framework-error";
 import {
-  Controller,
-  Get,
-  Injectable,
-  Module,
-  Post,
+  AppError,
+  GET,
+  POST,
   controller,
   createApp,
+  createModule,
+  defineController,
   inject,
-  module,
+  provide,
+  provideSingleton,
+  StatusCode,
   token,
-  HttpError,
   type Input,
 } from "./index";
+import { moduleNameOf } from "./registry";
+import { StatusCode as V4StatusCode } from "../error/status-code";
 
 const API_KEY = token<string>("API_KEY");
 const UserParams = z.object({ id: z.coerce.number().int().positive() });
@@ -29,7 +32,7 @@ const CreateUser = z.strictObject({
 });
 type User = { id: number; name: string; email: string };
 
-@Injectable()
+@provideSingleton()
 class AuditLog {
   readonly entries: Array<string> = [];
   record(entry: string): void {
@@ -37,7 +40,7 @@ class AuditLog {
   }
 }
 
-@Injectable()
+@provideSingleton()
 class UserService {
   private readonly audit = inject(AuditLog);
   private readonly key = inject(API_KEY);
@@ -55,43 +58,43 @@ class UserService {
   }
 }
 
-@Controller("/users")
+@controller("/users")
 class UserController {
   private readonly users = inject(UserService);
 
-  @Get("/:id", { params: UserParams })
+  @GET("/:id", { params: UserParams })
   get({ params }: { params: { id: number } }): User {
     const user = this.users.find(params.id);
-    if (!user) throw new HttpError(404, `No user has id ${params.id}`);
+    if (!user) throw new AppError(`No user has id ${params.id}`, 404);
     return user;
   }
 
-  @Post("/", { body: CreateUser, status: 201 })
+  @POST("/", { body: CreateUser, status: 201 })
   create({ body }: { body: { name: string; email: string } }): User {
     return this.users.create(body);
   }
 }
 
-@Module({
-  controllers: [UserController],
-  providers: [
+const AppModule = createModule(
+  [
+    UserController,
     UserService,
     AuditLog,
     { provide: API_KEY, useValue: "SECRET-KEY" },
   ],
-})
-class AppModule {}
+  { name: "AppModule" },
+);
 
-const DataUsers = controller("/users", {
+const DataUsers = defineController("/users", {
   name: "UserController",
   deps: { users: UserService },
   routes: (route) => ({
-    get: route.get("/:id", { params: UserParams }, ({ params }, { users }) => {
+    get: route.GET("/:id", { params: UserParams }, ({ params }, { users }) => {
       const user = users.find(params.id);
-      if (!user) throw new HttpError(404, `No user has id ${params.id}`);
+      if (!user) throw new AppError(`No user has id ${params.id}`, 404);
       return user;
     }),
-    create: route.post(
+    create: route.POST(
       "/",
       { body: CreateUser, status: 201 },
       ({ body }, { users }) => users.create(body),
@@ -100,15 +103,15 @@ const DataUsers = controller("/users", {
 });
 
 const dataModule = () =>
-  module({
-    name: "AppModule",
-    controllers: [DataUsers],
-    providers: [
+  createModule(
+    [
+      DataUsers,
       UserService,
       AuditLog,
       { provide: API_KEY, useValue: "SECRET-KEY" },
     ],
-  });
+    { name: "AppModule" },
+  );
 
 const call = (
   app: { handler: (r: Request) => Promise<Response> },
@@ -228,38 +231,36 @@ describe("the v5 container", () => {
   };
 
   it("stops the start when nothing provides a dependency (EXP1001)", () => {
-    const root = module({ name: "Root", providers: [UserService, AuditLog] });
+    const root = createModule([UserService, AuditLog], { name: "Root" });
     expect(code(() => createApp(root))).toBe(
-      "EXP1001: UserService needs API_KEY, but no module provides it.",
+      "EXP1001: UserService needs API_KEY, but nothing provides it.",
     );
   });
 
   it("stops the start when a singleton injects a request-scoped provider (EXP1003)", () => {
-    @Injectable({ scope: "request" })
+    @provide()
     class RequestContext {}
-    @Injectable()
+    @provideSingleton()
     class Tracker {
       readonly context = inject(RequestContext);
     }
-    const root = module({ name: "Root", providers: [Tracker, RequestContext] });
+    const root = createModule([Tracker, RequestContext], { name: "Root" });
     expect(code(() => createApp(root))).toBe(
       "EXP1003: Tracker is created once per application but injects RequestContext, which is created per request.",
     );
   });
 
   it("names a cycle (EXP1004)", () => {
-    @Injectable()
+    @provideSingleton()
     class First {
       readonly next: unknown = inject(Second);
     }
-    @Injectable()
+    @provideSingleton()
     class Second {
       readonly back: unknown = inject(First);
     }
     expect(
-      code(() =>
-        createApp(module({ name: "Root", providers: [First, Second] })),
-      ),
+      code(() => createApp(createModule([First, Second], { name: "Root" }))),
     ).toBe("EXP1004: First needs Second, which needs First.");
   });
 
@@ -270,13 +271,9 @@ describe("the v5 container", () => {
   });
 
   it("refuses a token provided twice, and lets a test replace one (EXP1006)", () => {
-    const other = module({ name: "Other", providers: [AuditLog] });
-    const root = module({
-      name: "Root",
-      imports: [other],
-      providers: [AuditLog],
-    });
-    expect(code(() => createApp(root))).toBe(
+    const other = createModule([AuditLog], { name: "Other" });
+    const root = createModule([AuditLog], { name: "Root" });
+    expect(code(() => createApp([other, root]))).toBe(
       "EXP1006: AuditLog is provided twice, by Other and Root.",
     );
 
@@ -291,11 +288,11 @@ describe("the v5 container", () => {
   });
 
   it("gives undefined for an optional dependency nothing provides", () => {
-    @Injectable()
+    @provideSingleton()
     class Mailer {
       readonly transport = inject(token<string>("SMTP"), { optional: true });
     }
-    const app = createApp(module({ name: "Root", providers: [Mailer] }));
+    const app = createApp(createModule([Mailer], { name: "Root" }));
     expect(app.describe().providers).toEqual([
       { token: "Mailer", kind: "class", scope: "application", module: "Root" },
       // Every application has the emitter, so the map can show who emits.
@@ -310,26 +307,22 @@ describe("the v5 container", () => {
 
   it("keeps one instance per application, and makes a request-scoped one per request", async () => {
     let made = 0;
-    @Injectable({ scope: "request" })
+    @provide()
     class RequestContext {
       readonly id = ++made;
     }
-    @Controller("/who", { scope: "request" })
+    @controller("/who", { scope: "request" })
     class WhoController {
       private readonly context = inject(RequestContext);
       private readonly audit = inject(AuditLog);
-      @Get("/")
+      @GET("/")
       who(): { id: number; seen: number } {
         this.audit.record("seen");
         return { id: this.context.id, seen: this.audit.entries.length };
       }
     }
     const app = createApp(
-      module({
-        name: "Root",
-        controllers: [WhoController],
-        providers: [RequestContext, AuditLog],
-      }),
+      createModule([WhoController, RequestContext, AuditLog], { name: "Root" }),
     );
     const first = await (await call(app, "/who")).json();
     const second = await (await call(app, "/who")).json();
@@ -343,42 +336,38 @@ describe("the v5 container", () => {
 });
 
 describe("the v5 application's life", () => {
-  it("runs onBootstrap() once, dependencies first, on the first request, and onShutdown() in reverse", async () => {
+  it("runs bootstrap() once, dependencies first, on the first request, and shutdown() in reverse", async () => {
     const steps: Array<string> = [];
-    @Injectable()
+    @provideSingleton()
     class Database {
-      onBootstrap() {
+      bootstrap() {
         steps.push("database up");
       }
-      onShutdown() {
+      shutdown() {
         steps.push("database down");
       }
     }
-    @Injectable()
+    @provideSingleton()
     class Repository {
       readonly db = inject(Database);
-      async onBootstrap() {
+      async bootstrap() {
         steps.push("repository ready");
       }
-      onShutdown() {
+      shutdown() {
         steps.push("repository closed");
       }
     }
-    @Controller("/")
+    @controller("/")
     class Health {
       readonly repo = inject(Repository);
-      @Get("/")
+      @GET("/")
       ok() {
         return { steps: [...steps] };
       }
     }
     // Listed in the "wrong" order: what is needed is still made first.
     const app = createApp(
-      module({
-        name: "Root",
-        controllers: [Health],
-        providers: [Repository, Database],
-      }),
+      createModule([Health, Repository, Database], { name: "Root" }),
     );
     expect(steps).toEqual([]);
     expect(await (await call(app, "/")).json()).toEqual({
@@ -396,27 +385,25 @@ describe("the v5 application's life", () => {
 
   it("is started by serve() before it listens, and stopped when the server closes", async () => {
     const steps: Array<string> = [];
-    @Injectable()
+    @provideSingleton()
     class Database {
-      async onBootstrap() {
+      async bootstrap() {
         await new Promise((resolve) => setTimeout(resolve, 10));
         steps.push("connected");
       }
-      onShutdown() {
+      shutdown() {
         steps.push("disconnected");
       }
     }
-    @Controller("/")
+    @controller("/")
     class Status {
       readonly db = inject(Database);
-      @Get("/")
+      @GET("/")
       status() {
         return { steps: [...steps] };
       }
     }
-    const app = createApp(
-      module({ name: "Root", controllers: [Status], providers: [Database] }),
-    );
+    const app = createApp(createModule([Status, Database], { name: "Root" }));
     const server = await serve(app, {
       port: 0,
       hostname: "127.0.0.1",
@@ -433,11 +420,11 @@ describe("the v5 application's life", () => {
     expect(steps).toEqual(["connected", "disconnected"]);
   });
 
-  it("answers 503 with a problem document while onBootstrap() has failed, and does not retry", async () => {
+  it("answers 503 with a problem document while bootstrap() has failed, and does not retry", async () => {
     let attempts = 0;
-    @Injectable()
+    @provideSingleton()
     class Database {
-      onBootstrap() {
+      bootstrap() {
         attempts++;
         throw new Error("connection refused at db.internal:5432");
       }
@@ -445,7 +432,7 @@ describe("the v5 application's life", () => {
     const errors = jest
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
-    const app = createApp(module({ name: "Root", providers: [Database] }), {
+    const app = createApp(createModule([Database], { name: "Root" }), {
       environment: "production",
     });
     const first = await call(app, "/");
@@ -530,24 +517,24 @@ describe("the v5 data API", () => {
   });
 
   it("passes on what a handler returns as micro does", async () => {
-    @Controller("/kinds")
+    @controller("/kinds")
     class Kinds {
-      @Get("/text")
+      @GET("/text")
       text(): string {
         return "<p>hi</p>";
       }
-      @Get("/none")
+      @GET("/none")
       none(): void {}
-      @Get("/own")
+      @GET("/own")
       own(): Response {
         return new Response("teapot", { status: 418 });
       }
-      @Get("/env")
+      @GET("/env")
       env({ env }: Input): unknown {
         return { env };
       }
     }
-    const app = createApp(module({ name: "Root", controllers: [Kinds] }));
+    const app = createApp(createModule([Kinds], { name: "Root" }));
     expect(await (await call(app, "/kinds/text")).text()).toBe("<p>hi</p>");
     expect((await call(app, "/kinds/none")).status).toBe(204);
     expect((await call(app, "/kinds/own")).status).toBe(418);
@@ -556,5 +543,273 @@ describe("the v5 data API", () => {
       { BUCKET: "b" } as never,
     );
     expect(await response.json()).toEqual({ env: { BUCKET: "b" } });
+  });
+});
+
+describe("v4's names and v4's meanings", () => {
+  const code = (fn: () => unknown): string | undefined => {
+    try {
+      fn();
+    } catch (error) {
+      if (error instanceof FrameworkError)
+        return `${error.code}: ${error.message.split("\n")[0]}`;
+      throw error;
+    }
+    return undefined;
+  };
+
+  it("finds a @provide() class nobody lists, as v4 binds it, and names a class nobody provides", async () => {
+    @provideSingleton()
+    class Clock {
+      now(): string {
+        return "noon";
+      }
+    }
+    class Unmarked {}
+    @controller("/time")
+    class Time {
+      private readonly clock = inject(Clock);
+      @GET("/")
+      get(): string {
+        return this.clock.now();
+      }
+    }
+    const app = createApp(createModule([Time], { name: "Root" }));
+    expect(await (await call(app, "/time")).text()).toBe("noon");
+    expect(app.describe().providers).toContainEqual({
+      token: "Clock",
+      kind: "class",
+      scope: "application",
+      module: "provide",
+    });
+
+    @controller("/broken")
+    class Broken {
+      readonly missing = inject(Unmarked);
+    }
+    expect(code(() => createApp(createModule([Broken])))).toBe(
+      "EXP1001: Broken needs Unmarked, but nothing provides it.",
+    );
+  });
+
+  it("binds a class to another token with @provide(token)", async () => {
+    abstract class Repository {
+      abstract name(): string;
+    }
+    @provideSingleton(Repository)
+    class MemoryRepository extends Repository {
+      name(): string {
+        return "memory";
+      }
+    }
+    void MemoryRepository;
+    @controller("/repo")
+    class Repo {
+      private readonly repository = inject(Repository);
+      @GET("/")
+      get(): string {
+        return this.repository.name();
+      }
+    }
+    const app = createApp(createModule([Repo]));
+    expect(await (await call(app, "/repo")).text()).toBe("memory");
+  });
+
+  it("keeps @provide() per request, as v4 does: a controller that injects one is made per request", async () => {
+    let made = 0;
+    @provide()
+    class CreateNoteUseCase {
+      readonly id = ++made;
+      execute(): number {
+        return this.id;
+      }
+    }
+    @controller("/notes")
+    class Notes {
+      private readonly createNote = inject(CreateNoteUseCase);
+      @POST("/")
+      create(): { id: number } {
+        return { id: this.createNote.execute() };
+      }
+    }
+    const app = createApp(createModule([Notes]));
+    const first = await (await call(app, "/notes", { method: "POST" })).json();
+    const second = await (await call(app, "/notes", { method: "POST" })).json();
+    expect(second.id).toBe(first.id + 1);
+    expect(app.describe().routes[0].scope).toBe("request");
+  });
+
+  it("freezes a controller made once per application, so one caller's data cannot reach the next", async () => {
+    @controller("/last")
+    class Last {
+      last: unknown = undefined;
+      @POST("/")
+      remember({ body }: { body: unknown }): unknown {
+        this.last = body;
+        return this.last;
+      }
+    }
+    @controller("/own", { scope: "request" })
+    class Own {
+      last: unknown = undefined;
+      @POST("/")
+      remember({ body }: { body: unknown }): unknown {
+        this.last = body;
+        return this.last;
+      }
+    }
+    const errors = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const app = createApp(createModule([Last, Own]));
+    expect((await call(app, "/last", post({ a: 1 }))).status).toBe(500);
+    errors.mockRestore();
+    expect(await (await call(app, "/own", post({ a: 1 }))).json()).toEqual({
+      a: 1,
+    });
+    expect(app.describe().routes.map((route) => route.scope)).toEqual([
+      "application",
+      "request",
+    ]);
+  });
+
+  it("names a module from its file: user.module.ts is UserModule", () => {
+    expect(moduleNameOf({ file: "src/users/user.module.ts", line: 1 })).toBe(
+      "UserModule",
+    );
+    expect(
+      moduleNameOf({ file: "src/admin/audit-log.module.ts", line: 1 }),
+    ).toBe("AuditLogModule");
+    expect(moduleNameOf({ file: "src/app.ts", line: 1 })).toBe("app");
+    expect(moduleNameOf(undefined)).toBe("module");
+  });
+
+  it("answers an AppError with its status and message, and takes a StatusCode", async () => {
+    @controller("/missing")
+    class Missing {
+      @GET("/")
+      get(): never {
+        throw new AppError("No such thing", StatusCode.NotFound);
+      }
+    }
+    const response = await call(createApp(createModule([Missing])), "/missing");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({
+      status: 404,
+      detail: "No such thing",
+    });
+  });
+});
+
+describe("what v4's parameter decorators read, from the handler's one object", () => {
+  const Tenant = z.object({ "x-tenant": z.string().min(1) });
+
+  // v4: @param("id"), @query("page"), @body(), @headers("x-tenant"),
+  // @cookies("session"), @request(). Standard decorators have no parameter
+  // decorators, so v5 hands the handler one object with the same names.
+  @controller("/v4")
+  class Ported {
+    @POST("/:id", { headers: Tenant })
+    port({
+      params,
+      query,
+      body,
+      headers,
+      cookies,
+      request,
+    }: {
+      params: Record<string, string>;
+      query: Record<string, string | Array<string>>;
+      body: unknown;
+      headers: { "x-tenant": string };
+      cookies: Record<string, string>;
+      request: Request;
+    }): unknown {
+      return {
+        id: params.id,
+        page: query.page,
+        body,
+        tenant: headers["x-tenant"],
+        session: cookies.session,
+        method: request.method,
+      };
+    }
+
+    @GET("/raw")
+    raw({
+      headers,
+      cookies,
+    }: {
+      headers: Record<string, string>;
+      cookies: Record<string, string>;
+    }): unknown {
+      return { agent: headers["user-agent"], cookies };
+    }
+  }
+
+  const app = () => createApp(createModule([Ported]));
+
+  it("gives params, query, body, headers, cookies and the request", async () => {
+    const response = await call(app(), "/v4/7?page=2", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-tenant": "acme",
+        cookie: "session=abc%20123; theme=dark",
+      },
+      body: JSON.stringify({ title: "Hi" }),
+    });
+    expect(await response.json()).toEqual({
+      id: "7",
+      page: "2",
+      body: { title: "Hi" },
+      tenant: "acme",
+      session: "abc 123",
+      method: "POST",
+    });
+  });
+
+  it("checks headers against the route's schema, and names the part", async () => {
+    const response = await call(app(), "/v4/7", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(response.status).toBe(400);
+    expect((await response.json()).errors).toEqual([
+      expect.objectContaining({ in: "headers", field: "x-tenant" }),
+    ]);
+    expect(app().describe().routes[0].validates).toEqual(["headers"]);
+  });
+
+  it("reads cookies safely: the first of a name wins, quotes go, a bad escape stays as sent", async () => {
+    const response = await call(app(), "/v4/raw", {
+      headers: {
+        "user-agent": "test",
+        cookie: 'a=1; a=2; b="quoted"; c=%E0%A4%A; __proto__=x',
+      },
+    });
+    const { agent, cookies } = await response.json();
+    expect(agent).toBe("test");
+    expect(cookies).toEqual({
+      a: "1",
+      b: "quoted",
+      c: "%E0%A4%A",
+      ["__proto__"]: "x",
+    });
+    expect(({} as Record<string, unknown>).x).toBeUndefined();
+  });
+});
+
+describe("StatusCode", () => {
+  it("has v4's names and values, as a plain object", () => {
+    const v4 = Object.entries(V4StatusCode).filter(
+      ([name]) => Number.isNaN(Number(name)) && name !== "eEarlyHints",
+    );
+    expect(Object.entries(StatusCode)).toEqual(
+      expect.arrayContaining(v4 as Array<[string, number]>),
+    );
+    expect(Object.keys(StatusCode)).toHaveLength(v4.length + 1);
+    expect(StatusCode.EarlyHints).toBe(103);
   });
 });
