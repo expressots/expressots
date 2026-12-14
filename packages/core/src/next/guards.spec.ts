@@ -191,6 +191,27 @@ describe("v5 guards and the principal", () => {
     });
   });
 
+  it("runs a guard that comes twice once, as when a route repeats the application's RequireAuth", async () => {
+    let checks = 0;
+    const counted: Guard = { name: "Counted", check: () => (checks++, true) };
+    @Controller("/twice", { guards: [counted] })
+    class Twice {
+      @Get("/", { guards: [RequireAuth<Account>(), counted] })
+      get({ principal }: { principal: Principal<Account> }): string {
+        return principal.details.name;
+      }
+    }
+    const app = createApp(module({ name: "Root", controllers: [Twice] }), {
+      authenticate: TokenAuth,
+      guards: [RequireAuth()],
+    });
+    expect(app.describe().routes[0].guards).toEqual(["RequireAuth", "Counted"]);
+    expect(await (await call(app, "/twice", as("token-ada"))).text()).toBe(
+      "Ada",
+    );
+    expect(checks).toBe(1);
+  });
+
   it("runs the controller's guards after the application's and before the route's", async () => {
     const order: Array<string> = [];
     const mark = (name: string): Guard => ({

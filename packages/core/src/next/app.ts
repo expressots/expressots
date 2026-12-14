@@ -14,6 +14,7 @@ import {
 import { FrameworkError } from "../diagnostics/framework-error.js";
 import { errorTypeUriForStatus } from "../error/error-type.js";
 import {
+  isBuiltInGuard,
   principalOf,
   type Authenticator,
   type Identity,
@@ -456,11 +457,22 @@ export function createApp<Env = unknown>(
   const guardsFor = (
     entry: ControllerRecord,
     route: ControllerRecord["routes"][number],
-  ): Array<GuardInput> => [
-    ...(route.options.public ? [] : (options.guards ?? [])),
-    ...(entry.guards ?? []),
-    ...(route.options.guards ?? []),
-  ];
+  ): Array<GuardInput> => {
+    // A guard that comes twice runs once: the same class, or the same
+    // built-in guard, as when a route repeats the application's RequireAuth()
+    // to type its principal.
+    const seen = new Set<unknown>();
+    return [
+      ...(route.options.public ? [] : (options.guards ?? [])),
+      ...(entry.guards ?? []),
+      ...(route.options.guards ?? []),
+    ].filter((guard) => {
+      const key = isBuiltInGuard(guard) ? `built-in ${guard.name}` : guard;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
   const interceptorsFor = (
     entry: ControllerRecord,
     route: ControllerRecord["routes"][number],
@@ -803,9 +815,7 @@ export function createApp<Env = unknown>(
       providers: [...providers.values()]
         .filter(
           ({ record }) =>
-            !controllers.some((entry) => entry.provider === record) &&
-            // Built in to every application: edges to it still show who emits.
-            record.token !== EventEmitter,
+            !controllers.some((entry) => entry.provider === record),
         )
         .map(({ record, module: owner }) => ({
           token: nameOf(record.token),

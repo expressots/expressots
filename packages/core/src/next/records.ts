@@ -4,7 +4,7 @@
  */
 
 import type { Middleware } from "@expressots/micro";
-import type { GuardInput, Principal } from "./auth.js";
+import type { Guard, GuardInput, Principal } from "./auth.js";
 import type { InterceptorInput } from "./interceptors.js";
 import type { Class, EventClass, Token } from "./tokens.js";
 
@@ -72,9 +72,27 @@ export interface RouteOptions {
   public?: boolean;
 }
 
-/** The principal a route's handler gets: typed where the route has guards. */
-type PrincipalFor<O> = O extends { guards: ReadonlyArray<GuardInput<infer T>> }
-  ? Principal<T>
+/** The caller's details a guard declares: `T` of `Guard<T>`, given as a value or a class. */
+type DetailsOf<G> =
+  G extends Guard<infer T> ? T : G extends Class<Guard<infer T>> ? T : never;
+
+/**
+ * The details every guard of a route declares, intersected guard by guard,
+ * so an untyped guard (`unknown`) beside `RequireAuth<Account>()` leaves
+ * `Account`. Distributed over the guards before their types can collapse.
+ */
+type DetailsOfAll<G> = (
+  G extends unknown ? (value: DetailsOf<G>) => void : never
+) extends (value: infer I) => void
+  ? I
+  : never;
+
+/**
+ * The principal a route's handler gets: typed by the route's guards, and
+ * `Principal | undefined` with no guards.
+ */
+type PrincipalFor<O> = O extends { guards: ReadonlyArray<infer G> }
+  ? Principal<DetailsOfAll<G>>
   : Principal | undefined;
 
 /**

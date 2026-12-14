@@ -143,7 +143,7 @@ export interface RouteDecorator<O extends RouteOptions> {
 }
 
 function route(method: Method) {
-  return <O extends RouteOptions = Record<never, never>>(
+  return <const O extends RouteOptions = Record<never, never>>(
     path: string,
     options?: O,
   ): RouteDecorator<O> =>

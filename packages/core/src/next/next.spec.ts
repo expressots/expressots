@@ -298,6 +298,13 @@ describe("the v5 container", () => {
     const app = createApp(module({ name: "Root", providers: [Mailer] }));
     expect(app.describe().providers).toEqual([
       { token: "Mailer", kind: "class", scope: "application", module: "Root" },
+      // Every application has the emitter, so the map can show who emits.
+      {
+        token: "EventEmitter",
+        kind: "value",
+        scope: "application",
+        module: "createApp",
+      },
     ]);
   });
 

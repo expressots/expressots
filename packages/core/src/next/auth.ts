@@ -100,15 +100,27 @@ export function principalOf<T>(identity: Identity<T>): Principal<T> {
   return new CallerPrincipal(identity);
 }
 
+/** The guards this package builds: the same name always means the same check. */
+const builtIn = new WeakSet<object>();
+const mark = <T>(guard: Guard<T>): Guard<T> => {
+  builtIn.add(guard);
+  return guard;
+};
+
+/** Whether a guard is one this package builds, so a repeat of it can be dropped. */
+export function isBuiltInGuard(guard: unknown): guard is Guard {
+  return typeof guard === "object" && guard !== null && builtIn.has(guard);
+}
+
 /**
  * Any authenticated caller. Types the route's principal as `Principal<T>`.
  * @public API
  */
 export function RequireAuth<T = unknown>(): Guard<T> {
-  return {
+  return mark({
     name: "RequireAuth",
     check: (context) => context.principal !== undefined,
-  };
+  });
 }
 
 /**
@@ -118,12 +130,12 @@ export function RequireAuth<T = unknown>(): Guard<T> {
 export function RequireRoles<T = unknown>(
   ...roles: ReadonlyArray<string>
 ): Guard<T> {
-  return {
+  return mark({
     name: `RequireRoles(${roles.join(", ")})`,
     check: (context) =>
       context.principal !== undefined &&
       roles.some((role) => context.principal!.hasRole(role)),
-  };
+  });
 }
 
 /**
@@ -175,10 +187,10 @@ async function some<T>(
 export function allOf<T = unknown>(
   ...guards: ReadonlyArray<Guard<T>>
 ): Guard<T> {
-  return {
+  return mark({
     name: `allOf(${guards.map((guard) => guard.name).join(", ")})`,
     check: (context) => every(guards, context),
-  };
+  });
 }
 
 /**
@@ -188,8 +200,8 @@ export function allOf<T = unknown>(
 export function anyOf<T = unknown>(
   ...guards: ReadonlyArray<Guard<T>>
 ): Guard<T> {
-  return {
+  return mark({
     name: `anyOf(${guards.map((guard) => guard.name).join(", ")})`,
     check: (context) => some(guards, context),
-  };
+  });
 }
