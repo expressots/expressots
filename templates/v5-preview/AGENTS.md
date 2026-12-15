@@ -22,6 +22,15 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 - `npm run dev`, `npm test`, `npm run build`.
 - `TS1241` on a route decorator means the handler's type does not fit the route's options. Read the two types after it.
 
+## Generating code
+
+`expressots.config.ts` has `preview: "v5"`, so `expressots g` writes v5 code.
+
+- `expressots g s <feature-name> <get|post|put|patch|delete>`: a route in `src/<feature>/<name>/` (controller, use case, DTO), listed in the feature's module, the module in `createApp([...])`.
+- `g c`, `g u`, `g d`, `g p`, `g e`, `g mo`, `g i`, `g ev`, `g h --event <Event>`, `g gu`: one file each. `g mi` and `g cfg` are refused.
+- A generated route is behind `requireAuth()`: 401 until a caller signs in.
+- When you add a schema to a route's options, add the same part (`body`, `params`, `query`, `headers`) to the handler object's type.
+
 ## Error codes
 
 | Code    | Meaning                                                                | Fix                                                                                         |

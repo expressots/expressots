@@ -215,6 +215,7 @@ enum Template {
 	application = "Application :: Full-featured ExpressoTS application. (Recommended)",
 	applicationWithEvents = "Application with Events :: Application template pre-wired with the type-safe Event Bus example.",
 	micro = "Micro :: A minimalistic template for building micro APIs and serverless functions.",
+	preview = "Application (v5 preview) :: The v5 API from @expressots/core/next, with guards, events and Studio.",
 }
 
 const enum PackageManager {
@@ -253,6 +254,7 @@ const TEMPLATE_FOLDERS: Record<string, string> = {
 	Application: "application",
 	"Application with Events": "application-with-events",
 	Micro: "micro",
+	"Application (v5 preview)": "v5-preview",
 };
 
 /**
@@ -677,6 +679,7 @@ const projectForm = async (
 						"Recommended",
 					)})`,
 					"Micro :: A minimalistic template for building micro APIs and serverless functions.",
+					Template.preview,
 				],
 			},
 		]);
@@ -684,7 +687,11 @@ const projectForm = async (
 		// Only show preset selection for Application template
 		let presetAnswer: { preset?: MiddlewarePreset } = {};
 		let eventsAnswer: { events?: boolean } = {};
-		if (baseAnswers.template.startsWith("Application")) {
+		// The v5 preview takes no preset and has events built in.
+		if (
+			baseAnswers.template.startsWith("Application") &&
+			baseAnswers.template !== Template.preview
+		) {
 			presetAnswer = await inquirer.prompt([
 				{
 					type: "list",

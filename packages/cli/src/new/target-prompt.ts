@@ -38,3 +38,41 @@ export function templateSupportsTargetPrompt(templateChoice: string): boolean {
 export function resolveTargetFromChoice(choice: string): string | undefined {
 	return choice.startsWith("Cloudflare Workers") ? "cloudflare" : undefined;
 }
+
+/**
+ * `--preview` stands for the v5 preview template, so the flags that pick or
+ * shape another template cannot come with it. Checked before anything is
+ * fetched, with one line saying why.
+ */
+export function validatePreviewFlags(
+	preview: boolean | undefined,
+	flags: {
+		template?: string;
+		target?: string;
+		preset?: string;
+		events?: boolean;
+	},
+): true {
+	if (!preview) return true;
+	if (flags.template !== undefined) {
+		throw new Error(
+			"--preview picks the v5 preview template: leave out -t / --template.",
+		);
+	}
+	if (flags.target !== undefined) {
+		throw new Error(
+			"--preview runs on Node.js: the cloudflare target is for the micro template.",
+		);
+	}
+	if (flags.preset !== undefined) {
+		throw new Error(
+			"--preview takes no middleware preset: pass micro middleware to createApp(..., { middleware }).",
+		);
+	}
+	if (flags.events) {
+		throw new Error(
+			"--preview already includes events (@onEvent): leave out -e / --events.",
+		);
+	}
+	return true;
+}
