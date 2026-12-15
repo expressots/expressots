@@ -34,7 +34,12 @@ export interface CheckOutcome {
 	controllers?: number;
 	routes?: number;
 	providers?: number;
+	/** v5: modules, and routes open without a caller. */
+	modules?: number;
+	public?: number;
 	durationMs?: number;
+	/** v5, for `inspect`: the application's describe(). */
+	description?: unknown;
 	error?: CheckFailure;
 }
 

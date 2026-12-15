@@ -20,10 +20,16 @@ import {
 	getAddPackageArgs,
 } from "../utils/package-manager-commands";
 import { safeSpawn } from "../utils/safe-spawn";
+import { describeV5Failure, loadV5App } from "../check/cli";
+import Compiler from "../utils/compiler";
+import { formatV5Report, type V5Description } from "./v5-report";
 
 interface InspectCommandOptions {
 	json?: boolean;
 	src?: string;
+	app?: string;
+	runtime?: string;
+	timeout?: number;
 }
 
 /** Where a project's Studio bin is, for the given platform. */
@@ -84,6 +90,38 @@ function runInspect(options: InspectCommandOptions): Promise<number> {
 	});
 }
 
+/**
+ * `inspect` in a v5 project. It loads the application as `check` does,
+ * which runs the top level of the app file and what it imports, but not
+ * `main.ts`: nothing listens and no `bootstrap()` runs.
+ */
+async function inspectV5(options: InspectCommandOptions): Promise<number> {
+	const outcome = await loadV5App("inspect", {
+		app: options.app,
+		runtime: options.runtime,
+		timeout: options.timeout,
+		showOutput: false,
+	});
+	if (!outcome.ok) {
+		if (options.json) process.stdout.write(`${JSON.stringify(outcome)}\n`);
+		else
+			describeV5Failure(outcome).forEach((line, i) =>
+				console.error(i === 0 ? chalk.red(line) : line),
+			);
+		return 1;
+	}
+	if (options.json) {
+		process.stdout.write(`${JSON.stringify(outcome.description)}\n`);
+	} else {
+		for (const line of formatV5Report(
+			outcome.description as V5Description,
+		)) {
+			console.log(line);
+		}
+	}
+	return 0;
+}
+
 export const inspectCommand = (): CommandModule<
 	object,
 	InspectCommandOptions
@@ -91,7 +129,7 @@ export const inspectCommand = (): CommandModule<
 	return {
 		command: "inspect",
 		describe:
-			"Print the project's routes, providers, middleware and dependencies, read from source.",
+			"Print the project's routes, providers, middleware and dependencies: read from source, or in a v5 preview project from the application's describe(), which runs app.ts without starting it.",
 		builder: {
 			json: {
 				type: "boolean",
@@ -103,8 +141,18 @@ export const inspectCommand = (): CommandModule<
 				default: "./src",
 				description: "Source directory to scan",
 			},
+			app: {
+				type: "string",
+				description:
+					"v5 preview projects: the file that exports the application (default: <sourceRoot>/app.ts)",
+			},
 		},
 		handler: async (argv) => {
+			// A v5 project: the application's own describe(), not a scan.
+			const config = await Compiler.loadConfigIfPresent();
+			if (config?.preview === "v5") {
+				process.exit(await inspectV5(argv));
+			}
 			if (!existsSync(studioBinPath(process.cwd()))) {
 				for (const line of missingStudioMessage(
 					detectPackageManagerOrDefault(),

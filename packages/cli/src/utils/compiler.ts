@@ -64,6 +64,23 @@ class Compiler {
 		return Compiler.findConfig(parentDir);
 	}
 
+	/**
+	 * The project's config, or `undefined` when there is no
+	 * `expressots.config.ts` here or above: for commands that work without
+	 * one, such as `inspect`.
+	 */
+	static async loadConfigIfPresent(): Promise<ExpressoConfig | undefined> {
+		let dir = process.cwd();
+		for (;;) {
+			if (existsSync(path.join(dir, "expressots.config.ts"))) {
+				return Compiler.loadConfig();
+			}
+			const parent = path.dirname(dir);
+			if (parent === dir) return undefined;
+			dir = parent;
+		}
+	}
+
 	static async loadConfig(): Promise<ExpressoConfig> {
 		const compiler: Service = await Compiler.Instance.getService();
 

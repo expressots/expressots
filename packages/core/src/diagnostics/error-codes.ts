@@ -63,6 +63,12 @@ export const frameworkErrorCodes = {
       "An event handler (@onEvent) is created per request or per injection, and a handler needs an instance that lives as long as the application.",
     preview: true,
   },
+  EXP1009: {
+    title: "Two routes answer the same request",
+    summary:
+      "Two routes have the same method and path, so only the first would ever run: createApp() stops instead.",
+    preview: true,
+  },
   EXP2001: {
     title: "Request body was not parsed",
     summary:

@@ -12,6 +12,8 @@
 
 import chalk from "chalk";
 import type { CommandModule } from "yargs";
+import { existsSync } from "fs";
+import { join } from "path";
 import Compiler from "../utils/compiler";
 import { RUNTIMES, RUNTIME_ENV, resolveRuntime } from "../utils/runtime";
 import { runCheck, supportsCheckRuns, type CheckOutcome } from "./run-check";
@@ -20,6 +22,102 @@ interface CheckCommandOptions {
 	json?: boolean;
 	runtime?: string;
 	timeout?: number;
+	app?: string;
+}
+
+/** Where a v5 project's application is created, unless --app says otherwise. */
+export const DEFAULT_V5_APP = "app";
+
+/**
+ * The program and arguments that load a v5 application without running
+ * `main.ts`: the CLI's loader, run by `tsx` or Bun in the project.
+ */
+export function buildV5LoadCommand(
+	runtime: "node" | "bun",
+	appFile: string,
+	mode: "check" | "inspect",
+	cwd: string = process.cwd(),
+): { command: string; args: Array<string> } {
+	const loader = join(__dirname, "v5-loader.js");
+	if (runtime === "bun")
+		return { command: "bun", args: [loader, appFile, mode] };
+	// The project's own tsx, so a global `expressots` works outside npm
+	// scripts too; else whatever tsx is on PATH.
+	const local = join(
+		cwd,
+		"node_modules",
+		".bin",
+		process.platform === "win32" ? "tsx.cmd" : "tsx",
+	);
+	return {
+		command: existsSync(local) ? local : "tsx",
+		args: [loader, appFile, mode],
+	};
+}
+
+/** The app file to load: `--app`, else `<sourceRoot>/app.ts`. */
+export function v5AppFile(sourceRoot: string, app?: string): string {
+	if (app) return app;
+	return `./${sourceRoot}/${DEFAULT_V5_APP}.ts`;
+}
+
+/**
+ * The lines shown to a person when a v5 check fails. The loader caught
+ * the error, so nothing printed it yet.
+ */
+export function describeV5Failure(outcome: CheckOutcome): Array<string> {
+	const error = outcome.error;
+	if (!error) return ["Check failed."];
+	// A FrameworkError's message already carries who asked, the chain,
+	// the fix and the code, one per line.
+	const code =
+		error.code && !error.message.includes(`Code: ${error.code}`)
+			? `${error.code} `
+			: "";
+	const lines = [`Check failed: ${code}${error.message}`];
+	if (error.output) lines.push("", "Last output:", error.output);
+	return lines;
+}
+
+/** The line shown to a person when a v5 check passes. */
+export function describeV5Pass(outcome: CheckOutcome): string {
+	const plural = (n: number | undefined, word: string): string =>
+		`${n ?? 0} ${word}${n === 1 ? "" : "s"}`;
+	return (
+		`Check passed in ${outcome.durationMs ?? 0} ms: ` +
+		`${plural(outcome.modules, "module")}, ${plural(outcome.controllers, "controller")}, ` +
+		`${plural(outcome.routes, "route")} (${outcome.public ?? 0} public), ` +
+		`${plural(outcome.providers, "provider")}.`
+	);
+}
+
+/**
+ * Load a v5 application through the loader and read what it reports.
+ * Shared by `check` and `inspect`.
+ */
+export async function loadV5App(
+	mode: "check" | "inspect",
+	options: {
+		runtime?: string;
+		timeout?: number;
+		app?: string;
+		showOutput: boolean;
+	},
+): Promise<CheckOutcome> {
+	const { sourceRoot } = await Compiler.loadConfig();
+	const runtime = resolveRuntime(options.runtime);
+	const { command, args } = buildV5LoadCommand(
+		runtime,
+		v5AppFile(sourceRoot, options.app),
+		mode,
+	);
+	return runCheck({
+		command,
+		args,
+		cwd: process.cwd(),
+		timeoutMs: (options.timeout ?? DEFAULT_TIMEOUT_SECONDS) * 1000,
+		showOutput: options.showOutput,
+	});
 }
 
 /** Seconds a check run may take before it is stopped. */
@@ -53,6 +151,11 @@ export function describeFailure(outcome: CheckOutcome): Array<string> {
 
 async function check(options: CheckCommandOptions): Promise<CheckOutcome> {
 	const cwd = process.cwd();
+
+	// A v5 project: load the app, never main.ts.
+	if ((await Compiler.loadConfig()).preview === "v5") {
+		return loadV5App("check", { ...options, showOutput: !options.json });
+	}
 
 	if (!supportsCheckRuns(cwd)) {
 		return {
@@ -101,6 +204,11 @@ export const checkCommand = (): CommandModule<object, CheckCommandOptions> => {
 				default: DEFAULT_TIMEOUT_SECONDS,
 				description: "Seconds to wait for the application",
 			},
+			app: {
+				type: "string",
+				description:
+					"v5 preview projects: the file that exports the application (default: <sourceRoot>/app.ts)",
+			},
 			runtime: {
 				alias: "r",
 				type: "string",
@@ -110,7 +218,9 @@ export const checkCommand = (): CommandModule<object, CheckCommandOptions> => {
 		},
 		handler: async (argv) => {
 			let outcome: CheckOutcome;
+			let v5 = false;
 			try {
+				v5 = (await Compiler.loadConfig()).preview === "v5";
 				outcome = await check(argv);
 			} catch (error) {
 				const message =
@@ -123,6 +233,17 @@ export const checkCommand = (): CommandModule<object, CheckCommandOptions> => {
 
 			if (argv.json) {
 				process.stdout.write(`${JSON.stringify(outcome)}\n`);
+			} else if (v5) {
+				// v4's framework prints its own outcome; v5's is printed here.
+				if (outcome.ok) {
+					console.log(
+						chalk.green(`\u2714 ${describeV5Pass(outcome)}`),
+					);
+				} else {
+					describeV5Failure(outcome).forEach((line, i) =>
+						console.error(i === 0 ? chalk.red(line) : line),
+					);
+				}
 			} else if (!outcome.ok) {
 				// A failure the framework reported was already printed by
 				// the application itself; anything else is explained here.

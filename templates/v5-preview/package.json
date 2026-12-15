@@ -12,6 +12,8 @@
         "build": "tsc -p tsconfig.build.json",
         "prod": "node --env-file-if-exists=.env dist/main.js",
         "studio": "expressots-studio start",
+        "check": "expressots check",
+        "inspect": "expressots inspect",
         "test": "jest"
     },
     "dependencies": {
@@ -20,6 +22,7 @@
         "zod": "^4.6.7"
     },
     "devDependencies": {
+        "@expressots/cli": "4.5.2",
         "@expressots/studio": "4.5.2",
         "@expressots/studio-agent": "4.5.2",
         "@types/jest": "30.0.0",

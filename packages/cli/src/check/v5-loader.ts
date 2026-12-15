@@ -1,0 +1,175 @@
+/**
+ * The v5 check loader: run by `tsx` (or Bun) inside the project, it
+ * imports the module that creates the application, reads it, and writes
+ * the outcome to the file `EXPRESSOTS_CHECK_RESULT` names.
+ *
+ * `main.ts` is never run: nothing listens, Studio does not start, and the
+ * providers' `bootstrap()` is not called. `createApp()` validates the
+ * wiring when it is called, so importing the app is the check; a wiring
+ * mistake is the FrameworkError it throws, with its EXP code.
+ *
+ * Usage: v5-loader <app file> <check|inspect>
+ *
+ * Plain Node only: this file runs in the user's project, where the CLI's
+ * own dependencies are not installed.
+ */
+
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/** The fields of an app's `describe()` this file reads. */
+interface Described {
+	modules: Array<{
+		controllers: Array<unknown>;
+		providers: Array<unknown>;
+		imports: Array<unknown>;
+	}>;
+	routes: Array<{ controller: string; public: boolean }>;
+	providers: Array<unknown>;
+}
+
+interface AppLike {
+	describe(): Described;
+	handler: unknown;
+}
+
+function isApp(value: unknown): value is AppLike {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		typeof (value as { describe?: unknown }).describe === "function" &&
+		"handler" in value
+	);
+}
+
+interface Failure {
+	name: string;
+	summary: string;
+	message: string;
+	code?: string;
+	requestedBy?: string;
+	dependencyChain?: Array<string>;
+	why?: string;
+	fix?: string;
+}
+
+/** An error as `check` reports it: a FrameworkError keeps its details. */
+export function describeFailure(error: unknown): Failure {
+	if (!(error instanceof Error)) {
+		const text = String(error);
+		return { name: "Error", summary: text.split("\n")[0], message: text };
+	}
+	const carried = error as Error & {
+		code?: unknown;
+		details?: {
+			requestedBy?: string;
+			dependencyChain?: Array<string>;
+			why?: string;
+			fix?: string;
+		};
+	};
+	const details = carried.details ?? {};
+	return {
+		name: error.name,
+		summary: error.message.split("\n")[0],
+		message: error.message,
+		...(typeof carried.code === "string" && { code: carried.code }),
+		...(details.requestedBy && { requestedBy: details.requestedBy }),
+		...(details.dependencyChain?.length && {
+			dependencyChain: [...details.dependencyChain],
+		}),
+		...(details.why && { why: details.why }),
+		...(details.fix && { fix: details.fix }),
+	};
+}
+
+function loaderError(summary: string): Failure {
+	return { name: "CheckError", summary, message: summary };
+}
+
+/** The application a module exports, or why there is not exactly one. */
+export function findApp(
+	exported: Record<string, unknown>,
+	file: string,
+): AppLike | Failure {
+	// A CommonJS module imported with import() puts its exports under
+	// `default`, so its named exports are looked for there too.
+	const nested =
+		typeof exported.default === "object" &&
+		exported.default !== null &&
+		!isApp(exported.default)
+			? Object.entries(exported.default as Record<string, unknown>)
+			: [];
+	const apps = [...Object.entries(exported), ...nested].filter(([, value]) =>
+		isApp(value),
+	);
+	// `export default app` and `export const app` may name the same value.
+	const distinct = [...new Set(apps.map(([, value]) => value))];
+	if (distinct.length === 1) return distinct[0] as AppLike;
+	if (distinct.length === 0) {
+		return loaderError(
+			`${file} exports no application. Export what createApp() returns: export const app = createApp(...).`,
+		);
+	}
+	return loaderError(
+		`${file} exports ${distinct.length} applications (${[...new Set(apps.map(([name]) => name))].join(", ")}). Export one, or name another file with --app.`,
+	);
+}
+
+async function main(): Promise<number> {
+	const [file = "src/app.ts", mode = "check"] = process.argv.slice(2);
+	const resultFile = process.env.EXPRESSOTS_CHECK_RESULT;
+	const started = performance.now();
+	let result: Record<string, unknown>;
+
+	try {
+		const exported = (await import(
+			pathToFileURL(resolve(file)).href
+		)) as Record<string, unknown>;
+		const found = findApp(exported, file);
+		if (!isApp(found)) {
+			result = { ok: false, error: found };
+		} else {
+			const description = found.describe();
+			result = {
+				ok: true,
+				// A module that only combines others (createApp([...]) makes
+				// one) is not counted.
+				modules: description.modules.filter(
+					(m) =>
+						m.controllers.length > 0 ||
+						m.providers.length > 0 ||
+						m.imports.length === 0,
+				).length,
+				controllers: new Set(
+					description.routes.map((route) => route.controller),
+				).size,
+				routes: description.routes.length,
+				public: description.routes.filter((route) => route.public)
+					.length,
+				providers: description.providers.length,
+				durationMs: Math.round(performance.now() - started),
+				...(mode === "inspect" && { description }),
+			};
+		}
+	} catch (error) {
+		result = { ok: false, error: describeFailure(error) };
+	}
+
+	const json = JSON.stringify(result);
+	if (resultFile) writeFileSync(resultFile, json);
+	else process.stdout.write(`${json}\n`);
+	return result.ok ? 0 : 1;
+}
+
+// Run only as a program, not when a test imports the helpers above.
+if (require.main === module) {
+	main().then(
+		(status) => process.exit(status),
+		(error: unknown) => {
+			process.stderr.write(`${String(error)}\n`);
+			process.exit(1);
+		},
+	);
+}
