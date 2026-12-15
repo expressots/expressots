@@ -1,0 +1,348 @@
+/**
+ * `check` and `inspect` in a v5 preview project: the loader imports the
+ * app file, never main.ts, and reports what createApp() knows.
+ */
+
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+	buildV5LoadCommand,
+	describeV5Failure,
+	describeV5Pass,
+	v5AppFile,
+} from "../../src/check/cli";
+import { describeFailure, findApp } from "../../src/check/v5-loader";
+import { formatV5Report } from "../../src/inspect/v5-report";
+
+const CLI = path.resolve(__dirname, "../../bin/cli.js");
+const CORE = path.resolve(__dirname, "../../../core");
+const BIN = path.resolve(__dirname, "../../node_modules/.bin");
+
+const app = { describe: () => ({}), handler: () => undefined };
+
+describe("findApp", () => {
+	it("finds the one exported application, named or default", () => {
+		expect(findApp({ app }, "src/app.ts")).toBe(app);
+		expect(findApp({ default: app, app }, "src/app.ts")).toBe(app);
+		// A CommonJS module imported with import(): exports under default.
+		expect(findApp({ default: { app, other: 1 } }, "src/app.ts")).toBe(app);
+	});
+
+	it("explains a file with no application, or two", () => {
+		expect(findApp({ x: 1 }, "src/app.ts")).toMatchObject({
+			name: "CheckError",
+			summary: expect.stringContaining(
+				"src/app.ts exports no application",
+			),
+		});
+		const other = { describe: () => ({}), handler: () => undefined };
+		expect(findApp({ a: app, b: other }, "src/app.ts")).toMatchObject({
+			summary: expect.stringContaining("exports 2 applications (a, b)"),
+		});
+	});
+});
+
+describe("describeFailure", () => {
+	it("keeps a framework error's code and details", () => {
+		const error = Object.assign(
+			new Error("A needs B, but nothing provides it."),
+			{
+				name: "FrameworkError",
+				code: "EXP1001",
+				details: {
+					requestedBy: "A",
+					dependencyChain: ["A", "B"],
+					fix: "Mark B",
+				},
+			},
+		);
+		expect(describeFailure(error)).toEqual({
+			name: "FrameworkError",
+			summary: "A needs B, but nothing provides it.",
+			message: "A needs B, but nothing provides it.",
+			code: "EXP1001",
+			requestedBy: "A",
+			dependencyChain: ["A", "B"],
+			fix: "Mark B",
+		});
+		expect(describeFailure("text")).toEqual({
+			name: "Error",
+			summary: "text",
+			message: "text",
+		});
+	});
+});
+
+describe("v5 check helpers", () => {
+	it("loads <sourceRoot>/app.ts unless --app names a file", () => {
+		expect(v5AppFile("src")).toBe("./src/app.ts");
+		expect(v5AppFile("src", "./src/server.ts")).toBe("./src/server.ts");
+	});
+
+	it("runs the loader with tsx, or Bun", () => {
+		const node = buildV5LoadCommand(
+			"node",
+			"./src/app.ts",
+			"check",
+			os.tmpdir(),
+		);
+		expect(node.command).toBe("tsx");
+		expect(node.args.slice(1)).toEqual(["./src/app.ts", "check"]);
+		expect(path.basename(node.args[0])).toBe("v5-loader.js");
+		expect(
+			buildV5LoadCommand("bun", "./src/app.ts", "inspect").command,
+		).toBe("bun");
+	});
+
+	it("says what passed, and prints a failure once", () => {
+		expect(
+			describeV5Pass({
+				ok: true,
+				durationMs: 12,
+				modules: 1,
+				controllers: 2,
+				routes: 3,
+				public: 1,
+				providers: 4,
+			}),
+		).toBe(
+			"Check passed in 12 ms: 1 module, 2 controllers, 3 routes (1 public), 4 providers.",
+		);
+		expect(
+			describeV5Failure({
+				ok: false,
+				error: {
+					name: "FrameworkError",
+					code: "EXP1009",
+					summary: "GET /a is answered by both A.x and B.y.",
+					message:
+						"GET /a is answered by both A.x and B.y.\n  Code: EXP1009",
+				},
+			}),
+		).toEqual([
+			"Check failed: GET /a is answered by both A.x and B.y.\n  Code: EXP1009",
+		]);
+		expect(
+			describeV5Failure({
+				ok: false,
+				error: {
+					name: "Error",
+					code: "EXP1",
+					summary: "x",
+					message: "x",
+				},
+			}),
+		).toEqual(["Check failed: EXP1 x"]);
+	});
+});
+
+describe("formatV5Report", () => {
+	it("prints routes with what they validate, their guards, and the public ones", () => {
+		const lines = formatV5Report({
+			routes: [
+				{
+					method: "GET",
+					path: "/health",
+					controller: "Health",
+					handler: "check",
+					validates: [],
+					guards: ["requireAuth"],
+					interceptors: [],
+					public: true,
+				},
+				{
+					method: "POST",
+					path: "/users",
+					controller: "Users",
+					handler: "create",
+					validates: ["body"],
+					guards: ["requireAuth"],
+					interceptors: ["Timing"],
+					public: false,
+				},
+			],
+			providers: [
+				{ token: "Repo", scope: "application", module: "provide" },
+			],
+			modules: [
+				{
+					name: "UserModule",
+					controllers: ["Users"],
+					providers: [],
+					imports: [],
+				},
+				{
+					name: "combineModules(UserModule)",
+					controllers: [],
+					providers: [],
+					imports: ["UserModule"],
+				},
+			],
+			listeners: [
+				{ event: "Created", listener: "OnCreated", priority: 0 },
+			],
+			middleware: [],
+			authenticator: "Tokens",
+		});
+		expect(lines).toEqual([
+			"Routes (2, 1 public)",
+			"  GET   /health  Health.check  public",
+			"  POST  /users   Users.create  body · requireAuth · Timing",
+			"Providers (1)",
+			"  Repo  application  provide",
+			"Modules (1)",
+			"  UserModule  Users",
+			"Events",
+			"  Created -> OnCreated (0)",
+			"Authenticator: Tokens",
+		]);
+	});
+});
+
+describe("expressots check and inspect in a v5 project", () => {
+	let dir: string;
+
+	const APP = `import { GET, POST, controller, createApp, createModule, inject, provideSingleton } from "@expressots/core/next";
+import { z } from "zod";
+
+@provideSingleton()
+export class Repo {
+    list(): Array<string> { return []; }
+}
+
+@controller("/users")
+export class Users {
+    private readonly repo = inject(Repo);
+    @GET("/", { public: true })
+    list(): Array<string> { return this.repo.list(); }
+    @POST("/", { body: z.object({ name: z.string() }) })
+    create({ body }: { body: { name: string } }): { name: string } { return body; }
+}
+
+export const app = createApp(createModule([Users]), { prefix: "/api" });
+`;
+
+	const run = (...args: Array<string>) =>
+		spawnSync(process.execPath, [CLI, ...args], {
+			cwd: dir,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				PATH: `${BIN}${path.delimiter}${process.env.PATH ?? ""}`,
+			},
+			timeout: 60_000,
+		});
+
+	beforeEach(() => {
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-v5-check-"));
+		fs.mkdirSync(path.join(dir, "src"));
+		fs.mkdirSync(path.join(dir, "node_modules", "@expressots"), {
+			recursive: true,
+		});
+		// "junction" makes a directory link on Windows without admin rights.
+		fs.symlinkSync(
+			CORE,
+			path.join(dir, "node_modules", "@expressots", "core"),
+			"junction",
+		);
+		fs.symlinkSync(
+			fs.realpathSync(path.join(CORE, "node_modules", "zod")),
+			path.join(dir, "node_modules", "zod"),
+			"junction",
+		);
+		fs.writeFileSync(
+			path.join(dir, "package.json"),
+			`{"name":"v5-check","private":true}`,
+		);
+		fs.writeFileSync(
+			path.join(dir, "tsconfig.json"),
+			`{"compilerOptions":{"target":"ES2022","module":"node16","moduleResolution":"node16","strict":true}}`,
+		);
+		fs.writeFileSync(
+			path.join(dir, "expressots.config.ts"),
+			`export default { entryPoint: "main", sourceRoot: "src", scaffoldPattern: "kebab-case", opinionated: true, preview: "v5" };\n`,
+		);
+		fs.writeFileSync(path.join(dir, "src", "app.ts"), APP);
+		// main.ts would listen: the check must never run it.
+		fs.writeFileSync(
+			path.join(dir, "src", "main.ts"),
+			`throw new Error("main.ts ran");\n`,
+		);
+	});
+
+	afterEach(() => {
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("passes, with the counts, without running main.ts", () => {
+		const result = run("check", "--json");
+		expect(result.stderr).not.toContain("main.ts ran");
+		const outcome = JSON.parse(result.stdout.trim());
+		expect(outcome).toMatchObject({
+			ok: true,
+			modules: 1,
+			controllers: 1,
+			routes: 2,
+			public: 1,
+			// Repo, and the EventEmitter createApp() always provides.
+			providers: 2,
+		});
+		expect(result.status).toBe(0);
+	});
+
+	it("fails with EXP1001 and its chain when nothing provides a dependency", () => {
+		const source = fs.readFileSync(path.join(dir, "src", "app.ts"), "utf8");
+		fs.writeFileSync(
+			path.join(dir, "src", "app.ts"),
+			source.replace("@provideSingleton()\n", ""),
+		);
+		const result = run("check", "--json");
+		expect(result.status).toBe(1);
+		expect(JSON.parse(result.stdout.trim()).error).toMatchObject({
+			code: "EXP1001",
+			requestedBy: "Users",
+			dependencyChain: ["Users", "Repo"],
+		});
+	});
+
+	it("fails with EXP1009 when two routes answer the same request", () => {
+		const source = fs.readFileSync(path.join(dir, "src", "app.ts"), "utf8");
+		fs.writeFileSync(
+			path.join(dir, "src", "app.ts"),
+			source.replace(`@POST("/", {`, `@GET("/", {`),
+		);
+		const result = run("check");
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(
+			"Check failed: GET /api/users is answered by both Users.list and Users.create.",
+		);
+	});
+
+	it("names the problem when the app file exports no application", () => {
+		fs.writeFileSync(
+			path.join(dir, "src", "server.ts"),
+			`export const port = 3000;\n`,
+		);
+		const result = run("check", "--app", "./src/server.ts", "--json");
+		expect(result.status).toBe(1);
+		expect(JSON.parse(result.stdout.trim()).error.summary).toContain(
+			"./src/server.ts exports no application",
+		);
+	});
+
+	it("inspect prints describe(), and --json prints it unchanged", () => {
+		const text = run("inspect");
+		expect(text.status).toBe(0);
+		expect(text.stdout).toContain("Routes (2, 1 public)");
+		expect(text.stdout).toMatch(
+			/GET\s+\/api\/users\s+Users\.list\s+public/,
+		);
+
+		const json = run("inspect", "--json");
+		const description = JSON.parse(json.stdout.trim());
+		expect(description.version).toBe(1);
+		expect(description.routes).toHaveLength(2);
+	});
+});

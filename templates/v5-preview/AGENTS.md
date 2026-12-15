@@ -20,6 +20,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 ## Commands
 
 - `npm run dev`, `npm test`, `npm run build`.
+- `npm run check`: loads `src/app.ts` without starting it and reports a wiring mistake with its EXP code. Run it after a change. `npm run inspect` lists routes, guards, public routes and providers (`-- --json` for `describe()`).
 - `TS1241` on a route decorator means the handler's type does not fit the route's options. Read the two types after it.
 
 ## Generating code
@@ -42,6 +43,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 | EXP1006 | A token provided twice                                                 | Keep one                                                                                    |
 | EXP1007 | A guarded route, no authenticator                                      | `createApp(..., { authenticate })`                                                          |
 | EXP1008 | An `@onEvent` handler made per request                                 | Remove `@provide()` from it                                                                 |
+| EXP1009 | Two routes answer the same request                                     | Change one path, or merge the two handlers                                                  |
 | EXP2005 | 401: no authenticated caller                                           | Send a valid Bearer token, or mark the route public                                         |
 | EXP2006 | 403: the caller lacks a role                                           | Check the route's guards                                                                    |
 | EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`                                                     |

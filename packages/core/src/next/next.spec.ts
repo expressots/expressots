@@ -287,6 +287,40 @@ describe("the v5 container", () => {
     );
   });
 
+  it("stops the start when two routes answer the same request (EXP1009)", () => {
+    @controller("/orders")
+    class Orders {
+      @GET("/:id")
+      find(): string {
+        return "find";
+      }
+    }
+    @controller("/orders")
+    class OrdersAgain {
+      @GET("/:orderId", { public: true })
+      open(): string {
+        return "open";
+      }
+    }
+    expect(
+      code(() =>
+        createApp(createModule([Orders, OrdersAgain]), { prefix: "/api" }),
+      ),
+    ).toBe(
+      "EXP1009: GET /api/orders/:orderId is answered by both Orders.find and OrdersAgain.open.",
+    );
+
+    // Another method on the same path is another route.
+    @controller("/orders")
+    class OrdersWrite {
+      @POST("/:id")
+      update(): string {
+        return "update";
+      }
+    }
+    expect(() => createApp(createModule([Orders, OrdersWrite]))).not.toThrow();
+  });
+
   it("gives undefined for an optional dependency nothing provides", () => {
     @provideSingleton()
     class Mailer {

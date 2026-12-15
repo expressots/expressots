@@ -581,6 +581,33 @@ export function createApp<Env = unknown>(
     ...(route.options.interceptors ?? []),
   ];
 
+  // Two routes that answer the same request (EXP1009). The router would
+  // keep both and serve the first, silently: a guarded route could hide
+  // behind a public one. Parameter names do not matter to the match, so
+  // `/users/:id` and `/users/:userId` are the same route.
+  const answering = new Map<string, string>();
+  for (const entry of controllers) {
+    for (const route of entry.routes) {
+      const path = joinPath(options.prefix ?? "", entry.prefix, route.path);
+      const key = `${route.method} ${path.replace(/:[^/]+/g, ":")}`;
+      const handler = `${entry.name}.${route.name}`;
+      const first = answering.get(key);
+      if (first === undefined) {
+        answering.set(key, handler);
+        continue;
+      }
+      throw new FrameworkError(
+        `${route.method} ${path} is answered by both ${first} and ${handler}.`,
+        "EXP1009",
+        {
+          requestedBy: handler,
+          why: "only the first would ever run, so the second's guards would never apply.",
+          fix: "Change one path, or merge the two handlers.",
+        },
+      );
+    }
+  }
+
   // A guarded route needs to know who is calling (EXP1007).
   if (!authenticator) {
     for (const entry of controllers) {
