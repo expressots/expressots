@@ -2,6 +2,7 @@ import Compiler from "../utils/compiler";
 import { checkPathStyle } from "./utils/command-utils";
 import { nonOpinionatedProcess } from "./utils/nonopinionated-cmd";
 import { opinionatedProcess } from "./utils/opinionated-cmd";
+import { v5Process } from "./utils/v5-cmd";
 
 /**
  * Create a template props
@@ -37,7 +38,12 @@ export const createTemplate = async ({
 	const pathStyle = checkPathStyle(target);
 
 	let returnFile = "";
-	if (config.opinionated) {
+	if (config.preview === "v5") {
+		returnFile = await v5Process(schematic, target, method, config, {
+			event,
+			priority,
+		});
+	} else if (config.opinionated) {
 		returnFile = await opinionatedProcess(
 			schematic,
 			target,

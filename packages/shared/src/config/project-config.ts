@@ -20,6 +20,8 @@ export enum Pattern {
  * @property {string} sourceRoot - The root directory for the source files.
  * @property {boolean} opinionated - Whether or not to use the opinionated configuration.
  * @property {IProviders} providers - Specific configuration for each provider added.
+ * @property {"v5"} preview - Set by `expressots new --preview`: the project uses the v5 API
+ * from `@expressots/core/next`, and `expressots generate` writes v5 code.
  * @public API
  */
 export interface ExpressoConfig {
@@ -27,6 +29,7 @@ export interface ExpressoConfig {
   sourceRoot: string;
   entryPoint: string;
   opinionated: boolean;
+  preview?: "v5";
   scaffoldSchematics?: {
     entity?: string;
     controller?: string;

@@ -74,6 +74,12 @@ export type FilePreparation = {
 	target: string;
 	method: string;
 	expressoConfig: ExpressoConfig;
+	/**
+	 * The folder under `sourceRoot` to write into, in place of the
+	 * schematic's folder. An empty string writes under `sourceRoot` itself.
+	 * v5 projects set it; v4 leaves it undefined.
+	 */
+	folder?: string;
 };
 
 /**
@@ -114,12 +120,14 @@ export async function validateAndPrepareFile(fp: FilePreparation) {
 	}
 
 	if (opinionated) {
-		const folderSchematic = schematicFolder(
-			fp.schematic,
-			scaffoldSchematics,
-		);
+		const folderSchematic =
+			fp.folder !== undefined
+				? fp.folder
+				: schematicFolder(fp.schematic, scaffoldSchematics);
 
-		const folderToScaffold = `${sourceRoot}/${folderSchematic}`;
+		const folderToScaffold = folderSchematic
+			? `${sourceRoot}/${folderSchematic}`
+			: sourceRoot;
 		const { path, file, className, moduleName, modulePath } =
 			await splitTarget({
 				target: fp.target,
@@ -133,8 +141,10 @@ export async function validateAndPrepareFile(fp: FilePreparation) {
 		await verifyIfFileExists(outputPath, fp.schematic);
 		mkdirSync(`${folderToScaffold}/${path}`, { recursive: true });
 
-		// Update tsconfig paths dynamically (handles both default and custom folder names)
-		if (folderSchematic) {
+		// Update tsconfig paths dynamically (handles both default and custom
+		// folder names). A v5 project (fp.folder set) imports by relative
+		// path, so it gets no aliases.
+		if (folderSchematic && fp.folder === undefined) {
 			await updateTsconfigPaths(folderSchematic, sourceRoot);
 		}
 

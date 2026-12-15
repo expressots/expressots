@@ -4,6 +4,7 @@ import { projectForm } from "./form";
 import {
 	resolveTargetFromChoice,
 	templateSupportsTargetPrompt,
+	validatePreviewFlags,
 	validateTargetTemplate,
 } from "./target-prompt";
 
@@ -64,6 +65,7 @@ const NEW_COMMAND_EPILOG = [
 	"",
 	chalk.bold("Flags"),
 	"  -e, --events   boolean: use application-with-events (not a separate -t value)",
+	"  --preview      boolean: the v5 preview (@expressots/core/next); pass -p, not -t",
 	"",
 	chalk.bold("Provider packages") +
 		chalk.dim(" (not expressots new): expressots create --provider <name>"),
@@ -114,22 +116,47 @@ const commandOptions = (yargs: Argv): Argv => {
 			type: "boolean",
 			alias: "e",
 		})
+		.option("preview", {
+			describe:
+				"Scaffold the v5 preview: the v5 API from @expressots/core/next (boolean flag)",
+			type: "boolean",
+		})
 		.option("directory", {
 			describe: "Parent directory for the new project",
 			type: "string",
 			alias: "d",
 		})
-		.implies("package-manager", "template")
 		.implies("template", "package-manager")
-		.implies("preset", "template")
-		.implies("events", "template")
-		.implies("target", "template")
-		.check((argv) =>
-			validateTargetTemplate(
+		.implies("preview", "package-manager")
+		.check((argv) => {
+			validatePreviewFlags(argv.preview as boolean | undefined, {
+				template: argv.template as string | undefined,
+				target: argv.target as string | undefined,
+				preset: argv.preset as string | undefined,
+				events: argv.events as boolean | undefined,
+			});
+			// These flags shape a template, so they need -t (or, for -p,
+			// --preview). Checked here, not with .implies(), so that a flag
+			// that cannot go with --preview gets validatePreviewFlags' reason.
+			if (!argv.template && !argv.preview) {
+				for (const flag of [
+					"package-manager",
+					"preset",
+					"events",
+					"target",
+				]) {
+					if (argv[flag] !== undefined) {
+						throw new Error(
+							`Missing dependent arguments:\n ${flag} -> template`,
+						);
+					}
+				}
+			}
+			return validateTargetTemplate(
 				argv.target as string | undefined,
 				argv.template as string | undefined,
-			),
-		)
+			);
+		})
 		.epilog(NEW_COMMAND_EPILOG);
 };
 
@@ -146,10 +173,11 @@ const createProject = (): CommandModule<CommandModuleArgs, any> => {
 			preset,
 			events,
 			target,
+			preview,
 		}) => {
 			return await projectForm(projectName, [
 				packageManager,
-				template,
+				preview ? "preview" : template,
 				directory,
 				preset,
 				events,

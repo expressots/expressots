@@ -397,3 +397,13 @@ async function addModuleToContainerByPath(
 }
 
 export { addModuleToContainerByPath };
+
+/** The source scanners, for the v5 wiring in `v5-wiring.ts`. */
+export {
+	findArrayRange,
+	findCallRange,
+	insertImport,
+	insertIntoArray,
+	skipComment,
+	skipString,
+};

@@ -82,3 +82,15 @@ Open http://localhost:3333 while `npm run dev` runs:
 ## Documentation
 
 The v5 preview section of the docs: https://doc.expresso-ts.com/docs/category/v5-preview
+
+## Generating code
+
+`expressots.config.ts` sets `preview: "v5"`, so the CLI's generators write v5 code:
+
+```bash
+expressots g s order-create post   # src/order/create/: controller, use case, DTO; OrderModule, listed in createApp()
+expressots g s order-list get      # added to the same OrderModule
+expressots g h order-created --event OrderCreated
+```
+
+The commands and path forms are v4's; see [Generate](https://doc.expresso-ts.com/docs/cli/generate#v5-preview-projects).

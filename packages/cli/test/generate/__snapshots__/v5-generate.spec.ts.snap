@@ -1,0 +1,350 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`g service in a v5 project writes a delete route 1`] = `
+{
+  "controller": "import { DELETE, controller, inject } from "@expressots/core/next";
+import { DeleteUseCase } from "./delete.usecase";
+import {
+    DeleteParamsSchema,
+    type DeleteParamsDTO,
+} from "./delete.dto";
+
+@controller("/order/delete")
+export class DeleteController {
+    private readonly delete = inject(DeleteUseCase);
+
+    // Returns nothing, so the response is 204 No Content.
+    @DELETE("/:id", { params: DeleteParamsSchema })
+    execute({ params }: { params: DeleteParamsDTO }): void {
+        this.delete.execute(params.id);
+    }
+}
+",
+  "dto": "import { z } from "zod";
+
+/** \`/:id\`: the id, as a positive whole number. */
+export const DeleteParamsSchema = z.object({
+    id: z.coerce.number().int().positive(),
+});
+export type DeleteParamsDTO = z.infer<typeof DeleteParamsSchema>;
+
+",
+  "usecase": "import { provideSingleton } from "@expressots/core/next";
+
+// One per application: a use case keeps no per-request state.
+@provideSingleton()
+export class DeleteUseCase {
+    execute(id: number): void {
+        // Remove the record with this id.
+    }
+}
+",
+}
+`;
+
+exports[`g service in a v5 project writes a get route 1`] = `
+{
+  "controller": "import { GET, controller, inject } from "@expressots/core/next";
+import { GetUseCase } from "./get.usecase";
+import {
+    type GetResponseDTO,
+} from "./get.dto";
+
+@controller("/order/get")
+export class GetController {
+    private readonly get = inject(GetUseCase);
+
+    @GET("/")
+    execute(): GetResponseDTO {
+        return this.get.execute();
+    }
+}
+",
+  "dto": "export interface GetResponseDTO {
+    message: string;
+}
+",
+  "usecase": "import { provideSingleton } from "@expressots/core/next";
+import type {
+    GetResponseDTO,
+} from "./get.dto";
+
+// One per application: a use case keeps no per-request state.
+@provideSingleton()
+export class GetUseCase {
+    execute(): GetResponseDTO {
+        return { message: "Get" };
+    }
+}
+",
+}
+`;
+
+exports[`g service in a v5 project writes a patch route 1`] = `
+{
+  "controller": "import { PATCH, controller, inject } from "@expressots/core/next";
+import { PatchUseCase } from "./patch.usecase";
+import {
+    PatchParamsSchema,
+    PatchRequestSchema,
+    type PatchParamsDTO,
+    type PatchRequestDTO,
+    type PatchResponseDTO,
+} from "./patch.dto";
+
+@controller("/order/patch")
+export class PatchController {
+    private readonly patch = inject(PatchUseCase);
+
+    @PATCH("/:id", { params: PatchParamsSchema, body: PatchRequestSchema })
+    execute({
+        params,
+        body,
+    }: {
+        params: PatchParamsDTO;
+        body: PatchRequestDTO;
+    }): PatchResponseDTO {
+        return this.patch.execute(params.id, body);
+    }
+}
+",
+  "dto": "import { z } from "zod";
+
+/** \`/:id\`: the id, as a positive whole number. */
+export const PatchParamsSchema = z.object({
+    id: z.coerce.number().int().positive(),
+});
+export type PatchParamsDTO = z.infer<typeof PatchParamsSchema>;
+
+/** What the request body may contain. A property the schema does not list is refused with 400. */
+export const PatchRequestSchema = z.strictObject({});
+export type PatchRequestDTO = z.infer<typeof PatchRequestSchema>;
+
+export interface PatchResponseDTO {
+    message: string;
+}
+",
+  "usecase": "import { provideSingleton } from "@expressots/core/next";
+import type {
+    PatchRequestDTO,
+    PatchResponseDTO,
+} from "./patch.dto";
+
+// One per application: a use case keeps no per-request state.
+@provideSingleton()
+export class PatchUseCase {
+    execute(id: number, payload: PatchRequestDTO): PatchResponseDTO {
+        return { message: \`Patch \${id}\`, ...payload };
+    }
+}
+",
+}
+`;
+
+exports[`g service in a v5 project writes a put route 1`] = `
+{
+  "controller": "import { PUT, controller, inject } from "@expressots/core/next";
+import { PutUseCase } from "./put.usecase";
+import {
+    PutParamsSchema,
+    PutRequestSchema,
+    type PutParamsDTO,
+    type PutRequestDTO,
+    type PutResponseDTO,
+} from "./put.dto";
+
+@controller("/order/put")
+export class PutController {
+    private readonly put = inject(PutUseCase);
+
+    @PUT("/:id", { params: PutParamsSchema, body: PutRequestSchema })
+    execute({
+        params,
+        body,
+    }: {
+        params: PutParamsDTO;
+        body: PutRequestDTO;
+    }): PutResponseDTO {
+        return this.put.execute(params.id, body);
+    }
+}
+",
+  "dto": "import { z } from "zod";
+
+/** \`/:id\`: the id, as a positive whole number. */
+export const PutParamsSchema = z.object({
+    id: z.coerce.number().int().positive(),
+});
+export type PutParamsDTO = z.infer<typeof PutParamsSchema>;
+
+/** What the request body may contain. A property the schema does not list is refused with 400. */
+export const PutRequestSchema = z.strictObject({});
+export type PutRequestDTO = z.infer<typeof PutRequestSchema>;
+
+export interface PutResponseDTO {
+    message: string;
+}
+",
+  "usecase": "import { provideSingleton } from "@expressots/core/next";
+import type {
+    PutRequestDTO,
+    PutResponseDTO,
+} from "./put.dto";
+
+// One per application: a use case keeps no per-request state.
+@provideSingleton()
+export class PutUseCase {
+    execute(id: number, payload: PutRequestDTO): PutResponseDTO {
+        return { message: \`Put \${id}\`, ...payload };
+    }
+}
+",
+}
+`;
+
+exports[`g service in a v5 project writes the slice in a feature folder, the module, and the createApp entry: controller 1`] = `
+"import { POST, StatusCode, controller, inject } from "@expressots/core/next";
+import { CreateUseCase } from "./create.usecase";
+import {
+    CreateRequestSchema,
+    type CreateRequestDTO,
+    type CreateResponseDTO,
+} from "./create.dto";
+
+@controller("/user/create")
+export class CreateController {
+    private readonly create = inject(CreateUseCase);
+
+    @POST("/", { body: CreateRequestSchema, status: StatusCode.Created })
+    execute({ body }: { body: CreateRequestDTO }): CreateResponseDTO {
+        return this.create.execute(body);
+    }
+}
+"
+`;
+
+exports[`g service in a v5 project writes the slice in a feature folder, the module, and the createApp entry: dto 1`] = `
+"import { z } from "zod";
+
+/** What the request body may contain. A property the schema does not list is refused with 400. */
+export const CreateRequestSchema = z.strictObject({});
+export type CreateRequestDTO = z.infer<typeof CreateRequestSchema>;
+
+export interface CreateResponseDTO {
+    message: string;
+}
+"
+`;
+
+exports[`g service in a v5 project writes the slice in a feature folder, the module, and the createApp entry: usecase 1`] = `
+"import { provideSingleton } from "@expressots/core/next";
+import type {
+    CreateRequestDTO,
+    CreateResponseDTO,
+} from "./create.dto";
+
+// One per application: a use case keeps no per-request state.
+@provideSingleton()
+export class CreateUseCase {
+    execute(payload: CreateRequestDTO): CreateResponseDTO {
+        return { message: "Create", ...payload };
+    }
+}
+"
+`;
+
+exports[`single-file schematics in a v5 project writes each in v5 code 1`] = `
+{
+  "controller": "import { GET, controller } from "@expressots/core/next";
+
+@controller("/order/status")
+export class StatusController {
+    @GET("/")
+    execute(): { message: string } {
+        return { message: "Status" };
+    }
+}
+",
+  "dto": "import { z } from "zod";
+
+/** What the request body may contain. A property the schema does not list is refused with 400. */
+export const FilterRequestSchema = z.strictObject({});
+export type FilterRequestDTO = z.infer<typeof FilterRequestSchema>;
+
+export interface FilterResponseDTO {
+    message: string;
+}
+",
+  "entity": "export interface Invoice {
+    id: number;
+}
+",
+  "event": "/** Published with inject(EventEmitter).emit(new OrderPlaced(...)). */
+export class OrderPlaced {
+    readonly timestamp = new Date();
+}
+",
+  "guard": "import type { Guard } from "@expressots/core/next";
+
+/**
+ * List it in a route's \`guards\`, or in createApp()'s. \`false\` refuses the
+ * request: 401 without a caller, 403 with one.
+ */
+export const ownerGuard: Guard = {
+    name: "ownerGuard",
+    check(context) {
+        return context.principal !== undefined;
+    },
+};
+",
+  "handler": "import { onEvent, type EventHandler } from "@expressots/core/next";
+import { OrderPlaced } from "./order-placed.event";
+
+/** Handles OrderPlaced. List it in a module's createModule([...]). */
+@onEvent(OrderPlaced, { priority: 5 })
+export class OrderPlacedHandler implements EventHandler<OrderPlaced> {
+    handle(event: OrderPlaced): void {
+        console.log("OrderPlaced", event);
+    }
+}
+",
+  "interceptor": "import {
+    provideSingleton,
+    type Interceptor,
+    type InterceptorContext,
+} from "@expressots/core/next";
+
+/** Runs around each handler it is listed for, in createApp() or a route's options. */
+@provideSingleton()
+export class AuditInterceptor implements Interceptor {
+    async intercept(
+        context: InterceptorContext,
+        next: () => Promise<unknown>,
+    ): Promise<unknown> {
+        return next();
+    }
+}
+",
+  "module": "import { createModule } from "@expressots/core/next";
+
+// List controllers and @onEvent handlers here, then add ShippingModule to createApp([...]) in src/app.ts.
+export const ShippingModule = createModule([]);
+",
+  "provider": "import { provideSingleton } from "@expressots/core/next";
+
+// One per application. Use @provide() only if it keeps per-request state.
+@provideSingleton()
+export class CacheProvider {}
+",
+  "usecase": "import { provideSingleton } from "@expressots/core/next";
+
+// One per application: a use case keeps no per-request state.
+@provideSingleton()
+export class ArchiveUseCase {
+    execute(): string {
+        return "Archive";
+    }
+}
+",
+}
+`;
