@@ -21,6 +21,7 @@ Each project maps to one guide or feature doc. Clone the repo, open the folder, 
 | [13-micro-api](./13-micro-api/)                   | Micro API template                  | [Micro API](https://doc.expresso-ts.com/docs/guides/micro-api)                                                                       |
 | [14-interceptors](./14-interceptors/)             | AOP interceptors                    | [Interceptors](https://doc.expresso-ts.com/docs/features/interceptors)                                                               |
 | [15-openapi-studio](./15-openapi-studio/)         | OpenAPI + Studio                    | [OpenAPI](https://doc.expresso-ts.com/docs/features/openapi), [Studio](https://doc.expresso-ts.com/docs/studio/overview)             |
+| [16-oauth-login](./16-oauth-login/)               | OAuth2/OIDC social login, PKCE      | [Authentication](https://doc.expresso-ts.com/docs/guides/authentication)                                                             |
 
 ## Requirements
 

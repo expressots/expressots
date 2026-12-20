@@ -1,0 +1,76 @@
+{
+  "name": "@expressots/auth",
+  "version": "4.5.2",
+  "description": "OAuth2/OIDC authorization-code login (with PKCE) for ExpressoTS, integrated with the guard framework",
+  "author": "Richard Zampieri <richard.zampieri@expresso-ts.com>",
+  "main": "./lib/cjs/index.js",
+  "types": "./lib/cjs/types/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./lib/esm/types/index.d.ts",
+        "default": "./lib/esm/index.mjs"
+      },
+      "require": {
+        "types": "./lib/cjs/types/index.d.ts",
+        "default": "./lib/cjs/index.js"
+      }
+    }
+  },
+  "files": [
+    "README.md",
+    "LICENSE.md",
+    "lib/**/*"
+  ],
+  "license": "MIT",
+  "homepage": "https://expresso-ts.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/expressots/expressots.git",
+    "directory": "packages/auth"
+  },
+  "bugs": {
+    "url": "https://github.com/expressots/expressots/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "keywords": [
+    "expressots",
+    "oauth2",
+    "oidc",
+    "pkce",
+    "authentication",
+    "google-login",
+    "github-login",
+    "typescript-framework"
+  ],
+  "scripts": {
+    "clean": "node scripts/rm.js lib",
+    "copy": "node scripts/copy.js package.json README.md lib",
+    "build": "npm run clean && npm run build:cjs && npm run build:esm && npm run copy",
+    "build:cjs": "tsc -p tsconfig.cjs.json",
+    "build:esm": "node scripts/build-esm.js",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "format": "prettier --write \"src/**/*.ts\" --cache",
+    "lint": "eslint \"src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
+    "lint:fix": "eslint \"src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/jest": "30.0.0",
+    "@types/node": "20.19.43",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "globals": "17.15.0",
+    "jest": "30.5.2",
+    "prettier": "3.10.1",
+    "ts-jest": "29.4.15",
+    "typescript": "5.5.3",
+    "typescript-eslint": "8.74.0"
+  }
+}
