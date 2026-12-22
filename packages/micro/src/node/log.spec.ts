@@ -150,7 +150,8 @@ describe("serve() in production", () => {
       `serve(micro(), { port: 70000 }).catch(() => undefined); setTimeout(() => Promise.reject(new Error("other")), 50);`,
     ).ended;
     expect(other.code).toBe(1);
-    expect(other.out).toContain("Error: other\n    at");
+    // Node prints this one itself, which on Windows ends its lines with \r\n.
+    expect(other.out).toMatch(/Error: other\r?\n {4}at/);
   });
 
   it("follows the application's environment, not NODE_ENV alone", async () => {
