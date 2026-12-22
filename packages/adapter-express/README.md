@@ -54,6 +54,32 @@ void bootstrap(App); // starts on process.env.PORT or 3000
 
 `bootstrap()` builds the container, runs the `AppExpress` lifecycle hooks (`globalConfiguration`, `configureServices`, `postServerInitialization`), starts the HTTP server, and wires graceful shutdown on SIGINT / SIGTERM.
 
+## Behind a v5 application
+
+While an application moves to the v5 preview a module at a time, `getRequestListener()` starts the v4 half without a port, and v5's `serve()` hands it every request no v5 route matches. In `src/main.ts`:
+
+```typescript
+import { loadEnvSync } from "@expressots/core";
+import { serve } from "@expressots/micro/node";
+import { App, app } from "./app"; // App extends AppExpress; app is createApp([...])
+
+loadEnvSync();
+
+async function main() {
+  const v4 = new App();
+  const fallback = await v4.getRequestListener();
+  const stop = () => app.stop().finally(() => v4.stop());
+
+  await serve({ ...app, stop }, { port: process.env.PORT ?? 3000, fallback });
+}
+void main();
+```
+
+- It runs all that `bootstrap(App)` runs except reading `.env` files (`loadEnvSync()` does that), and rejects with the same errors, before `serve()` opens a port. `postServerInitialization()` runs before the server exists: `getHttpServer()` throws there, so attach WebSockets to the server `serve()` returns.
+- `serve()` handles the signals. It knows only the v5 half, so without the `stop` line no v4 `shutdown()` or `serverShutdown()` runs. `v4.stop()` gives those hooks no `signal`.
+- Studio is `serve()`'s too, so `setStudio()` has no effect here.
+- The application starts once: a second call returns the same listener, and a later `listen()` opens a port for the application that is already started.
+
 ## Requirements
 
 - Express 5 (the adapter targets the Express 5 API; body parsing uses the Express 5 native parsers)

@@ -161,7 +161,7 @@ Next: expressots upgrade --write
 ```
 
 - `changes` holds what the ready modules become, by file: `{ "file", "edits": [{ "line", "old", "new" }] }`, in whole lines at their v4 numbers. `old` is empty where lines are only added.
-- `unfinished` on a ready module lists the files `changes` leaves part v4. After PR 3 it is the application class's file; PR 4 empties it.
+- `unfinished` on a ready module lists the files `changes` leaves part v4. While another module stays, that is the application class's file; once all are ready there is none. A change with `created` is a new file, and `written` lists the files `--write` changed.
 - A module's `status` is `ready`, `written`, `blocked` or `v5`.
 - A finding has one of two levels. `blocked`: the module stays on v4. `changed`: rewritten, and a caller may notice.
 - A failure to run is `{ "ok": false, "error": { "name": "UpgradeError", "message", "fix" } }`, as `check --json` does.
@@ -315,8 +315,12 @@ void serve(app, { port: Number(process.env.PORT ?? 3000) });
 ```
 
 - `src/env.ts` holds v4's `loadEnvSync()` call. It must be the first import: `createApp()` runs when `app.ts` is imported, and a provider that reads `process.env` would get `undefined` (checked).
-- Body parsing goes, since v5 parses on demand. Its `limit` becomes `maxBodySize`: v5's default is 1 MiB, the `api` preset's is 10 MB. Compression and request logging go with finding `middleware-dropped`.
-- Without `problemJson: true`, finding `error-shape`: errors become problem documents.
+- Body parsing goes, since v5 parses on demand. Its `limit` becomes `maxBodySize`: v5's default is 1 MiB, the `api` preset's is 10 MB, and `parse()` alone reads 100 KB in v4, which is written out. An application that never calls `parse()` reads no body in v4: finding `body-parsing`. Compression and request logging go with finding `middleware-dropped`.
+- Finding `error-shape`, always: without `problemJson: true` errors become problem documents, and with it those lose the members `code` and `error` that v4 adds.
+- `cors({ origin: "*" })` stands for the `api` preset's CORS, which let every site call with the caller's cookies. Without the `cors` package installed v4 sends no CORS header, and `cors()` is left out.
+- `check` of v5 does not run `main.ts`, so `--write` loads `src/env.ts` before it.
+- Files that name the class, as tests do, name `app` instead.
+- v4's authenticator class stays in its file, named by a `changed` finding. Once it is deleted, a second `--write` takes the packages and settings only it needed.
 - With an authenticator, `createApp()` gets `guards: [requireAuth()]` and each route v4 left open gets `public: true`. Behaviour stays the same, and a route added later is denied by default ([question 6](#7-decisions)).
 
 ### Reported: the RFC's list
@@ -343,6 +347,7 @@ Each message is preceded by its place, and each fix ends with "Then run upgrade 
 | `unvalidated-body` | blocked | `@body() dto: Credentials` is not checked. In v5 a body without a schema is `unknown`.                     | Use `@validatedBody(CredentialsSchema)`. A schema that fits: `z.object({ email: z.string(), password: z.string() })`.                      |
 | `class-schema`     | blocked | `CreateUserDTO` is validated by class-validator, which is not a Standard Schema.                           | Write it as a zod or valibot schema.                                                                                                       |
 | `empty-get`        | blocked | `GET /api/users/:id` can return `undefined` or `null`. v4 answers 404, v5 204 or 200.                      | `throw new AppError("No such user", StatusCode.NotFound)`.                                                                                 |
+| `body-parsing`     | changed | v4 is not told to read JSON bodies, so a route that takes one refuses them. v5 reads them.                 | Nothing, if they should be read.                                                                                                           |
 | `string-html`      | changed | `GET /api/hello` returns a string. v4 sends it as `text/html`, v5 as `text/plain`.                         | If it is HTML, `return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.                                   |
 | `string-token`     | blocked | `@inject("IPermissionService")`: v5 has no string tokens.                                                  | `export const PERMISSIONS = token<IPermissionService>("PERMISSIONS")`, and `{ provide: PERMISSIONS, useClass: ... }` in a module.          |
 | `event-options`    | blocked | `@OnEvent(E, { retry: 3 })`: v5 has only `priority`. Also `@When`, `@OnEvents`, `emitAndWait`, `emitMany`. | Retry inside `handle()` or use a queue; test the condition in `handle()`; one `@onEvent` per event; `await emit()`.                        |

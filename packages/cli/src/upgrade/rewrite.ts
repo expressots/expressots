@@ -2,11 +2,13 @@
  * What the modules that can move become in v5: injection, providers,
  * modules, events and life cycle here, controllers in `routes.ts`, guard and
  * interceptor classes in `guards.ts`. Each rewrite makes text edits; none is
- * written, and `proof.ts` checks them together. The application class stays
- * as it is for now, and {@link Rewrite.unfinished} names its file.
+ * written, and `proof.ts` checks them together. Once every module moves, the
+ * application does too, in `application.ts`; until then
+ * {@link Rewrite.unfinished} names its file.
  */
 
 import type TS from "typescript";
+import { type Application, ApplicationRewrite } from "./application";
 import type { ClassRules, Report } from "./class-rules";
 import { type Class, type Classes, PROVIDE, type Token } from "./classes";
 import { type Comment, FileEdits } from "./edits";
@@ -30,7 +32,13 @@ export interface Moving {
 export interface Around {
 	/** The class that extends `AppExpress`. */
 	app: Class;
-	/** Whether the application knows its callers, in v4 or in v5. */
+	/** What the application becomes, once every module moves. */
+	application?: Application;
+	/** v4's authenticator, which is not rewritten and which v5 cannot make. */
+	authProvider?: Class;
+	/** For what concerns every module. */
+	report: Report;
+	/** Whether the application denies by default, so an open route says so. */
 	authenticates: boolean;
 	/** Every class of a module, whether it moves or not. */
 	reached: ReadonlySet<Class>;
@@ -80,6 +88,8 @@ export interface FilePlan {
 	reused: Set<string>;
 	/** Uses that now go through v5's import, with no edit of their own. */
 	moved: Set<TS.Node>;
+	/** Ranges whose text is gone: an import only they used goes too. */
+	removed: Array<[start: number, end: number]>;
 	report: Report;
 }
 
@@ -88,6 +98,9 @@ export class Rewrite {
 	private readonly moving = new Set<Class>();
 	/** Files of the modules that `edits` does not bring to v5 all the way. */
 	readonly unfinished = new Set<TS.SourceFile>();
+	/** New files, by name, and edits of files that only name the application. */
+	created: ReadonlyMap<string, string> = new Map();
+	private renamed: ReadonlyMap<TS.SourceFile, FileEdits> = new Map();
 	/** A class could not be rewritten, so its names of v4's are left. */
 	private isRefused = false;
 	private readonly routes: Routes;
@@ -121,14 +134,32 @@ export class Rewrite {
 			}
 		}
 		for (const call of this.around.combined) this.combine(call);
+		const { application } = this.around;
+		if (application) {
+			const app = new ApplicationRewrite(
+				this.p,
+				this.around.app,
+				application,
+				this,
+			);
+			app.run();
+			this.created = app.created;
+			this.renamed = app.renamed;
+		}
 		for (const [file, plan] of this.plans) this.imports(file, plan);
 		const edits = new Map<TS.SourceFile, FileEdits>();
 		for (const [file, plan] of this.plans)
 			if (!plan.edits.isEmpty) edits.set(file, plan.edits);
+		for (const [file, edit] of this.renamed) edits.set(file, edit);
 		return edits;
 	}
 
-	private plan(node: TS.Node, report: Report): FilePlan {
+	/** What a file becomes so far, if anything. */
+	planned(file: TS.SourceFile): FilePlan | undefined {
+		return this.plans.get(file);
+	}
+
+	plan(node: TS.Node, report = this.around.report): FilePlan {
 		const file = node.getSourceFile();
 		let plan = this.plans.get(file);
 		if (!plan)
@@ -141,6 +172,7 @@ export class Rewrite {
 					packages: new Map(),
 					reused: new Set(),
 					moved: new Set(),
+					removed: [],
 					report,
 				}),
 			);
@@ -269,6 +301,8 @@ export class Rewrite {
 			plan.edits.replace(parent.name.end, parent.type.end, "");
 		const missing = this.unlisted(module);
 		const list = call.arguments[0] && p.valueOf(call.arguments[0]);
+		if (list && ts.isArrayLiteralExpression(list))
+			this.withoutProvider(list, module.report);
 		if (missing.length > 0 && list && ts.isArrayLiteralExpression(list))
 			this.list(list, missing, module.report);
 	}
@@ -318,6 +352,26 @@ export class Rewrite {
 		);
 	}
 
+	/** v5 gets its own authenticator, and must not make v4's. */
+	private withoutProvider(
+		list: TS.ArrayLiteralExpression,
+		report: Report,
+	): void {
+		const { authProvider } = this.around;
+		const { elements } = list;
+		const index = elements.findIndex(
+			(one) => authProvider && this.p.classOf(one) === authProvider,
+		);
+		if (index < 0) return;
+		const plan = this.plan(list, report);
+		const next = elements[index + 1];
+		const before = elements[index - 1];
+		const start = next || !before ? elements[index].getStart() : before.end;
+		const end = next ? next.getStart() : elements[index].end;
+		plan.edits.replace(start, end, "");
+		plan.removed.push([start, end]);
+	}
+
 	private list(
 		list: TS.ArrayLiteralExpression,
 		missing: ReadonlyArray<Class>,
@@ -337,7 +391,7 @@ export class Rewrite {
 	}
 
 	/** A class of the project by its name in a file, which imports it if it does not yet. */
-	private imported(node: Class, file: TS.SourceFile, plan: FilePlan): string {
+	imported(node: Class, file: TS.SourceFile, plan: FilePlan): string {
 		const { p } = this;
 		const { ts } = p;
 		const name = p.name(node);
@@ -834,10 +888,11 @@ export class Rewrite {
 		// Code beside the classes moves with them, unless the file also has
 		// a class that stays.
 		const staying =
-			around.app.getSourceFile() === file
+			around.app.getSourceFile() === file && !around.application
 				? around.app
 				: this.classes.all.find(
 						(node) =>
+							node !== around.app &&
 							node.getSourceFile() === file &&
 							!this.moving.has(node),
 					);
@@ -870,9 +925,19 @@ export class Rewrite {
 			if (becomes === undefined || p.ts.isExportSpecifier(node.parent)) {
 				if (PLAIN.has(name)) continue;
 				this.unfinished.add(file);
+				if (this.isRefused || !moves(node)) continue;
 				// A type of v4's in v5 code is seen when it is compiled. A value
 				// would run.
-				if (!this.isRefused && moves(node) && !this.isType(node))
+				if (this.isType(node)) {
+					if (around.application)
+						plan.report(
+							"blocked",
+							"unknown-code",
+							node,
+							`${name} is a type of v4's, which has no v5 form upgrade knows.`,
+							"Take it out, or write the type the code needs in its place.",
+						);
+				} else
 					plan.report(
 						"blocked",
 						"unknown-code",
@@ -915,14 +980,64 @@ export class Rewrite {
 			);
 			return;
 		}
-		// One that was not used goes only where its name is needed.
+		const swept = this.swept(file, plan);
+		// One that was not used goes where its name is needed, and with the
+		// application: it would keep v4's packages for nothing.
 		this.writeImports(file, plan, (node) =>
 			used.has(node)
 				? !left.has(node)
-				: p.ts.isImportSpecifier(node) &&
-					plan.needs.has(node.name.text) &&
-					p.origin(node.name)?.api === "v4",
+				: swept.has(node) ||
+					(p.ts.isImportSpecifier(node) &&
+						(around.application !== undefined ||
+							plan.needs.has(node.name.text)) &&
+						p.origin(node.name)?.api === "v4"),
 		);
+	}
+
+	/** Imports of other packages and files that only removed text used. */
+	private swept(file: TS.SourceFile, plan: FilePlan): Set<TS.Node> {
+		const { p } = this;
+		const { ts } = p;
+		const found = new Set<TS.Node>();
+		if (plan.removed.length === 0) return found;
+		const uses = new Map<string, boolean>();
+		p.walk(file, (node) => {
+			if (ts.isImportDeclaration(node)) return false;
+			if (!ts.isIdentifier(node)) return;
+			const at = node.getStart();
+			const isGone = plan.removed.some(
+				([start, end]) => start <= at && at < end,
+			);
+			uses.set(node.text, isGone && (uses.get(node.text) ?? true));
+		});
+		for (const { importClause } of this.importsOf(file)) {
+			const named = importClause!.namedBindings;
+			const nodes = named
+				? ts.isNamedImports(named)
+					? [...named.elements]
+					: [named]
+				: [importClause!];
+			for (const node of nodes) {
+				const { name } = node;
+				if (
+					name &&
+					uses.get(name.text) &&
+					!plan.reused.has(name.text) &&
+					p.origin(name)?.api !== "v4"
+				)
+					found.add(node);
+			}
+		}
+		return found;
+	}
+
+	/** `.js` where the file's own imports have it, as ESM wants. */
+	suffix(file: TS.SourceFile): string {
+		return this.importsOf(file).some(({ moduleSpecifier }) =>
+			/^\.\.?\/.*\.js$/.test((moduleSpecifier as TS.StringLiteral).text),
+		)
+			? ".js"
+			: "";
 	}
 
 	private writeImports(
@@ -967,8 +1082,15 @@ export class Rewrite {
 			...(into.length > 0
 				? [this.declaration(into, V5, plan, model)]
 				: []),
-			...[...plan.packages].map(([name, from]) =>
-				this.declaration([name], from, plan, model),
+			...[...new Set(plan.packages.values())].map((from) =>
+				this.declaration(
+					[...plan.packages.keys()]
+						.filter((name) => plan.packages.get(name) === from)
+						.sort(),
+					from,
+					plan,
+					model,
+				),
 			),
 			...this.classImports(file, plan, model),
 		];
@@ -981,10 +1103,10 @@ export class Rewrite {
 					? named.elements
 					: named
 						? [named]
-						: [];
+						: [clause];
 			const goes = elements.map(isGone);
 			if (!goes.includes(true)) continue;
-			if (!goes.includes(false) && clause.name) {
+			if (!goes.includes(false) && named && clause.name) {
 				edits.replace(clause.name.end, clause.end, "", { above });
 				continue;
 			}
@@ -1063,12 +1185,7 @@ export class Rewrite {
 		plan: FilePlan,
 		model: TS.ImportDeclaration | undefined,
 	): Array<string> {
-		// With .js where the file's own imports have it, as ESM wants.
-		const suffix = this.importsOf(file).some(({ moduleSpecifier }) =>
-			/^\.\.?\/.*\.js$/.test((moduleSpecifier as TS.StringLiteral).text),
-		)
-			? ".js"
-			: "";
+		const suffix = this.suffix(file);
 		return [...plan.classes].map(([name, { from, isDefault }]) => {
 			const path = specifier(file.fileName, from.fileName) + suffix;
 			const line = this.declaration([name], path, plan, model);
