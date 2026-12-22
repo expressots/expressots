@@ -9,11 +9,11 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 - Layout: a feature folder with `x.controller.ts`, `verb-x.usecase.ts`, `x.dto.ts`, `x.entity.ts`, `x.repository.ts`, `x.module.ts`; infrastructure in `src/providers/x.provider.ts`.
 - A use case, repository or provider is `@provideSingleton()` (one per application) unless it keeps per-request state (`@provide()`). No module lists it. Get dependencies with `inject(Class)` in a field. Values use a typed token, `token<string>("NAME")`, listed in a module: `{ provide: NAME, useValue }`.
 - A module: `export const XModule = createModule([XController, XHandler])`, added to `createApp([...])` in `src/app.ts`.
-- A route: `@GET("/:id", { params, query, body, headers, status, guards, interceptors, public })`. Schemas are zod. The handler takes one object, `{ body, params, query, headers, cookies, principal, request, env }`, and returns the response: a value as JSON, a `Response`, or `undefined` for 204.
+- A route: `@GET("/:id", { params, query, body, headers, status, guards, interceptors, public })`. Schemas are zod. The handler takes one object, `{ body, params, query, headers, cookies, principal, request, env }`, and returns the response: a value as JSON, a `Response`, or `undefined` for 204. With `status: 204` (205, 304) a returned value is dropped.
 - Errors: `throw new AppError(message, StatusCode.NotFound)`.
 - **Every route needs a caller** (`guards: [requireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
 - To read `principal`, the route names a guard: `guards: [requireAuth<Account>()]` or `Roles.require<Account>("admin")`. Without one it does not compile.
-- Do not keep request data on `this` in a controller: it is frozen.
+- Do not keep state in a controller's fields: it is one frozen instance for all requests, and a mutable array, object, `Map` or `Set` in a field stops the start (EXP1010). Use a local variable or a provider.
 - Side effects (connecting to a database) go in `bootstrap()`, not a constructor. Read a secret there too, once, and throw if it is missing: never write a fallback value. `src/auth/token.authenticator.ts` does this for `ADMIN_TOKEN` and `MEMBER_TOKEN` (`.env`, at least 32 bytes each).
 - Events: a class, published with `inject(EventEmitter).emit(new Event(...))`; handled by a class marked `@onEvent(Event)` with `handle(event)`, listed in a module.
 
@@ -44,6 +44,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 | EXP1007 | A guarded route, no authenticator                                      | `createApp(..., { authenticate })`                                                          |
 | EXP1008 | An `@onEvent` handler made per request                                 | Remove `@provide()` from it                                                                 |
 | EXP1009 | Two routes answer the same request                                     | Change one path, or merge the two handlers                                                  |
+| EXP1010 | A controller field requests could change                               | Use a local variable or a singleton provider; `Object.freeze()` a constant                  |
 | EXP2005 | 401: no authenticated caller                                           | Send a valid Bearer token, or mark the route public                                         |
 | EXP2006 | 403: the caller lacks a role                                           | Check the route's guards                                                                    |
 | EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`                                                     |

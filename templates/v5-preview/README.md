@@ -68,7 +68,7 @@ curl localhost:3000/api/admin/metrics -H "authorization: Bearer $ADMIN_TOKEN"   
 
 Change a handler's type so it no longer fits its route, for example `params: { id: string }` on `GET /users/:id`, and the compiler stops with `TS1241`. Read `principal` in a route with no guard of its own, and it does not compile either.
 
-**Scopes, as in v4.** `@provide()` makes an instance per request; `@provideSingleton()` makes one for the application, which suits use cases, repositories and providers that keep no per-request state. A controller lives once per application unless it injects something made per request, and is then frozen: keep a caller's data in the handler, not on `this`.
+**Scopes, as in v4.** `@provide()` makes an instance per request; `@provideSingleton()` makes one for the application, which suits use cases, repositories and providers that keep no per-request state. A controller lives once per application unless it injects something made per request, and is then frozen: keep a caller's data in the handler, not on `this`. A field that holds a mutable array, object, `Map` or `Set` stops the start (EXP1010).
 
 ## In Studio
 

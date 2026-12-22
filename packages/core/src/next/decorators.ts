@@ -74,7 +74,9 @@ export interface ControllerOptions {
    * One instance per application, or one per request. Left out, the
    * controller lives once per application unless something it injects is
    * created per request; once per application, it is frozen, so a handler
-   * cannot keep one caller's data on it for the next.
+   * cannot keep one caller's data on it for the next, and a field that
+   * holds a mutable array, object, `Map` or `Set` stops the start (EXP1010).
+   * Neither reaches a `#private` field: keep no state in one.
    */
   scope?: Scope;
   /**
