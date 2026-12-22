@@ -93,6 +93,8 @@ export interface AppReading {
 	middleware: Map<string, string>;
 	/** The largest body v4 reads, in bytes. Nothing where it is not told to read any. */
 	bodyLimit?: number;
+	/** Which bodies v4 is told to read. */
+	parsed: { json: boolean; forms: boolean };
 	start?: Start;
 }
 
@@ -102,6 +104,7 @@ export class AppRules {
 	private readonly reading: AppReading = {
 		prefix: "",
 		middleware: new Map(),
+		parsed: { json: false, forms: false },
 	};
 	private problemJson = false;
 
@@ -145,14 +148,17 @@ export class AppRules {
 				`upgrade cannot find the modules of ${this.p.name(this.app)}.`,
 				"List them in this.configContainer([UserModule, …]).",
 			);
-		if (!this.problemJson)
-			this.report(
-				"changed",
-				"error-shape",
-				this.app,
-				"Errors are answered as `{ code, error }`. They will be problem documents (application/problem+json).",
-				"To make the change in v4 first, call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices().",
-			);
+		this.report(
+			"changed",
+			"error-shape",
+			this.app,
+			this.problemJson
+				? "Error documents lose the members `code` and `error`, which say `status` and `detail` again. Validation errors gain `in`, and guards refuse with another `detail`."
+				: "Errors are answered as `{ code, error }`. They will be problem documents (application/problem+json).",
+			this.problemJson
+				? "Let clients read `status`, and `errorCode` where there is one."
+				: "To make most of the change in v4 first, call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices().",
+		);
 		this.main();
 		if (this.dropped.length > 0)
 			this.report(
@@ -536,13 +542,20 @@ export class AppRules {
 			string,
 			unknown
 		>;
-		const limits = [json, urlencoded].map((one) =>
-			one === UNKNOWN || value === UNKNOWN
-				? undefined
-				: isObject(one) && "limit" in one
-					? bytesOf(one.limit)
-					: V4_BODY_LIMIT,
-		);
+		this.reading.parsed = {
+			json: json !== false,
+			forms: urlencoded !== false,
+		};
+		const limits = [json, urlencoded]
+			.filter((one) => one !== false)
+			.map((one) =>
+				one === UNKNOWN || value === UNKNOWN
+					? undefined
+					: isObject(one) && "limit" in one
+						? bytesOf(one.limit)
+						: V4_BODY_LIMIT,
+			);
+		if (limits.length === 0) return;
 		if (limits.includes(undefined))
 			this.report(
 				"blocked",
@@ -720,17 +733,33 @@ export class AppRules {
 				`${what}: ${list(missing)}. v5 has none, so upgraded routes would answer without ${missing.length > 1 ? "them" : "it"}.`,
 				`Do it in your proxy, or write (request, ctx, next) middleware for createApp(..., { middleware }). Then run upgrade again with --without ${missing.map(({ name }) => slug(name)).join(",")}.`,
 			);
-		for (const { name, v5 } of replaced)
-			this.reading.middleware.set(name, v5!);
+		// v4 goes without what is not installed. Calls from other origins
+		// stay refused then: the upgrade must not open them.
+		const isClosed = replaced.some(
+			({ name }) => name === "cors" && !this.p.hasPackage("cors"),
+		);
+		const used = replaced.filter(
+			({ name }) => !(isClosed && name === "cors"),
+		);
+		const notes = used.flatMap(({ name, note }) => [DIFFERS[name], note]);
+		if (isClosed)
+			notes.push(
+				"The cors package is not installed, so v4 sends no CORS header, and cors() is left out. To let pages of other origins read the answers, add cors({ origin }).",
+			);
+		for (const { name, v5 } of used) this.reading.middleware.set(name, v5!);
 		if (replaced.length > 0)
 			this.report(
 				"changed",
 				"express-middleware",
 				node,
-				`${what}: ${list(replaced)}. ${replaced.map(({ name }) => V5_MIDDLEWARE[name]).join(" and ")} of ${MIDDLEWARE_ENTRY} will do it. ${replaced
-					.flatMap(({ name, note }) => [DIFFERS[name], note])
+				[
+					`${what}: ${list(replaced)}.`,
+					used.length > 0 &&
+						`${used.map(({ name }) => V5_MIDDLEWARE[name]).join(" and ")} of ${MIDDLEWARE_ENTRY} will do it.`,
+					...notes,
+				]
 					.filter(Boolean)
-					.join(" ")}`,
+					.join(" "),
 				"Compare the response headers before and after, above all if you pass options.",
 			);
 	}

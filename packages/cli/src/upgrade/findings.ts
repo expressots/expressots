@@ -15,6 +15,7 @@ export type Rule =
 	| "agents-file"
 	| "app-hook"
 	| "auth-provider"
+	| "body-parsing"
 	| "class-schema"
 	| "controller-state"
 	| "empty-get"

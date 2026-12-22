@@ -223,6 +223,32 @@ class Upgrade {
 			this.authenticator(slice, rules, facts);
 		}
 		this.unlistedControllers();
+		this.bodies(app);
+	}
+
+	/** v5 reads a route's body without being told; v4 has to be. */
+	private bodies(app: Class): void {
+		const { json, forms } = this.reading.parsed;
+		if (json && forms) return;
+		const { p } = this;
+		const reader = this.slices
+			.flatMap(({ classes }) => [...classes])
+			.flatMap((node) => [...node.members])
+			.find(
+				(member) =>
+					p.ts.isMethodDeclaration(member) &&
+					member.parameters.some(
+						(one) => p.v4(one, "validatedBody", "body").length > 0,
+					),
+			);
+		if (reader)
+			this.reporter("*")(
+				"changed",
+				"body-parsing",
+				app,
+				`v4 is not told to read ${json ? "form" : forms ? "JSON" : "any"} bodies, so a route that takes one refuses them. v5 reads JSON and forms where a route has a body schema.`,
+				"Nothing to do if they should be read. Else check content-type in an interceptor.",
+			);
 	}
 
 	/** Findings for a module, or for all of them (`"*"`). */

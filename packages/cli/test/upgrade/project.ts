@@ -39,7 +39,7 @@ export default config;
 			noImplicitAny: false,
 			strictPropertyInitialization: false,
 			skipLibCheck: true,
-			types: [],
+			types: ["node"],
 		},
 		include: ["src/**/*.ts", "test/**/*.ts"],
 	}),
@@ -49,6 +49,20 @@ import { App } from "./app";
 loadEnvSync();
 
 void bootstrap(App);
+`,
+};
+
+const MIDDLEWARE: Record<string, string> = {
+	cors: `module.exports = ({ origin }) => (req, res, next) => {
+	res.setHeader("access-control-allow-origin", origin === true ? req.headers.origin ?? "*" : origin);
+	next();
+};
+`,
+	helmet: `module.exports = () => (req, res, next) => {
+	res.setHeader("x-content-type-options", "nosniff");
+	res.setHeader("strict-transport-security", "max-age=31536000; includeSubDomains");
+	next();
+};
 `,
 };
 
@@ -80,6 +94,7 @@ export class App extends AppExpress {
     }
     async configureServices(): Promise<void> {
         this.Middleware.setErrorHandler({ problemJson: true });
+        this.Middleware.parse();
         ${hooks.configure ?? ""}
     }
 }
@@ -91,6 +106,8 @@ export function project(
 	files: Record<string, string>,
 	from?: string,
 	common: Record<string, string> = COMMON,
+	/** Read the packages as built, as an installed project does, to run it. */
+	isBuilt = false,
 ): string {
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), "expressots-upgrade-")),
@@ -110,7 +127,7 @@ export function project(
 	const { config } = ts.readConfigFile(tsconfig, ts.sys.readFile);
 	config.compilerOptions.paths = {
 		...config.compilerOptions.paths,
-		...SOURCES,
+		...(!isBuilt && SOURCES),
 	};
 	fs.writeFileSync(tsconfig, JSON.stringify(config));
 	const link = (name: string, target: string): void => {
@@ -122,8 +139,16 @@ export function project(
 	link("@expressots/core", CORE);
 	for (const name of ["adapter-express", "micro", "shared"])
 		link(`@expressots/${name}`, path.join(PACKAGES, name));
-	for (const name of ["zod", "typescript", "class-validator"])
+	for (const name of ["zod", "typescript", "class-validator", "@types/node"])
 		link(name, path.join(CORE, "node_modules", name));
+	link("tsx", path.resolve(__dirname, "../../node_modules/tsx"));
+	// v4 applies these only where they are installed. What stands for them
+	// here says on each answer that it ran.
+	for (const [name, text] of Object.entries(MIDDLEWARE)) {
+		const at = path.join(root, "node_modules", name);
+		fs.mkdirSync(at, { recursive: true });
+		fs.writeFileSync(path.join(at, "index.js"), text);
+	}
 	return root;
 }
 
@@ -140,11 +165,17 @@ export function run(
 	cwd: string,
 	options: { modules?: Array<string>; without?: Array<string> } = {},
 ): UpgradeReport["json"] {
-	return upgrade({
+	const { json } = upgrade({
 		cwd,
 		modules: options.modules ?? [],
 		without: options.without ?? [],
-	}).json;
+	});
+	return { ...json, findings: json.findings.filter(isOwn) };
+}
+
+/** Whether a finding is not the one every v4 application gets, whose documents also change. */
+function isOwn({ message }: Finding): boolean {
+	return !message.startsWith("Error documents lose");
 }
 
 /** `blocked empty-get`, in the report's order. */

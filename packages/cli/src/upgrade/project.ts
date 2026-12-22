@@ -149,6 +149,14 @@ export class Project {
 		return (this.zod ??= this.readZod());
 	}
 
+	/** Whether a package is installed, as v4 asks before it applies middleware. */
+	hasPackage(name: string): boolean {
+		for (let dir = this.root; ; dir = dirname(dir)) {
+			if (existsSync(join(dir, "node_modules", name))) return true;
+			if (dirname(dir) === dir) return false;
+		}
+	}
+
 	private readZod(): boolean {
 		const { ts, root } = this;
 		const isNamed =

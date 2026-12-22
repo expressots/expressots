@@ -45,32 +45,42 @@ export class ProjectFiles {
 		if (!file) return;
 		const edits = p.edit(file);
 		const all = this.dependencies(file);
+		const used = this.stillUsed(texts);
+		const isGone = ({ name }: { name: string }): boolean =>
+			name in V4_PACKAGES && !used.has(name);
 		const core = all.find(({ name }) => name === "@expressots/core");
-		if (core && !all.some(({ name }) => name === "@expressots/micro")) {
-			const text = core.property.initializer.getText(file);
+		const adds =
+			core && !all.some(({ name }) => name === "@expressots/micro")
+				? core
+				: undefined;
+		// Whether what is added after core ends the list, once the rest goes.
+		const isLast =
+			adds !== undefined &&
+			all
+				.filter(({ list }) => list === adds.list)
+				.slice(all.indexOf(adds) + 1)
+				.every(isGone);
+		if (adds) {
+			const text = adds.property.initializer.getText(file);
 			const version = /^"(file|link|portal):/.test(text)
 				? text.replace(/core(?=\/?"$)/, "micro")
 				: text;
 			this.add(
 				edits,
-				core.list,
-				core.property,
+				adds.list,
+				adds.property,
 				`"@expressots/micro": ${version}`,
+				isLast,
 			);
 		}
-		const used = this.stillUsed(texts);
 		for (const list of new Set(all.map((one) => one.list)))
 			this.remove(
 				edits,
 				list,
 				all
-					.filter(
-						(one) =>
-							one.list === list &&
-							one.name in V4_PACKAGES &&
-							!used.has(one.name),
-					)
+					.filter((one) => one.list === list && isGone(one))
 					.map(({ property }) => property),
+				isLast && list === adds?.list,
 			);
 		if (!edits.isEmpty) edited.set(file, edits);
 	}
@@ -237,6 +247,8 @@ export class ProjectFiles {
 		list: TS.ObjectLiteralExpression,
 		after: TS.ObjectLiteralElementLike,
 		text: string,
+		/** Whether what follows goes, so that this one ends the list. */
+		isLast = false,
 	): void {
 		const { file, newline } = edits;
 		const start = after.getStart(file);
@@ -251,7 +263,7 @@ export class ProjectFiles {
 		)![0];
 		edits.insert(
 			(comma ?? after.end) + beside.trimEnd().length,
-			`${newline}${edits.indent(start)}${text}${comma === undefined ? "" : ","}`,
+			`${newline}${edits.indent(start)}${text}${comma === undefined || isLast ? "" : ","}`,
 		);
 	}
 
@@ -260,6 +272,8 @@ export class ProjectFiles {
 		edits: FileEdits,
 		list: TS.ObjectLiteralExpression,
 		gone: ReadonlyArray<TS.PropertyAssignment>,
+		/** Whether the comma before the last ones is needed. */
+		keepsComma = false,
 	): void {
 		if (gone.length === 0) return;
 		const { file } = edits;
@@ -294,6 +308,7 @@ export class ProjectFiles {
 			// JSON has no comma after its last entry.
 			const kept = properties[first - 1];
 			if (
+				!keepsComma &&
 				kept &&
 				index === properties.length - 1 &&
 				comma === undefined

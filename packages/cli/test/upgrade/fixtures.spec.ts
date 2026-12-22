@@ -32,6 +32,8 @@ it.each(["application", "application-with-events"])(
 		]);
 		expect(rules(report.findings)).toEqual([
 			"changed agents-file",
+			// `expressots new` writes the preset that reads them.
+			"changed body-parsing",
 			"changed v4-test",
 		]);
 		expect(report).toMatchObject({
@@ -143,7 +145,8 @@ it("rewrites routes, guards and interceptors whole", () => {
 		"guard-status src/admin.controller.ts:29",
 		"guard-status src/admin.controller.ts:36",
 		"guard-status src/admin.controller.ts:42",
-		"auth-provider src/header-auth.provider.ts:9",
+		"body-parsing src/app.ts:15",
+		"auth-provider src/header-auth.provider.ts:8",
 		"legacy-decorators src/header-auth.provider.ts:8",
 		"param-type src/user.controller.ts:30",
 		"param-type src/user.controller.ts:36",
@@ -215,7 +218,7 @@ describe("several modules", () => {
 				],
 			},
 		]);
-		expect(findings).toEqual([]);
+		expect(rules(findings)).toEqual(["changed body-parsing"]);
 	});
 
 	it("exits 0 when nothing is left by hand", () => {

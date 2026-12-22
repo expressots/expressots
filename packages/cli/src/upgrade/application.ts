@@ -210,12 +210,29 @@ export class ApplicationRewrite {
 		const plan = rewrite.plan(call);
 		const { edits } = plan;
 		const { newline, quote, semicolon } = edits;
-		if (port) this.reuse(port, plan);
-		edits.replace(
-			call.getStart(),
-			call.end,
-			`${rewrite.fromPackage(plan, SERVE_ENTRY, "serve")}(${this.nameIn(file)}, { port: ${port?.getText() ?? "Number(process.env.PORT ?? 3000)"} })`,
-		);
+		const statement = file.statements.find(
+			(one) => one.pos <= call.pos && call.end <= one.end,
+		)!;
+		const above = statement.getStart();
+		const serve = rewrite.fromPackage(plan, SERVE_ENTRY, "serve");
+		const head = `${serve}(${this.nameIn(file)}, { port: `;
+		if (port) {
+			// The port keeps its place, so an error in it is still found there.
+			this.reuse(port, plan);
+			edits.replace(call.getStart(), port.getStart(), head, {
+				above,
+				from: call.getStart(),
+			});
+			edits.replace(port.end, call.end, " })", {
+				above,
+			});
+		} else
+			edits.replace(
+				call.getStart(),
+				call.end,
+				`${head}Number(process.env.PORT ?? 3000) })`,
+				{ above, from: call.getStart() },
+			);
 		if (!env) return;
 		const folder = dirname(file.fileName);
 		const name = ["env", "load-env"].find(

@@ -372,5 +372,9 @@ export class UserController {
 			],
 		},
 	]);
+	// The test's own paths are in its tsconfig.json.
+	report.diffs = report.diffs.filter(
+		([, to]) => to !== "+++ b/tsconfig.json",
+	);
 	expect(formatReport(report).join("\n")).toMatchSnapshot();
 });

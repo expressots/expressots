@@ -5,6 +5,10 @@ exports[`prints a diff of each file 1`] = `
 
   ready    UserModule  3 files, 1 route
 
+CHANGED  src/app.ts:4  error-shape
+  Error documents lose the members \`code\` and \`error\`, which say \`status\` and \`detail\` again. Validation errors gain \`in\`, and guards refuse with another \`detail\`.
+  Fix: Let clients read \`status\`, and \`errorCode\` where there is one.
+
 What the ready modules become. It compiles:
 
 --- a/expressots.config.ts
@@ -17,7 +21,7 @@ What the ready modules become. It compiles:
 
 --- a/src/app.ts
 +++ b/src/app.ts
-@@ -1,14 +1,5 @@
+@@ -1,15 +1,6 @@
 -import { AppExpress, setupAuthorizationForExpress, setupEventSystemForExpress } from "@expressots/adapter-express";
 -import { AppContainer, CreateModule } from "@expressots/core";
 +import { createApp } from "@expressots/core/next";
@@ -30,11 +34,13 @@ What the ready modules become. It compiles:
 -    }
 -    async configureServices(): Promise<void> {
 -        this.Middleware.setErrorHandler({ problemJson: true });
+-        this.Middleware.parse();
 -        
 -    }
 -}
 +export const app = createApp([UserModule], {
 +    prefix: "/api",
++    maxBodySize: 100 * 1024,
 +});
 
 --- a/src/main.ts
@@ -89,14 +95,6 @@ What the ready modules become. It compiles:
 -@provideSingleton(Users)
 +@provideSingleton()
  export class Users { all(): Array<string> { return []; } }
-
---- a/tsconfig.json
-+++ b/tsconfig.json
-@@ -1,1 +1,1 @@
--{"compilerOptions":{"target":"ES2021","module":"commonjs","moduleResolution":"node","esModuleInterop":true,"experimentalDecorators":true,"emitDecoratorMetadata":true,"strict":true,"noImplicitAny":false,"strictPropertyInitialization":false,"skipLibCheck":true,"types":[],"paths":{"@expressots/micro/node":["/home/runner/work/packages/micro/src/node/index.ts"],"@expressots/micro/middleware":["/home/runner/work/packages/micro/src/middleware/index.ts"],"@expressots/core":["/home/runner/work/packages/core/src/index.ts"],"@expressots/core/next":["/home/runner/work/packages/core/src/next/index.ts"],"@expressots/adapter-express":["/home/runner/work/packages/adapter-express/src/index.ts"],"@expressots/shared":["/home/runner/work/packages/shared/src/index.ts"]}},"include":["src/**/*.ts","test/**/*.ts"]}
-\\ No newline at end of file
-+{"compilerOptions":{"target":"ES2021","module":"commonjs","moduleResolution":"node","esModuleInterop":true,"strict":true,"noImplicitAny":false,"strictPropertyInitialization":false,"skipLibCheck":true,"types":[],"paths":{"@expressots/micro/node":["/home/runner/work/packages/micro/src/node/index.ts"],"@expressots/micro/middleware":["/home/runner/work/packages/micro/src/middleware/index.ts"],"@expressots/core":["/home/runner/work/packages/core/src/index.ts"],"@expressots/core/next":["/home/runner/work/packages/core/src/next/index.ts"],"@expressots/adapter-express":["/home/runner/work/packages/adapter-express/src/index.ts"],"@expressots/shared":["/home/runner/work/packages/shared/src/index.ts"]}},"include":["src/**/*.ts","test/**/*.ts"]}
-\\ No newline at end of file
 
 --- /dev/null
 +++ b/src/env.ts
