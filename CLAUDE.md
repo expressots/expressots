@@ -1,6 +1,6 @@
 # ExpressoTS: instructions for coding agents
 
-pnpm + Turborepo monorepo. Packages: `packages/{core,micro,cli,shared,adapter-express,boost-ts}`, apps: `apps/{studio,studio-agent,mcp-server}`, starters: `templates/`, RFCs: `docs/rfcs/`.
+pnpm + Turborepo monorepo. Packages: `packages/{core,micro,auth,cli,shared,adapter-express,boost-ts}`, apps: `apps/{studio,studio-agent,mcp-server}`, starters: `templates/`, RFCs: `docs/rfcs/`.
 
 ## The five tests (every change, no exceptions)
 

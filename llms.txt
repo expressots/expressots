@@ -15,4 +15,7 @@ Moving from v4 to the v5 preview (`@expressots/core/next`) route by route, on No
 `serve(app, { fallback })` from `@expressots/micro/node` hands every request no v5
 route matches to a Node request listener, such as an Express application.
 
+Sign in with Google, GitHub or OpenID Connect on the v5 preview: `createAuth()` from
+`@expressots/auth` (`packages/auth/README.md`).
+
 Docs: https://doc.expresso-ts.com
