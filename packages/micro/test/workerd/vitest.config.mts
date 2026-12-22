@@ -10,12 +10,15 @@ const here = (path: string): string => fileURLToPath(new URL(path, import.meta.u
 // - test/bindings.spec.ts, the adapter's bindings acceptance suite, against
 //   src/worker.ts, the same Worker built on @expressots/micro;
 // - test/next.spec.ts, the v5 API from @expressots/core/next, which runs on
-//   micro and has to run wherever micro does.
+//   micro and has to run wherever micro does;
+// - test/testing.spec.ts, createTestApp() with a v5 application. The testing
+//   entry imports Node modules, which this pool provides to every test.
 export default defineConfig({
   root: here("."),
   resolve: {
     alias: {
       "@expressots/core/next": here("../../../core/lib/esm/next/index.js"),
+      "@expressots/core/testing": here("../../../core/lib/esm/testing/index.js"),
       "@expressots/micro/cloudflare": here("../../lib/esm/cloudflare/index.js"),
       "@expressots/micro/middleware": here("../../lib/esm/middleware/index.js"),
       "@expressots/micro": here("../../lib/esm/index.mjs"),

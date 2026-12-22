@@ -147,6 +147,12 @@ export const frameworkErrorCodes = {
       "cors() or secureHeaders() was given an option it cannot use, so the start is refused.",
     preview: true,
   },
+  EXP4007: {
+    title: "Not possible on a v5 test application",
+    summary:
+      "A test asked createTestApp() or its result for something a v5 application does not have, such as an HTTP server or a provider replaced after the start.",
+    preview: true,
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

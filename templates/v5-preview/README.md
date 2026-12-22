@@ -64,7 +64,7 @@ curl localhost:3000/api/admin/metrics -H "authorization: Bearer $ADMIN_TOKEN"   
 | `src/auth/roles.ts`                 | `defineRoles`: `Roles.require("admni")` does not compile                                                                                       |
 | `src/common/timing.interceptor.ts`  | An interceptor that injects a provider                                                                                                         |
 | `src/health.controller.ts`          | `public: true`: the one route open without a token                                                                                             |
-| `test/app.spec.ts`                  | Tests through `app.handler`: no server, no port                                                                                                |
+| `test/app.spec.ts`                  | Tests with `createTestApp(app)`: no server, no port                                                                                            |
 
 Change a handler's type so it no longer fits its route, for example `params: { id: string }` on `GET /users/:id`, and the compiler stops with `TS1241`. Read `principal` in a route with no guard of its own, and it does not compile either.
 

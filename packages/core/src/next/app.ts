@@ -143,6 +143,12 @@ export interface App<Env = unknown> {
   stop(): Promise<void>;
 }
 
+/**
+ * How `createTestApp()` makes the same application again and reads its
+ * providers. A function, so printing an application shows no provider's value.
+ */
+const PARTS = Symbol.for("expressots.next.parts");
+
 /** A request's headers as a plain object, names in lower case. */
 function headersOf(request: Request): Record<string, string> {
   const out = Object.create(null) as Record<string, string>;
@@ -856,5 +862,6 @@ export function createApp<Env = unknown>(
     describe,
     start,
     stop: () => runHooks("shutdown"),
+    [PARTS]: () => ({ container, createApp, root, options }),
   });
 }
