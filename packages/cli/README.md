@@ -85,7 +85,7 @@ most fixes are valid v4, so you can make them with your tests still passing.
 `CHANGED` can move, and a caller may notice. In the JSON, `module` is `"*"` when
 a finding concerns every module, and absent when it concerns none.
 
-The diff covers injection, providers, modules, events and life cycle:
+The diff covers everything but the application class:
 
 | v4                                                                                           | v5                                                                                                            |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -94,12 +94,27 @@ The diff covers injection, providers, modules, events and life cycle:
 | `CreateModule([…])`                                                                          | `createModule([…])`, with the event handlers v4 found by their import                                         |
 | `@OnEvent(E)` and `IEventHandler`                                                            | `@onEvent(E)` and `EventHandler`, with v4's order written out                                                 |
 | `IBootstrap`, `IShutdown`                                                                    | `Bootstrap`, `Shutdown`                                                                                       |
+| `@Get("/:id") get(@param("id") id: string)`                                                  | `@GET("/:id", { params: z.object({ id: z.string() }) }) get({ params: { id } }: { params: { id: string } })`  |
+| `@validatedBody(S) dto: T`, `@Http(202)`                                                     | `{ body: S, status: 202 }` on the route, and `{ body: dto }: { body: T }`                                     |
+| `@RequireAuthentication()`, `@RequireRoles("admin")`, `@UseGuards(G)`, `@UseInterceptors(I)` | `{ guards: [requireAuth(), requireRoles("admin"), G], interceptors: [I] }`                                    |
+| `IGuard.canActivate()`, `IInterceptor.intercept(context, next)`                              | `Guard.check()` answering true or false, `Interceptor.intercept()` where `next` is a function                 |
 
-Routes, guards, interceptors and the application class are not rewritten yet.
-The report names their files, so do not apply the diff to those on its own. A
-module is ready only if the whole project, with the diff applied in memory, has
-no new type error; otherwise `type-error` gives the v4 line and TypeScript's
-message.
+- Path parameters and query values get a schema where the project has zod 3.24 or
+  later: `id: number` becomes `z.coerce.number()`, so `/abc` answers 400. A query
+  value is optional in its schema and in its type, so a handler that does not
+  allow for a missing one is blocked until it does.
+- `@POST` writes out v4's 201. `param-type`, `status-default` and `guard-status`
+  name each answer that will differ.
+- A guard class moves if it reads only the caller and the path. One that reads the
+  caller refuses an anonymous one first, with 401. An interceptor class moves if it
+  returns what `next.handle()` gives.
+- In an application with an authenticator, each route v4 left open says
+  `public: true`: the upgraded application will deny by default.
+
+The application class is not rewritten yet: do not apply the diff to a file in
+`unfinished` on its own. A module is ready only if the whole project, with the
+diff applied in memory, has no new type error; otherwise `type-error` gives the
+v4 line and TypeScript's message.
 
 In the JSON, `changes` lists each file's `edits` as whole lines: `line` is the
 v4 line, `old` what goes (empty where lines are only added before it), `new`

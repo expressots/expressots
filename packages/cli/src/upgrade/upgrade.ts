@@ -72,6 +72,9 @@ class Upgrade {
 	/** What the ready modules become. */
 	private edits: ReadonlyMap<TS.SourceFile, FileEdits> = new Map();
 	private unfinished: ReadonlySet<TS.SourceFile> = new Set();
+	private rules!: ClassRules;
+	/** Whether the application has an authenticator, v4's or v5's. */
+	private authenticates = false;
 
 	constructor(
 		private readonly p: Project,
@@ -172,7 +175,9 @@ class Upgrade {
 
 		// Each class is checked once, for the module that lists it, or else
 		// the first that needs it: the others then wait for that module.
-		const rules = new ClassRules(p, classes, facts);
+		const rules = (this.rules = new ClassRules(p, classes, facts));
+		this.authenticates =
+			facts.authProvider !== undefined || facts.authenticators.length > 0;
 		const checked = new Set<Class>();
 		const check = (slice: Slice, node: Class): void => {
 			if (checked.has(node)) return;
@@ -565,16 +570,20 @@ class Upgrade {
 				})),
 				{
 					app,
+					authenticates: this.authenticates,
 					reached: new Set(
 						this.slices.flatMap((slice) => [...slice.classes]),
 					),
 					combined: keysWhere(this.combined, all),
 					listTypes: keysWhere(this.listTypes, all),
 				},
+				this.rules,
 			);
 			const edits = rewrite.run();
 			if (moving.some(stays)) continue;
-			const errors = newErrors(this.p, this.beside(edits));
+			const errors = newErrors(this.p, this.beside(edits)).filter(
+				(error) => !this.isAppCode(app, error),
+			);
 			if (errors.length === 0) {
 				this.edits = edits;
 				this.unfinished = rewrite.unfinished;
@@ -601,6 +610,19 @@ class Upgrade {
 		return checked.set(file, copy);
 	}
 
+	/**
+	 * The application class outside its list of modules: it is rewritten as
+	 * a whole later, and `setupInterceptorsForExpress()` in it takes only
+	 * v4's classes until then.
+	 */
+	private isAppCode(app: Class, { file, position }: NewError): boolean {
+		const within = (node: TS.Node): boolean =>
+			node.getSourceFile() === file &&
+			node.getStart() <= position &&
+			position < node.end;
+		return within(app) && !within(this.container!);
+	}
+
 	/** Give each error to the modules it comes from. */
 	private blame(
 		errors: ReadonlyArray<NewError>,
@@ -625,7 +647,9 @@ class Upgrade {
 					`${isTest ? `With ${slice.name} rewritten, this no longer compiles` : "Rewritten, this does not compile"}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
 					error.code === 2554 && /\bnew\b/.test(error.line)
 						? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
-						: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.",
+						: /\bundefined\b/.test(error.message)
+							? 'A query value, a header or a cookie may be missing, and its type now says so. Give it a value in the v4 code, as in @query("page") page = "1", or handle undefined.'
+							: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.",
 				);
 			}
 	}

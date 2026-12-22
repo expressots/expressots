@@ -59,8 +59,8 @@ export interface ModuleReport {
 	status: ModuleStatus;
 	files: Array<string>;
 	/**
-	 * Of a ready module, the files `changes` does not finish: their routes,
-	 * guards, interceptors or application class are still v4's.
+	 * Of a ready module, the files `changes` does not finish: they hold the
+	 * application class, or still name a type of v4's.
 	 */
 	unfinished?: Array<string>;
 }

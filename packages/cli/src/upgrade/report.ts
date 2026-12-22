@@ -58,7 +58,7 @@ export function formatReport({
 	if (left.length > 0)
 		lines.push(
 			"",
-			"Not rewritten yet: routes, guards, interceptors and the application class. They are in",
+			"Still part v4, by the application class or a type of v4's:",
 			...left.map((file) => `  ${file}`),
 		);
 	lines.push("");

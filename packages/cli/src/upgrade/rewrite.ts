@@ -1,18 +1,20 @@
 /**
  * What the modules that can move become in v5: injection, providers,
- * modules, events and life cycle. Each rewrite makes text edits; none is
- * written, and `proof.ts` checks them together. Routes, guards and
- * interceptors stay as they are for now, and {@link Rewrite.unfinished}
- * names their files.
+ * modules, events and life cycle here, controllers in `routes.ts`, guard and
+ * interceptor classes in `guards.ts`. Each rewrite makes text edits; none is
+ * written, and `proof.ts` checks them together. The application class stays
+ * as it is for now, and {@link Rewrite.unfinished} names its file.
  */
 
 import type TS from "typescript";
-import type { Report } from "./class-rules";
+import type { ClassRules, Report } from "./class-rules";
 import { type Class, type Classes, PROVIDE, type Token } from "./classes";
 import { type Comment, FileEdits } from "./edits";
+import { AroundRoutes } from "./guards";
 import { PLAIN } from "./names";
 import { specifier } from "./paths";
 import type { Project } from "./project";
+import { Routes } from "./routes";
 
 /** A module that moves. */
 export interface Moving {
@@ -28,6 +30,8 @@ export interface Moving {
 export interface Around {
 	/** The class that extends `AppExpress`. */
 	app: Class;
+	/** Whether the application knows its callers, in v4 or in v5. */
+	authenticates: boolean;
 	/** Every class of a module, whether it moves or not. */
 	reached: ReadonlySet<Class>;
 	/** `combineModules()` calls whose modules all move. */
@@ -44,6 +48,11 @@ const RENAMED: Readonly<Record<string, string>> = {
 	IEventHandler: "EventHandler",
 	IBootstrap: "Bootstrap",
 	IShutdown: "Shutdown",
+	Principal: "Principal",
+	IGuard: "Guard",
+	GuardContext: "GuardContext",
+	IInterceptor: "Interceptor",
+	ExecutionContext: "InterceptorContext",
 };
 /** v4 sorts a handler with no priority, or with 0, as this. */
 const V4_PRIORITY = 100;
@@ -59,12 +68,14 @@ interface Reference {
 }
 
 /** What one file needs from v5, and what it still uses of v4. */
-interface FilePlan {
+export interface FilePlan {
 	edits: FileEdits;
 	/** v5's names, and whether only a type needs them. */
 	needs: Map<string, { typeOnly: boolean }>;
 	/** Classes of the project it did not import. */
 	classes: Map<string, { from: TS.SourceFile; isDefault: boolean }>;
+	/** Names of other packages it did not import, and from where. */
+	packages: Map<string, string>;
 	/** Local names the new text uses again. */
 	reused: Set<string>;
 	/** Uses that now go through v5's import, with no edit of their own. */
@@ -77,13 +88,21 @@ export class Rewrite {
 	private readonly moving = new Set<Class>();
 	/** Files of the modules that `edits` does not bring to v5 all the way. */
 	readonly unfinished = new Set<TS.SourceFile>();
+	/** A class could not be rewritten, so its names of v4's are left. */
+	private isRefused = false;
+	private readonly routes: Routes;
+	private readonly wrappers: AroundRoutes;
 
 	constructor(
 		private readonly p: Project,
 		private readonly classes: Classes,
 		private readonly modules: ReadonlyArray<Moving>,
 		private readonly around: Around,
-	) {}
+		rules: ClassRules,
+	) {
+		this.routes = new Routes(p, classes, rules, around.authenticates, this);
+		this.wrappers = new AroundRoutes(p, classes, this);
+	}
 
 	/** The edits of every module together: a file may serve two. */
 	run(): Map<TS.SourceFile, FileEdits> {
@@ -119,6 +138,7 @@ export class Rewrite {
 					edits: new FileEdits(this.p.ts, file),
 					needs: new Map(),
 					classes: new Map(),
+					packages: new Map(),
 					reused: new Set(),
 					moved: new Set(),
 					report,
@@ -128,7 +148,7 @@ export class Rewrite {
 	}
 
 	/** The name a file calls one of v5's by, which is imported if it is not yet. */
-	private v5(plan: FilePlan, name: string, typeOnly = false): string {
+	v5(plan: FilePlan, name: string, typeOnly = false): string {
 		for (const { node, isType } of this.v5Imports(plan.edits.file))
 			if ((node.propertyName ?? node.name).text === name)
 				if (typeOnly || !isType) return node.name.text;
@@ -137,6 +157,65 @@ export class Rewrite {
 			typeOnly: typeOnly && (known?.typeOnly ?? true),
 		});
 		return name;
+	}
+
+	/**
+	 * What a file calls a value of a package by: `importedAs(file, "zod",
+	 * "z")` is `z` in `import * as z from "zod"` too.
+	 */
+	importedAs(
+		file: TS.SourceFile,
+		module: string,
+		name: string,
+	): TS.Identifier | undefined {
+		const { ts } = this.p;
+		for (const { moduleSpecifier, importClause } of this.importsOf(file)) {
+			if ((moduleSpecifier as TS.StringLiteral).text !== module) continue;
+			const named = importClause!.namedBindings;
+			if (named && ts.isNamedImports(named)) {
+				const found = named.elements.find(
+					(one) => (one.propertyName ?? one.name).text === name,
+				);
+				if (found) return found.name;
+			} else if (module === "zod" && named) return named.name;
+			if (module === "zod" && importClause!.name)
+				return importClause!.name;
+		}
+		return undefined;
+	}
+
+	/** The name a file calls a package's by, which is imported if it is not yet. */
+	fromPackage(
+		plan: FilePlan,
+		module: string,
+		name: string,
+		isType = false,
+	): string {
+		const { ts } = this.p;
+		const { edits } = plan;
+		const known = this.importedAs(edits.file, module, name);
+		if (!known) {
+			plan.packages.set(name, module);
+			return name;
+		}
+		if (isType) return known.text;
+		// `import type { z }` has no value: the `type` goes.
+		for (
+			let at: TS.Node = known;
+			!ts.isImportDeclaration(at);
+			at = at.parent
+		)
+			if (
+				(ts.isImportClause(at) || ts.isImportSpecifier(at)) &&
+				at.isTypeOnly &&
+				!edits.covers(at.getStart())
+			)
+				edits.replace(
+					at.getStart(),
+					at.getStart() + /^type\s+/.exec(at.getText())![0].length,
+					"",
+				);
+		return known.text;
 	}
 
 	private v5Imports(
@@ -301,6 +380,11 @@ export class Rewrite {
 		const plan = this.plan(node, module.report);
 		this.provider(node, plan, module);
 		this.handler(node, plan);
+		if (this.classes.controllers.has(node))
+			this.routes.controller(node, plan);
+		if (this.classes.guards.has(node)) this.wrappers.guard(node, plan);
+		if (this.classes.interceptors.has(node))
+			this.wrappers.interceptor(node, plan);
 		for (const member of node.members)
 			if (this.p.ts.isPropertyDeclaration(member))
 				this.property(member, plan);
@@ -339,8 +423,6 @@ export class Rewrite {
 			module.listed.has(node) &&
 			!handles &&
 			!classes.controllers.has(node) &&
-			!classes.guards.has(node) &&
-			!classes.interceptors.has(node) &&
 			!p.decorators(node).some(({ origin }) => origin.api === "v5")
 		)
 			plan.edits.insert(
@@ -349,10 +431,44 @@ export class Rewrite {
 			);
 	}
 
+	/** Add a line before a member or a statement, and the comments above it. */
+	before(node: TS.Node, line: string, { edits }: FilePlan): void {
+		const start = node.getStart();
+		const isAlone = edits.isBlank(edits.lineStart(start), start);
+		edits.insert(
+			this.withComments(node),
+			line + (isAlone ? edits.newline + edits.indent(start) : " "),
+			start,
+		);
+	}
+
+	/** Take a member away with its lines, and one empty line by it. */
+	removeMember(member: TS.ClassElement, owner: Class, plan: FilePlan): void {
+		const { edits } = plan;
+		const start = member.getStart();
+		if (
+			!edits.isBlank(edits.lineStart(start), start) ||
+			!edits.isBlank(member.end, edits.lineEnd(member.end))
+		)
+			return edits.replace(start, member.end, "");
+		let from = edits.lineStart(start);
+		let to = edits.lineEnd(member.end);
+		// A comment above it stays where it is.
+		if (this.withComments(member) !== start)
+			return edits.replace(from, to, "");
+		const after = edits.lineEnd(to);
+		if (edits.isBlank(to, after)) to = after;
+		else if (member === owner.members[owner.members.length - 1]) {
+			const before = edits.lineStart(from - 1);
+			if (edits.isBlank(before, from)) from = before;
+		}
+		edits.replace(from, to, "");
+	}
+
 	/** Take a decorator away, up to what follows it. */
-	private removeDecorator(
+	removeDecorator(
 		decorator: TS.Decorator,
-		owner: Class | TS.PropertyDeclaration,
+		owner: Class | TS.PropertyDeclaration | TS.MethodDeclaration,
 		plan: FilePlan,
 	): void {
 		const next = [
@@ -456,7 +572,7 @@ export class Rewrite {
 			same(this.classes.token(says.typeName), token);
 		const generic =
 			again && (says as TS.TypeReferenceNode).typeArguments
-				? `<${this.typeText(says, plan)}>`
+				? `<${this.written(says, plan)}>`
 				: "";
 
 		let value: string;
@@ -488,6 +604,7 @@ export class Rewrite {
 		const fields: Array<{ lines: Array<string>; from: number }> = [];
 		for (const parameter of constructor.parameters) {
 			if (parameter.initializer || parameter.dotDotDotToken) {
+				this.isRefused = true;
 				report(
 					"blocked",
 					"unknown-code",
@@ -511,7 +628,7 @@ export class Rewrite {
 				.map((one) => `${one.getText()} `)
 				.join("");
 			const type = typed
-				? `${parameter.questionToken ? "?" : ""}: ${this.typeText(parameter.type!, plan)}`
+				? `${parameter.questionToken ? "?" : ""}: ${this.written(parameter.type!, plan)}`
 				: "";
 			const own = comments.get(parameter) ?? [];
 			for (const comment of own) edits.keep(comment);
@@ -535,6 +652,7 @@ export class Rewrite {
 				member.end <= start &&
 				ts.isPropertyDeclaration(member) &&
 				member.initializer &&
+				!edits.covers(member.name.getStart()) &&
 				p.v4(member, "inject").length === 0 &&
 				!member.modifiers?.some(
 					({ kind }) => kind === ts.SyntaxKind.StaticKeyword,
@@ -584,11 +702,15 @@ export class Rewrite {
 		);
 	}
 
-	/** A type written again in another place, with v5's names in it. */
-	private typeText(type: TS.TypeNode, plan: FilePlan): string {
+	/** A type or a value written again in another place, with v5's names in it. */
+	written(type: TS.Node, plan: FilePlan): string {
 		const { p } = this;
 		let text = type.getText();
-		const names: Array<TS.Identifier> = [];
+		for (const comment of plan.edits.comments(type.getStart(), type.end))
+			plan.edits.keep(comment);
+		const names: Array<TS.Identifier> = p.ts.isIdentifier(type)
+			? [type]
+			: [];
 		p.walk(type, (node) => {
 			if (p.ts.isIdentifier(node)) names.push(node);
 		});
@@ -609,7 +731,7 @@ export class Rewrite {
 	}
 
 	/** Where a member starts, with the comments above it. */
-	private withComments(member: TS.ClassElement): number {
+	private withComments(member: TS.Node): number {
 		const { ts } = this.p;
 		const { text } = member.getSourceFile();
 		return (
@@ -689,7 +811,10 @@ export class Rewrite {
 		for (let at = node; at.parent; at = at.parent) {
 			const { parent } = at;
 			if (ts.isHeritageClause(parent))
-				return parent.token === ts.SyntaxKind.ImplementsKeyword;
+				return (
+					parent.token === ts.SyntaxKind.ImplementsKeyword ||
+					ts.isInterfaceDeclaration(parent.parent)
+				);
 			if (
 				ts.isTypeNode(parent) &&
 				!ts.isExpressionWithTypeArguments(parent)
@@ -743,7 +868,18 @@ export class Rewrite {
 						? RENAMED[name]
 						: undefined;
 			if (becomes === undefined || p.ts.isExportSpecifier(node.parent)) {
-				if (!PLAIN.has(name)) this.unfinished.add(file);
+				if (PLAIN.has(name)) continue;
+				this.unfinished.add(file);
+				// A type of v4's in v5 code is seen when it is compiled. A value
+				// would run.
+				if (!this.isRefused && moves(node) && !this.isType(node))
+					plan.report(
+						"blocked",
+						"unknown-code",
+						node,
+						`upgrade does not know this use of ${name}, which would stay v4's among v5 code.`,
+						"Use it where v4's own examples do, as a decorator or in its list, or take it out.",
+					);
 				continue;
 			}
 			const local = this.v5(plan, becomes, this.isType(node));
@@ -831,6 +967,9 @@ export class Rewrite {
 			...(into.length > 0
 				? [this.declaration(into, V5, plan, model)]
 				: []),
+			...[...plan.packages].map(([name, from]) =>
+				this.declaration([name], from, plan, model),
+			),
 			...this.classImports(file, plan, model),
 		];
 		for (const declaration of declarations) {
@@ -913,8 +1052,8 @@ export class Rewrite {
 		const head = `import ${type ? "type " : ""}{`;
 		const line = `${head}${space}${list.join(", ")}${space}${tail}`;
 		if (line.length <= LINE_WIDTH) return line;
-		const indent = /\n([ \t]+)\S/.exec(edits.file.text)?.[1] ?? "    ";
-		return [head, ...list.map((name) => `${indent}${name},`), tail].join(
+		const { unit } = edits;
+		return [head, ...list.map((name) => `${unit}${name},`), tail].join(
 			edits.newline,
 		);
 	}

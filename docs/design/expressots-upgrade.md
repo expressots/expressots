@@ -161,7 +161,7 @@ Next: expressots upgrade --write
 ```
 
 - `changes` holds what the ready modules become, by file: `{ "file", "edits": [{ "line", "old", "new" }] }`, in whole lines at their v4 numbers. `old` is empty where lines are only added.
-- `unfinished` on a ready module lists the files `changes` leaves part v4. PR 3 and PR 4 empty it.
+- `unfinished` on a ready module lists the files `changes` leaves part v4. After PR 3 it is the application class's file; PR 4 empties it.
 - A module's `status` is `ready`, `written`, `blocked` or `v5`.
 - A finding has one of two levels. `blocked`: the module stays on v4. `changed`: rewritten, and a caller may notice.
 - A failure to run is `{ "ok": false, "error": { "name": "UpgradeError", "message", "fix" } }`, as `check --json` does.
@@ -248,7 +248,16 @@ export class AdminController {
 - A handler that reads the principal on a route with no guard of its own repeats the controller's there, which types it. `createApp()` runs a repeated built-in guard once.
 - `await user.isInRole("x")` still works. `isAuthenticated()` and `isResourceOwner()` do not exist in v5: `no-v5-form`.
 - A custom guard class is rewritten if it reads only `principal` and `route.params`: `canActivate` becomes `check`, `GuardResult.allow()` becomes `true`, and it gains a `name`. The same holds for an interceptor that only calls `next.handle()`.
-- Finding `guard-status`: an anonymous caller at a role guard got 403 and gets 401.
+- Finding `guard-status`: an anonymous caller at a role guard got 403 and gets 401. v4 runs stacked decorators from the lowest up, so this holds also under a `@RequireAuthentication()` written above the role guard.
+
+Found while building it, and checked by sending the same requests to both versions:
+
+- v4 has a principal for an anonymous caller; v5 has `undefined`. A rewritten guard that reads it starts with `if (!context.principal) return false;`.
+- v4 drops what an interceptor returns, and `next.handle()` gives it nothing; v5 sends what the interceptor returns. So one that returns anything but the value of `next.handle()` is blocked.
+- v4 sorts the controller's and the route's interceptors together by priority; v5 runs the controller's outside. Where that differs, it is blocked.
+- `@query("page") page: string` can be missing in v4 whatever the type says. Its v5 type says so, and a handler that does not allow for it is `type-error`.
+- A query value sent twice (`?a=1&a=2`) reached v4's handler as an array, and answers 400 in v5: `param-type`, once for each controller.
+- A status is left out where v5 ignores it (only text or nothing returned), so `inspect` does not show one that is never sent.
 
 **Providers and modules (G).**
 

@@ -1,6 +1,6 @@
 // Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
 
-exports[`prints a diff of each file, and names what it does not finish 1`] = `
+exports[`prints a diff of each file 1`] = `
 "Dry run. 1 of 1 module can move to v5; nothing was changed.
 
   ready    UserModule  3 files, 1 route
@@ -9,10 +9,10 @@ What the ready modules become. It compiles:
 
 --- a/src/user.controller.ts
 +++ b/src/user.controller.ts
-@@ -1,10 +1,10 @@
- import { controller, Get } from "@expressots/adapter-express";
+@@ -1,12 +1,11 @@
+-import { controller, Get } from "@expressots/adapter-express";
 -import { inject } from "@expressots/core";
-+import { inject } from "@expressots/core/next";
++import { controller, GET, inject } from "@expressots/core/next";
  import { Users } from "./users";
  
  @controller("/users")
@@ -20,8 +20,11 @@ What the ready modules become. It compiles:
 -    @inject(Users) private users: Users;
 +    private users = inject(Users);
  
-     @Get("/")
+-    @Get("/")
++    @GET("/")
      list() {
+         return this.users.all();
+     }
 
 --- a/src/user.module.ts
 +++ b/src/user.module.ts
@@ -42,9 +45,6 @@ What the ready modules become. It compiles:
 -@provideSingleton(Users)
 +@provideSingleton()
  export class Users { all(): Array<string> { return []; } }
-
-Not rewritten yet: routes, guards, interceptors and the application class. They are in
-  src/user.controller.ts
 
 Nothing is in the way. This version only shows the change; a later one will make it."
 `;

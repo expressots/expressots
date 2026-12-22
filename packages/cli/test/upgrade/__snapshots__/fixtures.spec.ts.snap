@@ -7,6 +7,21 @@ exports[`several modules prints one JSON object, exits 1, and writes nothing 1`]
       "edits": [
         {
           "line": 1,
+          "new": "import { controller, GET } from "@expressots/core/next";",
+          "old": "import { controller, Get } from "@expressots/adapter-express";",
+        },
+        {
+          "line": 5,
+          "new": "    @GET("/")",
+          "old": "    @Get("/")",
+        },
+      ],
+      "file": "src/welcome/welcome.controller.ts",
+    },
+    {
+      "edits": [
+        {
+          "line": 1,
           "new": "import { createModule } from "@expressots/core/next";",
           "old": "import { type ContainerModule, CreateModule } from "@expressots/core";",
         },
@@ -109,9 +124,6 @@ exports[`several modules prints one JSON object, exits 1, and writes nothing 1`]
       ],
       "name": "WelcomeModule",
       "status": "ready",
-      "unfinished": [
-        "src/welcome/welcome.controller.ts",
-      ],
     },
   ],
   "next": [
@@ -156,6 +168,20 @@ CHANGED  test/app.check.ts:4  v4-test
 
 What the ready modules become. It compiles:
 
+--- a/src/welcome/welcome.controller.ts
++++ b/src/welcome/welcome.controller.ts
+@@ -1,8 +1,8 @@
+-import { controller, Get } from "@expressots/adapter-express";
++import { controller, GET } from "@expressots/core/next";
+ 
+ @controller("/")
+ export class WelcomeController {
+-    @Get("/")
++    @GET("/")
+     welcome() {
+         return { message: "Hello" };
+     }
+
 --- a/src/welcome/welcome.module.ts
 +++ b/src/welcome/welcome.module.ts
 @@ -1,4 +1,4 @@
@@ -165,9 +191,6 @@ What the ready modules become. It compiles:
  
 -export const WelcomeModule: ContainerModule = CreateModule([WelcomeController]);
 +export const WelcomeModule = createModule([WelcomeController]);
-
-Not rewritten yet: routes, guards, interceptors and the application class. They are in
-  src/welcome/welcome.controller.ts
 
 Next: fix what is blocked, then expressots upgrade
 "
