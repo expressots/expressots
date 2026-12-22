@@ -17,7 +17,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 - Do not keep state in a controller's fields: it is one frozen instance for all requests, and a mutable array, object, `Map` or `Set` in a field stops the start (EXP1010). Use a local variable or a provider.
 - Side effects (connecting to a database) go in `bootstrap()`, not a constructor, and are undone in `shutdown()`: `serve()` runs it on SIGTERM and SIGINT, so write no signal handler. Read a secret there too, once, and throw if it is missing: never write a fallback value. `src/auth/token.authenticator.ts` does this for `ADMIN_TOKEN` and `MEMBER_TOKEN` (`.env`, at least 32 bytes each).
 - Events: a class, published with `inject(EventEmitter).emit(new Event(...))`; handled by a class marked `@onEvent(Event)` with `handle(event)`, listed in a module.
-- Tests: in `beforeAll`, `test = await createTestApp(app, { autoCleanup: false })` from `@expressots/core/testing`; in `afterAll`, `test.cleanup()`. Then `await test.request.get("/api/users").auth(token).expectStatus(200).execute()`, which returns `{ status, headers, body }`. No port. Its options `env` and `mockProviders: [{ provide, useValue }]` are how a test sets variables and replaces providers.
+- Tests: in `beforeAll`, `test = await createTestApp(app)` from `@expressots/core/testing`; in `afterAll`, `test.cleanup()`. Then `await test.request.get("/api/users").auth(token).expectStatus(200).execute()`, which returns `{ status, headers, body }`. No port. Its options `env` and `mockProviders: [{ provide, useValue }]` are how a test sets variables and replaces providers.
 
 ## Commands
 

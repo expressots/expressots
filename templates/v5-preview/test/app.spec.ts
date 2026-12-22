@@ -10,7 +10,7 @@ const env = { ADMIN_TOKEN: ADMIN, MEMBER_TOKEN: MEMBER };
 describe("the v5 preview application", () => {
     let test: TestAppResult;
     beforeAll(async () => {
-        test = await createTestApp(app, { env, autoCleanup: false });
+        test = await createTestApp(app, { env });
     });
     afterAll(() => test.cleanup());
 

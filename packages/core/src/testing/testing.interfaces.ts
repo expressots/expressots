@@ -54,8 +54,9 @@ export interface CreateTestAppOptions {
   /**
    * Clean up after the tests, through the test framework's `afterAll`. Jest
    * takes one only while tests are being defined: inside `beforeAll`, pass
-   * `false` and call `cleanup()` in your own `afterAll`.
-   * @default true
+   * `false` and call `cleanup()` in your own `afterAll`. A v5 application is
+   * made that way unless you pass `true`.
+   * @default true for a v4 application, false for a v5 one
    */
   autoCleanup?: boolean;
 
