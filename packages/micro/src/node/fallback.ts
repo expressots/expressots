@@ -6,6 +6,7 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+import { log, requestFields } from "../log.js";
 
 /**
  * A Node request listener, such as an Express application, that answers
@@ -27,7 +28,10 @@ const STOP = Symbol.for("expressots.micro.stop");
 export type StopFallback = (signal?: NodeJS.Signals) => Promise<boolean>;
 
 /** What stops a fallback, when it carries that. */
-export function stopperOf(fallback: Fallback | undefined): StopFallback | undefined {
+export function stopperOf(
+  fallback: Fallback | undefined,
+  environment: string | undefined,
+): StopFallback | undefined {
   const stop = (fallback as { [STOP]?: (signal?: NodeJS.Signals) => unknown } | undefined)?.[STOP];
   if (!stop) return undefined;
   const run = async (signal?: NodeJS.Signals): Promise<boolean> => {
@@ -35,7 +39,7 @@ export function stopperOf(fallback: Fallback | undefined): StopFallback | undefi
       await stop(signal);
       return true;
     } catch (error) {
-      console.error("[micro] The fallback did not stop cleanly:", error);
+      log(environment, "error", "The fallback did not stop cleanly", { error });
       return false;
     }
   };
@@ -65,19 +69,22 @@ export function handOver(
   req: IncomingMessage,
   res: ServerResponse,
   fallback: Fallback,
+  environment: string | undefined,
 ): Promise<number> | undefined {
   if (READ_DIFFERENTLY.test(req.url ?? "")) return undefined;
+  // Without the query, where tokens travel: the error's message is logged.
+  const at = requestFields(req.method ?? "GET", (req.url ?? "").split("?", 1)[0]);
   return new Promise((resolve, reject) => {
     // Set as soon as anything listens for the body, before a byte is read.
     if (req.readableFlowing !== null) {
       throw new Error(
-        `Middleware read the body of ${req.method} ${req.url}, which no route matches, so the ` +
+        `Middleware read the body of ${at.method} ${at.path}, which no route matches, so the ` +
           "fallback cannot read it. Read the body in a handler or a route's own middleware instead.",
       );
     }
     const failed = (error: unknown): void => {
       if (res.headersSent) {
-        console.error("[micro] The fallback failed after it began to answer:", error);
+        log(environment, "error", "The fallback failed after it began to answer", { ...at, error });
         if (!res.writableEnded) res.destroy();
         return;
       }

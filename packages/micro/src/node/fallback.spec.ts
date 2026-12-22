@@ -433,8 +433,8 @@ describe("serve() and what stops the fallback", () => {
     error.mockRestore();
     expect(steps).toEqual(["v5 fails", "v4 fails"]);
     expect(said).toEqual([
-      "[micro] The application did not stop cleanly:",
-      "[micro] The fallback did not stop cleanly:",
+      "[expressots] The application did not stop cleanly",
+      "[expressots] The fallback did not stop cleanly",
     ]);
   });
 

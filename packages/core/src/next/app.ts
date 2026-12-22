@@ -7,7 +7,9 @@
 
 import {
   adapterHooks,
+  ENVIRONMENT,
   environmentOf,
+  log,
   micro,
   PROBLEM_JSON,
   toResponse,
@@ -417,7 +419,7 @@ export function createApp<Env = unknown>(
     for (const route of entry.routes) provideClasses(route.options, entry.name);
   }
   // The emitter every application has, and the data-style listeners' dependencies.
-  const emitter = new EventEmitter();
+  const emitter = new EventEmitter(options.environment);
   if (!providers.has(EventEmitter))
     list({ token: EventEmitter, useValue: emitter }, "createApp");
   const dataListeners = [...modules].flatMap(({ listeners = [] }) => listeners);
@@ -766,9 +768,11 @@ export function createApp<Env = unknown>(
    */
   let down: FetchHandler<Env> | undefined;
   const failed = (error: unknown): FetchHandler<Env> => {
-    console.error(
-      "[expressots] The application did not start: bootstrap() failed.",
-      error,
+    log(
+      options.environment,
+      "error",
+      "The application did not start: bootstrap() failed",
+      { error },
     );
     // The error often quotes a connection string, so it is sent only where
     // someone said "development": an unset NODE_ENV is a guess.
@@ -857,7 +861,7 @@ export function createApp<Env = unknown>(
   });
 
   return Object.freeze({
-    handler,
+    handler: Object.assign(handler, { [ENVIRONMENT]: options.environment }),
     routes: () => router.routes(),
     describe,
     start,

@@ -1,5 +1,4 @@
 export {
-  environmentOf,
   micro,
   toResponse,
   type ErrorHandler,
@@ -13,6 +12,7 @@ export {
   type RouteContext,
   type RouteInfo,
 } from "./micro.js";
-export { adapterHooks } from "./adapter-hooks.js";
+export { adapterHooks, ENVIRONMENT } from "./adapter-hooks.js";
+export { environmentOf, log } from "./log.js";
 export { HttpError, PROBLEM_JSON, type ProblemDocument } from "./problem.js";
 export type { RouteSuggestion } from "./router.js";

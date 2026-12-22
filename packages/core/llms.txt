@@ -99,6 +99,15 @@ Options have the names of the `cors` package and helmet. `origin` is required;
 `"*"` allows any site, never with credentials. HSTS and CSP are off until given a
 value: `strictTransportSecurity`, `contentSecurityPolicy`.
 
+## v5 preview: environment variables
+
+`export const env = defineEnv(z.object({ DATABASE_URL: z.url() }))` from
+`@expressots/core/next` returns the typed variables, or stops the start with
+EXP4008, naming each one that is missing or wrong and showing no value. An empty
+variable counts as missing. The schema must be synchronous. On Workers pass the
+bindings second: `defineEnv(schema, env)`, with `env` from `cloudflare:workers`.
+To inject it: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`.
+
 ## v5 preview: rate limit
 
 `import { rateLimit } from "@expressots/micro/node"`, on sign-in routes only:
@@ -106,6 +115,15 @@ value: `strictTransportSecurity`, `contentSecurityPolicy`.
 100 requests a minute per client, before guards run. Options: `windowMs`, `max`.
 Behind a proxy pass `serve(app, { trustProxy: 1 })`, the number of proxies, or all
 clients share one limit. `clientAddress(request)` is the caller's IP address.
+
+## v5 preview: logs
+
+In production the framework logs one line of JSON per unexpected error, and at
+the start and stop of `serve()`: `time`, `level`, `severity`, `message`, `error`
+(`name`, `message`, `stack`, `cause`), `method`, `path`. For access logs, put
+`requestLog()` from `@expressots/micro/middleware` first in `middleware`; it never
+logs the query, headers or bodies. `requestLog({ clientAddress: false })` leaves
+the client's address out. There is no logger to inject.
 
 ## Three mistakes to avoid
 
