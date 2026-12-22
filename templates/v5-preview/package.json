@@ -29,7 +29,13 @@
         "@types/node": "25.0.3",
         "jest": "30.2.0",
         "ts-jest": "29.4.6",
-        "tsx": "4.21.0",
+        "tsx": "4.23.16",
         "typescript": "5.9.3"
+    },
+    "overrides": {
+        "glob": "^14.0.7",
+        "test-exclude": {
+            "glob": "^7.2.3"
+        }
     }
 }
