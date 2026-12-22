@@ -75,16 +75,20 @@ export function scopeOf(record: ProviderRecord): Scope {
   return "useValue" in record ? "application" : record.scope;
 }
 
+/** The names that led to a token, outermost first, and its own. */
+function pathTo(from: Resolution, name: string): Array<string> {
+  return [...from.chain.map((link) => link.name), name];
+}
+
 /** Builds and keeps an application's instances. */
 export class Container {
   private readonly records = new Map<Token, ProviderRecord>();
   private readonly singletons = new Map<Token, unknown>();
   private readonly constructing: Array<Token> = [];
-  private readonly edgeKeys = new Set<string>();
   /** Application-scoped instances in the order they were made: dependencies first. */
   readonly created: Array<unknown> = [];
   /** Who needs whom, by name. */
-  readonly edges: Array<{ from: string; to: string }> = [];
+  readonly edges = new Map<string, { from: string; to: string }>();
   /** Providers no module lists, found by `@provide()` when first injected. */
   readonly provided: Array<ProviderRecord> = [];
 
@@ -109,22 +113,18 @@ export class Container {
     this.records.set(record.token, record);
   }
 
-  /** The record for a token: listed, or bound by `@provide()`. */
-  recordOf(token: Token): ProviderRecord | undefined {
-    const listed = this.records.get(token);
-    if (listed) return listed;
-    const found = providedRecord(token);
-    if (found) {
-      this.records.set(token, found);
-      this.provided.push(found);
-    }
-    return found;
-  }
-
   /** Called by `inject()` and by {@link get}. */
   resolve(token: Token, from: Resolution, optional: boolean): unknown {
     const name = nameOf(token);
-    const record = this.recordOf(token);
+    let record = this.records.get(token);
+    if (!record) {
+      // Listed nowhere: bound by `@provide()`, perhaps.
+      record = providedRecord(token);
+      if (record) {
+        this.records.set(token, record);
+        this.provided.push(record);
+      }
+    }
     if (!record) {
       if (optional) return undefined;
       throw new FrameworkError(
@@ -132,7 +132,7 @@ export class Container {
         "EXP1001",
         {
           ...(from.owner ? { requestedBy: from.owner } : {}),
-          dependencyChain: [...from.chain.map((link) => link.name), name],
+          dependencyChain: pathTo(from, name),
           fix:
             typeof token === "function"
               ? `Mark ${name} with @provide(), @provideSingleton() or @provideTransient().`
@@ -140,38 +140,47 @@ export class Container {
         },
       );
     }
-    if (from.owner && from.owner !== name) this.edge(from.owner, name);
+    if (from.owner && from.owner !== name) {
+      const key = `${from.owner}\u0000${name}`;
+      if (!this.edges.has(key))
+        this.edges.set(key, { from: from.owner, to: name });
+    }
     const scope = scopeOf(record);
+    if (scope === "request" && !from.frame) {
+      // Rule 4: an instance made once per application cannot hold one made per request.
+      const holder =
+        [...from.chain].reverse().find((link) => link.scope !== "transient")
+          ?.name ?? from.owner;
+      throw new FrameworkError(
+        `${holder} is created once per application but injects ${name}, which is created per request.`,
+        "EXP1003",
+        {
+          dependencyChain: pathTo(from, name),
+          fix: `Make ${holder} per request too (@provide(), or { scope: "request" } on a controller), make ${name} @provideSingleton(), or pass the value as an argument.`,
+        },
+      );
+    }
 
-    if (scope === "request") {
-      if (!from.frame) {
-        // Rule 4: an instance made once per application cannot hold one made per request.
-        const holder =
-          [...from.chain].reverse().find((link) => link.scope !== "transient")
-            ?.name ?? from.owner;
-        throw new FrameworkError(
-          `${holder} is created once per application but injects ${name}, which is created per request.`,
-          "EXP1003",
-          {
-            dependencyChain: [...from.chain.map((link) => link.name), name],
-            fix: `Make ${holder} per request too (@provide(), or { scope: "request" } on a controller), make ${name} @provideSingleton(), or pass the value as an argument.`,
-          },
-        );
-      }
-      if (from.frame.has(token)) return from.frame.get(token);
-      const instance = this.make(record, name, scope, from, from.frame);
-      from.frame.set(token, instance);
-      return instance;
-    }
-    if (scope === "application") {
-      if (this.singletons.has(token)) return this.singletons.get(token);
-      // Made outside any request, so nothing it needs can be per request.
-      const instance = this.make(record, name, scope, from, undefined);
-      this.singletons.set(token, instance);
-      this.created.push(instance);
-      return instance;
-    }
-    return this.make(record, name, scope, from, from.frame);
+    // Where an instance is kept: a transient one is not.
+    const lasting = scope === "application";
+    const kept = lasting
+      ? this.singletons
+      : scope === "request"
+        ? from.frame
+        : undefined;
+    if (kept?.has(token)) return kept.get(token);
+    // One made for the application is made outside any request, so nothing
+    // it needs can be per request.
+    const instance = this.make(
+      record,
+      name,
+      scope,
+      from,
+      lasting ? undefined : from.frame,
+    );
+    kept?.set(token, instance);
+    if (lasting) this.created.push(instance);
+    return instance;
   }
 
   private make(
@@ -183,11 +192,10 @@ export class Container {
   ): unknown {
     if ("useValue" in record) return record.useValue;
     if (this.constructing.includes(record.token)) {
-      const names = [...from.chain.map((link) => link.name), name];
+      const names = pathTo(from, name);
       const loop = names.slice(names.indexOf(name));
-      const [first, ...rest] = loop;
       throw new FrameworkError(
-        `${first} needs ${rest.join(", which needs ")}.`,
+        `${loop[0]} needs ${loop.slice(1).join(", which needs ")}.`,
         "EXP1004",
         {
           dependencyChain: loop,
@@ -211,12 +219,5 @@ export class Container {
       active = previous;
       this.constructing.pop();
     }
-  }
-
-  private edge(from: string, to: string): void {
-    const key = `${from}\u0000${to}`;
-    if (this.edgeKeys.has(key)) return;
-    this.edgeKeys.add(key);
-    this.edges.push({ from, to });
   }
 }

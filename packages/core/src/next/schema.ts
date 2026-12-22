@@ -72,29 +72,28 @@ function addErrors(
   else add(path, issue.message);
 }
 
-/** The summary line, worded as v4's validation errors word it. */
-function summary(errors: ReadonlyArray<FieldError>): string {
-  const fields = [...new Set(errors.map((error) => error.field))];
-  const where =
-    fields.length === 1
-      ? `field "${fields[0]}"`
-      : fields.length <= 3
-        ? `fields: ${fields.join(", ")}`
-        : `${fields.length} fields`;
-  return `${errors.length} validation error${errors.length === 1 ? "" : "s"} in ${where}`;
-}
-
-/** The 400 a failed check answers. */
+/**
+ * The 400 a failed check answers. Its summary line is worded as v4's
+ * validation errors word it.
+ */
 export function validationResponse(
   errors: ReadonlyArray<FieldError>,
   instance: string,
 ): Response {
+  const fields = [...new Set(errors.map((error) => error.field))];
+  const count = fields.length;
   return new Response(
     problem(
       "validation-failed",
       "Validation Failed",
       400,
-      summary(errors),
+      `${errors.length} validation error${errors.length === 1 ? "" : "s"} in ${
+        count === 1
+          ? `field "${fields[0]}"`
+          : count <= 3
+            ? `fields: ${fields.join(", ")}`
+            : `${count} fields`
+      }`,
       instance,
       "EXP3003",
       errors,

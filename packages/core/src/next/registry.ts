@@ -41,12 +41,7 @@ export function providedRecord(token: Token): ProviderRecord | undefined {
     (typeof token === "function" && provideScopes.has(token)
       ? (token as Class)
       : undefined);
-  if (!cls) return undefined;
-  return Object.freeze({
-    token,
-    useClass: cls,
-    scope: provideScopes.get(cls) ?? "request",
-  });
+  return cls && providerRecord({ provide: token, useClass: cls });
 }
 
 /**
@@ -54,27 +49,22 @@ export function providedRecord(token: Token): ProviderRecord | undefined {
  * `@provide()` is provided as `@provide()` would: once per request.
  */
 export function providerRecord(input: ProviderInput): ProviderRecord {
-  if (typeof input === "function") {
-    return Object.freeze({
-      token: input,
-      useClass: input,
-      scope: provideScopes.get(input) ?? "request",
-    });
-  }
+  if (typeof input === "function")
+    return providerRecord({ provide: input, useClass: input });
+  const token = input.provide;
   if ("useValue" in input)
-    return Object.freeze({ token: input.provide, useValue: input.useValue });
-  if ("useClass" in input) {
-    return Object.freeze({
-      token: input.provide,
-      useClass: input.useClass,
-      scope: input.scope ?? provideScopes.get(input.useClass) ?? "request",
-    });
-  }
-  return Object.freeze({
-    token: input.provide,
-    useFactory: input.useFactory,
-    scope: input.scope ?? "request",
-  });
+    return Object.freeze({ token, useValue: input.useValue });
+  return "useClass" in input
+    ? Object.freeze({
+        token,
+        useClass: input.useClass,
+        scope: input.scope ?? provideScopes.get(input.useClass) ?? "request",
+      })
+    : Object.freeze({
+        token,
+        useFactory: input.useFactory,
+        scope: input.scope ?? "request",
+      });
 }
 
 /**
@@ -95,19 +85,10 @@ export interface ModuleOptions {
   name?: string;
 }
 
-function isControllerRecord(entry: object): entry is ControllerRecord {
-  return "routes" in entry && "prefix" in entry && "provider" in entry;
-}
-
-function isListenerRecord(entry: object): entry is ListenerRecord {
-  return "event" in entry && "call" in entry;
-}
-
 /** `src/users/user.module.ts` gives `UserModule`; another file, its own name. */
 export function moduleNameOf(source: SourceLocation | undefined): string {
   if (!source) return "module";
-  const base = source.file.split(/[\\/]/).pop() ?? "";
-  const stem = base.replace(/\.[cm]?[jt]sx?$/, "");
+  const stem = source.file.replace(/^.*[\\/]|\.[cm]?[jt]sx?$/gs, "");
   const match = /^(.+)\.module$/.exec(stem);
   if (!match) return stem || "module";
   const words = match[1].split(/[-_.]/).filter(Boolean);
@@ -138,8 +119,9 @@ export function createModule(
       const record = controllerRecords.get(entry);
       if (record) controllers.push(record);
       else providers.push(providerRecord(entry));
-    } else if (isControllerRecord(entry)) controllers.push(entry);
-    else if (isListenerRecord(entry)) listeners.push(entry);
+    } else if ("routes" in entry && "prefix" in entry && "provider" in entry)
+      controllers.push(entry);
+    else if ("event" in entry && "call" in entry) listeners.push(entry);
     else if ("provide" in entry) providers.push(providerRecord(entry));
     else {
       throw new TypeError(
@@ -181,9 +163,7 @@ const FRAME = /\(?((?:file:\/\/)?(?:[A-Za-z]:)?[^():]+):(\d+):\d+\)?\s*$/;
  * stack is kept.
  */
 export function callerLocation(): SourceLocation | undefined {
-  const stack = new Error().stack;
-  if (!stack) return undefined;
-  for (const line of stack.split("\n").slice(1)) {
+  for (const line of new Error().stack?.split("\n").slice(1) ?? []) {
     // This package's own frames, never a test file that sits beside them.
     if (
       (OWN_FRAME.test(line) && !/\.spec\.ts:/.test(line)) ||

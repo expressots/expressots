@@ -40,21 +40,17 @@ export function formatFrameworkError(
   code: FrameworkErrorCode,
   details: FrameworkErrorDetails = {},
 ): string {
-  const lines = [summary];
-  if (details.requestedBy) {
-    lines.push(`  Requested by: ${details.requestedBy}`);
-  }
-  if (details.dependencyChain && details.dependencyChain.length > 0) {
-    lines.push(`  Dependency chain: ${details.dependencyChain.join(" --> ")}`);
-  }
-  if (details.why) {
-    lines.push(`  Why: ${details.why}`);
-  }
-  if (details.fix) {
-    lines.push(`  Fix: ${details.fix}`);
-  }
-  lines.push(`  Code: ${code}`);
-  return lines.join("\n");
+  const { requestedBy, dependencyChain, why, fix } = details;
+  let message = summary;
+  const add = (label: string, text: string | undefined): void => {
+    if (text) message += `\n  ${label}: ${text}`;
+  };
+  add("Requested by", requestedBy);
+  add("Dependency chain", dependencyChain?.join(" --> "));
+  add("Why", why);
+  add("Fix", fix);
+  add("Code", code);
+  return message;
 }
 
 /**

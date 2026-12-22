@@ -144,8 +144,6 @@ export interface App<Env = unknown> {
   stop(): Promise<void>;
 }
 
-const BODYLESS = new Set(["GET", "HEAD"]);
-
 /** A request's headers as a plain object, names in lower case. */
 function headersOf(request: Request): Record<string, string> {
   const out = Object.create(null) as Record<string, string>;
@@ -212,31 +210,6 @@ class RouteInput {
 function joinPath(...pieces: Array<string>): string {
   const joined = `/${pieces.join("/")}`.replace(/\/{2,}/g, "/");
   return joined.length > 1 ? joined.replace(/\/$/, "") : joined;
-}
-
-function environmentOf(options: CreateAppOptions): string {
-  if (options.environment) return options.environment;
-  const runtime = globalThis as {
-    process?: { env?: Record<string, string | undefined> };
-  };
-  return (
-    runtime.process?.env?.NODE_ENV ??
-    (runtime.process ? "development" : "production")
-  );
-}
-
-/** Modules in the order their providers are listed: imports first, each once. */
-function collectModules(root: ModuleRecord): Array<ModuleRecord> {
-  const seen = new Set<ModuleRecord>();
-  const order: Array<ModuleRecord> = [];
-  const visit = (record: ModuleRecord): void => {
-    if (seen.has(record)) return;
-    seen.add(record);
-    record.imports.forEach(visit);
-    order.push(record);
-  };
-  visit(root);
-  return order;
 }
 
 /**
@@ -353,18 +326,36 @@ export function createApp<Env = unknown>(
   root: ModuleRecord | ReadonlyArray<ModuleRecord>,
   options: CreateAppOptions = {},
 ): App<Env> {
-  const modules = collectModules(
+  // Modules in the order their providers are listed: imports first, each once.
+  const modules = new Set<ModuleRecord>();
+  const visiting = new Set<ModuleRecord>();
+  const visit = (record: ModuleRecord): void => {
+    if (visiting.has(record)) return;
+    visiting.add(record);
+    record.imports.forEach(visit);
+    modules.add(record);
+  };
+  visit(
     Array.isArray(root)
       ? combineModules(...(root as ReadonlyArray<ModuleRecord>))
       : (root as ModuleRecord),
   );
-  const production = environmentOf(options) === "production";
+  const { process } = globalThis as {
+    process?: { env?: Record<string, string | undefined> };
+  };
+  const production =
+    (options.environment ||
+      (process?.env?.NODE_ENV ?? (process ? "development" : "production"))) ===
+    "production";
 
   // Providers by token, each listed once, with the module that lists it.
   const providers = new Map<
     Token,
     { record: ProviderRecord; module: string }
   >();
+  const list = (record: ProviderRecord, module: string): void => {
+    providers.set(record.token, { record, module });
+  };
   const controllers: Array<ControllerRecord> = [];
   for (const record of modules) {
     for (const provider of record.providers) {
@@ -379,27 +370,24 @@ export function createApp<Env = unknown>(
           },
         );
       }
-      providers.set(provider.token, { record: provider, module: record.name });
+      list(provider, record.name);
     }
     for (const entry of record.controllers) {
       if (controllers.includes(entry)) continue;
       controllers.push(entry);
       // A controller whose scope was not given starts per request, and
       // is settled below, once what it injects is known.
-      providers.set(entry.provider.token, {
-        record: inferredScope.has(entry)
+      list(
+        inferredScope.has(entry)
           ? { ...entry.provider, scope: "request" }
           : entry.provider,
-        module: record.name,
-      });
+        record.name,
+      );
     }
   }
   for (const override of options.overrides ?? []) {
     const record = providerRecord(override);
-    providers.set(record.token, {
-      record,
-      module: providers.get(record.token)?.module ?? "overrides",
-    });
+    list(record, providers.get(record.token)?.module ?? "overrides");
   }
 
   // Guards, interceptors and the authenticator given as classes are
@@ -418,10 +406,7 @@ export function createApp<Env = unknown>(
         },
       );
     }
-    providers.set(cls, {
-      record: { token: cls, useClass: cls, scope },
-      module: owner,
-    });
+    list({ token: cls, useClass: cls, scope }, owner);
   };
   const provideClasses = (
     from: Pick<CreateAppOptions, "guards" | "interceptors">,
@@ -438,20 +423,10 @@ export function createApp<Env = unknown>(
   }
   // The emitter every application has, and the data-style listeners' dependencies.
   const emitter = new EventEmitter();
-  if (!providers.has(EventEmitter)) {
-    providers.set(EventEmitter, {
-      record: { token: EventEmitter, useValue: emitter },
-      module: "createApp",
-    });
-  }
-  const dataListeners = modules.flatMap((record) => record.listeners ?? []);
-  for (const listener of dataListeners) {
-    if (listener.deps)
-      providers.set(listener.deps.token, {
-        record: listener.deps,
-        module: "listeners",
-      });
-  }
+  if (!providers.has(EventEmitter))
+    list({ token: EventEmitter, useValue: emitter }, "createApp");
+  const dataListeners = [...modules].flatMap(({ listeners = [] }) => listeners);
+  for (const { deps } of dataListeners) if (deps) list(deps, "listeners");
 
   // Wire everything now, so a mistake stops the start. Constructors only
   // wire (rule 3), which is what makes this safe to do without I/O.
@@ -494,19 +469,18 @@ export function createApp<Env = unknown>(
   };
   for (const { record } of providers.values()) {
     if (!("useClass" in record)) continue;
-    const declared = listenersOf(record.useClass);
-    if (declared.length === 0) continue;
-    if (scopeOf(record) !== "application") {
-      throw new FrameworkError(
-        `${record.useClass.name} handles events (@onEvent) but is created per ${scopeOf(record) === "request" ? "request" : "injection"}.`,
-        "EXP1008",
-        {
-          fix: `Use @provideSingleton() on ${record.useClass.name}, or leave @provide() off: @onEvent alone makes it once per application.`,
-        },
-      );
+    for (const listener of listenersOf(record.useClass)) {
+      const { name } = record.useClass;
+      if (record.scope !== "application")
+        throw new FrameworkError(
+          `${name} handles events (@onEvent) but is created per ${record.scope === "request" ? "request" : "injection"}.`,
+          "EXP1008",
+          {
+            fix: `Use @provideSingleton() on ${name}, or leave @provide() off: @onEvent alone makes it once per application.`,
+          },
+        );
+      subscribe(listener, container.get(record.token));
     }
-    const instance = container.get(record.token);
-    for (const listener of declared) subscribe(listener, instance);
   }
   for (const listener of dataListeners)
     subscribe(
@@ -514,7 +488,6 @@ export function createApp<Env = unknown>(
       listener.deps ? container.get(listener.deps.token) : undefined,
     );
   listenerList.sort((a, b) => a.priority - b.priority);
-  const hasListeners = listenerList.length > 0;
 
   /** A guard or interceptor as listed, or the instance of its class. */
   const made = <T>(input: T | Class<T>): T =>
@@ -580,18 +553,16 @@ export function createApp<Env = unknown>(
   }
 
   // A guarded route needs to know who is calling (EXP1007).
-  const unidentified = authenticator
-    ? undefined
-    : routes.find(({ guards }) => guards.length > 0);
-  if (unidentified)
-    throw new FrameworkError(
-      `${unidentified.route.method} ${unidentified.path} has guards, but createApp() was given no authenticate.`,
-      "EXP1007",
-      {
-        requestedBy: unidentified.handler,
-        fix: "Pass createApp(..., { authenticate: YourAuthenticator }), a provider class with authenticate(request).",
-      },
-    );
+  for (const { route, path, handler, guards } of routes)
+    if (!authenticator && guards.length > 0)
+      throw new FrameworkError(
+        `${route.method} ${path} has guards, but createApp() was given no authenticate.`,
+        "EXP1007",
+        {
+          requestedBy: handler,
+          fix: "Pass createApp(..., { authenticate: YourAuthenticator }), a provider class with authenticate(request).",
+        },
+      );
 
   // In development, a write route nobody guards is worth a word, when the
   // application authenticates at all: it is the mistake of adding an
@@ -599,8 +570,7 @@ export function createApp<Env = unknown>(
   if (
     authenticator &&
     !production &&
-    (globalThis as { process?: { env?: Record<string, string | undefined> } })
-      .process?.env?.EXPRESSOTS_DEV_WARNINGS !== "off"
+    process?.env?.EXPRESSOTS_DEV_WARNINGS !== "off"
   ) {
     const open = routes
       .filter(
@@ -687,7 +657,7 @@ export function createApp<Env = unknown>(
           ? result
           : withStatus(input.request, result, status);
       };
-      const readsBody = body !== undefined || !BODYLESS.has(route.method);
+      const readsBody = body !== undefined || route.method !== "GET";
       const checked = (ctx: RouteContext<Env>, input: RouteInput): unknown => {
         // Each part is checked only where the route has a schema for it,
         // and with no promise where the schema answers at once.
@@ -730,11 +700,13 @@ export function createApp<Env = unknown>(
         }
         return checked(ctx, input);
       };
-      const withIdentity = (
+      const identify = (
         ctx: RouteContext<Env>,
         input: RouteInput,
-        identity: Identity | undefined,
+        identity: ReturnType<Authenticator["authenticate"]>,
       ): unknown => {
+        if (identity instanceof Promise)
+          return identity.then((found) => identify(ctx, input, found));
         const principal = identity ? principalOf(identity) : undefined;
         input.principal = principal;
         const context = {
@@ -746,17 +718,17 @@ export function createApp<Env = unknown>(
         };
         return afterGuards(ctx, input, context, 0);
       };
-      const guarded = (ctx: RouteContext<Env>, input: RouteInput): unknown => {
-        const identity = authenticator!.authenticate(input.request, ctx.env);
-        return identity instanceof Promise
-          ? identity.then((found) => withIdentity(ctx, input, found))
-          : withIdentity(ctx, input, identity);
-      };
       const handler = (request: Request, ctx: RouteContext<Env>): unknown => {
         const input = new RouteInput(request, ctx.env, ctx.params, ctx.query);
         const answer =
-          guards.length === 0 ? checked(ctx, input) : guarded(ctx, input);
-        if (!hasListeners) return answer;
+          guards.length === 0
+            ? checked(ctx, input)
+            : identify(
+                ctx,
+                input,
+                authenticator!.authenticate(request, ctx.env),
+              );
+        if (listenerList.length === 0) return answer;
         // Deferred listeners outlive the response: on Workers through waitUntil.
         return Promise.resolve(answer).then((result) => {
           if (emitter.pending.size > 0)
@@ -770,12 +742,7 @@ export function createApp<Env = unknown>(
         path: string,
         ...handlers: Array<unknown>
       ) => unknown;
-      register.call(
-        router,
-        joinPath(entry.prefix, route.path),
-        ...middleware,
-        handler,
-      );
+      register(joinPath(entry.prefix, route.path), ...middleware, handler);
     }
   }
 
@@ -798,45 +765,42 @@ export function createApp<Env = unknown>(
       started = true;
     }));
 
-  const unavailable = (error: unknown, request: Request): Response => {
-    const message = error instanceof Error ? error.message : String(error);
-    return new Response(
-      problem(
-        undefined,
-        "Service Unavailable",
-        503,
-        `The application did not start${production ? "." : `: ${message}`}`,
-        new URL(request.url).pathname,
-        "EXP4003",
-      ),
-      { status: 503, headers: { "content-type": PROBLEM_JSON } },
-    );
-  };
   let reported = false;
-  const firstRequest: FetchHandler<Env> = async (request, env, ctx) => {
-    try {
-      await start();
-    } catch (error) {
-      if (!reported) {
-        reported = true;
-        console.error(
-          "[expressots] The application did not start: bootstrap() failed.",
-          error,
-        );
-      }
-      return unavailable(error, request);
-    }
-    return router.handler(request, env, ctx);
-  };
   const handler: FetchHandler<Env> = (request, env, ctx) =>
     started
       ? router.handler(request, env, ctx)
-      : firstRequest(request, env, ctx);
+      : start().then(
+          () => router.handler(request, env, ctx),
+          (error) => {
+            if (!reported) {
+              reported = true;
+              console.error(
+                "[expressots] The application did not start: bootstrap() failed.",
+                error,
+              );
+            }
+            const message =
+              error instanceof Error ? error.message : String(error);
+            return new Response(
+              problem(
+                undefined,
+                "Service Unavailable",
+                503,
+                `The application did not start${production ? "." : `: ${message}`}`,
+                new URL(request.url).pathname,
+                "EXP4003",
+              ),
+              { status: 503, headers: { "content-type": PROBLEM_JSON } },
+            );
+          },
+        );
 
+  // A provider of the module "provide" was found by `@provide()` when first
+  // injected: no module lists it.
   const describe = (): AppDescription => ({
     version: 1,
     prefix: options.prefix ?? "",
-    modules: modules.map((record) => ({
+    modules: [...modules].map((record) => ({
       name: record.name,
       controllers: record.controllers.map((entry) => entry.name),
       providers: record.providers.map((provider) => nameOf(provider.token)),
@@ -860,7 +824,6 @@ export function createApp<Env = unknown>(
     })),
     providers: [
       ...providers.values(),
-      // Found by @provide() when first injected: no module lists them.
       ...container.provided.map((record) => ({ record, module: "provide" })),
     ]
       .filter(
@@ -878,7 +841,7 @@ export function createApp<Env = unknown>(
         scope: scopeOf(record),
         module: owner,
       })),
-    edges: [...container.edges],
+    edges: [...container.edges.values()],
     ...(options.authenticate
       ? { authenticator: options.authenticate.name }
       : {}),
