@@ -192,9 +192,13 @@ describe.each([true, false])("over HTTP, lightweight: %s", (lightweight) => {
   });
 
   it("reads a Unix socket's proxy from toNodeHandler()", async () => {
-    const path = join(tmpdir(), `micro-${process.pid}-${lightweight}.sock`);
+    // Node's Unix sockets are named pipes on Windows, which have a place of their own.
+    const directory = process.platform === "win32" ? "\\\\.\\pipe" : tmpdir();
+    const path = join(directory, `micro-${process.pid}-${lightweight}.sock`);
     server = createServer(toNodeHandler(app, { lightweight, trustProxy: 1 }));
-    await new Promise<void>((resolve) => server.listen(path, resolve));
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject).listen(path, resolve);
+    });
     expect(await get({ socketPath: path }, { "x-forwarded-for": "203.0.113.9" })).toEqual(
       seen("203.0.113.9"),
     );

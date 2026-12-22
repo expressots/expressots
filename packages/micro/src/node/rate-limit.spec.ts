@@ -105,12 +105,12 @@ describe("rateLimit()", () => {
 
   it("forgets the client seen first past 100,000, and keeps the others", async () => {
     const limit = rateLimit({ max: 1 });
-    const call = (address: string): unknown =>
-      limit(
-        from(address),
-        { clientAddress: address, url: new URL("https://a.test/") } as never,
-        () => Promise.resolve(new Response("ok")),
-      );
+    // One request and URL for all: building 100,000 is most of the time this takes.
+    const request = new Request("https://example.test/");
+    const url = new URL(request.url);
+    const ok = new Response("ok");
+    const call = (clientAddress: string): unknown =>
+      limit(request, { clientAddress, url } as never, () => Promise.resolve(ok));
     const address = (n: number): string => `10.${n >> 16}.${(n >> 8) & 255}.${n & 255}`;
     for (let n = 0; n < 100_010; n++) await call(address(n));
     expect(((await call(address(100_009))) as Response).status).toBe(429);
