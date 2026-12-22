@@ -62,6 +62,10 @@ installed; otherwise they use Node (`tsx` in dev). Override per invocation with
 `--runtime node|bun`, or for scripts and CI with `EXPRESSOTS_RUNTIME=node|bun`.
 `expressots build` always compiles with `tsc`.
 
+`expressots prod` starts the app with `NODE_ENV=production`, so the Studio agent
+and other development features stay off. Another explicit value, such as
+`NODE_ENV=staging`, is kept; `development` is not.
+
 ### Moving a v4 project to the v5 API
 
 `expressots upgrade` reports which modules of a v4 project can move to

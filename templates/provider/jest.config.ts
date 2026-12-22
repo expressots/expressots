@@ -10,6 +10,7 @@ const config: JestConfigWithTsJest = {
   coverageReporters: ["text", "html", "json"],
   testEnvironment: "node",
   testPathIgnorePatterns: ["/node_modules/", "/lib/"],
+  modulePathIgnorePatterns: ["<rootDir>/lib/"],
   collectCoverageFrom: ["src/**/*.ts", "!**/*.spec.ts", "src/**/index.ts"],
   moduleNameMapper: {
     "^@src/(.*)$": "<rootDir>/src/$1",

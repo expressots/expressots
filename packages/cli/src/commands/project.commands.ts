@@ -259,6 +259,18 @@ function buildDevEnv(): NodeJS.ProcessEnv | undefined {
 }
 
 /**
+ * `NODE_ENV` for `expressots prod`.
+ *
+ * Without one the application runs as in development: the Studio agent
+ * starts and records request bodies. An explicit name such as `staging` is
+ * kept; `development`, often exported in a developer's shell, is not.
+ */
+function prodNodeEnv(): string {
+	const current = process.env.NODE_ENV;
+	return !current || current === "development" ? "production" : current;
+}
+
+/**
  * Dev command options interface
  */
 interface DevCommandOptions {
@@ -346,7 +358,7 @@ interface ProdCommandOptions {
  */
 export const prodCommand: CommandModule<object, ProdCommandOptions> = {
 	command: "prod",
-	describe: "Run in production mode.",
+	describe: "Run the build with NODE_ENV=production.",
 	builder: {
 		runtime: runtimeOption,
 	},
@@ -1016,7 +1028,12 @@ export const runCommand = async ({
 				const config = [`./${outDir}/${sourceRoot}/${entryPoint}.js`];
 				const runtime: Runtime = resolveRuntime(requestedRuntime);
 				clearScreen();
-				await execCmd(runtime === "bun" ? "bun" : "node", config);
+				await execCmd(
+					runtime === "bun" ? "bun" : "node",
+					config,
+					process.cwd(),
+					{ NODE_ENV: prodNodeEnv() },
+				);
 				break;
 			}
 			default:

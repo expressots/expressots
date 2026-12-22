@@ -146,7 +146,13 @@ function resolveModule<T = unknown>(packageName: string): T | null {
     // 2. ES Module with default: export default fn → mod.default is the function
     // 3. ES Module transpiled: mod.__esModule with default → mod.default
     let resolved: T;
-    if (typeof mod === "function") {
+    if (
+      packageName === MIDDLEWARE_REGISTRY.rateLimit &&
+      typeof mod.rateLimit === "function"
+    ) {
+      // Its default export is deprecated: it warns, and the next major drops it.
+      resolved = mod.rateLimit;
+    } else if (typeof mod === "function") {
       // Direct function export (most CommonJS modules like morgan, cors, etc.)
       resolved = mod;
     } else if (mod && typeof mod.default === "function") {

@@ -391,4 +391,52 @@ describe("runCommand: prod", () => {
 			true,
 		);
 	});
+
+	describe("NODE_ENV", () => {
+		const before = process.env.NODE_ENV;
+
+		afterEach(() => {
+			if (before === undefined) delete process.env.NODE_ENV;
+			else process.env.NODE_ENV = before;
+		});
+
+		it.each([
+			[undefined, "production"],
+			["", "production"],
+			["development", "production"],
+			["production", "production"],
+			["staging", "staging"],
+		])(
+			"%p in the shell starts the app with %p",
+			async (shell, expected) => {
+				if (shell === undefined) delete process.env.NODE_ENV;
+				else process.env.NODE_ENV = shell;
+				spawnMock.mockReturnValue(makeFakeChildProcess(0));
+
+				await runCommand({ command: "prod" });
+
+				const call = spawnMock.mock.calls.find(
+					([cmd]) => cmd === "node",
+				);
+				expect(call?.[2].env.NODE_ENV).toBe(expected);
+				// The rest of the environment is still inherited. Windows spells
+				// the variable "Path", and only process.env reads it in any case.
+				const env = call?.[2].env as NodeJS.ProcessEnv;
+				const pathKey = Object.keys(env).find(
+					(key) => key.toUpperCase() === "PATH",
+				);
+				expect(pathKey && env[pathKey]).toBe(process.env.PATH);
+			},
+		);
+
+		it("dev inherits the environment untouched", async () => {
+			delete process.env.NODE_ENV;
+			spawnMock.mockReturnValue(makeFakeChildProcess(0));
+
+			await runCommand({ command: "dev", runtime: "node" });
+
+			const call = spawnMock.mock.calls.find(([cmd]) => cmd === "tsx");
+			expect(call?.[2].env).toBeUndefined();
+		});
+	});
 });
