@@ -12,6 +12,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import {
+  CLIENT_ADDRESS,
   EXPLAIN_ERROR,
   LIGHT_PARTS,
   PARSED_URL,
@@ -21,7 +22,14 @@ import {
   type AdapterRequest,
   type DirectBody,
 } from "../adapter-hooks.js";
+import type { AddressReader } from "./client-address.js";
 import { handOver, lazyBody, type Fallback } from "./fallback.js";
+
+/** What the adapter's requests share: made once, when the handler is. */
+export interface Adapter {
+  fallback: Fallback | undefined;
+  addressOf: AddressReader;
+}
 
 /** The `Request` and `Response` of the runtime, as they were before any override. */
 const FetchRequest = globalThis.Request;
@@ -179,19 +187,19 @@ export class NodeRequest implements AdapterRequest {
   readonly #req: IncomingMessage;
   readonly #res: ServerResponse;
   readonly #href: string;
-  readonly #fallback: Fallback | undefined;
+  readonly #adapter: Adapter;
   #headers: Headers | undefined;
   #abort: AbortController | undefined;
   #body: BodyState = "unread";
   [REAL]: Request | undefined;
   [HANDOVER]: Promise<Response> | undefined;
 
-  constructor(req: IncomingMessage, res: ServerResponse, url: URL, fallback?: Fallback) {
+  constructor(req: IncomingMessage, res: ServerResponse, url: URL, adapter: Adapter) {
     this.#req = req;
     this.#res = res;
     this[PARSED_URL] = url;
     this.#href = url.href;
-    this.#fallback = fallback;
+    this.#adapter = adapter;
   }
 
   get method(): string {
@@ -275,8 +283,13 @@ export class NodeRequest implements AdapterRequest {
   }
 
   [UNMATCHED](): Promise<Response> | undefined {
-    if (!this.#fallback) return undefined;
-    return (this[HANDOVER] ??= handOver(this.#req, this.#res, this.#fallback)?.then(sentWith));
+    const { fallback } = this.#adapter;
+    if (!fallback) return undefined;
+    return (this[HANDOVER] ??= handOver(this.#req, this.#res, fallback)?.then(sentWith));
+  }
+
+  [CLIENT_ADDRESS](): string | undefined {
+    return this.#adapter.addressOf(this.#req);
   }
 
   /** The real `Request`, built the first time code needs one. */
@@ -295,7 +308,7 @@ export class NodeRequest implements AdapterRequest {
       }
       if (Array.isArray(state)) init.body = toBytes(state);
       else if (state === "unread") {
-        init.body = this.#fallback
+        init.body = this.#adapter.fallback
           ? lazyBody(this.#req)
           : (Readable.toWeb(this.#req) as ReadableStream);
       }
