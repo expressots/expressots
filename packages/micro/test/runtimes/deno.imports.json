@@ -1,0 +1,12 @@
+{
+  "imports": {
+    "@std/testing/bdd": "jsr:@std/testing@1.0.21/bdd",
+    "expect": "npm:expect@30.5.2",
+    "jest-mock": "npm:jest-mock@30.5.2",
+    "vitest": "./vitest.ts",
+    "@expressots/core/next": "../../../core/lib/esm/next/index.js",
+    "@expressots/micro": "../../src/index.ts",
+    "@expressots/micro/middleware": "../../src/middleware/index.ts",
+    "@expressots/studio-agent": "./studio-agent.ts"
+  }
+}

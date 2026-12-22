@@ -48,6 +48,8 @@ export class Project {
 		readonly root: string,
 		readonly sourceRoot: string,
 		readonly entryPoint: string,
+		/** Whether `expressots.config.ts` says `preview: "v5"` already. */
+		readonly isPreview: boolean,
 		readonly options: TS.CompilerOptions,
 		readonly checker: TS.TypeChecker,
 		/** The project's own files, tests included. */
@@ -71,7 +73,7 @@ export class Project {
 		}
 		requireV5(root);
 		const ts = loadTypeScript(root);
-		const { sourceRoot, entryPoint } = readConfig(ts, root);
+		const { sourceRoot, entryPoint, preview } = readConfig(ts, root);
 
 		const parsed = readTsconfig(ts, root);
 		const options: TS.CompilerOptions = {
@@ -95,6 +97,7 @@ export class Project {
 			root,
 			sourceRoot,
 			entryPoint,
+			preview === "v5",
 			parsed.options,
 			program.getTypeChecker(),
 			files,
@@ -111,10 +114,15 @@ export class Project {
 	}
 
 	/** The project under its own settings with other text in some files, by name. Nothing is written. */
-	programWith(texts: ReadonlyMap<string, string>): TS.Program {
+	programWith(
+		texts: ReadonlyMap<string, string>,
+		configured = this.options,
+	): TS.Program {
 		const { ts, program } = this;
-		const options: TS.CompilerOptions = { ...this.options, ...CHECK_ONLY };
+		const options: TS.CompilerOptions = { ...configured, ...CHECK_ONLY };
 		const host = ts.createCompilerHost(options, true);
+		const exists = host.fileExists.bind(host);
+		host.fileExists = (name) => texts.has(name) || exists(name);
 		const read = host.getSourceFile.bind(host);
 		host.getSourceFile = (name, settings, ...rest) => {
 			const text = texts.get(name);
@@ -139,6 +147,14 @@ export class Project {
 	/** Whether the project has a zod that `@GET(…, { params })` takes: 3.24 or later. */
 	get hasZod(): boolean {
 		return (this.zod ??= this.readZod());
+	}
+
+	/** Whether a package is installed, as v4 asks before it applies middleware. */
+	hasPackage(name: string): boolean {
+		for (let dir = this.root; ; dir = dirname(dir)) {
+			if (existsSync(join(dir, "node_modules", name))) return true;
+			if (dirname(dir) === dir) return false;
+		}
 	}
 
 	private readZod(): boolean {
@@ -514,22 +530,22 @@ function requireV5(root: string): void {
 function readConfig(
 	ts: TypeScript,
 	root: string,
-): { sourceRoot: string; entryPoint: string } {
+): { sourceRoot: string; entryPoint: string; preview: string } {
 	const file = join(root, "expressots.config.ts");
 	const source = ts.createSourceFile(
 		file,
 		readFileSync(file, "utf8"),
 		ts.ScriptTarget.Latest,
 	);
-	const found = { sourceRoot: "src", entryPoint: "main" };
+	const found = { sourceRoot: "src", entryPoint: "main", preview: "" };
 	const visit = (node: TS.Node): void => {
 		if (
 			ts.isPropertyAssignment(node) &&
 			ts.isIdentifier(node.name) &&
 			ts.isStringLiteralLike(node.initializer) &&
-			(node.name.text === "sourceRoot" || node.name.text === "entryPoint")
+			node.name.text in found
 		)
-			found[node.name.text] = node.initializer.text;
+			found[node.name.text as keyof typeof found] = node.initializer.text;
 		ts.forEachChild(node, visit);
 	};
 	visit(source);

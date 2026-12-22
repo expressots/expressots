@@ -63,6 +63,24 @@ exports[`several modules prints one JSON object, exits 1, and writes nothing 1`]
       "rule": "shared-class",
     },
     {
+      "file": "src/app.ts",
+      "fix": "Nothing to do if they should be read. Else check content-type in an interceptor.",
+      "level": "changed",
+      "line": 10,
+      "message": "v4 is not told to read any bodies, so a route that takes one refuses them. v5 reads JSON and forms where a route has a body schema.",
+      "module": "*",
+      "rule": "body-parsing",
+    },
+    {
+      "file": "src/app.ts",
+      "fix": "Let clients read \`status\`, and \`errorCode\` where there is one.",
+      "level": "changed",
+      "line": 10,
+      "message": "Error documents lose the members \`code\` and \`error\`, which say \`status\` and \`detail\` again. Validation errors gain \`in\`, and guards refuse with another \`detail\`.",
+      "module": "*",
+      "rule": "error-shape",
+    },
+    {
       "file": "src/file/file.controller.ts",
       "fix": "If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from FileController.download.",
       "level": "changed",
@@ -91,10 +109,10 @@ exports[`several modules prints one JSON object, exits 1, and writes nothing 1`]
     },
     {
       "file": "test/app.check.ts",
-      "fix": "Nothing to do in v4. After the upgrade the application is the value \`app\`, not the class App.",
+      "fix": "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).",
       "level": "changed",
       "line": 4,
-      "message": "This test starts the v4 application with createTestApp(App).",
+      "message": "This test starts the v4 application with createTestApp(App). When the application moves it gets the value \`app\`, and its assertions stay.",
       "rule": "v4-test",
     },
   ],
@@ -163,6 +181,14 @@ BLOCKED  src/user/user.repository.ts:3  shared-class
   UserModule shares UserRepository with FileModule, which stays on v4. Each version would make its own.
   Fix: Clear the findings of FileModule first. Then run upgrade again.
 
+CHANGED  src/app.ts:10  body-parsing
+  v4 is not told to read any bodies, so a route that takes one refuses them. v5 reads JSON and forms where a route has a body schema.
+  Fix: Nothing to do if they should be read. Else check content-type in an interceptor.
+
+CHANGED  src/app.ts:10  error-shape
+  Error documents lose the members \`code\` and \`error\`, which say \`status\` and \`detail\` again. Validation errors gain \`in\`, and guards refuse with another \`detail\`.
+  Fix: Let clients read \`status\`, and \`errorCode\` where there is one.
+
 CHANGED  src/file/file.controller.ts:9  string-html
   GET /api/files/export returns a string. v4 sends it as text/html, v5 as text/plain.
   Fix: If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from FileController.download.
@@ -176,8 +202,8 @@ CHANGED  src/user/user.controller.ts:20  param-type
   Fix: To choose the answer yourself, declare it \`string\` and convert it in UserController.rename.
 
 CHANGED  test/app.check.ts:4  v4-test
-  This test starts the v4 application with createTestApp(App).
-  Fix: Nothing to do in v4. After the upgrade the application is the value \`app\`, not the class App.
+  This test starts the v4 application with createTestApp(App). When the application moves it gets the value \`app\`, and its assertions stay.
+  Fix: Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).
 
 What the ready modules become. It compiles:
 

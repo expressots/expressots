@@ -2,8 +2,8 @@
  * `upgrade` command: what stands between a v4 project and the v5 API
  * (`@expressots/core/next`), one module at a time.
  *
- * It reads the project and reports. It runs none of the project's code and
- * writes no file. The design is in `docs/design/expressots-upgrade.md`.
+ * It reads the project and reports. Without `--write` it runs none of the
+ * project's code and writes no file. The design is in `docs/design/expressots-upgrade.md`.
  *
  * Exit status: 0 when nothing is left to do by hand, 1 when something is
  * blocked, 2 when it could not run.
@@ -16,7 +16,10 @@ interface UpgradeCommandOptions {
 	modules?: Array<string>;
 	without?: string;
 	json?: boolean;
+	write?: boolean;
 }
+
+const isReady = ({ status }: { status: string }): boolean => status === "ready";
 
 export const upgradeCommand = (): CommandModule<
 	object,
@@ -24,7 +27,7 @@ export const upgradeCommand = (): CommandModule<
 > => ({
 	command: "upgrade [modules..]",
 	describe:
-		"Report which modules of a v4 project can move to the v5 API, what they become, and what blocks the rest.",
+		"Move a v4 project to the v5 API: show what each module becomes and what blocks the rest, and with --write change the files.",
 	builder: (yargs) =>
 		yargs
 			.positional("modules", {
@@ -32,6 +35,12 @@ export const upgradeCommand = (): CommandModule<
 				array: true,
 				description:
 					"Modules to move, as UserModule (default: every module)",
+			})
+			.option("write", {
+				type: "boolean",
+				default: false,
+				description:
+					"Change the files, once every module is ready and git has them committed",
 			})
 			.option("without", {
 				type: "string",
@@ -44,7 +53,7 @@ export const upgradeCommand = (): CommandModule<
 				default: false,
 				description: "Print the result as one JSON object",
 			}),
-	handler: (argv) => {
+	handler: async (argv) => {
 		// Loaded here, not above: the other commands start without this
 		// code and without the TypeScript compiler.
 		const load = <T>(file: string): T =>
@@ -56,7 +65,20 @@ export const upgradeCommand = (): CommandModule<
 				cwd: process.cwd(),
 				modules: argv.modules ?? [],
 				without: (argv.without ?? "").split(","),
+				write: argv.write,
 			});
+			const { json, plan } = report;
+			if (argv.write && plan) {
+				const { write } = load<typeof import("./write")>("./write");
+				await write(plan);
+				json.changes = [];
+				json.written = plan.files.map(({ path }) => path);
+				for (const module of json.modules)
+					if (module.status === "ready") module.status = "written";
+				json.next = ["npm install"];
+			}
+			// Naming some of the modules leaves nothing to write yet.
+			const isRefused = argv.write && !plan && json.modules.some(isReady);
 			if (argv.json) {
 				process.stdout.write(`${JSON.stringify(report.json)}\n`);
 			} else {
@@ -65,7 +87,7 @@ export const upgradeCommand = (): CommandModule<
 				process.stdout.write(`${formatReport(report).join("\n")}\n`);
 			}
 			// Not process.exit(): a long report into a pipe would be cut.
-			process.exitCode = report.json.ok ? 0 : 1;
+			process.exitCode = json.ok && !isRefused ? 0 : 1;
 		} catch (error) {
 			const failure =
 				error instanceof UpgradeError

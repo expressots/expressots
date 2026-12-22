@@ -59,8 +59,9 @@ export function checkCases(
 
 	/** Write the changes as `--json` gives them, line by line. */
 	function write({ changes }: UpgradeResult): void {
-		for (const { file, edits } of changes) {
+		for (const { file, edits, created } of changes) {
 			const at = path.join(root, file);
+			if (created) fs.writeFileSync(at, "");
 			const lines = fs.readFileSync(at, "utf8").split("\n");
 			for (const { line, old, new: now } of [...edits].reverse()) {
 				const gone = old === "" ? 0 : old.split("\n").length;
