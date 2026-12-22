@@ -30,7 +30,10 @@ import {
 const ORIGIN = "https://app.test";
 const SECRET = "0123456789abcdef0123456789abcdef";
 const SESSION = "__Host-expressots-session";
-const SIGN_IN = "__Host-expressots-signin";
+const SIGN_IN = "__Host-expressots-signin-";
+/** The sign-in cookies a browser holds. */
+const pendingOf = (of: Browser): Array<string> =>
+  [...of.cookies.keys()].filter((name) => name.startsWith(SIGN_IN));
 const client = { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET };
 
 const Me = defineController("/me", {
@@ -115,7 +118,7 @@ async function expectRefusal(response: Response, status: number, code: string): 
   expect([response.status, text]).toEqual([status, expect.stringContaining(code)]);
   expect(response.headers.get("cache-control")).toBe("no-store");
   expect(response.headers.get("content-type")).toBe("application/problem+json");
-  expect(response.headers.getSetCookie().join()).not.toContain(SESSION);
+  expect(response.headers.getSetCookie().join()).not.toContain(`${SESSION}=ey`);
   for (const secret of [CLIENT_SECRET, ACCESS_TOKEN, SECRET]) expect(text).not.toContain(secret);
   return (JSON.parse(text) as { detail: string }).detail;
 }
@@ -243,6 +246,14 @@ describe("1. state is bound to the browser and the provider", () => {
     expect(provider.count("/token")).toBe(0);
   });
 
+  it("compares the whole state, not only the part that names the cookie", async () => {
+    const url = new URL(await browser.toCallback("/api/auth/corp"));
+    const state = url.searchParams.get("state")!;
+    url.searchParams.set("state", `${state.slice(0, 12)}${"x".repeat(state.length - 12)}`);
+    await expectRefusal(await browser.request(url.href), 400, "EXP2007");
+    expect(provider.count("/token")).toBe(0);
+  });
+
   it("refuses the state of another provider's sign-in", async () => {
     const url = await browser.toCallback("/api/auth/corp");
     await expectRefusal(await browser.request(url.replace("/corp/", "/google/")), 400, "EXP2007");
@@ -252,11 +263,12 @@ describe("1. state is bound to the browser and the provider", () => {
   it("spends the state: a callback works once, and a failed one spends it too", async () => {
     const url = await browser.toCallback("/api/auth/corp");
     expect((await browser.request(url)).status).toBe(303);
-    expect(browser.cookies.has(SIGN_IN)).toBe(false);
+    expect(pendingOf(browser)).toEqual([]);
     await expectRefusal(await browser.request(url), 400, "EXP2007");
 
     const second = await browser.toCallback("/api/auth/corp");
-    await browser.request(`${second}x&state=wrong`);
+    await expectRefusal(await browser.request(`${second}&error=x`), 400, "EXP2007");
+    expect(pendingOf(browser)).toEqual([]);
     await expectRefusal(await browser.request(second), 400, "EXP2007");
   });
 
@@ -290,7 +302,7 @@ describe("1. state is bound to the browser and the provider", () => {
       `${forged}.`,
       forged,
       `${payload}.${"A".repeat(43)}`,
-      pending.cookies.get(SIGN_IN)!,
+      pending.cookies.get(pendingOf(pending)[0])!,
       "",
       ".",
       "%%%.%%%",
@@ -475,17 +487,12 @@ describe("4. discovery", () => {
     ["differs by a slash", { issuer: "https://id.test/" }, "exactly"],
     ["has a plain http endpoint", { token_endpoint: "http://id.test/token" }, "https endpoint"],
     ["has no keys", { jwks_uri: undefined }, "https endpoint"],
+    ["has http keys", { jwks_uri: "http://id.test/jwks" }, "https endpoint"],
+    ["has an http sign-in page", { authorization_endpoint: "http://id.test/a" }, "https endpoint"],
   ])("refuses a document that %s", async (_name, discovery, reason) => {
     provider.discovery = discovery;
     const response = await browser.request("/api/auth/corp");
     expect(await expectRefusal(response, 502, "EXP2008")).toContain(reason);
-  });
-
-  it("asks again after a failure", async () => {
-    provider.answers["/.well-known/openid-configuration"] = () => new Response("", { status: 503 });
-    await expectRefusal(await browser.request("/api/auth/corp"), 502, "EXP2008");
-    provider.answers = {};
-    expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
   });
 });
 
@@ -537,14 +544,24 @@ describe("6. secrets", () => {
     expect(message).not.toContain(CLIENT_SECRET);
   });
 
-  it("does not start with an endpoint the secret would reach in plain text", async () => {
-    const plain = {
-      authorization: "https://x.test/a",
-      token: "http://x.test/t",
-      keys: "https://x.test/k",
-    };
-    const message = await start({ providers: [{ ...google(client), endpoints: plain }] });
-    expect(message).toContain("google's endpoints");
+  it.each(["authorization", "token", "keys"])(
+    "does not start with an http %s endpoint",
+    async (name) => {
+      const endpoints = {
+        authorization: "https://x.test/a",
+        token: "https://x.test/t",
+        keys: "https://x.test/k",
+        [name]: "http://x.test/plain",
+      };
+      expect(await start({ providers: [{ ...google(client), endpoints }] })).toContain(
+        "google's endpoints",
+      );
+    },
+  );
+
+  it("does not start with an http issuer", async () => {
+    const plain = oidc({ ...client, id: "corp", issuer: "http://id.test" });
+    expect(await start({ providers: [plain] })).toContain("corp's issuer");
   });
 
   it("needs a signing secret of 32 bytes, and does not repeat a short one", async () => {
@@ -568,14 +585,23 @@ describe("6. secrets", () => {
 });
 
 describe("7. redirects", () => {
-  it.each(["redirect_uri", "state", "code_challenge", "nonce", "scope", "request_uri", "request"])(
-    "stops at a provider whose params set %s",
-    (name) => {
-      expect(() =>
-        appWith({ providers: [google({ ...client, params: { [name]: "x" } })] }),
-      ).toThrow(expect.objectContaining({ code: "EXP1011" }));
-    },
-  );
+  it.each([
+    "client_id",
+    "code_challenge",
+    "code_challenge_method",
+    "nonce",
+    "redirect_uri",
+    "request",
+    "request_uri",
+    "response_mode",
+    "response_type",
+    "scope",
+    "state",
+  ])("stops at a provider whose params set %s", (name) => {
+    expect(() => appWith({ providers: [google({ ...client, params: { [name]: "x" } })] })).toThrow(
+      expect.objectContaining({ code: "EXP1011" }),
+    );
+  });
 
   it("passes other params on, and ignores the caller's", async () => {
     app = appWith({ providers: [google({ ...client, params: { prompt: "select_account" } })] });
@@ -639,7 +665,6 @@ describe("7. redirects", () => {
     const response = await browser.request("/api/auth/corp/callback?code=c0de&state=x");
     expect(response.status).toBe(303);
     expect(response.headers.get("location")).toBe(`${ORIGIN}/login?error=EXP2007`);
-    expect(() => appWith({ errorPath: "//evil.test" })).toThrow("errorPath is not a path");
   });
 });
 
@@ -703,6 +728,287 @@ describe("8. what a provider sent is never repeated", () => {
   });
 });
 
+/** A session cookie made as the package makes one, to give it what the package would not sign. */
+async function forge(value: object, secret = SECRET, origin = ORIGIN): Promise<string> {
+  const payload = base64Url(JSON.stringify({ exp: 9999999999, roles: [], ...value }));
+  const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+  const algorithm = { name: "HMAC", hash: "SHA-256" };
+  const key = await crypto.subtle.importKey("raw", bytes(secret), algorithm, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, bytes(`${origin} session ${payload}`));
+  return `${payload}.${base64Url(signature)}`;
+}
+
+describe("cookies between deployments, secrets and tabs", () => {
+  it("M1: refuses both cookies of another origin that shares the secret", async () => {
+    const staging = appWith({ origin: "https://staging.test" });
+    // The staging application behind this browser's address: only its origin differs.
+    const production = app;
+    app = staging;
+    const started = await browser.request("/api/auth/corp");
+    const state = new URL(started.headers.get("location")!).searchParams.get("state");
+    browser.cookies.set(
+      SESSION,
+      await forge({ details: { id: "x" } }, SECRET, "https://staging.test"),
+    );
+    expect((await browser.request("/api/me")).status).toBe(200);
+
+    app = production;
+    expect((await browser.request("/api/me")).status).toBe(401);
+    const answer = await browser.request(`/api/auth/corp/callback?code=c&state=${state}`);
+    expect(await expectRefusal(answer, 400, "EXP2007")).toContain("did not start in this browser");
+  });
+
+  it("L4: signs with the first secret and still reads cookies of the others", async () => {
+    const old = "old-secret-old-secret-old-secret";
+    await browser.signIn("/api/auth/corp");
+    app = appWith({ secret: [old, SECRET] });
+    expect((await browser.request("/api/me")).status).toBe(200);
+    await browser.signIn("/api/auth/corp");
+    app = appWith({ secret: SECRET });
+    expect((await browser.request("/api/me")).status).toBe(401);
+    app = appWith({ secret: old });
+    expect((await browser.request("/api/me")).status).toBe(200);
+    for (const secret of [[], [SECRET, "short"], [SECRET, undefined]])
+      await expect(appWith({ secret }).start()).rejects.toMatchObject({ code: "EXP1011" });
+  });
+
+  it("does not read a cookie longer than a browser keeps, even one well signed", async () => {
+    browser.cookies.set(SESSION, await forge({ details: { id: "x" } }));
+    expect((await browser.request("/api/me")).status).toBe(200);
+    browser.cookies.set(SESSION, await forge({ details: { id: "x".repeat(4000) } }));
+    expect((await browser.request("/api/me")).status).toBe(401);
+  });
+
+  it("I3: finishes two tabs' sign-ins, in any order", async () => {
+    const first = await browser.toCallback("/api/auth/corp?returnTo=/first");
+    const second = await browser.toCallback("/api/auth/corp?returnTo=/second");
+    expect((await browser.request(second)).headers.get("location")).toBe(`${ORIGIN}/second`);
+    expect((await browser.request(first)).headers.get("location")).toBe(`${ORIGIN}/first`);
+    expect(pendingOf(browser)).toEqual([]);
+  });
+
+  it("I3: drops the oldest sign-ins before they fill the request's headers", async () => {
+    const returnTo = `/${"a".repeat(1500)}`;
+    let last = "";
+    for (let i = 0; i < 12; i++)
+      last = await browser.toCallback(`/api/auth/corp?returnTo=${returnTo}`);
+    const size = [...browser.cookies].join("; ").length;
+    expect(size).toBeLessThan(10_000);
+    expect(pendingOf(browser).length).toBeGreaterThan(1);
+    expect((await browser.request(last)).status).toBe(303);
+  });
+
+  it("L6: answers 400 for a returnTo whose cookie a browser would drop", async () => {
+    const path = encodeURIComponent(`/?${"\\".repeat(2000)}`);
+    const response = await browser.request(`/api/auth/corp?returnTo=${path}`);
+    expect(await expectRefusal(response, 400, "EXP2007")).toContain("too long");
+  });
+});
+
+describe("provider answers", () => {
+  it.each(["/token", "/.well-known/openid-configuration", "/jwks"])(
+    "M2: stops reading %s at 1 MiB, whatever length it declares",
+    async (path) => {
+      let sent = 0;
+      let cancelled = false;
+      provider.answers[path] = () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              // Ends at 20 MiB, so that reading it all fails the test and not the machine.
+              if (++sent > 320) controller.close();
+              else controller.enqueue(new Uint8Array(65_536).fill(32));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      const response =
+        path === "/.well-known/openid-configuration"
+          ? await browser.request("/api/auth/corp")
+          : await browser.signIn("/api/auth/corp");
+      expect(await expectRefusal(response, 502, "EXP2008")).toContain("more than 1 MiB");
+      expect(sent).toBeLessThan(25);
+      expect(cancelled).toBe(true);
+    },
+  );
+
+  it("gives up on a provider that does not answer", async () => {
+    const realTimeout = AbortSignal.timeout;
+    const asked: Array<number> = [];
+    const answered = globalThis.fetch;
+    try {
+      AbortSignal.timeout = (ms) => {
+        asked.push(ms);
+        return realTimeout.call(AbortSignal, 20);
+      };
+      globalThis.fetch = ((_url: string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+        })) as typeof fetch;
+      const response = await browser.request("/api/auth/corp");
+      expect(await expectRefusal(response, 502, "EXP2008")).toContain("did not answer");
+      expect(asked).toEqual([10_000]);
+    } finally {
+      AbortSignal.timeout = realTimeout;
+      globalThis.fetch = answered;
+    }
+  });
+
+  it("refuses a good body with an error status", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = { iss: "https://id.test", aud: CLIENT_ID, sub: "u", iat: now, exp: now + 60 };
+    const start = await browser.locationOf("/api/auth/corp");
+    const nonce = new URL(start).searchParams.get("nonce");
+    const id_token = await signJwt({ ...claims, nonce }, provider.key);
+    const url = await browser.locationOf(start);
+    provider.answers["/token"] = () => Response.json({ id_token }, { status: 500 });
+    expect(await expectRefusal(await browser.request(url), 502, "EXP2008")).toContain("HTTP 500");
+  });
+
+  it("L1: never logs an access token, whatever is in it", async () => {
+    const bad = `${ACCESS_TOKEN}\u2028\n`;
+    githubFake.answers["/login/oauth/access_token"] = () => Response.json({ access_token: bad });
+    const detail = await expectRefusal(await browser.signIn("/api/auth/github"), 502, "EXP2008");
+    expect(detail).toContain("visible ASCII");
+    expect(githubFake.count("/user")).toBe(0);
+
+    // A network error may quote a header too: its name and code are all that is logged.
+    delete githubFake.answers["/login/oauth/access_token"];
+    githubFake.answers["/user"] = () => {
+      const cause = Object.assign(new Error(ACCESS_TOKEN), { code: "ECONNRESET" });
+      throw new TypeError(`Bearer ${ACCESS_TOKEN}`, { cause });
+    };
+    await expectRefusal(await browser.signIn("/api/auth/github"), 502, "EXP2008");
+    const errors = logged.filter((entry): entry is Error => entry instanceof Error);
+    expect(errors[1].cause).toBe("TypeError ECONNRESET");
+    for (const error of errors)
+      expect(`${error.stack} ${String(error.cause)}`).not.toContain(ACCESS_TOKEN);
+  });
+
+  it("L2: does not send the token over http, for a provider of the application's own", async () => {
+    const plain = {
+      ...github(client),
+      user: async (get: (url: string) => Promise<unknown>): Promise<never> =>
+        (await get("http://api.github.com/user")) as never,
+    };
+    app = appWith({ providers: [plain] });
+    const detail = await expectRefusal(await browser.signIn("/api/auth/github"), 502, "EXP2008");
+    expect(detail).toContain("not https");
+    expect(githubFake.count("/user")).toBe(0);
+  });
+
+  it("L3: does not ask a failing issuer again for five seconds, and then does", async () => {
+    const path = "/.well-known/openid-configuration";
+    const realNow = Date.now;
+    provider.answers[path] = () => new Response("", { status: 503 });
+    try {
+      for (let i = 0; i < 3; i++)
+        await expectRefusal(await browser.request("/api/auth/corp"), 502, "EXP2008");
+      expect(provider.count(path)).toBe(1);
+      provider.answers = {};
+      Date.now = () => realNow() + 6_000;
+      expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("reads the discovery document again after ten minutes", async () => {
+    const realNow = Date.now;
+    await browser.signIn("/api/auth/corp");
+    try {
+      Date.now = () => realNow() + 11 * 60_000;
+      await browser.request("/api/auth/corp");
+    } finally {
+      Date.now = realNow;
+    }
+    expect(provider.count("/.well-known/openid-configuration")).toBe(2);
+  });
+
+  it.each<[string, () => Record<string, unknown>]>([
+    ["type", () => ({ kty: "RSA", n: "x", e: "AQAB" })],
+    ["algorithm", () => ({ ...provider.key.jwk, alg: "ES384" })],
+  ])("picks the key by its %s when two share an id", async (_name, other) => {
+    provider.published = [
+      { ...other(), kid: provider.key.kid },
+      provider.key.jwk as unknown as Record<string, unknown>,
+    ];
+    expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
+  });
+
+  it.each<[unknown, boolean]>([
+    [true, true],
+    ["true", true],
+    [false, false],
+    ["false", false],
+    [undefined, false],
+    [1, false],
+  ])("email_verified %j is emailVerified: %s", async (claim, verified) => {
+    provider.claims = { email_verified: claim };
+    await browser.signIn("/api/auth/corp");
+    expect(await me()).toMatchObject({
+      details: { email: "ada@example.com", emailVerified: verified },
+    });
+  });
+});
+
+describe("answers", () => {
+  it("never repeat the callback's code or state", async () => {
+    const response = await browser.request("/api/auth/corp/callback?code=c0de-1&state=st4te-1");
+    const text = await response.text();
+    expect(JSON.parse(text).instance).toBe("/api/auth/corp/callback");
+    expect(text).not.toMatch(/c0de-1|st4te-1/);
+  });
+
+  it("refuse an error that comes with a code", async () => {
+    const url = await browser.toCallback("/api/auth/corp");
+    await expectRefusal(await browser.request(`${url}&error=access_denied`), 400, "EXP2007");
+    expect(provider.count("/token")).toBe(0);
+  });
+
+  it("are never cached: the start and the logout too", async () => {
+    const start = await browser.request("/api/auth/corp");
+    const logout = await browser.request("/api/auth/logout", { method: "POST" });
+    const back = await browser.request("/api/auth/logout?returnTo=/", { method: "POST" });
+    expect([start.status, logout.status, back.status]).toEqual([303, 204, 303]);
+    for (const response of [start, logout, back])
+      expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it.each<[Record<string, string>, number]>([
+    [{ "sec-fetch-site": "cross-site" }, 403],
+    [{ "sec-fetch-site": "same-site" }, 403],
+    [{ origin: "null" }, 403],
+    [{ "sec-fetch-site": "same-origin" }, 204],
+    // secureHeaders() sends Referrer-Policy: no-referrer, which makes a page's own form say this.
+    [{ "sec-fetch-site": "same-origin", origin: "null" }, 204],
+  ])("I5: a logout with %j is answered %d", async (headers, status) => {
+    const response = await browser.request("/api/auth/logout", { method: "POST", headers });
+    expect(response.status).toBe(status);
+  });
+
+  it.each(["//evil.test", "/\t/evil.test", "/\\evil.test", "login"])(
+    "L7: does not start with errorPath %j",
+    async (errorPath) => {
+      await expect(appWith({ errorPath }).start()).rejects.toThrow("errorPath:");
+    },
+  );
+
+  it("L8: keep the routes of providers corp and corp-callback apart", () => {
+    const providers = ["corp", "corp-callback"].map((id) =>
+      oidc({ ...client, id, issuer: "https://id.test" }),
+    );
+    const paths = appWith({ providers })
+      .describe()
+      .routes.map((route) => route.path);
+    for (const path of ["corp", "corp/callback", "corp-callback", "corp-callback/callback"])
+      expect(paths).toContain(`/api/auth/${path}`);
+  });
+});
+
 describe("onSignIn", () => {
   it("turns the profile into the application's user, with roles", async () => {
     class Accounts {
@@ -736,7 +1042,35 @@ describe("onSignIn", () => {
     };
     const hidden = await expectRefusal(await browser.signIn("/api/auth/corp"), 500, "EXP2002");
     expect(hidden).not.toContain("db.internal");
-    expect(browser.cookies.has(SIGN_IN)).toBe(false);
+    expect(pendingOf(browser)).toEqual([]);
+  });
+
+  it("L5: a 401 names the scheme", async () => {
+    class Accounts {
+      handle(): never {
+        throw new AppError("Sign in with your work account.", 401);
+      }
+    }
+    app = appWith({ onSignIn: singleton(Accounts) });
+    const response = await browser.signIn("/api/auth/corp");
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toBe("Cookie");
+  });
+
+  it("I4: a refused account ends the session of the one before; a bad callback does not", async () => {
+    let allowed = true;
+    class Accounts {
+      handle(profile: Profile) {
+        return allowed ? { details: profile } : undefined;
+      }
+    }
+    app = appWith({ onSignIn: singleton(Accounts) });
+    await browser.signIn("/api/auth/corp");
+    await browser.request("/api/auth/corp/callback?code=c&state=s");
+    expect((await browser.request("/api/me")).status).toBe(200);
+    allowed = false;
+    await expectRefusal(await browser.signIn("/api/auth/corp"), 403, "EXP2007");
+    expect((await browser.request("/api/me")).status).toBe(401);
   });
 
   it("may start the application's own session with a Response", async () => {

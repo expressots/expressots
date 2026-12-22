@@ -14,7 +14,7 @@ import { createApp, requireAuth } from "@expressots/core/next";
 
 const auth = createAuth({
   origin: process.env.APP_ORIGIN, // "https://app.example.com", with no path
-  secret: process.env.AUTH_SECRET, // openssl rand -hex 32
+  secret: process.env.AUTH_SECRET, // openssl rand -hex 32, its own for each deployment
   providers: [
     google({
       clientId: process.env.GOOGLE_CLIENT_ID,
@@ -86,23 +86,46 @@ Read the settings from the runtime: `import { env } from "cloudflare:workers"`, 
 
 ## What it checks
 
-- **State** is random, in a signed `__Host-` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), bound to the browser and the provider. It lasts ten minutes, and any callback deletes it.
+- **State** is random, in a signed `__Host-` cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), bound to the browser, the provider and `origin`. It lasts ten minutes, and its callback deletes it. Each tab has its own.
 - **PKCE** (S256) on every sign-in.
 - **ID tokens:** signature against the provider's keys (RS256 or ES256 only), issuer, audience, expiry, issue time and nonce. Keys are kept for ten minutes, and fetched again for a key not seen before.
 - **Discovery:** the document's issuer is the one you configured, and its endpoints are https.
 - **Accounts:** `profile.id` is `"<provider>:<subject>"`. Two providers can report the same email for different people.
 - **Redirects** go only to paths of `origin`. The callback URL comes from `origin`, never from the request's `Host`.
 - **Secrets** have no default. One that is missing stops the start.
-- **Errors** never repeat what a provider sent.
+- **Errors** and logs never repeat what a provider sent. An answer over 1 MiB, or later than ten seconds, is refused.
 
 ## Know before you use it
 
-- The session is in the cookie, not on the server. Logging out deletes it from that browser; a stolen cookie works until it expires, and roles are as they were at sign-in. Keep `sessionMaxAge` short, or start your own session in `onSignIn`, if you must revoke at once. A new `secret` signs everyone out.
+**Who gets in**
+
+- Without `onSignIn`, **every account of a provider is accepted**: anyone with a Google account can sign in. Refuse the others in `onSignIn`.
+- Google's `params: { hd: "example.com" }` only changes the page Google shows. To admit one organization, check `claims.hd === "example.com"` in `onSignIn`.
+- Before you match an account by email, check `profile.emailVerified`. Better, match by `profile.id`.
+
+**Sessions**
+
+- The session is in the cookie, not on the server. Logging out deletes it from that browser and **does not revoke it**: a copied cookie works until it expires, and roles are as they were at sign-in. Keep `sessionMaxAge` short, or start your own session in `onSignIn`, if you must revoke at once.
+- A sign-in is used once in that its cookie is deleted. Nothing is kept on the server, so for a copied cookie the provider, which takes each code once, is what stops a second use.
+- When `onSignIn` refuses an account, the session this browser had before ends too.
 - The cookie is signed, not encrypted: the user can read it.
-- `SameSite=Lax` keeps other sites from sending the cookie with a POST, so change data only in POST, PUT, PATCH and DELETE routes.
+
+**The secret**
+
+- Use **one secret per deployment**. `origin` is signed too, so a cookie from staging is refused in production even with the same secret, but whoever learns a shared secret can sign for both.
+- To change it without signing everyone out, list both: `secret: [process.env.AUTH_SECRET, process.env.AUTH_SECRET_OLD]`. The first signs, any verifies. Remove the old one after `sessionMaxAge`. If the secret leaked, replace it at once instead.
+
+**Other sites**
+
+- `SameSite=Lax` keeps other sites from sending the cookie with a POST, so change data only in POST, PUT, PATCH and DELETE routes. It does **not** stop your sibling subdomains: `blog.example.com` is the same site as `app.example.com`. If you do not trust one, check the `Origin` header on those routes.
+- Limit the rate of `/auth/*` in front of the application: this package does not.
+
+**Limits**
+
 - Cookies are `Secure` on localhost too. Chrome and Firefox accept that over http; Safari does not.
 - The provider's access token is not kept or handed out: this package signs users in, and does not call APIs for them.
 - An OpenID Connect profile comes from the ID token alone. A provider that puts the email only in its userinfo endpoint gives none.
+- `createAuth()` reads its options when it is called. In tests, set the environment before the application is imported (Jest's `setupFiles`).
 
 ## Errors
 

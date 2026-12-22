@@ -13,7 +13,7 @@ import {
   type RouteDeclaration,
 } from "@expressots/core/next";
 import type { Provider, ProviderUser } from "./providers.js";
-import { SignIn } from "./sign-in.js";
+import { SCHEME, SignIn } from "./sign-in.js";
 
 /**
  * Who signed in: the session's `principal.details`, unless `onSignIn`
@@ -62,8 +62,11 @@ export interface SignInHandler<T = unknown> {
 export interface AuthOptions<T = Profile> {
   /** The address users open, with no path: `"https://app.example.com"`, `"http://localhost:3000"`. */
   origin: string | undefined;
-  /** Signs the cookies: at least 32 random bytes. A new one signs everyone out. */
-  secret: string | undefined;
+  /**
+   * Signs the cookies: at least 32 random bytes, its own for each deployment.
+   * To change it without signing everyone out, list the new one, then the old.
+   */
+  secret: string | ReadonlyArray<string | undefined> | undefined;
   providers: ReadonlyArray<Provider>;
   /** Finds or creates the application's user, and gives roles. Left out, the session holds the {@link Profile}. */
   onSignIn?: Class<SignInHandler<T>>;
@@ -100,7 +103,7 @@ const RESERVED = [
 ];
 
 /** Stop on what is wrong in the code itself; `bootstrap()` checks what comes from the environment. */
-function checkOptions({ providers, errorPath, sessionMaxAge }: AuthOptions<unknown>): void {
+function checkOptions({ providers, sessionMaxAge }: AuthOptions<unknown>): void {
   const stop = (summary: string, fix: string): never => {
     throw new FrameworkError(summary, "EXP1011", { requestedBy: "createAuth()", fix });
   };
@@ -131,8 +134,6 @@ function checkOptions({ providers, errorPath, sessionMaxAge }: AuthOptions<unkno
         "Give it an issuer (with endpoints, endpoints.keys too), or endpoints and user().",
       );
   }
-  if (errorPath !== undefined && !/^\/(?![/\\])/.test(errorPath))
-    stop("errorPath is not a path.", 'Use a path of this application, e.g. "/login".');
   if (sessionMaxAge !== undefined && !(Number.isInteger(sessionMaxAge) && sessionMaxAge > 0))
     stop("sessionMaxAge is not a number of seconds.", "Use a whole number, e.g. 3600.");
 }
@@ -183,7 +184,8 @@ export function createAuth<T = Profile>(options: AuthOptions<T>): Auth<T> {
         routes[id] = route.GET(`/${id}`, { public: true }, (input, { signIn }) =>
           signIn.start(id, input),
         );
-        routes[`${id}-callback`] = route.GET(
+        // No id has a slash, so this name is never another provider's.
+        routes[`${id}/callback`] = route.GET(
           `/${id}/callback`,
           { public: true },
           (input, { signIn }) => signIn.finish(id, input),
@@ -194,7 +196,7 @@ export function createAuth<T = Profile>(options: AuthOptions<T>): Auth<T> {
   });
 
   class SessionAuthenticator implements Authenticator<T> {
-    readonly scheme = "Cookie";
+    readonly scheme = SCHEME;
     private readonly signIn = inject(SIGN_IN);
     authenticate(request: Request): undefined | Promise<Identity<T> | undefined> {
       return this.signIn.callerOf(request) as undefined | Promise<Identity<T> | undefined>;

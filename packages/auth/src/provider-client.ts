@@ -9,8 +9,12 @@ import { TokenRefused, verifyIdToken, type PublicKey } from "./id-token.js";
 import type { Endpoints, Provider, ProviderUser } from "./providers.js";
 
 const TIMEOUT = 10_000;
+/** Real answers are a few KiB. */
+const MAX_ANSWER = 1024 * 1024;
 /** Keys and discovery are fetched again after this long, so a withdrawn key stops working. */
 const CACHE_FOR = 10 * 60_000;
+/** While discovery fails, it is not asked again for this long: anyone can start a sign-in. */
+const FAILED_FOR = 5_000;
 
 /** What to do about the token errors RFC 6749 and GitHub define. The code picks the words; it is not sent. */
 const TOKEN_ERRORS: Readonly<Record<string, string>> = {
@@ -34,11 +38,54 @@ export function isSafeUrl(text: unknown): text is string {
   );
 }
 
+/**
+ * What a log may say about a network error: its name and code. Its message
+ * can quote a header, and so a token.
+ */
+function describeCause(error: unknown): string {
+  const { name, code, cause } = error as {
+    name?: string;
+    code?: unknown;
+    cause?: { code?: unknown };
+  };
+  const known = [code, cause?.code].find((value) => typeof value === "string");
+  return [name, known].filter(Boolean).join(" ");
+}
+
+/** A body as text, or `undefined` past {@link MAX_ANSWER}. The declared length is not trusted. */
+async function readAtMost(response: Response): Promise<string | undefined> {
+  if (!response.body) return "";
+  const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > MAX_ANSWER) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The parser's own message quotes the text it read, so it is dropped.
+    return undefined;
+  }
+};
+
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null;
 
 export class ProviderClient {
   // Values, never promises: a Worker cannot await another request's fetch.
   private found: { endpoints: Endpoints; at: number } | undefined;
+  private failed: { error: unknown; at: number } | undefined;
   private keys: { list: ReadonlyArray<PublicKey>; at: number } | undefined;
 
   constructor(readonly provider: Provider) {}
@@ -47,13 +94,14 @@ export class ProviderClient {
     const error = new AppError(`Sign-in with ${this.provider.id} failed: ${what}`, 502, {
       errorCode: "EXP2008",
     });
-    if (cause) error.cause = cause;
+    if (cause) error.cause = describeCause(cause);
     return error;
   }
 
   /** Fetch JSON. `what` names the request in a failure. */
   private async json(what: string, url: string, init: RequestInit = {}): Promise<unknown> {
     let response: Response;
+    let text: string | undefined;
     try {
       response = await fetch(url, {
         ...init,
@@ -62,11 +110,12 @@ export class ProviderClient {
         redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT),
       });
+      text = await readAtMost(response);
     } catch (error) {
       throw this.failure(`${what} did not answer.`, error);
     }
-    // The parser's own message quotes the text it read, so it is dropped.
-    const body: unknown = await response.json().catch(() => undefined);
+    if (text === undefined) throw this.failure(`${what} sent more than 1 MiB.`);
+    const body = parsed(text);
     const code = isObject(body) && typeof body.error === "string" ? body.error : undefined;
     if (!response.ok || code !== undefined) {
       const fix =
@@ -82,6 +131,18 @@ export class ProviderClient {
     const { endpoints, issuer = "" } = this.provider;
     if (endpoints) return endpoints;
     if (this.found && Date.now() - this.found.at < CACHE_FOR) return this.found.endpoints;
+    if (this.failed && Date.now() - this.failed.at < FAILED_FOR) throw this.failed.error;
+    try {
+      const found = await this.discover(issuer);
+      this.found = { endpoints: found, at: Date.now() };
+      return found;
+    } catch (error) {
+      this.failed = { error, at: Date.now() };
+      throw error;
+    }
+  }
+
+  private async discover(issuer: string): Promise<Endpoints> {
     const url = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
     const document = (await this.json("its discovery document", url)) as Json;
     // OpenID Connect Discovery 1.0, section 4.3: or another issuer could speak for this one.
@@ -99,8 +160,7 @@ export class ProviderClient {
       throw this.failure("its discovery document lacks an https endpoint.");
     const secretIn =
       Array.isArray(methods) && !methods.includes("client_secret_basic") ? "post" : "basic";
-    this.found = { endpoints: { authorization, token, keys, secretIn }, at: Date.now() };
-    return this.found.endpoints;
+    return { authorization, token, keys, secretIn };
   }
 
   private async publicKeys(url: string, fresh: boolean): Promise<ReadonlyArray<PublicKey>> {
@@ -149,8 +209,13 @@ export class ProviderClient {
 
   private async userFromApi(token: unknown): Promise<ProviderUser> {
     if (typeof token !== "string") throw this.failure("its token endpoint sent no access token.");
-    const get = (url: string): Promise<unknown> =>
-      this.json("its API", url, { headers: { authorization: `Bearer ${token}` } });
+    // fetch() refuses such a header with a message that quotes it.
+    if (!/^[\x21-\x7e]+$/.test(token))
+      throw this.failure("its token endpoint sent an access token that is not visible ASCII.");
+    const get = async (url: string): Promise<unknown> => {
+      if (!isSafeUrl(url)) throw this.failure("user() asked for a URL that is not https.");
+      return this.json("its API", url, { headers: { authorization: `Bearer ${token}` } });
+    };
     try {
       return await this.provider.user!(get);
     } catch (error) {
