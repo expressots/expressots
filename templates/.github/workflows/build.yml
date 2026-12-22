@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
   schedule:
     # 06:00 UTC every day — runs against the latest published framework
-    - cron: '0 6 * * *'
+    - cron: "0 6 * * *"
 
 permissions:
   contents: read
@@ -21,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        template: ["application", "application-with-events", "micro", "provider"]
+        template:
+          ["application", "application-with-events", "micro", "provider"]
 
     steps:
       - name: Checkout
@@ -30,7 +31,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20.18.0"
+          node-version: "20.19.0"
 
       - name: Install template deps
         working-directory: ${{ matrix.template }}
