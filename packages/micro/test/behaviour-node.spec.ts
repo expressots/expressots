@@ -1,5 +1,5 @@
 /**
- * The behaviour suite again, each request sent over HTTP to a Node server
+ * The behaviour and middleware suites again, each request sent over HTTP to a Node server
  * running the application through the Node adapter's light objects, so
  * that path answers as the fetch handler does.
  */
@@ -39,3 +39,5 @@ afterAll(async () => {
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 require("./behaviour.spec");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+require("./middleware.spec");

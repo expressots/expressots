@@ -1,16 +1,19 @@
 /**
  * Bundle gate for @expressots/micro.
  *
- * Builds three Workers with `wrangler deploy --dry-run`, under a config with no
+ * Builds five Workers with `wrangler deploy --dry-run`, under a config with no
  * compatibility_flags:
  *   base      three routes on micro()
  *   bindings  the same, resolving all four binding kinds through
  *             @expressots/micro/cloudflare
  *   next      the same three routes on the v5 API, @expressots/core/next
+ *   cors, secureHeaders   the base with that one middleware of
+ *             @expressots/micro/middleware, which the other three do not import
  *
  * Fails when either bundle imports a Node module (the package must run on
  * workerd without nodejs_compat), when the base passes BASE_LIMIT gzip bytes,
- * when the bindings add more than ADDED_LIMIT, or when the v5 Worker passes
+ * when the bindings add more than ADDED_LIMIT, when a
+ * middleware adds more than MIDDLEWARE_LIMIT, or when the v5 Worker passes
  * NEXT_LIMIT as wrangler builds it by default or NEXT_MINIFIED_LIMIT minified.
  *
  * Run from this directory after `pnpm install` here; the package is linked
@@ -36,6 +39,9 @@ const wranglerBin = join(here, "node_modules", "wrangler", "bin", "wrangler.js")
 const BASE_LIMIT = 12 * 1024;
 // A token factory and a per-request resolver, as for the adapter's bindings.
 const ADDED_LIMIT = 1024;
+// What cors() or secureHeaders() adds, not minified, to a Worker that uses it.
+// Most of it checks the options at start and says how to fix them.
+const MIDDLEWARE_LIMIT = 2 * 1024;
 
 // The same three routes on the v5 API in @expressots/core/next: micro plus
 // the data core, the container and the decorator layer. Measured at 12.94
@@ -57,6 +63,8 @@ const scenarios = {
   base: "bundle/base.ts",
   bindings: "bundle/bindings.ts",
   next: "bundle/next.ts",
+  cors: "bundle/cors.ts",
+  secureHeaders: "bundle/secure-headers.ts",
 };
 
 if (!existsSync(wranglerBin)) {
@@ -121,6 +129,13 @@ const measured = Object.fromEntries(
 measured["next-minified"] = build("next-minified", scenarios.next, true);
 const added = measured.bindings.gzipBytes - measured.base.gzipBytes;
 
+const middleware = Object.fromEntries(
+  ["cors", "secureHeaders"].map((name) => [
+    name,
+    measured[name].gzipBytes - measured.base.gzipBytes,
+  ]),
+);
+
 const kib = (bytes) => `${(bytes / 1024).toFixed(2)} KiB`;
 console.log(
   JSON.stringify(
@@ -133,9 +148,13 @@ console.log(
         gzip: kib(measured["next-minified"].gzipBytes),
       },
       added: `${added} B gzip`,
+      middleware: Object.fromEntries(
+        Object.entries(middleware).map(([name, bytes]) => [name, `${bytes} B gzip`]),
+      ),
       limits: {
         base: kib(BASE_LIMIT),
         added: `${ADDED_LIMIT} B`,
+        middleware: `${MIDDLEWARE_LIMIT} B`,
         next: kib(NEXT_LIMIT),
         nextMinified: kib(NEXT_MINIFIED_LIMIT),
       },
@@ -168,6 +187,11 @@ if (measured["next-minified"].gzipBytes > NEXT_MINIFIED_LIMIT) {
 }
 if (added > ADDED_LIMIT) {
   failures.push(`the bindings add ${added} B gzip, over ${ADDED_LIMIT} B`);
+}
+for (const [name, bytes] of Object.entries(middleware)) {
+  if (bytes > MIDDLEWARE_LIMIT) {
+    failures.push(`${name}() adds ${bytes} B gzip, over ${MIDDLEWARE_LIMIT} B`);
+  }
 }
 if (failures.length > 0) {
   console.error(`Bundle gate failed:\n - ${failures.join("\n - ")}`);

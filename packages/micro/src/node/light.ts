@@ -13,6 +13,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import {
   EXPLAIN_ERROR,
+  LIGHT_PARTS,
   PARSED_URL,
   READ_BODY,
   RESPOND,
@@ -28,9 +29,6 @@ const FetchResponse = globalThis.Response;
 
 /** Turns a light request into a real `Request`; shared by every copy of the package. */
 export const TO_REQUEST = Symbol.for("expressots.micro.toRequest");
-
-/** A light response's parts while no code has touched it. */
-export const LIGHT_PARTS = Symbol.for("expressots.micro.lightParts");
 
 const REAL = Symbol("real");
 

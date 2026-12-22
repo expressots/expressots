@@ -7,11 +7,13 @@
 import {
   adapterHooks,
   EXPLAIN_ERROR,
+  FINISH,
   PARSED_URL,
   READ_BODY,
   RESPOND,
   UNMATCHED,
   type AdapterRequest,
+  type FinishedContext,
 } from "./adapter-hooks.js";
 import {
   errorTypeUri,
@@ -503,6 +505,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     } catch (error) {
       response = await answerError(error, request, ctx, hooks);
     }
+    response = (ctx as FinishedContext)[FINISH]?.(response) ?? response;
     // An adapter with hooks leaves the body out itself.
     if (method === "HEAD" && !hooks && response.body !== null) {
       void response.body.cancel().catch(() => undefined);

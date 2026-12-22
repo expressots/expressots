@@ -16,13 +16,12 @@ import {
   type ServerResponse,
 } from "node:http";
 import { Readable } from "node:stream";
-import { UNMATCHED } from "../adapter-hooks.js";
+import { LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
 import type { FetchHandler } from "../micro.js";
 import { handOver, lazyBody, type Fallback } from "./fallback.js";
 import {
   HANDOVER,
   installRequestShim,
-  LIGHT_PARTS,
   NodeRequest,
   sentWith,
   type LightResponse,

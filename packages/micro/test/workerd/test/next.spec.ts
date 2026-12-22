@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { cors, secureHeaders } from "@expressots/micro/middleware";
 import {
   EventEmitter,
   GET,
@@ -132,6 +133,32 @@ describe("@expressots/core/next on workerd", () => {
   it("serves a data-style controller from its own module", () => {
     const again = createApp(createModule([Data, { provide: GREETING, useValue: "Hi" }]));
     expect(again.routes()).toEqual([{ method: "GET", path: "/data/:name" }]);
+  });
+});
+
+describe("@expressots/micro/middleware on workerd", () => {
+  it("adds headers to a value, and leaves a WebSocket handshake as it is", async () => {
+    const Sockets = defineController("/", {
+      name: "Sockets",
+      routes: (route) => ({
+        value: route.GET("/", {}, () => ({ ok: true })),
+        open: route.GET("/socket", {}, () => {
+          const { 0: client, 1: server } = new WebSocketPair();
+          server.accept();
+          return new Response(null, { status: 101, webSocket: client });
+        }),
+      }),
+    });
+    const secured = createApp(createModule([Sockets]), {
+      middleware: [cors({ origin: "*" }), secureHeaders()],
+    });
+    const value = await secured.handler(new Request("https://worker.test/"));
+    expect(value.headers.get("access-control-allow-origin")).toBe("*");
+    expect(value.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+    const socket = await secured.handler(new Request("https://worker.test/socket"));
+    expect(socket.status).toBe(101);
+    expect(socket.webSocket).toBeTruthy();
+    expect(socket.headers.has("x-frame-options")).toBe(false);
   });
 });
 
