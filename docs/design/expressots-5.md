@@ -13,13 +13,13 @@
 
 ### The main choices against the five tests
 
-| Choice                                                      | Speed, competitors                                                             | Tokens, AI awareness                                                              | Security                                                                                                                                                   |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| v5 at the root, v4 behind an alias                          | A v5 app installs 2 packages, not 4                                            | One import path to teach. A v4 import fails to compile and names its fix          | reflect-metadata leaves the default install                                                                                                                |
-| Middleware functions, not new `createApp()` options         | Written to the light response: 3 µs, not 25. Unused ones cost a Worker nothing | One concept that already exists                                                   | CORS and headers also reach 404s, refusals and errors, once D1 is fixed                                                                                    |
-| Headers in the template, not in the core                    | Keeps the 17 KiB gate                                                          | One visible line                                                                  | **Conflict:** security alone would make them a default. Bundle size wins here because the template covers new apps ([Q4](#7-questions-for-the-maintainer)) |
-| Status 200 for every method                                 | None                                                                           | One rule. v4's 204 on PATCH dropped the body, which the benchmark lists as a trap | None. **Conflict** with migration: it is silent, so Upgrade must write the status                                                                          |
-| `defineEnv()`, `cookie()`, `rateLimit()` as plain functions | Run at start, or only where used                                               | One function each, no decorator, no module                                        | Safe by default; errors never show a value                                                                                                                 |
+| Choice                                                      | Speed, competitors                                                             | Tokens, AI awareness                                                              | Security                                                                                                                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| v5 at the root, v4 behind an alias                          | A v5 app installs 2 packages, not 4                                            | One import path to teach. A v4 import fails to compile and names its fix          | reflect-metadata leaves the default install                                                                                             |
+| Middleware functions, not new `createApp()` options         | Written to the light response: 3 µs, not 25. Unused ones cost a Worker nothing | One concept that already exists                                                   | CORS and headers also reach 404s, refusals and errors, once D1 is fixed                                                                 |
+| Headers in the template, not in the core                    | Keeps the 17 KiB gate                                                          | One visible line                                                                  | **Conflict:** security alone would make them a default. Bundle size wins here because the template covers new apps ([Q4](#7-decisions)) |
+| Status 200 for every method                                 | None                                                                           | One rule. v4's 204 on PATCH dropped the body, which the benchmark lists as a trap | None. **Conflict** with migration: it is silent, so Upgrade must write the status                                                       |
+| `defineEnv()`, `cookie()`, `rateLimit()` as plain functions | Run at start, or only where used                                               | One function each, no decorator, no module                                        | Safe by default; errors never show a value                                                                                              |
 
 ## Corrections to the roadmap
 
@@ -59,13 +59,13 @@
 
 `adapter-express` and `shared` move to 5.0.0 like any version bump. Tested with trial packages on `examples/01-starter-api`, npm and pnpm: it type-checks and starts, there is one copy of v4's core, and one file imports v4 and `@expressots/core/next` together **[ran]**. Bun, Yarn and a real registry alias are not tested.
 
-| Choice                              | Recommendation                                                      | Why                                                                                                |
-| ----------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `/next`                             | Keep it through 5.x, teach only the root, remove in 6               | It is how v5 is imported in an aliased project. The preview's code keeps compiling. Costs no bytes |
-| `adapter-express` as a peer         | Yes                                                                 | As a dependency, an aliased project gets two cores, and v4's registries are per copy               |
-| Merge `adapter-express` into compat | No (departs from the RFC)                                           | It would change every adapter import to save one package                                           |
-| No change at all                    | Also supported: stay on 4.x ([Q2](#7-questions-for-the-maintainer)) |                                                                                                    |
-| ESM only                            | Not in 5.0                                                          | Halves the install, but the Jest setup in the templates is CommonJS                                |
+| Choice                              | Recommendation                                        | Why                                                                                                |
+| ----------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `/next`                             | Keep it through 5.x, teach only the root, remove in 6 | It is how v5 is imported in an aliased project. The preview's code keeps compiling. Costs no bytes |
+| `adapter-express` as a peer         | Yes                                                   | As a dependency, an aliased project gets two cores, and v4's registries are per copy               |
+| Merge `adapter-express` into compat | No (departs from the RFC)                             | It would change every adapter import to save one package                                           |
+| No change at all                    | Also supported: stay on 4.x ([Q2](#7-decisions))      |                                                                                                    |
+| ESM only                            | Not in 5.0                                            | Halves the install, but the Jest setup in the templates is CommonJS                                |
 
 **Forgotten alias.** Core 5 exports compile-time tombstones, as `AppFactory` is today, for the names every v4 app imports: `bootstrap`, `AppContainer`, `CreateModule`, `loadEnvSync`. The compiler then prints the alias line and `expressots upgrade`; a call throws the same text with a new code, EXP1010. They are pure, so an unused one should cost a Worker nothing; the gate checks it.
 
@@ -113,7 +113,7 @@ Rule used: 5.0.0 needs what v4's templates and examples rely on, or what an app 
 | Default headers inside `createApp()`                                  | about 190 B                        |
 | `maxBodySize` per route, `clientAddress`, `describe({ schemas })`, D2 | not estimated                      |
 
-D1 and default headers together do not fit. That is why headers are a line in the template and not a default ([Q4](#7-questions-for-the-maintainer)).
+D1 and default headers together do not fit. That is why headers are a line in the template and not a default ([Q4](#7-decisions)).
 
 ## 3. Breaking changes
 
@@ -128,7 +128,7 @@ D1 and default headers together do not fit. That is why headers are a line in th
 | An error with no handler answers a problem document in production, not Express's HTML page | Announced in the 4.x changelog. EXP2002 says it today. `setErrorHandler()` still wins |
 | The banner is JSON in production                                                           | An environment variable restores text; log parsers gain                               |
 | `AppFactory` tombstone and `setEngine()` removed, as announced                             | Compile error; `this.Middleware.render()`                                             |
-| Node 20 dropped (end of life since April 2026)                                             | `engines`; `check` says so ([Q3](#7-questions-for-the-maintainer))                    |
+| Node 20 dropped (end of life since April 2026)                                             | `engines`; `check` says so ([Q3](#7-decisions))                                       |
 
 ### For code that moves to v5
 
@@ -248,7 +248,9 @@ One row is one PR. PRs 1 to 5 and 7 can go into 4.6.0, since the preview is not 
 
 PRs 17 to 24 go on a `v5` branch, so that `main` can still release 4.x. Each PR carries its changeset, tests and docs, and reports µs, KiB and tokens where it touches them.
 
-## 7. Questions for the maintainer
+## 7. Decisions
+
+The maintainer accepted every recommendation below on 22 December 2026.
 
 1. **Is it `@expressots/compat` for v4's core only, with `adapter-express` keeping its name?** Recommended: yes. It is what makes the one-line change possible.
 2. **How long is 4.x supported?** Recommended: security and serious bug fixes for 12 months after 5.0.0, and compat through all of 5.x.
