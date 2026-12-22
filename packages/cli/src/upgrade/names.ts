@@ -151,33 +151,62 @@ export const SECURITY_PRESETS: Readonly<
 	Record<string, Record<string, unknown>>
 > = {
 	standard: { headers: "helmet", cors: true, rateLimit: false },
+	// `origin: false` turns the cors package off: no header is sent.
 	strict: {
 		headers: "helmet",
-		cors: true,
+		cors: { origin: false },
 		rateLimit: { windowMs: 60000, max: 60 },
 	},
 	api: {
 		headers: "helmet",
-		cors: true,
+		cors: { origin: true, credentials: true },
 		rateLimit: { windowMs: 60000, max: 100 },
 	},
 	minimal: { headers: false, cors: true, rateLimit: false },
 	relaxed: { headers: false, cors: true, rateLimit: false },
 };
 
-/** v4's built-in middleware presets: what each turns on besides parsing. */
+const limited = (limit: string) => ({
+	json: { limit },
+	urlencoded: { limit },
+});
+
+/** v4's built-in middleware presets: what each turns on. */
 export const MIDDLEWARE_PRESETS: Readonly<
 	Record<string, Record<string, unknown>>
 > = {
-	api: { logger: true, security: "api", compress: true },
-	web: { logger: true, security: "standard", compress: true },
-	spa: { security: "standard", compress: true },
-	microservice: { compress: true },
+	api: {
+		parse: limited("10mb"),
+		logger: true,
+		security: "api",
+		compress: true,
+	},
+	web: {
+		parse: limited("5mb"),
+		logger: true,
+		security: "standard",
+		compress: true,
+	},
+	spa: { parse: limited("5mb"), security: "standard", compress: true },
+	microservice: { parse: limited("1mb"), compress: true },
 	graphql: {
-		security: { headers: "helmet", cors: true },
+		parse: { json: { limit: "50mb" } },
+		security: {
+			headers: "helmet",
+			cors: { origin: true, methods: ["GET", "POST", "OPTIONS"] },
+		},
 		compress: true,
 	},
 	minimal: {},
-	development: { logger: true, security: "relaxed" },
-	production: { logger: true, security: "strict", compress: true },
+	development: {
+		parse: limited("50mb"),
+		logger: true,
+		security: "relaxed",
+	},
+	production: {
+		parse: limited("10mb"),
+		logger: true,
+		security: "strict",
+		compress: true,
+	},
 };
