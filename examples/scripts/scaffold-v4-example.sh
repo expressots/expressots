@@ -132,11 +132,11 @@ write_env_example "$ROOT/01-starter-api"
 
 copy_application_base "$ROOT/02-jwt-authentication" "expressots-jwt-authentication" "JWT authentication with AuthProvider and guards"
 write_main "$ROOT/02-jwt-authentication"
-write_env_example "$ROOT/02-jwt-authentication" "JWT_SECRET=replace-me"
+write_env_example "$ROOT/02-jwt-authentication" "JWT_SECRET=replace-me\nDEMO_PASSWORD="
 
 copy_application_base "$ROOT/03-authorization-rbac" "expressots-authorization-rbac" "Role and permission based authorization"
 write_main "$ROOT/03-authorization-rbac"
-write_env_example "$ROOT/03-authorization-rbac" "JWT_SECRET=replace-me"
+write_env_example "$ROOT/03-authorization-rbac" "JWT_SECRET=replace-me\nDEMO_PASSWORD="
 
 copy_application_base "$ROOT/04-database-inmemory" "expressots-database-inmemory" "InMemoryDBProvider repository pattern"
 write_main "$ROOT/04-database-inmemory"
@@ -148,7 +148,7 @@ write_env_example "$ROOT/05-database-postgres" "DB_HOST=localhost\nDB_PORT=5432\
 
 copy_application_base "$ROOT/06-database-prisma" "expressots-database-prisma" "Prisma ORM integration"
 write_main "$ROOT/06-database-prisma"
-write_env_example "$ROOT/06-database-prisma" "DATABASE_URL=postgresql://postgres:postgres@localhost:5432/expressots"
+write_env_example "$ROOT/06-database-prisma" "DATABASE_URL=postgresql://postgres:replace-me@localhost:5432/expressots"
 
 copy_application_base "$ROOT/07-file-upload" "expressots-file-upload" "File uploads with @FileUpload decorator"
 write_main "$ROOT/07-file-upload"

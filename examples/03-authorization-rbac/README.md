@@ -13,20 +13,26 @@ Role and permission based authorization with `@RequireRoles`, `@RequirePermissio
 ```bash
 npm install
 cp .env.example .env
-# Give JWT_SECRET a random value of your own
-sed -i.bak "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 48)|" .env && rm .env.bak
+# Give JWT_SECRET and DEMO_PASSWORD random values of your own
+sed -i.bak \
+  -e "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 48)|" \
+  -e "s|^DEMO_PASSWORD=.*|DEMO_PASSWORD=$(openssl rand -hex 16)|" .env && rm .env.bak
 npm run dev
 ```
 
 `JWT_SECRET` signs the tokens: whoever knows it can sign in as anyone. The application refuses to start while it is missing or shorter than 32 bytes. Use a different value in each environment, and never commit it.
 
+`DEMO_PASSWORD` is the password of the demo accounts, one of them an administrator. Leave it empty in production: they are then not created.
+
 ### Try it
 
 ```bash
-# Login as admin (seed: admin@expressots.dev / password123)
+. ./.env   # DEMO_PASSWORD, for the call below
+
+# Login as admin (viewer@expressots.dev has the same password and no admin role)
 curl -s -X POST http://localhost:3000/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"admin@expressots.dev","password":"password123"}'
+  -d "{\"email\":\"admin@expressots.dev\",\"password\":\"$DEMO_PASSWORD\"}"
 
 # Admin dashboard (requires admin role)
 curl -s http://localhost:3000/api/admin/dashboard \
@@ -43,6 +49,6 @@ curl -s http://localhost:3000/api/documents \
 npm test
 ```
 
-The tests make a random `JWT_SECRET` for each run.
+The tests make a random `JWT_SECRET` and `DEMO_PASSWORD` for each run.
 
 Covers 401 (unauthenticated), 403 (wrong role or permission), and 200 (authorized) responses.

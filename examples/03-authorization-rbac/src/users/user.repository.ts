@@ -14,10 +14,15 @@ export class UserRepository {
     private readonly users = new Map<string, StoredUser>();
 
     constructor() {
+        // No fallback: without a password of their own there are no demo accounts.
+        const demoPassword = process.env.DEMO_PASSWORD;
+        if (!demoPassword) return;
+        const passwordHash = bcrypt.hashSync(demoPassword, 10);
+
         const admin: StoredUser = {
             id: "admin1",
             email: "admin@expressots.dev",
-            passwordHash: bcrypt.hashSync("password123", 10),
+            passwordHash,
             roles: ["admin"],
             permissions: ["documents:read", "profile:read"],
         };
@@ -25,7 +30,7 @@ export class UserRepository {
         const viewer: StoredUser = {
             id: "u1",
             email: "viewer@expressots.dev",
-            passwordHash: bcrypt.hashSync("password123", 10),
+            passwordHash,
             roles: ["user"],
             permissions: ["profile:read"],
         };

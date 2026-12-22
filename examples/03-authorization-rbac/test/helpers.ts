@@ -5,6 +5,9 @@ import { UserDetails } from "../src/auth/app-principal";
 /** A new secret for each run; the specs pass it to createTestApp(). */
 export const TEST_JWT_SECRET = randomBytes(48).toString("base64");
 
+/** The demo accounts exist only when the application gets a password for them. */
+export const TEST_DEMO_PASSWORD = randomBytes(16).toString("hex");
+
 export function signTestToken(
     details: Partial<UserDetails> & { id: string },
 ): string {
