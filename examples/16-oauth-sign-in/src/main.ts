@@ -1,0 +1,8 @@
+import { serve } from "@expressots/micro/node";
+import { app } from "./app";
+
+const port = Number(process.env.PORT ?? 3000);
+
+serve(app, { port }).then(() =>
+    console.log(`Open http://localhost:${port}/api`),
+);
