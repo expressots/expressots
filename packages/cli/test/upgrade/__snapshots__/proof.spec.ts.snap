@@ -5,7 +5,57 @@ exports[`prints a diff of each file 1`] = `
 
   ready    UserModule  3 files, 1 route
 
+CHANGED  src/app.ts:4  error-shape
+  Error documents lose the members \`code\` and \`error\`, which say \`status\` and \`detail\` again. Validation errors gain \`in\`, and guards refuse with another \`detail\`.
+  Fix: Let clients read \`status\`, and \`errorCode\` where there is one.
+
 What the ready modules become. It compiles:
+
+--- a/expressots.config.ts
++++ b/expressots.config.ts
+@@ -1,3 +1,3 @@
+ import { ExpressoConfig, Pattern } from "@expressots/shared";
+-const config: ExpressoConfig = { entryPoint: "main", sourceRoot: "src", scaffoldPattern: Pattern.KEBAB_CASE, opinionated: true };
++const config: ExpressoConfig = { entryPoint: "main", sourceRoot: "src", scaffoldPattern: Pattern.KEBAB_CASE, opinionated: true, preview: "v5" };
+ export default config;
+
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -1,15 +1,6 @@
+-import { AppExpress, setupAuthorizationForExpress, setupEventSystemForExpress } from "@expressots/adapter-express";
+-import { AppContainer, CreateModule } from "@expressots/core";
++import { createApp } from "@expressots/core/next";
+ import { UserModule } from "./user.module";
+-export class App extends AppExpress {
+-    private readonly container: AppContainer = this.configContainer([UserModule]);
+-    
+-    globalConfiguration(): void {
+-        this.setGlobalRoutePrefix("/api");
+-    }
+-    async configureServices(): Promise<void> {
+-        this.Middleware.setErrorHandler({ problemJson: true });
+-        this.Middleware.parse();
+-        
+-    }
+-}
++export const app = createApp([UserModule], {
++    prefix: "/api",
++    maxBodySize: 100 * 1024,
++});
+
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1,6 +1,5 @@
+-import { bootstrap, loadEnvSync } from "@expressots/core";
+-import { App } from "./app";
++import "./env"; // loads .env before app.ts builds the application
++import { serve } from "@expressots/micro/node";
++import { app } from "./app";
+ 
+-loadEnvSync();
+-
+-void bootstrap(App);
++void serve(app, { port: Number(process.env.PORT ?? 3000) });
 
 --- a/src/user.controller.ts
 +++ b/src/user.controller.ts
@@ -46,5 +96,12 @@ What the ready modules become. It compiles:
 +@provideSingleton()
  export class Users { all(): Array<string> { return []; } }
 
-Nothing is in the way. This version only shows the change; a later one will make it."
+--- /dev/null
++++ b/src/env.ts
+@@ -0,0 +1,3 @@
++import { loadEnvSync } from "@expressots/core";
++
++loadEnvSync();
+
+Next: expressots upgrade --write"
 `;

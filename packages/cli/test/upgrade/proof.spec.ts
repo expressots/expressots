@@ -176,7 +176,7 @@ it("does not blame a module for an error v4's code has", () => {
 		}),
 	);
 	expect(ok).toBe(true);
-	expect(changes).toHaveLength(2);
+	expect(changes.map(({ file }) => file)).toContain("src/one.module.ts");
 });
 
 it("checks with the project's own settings", () => {
@@ -372,5 +372,9 @@ export class UserController {
 			],
 		},
 	]);
+	// The test's own paths are in its tsconfig.json.
+	report.diffs = report.diffs.filter(
+		([, to]) => to !== "+++ b/tsconfig.json",
+	);
 	expect(formatReport(report).join("\n")).toMatchSnapshot();
 });

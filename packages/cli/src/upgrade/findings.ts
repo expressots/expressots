@@ -3,6 +3,8 @@
  * failures of a running application.
  */
 
+import type { WritePlan } from "./write";
+
 /**
  * `blocked`: the module stays on v4 until it is fixed. `changed`: the
  * module can move, and a caller may notice.
@@ -13,6 +15,7 @@ export type Rule =
 	| "agents-file"
 	| "app-hook"
 	| "auth-provider"
+	| "body-parsing"
 	| "class-schema"
 	| "controller-state"
 	| "empty-get"
@@ -53,15 +56,16 @@ export interface Finding {
 	fix: string;
 }
 
-export type ModuleStatus = "ready" | "blocked" | "v5";
+export type ModuleStatus = "ready" | "written" | "blocked" | "v5";
 
 export interface ModuleReport {
 	name: string;
 	status: ModuleStatus;
 	files: Array<string>;
 	/**
-	 * Of a ready module, the files `changes` does not finish: they hold the
-	 * application class, or still name a type of v4's.
+	 * Of a ready module, the files `changes` does not finish while another
+	 * module stays: they hold the application class, or still name a type of
+	 * v4's.
 	 */
 	unfinished?: Array<string>;
 }
@@ -69,6 +73,8 @@ export interface ModuleReport {
 /** What a file of a ready module becomes: whole lines, at their v4 numbers. */
 export interface FileChange {
 	file: string;
+	/** The file is not there yet. */
+	created?: true;
 	/** `old` is empty where `new` is only added, before `line`. */
 	edits: Array<{ line: number; old: string; new: string }>;
 }
@@ -76,12 +82,14 @@ export interface FileChange {
 /** What `--json` prints. */
 export interface UpgradeResult {
 	version: 1;
-	mode: "dry-run";
+	mode: "dry-run" | "write";
 	ok: boolean;
 	modules: Array<ModuleReport>;
 	findings: Array<Finding>;
-	/** What the ready modules become. Proved to compile, not written. */
+	/** What the ready modules become, and the project's own files with them. Proved to compile. Empty once written. */
 	changes: Array<FileChange>;
+	/** With `--write`: the files written. None if anything was in the way. */
+	written?: Array<string>;
 	next: Array<string>;
 }
 
@@ -91,4 +99,8 @@ export interface UpgradeReport {
 	routes: Map<string, number>;
 	/** `changes` as `diff -u` prints them, one entry per file. */
 	diffs: Array<Array<string>>;
+	/** Whether the project has a `format` script to run after. */
+	hasFormat: boolean;
+	/** What `--write` writes, when every module is ready. */
+	plan?: WritePlan;
 }

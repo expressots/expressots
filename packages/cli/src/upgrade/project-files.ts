@@ -1,0 +1,349 @@
+/**
+ * The files beside the sources: package.json, tsconfig.json and
+ * expressots.config.ts. Edits of their text, as everywhere here, so their
+ * comments and their order stay.
+ */
+
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import type TS from "typescript";
+import type { FileEdits } from "./edits";
+import { join } from "./paths";
+import { type Project, readTsconfig } from "./project";
+import type { TypeScript } from "./typescript";
+
+const ADAPTER = "@expressots/adapter-express";
+/** What v4 needed, and what in a file says that the project still does. */
+const V4_PACKAGES: Readonly<Record<string, RegExp>> = {
+	[ADAPTER]: /["'`]@expressots\/adapter-express\b/,
+	express: /["'`]express(\/[^"'`]*)?["'`]/,
+	"@types/express": /["'`]express(\/[^"'`]*)?["'`]|\bExpress\./,
+};
+const LEGACY = ["experimentalDecorators", "emitDecoratorMetadata"];
+const SKIPPED = new Set(["node_modules", "dist", "coverage"]);
+
+type Edited = Map<TS.SourceFile, FileEdits>;
+
+export class ProjectFiles {
+	private readonly ts: TypeScript;
+
+	constructor(private readonly p: Project) {
+		this.ts = p.ts;
+	}
+
+	/** Whether package.json still names v4's adapter. */
+	get hasAdapter(): boolean {
+		return this.dependencies().some(({ name }) => name === ADAPTER);
+	}
+
+	/**
+	 * Add `@expressots/micro` at core's version, and take out what nothing
+	 * imports any more. `texts` is what files become, by name.
+	 */
+	manifest(texts: ReadonlyMap<string, string>, edited: Edited): void {
+		const { p } = this;
+		const file = this.json("package.json");
+		if (!file) return;
+		const edits = p.edit(file);
+		const all = this.dependencies(file);
+		const used = this.stillUsed(texts);
+		const isGone = ({ name }: { name: string }): boolean =>
+			name in V4_PACKAGES && !used.has(name);
+		const core = all.find(({ name }) => name === "@expressots/core");
+		const adds =
+			core && !all.some(({ name }) => name === "@expressots/micro")
+				? core
+				: undefined;
+		// Whether what is added after core ends the list, once the rest goes.
+		const isLast =
+			adds !== undefined &&
+			all
+				.filter(({ list }) => list === adds.list)
+				.slice(all.indexOf(adds) + 1)
+				.every(isGone);
+		if (adds) {
+			const text = adds.property.initializer.getText(file);
+			const version = /^"(file|link|portal):/.test(text)
+				? text.replace(/core(?=\/?"$)/, "micro")
+				: text;
+			this.add(
+				edits,
+				adds.list,
+				adds.property,
+				`"@expressots/micro": ${version}`,
+				isLast,
+			);
+		}
+		for (const list of new Set(all.map((one) => one.list)))
+			this.remove(
+				edits,
+				list,
+				all
+					.filter((one) => one.list === list && isGone(one))
+					.map(({ property }) => property),
+				isLast && list === adds?.list,
+			);
+		if (!edits.isEmpty) edited.set(file, edits);
+	}
+
+	/**
+	 * tsconfig.json without v4's decorator settings, and the settings the
+	 * project then has. Nothing where another file sets them.
+	 */
+	standardDecorators():
+		| { file: TS.SourceFile; edits: FileEdits; options: TS.CompilerOptions }
+		| undefined {
+		const { p, ts } = this;
+		const file = this.json("tsconfig.json");
+		const root = file && this.root(file);
+		const settings = root && this.value(root, "compilerOptions");
+		if (!settings || !ts.isObjectLiteralExpression(settings))
+			return undefined;
+		const legacy = this.properties(settings).filter((one) =>
+			LEGACY.includes(this.key(one)),
+		);
+		if (legacy.length === 0) return undefined;
+		const edits = p.edit(file);
+		this.remove(edits, settings, legacy);
+		const after = edits.apply();
+		const { options } = readTsconfig(ts, p.root, {
+			...ts.sys,
+			readFile: (name: string) =>
+				name === file.fileName ? after : ts.sys.readFile(name),
+		});
+		return options.experimentalDecorators
+			? undefined
+			: { file, edits, options };
+	}
+
+	/** `preview: "v5"` in expressots.config.ts. False where its object is not found. */
+	config(edited: Edited): boolean {
+		const { p, ts } = this;
+		if (p.isPreview) return true;
+		const name = join(p.root, "expressots.config.ts");
+		const file =
+			p.files.find((one) => one.fileName === name) ??
+			ts.createSourceFile(
+				name,
+				readFileSync(name, "utf8"),
+				ts.ScriptTarget.Latest,
+				true,
+			);
+		let config: TS.ObjectLiteralExpression | undefined;
+		p.walk(file, (node) => {
+			if (
+				!config &&
+				ts.isObjectLiteralExpression(node) &&
+				(this.value(node, "sourceRoot") ??
+					this.value(node, "entryPoint"))
+			)
+				config = node;
+		});
+		if (!config) return false;
+		const edits = p.edit(file);
+		const { properties } = config;
+		this.add(
+			edits,
+			config,
+			properties[properties.length - 1],
+			`preview: ${edits.quote}v5${edits.quote}`,
+		);
+		edited.set(file, edits);
+		return true;
+	}
+
+	/** Whether package.json has a script. */
+	hasScript(name: string): boolean {
+		const file = this.json("package.json");
+		const root = file && this.root(file);
+		const scripts = root && this.value(root, "scripts");
+		return (
+			scripts !== undefined &&
+			this.ts.isObjectLiteralExpression(scripts) &&
+			this.value(scripts, name) !== undefined
+		);
+	}
+
+	// ── What still needs v4's packages ─────────────────────────────────
+
+	/** Read from every code file, tools' own configuration included. */
+	private stillUsed(texts: ReadonlyMap<string, string>): Set<string> {
+		const used = new Set<string>();
+		const visit = (folder: string): void => {
+			for (const entry of readdirSync(folder, { withFileTypes: true })) {
+				if (entry.name.startsWith(".") || SKIPPED.has(entry.name))
+					continue;
+				const file = join(folder, entry.name);
+				if (entry.isDirectory()) visit(file);
+				else if (/\.[cm]?[jt]sx?$/.test(entry.name)) {
+					const text = texts.get(file) ?? readFileSync(file, "utf8");
+					for (const [name, needs] of Object.entries(V4_PACKAGES))
+						if (needs.test(text)) used.add(name);
+				}
+			}
+		};
+		visit(this.p.root);
+		return used;
+	}
+
+	private dependencies(file = this.json("package.json")): Array<{
+		name: string;
+		property: TS.PropertyAssignment;
+		list: TS.ObjectLiteralExpression;
+	}> {
+		const root = file && this.root(file);
+		return ["dependencies", "devDependencies"].flatMap((key) => {
+			const list = root && this.value(root, key);
+			return list && this.ts.isObjectLiteralExpression(list)
+				? this.properties(list).map((property) => ({
+						name: this.key(property),
+						property,
+						list,
+					}))
+				: [];
+		});
+	}
+
+	// ── Objects, in JSON and in TypeScript ─────────────────────────────
+
+	private json(name: string): TS.JsonSourceFile | undefined {
+		const path = join(this.p.root, name);
+		return existsSync(path)
+			? this.ts.parseJsonText(path, readFileSync(path, "utf8"))
+			: undefined;
+	}
+
+	private root(
+		file: TS.JsonSourceFile,
+	): TS.ObjectLiteralExpression | undefined {
+		const root = file.statements[0]?.expression;
+		return root && this.ts.isObjectLiteralExpression(root)
+			? root
+			: undefined;
+	}
+
+	private properties(
+		node: TS.ObjectLiteralExpression,
+	): Array<TS.PropertyAssignment> {
+		return node.properties.filter(this.ts.isPropertyAssignment);
+	}
+
+	private key({ name }: TS.PropertyAssignment): string {
+		return this.ts.isStringLiteral(name) || this.ts.isIdentifier(name)
+			? name.text
+			: "";
+	}
+
+	private value(
+		node: TS.ObjectLiteralExpression,
+		name: string,
+	): TS.Expression | undefined {
+		return this.properties(node).find((one) => this.key(one) === name)
+			?.initializer;
+	}
+
+	/** Add an entry after another, on a line of its own where the others have one. */
+	private add(
+		edits: FileEdits,
+		list: TS.ObjectLiteralExpression,
+		after: TS.ObjectLiteralElementLike,
+		text: string,
+		/** Whether what follows goes, so that this one ends the list. */
+		isLast = false,
+	): void {
+		const { file, newline } = edits;
+		const start = after.getStart(file);
+		if (!edits.isBlank(edits.lineStart(start), start))
+			return edits.insert(after.end, `, ${text}`);
+		const comma = this.comma(edits, after.end, list.end);
+		if (comma === undefined) edits.insert(after.end, ",");
+		// After a comment on the same line, which is about the other entry.
+		const rest = file.text.slice(comma ?? after.end);
+		const beside = /^[ \t]*(\/\/[^\r\n]*|\/\*[^\r\n]*?\*\/)?/.exec(
+			rest,
+		)![0];
+		edits.insert(
+			(comma ?? after.end) + beside.trimEnd().length,
+			`${newline}${edits.indent(start)}${text}${comma === undefined || isLast ? "" : ","}`,
+		);
+	}
+
+	/** Take entries away, with their lines and the comma they leave behind. */
+	private remove(
+		edits: FileEdits,
+		list: TS.ObjectLiteralExpression,
+		gone: ReadonlyArray<TS.PropertyAssignment>,
+		/** Whether the comma before the last ones is needed. */
+		keepsComma = false,
+	): void {
+		if (gone.length === 0) return;
+		const { file } = edits;
+		const { properties } = list;
+		const isGone = (one: TS.ObjectLiteralElementLike): boolean =>
+			gone.some((other) => other === one);
+		for (let index = 0; index < properties.length; index++) {
+			if (!isGone(properties[index])) continue;
+			const first = index;
+			while (properties[index + 1] && isGone(properties[index + 1]))
+				index++;
+			const start = properties[first].getStart(file);
+			const { end: last } = properties[index];
+			const comma = this.comma(edits, last, list.end);
+			let from = start;
+			let to = comma ?? last;
+			if (edits.isBlank(edits.lineStart(start), start)) {
+				from = edits.lineStart(start);
+				if (edits.isBlank(to, edits.lineEnd(to))) {
+					to = edits.lineEnd(to);
+					// Of two empty lines that would meet, one stays.
+					const after = edits.lineEnd(to);
+					if (
+						from > 0 &&
+						edits.isBlank(edits.lineStart(from - 1), from) &&
+						edits.isBlank(to, after)
+					)
+						to = after;
+				}
+			}
+			edits.replace(from, to, "", { above: start });
+			// JSON has no comma after its last entry.
+			const kept = properties[first - 1];
+			if (
+				!keepsComma &&
+				kept &&
+				index === properties.length - 1 &&
+				comma === undefined
+			) {
+				const end = this.comma(edits, kept.end, start)!;
+				edits.replace(end - 1, end, "");
+			}
+		}
+	}
+
+	/** After the comma that follows a place, if one does. */
+	private comma(
+		edits: FileEdits,
+		from: number,
+		limit: number,
+	): number | undefined {
+		const { ScriptTarget, SyntaxKind } = this.ts;
+		// TypeScript's scanner: a regular expression that skips any number of
+		// comments can take exponential time on a line of slashes.
+		const scanner = this.ts.createScanner(
+			ScriptTarget.Latest,
+			false,
+			undefined,
+			edits.file.text.slice(from, limit),
+		);
+		let end = from;
+		for (;;) {
+			const token = scanner.scan();
+			end += scanner.getTokenText().length;
+			if (token === SyntaxKind.CommaToken) return end;
+			if (
+				token < SyntaxKind.FirstTriviaToken ||
+				token > SyntaxKind.LastTriviaToken
+			)
+				return undefined;
+		}
+	}
+}
