@@ -1,7 +1,7 @@
 /**
  * cors() and secureHeaders(), checked through an application. As
- * behaviour.spec.ts, this file runs on Node, over HTTP through the Node
- * adapter, and inside workerd against the built package.
+ * behaviour.spec.ts, this file runs on Node, Bun and Deno, there also over
+ * HTTP through the Node adapter, and inside workerd against the built package.
  */
 
 import { HttpError, micro, type MicroApp } from "@expressots/micro";
