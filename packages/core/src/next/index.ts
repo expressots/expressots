@@ -56,6 +56,8 @@ export {
   type RouteDecorator,
 } from "./decorators.js";
 export { AppError, StatusCode } from "./errors.js";
+export { FrameworkError } from "../diagnostics/framework-error.js";
+export { errorTypeUriForStatus } from "../error/error-type.js";
 export type { Bootstrap, Shutdown } from "./lifecycle.js";
 export type {
   ControllerRecord,

@@ -75,6 +75,12 @@ export const frameworkErrorCodes = {
       "A controller made once per application holds an array, object, Map or Set that a request could change, so one caller's data could reach the next: createApp() stops instead.",
     preview: true,
   },
+  EXP1011: {
+    title: "Sign-in is not configured",
+    summary:
+      "createAuth() from @expressots/auth is missing a secret or was given a setting it cannot use, so the application does not start.",
+    preview: true,
+  },
   EXP2001: {
     title: "Request body was not parsed",
     summary:
@@ -103,6 +109,18 @@ export const frameworkErrorCodes = {
   EXP2006: {
     title: "Caller not allowed",
     summary: "A route's guards refused the authenticated caller.",
+    preview: true,
+  },
+  EXP2007: {
+    title: "Sign-in refused",
+    summary:
+      "A sign-in did not finish: it expired, was started in another browser, was cancelled, or the account may not sign in.",
+    preview: true,
+  },
+  EXP2008: {
+    title: "Sign-in provider failed",
+    summary:
+      "The sign-in provider did not answer, refused the application, or sent an ID token that did not pass the checks.",
     preview: true,
   },
   EXP3001: {
