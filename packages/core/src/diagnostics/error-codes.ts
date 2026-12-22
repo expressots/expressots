@@ -69,6 +69,12 @@ export const frameworkErrorCodes = {
       "Two routes have the same method and path, so only the first would ever run: createApp() stops instead.",
     preview: true,
   },
+  EXP1010: {
+    title: "Controller field shared between requests",
+    summary:
+      "A controller made once per application holds an array, object, Map or Set that a request could change, so one caller's data could reach the next: createApp() stops instead.",
+    preview: true,
+  },
   EXP2001: {
     title: "Request body was not parsed",
     summary:
