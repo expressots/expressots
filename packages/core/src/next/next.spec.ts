@@ -578,6 +578,69 @@ describe("the v5 data API", () => {
     );
     expect(await response.json()).toEqual({ env: { BUCKET: "b" } });
   });
+
+  it.each([204, 205, 304])(
+    "answers status %i with no body, whatever the handler returns",
+    async (status) => {
+      const values: Record<string, () => unknown> = {
+        object: () => ({ deleted: true }),
+        promise: () => Promise.resolve({ deleted: true }),
+        boolean: () => true,
+        null: () => null,
+        text: () => "deleted",
+        nothing: () => undefined,
+      };
+      @controller("/decorated")
+      class Empty {
+        @GET("/:kind", { status })
+        get({ params }: { params: Record<string, string> }): unknown {
+          return values[params.kind]();
+        }
+        @GET("/own/response", { status })
+        own(): Response {
+          return new Response("mine", { status: 202 });
+        }
+      }
+      const Data = defineController("/data", {
+        routes: (route) => ({
+          get: route.GET("/:kind", { status }, ({ params }) =>
+            values[params.kind](),
+          ),
+        }),
+      });
+      const wrapped = {
+        name: "pass",
+        intercept: (_: unknown, next: () => unknown) => next(),
+      };
+      const app = createApp(createModule([Empty, Data]));
+      const intercepted = createApp(createModule([Empty, Data]), {
+        interceptors: [wrapped as never],
+      });
+      // Also on a socket, where @expressots/micro/node answers without a Fetch Response.
+      const server = await serve(app, { port: 0 });
+      const { port } = server.address() as AddressInfo;
+      try {
+        for (const style of ["decorated", "data"]) {
+          for (const kind of Object.keys(values)) {
+            for (const response of [
+              await call(app, `/${style}/${kind}`),
+              await call(intercepted, `/${style}/${kind}`),
+              await fetch(`http://127.0.0.1:${port}/${style}/${kind}`),
+            ]) {
+              expect([kind, response.status]).toEqual([kind, status]);
+              expect(await response.text()).toBe("");
+              expect(response.headers.get("content-type")).toBeNull();
+            }
+          }
+        }
+        // A Response is the handler's own answer.
+        const own = await call(app, "/decorated/own/response");
+        expect([own.status, await own.text()]).toEqual([202, "mine"]);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    },
+  );
 });
 
 describe("v4's names and v4's meanings", () => {
@@ -705,6 +768,109 @@ describe("v4's names and v4's meanings", () => {
       "application",
       "request",
     ]);
+  });
+
+  it("stops the start when a shared controller's field holds something a request could change (EXP1010)", () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    for (const [value, refused] of [
+      [[], true],
+      [{ count: 0 }, true],
+      [Object.create(null), true],
+      [new Map(), true],
+      [new Set(), true],
+      // Object.freeze() does not stop Map.set(), nor reach what it holds.
+      [Object.freeze(new Map()), true],
+      [Object.freeze({ seen: [] }), true],
+      [Object.freeze([Object.freeze({ a: 1 })]), false],
+      [Object.freeze(cyclic), false],
+      ["text", false],
+      [null, false],
+      [() => 1, false],
+      [/x/, false],
+      // Keyed by the request itself, so it shares nothing.
+      [new WeakMap(), false],
+    ] as Array<[unknown, boolean]>) {
+      @controller("/field")
+      class Shared {
+        readonly held = value;
+        @GET("/")
+        get(): void {}
+      }
+      @controller("/field", { scope: "request" })
+      class PerRequest {
+        readonly held = value;
+        @GET("/")
+        get(): void {}
+      }
+      expect(code(() => createApp(createModule([Shared])))).toBe(
+        refused
+          ? "EXP1010: Shared.held can change, and every request shares it."
+          : undefined,
+      );
+      expect(code(() => createApp(createModule([PerRequest])))).toBeUndefined();
+    }
+  });
+
+  it("names the field and the fix in EXP1010", () => {
+    @controller("/seen")
+    class Seen {
+      private readonly names: Array<string> = [];
+      @POST("/")
+      add({ body }: { body: unknown }): Array<string> {
+        this.names.push(String(body));
+        return this.names;
+      }
+    }
+    let error: unknown;
+    try {
+      createApp(createModule([Seen]));
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect(error).toBeInstanceOf(FrameworkError);
+    expect((error as FrameworkError).details).toEqual({
+      requestedBy: "Seen",
+      why: expect.stringContaining("one caller's data would reach the next"),
+      fix: expect.stringContaining("@provideSingleton()"),
+    });
+  });
+
+  it("leaves injected state alone: it belongs to its provider, in both styles", async () => {
+    const SETTINGS = token<{ hits: Array<number> }>("SETTINGS");
+    const COUNTS = token<Map<string, number>>("COUNTS");
+    @controller("/state")
+    class Stateful {
+      private readonly settings = inject(SETTINGS);
+      private readonly counts = inject(COUNTS);
+      private readonly audit = inject(AuditLog);
+      @GET("/")
+      get(): unknown {
+        this.settings.hits.push(1);
+        this.audit.record("hit");
+        return this.settings.hits.length + this.counts.size;
+      }
+    }
+    const Data = defineController("/data", {
+      deps: { settings: SETTINGS, counts: COUNTS },
+      routes: (route) => ({
+        get: route.GET("/", {}, (_, { counts }) => counts.size),
+      }),
+    });
+    const app = createApp(
+      createModule([
+        Stateful,
+        Data,
+        { provide: SETTINGS, useValue: { hits: [] } },
+        {
+          provide: COUNTS,
+          useFactory: () => new Map(),
+          scope: "application",
+        },
+      ]),
+    );
+    expect(await (await call(app, "/state")).json()).toBe(1);
+    expect(await (await call(app, "/data")).json()).toBe(0);
   });
 
   it("names a module from its file: user.module.ts is UserModule", () => {

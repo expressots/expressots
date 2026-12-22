@@ -243,6 +243,9 @@ function collectModules(root: ModuleRecord): Array<ModuleRecord> {
 /**
  * A handler's result under a route's own status. A `Response`, `undefined`
  * or a string pass to micro as they are; a value becomes JSON with the status.
+ * A status that has no body (204, 205, 304) answers without one, whatever the
+ * handler returned: its return type is gone at runtime, so `createApp()`
+ * cannot refuse it.
  */
 function withStatus(
   request: Request,
@@ -251,12 +254,11 @@ function withStatus(
 ): unknown {
   if (result instanceof Promise)
     return result.then((value) => withStatus(request, value, status));
-  if (
-    result instanceof Response ||
-    result === undefined ||
-    typeof result === "string"
-  )
-    return result;
+  if (result instanceof Response) return result;
+  // micro answers undefined as 204, and on Node without a Fetch Response.
+  if (status === 204) return undefined;
+  if (status === 205 || status === 304) return new Response(null, { status });
+  if (result === undefined || typeof result === "string") return result;
   return json(request, result, status);
 }
 
@@ -326,6 +328,26 @@ function refusal(
   return new Response(body, { status, headers });
 }
 
+/**
+ * Whether requests that share `value` could change it: a `Map`, a `Set`, or
+ * an array or plain object that is not frozen all the way down. What is in
+ * `known` is passed over: what the container made, whose state is its own.
+ * So is any other class's instance, which nothing here can judge.
+ */
+function isMutable(value: unknown, known: Set<unknown>): boolean {
+  if (!value || known.has(value)) return false;
+  known.add(value);
+  return (
+    value instanceof Map ||
+    value instanceof Set ||
+    ([Object, Array, undefined].includes(value.constructor as never) &&
+      !(
+        Object.isFrozen(value) &&
+        !Object.values(value).some((item) => isMutable(item, known))
+      ))
+  );
+}
+
 /** The name a guard or interceptor goes by in describe(). */
 function labelOf(input: GuardInput | InterceptorInput): string {
   if (typeof input === "function") return input.name;
@@ -342,7 +364,8 @@ function labelOf(input: GuardInput | InterceptorInput): string {
  * ```
  * @throws FrameworkError with its code, when the wiring is wrong: nothing
  *   provides a dependency (EXP1001), a singleton injects a request-scoped
- *   provider (EXP1003), a cycle (EXP1004), a token provided twice (EXP1006).
+ *   provider (EXP1003), a cycle (EXP1004), a token provided twice (EXP1006),
+ *   a controller field every request would share and could change (EXP1010).
  * @public API
  */
 export function createApp<Env = unknown>(
@@ -647,13 +670,27 @@ export function createApp<Env = unknown>(
   });
   if (options.middleware?.length) router.use(...options.middleware);
 
+  const known = new Set(container.created);
   for (const entry of controllers) {
     const perRequest = controllerScope.get(entry) !== "application";
     // Frozen: a handler that keeps a caller's data on the controller would
-    // hand it to the next caller, so that throws instead.
+    // hand it to the next caller, so that throws instead. A freeze is one
+    // level deep, so a field that holds a collection stops the start.
     const shared = perRequest
       ? undefined
       : Object.freeze(container.get(entry.provider.token));
+    for (const [field, value] of Object.entries(shared ?? {})) {
+      if (isMutable(value, known))
+        throw new FrameworkError(
+          `${entry.name}.${field} can change, and every request shares it.`,
+          "EXP1010",
+          {
+            requestedBy: entry.name,
+            why: "one caller's data would reach the next.",
+            fix: "Use a local variable, a @provideSingleton() provider, or Object.freeze() for a constant.",
+          },
+        );
+    }
     for (const route of entry.routes) {
       const {
         body,
