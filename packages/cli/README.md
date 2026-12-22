@@ -62,6 +62,27 @@ installed; otherwise they use Node (`tsx` in dev). Override per invocation with
 `--runtime node|bun`, or for scripts and CI with `EXPRESSOTS_RUNTIME=node|bun`.
 `expressots build` always compiles with `tsc`.
 
+### Moving a v4 project to the v5 API
+
+`expressots upgrade` reports which modules of a v4 project can move to
+`@expressots/core/next`, and what blocks the rest. It writes no file and runs
+none of the project's code. It needs `@expressots/core` 4.6 or later.
+
+```bash
+expressots upgrade                        # every module
+expressots upgrade UserModule             # one module; the others stay on v4
+expressots upgrade --without rate-limit   # accept losing middleware v5 does not have
+expressots upgrade --json                 # one JSON object, for CI and agents
+```
+
+Each finding has a rule, a place and a fix. `BLOCKED` keeps its module on v4;
+most fixes are valid v4, so you can make them with your tests still passing.
+`CHANGED` can move, and a caller may notice. In the JSON, `module` is `"*"` when
+a finding concerns every module, and absent when it concerns none.
+
+Exit status: `0` nothing is left to do by hand, `1` something is blocked, `2`
+the command could not run.
+
 ## Documentation
 
 For guides, API reference, architecture patterns, and examples visit **[doc.expresso-ts.com](https://doc.expresso-ts.com)**.

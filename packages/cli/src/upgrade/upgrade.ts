@@ -1,0 +1,684 @@
+/**
+ * The readiness report: group a v4 project's classes into slices (a module
+ * with everything it injects), check each, and let a slice wait where one
+ * that stays on v4 shares a class with it or serves a route it would hide.
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type TS from "typescript";
+import { AppRules } from "./app-rules";
+import {
+	type AppFacts,
+	ClassRules,
+	joinPath,
+	type Report,
+	type Route,
+	short,
+} from "./class-rules";
+import { type Class, Classes } from "./classes";
+import type { Finding, ModuleReport, UpgradeReport } from "./findings";
+import { Project } from "./project";
+import { UpgradeError } from "./upgrade-error";
+
+export interface UpgradeOptions {
+	cwd: string;
+	/** Modules to move; empty for all. */
+	modules: ReadonlyArray<string>;
+	/** Middleware whose loss is accepted. */
+	without: ReadonlyArray<string>;
+}
+
+/** A module, with everything it injects: all of it moves, or none of it. */
+interface Slice {
+	name: string;
+	node: TS.Node;
+	/** What the module lists. */
+	listed: Set<Class>;
+	/** What it lists, and everything that has to move with it. */
+	classes: Set<Class>;
+	routes: Array<Route>;
+	/** Named on the command line, or none was. */
+	selected: boolean;
+	blocked: boolean;
+}
+
+const AGAIN = "Then run upgrade again.";
+
+export function upgrade(options: UpgradeOptions): UpgradeReport {
+	return new Upgrade(Project.open(options.cwd), options).run();
+}
+
+class Upgrade {
+	private readonly classes: Classes;
+	private readonly findings: Array<Finding> = [];
+	private readonly slices: Array<Slice> = [];
+	/** Something in the application itself blocks every module. */
+	private appBlocked = false;
+
+	constructor(
+		private readonly p: Project,
+		private readonly options: UpgradeOptions,
+	) {
+		this.classes = new Classes(p);
+	}
+
+	run(): UpgradeReport {
+		const done = this.v5Modules();
+		const app = this.appClass();
+		if (!app && done.length === 0)
+			throw new UpgradeError(
+				"No class here extends AppExpress, so this is not a v4 application upgrade can read.",
+				"An application made with micro() or createMicroAPI() has no modules to move. Otherwise check sourceRoot in expressots.config.ts and include in tsconfig.json.",
+			);
+		if (app) this.read(app);
+		this.select(done);
+		if (app) {
+			this.settle();
+			this.projectFiles(app);
+		}
+		return this.report(done);
+	}
+
+	// ── Reading ────────────────────────────────────────────────────────
+
+	/** The class `bootstrap()` starts, or the only one that extends `AppExpress`. */
+	private appClass(): Class | undefined {
+		const { p } = this;
+		const { ts } = p;
+		const found: Array<Class> = [];
+		let started: Class | undefined;
+		for (const file of p.files) {
+			if (!p.isSource(file)) continue;
+			p.walk(file, (node) => {
+				if (ts.isClassDeclaration(node)) {
+					const base = this.classes.extended(node);
+					if (base && p.origin(base)?.name === "AppExpress")
+						found.push(node);
+				} else if (
+					p.v4Call(node) === "bootstrap" &&
+					(node as TS.CallExpression).arguments[0]
+				)
+					started = p.classOf(
+						(node as TS.CallExpression).arguments[0],
+					);
+			});
+		}
+		return started && found.includes(started) ? started : found[0];
+	}
+
+	private read(app: Class): void {
+		const { p, classes } = this;
+		const reading = new AppRules(
+			p,
+			app,
+			this.options.without,
+			this.reporter("*"),
+		).check();
+		if (reading.modules) this.modules(reading.modules);
+
+		const facts: AppFacts = {
+			prefix: reading.prefix,
+			authProvider: reading.authProvider,
+			authenticators: this.authenticators(),
+		};
+		for (const slice of this.slices) this.close(slice, facts);
+		this.placeOrphans(facts);
+
+		// Each class is checked once, for the module that lists it, or else
+		// the first that needs it: the others then wait for that module.
+		const rules = new ClassRules(p, classes, facts);
+		const checked = new Set<Class>();
+		const check = (slice: Slice, node: Class): void => {
+			if (checked.has(node)) return;
+			checked.add(node);
+			slice.routes.push(
+				...rules.check(
+					node,
+					slice.listed.has(node),
+					this.reporter(slice.name, slice),
+				),
+			);
+		};
+		for (const slice of this.slices)
+			for (const node of slice.listed)
+				if (slice.classes.has(node)) check(slice, node);
+		const files = new Set<TS.SourceFile>([app.getSourceFile()]);
+		for (const slice of this.slices) {
+			for (const node of slice.classes) {
+				check(slice, node);
+				const file = node.getSourceFile();
+				if (files.has(file)) continue;
+				files.add(file);
+				rules.checkAround(file, this.reporter(slice.name, slice));
+			}
+			this.authenticator(slice, rules, facts);
+		}
+		this.unlistedControllers();
+	}
+
+	/** Findings for a module, or for all of them (`"*"`). */
+	private reporter(module: string | undefined, slice?: Slice): Report {
+		return (level, rule, at, message, fix) => {
+			this.findings.push({
+				level,
+				rule,
+				...(module === undefined ? {} : { module }),
+				...this.p.place(at),
+				message,
+				fix:
+					level === "blocked" && !fix.includes("run upgrade again")
+						? `${fix} ${AGAIN}`
+						: fix,
+			});
+			if (level !== "blocked") return;
+			if (slice) slice.blocked = true;
+			else if (module === "*") this.appBlocked = true;
+		};
+	}
+
+	// ── Modules ────────────────────────────────────────────────────────
+
+	/** The modules given to `configContainer()`, through names, arrays and `combineModules()`. */
+	private modules(node: TS.Expression, name?: string): void {
+		const { p } = this;
+		const { ts } = p;
+		const target = p.unwrap(node);
+		if (ts.isSpreadElement(target)) return this.modules(target.expression);
+		const value = p.valueOf(target);
+		if (ts.isArrayLiteralExpression(value)) {
+			for (const element of value.elements) this.modules(element);
+			return;
+		}
+		const named =
+			ts.isIdentifier(target) && target !== value ? target.text : name;
+		const call = p.v4Call(value);
+		if (call === "combineModules") {
+			for (const module of (value as TS.CallExpression).arguments)
+				this.modules(module);
+			return;
+		}
+		// The same module twice, as in two combined ones, is one slice.
+		if (this.slices.some((slice) => slice.node === value)) return;
+		const slice: Slice = {
+			name: this.unused(named ?? "AppModule"),
+			node: value,
+			listed: new Set(),
+			classes: new Set(),
+			routes: [],
+			selected: true,
+			blocked: false,
+		};
+		this.slices.push(slice);
+		const report = this.reporter(slice.name, slice);
+		if (call !== "CreateModule") {
+			report(
+				"blocked",
+				"unknown-code",
+				value,
+				`upgrade does not know this module: \`${short(value.getText())}\`.`,
+				"Write it as CreateModule([UserController, …]) in this project.",
+			);
+			return;
+		}
+		const args = (value as TS.CallExpression).arguments;
+		if (args.length > 1)
+			report(
+				"blocked",
+				"unknown-code",
+				value,
+				`CreateModule() of ${slice.name} has a scope or bindings after its list. v5's createModule() takes the list alone.`,
+				"Mark each class with @provide(), @provideSingleton() or @provideTransient() instead.",
+			);
+		this.entries(args[0], slice, report);
+	}
+
+	private entries(
+		node: TS.Expression | undefined,
+		slice: Slice,
+		report: Report,
+	): void {
+		if (!node) return;
+		const { p } = this;
+		const { ts } = p;
+		const value = p.valueOf(node);
+		if (ts.isArrayLiteralExpression(value)) {
+			for (const element of value.elements) {
+				if (ts.isSpreadElement(element)) {
+					this.entries(element.expression, slice, report);
+					continue;
+				}
+				const found = p.classOf(element);
+				if (found) slice.listed.add(found);
+				else
+					report(
+						"blocked",
+						"unknown-code",
+						element,
+						`${slice.name} lists \`${short(element.getText())}\`, which is not a class of this project.`,
+						"List only classes of the project.",
+					);
+			}
+			return;
+		}
+		report(
+			"blocked",
+			"unknown-code",
+			node,
+			`The list of ${slice.name} is not an array written in the code.`,
+			"Write it as CreateModule([UserController, …]).",
+		);
+	}
+
+	private unused(name: string): string {
+		const taken = (one: string) =>
+			this.slices.some((slice) => slice.name === one);
+		if (!taken(name)) return name;
+		let n = 2;
+		while (taken(`${name}${n}`)) n++;
+		return `${name}${n}`;
+	}
+
+	/** Everything that has to move with what a slice lists. */
+	private close(slice: Slice, facts: AppFacts): void {
+		const { classes } = this;
+		const waiting = [...slice.listed];
+		for (let node = waiting.pop(); node; node = waiting.pop()) {
+			// v4's authenticator is never rewritten: it stays behind.
+			if (slice.classes.has(node) || node === facts.authProvider)
+				continue;
+			slice.classes.add(node);
+			waiting.push(...classes.related(node));
+		}
+	}
+
+	/**
+	 * v4 finds an event handler, or a class with `bootstrap()`, wherever it
+	 * is imported. v5 knows what a module lists or injects.
+	 */
+	private placeOrphans(facts: AppFacts): void {
+		const { p, classes } = this;
+		const placed = (node: Class): boolean =>
+			this.slices.some((slice) => slice.classes.has(node));
+		for (const [event, handlers] of classes.handlers)
+			for (const slice of this.slices) {
+				if (!slice.classes.has(event)) continue;
+				for (const handler of handlers) {
+					if (placed(handler)) continue;
+					slice.listed.add(handler);
+					this.close(slice, facts);
+				}
+			}
+		for (const node of classes.all) {
+			if (
+				placed(node) ||
+				node === facts.authProvider ||
+				classes.controllers.has(node)
+			)
+				continue;
+			const what = classes.isHandler(node)
+				? "handles an event"
+				: ["bootstrap", "shutdown"].some((name) =>
+							classes.method(node, name),
+					  )
+					? "has bootstrap() or shutdown()"
+					: undefined;
+			if (what)
+				this.reporter("*")(
+					"blocked",
+					"unknown-code",
+					node,
+					`${p.name(node)} ${what}, and no module lists or injects it. v4 finds it by its import; v5 would never create it.`,
+					`List it in the module it belongs to: CreateModule([…, ${p.name(node)}]).`,
+				);
+		}
+	}
+
+	private unlistedControllers(): void {
+		const { p } = this;
+		for (const node of this.classes.controllers) {
+			if (this.slices.some((slice) => slice.classes.has(node))) continue;
+			this.reporter(undefined)(
+				"blocked",
+				"unlisted-controller",
+				node,
+				`No module given to configContainer() lists ${p.name(node)}, so it is left alone: upgrading must not open a route.`,
+				`List it: CreateModule([…, ${p.name(node)}]). Or delete it, if it is not meant to be served.`,
+			);
+		}
+	}
+
+	// ── The authenticator ──────────────────────────────────────────────
+
+	/** Classes that implement v5's `Authenticator`, which the user writes. */
+	private authenticators(): Array<Class> {
+		const { p } = this;
+		const { ts } = p;
+		const found: Array<Class> = [];
+		for (const file of p.files) {
+			if (!p.isSource(file)) continue;
+			p.walk(file, (node) => {
+				if (!ts.isClassDeclaration(node)) return;
+				const implemented = (node.heritageClauses ?? [])
+					.filter(
+						({ token }) =>
+							token === ts.SyntaxKind.ImplementsKeyword,
+					)
+					.flatMap(({ types }) => [...types]);
+				if (
+					implemented.some(({ expression }) => {
+						const origin = p.origin(expression);
+						return (
+							origin?.api === "v5" &&
+							origin.name === "Authenticator"
+						);
+					})
+				)
+					found.push(node);
+			});
+		}
+		return found;
+	}
+
+	private authenticator(
+		slice: Slice,
+		rules: ClassRules,
+		facts: AppFacts,
+	): void {
+		const { p, classes } = this;
+		const guarded = [...slice.classes].find((node) =>
+			rules.needsAuthenticator(node),
+		);
+		if (!guarded || facts.authenticators.length === 1) return;
+		const report = this.reporter(slice.name, slice);
+		if (facts.authenticators.length > 1)
+			return report(
+				"blocked",
+				"auth-provider",
+				facts.authenticators[1],
+				`${facts.authenticators.map((node) => p.name(node)).join(" and ")} both implement Authenticator, and an application has one.`,
+				"Keep one.",
+			);
+		const v4 = facts.authProvider;
+		report(
+			"blocked",
+			"auth-provider",
+			(v4 && classes.method(v4, "getUser")) ?? v4 ?? guarded,
+			v4
+				? `The guards of ${p.name(guarded)} need an authenticator, and ${p.name(v4)}.getUser() reads Express's request. It is never rewritten: a caller v4 treats as anonymous must not become a signed-in one.`
+				: `The guards of ${p.name(guarded)} need an authenticator, and the application names none.`,
+			'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp().',
+		);
+	}
+
+	// ── Settling ───────────────────────────────────────────────────────
+
+	/** Modules that are v5's already: `createModule()` of `@expressots/core/next`. */
+	private v5Modules(): Array<ModuleReport> {
+		const { p } = this;
+		const { ts } = p;
+		const found: Array<ModuleReport> = [];
+		for (const file of p.files) {
+			if (!p.isSource(file)) continue;
+			p.walk(file, (node) => {
+				if (!ts.isCallExpression(node)) return;
+				const origin = p.origin(node.expression);
+				if (origin?.api !== "v5" || origin.name !== "createModule")
+					return;
+				const files = new Set([p.path(file)]);
+				const list = node.arguments[0] && p.valueOf(node.arguments[0]);
+				if (list && ts.isArrayLiteralExpression(list))
+					for (const element of list.elements) {
+						const entry = p.classOf(element);
+						if (entry) files.add(p.path(entry.getSourceFile()));
+					}
+				found.push({
+					name:
+						ts.isVariableDeclaration(node.parent) &&
+						ts.isIdentifier(node.parent.name)
+							? node.parent.name.text
+							: "AppModule",
+					status: "v5",
+					files: [...files].sort(),
+				});
+			});
+		}
+		return found;
+	}
+
+	private select(done: ReadonlyArray<ModuleReport>): void {
+		const { modules } = this.options;
+		if (modules.length === 0) return;
+		const names = [...this.slices, ...done].map(({ name }) => name);
+		const wrong = modules.filter((name) => !names.includes(name));
+		if (wrong.length > 0)
+			throw new UpgradeError(
+				`This application has no module ${wrong.join(", ")}.`,
+				`Name one of: ${names.join(", ")}.`,
+			);
+		for (const slice of this.slices)
+			slice.selected = modules.includes(slice.name);
+	}
+
+	/**
+	 * Blocking one slice can block another, so this repeats until nothing
+	 * changes. A slice that was not selected stays on v4 as a blocked one
+	 * does.
+	 */
+	private settle(): void {
+		const stays = (slice: Slice): boolean =>
+			slice.blocked || !slice.selected;
+		for (let changed = true; changed;) {
+			changed = false;
+			for (const slice of this.slices) {
+				if (stays(slice)) continue;
+				for (const other of this.slices) {
+					if (other === slice || !stays(other)) continue;
+					if (this.shares(slice, other) || this.hides(slice, other))
+						changed = true;
+				}
+			}
+		}
+	}
+
+	private together(slice: Slice, other: Slice): string {
+		return other.blocked
+			? `Clear the findings of ${other.name} first.`
+			: `Upgrade both: expressots upgrade ${[...this.slices]
+					.filter((one) => one.selected || one === other)
+					.map(({ name }) => name)
+					.join(" ")}.`;
+	}
+
+	private shares(slice: Slice, other: Slice): boolean {
+		const shared = [...slice.classes].filter((node) =>
+			other.classes.has(node),
+		);
+		if (shared.length === 0) return false;
+		const names = shared.map((node) => this.p.name(node));
+		this.reporter(slice.name, slice)(
+			"blocked",
+			"shared-class",
+			shared[0],
+			`${slice.name} shares ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""} with ${other.name}, which stays on v4. Each version would make its own.`,
+			this.together(slice, other),
+		);
+		return true;
+	}
+
+	private hides(slice: Slice, other: Slice): boolean {
+		let found = false;
+		for (const route of slice.routes) {
+			const hidden = other.routes.find(
+				(one) =>
+					one.method === route.method && covers(route.path, one.path),
+			);
+			if (!hidden) continue;
+			found = true;
+			this.reporter(slice.name, slice)(
+				"blocked",
+				"shadowed-route",
+				route.node,
+				`${route.method} ${route.path} would also catch ${hidden.method} ${hidden.path} of ${other.name}, still on v4: v5 answers first.`,
+				this.together(slice, other),
+			);
+		}
+		return found;
+	}
+
+	// ── Files next to the sources ──────────────────────────────────────
+
+	private projectFiles(app: Class): void {
+		const { p } = this;
+		const { ts } = p;
+		for (const file of p.files) {
+			let call: TS.Node | undefined;
+			p.walk(file, (node) => {
+				if (p.v4Call(node) === "createTestApp") call ??= node;
+			});
+			if (call)
+				this.reporter(undefined)(
+					"changed",
+					"v4-test",
+					call,
+					`This test starts the v4 application with createTestApp(${p.name(app)}).`,
+					`Nothing to do in v4. After the upgrade the application is the value \`app\`, not the class ${p.name(app)}.`,
+				);
+		}
+		const agents = join(p.root, "AGENTS.md");
+		if (existsSync(agents)) {
+			const lines = readFileSync(agents, "utf8").split("\n");
+			const line = lines.findIndex((one) =>
+				/AppExpress|@expressots\/adapter-express/.test(one),
+			);
+			if (line >= 0)
+				this.findings.push({
+					level: "changed",
+					rule: "agents-file",
+					file: "AGENTS.md",
+					line: line + 1,
+					message: "AGENTS.md teaches v4.",
+					fix: "After the upgrade, take the one of the v5 template: https://github.com/expressots/expressots/blob/main/templates/v5-preview/AGENTS.md",
+				});
+		}
+		// Only once no v4 code is left can the legacy settings go.
+		if (
+			!p.options.experimentalDecorators ||
+			this.appBlocked ||
+			this.slices.some((slice) => slice.blocked || !slice.selected)
+		)
+			return;
+		let needs: { owner: string; node: TS.Node } | undefined;
+		for (const file of p.files)
+			p.walk(file, (node) => {
+				if (needs || !ts.isClassDeclaration(node)) return;
+				const parameters = node.members.flatMap((member) =>
+					ts.isMethodDeclaration(member) ||
+					ts.isConstructorDeclaration(member)
+						? [...member.parameters]
+						: [],
+				);
+				for (const target of [node, ...node.members, ...parameters]) {
+					const [other] = p
+						.allDecorators(target)
+						.filter(
+							(decorator) =>
+								!p
+									.decorators(target)
+									.some((one) => one.node === decorator),
+						);
+					if (other) needs = { owner: p.name(node), node: other };
+				}
+			});
+		if (needs)
+			this.reporter(undefined)(
+				"changed",
+				"legacy-decorators",
+				needs.node,
+				`${needs.owner} uses ${short(needs.node.getText())} of another library, so experimentalDecorators and emitDecoratorMetadata stay in tsconfig.json.`,
+				"Nothing to do: v5's decorators work with both settings.",
+			);
+	}
+
+	// ── The report ─────────────────────────────────────────────────────
+
+	private report(done: ReadonlyArray<ModuleReport>): UpgradeReport {
+		const { p } = this;
+		const chosen = this.slices.filter((slice) => slice.selected);
+		const modules: Array<ModuleReport> = chosen.map((slice) => ({
+			name: slice.name,
+			status: slice.blocked || this.appBlocked ? "blocked" : "ready",
+			files: [
+				...new Set(
+					[slice.node, ...slice.classes].map((node) =>
+						p.path(node.getSourceFile()),
+					),
+				),
+			].sort(),
+		}));
+		modules.push(
+			...done.filter(
+				({ name }) =>
+					this.options.modules.length === 0 ||
+					this.options.modules.includes(name),
+			),
+		);
+		const names = new Set(["*", ...chosen.map(({ name }) => name)]);
+		const findings = this.findings
+			.filter(({ module }) =>
+				module === undefined
+					? this.options.modules.length === 0
+					: names.has(module),
+			)
+			.sort(
+				(a, b) =>
+					a.level.localeCompare(b.level) ||
+					a.file.localeCompare(b.file) ||
+					a.line - b.line ||
+					a.rule.localeCompare(b.rule),
+			);
+		const ok = !findings.some(({ level }) => level === "blocked");
+		return {
+			json: {
+				version: 1,
+				mode: "dry-run",
+				ok,
+				modules,
+				findings,
+				next: ok ? [] : [this.command()],
+			},
+			routes: new Map(
+				chosen.map((slice) => [slice.name, slice.routes.length]),
+			),
+		};
+	}
+
+	private command(): string {
+		const without = this.options.without.filter(Boolean).join(",");
+		return [
+			"expressots upgrade",
+			...this.options.modules,
+			...(without ? [`--without ${without}`] : []),
+		].join(" ");
+	}
+}
+
+/** Whether every path of `other` is one `path` answers: `/users/:id` covers `/users/export`. */
+export function covers(path: string, other: string): boolean {
+	const parts = joinPath(path).toLowerCase().split("/").filter(Boolean);
+	const others = joinPath(other).toLowerCase().split("/").filter(Boolean);
+	for (const [index, part] of parts.entries()) {
+		if (part.startsWith("*")) return others.length > index;
+		const against = others[index];
+		if (against === undefined || against.startsWith("*")) return false;
+		if (part === against) continue;
+		if (!part.includes(":")) return false;
+		// `:id` matches any one segment; `v:id` what starts with `v`.
+		const pattern = part
+			.split(/:[a-z_$][\w$]*/)
+			.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+			.join("[^/]+");
+		if (!new RegExp(`^${pattern}$`).test(against)) return false;
+	}
+	return parts.length === others.length;
+}

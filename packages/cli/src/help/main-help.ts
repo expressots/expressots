@@ -18,6 +18,10 @@ const COMMAND_GROUPS: HelpGroup[] = [
 				name: "inspect",
 				desc: "Print routes, providers and dependencies, read from source",
 			},
+			{
+				name: "upgrade",
+				desc: "Report what stands between a v4 project and the v5 API",
+			},
 			{ name: "info", alias: "i", desc: "Display project information" },
 			{
 				name: "llms",
