@@ -92,6 +92,17 @@ export class FileEdits {
 		else this.edits.push(edit);
 	}
 
+	/** Take the edits of a range out, for new text that has their result. */
+	take(start: number, end: number): string {
+		const inside = this.sorted().filter(
+			(edit) => edit.start >= start && edit.end <= end,
+		);
+		for (const edit of inside)
+			this.edits.splice(this.edits.indexOf(edit), 1);
+		for (const comment of this.comments(start, end)) this.keep(comment);
+		return applied(this.file.text, inside, start, end);
+	}
+
 	/** The new text has this comment already. */
 	keep(comment: Comment): void {
 		this.kept.add(comment.pos);

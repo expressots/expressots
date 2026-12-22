@@ -1,10 +1,11 @@
 /**
  * What a micro application does, checked through its fetch handler alone.
  *
- * This file runs twice: under Jest on Node, against the source, and inside
- * workerd, against the built package (test/workerd). It uses only the
- * globals both runners provide, so a difference between the runtimes is a
- * failing test rather than a report from production.
+ * This file runs under Jest on Node, on Bun and on Deno (test/runtimes),
+ * against the source, and inside workerd, against the built package
+ * (test/workerd). It uses only the globals every runner provides, so a
+ * difference between the runtimes is a failing test rather than a report
+ * from production.
  */
 
 import { HttpError, micro, type MicroApp } from "@expressots/micro";

@@ -118,7 +118,32 @@ Read the settings from the runtime: `import { env } from "cloudflare:workers"`, 
 **Other sites**
 
 - `SameSite=Lax` keeps other sites from sending the cookie with a POST, so change data only in POST, PUT, PATCH and DELETE routes. It does **not** stop your sibling subdomains: `blog.example.com` is the same site as `app.example.com`. If you do not trust one, check the `Origin` header on those routes.
-- Limit the rate of `/auth/*` in front of the application: this package does not.
+- Limit the rate of `/auth/*`: this package does not. See below.
+
+## Limit the rate of sign-ins
+
+`rateLimit()` counts requests for each client, 100 a minute, before anything of a sign-in runs. On Node:
+
+```ts
+import { rateLimit, serve } from "@expressots/micro/node";
+
+const limit = rateLimit();
+
+export const app = createApp([AppModule, auth.module], {
+  authenticate: auth.authenticator,
+  guards: [requireAuth()],
+  middleware: [
+    (request, ctx, next) =>
+      /^\/auth\//i.test(ctx.url.pathname) ? limit(request, ctx, next) : next(),
+  ],
+});
+
+await serve(app, { port: 3000, trustProxy: 1 }); // the number of proxies in front; without one, false
+```
+
+- Keep the `i`: routes match in any case, so a test for `/auth/` alone lets `/AUTH/google` through. With `createApp()`'s `prefix: "/api"`, write `/^\/api\/auth\//i`.
+- Behind a proxy without `trustProxy`, all your users share one limit. Each process counts for itself. More in [`@expressots/micro`'s README](https://github.com/expressots/expressots/tree/main/packages/micro#rate-limit).
+- On Workers, use Cloudflare's rate limiting rules on `/auth/*`.
 
 **Limits**
 

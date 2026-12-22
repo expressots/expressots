@@ -44,8 +44,9 @@ await bootstrap(App); // App extends AppExpress
   modules and who depends on whom, read from source. Needs `@expressots/studio`.
 - `npx expressots upgrade --json` (4.6+): what blocks each module from moving to
   the v5 API (`@expressots/core/next`), each finding with its fix, and in
-  `changes` what the ready ones become. Writes nothing. Do not apply `changes` to
-  a file in `unfinished`: it still holds v4 code, such as the application class.
+  `changes` what the ready ones become. Writes nothing. Once `ok` is true and git
+  is clean, `npx expressots upgrade --write` changes the files, all or none, then
+  run `npm install` and the tests. Status 2: it could not run; `fix` says why.
 - `EXPRESSOTS_LOG=json`: one JSON object per log line in any environment, with
   the framework code as a `code` field.
 
@@ -97,6 +98,14 @@ middleware: [cors({ origin: "https://app.example.com" }), secureHeaders()] })`.
 Options have the names of the `cors` package and helmet. `origin` is required;
 `"*"` allows any site, never with credentials. HSTS and CSP are off until given a
 value: `strictTransportSecurity`, `contentSecurityPolicy`.
+
+## v5 preview: rate limit
+
+`import { rateLimit } from "@expressots/micro/node"`, on sign-in routes only:
+`@POST("/sign-in", { public: true, middleware: [rateLimit()] })` answers 429 past
+100 requests a minute per client, before guards run. Options: `windowMs`, `max`.
+Behind a proxy pass `serve(app, { trustProxy: 1 })`, the number of proxies, or all
+clients share one limit. `clientAddress(request)` is the caller's IP address.
 
 ## Three mistakes to avoid
 

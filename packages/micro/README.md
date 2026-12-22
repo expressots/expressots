@@ -1,6 +1,6 @@
 # @expressots/micro
 
-A micro HTTP runtime built on the Fetch API. A handler takes a `Request` and returns a `Response` or a value, so the same application runs on Node and on Cloudflare Workers, where its test suite runs, and is written for any runtime with the Fetch API, such as Vercel Edge, Deno and Bun. The package imports nothing from Node outside its Node adapter, and needs no `nodejs_compat` flag on Workers.
+A micro HTTP runtime built on the Fetch API. A handler takes a `Request` and returns a `Response` or a value, so the same application runs on Node, Cloudflare Workers, Bun and Deno, where its test suite runs, and is written for any runtime with the Fetch API, such as Vercel Edge. The package imports nothing from Node outside its Node adapter, and needs no `nodejs_compat` flag on Workers.
 
 ```sh
 npm install @expressots/micro
@@ -37,7 +37,7 @@ What a handler returns is the response:
 
 A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
 
-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit.
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit.
 
 Paths match as Express matches them: in any case, with or without a trailing slash. `:name` is a parameter, also inside a segment (`/files/:name.:ext`), and `*name` as the last segment is the rest of the path. `app.routes()` lists the routes.
 
@@ -102,6 +102,34 @@ secureHeaders({
 
 A header the handler sets on its own `Response` stays, for example a policy with a nonce. A wrong option stops the start with code `EXP4006` and the fix.
 
+### Rate limit
+
+`rateLimit()` from `@expressots/micro/node` limits how often one client may call, 100 requests a minute unless you say otherwise. Put it on the routes that need it, such as sign-in, not on the whole application: people behind one address share a limit.
+
+> **Behind a proxy or a load balancer, set `trustProxy`** ([the client's address](#the-clients-address)). Without it every client has the proxy's address, so all of them share one limit and a single one can use it up for everybody.
+
+```ts
+import { rateLimit, serve } from "@expressots/micro/node";
+
+app.post("/sign-in", rateLimit({ windowMs: 60_000, max: 10 }), signIn);
+
+// v5: @POST("/sign-in", { public: true, middleware: [rateLimit()], body: SignIn })
+
+await serve(app, { port: 3000, trustProxy: 1 }); // behind one proxy
+```
+
+Past the limit the answer is a 429 problem document with `Retry-After` and `Cache-Control: no-store`, before guards, schemas and the handler run.
+
+- **On a route** it covers what the route matches, in any case and with a trailing slash. For all routes under a path, `app.use("/auth", rateLimit())` matches the same way; write the whole path, since `globalPrefix` is not added.
+- **`max` requests** may come at once, and they come back evenly: with 10 a minute, one every six seconds. A new window brings no second burst.
+- **Each call is a limit of its own.** To share one between routes, keep it in a variable: `const signInLimit = rateLimit()`.
+- **An IPv6 client** is counted by its /64, since one subscriber has that many addresses.
+- **Each process counts for itself.** With four processes a client gets up to four times the limit, and a restart forgets the counts. For one limit across processes, use your proxy's.
+- **Memory is bounded:** at most 100,000 clients for each of two windows, about 14 MiB (30 with IPv6). Past that the client seen first is forgotten.
+- **Without a client address**, as in a test that calls `app.handler()`, requests share one limit and a warning says so.
+
+On Workers, use Cloudflare's own rate limiting: a Worker's memory is not shared between its instances.
+
 ## Errors
 
 Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; outside production the document lists the closest routes in `suggestions`. An `HttpError`, or an error carrying a 4xx `status`, keeps its status and message. Anything else is a 500 with code `EXP2002`, and its message is sent outside production only.
@@ -151,7 +179,27 @@ An application with `start()` and `stop()` methods is started before the server 
 
 On SIGTERM and SIGINT, `serve()` stops accepting requests, finishes those in progress and their `waitUntil()` work for up to 10 seconds, runs `stop()`, for up to as long again, and ends the process: with status 0, or 1 when something was cut off or failed. `serve(app, { shutdown: { timeout: 20_000 } })` changes the time; keep twice the timeout below what your platform waits before it kills the process (30 seconds on Kubernetes, 10 for `docker stop`). `serve(app, { shutdown: false })` leaves signals to you. Windows has no SIGTERM: there only Ctrl+C runs this.
 
+**`serve()` on Bun and Deno:** the behaviour and middleware suites, and `serve()`'s own (bodies, streaming, limits, `fallback`, signals), run on Bun 1.5.0 and Deno 2.9.9 through their `node:http`. What differs there:
+
+- Bun: a signal to an idle server may still print that it finishes requests in progress; it stops at once all the same.
+- Deno: `fetch(request)` with the request a handler was given fails, as on Node, but the error does not say to pass `request.clone()`.
+
 `toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
+
+#### The client's address
+
+`ctx.clientAddress` is the address at the other end of the socket. `clientAddress(request)`, from `@expressots/micro/node`, gives the same where there is only the request: in a v5 handler, guard or authenticator. `X-Forwarded-For` is ignored, since anyone can send it.
+
+Behind a proxy that address is the proxy's, for every client. Say which proxies are yours:
+
+```ts
+await serve(app, { trustProxy: 1 }); // one proxy or load balancer in front
+await serve(app, { trustProxy: ["10.0.0.0/8", "2001:db8:1::/48"] }); // or their addresses
+```
+
+The header is then read from its right end, past your proxies and no further, so what a client puts in it is never used. Give the number only when clients cannot reach the application around the proxies, and give the exact one: with a number too high, a client can choose its address. A setting that would trust everyone (`true`, `"0.0.0.0/0"`) stops the start with `EXP4006`. A request that did not come through that many proxies, or whose entry is no address, has the socket's address. Left out, a request with the header is reported once in the log; `trustProxy: false` says there is no proxy.
+
+`clientAddress` is `undefined` on a Unix socket without `trustProxy`, on a copy of the request (`request.clone()`), and on other runtimes. On Workers read `request.headers.get("cf-connecting-ip")`: Cloudflare sets it there, and only there. It is not read for you, because behind anything else a client can send it.
 
 `serve(app, { fallback })` hands every request no route matches to another Node request listener, such as an Express application, instead of answering 404. The listener gets Node's own request with its body unread, so the two applications share one process and one port while routes move from one to the other:
 
@@ -171,9 +219,9 @@ await serve(app, { port: 3000, fallback: legacy });
 - If the fallback throws, or returns a promise that rejects, before it has answered, the request is answered with 500 as for a handler.
 - Studio records the requests this application's routes answer, not those handed over.
 
-`toNodeHandler(app, { fallback })` takes it too. WebSocket upgrades are not requests: attach them to the server `serve()` returns.
+`toNodeHandler(app, { fallback })` takes it too, as it does `trustProxy`. WebSocket upgrades are not requests: attach them to the server `serve()` returns.
 
-Handlers on Node get a light request, which builds a full Fetch `Request` only when code needs one, and a value a handler returns is written without building a `Response`. That makes a request two to three times cheaper than building both. `instanceof Request` holds, and so that `new Request(request)` works, the adapter replaces `globalThis.Request` once with a subclass that accepts the light request, as Hono's Node server does. One difference remains: Node's `fetch()` does not take the light request as it is. Pass `request.clone()`, or `new Request(url, request)` to send it to another URL; in development the error says so. `serve(app, { lightweight: false })` builds a full `Request` for every request and changes no global.
+Handlers on Node get a light request, which builds a full Fetch `Request` only when code needs one, and a value a handler returns is written without building a `Response`. Middleware can read and change that response's headers with `get`, `has`, `set`, `append`, `delete` and `getSetCookie` and it still is not built; iterating over them, `clone()` or reading the body builds it. That makes a request two to three times cheaper than building both. `instanceof Request` holds, and so that `new Request(request)` works, the adapter replaces `globalThis.Request` once with a subclass that accepts the light request, as Hono's Node server does. One difference remains: Node's `fetch()` does not take the light request as it is. Pass `request.clone()`, or `new Request(url, request)` to send it to another URL; in development the error says so. `serve(app, { lightweight: false })` builds a full `Request` for every request and changes no global.
 
 **ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, as adapter-express does. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
 
