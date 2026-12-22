@@ -15,6 +15,35 @@ import {
  */
 const SPECS: CommandHelpSpec[] = [
 	{
+		name: "upgrade",
+		usage: "expressots upgrade [modules..] [options]",
+		description:
+			"Report which modules of a v4 project can move to the v5 API, and what blocks the rest.",
+		groups: [
+			{
+				title: "Arguments",
+				entries: [
+					o("modules", "Modules to move", "default: every module"),
+				],
+			},
+			{
+				title: "Options",
+				entries: [
+					o(
+						"--without",
+						"Accept losing application-wide middleware v5 does not have",
+						"e.g. rate-limit,session",
+					),
+					o("--json", "Print one JSON object and nothing else"),
+				],
+			},
+		],
+		notes: [
+			"It only reports: no file is written, and none of the project's code runs.",
+			"Exit status: 0 nothing is left by hand, 1 something is blocked, 2 it could not run.",
+		],
+	},
+	{
 		name: "costs",
 		aliases: ["cost", "pricing"],
 		usage: "expressots costs <action> [options]",

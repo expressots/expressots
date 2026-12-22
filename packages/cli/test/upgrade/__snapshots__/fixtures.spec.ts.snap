@@ -1,0 +1,139 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`several modules prints one JSON object, exits 1, and writes nothing 1`] = `
+{
+  "findings": [
+    {
+      "file": "src/file/file.controller.ts",
+      "fix": "Return the value. For a status, use @Http(n) or throw new AppError(message, status). Then run upgrade again.",
+      "level": "blocked",
+      "line": 10,
+      "message": "FileController.download takes @response(). A v5 handler returns its response.",
+      "module": "FileModule",
+      "rule": "express-response",
+    },
+    {
+      "file": "src/order/order.controller.ts",
+      "fix": "Clear the findings of FileModule first. Then run upgrade again.",
+      "level": "blocked",
+      "line": 6,
+      "message": "GET /api/files/:order would also catch GET /api/files/export of FileModule, still on v4: v5 answers first.",
+      "module": "OrderModule",
+      "rule": "shadowed-route",
+    },
+    {
+      "file": "src/user/user.repository.ts",
+      "fix": "Clear the findings of FileModule first. Then run upgrade again.",
+      "level": "blocked",
+      "line": 3,
+      "message": "UserModule shares UserRepository with FileModule, which stays on v4. Each version would make its own.",
+      "module": "UserModule",
+      "rule": "shared-class",
+    },
+    {
+      "file": "src/user/user.controller.ts",
+      "fix": "To keep 204, return nothing from UserController.rename.",
+      "level": "changed",
+      "line": 19,
+      "message": "PATCH /api/users/:id answered 204 and dropped the returned value. It will answer 200 with it.",
+      "module": "UserModule",
+      "rule": "status-default",
+    },
+    {
+      "file": "src/user/user.controller.ts",
+      "fix": "To choose the answer yourself, declare it \`string\` and convert it in UserController.rename.",
+      "level": "changed",
+      "line": 20,
+      "message": "The path parameter "id" of UserController.rename is a number. "/abc" reached it as NaN; it will be answered with 400.",
+      "module": "UserModule",
+      "rule": "param-type",
+    },
+    {
+      "file": "test/app.check.ts",
+      "fix": "Nothing to do in v4. After the upgrade the application is the value \`app\`, not the class App.",
+      "level": "changed",
+      "line": 4,
+      "message": "This test starts the v4 application with createTestApp(App).",
+      "rule": "v4-test",
+    },
+  ],
+  "mode": "dry-run",
+  "modules": [
+    {
+      "files": [
+        "src/user/user.controller.ts",
+        "src/user/user.module.ts",
+        "src/user/user.repository.ts",
+      ],
+      "name": "UserModule",
+      "status": "blocked",
+    },
+    {
+      "files": [
+        "src/order/order.controller.ts",
+        "src/order/order.module.ts",
+      ],
+      "name": "OrderModule",
+      "status": "blocked",
+    },
+    {
+      "files": [
+        "src/file/file.controller.ts",
+        "src/file/file.module.ts",
+        "src/user/user.repository.ts",
+      ],
+      "name": "FileModule",
+      "status": "blocked",
+    },
+    {
+      "files": [
+        "src/welcome/welcome.controller.ts",
+        "src/welcome/welcome.module.ts",
+      ],
+      "name": "WelcomeModule",
+      "status": "ready",
+    },
+  ],
+  "next": [
+    "expressots upgrade",
+  ],
+  "ok": false,
+  "version": 1,
+}
+`;
+
+exports[`several modules prints the same facts as text 1`] = `
+"Dry run. 1 of 4 modules can move to v5; nothing was changed.
+
+  blocked  UserModule     1 finding
+  blocked  OrderModule    1 finding
+  blocked  FileModule     1 finding
+  ready    WelcomeModule  2 files, 1 route
+
+BLOCKED  src/file/file.controller.ts:10  express-response
+  FileController.download takes @response(). A v5 handler returns its response.
+  Fix: Return the value. For a status, use @Http(n) or throw new AppError(message, status). Then run upgrade again.
+
+BLOCKED  src/order/order.controller.ts:6  shadowed-route
+  GET /api/files/:order would also catch GET /api/files/export of FileModule, still on v4: v5 answers first.
+  Fix: Clear the findings of FileModule first. Then run upgrade again.
+
+BLOCKED  src/user/user.repository.ts:3  shared-class
+  UserModule shares UserRepository with FileModule, which stays on v4. Each version would make its own.
+  Fix: Clear the findings of FileModule first. Then run upgrade again.
+
+CHANGED  src/user/user.controller.ts:19  status-default
+  PATCH /api/users/:id answered 204 and dropped the returned value. It will answer 200 with it.
+  Fix: To keep 204, return nothing from UserController.rename.
+
+CHANGED  src/user/user.controller.ts:20  param-type
+  The path parameter "id" of UserController.rename is a number. "/abc" reached it as NaN; it will be answered with 400.
+  Fix: To choose the answer yourself, declare it \`string\` and convert it in UserController.rename.
+
+CHANGED  test/app.check.ts:4  v4-test
+  This test starts the v4 application with createTestApp(App).
+  Fix: Nothing to do in v4. After the upgrade the application is the value \`app\`, not the class App.
+
+Next: fix what is blocked, then expressots upgrade
+"
+`;

@@ -1,0 +1,1408 @@
+/**
+ * The rules for a module's classes. Each looks for one known shape; a
+ * shape nobody knows blocks the module rather than being guessed at.
+ */
+
+import type TS from "typescript";
+import type { Class, Classes, Token } from "./classes";
+import { keeps } from "./classes";
+import type { Level, Rule } from "./findings";
+import { HANDLED, NO_V5_FORM, PLAIN, ROUTE_DECORATORS } from "./names";
+import { type Decorator, type Project, UNKNOWN } from "./project";
+
+/** Report a finding at a node. `scope` is filled in by the caller. */
+export type Report = (
+	level: Level,
+	rule: Rule,
+	at: TS.Node,
+	message: string,
+	fix: string,
+) => void;
+
+export interface Route {
+	method: string;
+	/** With the application's prefix. */
+	path: string;
+	node: TS.Node;
+}
+
+/** One read of a parameter: `context.route.params` is `route`, then `params`. */
+interface Use {
+	node: TS.Node;
+	/** Empty when the parameter itself is passed on. */
+	name: string;
+	next?: string;
+}
+
+export interface AppFacts {
+	prefix: string;
+	/** v4's authenticator, named in `setupAuthorizationForExpress()`. */
+	authProvider?: Class;
+	/** The project's `Authenticator` classes, written for v5. */
+	authenticators: ReadonlyArray<Class>;
+}
+
+const PARAMETERS = new Set(
+	(
+		"param query headers cookies body principal request response next " +
+		"validatedBody validatedQuery validatedParam validatedHeaders params injectHttpContext"
+	).split(" "),
+);
+/** What v5's principal has; v4's other members have no v5 form. */
+const PRINCIPAL = new Set(["details", "isInRole", "roles"]);
+const EMITTER = new Set(["emit"]);
+
+export function joinPath(...parts: Array<string>): string {
+	const joined = `/${parts.join("/")}`.replace(/\/{2,}/g, "/");
+	return joined.length > 1 ? joined.replace(/\/$/, "") : joined;
+}
+
+export class ClassRules {
+	constructor(
+		private readonly p: Project,
+		private readonly classes: Classes,
+		private readonly app: AppFacts,
+	) {}
+
+	/**
+	 * Check one class; gives the routes it serves. An event class or a base
+	 * class moves along, but the container never makes it.
+	 */
+	check(node: Class, listed: boolean, report: Report): Array<Route> {
+		if (!listed && !this.classes.isMade(node)) {
+			this.unknownNames(node, report);
+			return [];
+		}
+		const routes = this.classes.controllers.has(node)
+			? this.controller(node, report)
+			: [];
+		this.provider(node, report);
+		this.construction(node, report);
+		if (this.classes.isHandler(node)) this.handler(node, report);
+		if (this.classes.guards.has(node)) this.guard(node, report);
+		if (this.classes.interceptors.has(node)) this.interceptor(node, report);
+		this.lifecycle(node, report);
+		this.wrappers(node, report);
+		this.unknownNames(node, report);
+		return routes;
+	}
+
+	/** The code around the classes of a file: functions and constants they call. */
+	checkAround(file: TS.SourceFile, report: Report): void {
+		const { ts } = this.p;
+		for (const statement of file.statements)
+			if (
+				!ts.isClassDeclaration(statement) &&
+				!ts.isImportDeclaration(statement) &&
+				!ts.isExportDeclaration(statement)
+			)
+				this.unknownNames(statement, report);
+	}
+
+	// ── Controllers ────────────────────────────────────────────────────
+
+	private controller(node: Class, report: Report): Array<Route> {
+		const { p } = this;
+		const { ts } = p;
+		const name = p.name(node);
+		const [decorator] = p.v4(node, "controller");
+		const prefix = this.routePath(decorator, name, report);
+		this.routeMiddleware(decorator, "@controller", report);
+
+		const data = this.classes.dataFields(node);
+		if (data.length > 0)
+			report(
+				"changed",
+				"controller-state",
+				node,
+				`${name} ${keeps(data)}. v4 made a controller per request; v5 makes one per application and freezes it.`,
+				`It will be written with { scope: "request" }, which keeps v4's behaviour. To do without it, move the data to a provider.`,
+			);
+
+		const routes: Array<Route> = [];
+		for (const member of node.members) {
+			if (!ts.isMethodDeclaration(member)) continue;
+			const handler = `${name}.${member.name.getText()}`;
+			const decorators = p.v4(member);
+			for (const route of decorators) {
+				const method = ROUTE_DECORATORS[route.origin.name];
+				if (!method) continue;
+				const own = this.routePath(route, handler, report);
+				this.routeMiddleware(route, `@${route.origin.name}`, report);
+				const path = joinPath(this.app.prefix, prefix, own);
+				routes.push({ method, path, node: route.node });
+				this.answer(member, method, path, handler, decorators, report);
+				this.parameters(node, member, method, handler, report);
+			}
+		}
+		for (const target of [node, ...node.members])
+			this.guardsAt(node, target, report);
+		return routes;
+	}
+
+	/** A route's path, when it is written out and v5 reads it the same way. */
+	private routePath(
+		decorator: Decorator,
+		owner: string,
+		report: Report,
+	): string {
+		const path = this.p.literal(decorator.args[0]);
+		if (typeof path !== "string") {
+			report(
+				"blocked",
+				"unknown-code",
+				decorator.node,
+				`The path of ${owner} is not a string written in the code, so upgrade cannot compare its routes.`,
+				`Write the path out, as in @${decorator.origin.name}("/users").`,
+			);
+			return "";
+		}
+		const segments = path.split("/").filter(Boolean);
+		const plain = segments.every((segment, index) =>
+			segment.startsWith("*")
+				? /^\*\w+$/.test(segment) && index === segments.length - 1
+				: !/[(){}[\]?+!*\\]/.test(segment),
+		);
+		if (!plain)
+			report(
+				"blocked",
+				"no-v5-form",
+				decorator.node,
+				`The path "${path}" of ${owner} has a pattern. v5 paths have only :name and a last *name.`,
+				"Use :name in the path, and check the value with a schema: @validatedParam(z.object({ id: z.string().regex(/^\\d+$/) })).",
+			);
+		return path;
+	}
+
+	private routeMiddleware(
+		decorator: Decorator,
+		written: string,
+		report: Report,
+	): void {
+		if (decorator.args.length < 2) return;
+		const names = decorator.args.slice(1).map((arg) => arg.getText());
+		report(
+			"blocked",
+			"express-middleware",
+			decorator.node,
+			`${written}(${decorator.args[0].getText()}, …) runs the Express middleware ${names.map((one) => `\`${short(one)}\``).join(", ")}.`,
+			"Write it as an interceptor that only calls next.handle(), as a guard, or in the service, and take it off the route.",
+		);
+	}
+
+	/** Statuses and empty answers: where v5's defaults differ from v4's. */
+	private answer(
+		member: TS.MethodDeclaration,
+		method: string,
+		path: string,
+		handler: string,
+		decorators: ReadonlyArray<Decorator>,
+		report: Report,
+	): void {
+		const { p } = this;
+		const http = decorators.find(({ origin }) => origin.name === "Http");
+		let status: number | undefined;
+		if (http) {
+			status = this.status(http.args[0]);
+			if (status === undefined) {
+				report(
+					"blocked",
+					"unknown-code",
+					http.node,
+					`The status of ${handler} is not a number written in the code.`,
+					"Write it out, as in @Http(202) or @Http(StatusCode.Accepted).",
+				);
+				return;
+			}
+		}
+		const signature = p.checker.getSignatureFromDeclaration(member);
+		if (!signature) return;
+		const gives = this.returned(signature.getReturnType());
+		const route = `${method} ${path}`;
+
+		if (method === "GET") {
+			if (gives.undefined || gives.null)
+				report(
+					"blocked",
+					"empty-get",
+					member,
+					`${route} can return \`${gives.undefined ? "undefined" : "null"}\`. v4 answers 404, v5 ${gives.undefined ? "204" : "200 with `null`"}.`,
+					`In ${handler}, throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
+				);
+			else if (gives.unknown)
+				report(
+					"changed",
+					"empty-get",
+					member,
+					`${route} returns \`any\`, so upgrade cannot tell whether it can be empty. For \`undefined\`, v4 answers 404 and v5 204.`,
+					`Declare the return type of ${handler}, and throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
+				);
+			return;
+		}
+		const wasEmpty =
+			status === 204 || (status === undefined && method !== "POST");
+		if (wasEmpty) {
+			if (gives.value || gives.unknown)
+				report(
+					"changed",
+					"status-default",
+					member,
+					`${route} answered 204 and dropped the returned value. It will answer 200 with it.`,
+					`To keep 204, return nothing from ${handler}.`,
+				);
+			return;
+		}
+		// v5 answers a string as text and nothing as 204, whatever the
+		// route's status is.
+		const was = status ?? 201;
+		if (gives.text && was !== 200)
+			report(
+				"changed",
+				"status-default",
+				member,
+				`${route} answered ${was} with text. It will answer 200 with it.`,
+				`To keep ${was}, return an object from ${handler}.`,
+			);
+		if (gives.undefined)
+			report(
+				"changed",
+				"status-default",
+				member,
+				`${route} answered ${was} with no body when nothing is returned. It will answer 204.`,
+				`To keep ${was}, return an object from ${handler}.`,
+			);
+	}
+
+	private status(node: TS.Expression | undefined): number | undefined {
+		if (!node) return undefined;
+		const value = this.p.literal(node);
+		if (typeof value === "number") return value;
+		// StatusCode.Accepted: an enum member's type carries its value.
+		const type = this.p.checker.getTypeAtLocation(node);
+		return type.isNumberLiteral() ? type.value : undefined;
+	}
+
+	/** What a handler gives once awaited. */
+	private returned(type: TS.Type): {
+		undefined: boolean;
+		null: boolean;
+		text: boolean;
+		value: boolean;
+		unknown: boolean;
+	} {
+		const { checker, ts } = this.p;
+		const gives = {
+			undefined: false,
+			null: false,
+			text: false,
+			value: false,
+			unknown: false,
+		};
+		const visit = (part: TS.Type): void => {
+			if (part.isUnion()) return part.types.forEach(visit);
+			const name = part.getSymbol()?.getName();
+			if (name === "Promise" || name === "PromiseLike") {
+				const [inner] = checker.getTypeArguments(
+					part as TS.TypeReference,
+				);
+				if (inner) return visit(inner);
+			}
+			const { flags } = part;
+			if (flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void))
+				gives.undefined = true;
+			else if (flags & ts.TypeFlags.Null) gives.null = true;
+			else if (flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+				gives.unknown = true;
+			else if (!(flags & ts.TypeFlags.Never)) {
+				gives.value = true;
+				if (flags & ts.TypeFlags.StringLike) gives.text = true;
+			}
+		};
+		visit(type);
+		return gives;
+	}
+
+	private parameters(
+		owner: Class,
+		member: TS.MethodDeclaration,
+		method: string,
+		handler: string,
+		report: Report,
+	): void {
+		const { p } = this;
+		for (const parameter of member.parameters) {
+			const all = p.allDecorators(parameter);
+			const [decorator] = p
+				.v4(parameter)
+				.filter(({ origin }) => PARAMETERS.has(origin.name));
+			if (!decorator || all.length > 1) {
+				const express = all.length === 0;
+				report(
+					"blocked",
+					express ? "express-response" : "unknown-code",
+					parameter,
+					express
+						? `${handler} takes \`${parameter.name.getText()}\` with no decorator, which v4 fills with Express's request, response or next.`
+						: `upgrade does not know the decorators of \`${parameter.name.getText()}\` in ${handler}.`,
+					'Take each part of the request with one decorator, as in @param("id") or @validatedBody(schema), and return the response.',
+				);
+				continue;
+			}
+			this.parameter(
+				owner,
+				member,
+				parameter,
+				decorator,
+				method,
+				handler,
+				report,
+			);
+		}
+	}
+
+	private parameter(
+		owner: Class,
+		member: TS.MethodDeclaration,
+		parameter: TS.ParameterDeclaration,
+		decorator: Decorator,
+		method: string,
+		handler: string,
+		report: Report,
+	): void {
+		const { p } = this;
+		const { args, origin } = decorator;
+		switch (origin.name) {
+			case "request":
+				return report(
+					"blocked",
+					"express-response",
+					parameter,
+					`${handler} takes @request(), which is Express's. A v5 handler gets the parts it names.`,
+					"Take what it reads with @param(), @query(), @headers(), @cookies() or @validatedBody(schema).",
+				);
+			case "response":
+				return report(
+					"blocked",
+					"express-response",
+					parameter,
+					`${handler} takes @response(). A v5 handler returns its response.`,
+					"Return the value. For a status, use @Http(n) or throw new AppError(message, status).",
+				);
+			case "next":
+				return report(
+					"blocked",
+					"express-response",
+					parameter,
+					`${handler} takes @next(). A v5 handler returns its response.`,
+					"Return the value, and throw the error instead of passing it to next().",
+				);
+			case "body":
+				return this.body(parameter, handler, report);
+			case "param":
+			case "query":
+			case "headers":
+			case "cookies":
+				return this.part(
+					member,
+					parameter,
+					decorator,
+					method,
+					handler,
+					report,
+				);
+			case "principal":
+				return this.principal(
+					owner,
+					member,
+					parameter,
+					handler,
+					report,
+				);
+			case "validatedBody":
+			case "validatedQuery":
+			case "validatedParam":
+			case "validatedHeaders": {
+				if (args.length === 0 && origin.name === "validatedBody")
+					return this.body(parameter, handler, report);
+				if (args.length > 1 || typeof p.literal(args[0]) === "string")
+					return report(
+						"blocked",
+						"unknown-code",
+						parameter,
+						`@${origin.name}(${args.map((arg) => short(arg.getText())).join(", ")}) in ${handler} is a form upgrade does not know.`,
+						`Give it one schema for the whole part: @${origin.name}(z.object({ … })).`,
+					);
+				if (args[0]) this.schema(parameter, args[0], report);
+				return;
+			}
+			default:
+				// `params()` and the like: reported by name.
+				return;
+		}
+	}
+
+	/** v5 takes any Standard Schema: zod, valibot, yup. */
+	private schema(
+		parameter: TS.ParameterDeclaration,
+		schema: TS.Expression,
+		report: Report,
+	): void {
+		const { checker, ts } = this.p;
+		const text = short(schema.getText());
+		if (this.p.classOf(schema))
+			return report(
+				"blocked",
+				"class-schema",
+				parameter,
+				`${text} is a class, validated by class-validator, which is not a Standard Schema.`,
+				`Write it as a zod or valibot schema, as in const ${text}Schema = z.object({ … }).`,
+			);
+		const type = checker.getTypeAtLocation(schema);
+		if (type.flags & ts.TypeFlags.Any)
+			return report(
+				"blocked",
+				"unknown-code",
+				parameter,
+				`The type of the schema ${text} cannot be read.`,
+				"Install the project's packages, or give the schema a type.",
+			);
+		if (!type.getProperty("~standard"))
+			report(
+				"blocked",
+				"class-schema",
+				parameter,
+				`${text} is not a Standard Schema.`,
+				"Use zod 3.24 or later, valibot, or yup 1.7 or later.",
+			);
+	}
+
+	private body(
+		parameter: TS.ParameterDeclaration,
+		handler: string,
+		report: Report,
+	): void {
+		const { p } = this;
+		const { ts } = p;
+		const name = parameter.name.getText();
+		const typed = parameter.type?.getText();
+		const reference =
+			parameter.type &&
+			ts.isTypeReferenceNode(parameter.type) &&
+			ts.isIdentifier(parameter.type.typeName)
+				? parameter.type.typeName
+				: undefined;
+		const dto = reference && p.classOf(reference);
+		if (
+			dto?.members.some((member) =>
+				p
+					.allDecorators(member)
+					.some((one) => this.importedFrom(one, "class-validator")),
+			)
+		)
+			return report(
+				"blocked",
+				"class-schema",
+				parameter,
+				`${typed} is validated by class-validator, which is not a Standard Schema.`,
+				`Write it as a zod or valibot schema, and name it: @validatedBody(${typed}Schema).`,
+			);
+		const schema = `${reference ? reference.text : "Body"}Schema`;
+		const shape = parameter.type && this.zodOf(parameter.type);
+		report(
+			"blocked",
+			"unvalidated-body",
+			parameter,
+			`${handler} takes @body() ${name}${typed ? `: ${short(typed)}` : ""}, which nothing checks. In v5 a body without a schema is \`unknown\`.`,
+			`Use @validatedBody(${schema}).${shape ? ` A schema that fits: ${shape}.` : ""}`,
+		);
+	}
+
+	private importedFrom(decorator: TS.Decorator, module: string): boolean {
+		const { ts, checker } = this.p;
+		const name = ts.isCallExpression(decorator.expression)
+			? decorator.expression.expression
+			: decorator.expression;
+		const found = checker.getSymbolAtLocation(name)?.declarations?.[0];
+		return (
+			found !== undefined &&
+			ts.isImportSpecifier(found) &&
+			(found.parent.parent.parent.moduleSpecifier as TS.StringLiteral)
+				.text === module
+		);
+	}
+
+	/** A zod schema for a plain object type; nothing for a type it would have to guess at. */
+	private zodOf(node: TS.TypeNode): string | undefined {
+		const { checker, ts } = this.p;
+		const zod = (type: TS.Type, depth: number): string | undefined => {
+			const { flags } = type;
+			if (flags & ts.TypeFlags.String) return "z.string()";
+			if (flags & ts.TypeFlags.Number) return "z.number()";
+			if (flags & ts.TypeFlags.Boolean) return "z.boolean()";
+			if (type.isStringLiteral())
+				return `z.literal(${JSON.stringify(type.value)})`;
+			if (type.isUnion()) {
+				const parts = type.types.filter(
+					(part) => !(part.flags & ts.TypeFlags.Undefined),
+				);
+				if (parts.length < type.types.length) {
+					const inner =
+						parts.length === 1
+							? zod(parts[0], depth)
+							: zod(checker.getNonNullableType(type), depth);
+					return inner && `${inner}.optional()`;
+				}
+				return parts.every((part) => part.isStringLiteral())
+					? `z.enum([${parts.map((part) => JSON.stringify((part as TS.StringLiteralType).value)).join(", ")}])`
+					: undefined;
+			}
+			if (checker.isArrayType?.(type)) {
+				const [item] = checker.getTypeArguments(
+					type as TS.TypeReference,
+				);
+				const inner = item && zod(item, depth);
+				return inner && `z.array(${inner})`;
+			}
+			const properties = checker.getPropertiesOfType(type);
+			if (
+				!(flags & ts.TypeFlags.Object) ||
+				type.getCallSignatures().length > 0 ||
+				properties.length === 0 ||
+				properties.length > 12 ||
+				depth > 2
+			)
+				return undefined;
+			const fields: Array<string> = [];
+			for (const property of properties) {
+				const inner = zod(
+					checker.getTypeOfSymbolAtLocation(property, node),
+					depth + 1,
+				);
+				if (!inner || !/^[A-Za-z_$][\w$]*$/.test(property.name))
+					return undefined;
+				fields.push(`${property.name}: ${inner}`);
+			}
+			return `z.object({ ${fields.join(", ")} })`;
+		};
+		return zod(checker.getTypeFromTypeNode(node), 0);
+	}
+
+	/** A path parameter, a query value, a header or a cookie: all strings on the wire. */
+	private part(
+		member: TS.MethodDeclaration,
+		parameter: TS.ParameterDeclaration,
+		decorator: Decorator,
+		method: string,
+		handler: string,
+		report: Report,
+	): void {
+		const { p } = this;
+		const { checker, ts } = p;
+		const what = decorator.origin.name;
+		const written = `@${what}(${decorator.args.map((arg) => arg.getText()).join(", ")}) ${parameter.name.getText()}`;
+		if (decorator.args.length === 0) return;
+		const name = p.literal(decorator.args[0]);
+		if (typeof name !== "string")
+			return report(
+				"blocked",
+				"unknown-code",
+				parameter,
+				`The name in ${written} of ${handler} is not a string written in the code.`,
+				`Write it out, as in @${what}("id").`,
+			);
+		if (!parameter.type) return;
+		const type = checker.getTypeAtLocation(parameter);
+		const parts = (type.isUnion() ? type.types : [type]).filter(
+			(one) =>
+				!(one.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)),
+		);
+		const every = (flags: TS.TypeFlags): boolean =>
+			parts.length > 0 && parts.every((one) => (one.flags & flags) !== 0);
+		if (every(ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
+		if (every(ts.TypeFlags.String)) {
+			if (what === "param" && this.isParsed(member, parameter))
+				report(
+					"changed",
+					"param-type",
+					parameter,
+					`${handler} turns the path parameter "${name}" into a number itself, so "/abc" reaches it as NaN.`,
+					"After the upgrade, declare it z.coerce.number() to answer 400 before the handler.",
+				);
+			return;
+		}
+		const typed = parameter.type.getText();
+		const number = every(ts.TypeFlags.Number);
+		if (what === "param" && (number || every(ts.TypeFlags.BooleanLike))) {
+			// Only routes made by enhancedHttpMethod() convert; @Post does not.
+			if (method !== "POST")
+				return report(
+					"changed",
+					"param-type",
+					parameter,
+					number
+						? `The path parameter "${name}" of ${handler} is a number. "/abc" reached it as NaN; it will be answered with 400.`
+						: `The path parameter "${name}" of ${handler} is a boolean. It will be read as v4 reads it in a build: "true" and "1" are true.`,
+					`To choose the answer yourself, declare it \`string\` and convert it in ${handler}.`,
+				);
+			return report(
+				"blocked",
+				"param-type",
+				parameter,
+				`${written} of ${handler} says \`${typed}\`, but v4 passes a string on a @Post route.`,
+				`Declare it \`string\`, and convert it in ${handler} where it needs a ${typed}.`,
+			);
+		}
+		const validated = {
+			param: "validatedParam",
+			query: "validatedQuery",
+			headers: "validatedHeaders",
+		}[what];
+		report(
+			"blocked",
+			"param-type",
+			parameter,
+			`${written} of ${handler} says \`${short(typed)}\`, but the value is text that nothing checks.`,
+			validated
+				? `Declare it \`string\`, or check it with a schema: @${validated}(z.object({ ${name}: … })).`
+				: `Declare it \`string\`, and check it in ${handler}.`,
+		);
+	}
+
+	/** Whether a method calls `Number(id)` or `parseInt(id)` on a parameter. */
+	private isParsed(
+		member: TS.MethodDeclaration,
+		parameter: TS.ParameterDeclaration,
+	): boolean {
+		const { ts, checker } = this.p;
+		const symbol = checker.getSymbolAtLocation(parameter.name);
+		let found = false;
+		this.p.walk(member, (node) => {
+			if (
+				ts.isCallExpression(node) &&
+				/^(Number\.)?(Number|parseInt|parseFloat)$/.test(
+					node.expression.getText(),
+				) &&
+				node.arguments[0] &&
+				checker.getSymbolAtLocation(node.arguments[0]) === symbol
+			)
+				found = true;
+		});
+		return found;
+	}
+
+	// ── Guards and the principal ───────────────────────────────────────
+
+	private guardsOn(node: TS.Node): Array<Decorator> {
+		return this.p.v4(
+			node,
+			"RequireAuthentication",
+			"RequireRoles",
+			"UseGuards",
+		);
+	}
+
+	/** Whether a class needs to know the caller: v5 then needs an `Authenticator`. */
+	needsAuthenticator(node: Class): boolean {
+		return (
+			this.classes.controllers.has(node) &&
+			[node, ...node.members].some(
+				(target) => this.guardsOn(target).length > 0,
+			)
+		);
+	}
+
+	private principal(
+		owner: Class,
+		member: TS.MethodDeclaration,
+		parameter: TS.ParameterDeclaration,
+		handler: string,
+		report: Report,
+	): void {
+		if (
+			this.guardsOn(owner).length === 0 &&
+			this.guardsOn(member).length === 0
+		)
+			report(
+				"blocked",
+				"no-v5-form",
+				parameter,
+				`${handler} takes @principal() on a route no guard protects. v5 looks for the caller only on guarded routes.`,
+				"Add @RequireAuthentication() to the route, or take the principal away.",
+			);
+		for (const { node, name } of this.uses(parameter, member))
+			this.principalMember(node, name, handler, report);
+	}
+
+	private principalMember(
+		node: TS.Node,
+		name: string,
+		owner: string,
+		report: Report,
+	): void {
+		if (PRINCIPAL.has(name)) return;
+		report(
+			"blocked",
+			"no-v5-form",
+			node,
+			`${owner} reads \`${name}\` of the principal. v5's principal has \`details\`, \`roles\` and \`isInRole()\`.`,
+			name === "isAuthenticated"
+				? "Use @RequireAuthentication(), and take the call away."
+				: name === "isResourceOwner"
+					? "Compare the ids in the service, after loading the record."
+					: "Read it from principal.details.",
+		);
+	}
+
+	/** The members a method reads of one of its parameters, one level down. */
+	private uses(
+		parameter: TS.ParameterDeclaration,
+		member: TS.MethodDeclaration,
+	): Array<Use> {
+		const { ts } = this.p;
+		if (ts.isObjectBindingPattern(parameter.name))
+			return parameter.name.elements.flatMap((element): Array<Use> => {
+				const name = (element.propertyName ?? element.name).getText();
+				if (!ts.isIdentifier(element.name))
+					return [{ node: element, name }];
+				const below = this.reads(element.name, member);
+				return below.length > 0
+					? below.map((one) => ({
+							node: one.node,
+							name,
+							next: one.name,
+						}))
+					: [{ node: element, name }];
+			});
+		return ts.isIdentifier(parameter.name)
+			? this.reads(parameter.name, member)
+			: [{ node: parameter, name: parameter.name.getText() }];
+	}
+
+	private reads(
+		variable: TS.Identifier,
+		member: TS.MethodDeclaration,
+	): Array<Use> {
+		const { ts, checker } = this.p;
+		const symbol = checker.getSymbolAtLocation(variable);
+		const found: Array<Use> = [];
+		if (!member.body) return found;
+		this.p.walk(member.body, (node) => {
+			if (
+				!ts.isIdentifier(node) ||
+				(node.parent && ts.isPropertyAccessExpression(node.parent)
+					? node.parent.name === node
+					: false)
+			)
+				return;
+			const target =
+				ts.isShorthandPropertyAssignment(node.parent) &&
+				node.parent.name === node
+					? checker.getShorthandAssignmentValueSymbol(node.parent)
+					: checker.getSymbolAtLocation(node);
+			if (target !== symbol) return;
+			const { parent } = node;
+			if (ts.isPropertyAccessExpression(parent)) {
+				const above = parent.parent;
+				found.push({
+					node,
+					name: parent.name.text,
+					...(ts.isPropertyAccessExpression(above)
+						? { next: above.name.text }
+						: {}),
+				});
+			} else found.push({ node, name: "" });
+		});
+		return found;
+	}
+
+	/** The guards on a class or a method, and one that refuses with nothing that asks for a caller first. */
+	private guardsAt(owner: Class, target: TS.Node, report: Report): void {
+		const { p } = this;
+		const isAuth = (arg: TS.Expression): boolean =>
+			p.v4Call(arg) === "RequireAuth";
+		const asks = (node: TS.Node): boolean =>
+			p.v4(node, "RequireAuthentication").length > 0 ||
+			p.v4(node, "UseGuards").some(({ args }) => args.some(isAuth));
+		const refusing = this.guardsOn(target).find(
+			({ origin, args }) =>
+				origin.name === "RequireRoles" ||
+				(origin.name === "UseGuards" && !args.every(isAuth)),
+		);
+		for (const guard of p.v4(target, "UseGuards"))
+			this.guardList(guard.args, report);
+		if (refusing && !asks(owner) && !asks(target))
+			report(
+				"changed",
+				"guard-status",
+				refusing.node,
+				"An anonymous caller refused here got 403 and will get 401.",
+				"To answer 401 already in v4, add @RequireAuthentication() above it.",
+			);
+	}
+
+	private guardList(
+		args: ReadonlyArray<TS.Expression>,
+		report: Report,
+	): void {
+		for (const arg of args) {
+			if (this.p.classOf(arg)) continue;
+			const call = this.p.v4Call(arg);
+			if (call === "RequireAuth" || call === "RequireRole") continue;
+			if (call === "combineGuards") {
+				this.guardList((arg as TS.CallExpression).arguments, report);
+				continue;
+			}
+			// A name from the table is reported by name.
+			if (call && NO_V5_FORM[call]) continue;
+			report(
+				"blocked",
+				"unknown-code",
+				arg,
+				`upgrade does not know the guard \`${short(arg.getText())}\` in @UseGuards().`,
+				"Name a guard class, as in @UseGuards(ApiKeyGuard).",
+			);
+		}
+	}
+
+	private guard(node: Class, report: Report): void {
+		const { p } = this;
+		const name = p.name(node);
+		const method = this.classes.method(node, "canActivate");
+		const fix =
+			'Read only context.principal and context.route.params. For a header, keep the guard on v4 or write a v5 guard: { name, check(context) } reads context.request.headers.get("x-api-key").';
+		if (!method || method.parameters.length > 1)
+			return report(
+				"blocked",
+				"express-guard",
+				method ?? node,
+				method
+					? `${name}.canActivate takes Express's request, response and next. v5 gives a guard one context with a Fetch \`Request\`.`
+					: `${name} is used as a guard and has no canActivate() of its own.`,
+				method
+					? `Write canActivate(context: GuardContext), and return true or false. ${fix}`
+					: "Write canActivate(context: GuardContext) in the class itself.",
+			);
+		this.annotationPriority(node, "Guard", report);
+		const [context] = method.parameters;
+		for (const use of context ? this.uses(context, method) : []) {
+			if (use.name === "principal") {
+				if (use.next)
+					this.principalMember(use.node, use.next, name, report);
+				continue;
+			}
+			if (use.name === "route" && use.next === "params") continue;
+			report(
+				"blocked",
+				"express-guard",
+				use.node,
+				`${name}.canActivate reads \`${use.name ? `context.${use.name}${use.next ? `.${use.next}` : ""}` : "the whole context"}\`, which is v4's. v5 gives a guard a Fetch \`Request\`.`,
+				fix,
+			);
+			break;
+		}
+		p.walk(method, (child) => {
+			if (
+				p.ts.isCallExpression(child) &&
+				child.arguments.length > 0 &&
+				p.ts.isPropertyAccessExpression(child.expression) &&
+				child.expression.name.text === "deny" &&
+				p.origin(child.expression.expression)?.name === "GuardResult"
+			)
+				report(
+					"blocked",
+					"express-guard",
+					child,
+					`${name} refuses with an error of its own. A v5 guard answers true or false, and v5 sends 401 or 403.`,
+					"Use GuardResult.deny() with no argument.",
+				);
+		});
+	}
+
+	private interceptor(node: Class, report: Report): void {
+		const { p } = this;
+		const name = p.name(node);
+		const method = this.classes.method(node, "intercept");
+		const fix =
+			"Take what reads the context out, so that it only calls next.handle(). Or write a v5 interceptor, intercept(context, next), which has context.request and context.route.";
+		if (!method)
+			return report(
+				"blocked",
+				"express-interceptor",
+				node,
+				`${name} is used as an interceptor and has no intercept() of its own.`,
+				"Write intercept(context, next) in the class itself.",
+			);
+		this.annotationPriority(node, "Interceptor", report);
+		const [context, next] = method.parameters;
+		const read = context && this.uses(context, method)[0];
+		const other =
+			next &&
+			this.uses(next, method).find((use) => use.name !== "handle");
+		if (read ?? other)
+			report(
+				"blocked",
+				"express-interceptor",
+				(read ?? other)!.node,
+				read
+					? `${name}.intercept reads \`context${read.name ? `.${read.name}` : ""}\`, which is v4's and built on Express.`
+					: `${name}.intercept uses \`next\` for something other than next.handle().`,
+				fix,
+			);
+	}
+
+	/** `@Guard({ priority: 5 })`: v5 has no priorities, so the order is written out. */
+	private annotationPriority(
+		node: Class,
+		decorator: string,
+		report: Report,
+	): void {
+		for (const { args, node: at } of this.p.v4(node, decorator)) {
+			const options = this.p.literal(args[0]);
+			if (options === undefined) continue;
+			if (
+				typeof options === "object" &&
+				options !== null &&
+				!Object.values(options).includes(UNKNOWN)
+			)
+				continue;
+			report(
+				"blocked",
+				"unknown-code",
+				at,
+				`The options of @${decorator}() on ${this.p.name(node)} are not written in the code, so its order is not known.`,
+				`Write the priority out, as in @${decorator}({ priority: 10 }).`,
+			);
+		}
+	}
+
+	// ── Providers, injection and lifetimes ─────────────────────────────
+
+	private provider(node: Class, report: Report): void {
+		const { p, classes } = this;
+		const name = p.name(node);
+		for (const { args, node: at, origin } of p.v4(
+			node,
+			"provide",
+			"provideSingleton",
+			"provideTransient",
+		)) {
+			const token = args[0]
+				? classes.token(args[0])
+				: ({ kind: "class", class: node } as Token);
+			if (token.kind === "text") this.stringToken(token.text, at, report);
+			else if (token.kind !== "class")
+				report(
+					"blocked",
+					"unknown-code",
+					at,
+					`upgrade does not know the token \`${args[0].getText()}\` in @${origin.name}().`,
+					`Name the class: @${origin.name}(${name}).`,
+				);
+		}
+
+		const lifetime = classes.lifetime(node);
+		const once = this.madeOnce(node);
+		if (once) {
+			const data =
+				once === "one per application in both"
+					? []
+					: classes.dataFields(node);
+			if (data.length > 0)
+				report(
+					"blocked",
+					"request-scope",
+					node,
+					`${name} ${keeps(data)}. v4 made a new one each time; v5 makes one per application, which every caller would share.`,
+					"Move the data into a local variable, or into a @provideSingleton() class if one instance may serve every caller.",
+				);
+			for (const { token, node: at } of classes.injections(node)) {
+				if (token.kind !== "class") continue;
+				const injected = classes.providerOf(token.class);
+				const found = classes.lifetime(injected);
+				if (found.scope !== "request") continue;
+				const cause = p.name(found.cause ?? injected);
+				report(
+					"blocked",
+					"request-scope",
+					at,
+					`${name} is made once per application but injects ${p.name(injected)}, made per request because ${found.cause && found.cause !== injected ? cause : "it"} ${found.reason ?? "is"} (EXP1003).`,
+					`Mark ${cause} @provideSingleton() if one instance may serve every caller, or pass its data as an argument.`,
+				);
+			}
+		} else if (
+			lifetime.scope === "request" &&
+			p.v4(node, "provide").length > 0 &&
+			!classes.controllers.has(node)
+		) {
+			const [hook] = ["bootstrap", "shutdown"].filter((method) =>
+				classes.method(node, method),
+			);
+			if (hook)
+				report(
+					"blocked",
+					"request-scope",
+					node,
+					`${name} has ${hook}(), which v5 runs only on a class made once per application, and ${name} ${lifetime.reason}.`,
+					`Mark ${name} @provideSingleton() if one instance may serve every caller.`,
+				);
+			else
+				report(
+					"changed",
+					"request-scope",
+					node,
+					`${name} ${lifetime.reason}, so it stays one per request, as in v4.`,
+					`If it should live as long as the application, mark it @provideSingleton().`,
+				);
+		}
+	}
+
+	/** Why v5 makes one instance for the whole application, if it does whatever the class says. */
+	private madeOnce(node: Class): string | undefined {
+		if (this.p.v4(node, "provideSingleton").length > 0)
+			return "one per application in both";
+		return this.classes.isHandler(node) ||
+			this.classes.guards.has(node) ||
+			this.classes.interceptors.has(node)
+			? "one per application in v5"
+			: undefined;
+	}
+
+	private stringToken(text: string, at: TS.Node, report: Report): void {
+		const name = text.replace(/[^\w]/g, "") || "Service";
+		report(
+			"blocked",
+			"string-token",
+			at,
+			`${text} is a string or symbol token; v5 has none.`,
+			`Use a class as the token: export abstract class ${name.replace(/^I(?=[A-Z])/, "")} { … }, then @provide(…) and @inject(…) with it.`,
+		);
+	}
+
+	private construction(node: Class, report: Report): void {
+		const { p, classes } = this;
+		const { ts } = p;
+		const name = p.name(node);
+		for (const { token, node: at } of classes.injections(node)) {
+			if (token.kind === "text") this.stringToken(token.text, at, report);
+			else if (
+				token.kind === "framework" &&
+				token.name !== "Logger" &&
+				token.name !== "EventEmitter"
+			)
+				report(
+					"blocked",
+					"no-v5-form",
+					at,
+					`${name} injects ${token.name} of @expressots/core, which nothing provides in v5.`,
+					`Make a class of your own that creates it, mark it @provideSingleton(), and inject that.`,
+				);
+			else if (token.kind === "unknown")
+				report(
+					"blocked",
+					"unknown-code",
+					at,
+					`upgrade cannot tell what ${name} injects for \`${short(at.getText())}\`.`,
+					"Name a class of the project: @inject(UserRepository).",
+				);
+		}
+
+		const constructor = classes.constructorOf(node);
+		if (constructor) this.constructorBody(constructor, name, report);
+
+		const base = classes.baseOf(node);
+		if (base && this.hasV4(base))
+			report(
+				"blocked",
+				"unknown-code",
+				node,
+				`${name} extends ${p.name(base)}, which has v4 decorators of its own.`,
+				`Inject ${p.name(base)} instead of extending it.`,
+			);
+
+		p.walk(node, (child) => {
+			if (
+				!ts.isPropertyAccessExpression(child) ||
+				EMITTER.has(child.name.text)
+			)
+				return;
+			// v4's own class, not another library's of the same name.
+			const type = p.checker.getTypeAtLocation(child.expression);
+			if (
+				type.getSymbol()?.getName() !== "EventEmitter" ||
+				!type.getProperty("emitAndWait")
+			)
+				return;
+			report(
+				"blocked",
+				"event-options",
+				child,
+				`${name} calls ${child.name.text}() of the event emitter. v5's has only emit().`,
+				child.name.text === "emitMany"
+					? "Call await emit(event) for each event."
+					: "Use await emit(event).",
+			);
+		});
+	}
+
+	/** Whether a class, or anything in it, has a v4 decorator: a guard on a base class's route counts. */
+	private hasV4(node: Class): boolean {
+		const base = this.classes.baseOf(node);
+		return (
+			[node, ...node.members].some(
+				(target) => this.p.v4(target).length > 0,
+			) ||
+			(base !== undefined && this.hasV4(base))
+		);
+	}
+
+	/**
+	 * A decorator of the project that stands for one of v4's, as in
+	 * `const Admin = () => RequireRoles("admin")`. Not seeing it would drop
+	 * a guard, so it blocks.
+	 */
+	private wrappers(node: Class, report: Report): void {
+		const { p } = this;
+		const { ts } = p;
+		for (const target of [node, ...node.members])
+			for (const decorator of p.allDecorators(target)) {
+				const called = ts.isCallExpression(decorator.expression)
+					? decorator.expression.expression
+					: decorator.expression;
+				const api = p.origin(called)?.api;
+				if (api === "v4" || api === "v5") continue;
+				const shown = `@${short(called.getText())} on ${this.memberName(node, decorator)}`;
+				const declared = p.declarationOf(called);
+				const own =
+					declared && p.files.includes(declared.getSourceFile());
+				if (own && this.reachesV4(called, new Set()))
+					report(
+						"blocked",
+						"unknown-code",
+						decorator,
+						`${shown} is a decorator of the project that uses v4's own, so it may hide a guard.`,
+						"Write the ExpressoTS decorators it stands for in its place.",
+					);
+				else if (!own && this.classes.controllers.has(node))
+					report(
+						"blocked",
+						"unknown-code",
+						decorator,
+						`${shown} comes from another package, so upgrade cannot see whether it applies a guard.`,
+						"Write the ExpressoTS decorators it stands for in its place, or put it on the service the handler calls.",
+					);
+			}
+	}
+
+	/** Whether a project's function or constant uses v4, through the ones it calls. */
+	private reachesV4(node: TS.Expression, seen: Set<TS.Declaration>): boolean {
+		const { p } = this;
+		const found = p.declarationOf(node);
+		if (
+			!found ||
+			seen.has(found) ||
+			!p.files.includes(found.getSourceFile())
+		)
+			return false;
+		seen.add(found);
+		let reaches = false;
+		p.walk(found, (child) => {
+			if (reaches || p.ts.isTypeNode(child)) return false;
+			if (p.ts.isIdentifier(child))
+				reaches =
+					p.origin(child)?.api === "v4" ||
+					this.reachesV4(child, seen);
+			return true;
+		});
+		return reaches;
+	}
+
+	/** The constructor loses its parameters: its code may reach them only through `this`. */
+	private constructorBody(
+		constructor: TS.ConstructorDeclaration,
+		name: string,
+		report: Report,
+	): void {
+		const { ts, checker } = this.p;
+		const parameters = new Set(
+			constructor.parameters.map((parameter) =>
+				checker.getSymbolAtLocation(parameter.name),
+			),
+		);
+		let found: TS.Node | undefined;
+		this.p.walk(constructor.body!, (node) => {
+			if (found) return false;
+			if (
+				ts.isCallExpression(node) &&
+				node.expression.kind === ts.SyntaxKind.SuperKeyword &&
+				node.arguments.length > 0
+			)
+				found = node;
+			else if (ts.isIdentifier(node)) {
+				const symbol = checker.getSymbolAtLocation(node);
+				if (
+					symbol &&
+					parameters.has(symbol) &&
+					!(
+						ts.isPropertyAccessExpression(node.parent) &&
+						node.parent.name === node
+					)
+				)
+					found = node;
+			}
+			return true;
+		});
+		if (found)
+			report(
+				"blocked",
+				"unknown-code",
+				found,
+				ts.isCallExpression(found)
+					? `The constructor of ${name} passes arguments to super(). v5 creates a class with no arguments.`
+					: `The constructor of ${name} uses its parameter \`${found.getText()}\` directly. In v5 it is a field.`,
+				ts.isCallExpression(found)
+					? "Inject what the base class does instead of extending it."
+					: `Read it through this, as in this.${found.getText()}.`,
+			);
+	}
+
+	// ── Events and life cycle ──────────────────────────────────────────
+
+	private handler(node: Class, report: Report): void {
+		const { p } = this;
+		const name = p.name(node);
+		for (const { args, node: at, origin } of p.v4(
+			node,
+			"OnEvent",
+			"OnEvents",
+			"When",
+		)) {
+			if (origin.name === "When") {
+				report(
+					"blocked",
+					"event-options",
+					at,
+					`${name} has @When(), which v5 does not have.`,
+					"Test the condition at the start of handle().",
+				);
+				continue;
+			}
+			if (origin.name === "OnEvents") {
+				report(
+					"blocked",
+					"event-options",
+					at,
+					`${name} handles several events with @OnEvents(). v5 has one @onEvent() per event.`,
+					"Write one handler class with @OnEvent() for each event.",
+				);
+				continue;
+			}
+			if (!args[0] || !p.classOf(args[0]))
+				report(
+					"blocked",
+					"unknown-code",
+					at,
+					`upgrade cannot find the event class of ${name}.`,
+					"Name a class of the project: @OnEvent(UserCreatedEvent).",
+				);
+			const options = p.literal(args[1]);
+			if (options === undefined) continue;
+			const known =
+				typeof options === "object" &&
+				options !== null &&
+				Object.entries(options).every(
+					([key, value]) =>
+						key === "priority" && typeof value === "number",
+				);
+			if (!known)
+				report(
+					"blocked",
+					"event-options",
+					at,
+					`@OnEvent(${args.map((arg) => short(arg.getText())).join(", ")}) of ${name}: v5 has only \`priority\`, a number.`,
+					"Retry inside handle() or use a queue, and leave only { priority: 10 }.",
+				);
+		}
+	}
+
+	private lifecycle(node: Class, report: Report): void {
+		const shutdown = this.classes.method(node, "shutdown");
+		const [signal] = shutdown?.parameters ?? [];
+		if (shutdown && signal && this.uses(signal, shutdown).length > 0)
+			report(
+				"changed",
+				"shutdown-signal",
+				signal,
+				`${this.p.name(node)}.shutdown reads \`${signal.name.getText()}\`. v5 passes no argument.`,
+				"Do the same for every signal, or listen with process.on() yourself.",
+			);
+	}
+
+	// ── Everything else that comes from ExpressoTS ─────────────────────
+
+	/** A value from ExpressoTS that no rule knows blocks: `upgrade` does not guess. */
+	private unknownNames(owner: TS.Node, report: Report): void {
+		const { p } = this;
+		const { ts } = p;
+		const seen = new Set<string>();
+		const visit = (node: TS.Node): boolean => {
+			// Types are gone when the code runs; the rewrite follows them.
+			if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node))
+				return false;
+			if (
+				ts.isHeritageClause(node) &&
+				node.token === ts.SyntaxKind.ImplementsKeyword
+			)
+				return false;
+			if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node))
+				return true;
+			const origin = p.origin(node);
+			if (origin?.api !== "v4" || seen.has(origin.name)) return true;
+			const { name } = origin;
+			const shown =
+				ts.isCallExpression(node.parent) &&
+				ts.isDecorator(node.parent.parent)
+					? `@${name}()`
+					: name;
+			const fix = NO_V5_FORM[name];
+			if (fix) {
+				seen.add(name);
+				report(
+					"blocked",
+					"no-v5-form",
+					node,
+					`${this.memberName(owner, node)} uses ${shown}, which has no v5 form.`,
+					`${fix}.`,
+				);
+			} else if (!HANDLED.has(name) && !PLAIN.has(name)) {
+				seen.add(name);
+				report(
+					"blocked",
+					"unknown-code",
+					node,
+					`upgrade does not know what ${shown} of ${origin.module} becomes in v5 (${this.memberName(owner, node)}).`,
+					"Take it out of the class, or keep the module on v4.",
+				);
+			}
+			return true;
+		};
+		p.walk(owner, visit);
+	}
+
+	/** `FileController.download`, or the class for what is on the class. */
+	private memberName(owner: TS.Node, node: TS.Node): string {
+		const { ts } = this.p;
+		if (!ts.isClassDeclaration(owner))
+			return this.p.path(owner.getSourceFile());
+		const name = this.p.name(owner);
+		for (let at = node; at !== owner && at.parent; at = at.parent)
+			if (at.parent === owner && ts.isClassElement(at) && at.name)
+				return `${name}.${at.name.getText()}`;
+		return name;
+	}
+}
+
+/** One line of code, short enough for a message. */
+export function short(text: string): string {
+	const line = text.replace(/\s+/g, " ");
+	return line.length > 60 ? `${line.slice(0, 57)}...` : line;
+}
