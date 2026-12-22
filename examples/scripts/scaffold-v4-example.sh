@@ -148,7 +148,7 @@ write_env_example "$ROOT/05-database-postgres" "DB_HOST=localhost\nDB_PORT=5432\
 
 copy_application_base "$ROOT/06-database-prisma" "expressots-database-prisma" "Prisma ORM integration"
 write_main "$ROOT/06-database-prisma"
-write_env_example "$ROOT/06-database-prisma" "DATABASE_URL=postgresql://postgres:postgres@localhost:5432/expressots"
+write_env_example "$ROOT/06-database-prisma" "DATABASE_URL=postgresql://postgres:replace-me@localhost:5432/expressots"
 
 copy_application_base "$ROOT/07-file-upload" "expressots-file-upload" "File uploads with @FileUpload decorator"
 write_main "$ROOT/07-file-upload"

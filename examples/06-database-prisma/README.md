@@ -8,14 +8,27 @@ Prisma ORM integration with `IBootstrap` / `IShutdown` lifecycle.
 
 ## Quick start
 
+Create `.env`, then start PostgreSQL (Docker) with the same password:
+
+```bash
+cp .env.example .env
+# Give DATABASE_URL a random password of your own
+sed -i.bak "s|replace-me@|$(openssl rand -hex 24)@|" .env && rm .env.bak
+
+docker run --name expressots-postgres \
+  -e POSTGRES_PASSWORD="$(sed -n 's|^DATABASE_URL=.*://postgres:\(.*\)@.*|\1|p' .env)" \
+  -e POSTGRES_DB=expressots \
+  -p 5432:5432 \
+  -d postgres:16
+```
+
 ```bash
 npm install
-cp .env.example .env
 npx prisma migrate dev --name init
 npm run dev
 ```
 
-Set `DATABASE_URL` in `.env` to your PostgreSQL connection string.
+To use a database of your own, set `DATABASE_URL` in `.env` to its connection string.
 
 ### Try it
 
@@ -33,8 +46,8 @@ curl -s http://localhost:3000/api/users
 # Skips integration tests without DATABASE_URL
 npm test
 
-# Run against a migrated database
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/expressots npm test
+# Against the migrated database above
+DATABASE_URL="$(grep '^DATABASE_URL=' .env | cut -d= -f2-)" npm run test:integration
 ```
 
 ## Prisma commands
