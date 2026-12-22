@@ -102,5 +102,18 @@ describe("expressots new --preview", () => {
 			fs.readFileSync(path.join(app, "package.json"), "utf8"),
 		);
 		expect(pkg.name).toBe("app");
+
+		// Its own random tokens, so `dev` starts and no token is public.
+		const env = fs.readFileSync(path.join(app, ".env"), "utf8");
+		const tokens = [...env.matchAll(/^(?:ADMIN|MEMBER)_TOKEN=(.*)$/gm)].map(
+			(match) => match[1],
+		);
+		expect(tokens).toHaveLength(2);
+		for (const token of tokens) expect(token).toMatch(/^[0-9a-f]{64}$/);
+		expect(tokens[0]).not.toBe(tokens[1]);
+		expect(env).not.toContain("replace-me");
+		expect(fs.readFileSync(path.join(app, ".gitignore"), "utf8")).toMatch(
+			/^\.env$/m,
+		);
 	}, 60_000);
 });
