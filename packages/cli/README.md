@@ -66,6 +66,13 @@ installed; otherwise they use Node (`tsx` in dev). Override per invocation with
 and other development features stay off. Another explicit value, such as
 `NODE_ENV=staging`, is kept; `development` is not.
 
+### Checking a v5 preview project
+
+`expressots check` and `expressots inspect` load `src/app.ts` (or `--app <file>`)
+without starting it. As the template's `dev` script does, they read the project's
+`.env`, the one beside `expressots.config.ts`; a variable already set in the
+shell wins.
+
 ### Moving a v4 project to the v5 API
 
 `expressots upgrade` moves a v4 project to `@expressots/core/next`. Alone, it
