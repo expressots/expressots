@@ -13,8 +13,12 @@ Role and permission based authorization with `@RequireRoles`, `@RequirePermissio
 ```bash
 npm install
 cp .env.example .env
+# Give JWT_SECRET a random value of your own
+sed -i.bak "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 48)|" .env && rm .env.bak
 npm run dev
 ```
+
+`JWT_SECRET` signs the tokens: whoever knows it can sign in as anyone. The application refuses to start while it is missing or shorter than 32 bytes. Use a different value in each environment, and never commit it.
 
 ### Try it
 
@@ -38,5 +42,7 @@ curl -s http://localhost:3000/api/documents \
 ```bash
 npm test
 ```
+
+The tests make a random `JWT_SECRET` for each run.
 
 Covers 401 (unauthenticated), 403 (wrong role or permission), and 200 (authorized) responses.

@@ -42,7 +42,6 @@ jobs:
         working-directory: ${{ matrix.example }}
         env:
           NODE_ENV: test
-          JWT_SECRET: dev-secret-change-me-min-32-chars-long
           SKIP_DB: "1"
         run: |
           npm ci

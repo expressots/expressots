@@ -11,6 +11,7 @@ import { printError } from "../utils/cli-ui";
 import { isValidPackageManager } from "../utils/input-validation";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { applyCloudflareTarget } from "./cloudflare-target";
+import { writePreviewEnv } from "./preview-env";
 import { writePnpmAllowBuildsConfig } from "./pnpm-allow-builds";
 import {
 	resolveTargetFromChoice,
@@ -938,6 +939,10 @@ const projectForm = async (
 			injectPresetDependencies(answer.name, answer.preset);
 			createPresetFiles(answer.name, answer.preset);
 			applyMiddlewarePreset(answer.name, answer.preset);
+		}
+
+		if (templateFolder === "v5-preview") {
+			writePreviewEnv(answer.name);
 		}
 
 		if (answer.packageManager === "pnpm") {

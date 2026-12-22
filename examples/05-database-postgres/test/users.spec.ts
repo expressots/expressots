@@ -27,11 +27,14 @@ describe("Users API (postgres)", () => {
                     DB_PORT: process.env.DB_PORT ?? "5432",
                     DB_NAME: process.env.DB_NAME ?? "expressots",
                     DB_USER: process.env.DB_USER ?? "postgres",
-                    DB_PASSWORD: process.env.DB_PASSWORD ?? "postgres",
                 },
                 autoCleanup: false,
             });
-        } catch {
+        } catch (error) {
+            // A missing password is a mistake to fix, not a database to skip.
+            if (!process.env.DB_PASSWORD) {
+                throw error;
+            }
             dbAvailable = false;
         }
     });

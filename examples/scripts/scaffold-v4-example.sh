@@ -132,11 +132,11 @@ write_env_example "$ROOT/01-starter-api"
 
 copy_application_base "$ROOT/02-jwt-authentication" "expressots-jwt-authentication" "JWT authentication with AuthProvider and guards"
 write_main "$ROOT/02-jwt-authentication"
-write_env_example "$ROOT/02-jwt-authentication" "JWT_SECRET=dev-secret-change-me-min-32-chars-long"
+write_env_example "$ROOT/02-jwt-authentication" "JWT_SECRET=replace-me"
 
 copy_application_base "$ROOT/03-authorization-rbac" "expressots-authorization-rbac" "Role and permission based authorization"
 write_main "$ROOT/03-authorization-rbac"
-write_env_example "$ROOT/03-authorization-rbac" "JWT_SECRET=dev-secret-change-me-min-32-chars-long"
+write_env_example "$ROOT/03-authorization-rbac" "JWT_SECRET=replace-me"
 
 copy_application_base "$ROOT/04-database-inmemory" "expressots-database-inmemory" "InMemoryDBProvider repository pattern"
 write_main "$ROOT/04-database-inmemory"
@@ -144,7 +144,7 @@ write_env_example "$ROOT/04-database-inmemory"
 
 copy_application_base "$ROOT/05-database-postgres" "expressots-database-postgres" "PostgreSQL provider with IBootstrap lifecycle"
 write_main "$ROOT/05-database-postgres"
-write_env_example "$ROOT/05-database-postgres" "DB_HOST=localhost\nDB_PORT=5432\nDB_NAME=expressots\nDB_USER=postgres\nDB_PASSWORD=postgres"
+write_env_example "$ROOT/05-database-postgres" "DB_HOST=localhost\nDB_PORT=5432\nDB_NAME=expressots\nDB_USER=postgres\nDB_PASSWORD="
 
 copy_application_base "$ROOT/06-database-prisma" "expressots-database-prisma" "Prisma ORM integration"
 write_main "$ROOT/06-database-prisma"
@@ -172,7 +172,7 @@ write_env_example "$ROOT/11-testing"
 
 copy_application_base "$ROOT/12-docker-compose" "expressots-docker-compose" "Docker Compose multi-service development"
 write_main "$ROOT/12-docker-compose"
-write_env_example "$ROOT/12-docker-compose" "DB_HOST=postgres\nDB_PORT=5432\nDB_NAME=expressots\nDB_USER=postgres\nDB_PASSWORD=postgres\nREDIS_URL=redis://redis:6379"
+write_env_example "$ROOT/12-docker-compose" "DB_HOST=postgres\nDB_PORT=5432\nDB_NAME=expressots\nDB_USER=postgres\nDB_PASSWORD=\nREDIS_URL=redis://redis:6379"
 
 copy_micro_base "$ROOT/13-micro-api" "expressots-micro-api" "Micro API lightweight services"
 write_env_example "$ROOT/13-micro-api"
