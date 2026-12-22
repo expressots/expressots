@@ -92,6 +92,7 @@ The v5 preview section of the docs: https://doc.expresso-ts.com/docs/category/v5
 ```bash
 expressots g s order-create post   # src/order/create/: controller, use case, DTO; OrderModule, listed in createApp()
 expressots g s order-list get      # added to the same OrderModule
+expressots g ev order-created       # src/events/order-created.event.ts
 expressots g h order-created --event OrderCreated
 ```
 
