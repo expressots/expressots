@@ -21,7 +21,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 
 ## v5 (`@expressots/core/next`, shipped as a preview in 4.6.0)
 
-- Plan: `docs/rfcs/2026-12-05-v5-decorator-first-api.md`, section "What 4.6.0 has to build". Items 1, 2, 4, 5 and 6 are done. Item 8 (the benchmark) is in progress. Items 3 (`serve(app, { fallback })`) and 7 (`expressots upgrade`) are open.
+- Plan: `docs/rfcs/2026-12-05-v5-decorator-first-api.md`, section "What 4.6.0 has to build". Items 1 to 6 and 8 are done. Item 7 (`expressots upgrade`) is being built from `docs/design/expressots-upgrade.md`; its section 7 records the maintainer's decisions.
 - **Names.** Use v4's names with v4's meanings. Never reuse a NestJS identifier (`@UseGuards`, `canActivate`, `ExecutionContext`, …). The API:
   - `@controller`, `@GET`…`@DELETE`;
   - `@provide`, `@provideSingleton`, `@provideTransient`, `inject()`;
@@ -34,7 +34,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 - The handler gets one object: `{ body, params, query, headers, cookies, principal, request, env }`.
 - **Boundary.** `src/next` may import only `../diagnostics/{framework-error,error-codes}.js` and `../error/error-type.js`; ESLint enforces this. It must run on workerd without `nodejs_compat`.
 - **Decorators run in two modes.** Core's `test` runs Jest twice: legacy decorators, then standard decorators via `jest.next-standard.config.ts`. Every decorator is tested in both modes.
-- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.79 KiB, so headroom is about 0.2 KiB:
+- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.95 KiB gzip and 12.36 KiB minified, so headroom is about 0.05 KiB:
   - measure every change with `pnpm measure` in `packages/micro/test/workerd`, after building `@expressots/core...`;
   - mark module-level factory calls `/* @__PURE__ */`;
   - if a change does not fit, stop and report it rather than raising the limit.
