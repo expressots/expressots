@@ -313,6 +313,48 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/auth:
+    devDependencies:
+      '@eslint/js':
+        specifier: 10.0.1
+        version: 10.0.1(eslint@10.16.0(jiti@2.7.0))
+      '@expressots/core':
+        specifier: workspace:*
+        version: link:../core
+      '@expressots/micro':
+        specifier: workspace:*
+        version: link:../micro
+      '@types/jest':
+        specifier: 30.0.0
+        version: 30.0.0
+      '@types/node':
+        specifier: 20.19.43
+        version: 20.19.43
+      eslint:
+        specifier: 10.16.0
+        version: 10.16.0(jiti@2.7.0)
+      eslint-config-prettier:
+        specifier: 10.1.9
+        version: 10.1.9(eslint@10.16.0(jiti@2.7.0))
+      globals:
+        specifier: 17.15.0
+        version: 17.15.0
+      jest:
+        specifier: 30.5.2
+        version: 30.5.2(@types/node@20.19.43)
+      prettier:
+        specifier: ^3.10.1
+        version: 3.10.1
+      ts-jest:
+        specifier: 29.4.15
+        version: 29.4.15(@babel/core@7.29.7)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.7))(jest-util@30.5.1)(jest@30.5.2(@types/node@20.19.43))(typescript@5.5.3)
+      typescript:
+        specifier: 5.5.3
+        version: 5.5.3
+      typescript-eslint:
+        specifier: 8.74.0
+        version: 8.74.0(eslint@10.16.0(jiti@2.7.0))(typescript@5.5.3)
+
   packages/boost-ts:
     devDependencies:
       '@commitlint/cli':
@@ -4318,6 +4360,7 @@ packages:
   marked-terminal@7.3.0:
     resolution: {integrity: sha512-t4rBvPsHc57uE/2nJOLmMbZCQ4tgAccAED3ngXQqW6g+TxA488JzJ+FK3lQkzBQOI1mRV/r/Kq+1ZlJ4D0owQw==}
     engines: {node: '>=16.0.0'}
+    deprecated: Contains a bug, please upgrade to 7.3.1
     peerDependencies:
       marked: '>=1 <16'
 

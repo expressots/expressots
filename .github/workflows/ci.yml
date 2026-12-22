@@ -138,10 +138,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # Core too: the v5 API in @expressots/core/next runs on micro, and has
-      # to run on workerd as micro does (its suite and bundle are here).
+      # to run on workerd as micro does (its suite and bundle are here), and
+      # so does the sign-in flow of @expressots/auth.
       - name: Build the packages
         working-directory: .
-        run: pnpm --filter "@expressots/core..." build
+        run: pnpm --filter "@expressots/auth..." build
 
       - name: Install fixture (standalone lockfile, no install scripts)
         run: pnpm install --frozen-lockfile

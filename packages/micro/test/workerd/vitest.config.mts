@@ -11,12 +11,15 @@ const here = (path: string): string => fileURLToPath(new URL(path, import.meta.u
 //   src/worker.ts, the same Worker built on @expressots/micro;
 // - test/next.spec.ts, the v5 API from @expressots/core/next, which runs on
 //   micro and has to run wherever micro does;
+// - packages/auth/test/flow.spec.ts, the sign-in flow of @expressots/auth,
+//   the file Jest runs on Node, against that built package;
 // - test/testing.spec.ts, createTestApp() with a v5 application. The testing
 //   entry imports Node modules, which this pool provides to every test.
 export default defineConfig({
   root: here("."),
   resolve: {
     alias: {
+      "@expressots/auth": here("../../../auth/lib/esm/index.mjs"),
       "@expressots/core/next": here("../../../core/lib/esm/next/index.js"),
       "@expressots/core/testing": here("../../../core/lib/esm/testing/index.js"),
       "@expressots/micro/cloudflare": here("../../lib/esm/cloudflare/index.js"),
@@ -25,8 +28,13 @@ export default defineConfig({
     },
   },
   test: {
-    dir: here(".."),
-    include: ["behaviour.spec.ts", "middleware.spec.ts", "workerd/test/*.spec.ts"],
+    dir: here("../../.."),
+    include: [
+      "micro/test/behaviour.spec.ts",
+      "micro/test/middleware.spec.ts",
+      "micro/test/workerd/test/*.spec.ts",
+      "auth/test/flow.spec.ts",
+    ],
     globals: true,
   },
   plugins: [

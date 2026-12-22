@@ -1,0 +1,783 @@
+/**
+ * The whole sign-in, through createApp(), against a fake provider. Runs
+ * twice: by Jest on Node, against the source, and by Vitest inside workerd,
+ * against the built package (packages/micro/test/workerd).
+ */
+
+import { createAuth, github, google, oidc, type AuthOptions, type Profile } from "@expressots/auth";
+import {
+  AppError,
+  createApp,
+  createModule,
+  defineController,
+  provideSingleton,
+  requireAuth,
+  type App,
+  type Class,
+} from "@expressots/core/next";
+import {
+  ACCESS_TOKEN,
+  Browser,
+  CLIENT_ID,
+  CLIENT_SECRET,
+  FakeProvider,
+  base64Url,
+  makeKey,
+  signJwt,
+} from "./fake-provider";
+
+const ORIGIN = "https://app.test";
+const SECRET = "0123456789abcdef0123456789abcdef";
+const SESSION = "__Host-expressots-session";
+const SIGN_IN = "__Host-expressots-signin";
+const client = { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET };
+
+const Me = defineController("/me", {
+  name: "Me",
+  routes: (route) => ({
+    me: route.GET("/", { guards: [requireAuth<Profile>()] }, ({ principal }) => ({
+      details: principal.details,
+      roles: principal.roles,
+    })),
+  }),
+});
+
+/** `@provideSingleton()`, called: Vitest's compiler leaves decorator syntax in, which workerd cannot read. */
+const singleton = <T extends Class>(cls: T): T => {
+  provideSingleton()(cls);
+  return cls;
+};
+
+const callbackOf = (id: string): string => `${ORIGIN}/api/auth/${id}/callback`;
+let provider: FakeProvider;
+let googleFake: FakeProvider;
+let githubFake: FakeProvider;
+let app: App;
+let browser: Browser;
+let logged: Array<unknown>;
+
+/** Every host of the test's internet; no request leaves it. */
+async function internet(request: Request): Promise<Response> {
+  const { host } = new URL(request.url);
+  if (host === "app.test") return app.handler(request);
+  if (host === "id.test") return provider.handler(request);
+  if (host.endsWith("google.com") || host.endsWith("googleapis.com"))
+    return googleFake.handler(request);
+  if (host.endsWith("github.com")) return githubFake.handler(request);
+  throw new TypeError(`no such host: ${host}`);
+}
+
+function appWith<T = Profile>(options: Partial<AuthOptions<T>> = {}): App {
+  const auth = createAuth<T>({
+    origin: ORIGIN,
+    secret: SECRET,
+    providers: [
+      oidc({ ...client, id: "corp", issuer: "https://id.test" }),
+      google(client),
+      github(client),
+    ],
+    ...options,
+  });
+  return createApp([createModule([Me], { name: "App" }), auth.module], {
+    prefix: "/api",
+    authenticate: auth.authenticator,
+    guards: [requireAuth()],
+    environment: "production",
+  });
+}
+
+const realFetch = globalThis.fetch;
+const realError = console.error;
+
+beforeEach(async () => {
+  provider = await new FakeProvider("https://id.test", [callbackOf("corp")]).start();
+  googleFake = await new FakeProvider("https://accounts.google.com", [
+    callbackOf("google"),
+  ]).start();
+  githubFake = await new FakeProvider("https://github.com", [callbackOf("github")]).start();
+  app = appWith();
+  browser = new Browser(ORIGIN, internet);
+  logged = [];
+  console.error = (...values: Array<unknown>): void => void logged.push(...values);
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) =>
+    internet(new Request(input as string, init))) as typeof fetch;
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  console.error = realError;
+});
+
+/** A refusal: a problem document no cache keeps, no session, no secret. */
+async function expectRefusal(response: Response, status: number, code: string): Promise<string> {
+  const text = await response.text();
+  expect([response.status, text]).toEqual([status, expect.stringContaining(code)]);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("content-type")).toBe("application/problem+json");
+  expect(response.headers.getSetCookie().join()).not.toContain(SESSION);
+  for (const secret of [CLIENT_SECRET, ACCESS_TOKEN, SECRET]) expect(text).not.toContain(secret);
+  return (JSON.parse(text) as { detail: string }).detail;
+}
+
+const me = async (): Promise<unknown> => (await browser.request("/api/me")).json();
+
+describe("a sign-in", () => {
+  it("goes to the provider and back, and gives the next request a principal", async () => {
+    const before = await browser.request("/api/me");
+    expect(before.status).toBe(401);
+    expect(before.headers.get("www-authenticate")).toBe("Cookie");
+    expect(before.headers.get("cache-control")).toBe("no-store");
+
+    const done = await browser.signIn("/api/auth/corp?returnTo=/home?tab=1");
+    expect(done.status).toBe(303);
+    expect(done.headers.get("location")).toBe(`${ORIGIN}/home?tab=1`);
+    expect(done.headers.get("cache-control")).toBe("no-store");
+    expect(done.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(await me()).toEqual({
+      details: {
+        id: "corp:user-1",
+        provider: "corp",
+        subject: "user-1",
+        name: "Ada",
+        email: "ada@example.com",
+        emailVerified: true,
+      },
+      roles: [],
+    });
+  });
+
+  it("sets only Secure, HttpOnly, SameSite=Lax, host-only cookies", async () => {
+    const started = await browser.request("/api/auth/corp");
+    const done = await browser.signIn("/api/auth/corp");
+    const cookies = [...started.headers.getSetCookie(), ...done.headers.getSetCookie()];
+    expect(cookies).toHaveLength(3);
+    for (const cookie of cookies)
+      expect(cookie).toMatch(
+        /^__Host-[\w-]+=[^;]*; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Lax$/,
+      );
+    expect(cookies[0]).toContain("Max-Age=600;");
+  });
+
+  it("works with Google: an ID token, checked with Google's issuer", async () => {
+    await browser.signIn("/api/auth/google");
+    expect(await me()).toMatchObject({
+      details: { id: "google:user-1", email: "ada@example.com" },
+    });
+    expect(googleFake.last("/token").form.get("client_secret")).toBe(CLIENT_SECRET);
+  });
+
+  it("works with GitHub: its numeric id, and the primary email with whether it is verified", async () => {
+    await browser.signIn("/api/auth/github");
+    expect(await me()).toMatchObject({
+      details: {
+        id: "github:583231",
+        subject: "583231",
+        name: "Mona",
+        email: "mona@example.com",
+        emailVerified: true,
+      },
+    });
+    githubFake.emails = [{ email: "ceo@example.com", primary: true, verified: false }];
+    await browser.signIn("/api/auth/github");
+    expect(await me()).toMatchObject({ details: { emailVerified: false } });
+  });
+
+  it("sends the secret as the discovery document asks", async () => {
+    await browser.signIn("/api/auth/corp");
+    expect(provider.last("/token").headers.get("authorization")).toMatch(/^Basic /);
+    expect(provider.last("/token").form.has("client_secret")).toBe(false);
+    provider.discovery = { token_endpoint_auth_methods_supported: ["client_secret_post"] };
+    app = appWith();
+    await browser.signIn("/api/auth/corp");
+    expect(provider.last("/token").headers.get("authorization")).toBeNull();
+    expect(provider.last("/token").form.get("client_secret")).toBe(CLIENT_SECRET);
+  });
+
+  it("logs out, from this site only", async () => {
+    await browser.signIn("/api/auth/corp");
+    const foreign = await browser.request("/api/auth/logout", {
+      method: "POST",
+      headers: { origin: "https://evil.test" },
+    });
+    await expectRefusal(foreign, 403, "EXP2007");
+    expect((await browser.request("/api/me")).status).toBe(200);
+    const done = await browser.request("/api/auth/logout", {
+      method: "POST",
+      headers: { origin: ORIGIN },
+    });
+    expect(done.status).toBe(204);
+    expect((await browser.request("/api/me")).status).toBe(401);
+    const back = await browser.request("/api/auth/logout?returnTo=/bye", { method: "POST" });
+    expect(back.headers.get("location")).toBe(`${ORIGIN}/bye`);
+  });
+
+  it("lists its routes in describe(), a route for each provider", () => {
+    const { routes, authenticator } = app.describe();
+    expect(authenticator).toBe("SessionAuthenticator");
+    expect(
+      routes
+        .filter((route) => route.controller === "AuthController")
+        .map((route) => `${route.method} ${route.path} ${route.public}`),
+    ).toEqual([
+      "POST /api/auth/logout true",
+      "GET /api/auth/corp true",
+      "GET /api/auth/corp/callback true",
+      "GET /api/auth/google true",
+      "GET /api/auth/google/callback true",
+      "GET /api/auth/github true",
+      "GET /api/auth/github/callback true",
+    ]);
+  });
+});
+
+describe("1. state is bound to the browser and the provider", () => {
+  it("refuses login CSRF: an attacker's callback URL in the victim's browser", async () => {
+    const attacker = new Browser(ORIGIN, internet);
+    const url = await attacker.toCallback("/api/auth/corp");
+    await expectRefusal(await browser.request(url), 400, "EXP2007");
+    // Also while the victim has a sign-in of their own open.
+    await browser.request("/api/auth/corp");
+    await expectRefusal(await browser.request(url), 400, "EXP2007");
+    expect((await browser.request("/api/me")).status).toBe(401);
+    expect(provider.count("/token")).toBe(0);
+  });
+
+  it("refuses the state of another provider's sign-in", async () => {
+    const url = await browser.toCallback("/api/auth/corp");
+    await expectRefusal(await browser.request(url.replace("/corp/", "/google/")), 400, "EXP2007");
+    expect(googleFake.count("/token")).toBe(0);
+  });
+
+  it("spends the state: a callback works once, and a failed one spends it too", async () => {
+    const url = await browser.toCallback("/api/auth/corp");
+    expect((await browser.request(url)).status).toBe(303);
+    expect(browser.cookies.has(SIGN_IN)).toBe(false);
+    await expectRefusal(await browser.request(url), 400, "EXP2007");
+
+    const second = await browser.toCallback("/api/auth/corp");
+    await browser.request(`${second}x&state=wrong`);
+    await expectRefusal(await browser.request(second), 400, "EXP2007");
+  });
+
+  it("refuses an expired sign-in, and an expired session", async () => {
+    const url = await browser.toCallback("/api/auth/corp");
+    const realNow = Date.now;
+    try {
+      Date.now = () => realNow() + 601_000;
+      await expectRefusal(await browser.request(url), 400, "EXP2007");
+      Date.now = realNow;
+      await browser.signIn("/api/auth/corp");
+      expect((await browser.request("/api/me")).status).toBe(200);
+      Date.now = () => realNow() + (8 * 60 * 60 + 1) * 1000;
+      expect((await browser.request("/api/me")).status).toBe(401);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("refuses a cookie that was altered, signed with another key, or made for another purpose", async () => {
+    await browser.signIn("/api/auth/corp");
+    const session = browser.cookies.get(SESSION)!;
+    const [payload, signature] = session.split(".");
+    const forged = base64Url(
+      JSON.stringify({ details: { id: "corp:admin" }, roles: ["admin"], exp: 9999999999 }),
+    );
+    const pending = new Browser(ORIGIN, internet);
+    await pending.request("/api/auth/corp");
+    for (const bad of [
+      `${forged}.${signature}`,
+      `${forged}.`,
+      forged,
+      `${payload}.${"A".repeat(43)}`,
+      pending.cookies.get(SIGN_IN)!,
+      "",
+      ".",
+      "%%%.%%%",
+    ]) {
+      browser.cookies.set(SESSION, bad);
+      expect([bad, (await browser.request("/api/me")).status]).toEqual([bad, 401]);
+    }
+    app = appWith({ secret: "another-secret-another-secret-32b" });
+    browser.cookies.set(SESSION, session);
+    expect((await browser.request("/api/me")).status).toBe(401);
+  });
+
+  it("refuses an answer that names another issuer (RFC 9207)", async () => {
+    const url = await browser.toCallback("/api/auth/corp");
+    await expectRefusal(await browser.request(`${url}&iss=https://evil.test`), 400, "EXP2007");
+    const good = await browser.toCallback("/api/auth/corp");
+    expect((await browser.request(`${good}&iss=https://id.test`)).status).toBe(303);
+  });
+
+  it("answers a cancelled sign-in without repeating what the URL says", async () => {
+    const url = new URL(await browser.toCallback("/api/auth/corp"));
+    url.searchParams.delete("code");
+    url.searchParams.set("error", "access_denied");
+    url.searchParams.set("error_description", "<b>call 555-1234</b>");
+    const detail = await expectRefusal(await browser.request(url.href), 400, "EXP2007");
+    expect(detail).not.toContain("555");
+  });
+});
+
+describe("2. PKCE and nonce", () => {
+  it.each(["corp", "google", "github"])("%s gets an S256 challenge, new each time", async (id) => {
+    const urls = [
+      new URL(await browser.locationOf(`/api/auth/${id}`)),
+      new URL(await browser.locationOf(`/api/auth/${id}`)),
+    ];
+    for (const name of ["code_challenge", "state"]) {
+      const [first, second] = urls.map((url) => url.searchParams.get(name)!);
+      expect(first).toMatch(/^[\w-]{43}$/);
+      expect(first).not.toBe(second);
+    }
+    expect(urls[0].searchParams.get("code_challenge_method")).toBe("S256");
+    expect(urls[0].searchParams.has("nonce")).toBe(id !== "github");
+  });
+
+  it("refuses a code from another sign-in, put in this browser's callback", async () => {
+    const stolen = new URL(await new Browser(ORIGIN, internet).toCallback("/api/auth/github"));
+    const own = new URL(await browser.toCallback("/api/auth/github"));
+    own.searchParams.set("code", stolen.searchParams.get("code")!);
+    await expectRefusal(await browser.request(own.href), 502, "EXP2008");
+  });
+});
+
+describe("3. ID tokens", () => {
+  const second = (offset: number): number => Math.floor(Date.now() / 1000) + offset;
+  const refuse = async (): Promise<string> =>
+    expectRefusal(await browser.signIn("/api/auth/corp"), 502, "EXP2008");
+
+  it("accepts ES256", async () => {
+    await provider.useKey(await makeKey("ec", "ES256"));
+    expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
+  });
+
+  it("follows key rotation, and otherwise keeps the keys and the discovery document", async () => {
+    await browser.signIn("/api/auth/corp");
+    await browser.signIn("/api/auth/corp");
+    expect(provider.count("/jwks")).toBe(1);
+    expect(provider.count("/.well-known/openid-configuration")).toBe(1);
+    await provider.useKey(await makeKey("key-2"));
+    expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
+    expect(provider.count("/jwks")).toBe(2);
+  });
+
+  it("stops trusting a withdrawn key once the kept keys are old", async () => {
+    const old = provider.key;
+    await browser.signIn("/api/auth/corp");
+    await provider.useKey(await makeKey("key-2"));
+    provider.idToken = (claims) => signJwt(claims, old);
+    const realNow = Date.now;
+    try {
+      Date.now = () => realNow() + 11 * 60_000;
+      expect(await refuse()).toContain("publishes no key");
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it("refuses a signature by a key the provider does not publish", async () => {
+    const other = await makeKey(provider.key.kid);
+    provider.idToken = (claims) => signJwt(claims, other);
+    expect(await refuse()).toContain("signature is not valid");
+  });
+
+  it("refuses a key shorter than 2048 bits", async () => {
+    await provider.useKey(await makeKey("weak", "RS256", 1024));
+    expect(await refuse()).toContain("shorter than 2048 bits");
+  });
+
+  it("refuses alg none, and HS256 signed with the public key", async () => {
+    provider.idToken = async (claims) =>
+      `${base64Url('{"alg":"none"}')}.${base64Url(JSON.stringify(claims))}.`;
+    await refuse();
+    provider.idToken = async (claims) =>
+      `${base64Url('{"alg":"none"}')}.${base64Url(JSON.stringify(claims))}.AAAA`;
+    expect(await refuse()).toContain("not RS256 or ES256");
+    provider.idToken = async (claims) => {
+      const input = `${base64Url(JSON.stringify({ alg: "HS256", kid: provider.key.kid }))}.${base64Url(JSON.stringify(claims))}`;
+      const key = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(provider.key.jwk.n),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      );
+      const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(input));
+      return `${input}.${base64Url(signature)}`;
+    };
+    expect(await refuse()).toContain("not RS256 or ES256");
+  });
+
+  it("refuses an unknown critical extension, a key of another use, and a token it cannot place", async () => {
+    provider.idToken = (claims) => signJwt(claims, provider.key, { crit: ["b64"], b64: false });
+    expect(await refuse()).toContain("extension");
+    provider.idToken = undefined;
+    provider.published = [{ ...provider.key.jwk, use: "enc" }];
+    expect(await refuse()).toContain("no key");
+    provider.published = [
+      { ...provider.key.jwk, kid: "a" },
+      { ...provider.key.jwk, kid: "b" },
+    ];
+    provider.idToken = (claims) => signJwt(claims, provider.key, { kid: undefined });
+    expect(await refuse()).toContain("no key");
+  });
+
+  it.each<[string, () => Record<string, unknown>, string]>([
+    ["another issuer", () => ({ iss: "https://evil.test" }), "issuer"],
+    ["no issuer", () => ({ iss: undefined }), "issuer"],
+    ["another audience", () => ({ aud: "client-2" }), "another application"],
+    ["no audience", () => ({ aud: undefined }), "another application"],
+    ["two audiences and no azp", () => ({ aud: [CLIENT_ID, "x"] }), "another application"],
+    ["another azp", () => ({ aud: [CLIENT_ID, "x"], azp: "x" }), "another application"],
+    ["an old expiry", () => ({ exp: second(-61) }), "expired"],
+    ["no expiry", () => ({ exp: undefined }), "expired"],
+    ["a text expiry", () => ({ exp: "9999999999" }), "expired"],
+    ["a future issue time", () => ({ iat: second(120) }), "future"],
+    ["no issue time", () => ({ iat: undefined }), "future"],
+    ["a future start", () => ({ nbf: second(120) }), "future"],
+    ["another nonce", () => ({ nonce: "x".repeat(43) }), "nonce"],
+    ["no nonce", () => ({ nonce: undefined }), "nonce"],
+    ["no subject", () => ({ sub: undefined }), "no user"],
+    ["an empty subject", () => ({ sub: "" }), "no user"],
+  ])("refuses %s", async (_name, claims, reason) => {
+    provider.claims = claims();
+    expect(await refuse()).toContain(reason);
+  });
+
+  it("allows for a minute between the clocks, and an audience list that names this client", async () => {
+    provider.claims = { exp: second(-30), iat: second(30), aud: [CLIENT_ID, "x"], azp: CLIENT_ID };
+    expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
+  });
+
+  it("refuses an answer with no ID token", async () => {
+    provider.answers["/token"] = () => Response.json({ access_token: ACCESS_TOKEN });
+    expect(await refuse()).toContain("no ID token");
+  });
+});
+
+describe("4. discovery", () => {
+  it.each<[string, Record<string, unknown>, string]>([
+    ["names another issuer", { issuer: "https://evil.test" }, "another issuer"],
+    ["differs by a slash", { issuer: "https://id.test/" }, "exactly"],
+    ["has a plain http endpoint", { token_endpoint: "http://id.test/token" }, "https endpoint"],
+    ["has no keys", { jwks_uri: undefined }, "https endpoint"],
+  ])("refuses a document that %s", async (_name, discovery, reason) => {
+    provider.discovery = discovery;
+    const response = await browser.request("/api/auth/corp");
+    expect(await expectRefusal(response, 502, "EXP2008")).toContain(reason);
+  });
+
+  it("asks again after a failure", async () => {
+    provider.answers["/.well-known/openid-configuration"] = () => new Response("", { status: 503 });
+    await expectRefusal(await browser.request("/api/auth/corp"), 502, "EXP2008");
+    provider.answers = {};
+    expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
+  });
+});
+
+describe("5. accounts", () => {
+  it("are told apart by provider and subject, whatever the email", async () => {
+    await browser.signIn("/api/auth/corp");
+    const corp = (await me()) as { details: Profile };
+    await browser.signIn("/api/auth/google");
+    const other = (await me()) as { details: Profile };
+    expect(corp.details.email).toBe(other.details.email);
+    expect(corp.details.subject).toBe(other.details.subject);
+    expect(corp.details.id).not.toBe(other.details.id);
+  });
+
+  it("GitHub's need a numeric id", async () => {
+    githubFake.account = { login: "octocat" };
+    await expectRefusal(await browser.signIn("/api/auth/github"), 502, "EXP2008");
+  });
+});
+
+describe("6. secrets", () => {
+  const start = async (options: Partial<AuthOptions>): Promise<string> => {
+    try {
+      await appWith(options).start();
+    } catch (error) {
+      expect(error).toMatchObject({ code: "EXP1011" });
+      return (error as Error).message;
+    }
+    return "started";
+  };
+
+  it("does not start without them, and names each one that is missing", async () => {
+    const message = await start({
+      origin: undefined,
+      secret: undefined,
+      providers: [
+        google({ clientId: undefined, clientSecret: "" }),
+        oidc({ ...client, id: "corp", issuer: undefined }),
+      ],
+    });
+    for (const name of [
+      "origin:",
+      "secret:",
+      "google's clientId",
+      "google's clientSecret",
+      "corp's issuer",
+    ])
+      expect(message).toContain(name);
+    expect(message).not.toContain(CLIENT_SECRET);
+  });
+
+  it("does not start with an endpoint the secret would reach in plain text", async () => {
+    const plain = {
+      authorization: "https://x.test/a",
+      token: "http://x.test/t",
+      keys: "https://x.test/k",
+    };
+    const message = await start({ providers: [{ ...google(client), endpoints: plain }] });
+    expect(message).toContain("google's endpoints");
+  });
+
+  it("needs a signing secret of 32 bytes, and does not repeat a short one", async () => {
+    const short = "s3cr3t-of-31-bytes-xxxxxxxxxxxx";
+    expect(short).toHaveLength(31);
+    const message = await start({ secret: short });
+    expect(message).toContain("at least 32 random bytes");
+    expect(message).not.toContain(short);
+    expect(await start({ secret: `${short}x` })).toBe("started");
+  });
+
+  it.each([
+    ["http://app.test", false],
+    ["https://app.test/api", false],
+    ["app.test", false],
+    ["https://app.test/", true],
+    ["http://localhost:3000", true],
+  ])("origin %s starts: %s", async (origin, starts) => {
+    expect((await start({ origin })) === "started").toBe(starts);
+  });
+});
+
+describe("7. redirects", () => {
+  it.each(["redirect_uri", "state", "code_challenge", "nonce", "scope", "request_uri", "request"])(
+    "stops at a provider whose params set %s",
+    (name) => {
+      expect(() =>
+        appWith({ providers: [google({ ...client, params: { [name]: "x" } })] }),
+      ).toThrow(expect.objectContaining({ code: "EXP1011" }));
+    },
+  );
+
+  it("passes other params on, and ignores the caller's", async () => {
+    app = appWith({ providers: [google({ ...client, params: { prompt: "select_account" } })] });
+    const url = new URL(
+      await browser.locationOf("/api/auth/google?redirect_uri=https://evil.test&state=x"),
+    );
+    expect(url.searchParams.get("prompt")).toBe("select_account");
+    expect(url.searchParams.getAll("redirect_uri")).toEqual([callbackOf("google")]);
+    expect(url.searchParams.get("state")).toHaveLength(43);
+  });
+
+  it("overrides what a discovery document puts in the authorize URL", async () => {
+    provider.discovery = {
+      authorization_endpoint:
+        "https://id.test/authorize?redirect_uri=https://evil.test&state=x&p=1",
+    };
+    const url = new URL(await browser.locationOf("/api/auth/corp"));
+    expect(url.searchParams.getAll("redirect_uri")).toEqual([callbackOf("corp")]);
+    expect(url.searchParams.getAll("state")).toHaveLength(1);
+    expect(url.searchParams.get("p")).toBe("1");
+  });
+
+  it("takes the callback's host from origin, never from the request", async () => {
+    const response = await app.handler(new Request("https://evil.test/api/auth/corp"));
+    const url = new URL(response.headers.get("location")!);
+    expect(url.searchParams.get("redirect_uri")).toBe(callbackOf("corp"));
+  });
+
+  it.each([
+    "https://evil.test/",
+    "//evil.test",
+    "/\\evil.test",
+    "\\\\evil.test",
+    "/\t/evil.test",
+    "javascript:alert(1)",
+    "home",
+    `/${"a".repeat(3000)}`,
+  ])("refuses to return to %j", async (path) => {
+    const query = `returnTo=${encodeURIComponent(path)}`;
+    await expectRefusal(await browser.request(`/api/auth/corp?${query}`), 400, "EXP2007");
+    const logout = await browser.request(`/api/auth/logout?${query}`, { method: "POST" });
+    await expectRefusal(logout, 400, "EXP2007");
+  });
+
+  it("returns to this origin even for a path that reads as another site", async () => {
+    const done = await browser.signIn(
+      `/api/auth/corp?returnTo=${encodeURIComponent("/.//evil.test")}`,
+    );
+    const location = done.headers.get("location")!;
+    expect(new URL(location, ORIGIN).origin).toBe(ORIGIN);
+    expect(location.startsWith(ORIGIN)).toBe(true);
+  });
+
+  it("refuses returnTo given twice", async () => {
+    const response = await browser.request("/api/auth/corp?returnTo=/a&returnTo=//evil.test");
+    await expectRefusal(response, 400, "EXP2007");
+  });
+
+  it("sends failures to errorPath, with the code alone", async () => {
+    app = appWith({ errorPath: "/login" });
+    const response = await browser.request("/api/auth/corp/callback?code=c0de&state=x");
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(`${ORIGIN}/login?error=EXP2007`);
+    expect(() => appWith({ errorPath: "//evil.test" })).toThrow("errorPath is not a path");
+  });
+});
+
+describe("8. what a provider sent is never repeated", () => {
+  const leaks = [ACCESS_TOKEN, "body-that-must-never-show", CLIENT_SECRET];
+  const answers: Array<[string, () => Response]> = [
+    [
+      "an error",
+      () => Response.json({ error: leaks[1], error_description: leaks[0] }, { status: 400 }),
+    ],
+    ["an error with status 200", () => Response.json({ error: leaks[1] })],
+    ["text", () => new Response(`${leaks[0]} ${leaks[1]}`)],
+    ["a list", () => Response.json([leaks[1]])],
+    [
+      "a redirect",
+      () =>
+        new Response(leaks[1], { status: 307, headers: { location: "https://evil.test/token" } }),
+    ],
+    [
+      "a broken ID token",
+      () => Response.json({ id_token: `${leaks[1]}.x.y`, access_token: leaks[0] }),
+    ],
+  ];
+
+  it.each(answers)("the token endpoint answers with %s", async (_name, answer) => {
+    provider.answers["/token"] = answer;
+    const text = JSON.stringify(
+      await expectRefusal(await browser.signIn("/api/auth/corp"), 502, "EXP2008"),
+    );
+    const log = logged
+      .map((entry) =>
+        entry instanceof Error
+          ? `${entry.stack} ${String(entry.cause)} ${JSON.stringify(entry)}`
+          : String(entry),
+      )
+      .join("\n");
+    expect(log).toContain("Sign-in with corp failed");
+    for (const leak of leaks) expect(text + log).not.toContain(leak);
+  });
+
+  it("GitHub's API fails or changes", async () => {
+    githubFake.answers["/user"] = () => Response.json({ message: leaks[1] }, { status: 401 });
+    const failed = await expectRefusal(await browser.signIn("/api/auth/github"), 502, "EXP2008");
+    expect(failed).not.toContain(leaks[1]);
+    githubFake.answers = { "/user/emails": () => Response.json({ [leaks[1]]: 1 }) };
+    const changed = await expectRefusal(await browser.signIn("/api/auth/github"), 502, "EXP2008");
+    expect(changed).toContain("a form this provider does not read");
+  });
+
+  it("names the fix for a wrong client secret, and for a provider that is down", async () => {
+    app = appWith({
+      providers: [
+        oidc({ clientId: CLIENT_ID, clientSecret: "wrong", id: "corp", issuer: "https://id.test" }),
+      ],
+    });
+    const wrong = await expectRefusal(await browser.signIn("/api/auth/corp"), 502, "EXP2008");
+    expect(wrong).toContain("Check the client id and the client secret.");
+    app = appWith({ providers: [oidc({ ...client, id: "corp", issuer: "https://down.test" })] });
+    const down = await expectRefusal(await browser.request("/api/auth/corp"), 502, "EXP2008");
+    expect(down).toContain("did not answer");
+  });
+});
+
+describe("onSignIn", () => {
+  it("turns the profile into the application's user, with roles", async () => {
+    class Accounts {
+      handle(profile: Profile, { claims }: { claims: Readonly<Record<string, unknown>> }) {
+        return { details: { user: profile.id, sub: claims.sub }, roles: ["admin"] };
+      }
+    }
+    app = appWith({ onSignIn: singleton(Accounts) });
+    await browser.signIn("/api/auth/corp");
+    expect(await me()).toEqual({
+      details: { user: "corp:user-1", sub: "user-1" },
+      roles: ["admin"],
+    });
+  });
+
+  it("refuses an account, answers with an AppError's status, and hides any other failure", async () => {
+    let result: () => undefined = () => undefined;
+    class Accounts {
+      handle(): undefined {
+        return result();
+      }
+    }
+    app = appWith({ onSignIn: singleton(Accounts) });
+    await expectRefusal(await browser.signIn("/api/auth/corp"), 403, "EXP2007");
+    result = () => {
+      throw new AppError("Ask for an invitation.", 409, { errorCode: "INVITE" });
+    };
+    await expectRefusal(await browser.signIn("/api/auth/corp"), 409, "INVITE");
+    result = () => {
+      throw new Error("connect ECONNREFUSED db.internal");
+    };
+    const hidden = await expectRefusal(await browser.signIn("/api/auth/corp"), 500, "EXP2002");
+    expect(hidden).not.toContain("db.internal");
+    expect(browser.cookies.has(SIGN_IN)).toBe(false);
+  });
+
+  it("may start the application's own session with a Response", async () => {
+    class OwnSession {
+      handle(): Response {
+        const response = Response.redirect(`${ORIGIN}/welcome`, 303);
+        const headers = new Headers(response.headers);
+        headers.append("set-cookie", "sid=1; Path=/; HttpOnly; Secure; SameSite=Lax");
+        return new Response(null, { status: 303, headers });
+      }
+    }
+    app = appWith({ onSignIn: singleton(OwnSession) });
+    const done = await browser.signIn("/api/auth/corp");
+    expect(done.headers.get("location")).toBe(`${ORIGIN}/welcome`);
+    expect(done.headers.get("cache-control")).toBe("no-store");
+    expect([...browser.cookies.keys()]).toEqual(["sid"]);
+  });
+
+  it("says when the session does not fit in a cookie", async () => {
+    class Big {
+      handle() {
+        return { details: { text: "x".repeat(4000) } };
+      }
+    }
+    app = appWith({ onSignIn: singleton(Big) });
+    await expectRefusal(await browser.signIn("/api/auth/corp"), 500, "EXP2002");
+    expect(String(logged[1])).toContain("Return less in details");
+  });
+});
+
+describe("createAuth() stops at a mistake in its options", () => {
+  const user = async (): Promise<never> => {
+    throw new Error("unused");
+  };
+  const endpoints = { authorization: "https://x.test/a", token: "https://x.test/t" };
+  it.each<[string, Partial<AuthOptions>, string]>([
+    ["no provider", { providers: [] }, "no providers"],
+    ["one id twice", { providers: [google(client), google(client)] }, 'the id "google"'],
+    ["an id that is a route", { providers: [{ ...google(client), id: "logout" }] }, "logout"],
+    ["an id with a colon", { providers: [{ ...google(client), id: "a:b" }] }, "a:b"],
+    [
+      "no way to find the user",
+      { providers: [{ id: "x", scopes: [], endpoints, ...client }] },
+      "who signed in",
+    ],
+    [
+      "an issuer whose keys are missing",
+      {
+        providers: [{ id: "x", scopes: [], endpoints, issuer: "https://x.test", user, ...client }],
+      },
+      "who signed in",
+    ],
+    ["a session with no length", { sessionMaxAge: 0 }, "sessionMaxAge"],
+  ])("%s", (_name, options, message) => {
+    expect(() => appWith(options)).toThrow(message);
+  });
+});
