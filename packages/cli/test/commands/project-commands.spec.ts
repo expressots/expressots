@@ -419,8 +419,13 @@ describe("runCommand: prod", () => {
 					([cmd]) => cmd === "node",
 				);
 				expect(call?.[2].env.NODE_ENV).toBe(expected);
-				// The rest of the environment is still inherited.
-				expect(call?.[2].env.PATH).toBe(process.env.PATH);
+				// The rest of the environment is still inherited. Windows spells
+				// the variable "Path", and only process.env reads it in any case.
+				const env = call?.[2].env as NodeJS.ProcessEnv;
+				const pathKey = Object.keys(env).find(
+					(key) => key.toUpperCase() === "PATH",
+				);
+				expect(pathKey && env[pathKey]).toBe(process.env.PATH);
 			},
 		);
 
