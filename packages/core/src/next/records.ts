@@ -58,7 +58,10 @@ export interface RouteOptions {
   query?: StandardSchema;
   /** Checks the headers, as a plain object with lower-case names. */
   headers?: StandardSchema;
-  /** The status of a value the handler returns. Defaults to 200. */
+  /**
+   * The status of a value the handler returns. Defaults to 200. With 204,
+   * 205 or 304 the response has no body, and the value is dropped.
+   */
   status?: number;
   /** micro middleware for this route alone, run before the handler. */
   middleware?: ReadonlyArray<Middleware>;

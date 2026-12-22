@@ -29,6 +29,7 @@ import type { Bootstrap, Shutdown } from "./lifecycle.js";
 import type {
   ControllerRecord,
   Input,
+  ListenerRecord,
   Method,
   ModuleRecord,
   ProviderInput,
@@ -242,6 +243,9 @@ function collectModules(root: ModuleRecord): Array<ModuleRecord> {
 /**
  * A handler's result under a route's own status. A `Response`, `undefined`
  * or a string pass to micro as they are; a value becomes JSON with the status.
+ * A status that has no body (204, 205, 304) answers without one, whatever the
+ * handler returned: its return type is gone at runtime, so `createApp()`
+ * cannot refuse it.
  */
 function withStatus(
   request: Request,
@@ -250,12 +254,11 @@ function withStatus(
 ): unknown {
   if (result instanceof Promise)
     return result.then((value) => withStatus(request, value, status));
-  if (
-    result instanceof Response ||
-    result === undefined ||
-    typeof result === "string"
-  )
-    return result;
+  if (result instanceof Response) return result;
+  // micro answers undefined as 204, and on Node without a Fetch Response.
+  if (status === 204) return undefined;
+  if (status === 205 || status === 304) return new Response(null, { status });
+  if (result === undefined || typeof result === "string") return result;
   return json(request, result, status);
 }
 
@@ -325,6 +328,26 @@ function refusal(
   return new Response(body, { status, headers });
 }
 
+/**
+ * Whether requests that share `value` could change it: a `Map`, a `Set`, or
+ * an array or plain object that is not frozen all the way down. What is in
+ * `known` is passed over: what the container made, whose state is its own.
+ * So is any other class's instance, which nothing here can judge.
+ */
+function isMutable(value: unknown, known: Set<unknown>): boolean {
+  if (!value || known.has(value)) return false;
+  known.add(value);
+  return (
+    value instanceof Map ||
+    value instanceof Set ||
+    ([Object, Array, undefined].includes(value.constructor as never) &&
+      !(
+        Object.isFrozen(value) &&
+        !Object.values(value).some((item) => isMutable(item, known))
+      ))
+  );
+}
+
 /** The name a guard or interceptor goes by in describe(). */
 function labelOf(input: GuardInput | InterceptorInput): string {
   if (typeof input === "function") return input.name;
@@ -341,7 +364,8 @@ function labelOf(input: GuardInput | InterceptorInput): string {
  * ```
  * @throws FrameworkError with its code, when the wiring is wrong: nothing
  *   provides a dependency (EXP1001), a singleton injects a request-scoped
- *   provider (EXP1003), a cycle (EXP1004), a token provided twice (EXP1006).
+ *   provider (EXP1003), a cycle (EXP1004), a token provided twice (EXP1006),
+ *   a controller field every request would share and could change (EXP1010).
  * @public API
  */
 export function createApp<Env = unknown>(
@@ -418,32 +442,18 @@ export function createApp<Env = unknown>(
       module: owner,
     });
   };
-  const classes = (
-    list: ReadonlyArray<GuardInput | InterceptorInput> | undefined,
-  ): Array<Class> =>
-    (list ?? []).filter(
-      (item) => typeof item === "function",
-    ) as unknown as Array<Class>;
+  const provideClasses = (
+    from: Pick<CreateAppOptions, "guards" | "interceptors">,
+    owner: string,
+  ): void => {
+    for (const item of [...(from.guards ?? []), ...(from.interceptors ?? [])])
+      if (typeof item === "function") provide(item as Class, owner);
+  };
   if (options.authenticate) provide(options.authenticate, "createApp");
-  for (const cls of [
-    ...classes(options.guards),
-    ...classes(options.interceptors),
-  ])
-    provide(cls, "createApp");
+  provideClasses(options, "createApp");
   for (const entry of controllers) {
-    for (const cls of [
-      ...classes(entry.guards),
-      ...classes(entry.interceptors),
-    ])
-      provide(cls, entry.name);
-    for (const route of entry.routes) {
-      for (const cls of [
-        ...classes(route.options.guards),
-        ...classes(route.options.interceptors),
-      ]) {
-        provide(cls, entry.name);
-      }
-    }
+    provideClasses(entry, entry.name);
+    for (const route of entry.routes) provideClasses(route.options, entry.name);
   }
   // The emitter every application has, and the data-style listeners' dependencies.
   const emitter = new EventEmitter();
@@ -474,20 +484,27 @@ export function createApp<Env = unknown>(
   // missing provider or a cycle under it shows now, not on a request. One
   // whose scope was not given, and that injects nothing made per request,
   // then lives once per application, as most do.
-  const controllerScope = new Map<ControllerRecord, Scope>();
+  const controllerScope = new Map<
+    ControllerRecord,
+    "application" | "request"
+  >();
   for (const entry of controllers) {
-    let scope = scopeOf(entry.provider);
-    if (inferredScope.has(entry) || scope !== "application") {
+    const inferred = inferredScope.has(entry);
+    let scope: "application" | "request" =
+      inferred || scopeOf(entry.provider) !== "application"
+        ? "request"
+        : "application";
+    if (scope === "request") {
       const frame = new Map();
       container.get(entry.provider.token, frame);
-      if (inferredScope.has(entry) && frame.size === 1) {
+      if (inferred && frame.size === 1) {
         container.replace(entry.provider);
         providers.set(entry.provider.token, {
           record: entry.provider,
           module: providers.get(entry.provider.token)!.module,
         });
         scope = "application";
-      } else if (inferredScope.has(entry)) scope = "request";
+      }
     }
     controllerScope.set(entry, scope);
   }
@@ -498,6 +515,15 @@ export function createApp<Env = unknown>(
     listener: string;
     priority: number;
   }> = [];
+  const subscribe = (listener: ListenerRecord, target: unknown): void => {
+    const { name, priority } = listener;
+    emitter.subscribe(listener.event, {
+      name,
+      priority,
+      run: (event) => listener.call(target, event),
+    });
+    listenerList.push({ event: listener.event.name, listener: name, priority });
+  };
   for (const { record } of providers.values()) {
     if (!("useClass" in record)) continue;
     const declared = listenersOf(record.useClass);
@@ -512,32 +538,13 @@ export function createApp<Env = unknown>(
       );
     }
     const instance = container.get(record.token);
-    for (const listener of declared) {
-      emitter.subscribe(listener.event, {
-        name: listener.name,
-        priority: listener.priority,
-        run: (event) => listener.call(instance, event),
-      });
-      listenerList.push({
-        event: listener.event.name,
-        listener: listener.name,
-        priority: listener.priority,
-      });
-    }
+    for (const listener of declared) subscribe(listener, instance);
   }
-  for (const listener of dataListeners) {
-    const deps = listener.deps ? container.get(listener.deps.token) : undefined;
-    emitter.subscribe(listener.event, {
-      name: listener.name,
-      priority: listener.priority,
-      run: (event) => listener.call(deps, event),
-    });
-    listenerList.push({
-      event: listener.event.name,
-      listener: listener.name,
-      priority: listener.priority,
-    });
-  }
+  for (const listener of dataListeners)
+    subscribe(
+      listener,
+      listener.deps ? container.get(listener.deps.token) : undefined,
+    );
   listenerList.sort((a, b) => a.priority - b.priority);
   const hasListeners = listenerList.length > 0;
 
@@ -551,6 +558,12 @@ export function createApp<Env = unknown>(
     ? container.get(options.authenticate as Token<Authenticator>)
     : undefined;
   const scheme = authenticator?.scheme ?? "Bearer";
+
+  /** A route's whole path, as a caller writes it. */
+  const pathOf = (
+    entry: ControllerRecord,
+    route: ControllerRecord["routes"][number],
+  ): string => joinPath(options.prefix ?? "", entry.prefix, route.path);
 
   /** The guards a route runs, the application's and the controller's first. */
   const guardsFor = (
@@ -588,14 +601,12 @@ export function createApp<Env = unknown>(
   const answering = new Map<string, string>();
   for (const entry of controllers) {
     for (const route of entry.routes) {
-      const path = joinPath(options.prefix ?? "", entry.prefix, route.path);
+      const path = pathOf(entry, route);
       const key = `${route.method} ${path.replace(/:[^/]+/g, ":")}`;
       const handler = `${entry.name}.${route.name}`;
       const first = answering.get(key);
-      if (first === undefined) {
-        answering.set(key, handler);
-        continue;
-      }
+      answering.set(key, handler);
+      if (first === undefined) continue;
       throw new FrameworkError(
         `${route.method} ${path} is answered by both ${first} and ${handler}.`,
         "EXP1009",
@@ -614,7 +625,7 @@ export function createApp<Env = unknown>(
       for (const route of entry.routes) {
         if (guardsFor(entry, route).length === 0) continue;
         throw new FrameworkError(
-          `${route.method} ${joinPath(options.prefix ?? "", entry.prefix, route.path)} has guards, but createApp() was given no authenticate.`,
+          `${route.method} ${pathOf(entry, route)} has guards, but createApp() was given no authenticate.`,
           "EXP1007",
           {
             requestedBy: `${entry.name}.${route.name}`,
@@ -642,10 +653,7 @@ export function createApp<Env = unknown>(
             !route.options.public &&
             guardsFor(entry, route).length === 0,
         )
-        .map(
-          (route) =>
-            `${route.method} ${joinPath(options.prefix ?? "", entry.prefix, route.path)}`,
-        ),
+        .map((route) => `${route.method} ${pathOf(entry, route)}`),
     );
     if (open.length > 0) {
       console.warn(
@@ -662,13 +670,27 @@ export function createApp<Env = unknown>(
   });
   if (options.middleware?.length) router.use(...options.middleware);
 
+  const known = new Set(container.created);
   for (const entry of controllers) {
     const perRequest = controllerScope.get(entry) !== "application";
     // Frozen: a handler that keeps a caller's data on the controller would
-    // hand it to the next caller, so that throws instead.
+    // hand it to the next caller, so that throws instead. A freeze is one
+    // level deep, so a field that holds a collection stops the start.
     const shared = perRequest
       ? undefined
       : Object.freeze(container.get(entry.provider.token));
+    for (const [field, value] of Object.entries(shared ?? {})) {
+      if (isMutable(value, known))
+        throw new FrameworkError(
+          `${entry.name}.${field} can change, and every request shares it.`,
+          "EXP1010",
+          {
+            requestedBy: entry.name,
+            why: "one caller's data would reach the next.",
+            fix: "Use a local variable, a @provideSingleton() provider, or Object.freeze() for a constant.",
+          },
+        );
+    }
     for (const route of entry.routes) {
       const {
         body,
@@ -682,7 +704,7 @@ export function createApp<Env = unknown>(
       const interceptors = interceptorsFor(entry, route).map(interceptorOf);
       const routeInfo = Object.freeze({
         method: route.method,
-        path: joinPath(options.prefix ?? "", entry.prefix, route.path),
+        path: pathOf(entry, route),
         controller: entry.name,
         handler: route.name,
       });
@@ -905,68 +927,62 @@ export function createApp<Env = unknown>(
       ? router.handler(request, env, ctx)
       : firstRequest(request, env, ctx);
 
-  const describe = (): AppDescription => {
-    const nameOfModule = (record: ModuleRecord): string => record.name;
-    return {
-      version: 1,
-      prefix: options.prefix ?? "",
-      modules: modules.map((record) => ({
-        name: record.name,
-        controllers: record.controllers.map((entry) => entry.name),
-        providers: record.providers.map((provider) => nameOf(provider.token)),
-        imports: record.imports.map(nameOfModule),
-        ...(record.source ? { source: record.source } : {}),
+  const describe = (): AppDescription => ({
+    version: 1,
+    prefix: options.prefix ?? "",
+    modules: modules.map((record) => ({
+      name: record.name,
+      controllers: record.controllers.map((entry) => entry.name),
+      providers: record.providers.map((provider) => nameOf(provider.token)),
+      imports: record.imports.map((entry) => entry.name),
+      ...(record.source ? { source: record.source } : {}),
+    })),
+    routes: controllers.flatMap((entry) =>
+      entry.routes.map((route) => ({
+        method: route.method,
+        path: pathOf(entry, route),
+        controller: entry.name,
+        handler: route.name,
+        status: route.options.status ?? 200,
+        validates: (["body", "params", "query", "headers"] as const).filter(
+          (part) => route.options[part],
+        ),
+        scope: controllerScope.get(entry)!,
+        guards: guardsFor(entry, route).map(labelOf),
+        interceptors: interceptorsFor(entry, route).map(labelOf),
+        public: route.options.public === true,
+        ...(entry.source ? { source: entry.source } : {}),
       })),
-      routes: controllers.flatMap((entry) =>
-        entry.routes.map((route) => ({
-          method: route.method,
-          path: joinPath(options.prefix ?? "", entry.prefix, route.path),
-          controller: entry.name,
-          handler: route.name,
-          status: route.options.status ?? 200,
-          validates: (["body", "params", "query", "headers"] as const).filter(
-            (part) => route.options[part],
-          ),
-          scope:
-            controllerScope.get(entry) === "application"
-              ? ("application" as const)
-              : ("request" as const),
-          guards: guardsFor(entry, route).map(labelOf),
-          interceptors: interceptorsFor(entry, route).map(labelOf),
-          public: route.options.public === true,
-          ...(entry.source ? { source: entry.source } : {}),
-        })),
-      ),
-      providers: [
-        ...providers.values(),
-        // Found by @provide() when first injected: no module lists them.
-        ...container.provided.map((record) => ({ record, module: "provide" })),
-      ]
-        .filter(
-          ({ record }) =>
-            !controllers.some((entry) => entry.provider.token === record.token),
-        )
-        .map(({ record, module: owner }) => ({
-          token: nameOf(record.token),
-          kind:
-            "useValue" in record
-              ? ("value" as const)
-              : "useClass" in record
-                ? ("class" as const)
-                : ("factory" as const),
-          scope: scopeOf(record),
-          module: owner,
-        })),
-      edges: [...container.edges],
-      ...(options.authenticate
-        ? { authenticator: options.authenticate.name }
-        : {}),
-      listeners: [...listenerList],
-      middleware: (options.middleware ?? []).map(
-        (entry) => entry.name || "(anonymous)",
-      ),
-    };
-  };
+    ),
+    providers: [
+      ...providers.values(),
+      // Found by @provide() when first injected: no module lists them.
+      ...container.provided.map((record) => ({ record, module: "provide" })),
+    ]
+      .filter(
+        ({ record }) =>
+          !controllers.some((entry) => entry.provider.token === record.token),
+      )
+      .map(({ record, module: owner }) => ({
+        token: nameOf(record.token),
+        kind:
+          "useValue" in record
+            ? ("value" as const)
+            : "useClass" in record
+              ? ("class" as const)
+              : ("factory" as const),
+        scope: scopeOf(record),
+        module: owner,
+      })),
+    edges: [...container.edges],
+    ...(options.authenticate
+      ? { authenticator: options.authenticate.name }
+      : {}),
+    listeners: [...listenerList],
+    middleware: (options.middleware ?? []).map(
+      (entry) => entry.name || "(anonymous)",
+    ),
+  });
 
   return Object.freeze({
     handler,
