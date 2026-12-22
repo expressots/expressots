@@ -10,25 +10,24 @@
  */
 export const MIDDLEWARE_ENTRY = "@expressots/micro/middleware";
 
-/** Middleware v4 applies that {@link MIDDLEWARE_ENTRY} replaces. */
-export const V5_MIDDLEWARE: Readonly<Record<string, string>> = {
-	helmet: "secureHeaders()",
-	cors: "cors()",
-};
-
 /**
- * Middleware v5 has and `upgrade` does not write, by what v4 calls it: a
- * rate limit belongs on single routes, and what to log is the user's to say.
+ * Middleware v5 has, by what v4 loses. `upgrade` writes helmet's and CORS's
+ * where v4 turns them on by their options; the rest is the user's to add.
  */
-export const V5_BY_HAND: Readonly<Record<string, string>> = {
-	"rate-limit":
-		"put rateLimit() of @expressots/micro/node on single routes such as sign-in (behind a proxy it needs trustProxy, an option of serve())",
-	"request-log": `add requestLog() of ${MIDDLEWARE_ENTRY} to the middleware of createApp()`,
+export const V5_BY_HAND: Readonly<
+	Record<string, { call: string; from: string }>
+> = {
+	"rate-limit": { call: "rateLimit()", from: "@expressots/micro/node" },
+	helmet: { call: "secureHeaders()", from: MIDDLEWARE_ENTRY },
+	cors: { call: "cors()", from: MIDDLEWARE_ENTRY },
+	"request-log": { call: "requestLog()", from: MIDDLEWARE_ENTRY },
 };
 
 /** The Express packages that do what {@link V5_BY_HAND} names. */
 export const BY_HAND_PACKAGES: Readonly<Record<string, string>> = {
 	"express-rate-limit": "rate-limit",
+	helmet: "helmet",
+	cors: "cors",
 	morgan: "request-log",
 	"pino-http": "request-log",
 };

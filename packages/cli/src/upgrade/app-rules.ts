@@ -8,14 +8,8 @@ import type TS from "typescript";
 import type { Report } from "./class-rules";
 import { short } from "./class-rules";
 import type { Class } from "./classes";
-import {
-	BY_HAND_PACKAGES,
-	MIDDLEWARE_ENTRY,
-	MIDDLEWARE_PRESETS,
-	SECURITY_PRESETS,
-	V5_BY_HAND,
-	V5_MIDDLEWARE,
-} from "./names";
+import { MIDDLEWARE_PRESETS, SECURITY_PRESETS } from "./names";
+import { byHand, handlersIn, named, slug, withoutNames } from "./express";
 import { join } from "./paths";
 import { type Project, UNKNOWN } from "./project";
 
@@ -67,11 +61,11 @@ const V4_BODY_LIMIT = 100 * 1024;
 interface Loss {
 	name: string;
 	shown: string;
-	/** What calls its replacement: `cors({ origin: "*" })`. */
+	/** What upgrade writes for it: `cors({ origin: "*" })`. */
 	v5?: string;
 	/** What the finding adds. */
 	note?: string;
-	/** What it is in `V5_BY_HAND`, if v5 has it and upgrade does not write it. */
+	/** What it is in `V5_BY_HAND`, if v5 has it. */
 	byHand?: string;
 }
 
@@ -543,10 +537,16 @@ export class AppRules {
 			case "add":
 			case "register": {
 				// add(fn), add({ path, middlewares: [fn] }), register(name, fn)
+				const where =
+					isObject(value) && typeof value.path === "string"
+						? ` on ${value.path}`
+						: "";
 				this.lose(
 					node,
 					`${hook}() adds Express middleware`,
-					this.handlersIn(method === "register" ? second : first),
+					handlersIn(p, method === "register" ? second : first).map(
+						(one) => ({ ...one, shown: `\`${one.name}\`${where}` }),
+					),
 				);
 				return true;
 			}
@@ -625,6 +625,7 @@ export class AppRules {
 			losses.push({
 				name: "helmet",
 				shown: "helmet",
+				byHand: "helmet",
 				v5: `secureHeaders(${typeof config.headers === "object" && options ? options.getText() : ""})`,
 			});
 		}
@@ -705,6 +706,7 @@ export class AppRules {
 		return {
 			name: "cors",
 			shown: "CORS",
+			byHand: "cors",
 			v5: `cors({ ${entries.join(", ")} })`,
 			note:
 				isAny && options.credentials
@@ -747,13 +749,13 @@ export class AppRules {
 		);
 		this.dropped.push(...accepted);
 		const left = losses.filter((loss) => !accepted.includes(loss));
-		const replaced = left.filter(({ name }) => V5_MIDDLEWARE[name]);
-		const missing = left.filter(({ name }) => !V5_MIDDLEWARE[name]);
+		const replaced = left.filter(({ v5 }) => v5);
+		const missing = left.filter(({ v5 }) => !v5);
 		if (missing.length > 0) {
 			const adding = byHand(missing);
 			const rest = missing.filter((one) => !one.byHand);
 			const it = missing.length > 1 ? "them" : "it";
-			const again = `upgrade again with --without ${missing.map(({ name }) => slug(name)).join(",")}.`;
+			const again = `upgrade again with --without ${withoutNames(missing)}.`;
 			this.report(
 				"blocked",
 				"express-middleware",
@@ -791,61 +793,13 @@ export class AppRules {
 				[
 					`${what}: ${list(replaced)}.`,
 					used.length > 0 &&
-						`${used.map(({ name }) => V5_MIDDLEWARE[name]).join(" and ")} of ${MIDDLEWARE_ENTRY} will do it.`,
+						`${named(used.map(({ name }) => name))} will do it.`,
 					...notes,
 				]
 					.filter(Boolean)
 					.join(" "),
 				"Compare the response headers before and after, above all if you pass options.",
 			);
-	}
-
-	/** The functions in `add()`'s argument, by their names. */
-	private handlersIn(node: TS.Expression | undefined): Array<Loss> {
-		const { ts } = this.p;
-		const unnamed: Loss = { name: "middleware", shown: "`middleware`" };
-		if (!node) return [unnamed];
-		node = this.p.unwrap(node);
-		if (ts.isObjectLiteralExpression(node)) {
-			for (const property of node.properties)
-				if (
-					ts.isPropertyAssignment(property) &&
-					property.name.getText() === "middlewares"
-				)
-					return this.handlersIn(property.initializer);
-			return [unnamed];
-		}
-		if (ts.isArrayLiteralExpression(node))
-			return node.elements.flatMap((element) => this.handlersIn(element));
-		const kind = BY_HAND_PACKAGES[this.packageOf(node) ?? ""];
-		if (ts.isCallExpression(node) || ts.isNewExpression(node))
-			node = node.expression;
-		const name = ts.isPropertyAccessExpression(node)
-			? node.name.text
-			: ts.isIdentifier(node)
-				? node.text
-				: unnamed.name;
-		return [{ name, shown: `\`${name}\``, byHand: kind }];
-	}
-
-	/** The package whose function makes a handler: `rateLimit({ … })`, or a const of it. */
-	private packageOf(handler: TS.Expression): string | undefined {
-		const { p } = this;
-		const { ts } = p;
-		const made = p.valueOf(handler);
-		if (!ts.isCallExpression(made)) return undefined;
-		let called = made.expression;
-		if (ts.isPropertyAccessExpression(called)) called = called.expression;
-		// The import itself, whatever types the package has.
-		let at: TS.Node | undefined =
-			p.checker.getSymbolAtLocation(called)?.declarations?.[0];
-		while (at && !ts.isImportDeclaration(at) && !ts.isSourceFile(at))
-			at = at.parent;
-		return at &&
-			ts.isImportDeclaration(at) &&
-			ts.isStringLiteral(at.moduleSpecifier)
-			? at.moduleSpecifier.text
-			: undefined;
 	}
 
 	private errorHandler(value: unknown, node: TS.CallExpression): void {
@@ -1032,23 +986,6 @@ function bytesOf(limit: unknown): number | undefined {
 				Number(size) *
 					1024 ** ["b", "kb", "mb", "gb"].indexOf(unit.toLowerCase()),
 			);
-}
-
-/** `rateLimit`, `rate-limit` and `Rate-Limit` are one name. */
-function slug(name: string): string {
-	return name
-		.trim()
-		.replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-		.toLowerCase();
-}
-
-/** What the user adds to a v5 application for these, as the end of a sentence. */
-function byHand(losses: ReadonlyArray<Loss>): string {
-	const kinds = new Set(losses.map((one) => one.byHand));
-	return Object.keys(V5_BY_HAND)
-		.filter((kind) => kinds.has(kind))
-		.map((kind) => V5_BY_HAND[kind])
-		.join(", and ");
 }
 
 function list(losses: ReadonlyArray<Loss>): string {

@@ -146,6 +146,89 @@ declare module "morgan" { const morgan: any; export default morgan; }
 	});
 });
 
+it("says how a single route keeps its rate limit", () => {
+	const files = (from: string, to: string) => ({
+		"src/packages.d.ts": `declare module "express-rate-limit" { const limit: any; export default limit; }
+declare module "morgan" { const morgan: any; export default morgan; }
+`,
+		"src/limits.ts": `import limit from "express-rate-limit";
+export const limiter = limit({ max: 5 });
+export const audit = (_a: unknown, _b: unknown, next: () => void) => next();
+`,
+		"src/home.ts": `import morgan from "morgan";
+import { audit, limiter } from "./limits";
+void [morgan, audit, limiter];
+${HOME.replace(from, to)}`,
+	});
+	const fixOf = (from: string, to: string) => {
+		const [finding, ...others] = app({}, files(from, to), {
+			without: ["limiter"],
+		});
+		expect(others).toEqual([]);
+		// Accepting the loss by name does not reach a route.
+		expect(finding).toMatchObject({
+			level: "blocked",
+			rule: "express-middleware",
+			module: "AppModule",
+		});
+		return finding.fix;
+	};
+	expect(fixOf('@Get("/")', '@Get("/sign-in", limiter)')).toBe(
+		'To keep `limiter` until v5 has its own, move it to configureServices(): this.Middleware.add({ path: "/sign-in", middlewares: [limiter] }), one call for each path. It then covers every method, and the paths below. Then run upgrade again with --without limiter. Once upgraded, write middleware: [rateLimit()] in the options of this route, with your windowMs and max: rateLimit() of @expressots/micro/node (behind a proxy it needs trustProxy, an option of serve()).',
+	);
+	const mixed = fixOf('@Get("/")', '@Get("/", [audit, limiter])');
+	expect(mixed).toMatch(/^Write `audit` as an interceptor/);
+	expect(mixed).toContain("middlewares: [limiter] }");
+	const controller = fixOf(
+		'@controller("/")',
+		'@controller("/auth", limiter)',
+	);
+	expect(controller).toContain('path: "/auth"');
+	expect(controller).toContain("each of its routes");
+	const log = fixOf('@Get("/")', '@Get("/", morgan("dev"))');
+	expect(log).toContain("write middleware: [requestLog()]");
+	expect(log).not.toMatch(/trustProxy|windowMs/);
+
+	// Moved as the fix says, the report names the path it was on.
+	const [moved] = app(
+		{
+			before: 'import { limiter } from "./limits";',
+			configure: `${M}.add({ path: "/sign-in", middlewares: [limiter] } as never);`,
+		},
+		files("", ""),
+		{ without: ["limiter"] },
+	);
+	expect(moved).toMatchObject({
+		level: "changed",
+		message: "These go: `limiter` on /sign-in.",
+		fix: expect.stringContaining("put rateLimit()"),
+	});
+});
+
+it("names secureHeaders() and cors() where they are not written", () => {
+	const configure = `${M}.security("standard"); ${M}.compress();`;
+	const [dropped] = app({ configure }, {}, { without: ["helmet", "cors"] });
+	expect(dropped).toMatchObject({
+		message: "These go: helmet, CORS, compression.",
+		fix: "If you need them, add secureHeaders() and cors() of @expressots/micro/middleware to the middleware of createApp(). v5 has nothing for the rest: do it in your proxy.",
+	});
+	// Given to add(), its options are not read, so nothing is written for it.
+	const [added] = app(
+		{
+			before: 'import cors from "cors";',
+			configure: `${M}.add(cors());`,
+		},
+		{
+			"src/packages.d.ts": `declare module "cors" { const cors: any; export default cors; }\n`,
+		},
+	);
+	expect(added).toMatchObject({
+		level: "blocked",
+		message: expect.stringContaining("upgrade does not replace it"),
+		fix: expect.stringContaining("add cors() of"),
+	});
+});
+
 it("never lets --without take a middleware off a route", () => {
 	const findings = app(
 		{},

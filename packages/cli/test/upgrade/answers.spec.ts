@@ -49,6 +49,7 @@ const FIXTURES: Record<string, Array<Request>> = {
 		// @Http(204) keeps back what the handler returns, before and after.
 		{ path: "/api/pages/silent", method: "POST", v5: 204 },
 		{ path: "/api/pages/silent", method: "PUT", v5: 204 },
+		{ path: "/api/pages/silent", method: "DELETE", v5: 204 },
 		{ ...json({ text: "hi" }), path: "/api/pages/note" },
 		{ ...json({}), path: "/api/pages/note", differs: "error-shape" },
 		// Over the 2 KB of parse(): refused by both.

@@ -280,7 +280,7 @@ export class One {
     @PUT("/dropped")
     dropped() { return { a: 1 }; }
 
-    @DELETE("/gone")
+    @DELETE("/gone", { status: 204 })
     gone(): void {}
 
     @POST("/kept", { status: 204 })
