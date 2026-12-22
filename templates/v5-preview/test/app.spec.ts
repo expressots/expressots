@@ -1,7 +1,13 @@
+import { randomBytes } from "node:crypto";
 import { app } from "../src/app";
+import { TokenAuthenticator } from "../src/auth/token.authenticator";
 
-const ADMIN = { authorization: "Bearer admin-token" };
-const MEMBER = { authorization: "Bearer member-token" };
+// New tokens for each run, set before the first call starts the application.
+const adminToken = (process.env.ADMIN_TOKEN = randomBytes(32).toString("hex"));
+const memberToken = (process.env.MEMBER_TOKEN =
+    randomBytes(32).toString("hex"));
+const ADMIN = { authorization: `Bearer ${adminToken}` };
+const MEMBER = { authorization: `Bearer ${memberToken}` };
 
 /** Call the application with no server and no port. */
 function call(
@@ -29,6 +35,33 @@ describe("the v5 preview application", () => {
         expect(response.headers.get("www-authenticate")).toBe("Bearer");
         expect(await response.json()).toMatchObject({ errorCode: "EXP2005" });
     });
+
+    it("refuses a token that is not one of the two", async () => {
+        for (const token of ["replace-me", "x".repeat(adminToken.length)]) {
+            const response = await call("/users", {
+                headers: { authorization: `Bearer ${token}` },
+            });
+            expect(response.status).toBe(401);
+        }
+    });
+
+    it.each(["ADMIN_TOKEN", "MEMBER_TOKEN"])(
+        "does not start when %s is missing or short",
+        (name) => {
+            const good = process.env[name];
+            try {
+                for (const bad of [undefined, "", "replace-me"]) {
+                    if (bad === undefined) delete process.env[name];
+                    else process.env[name] = bad;
+                    expect(() => new TokenAuthenticator().bootstrap()).toThrow(
+                        `Set ${name} to a random value of at least 32 bytes`,
+                    );
+                }
+            } finally {
+                process.env[name] = good;
+            }
+        },
+    );
 
     it("refuses a member on an admin route with 403", async () => {
         const response = await call("/admin/audit", { headers: MEMBER });

@@ -13,31 +13,39 @@ An application written with the v5 API, which ExpressoTS 4.6 ships as a preview 
 ## Run it
 
 ```sh
-npm install
-cp .env.example .env
+npm install          # `expressots new` has done this, and written .env
 npm run dev          # http://localhost:3000/api, with the Studio agent
 npm run studio       # in a second terminal: ExpressoTS Studio on http://localhost:3333
 ```
 
 The demo authenticator accepts two Bearer tokens from `.env`:
 
-| Token          | Caller | Roles         |
+| Variable       | Caller | Roles         |
 | -------------- | ------ | ------------- |
-| `admin-token`  | Ada    | admin, member |
-| `member-token` | Bo     | member        |
+| `ADMIN_TOKEN`  | Ada    | admin, member |
+| `MEMBER_TOKEN` | Bo     | member        |
+
+`expressots new` writes `.env` with two random tokens. If you copied the template by hand, write it yourself:
+
+```sh
+printf 'PORT=3000\nADMIN_TOKEN=%s\nMEMBER_TOKEN=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
+```
+
+The application refuses to start while a token is missing or shorter than 32 bytes. In production, set both in the environment, and never commit them.
 
 ## Try it
 
 ```sh
+. ./.env             # ADMIN_TOKEN and MEMBER_TOKEN, for the calls below
 curl localhost:3000/api/health                                    # 200: public
 curl -i localhost:3000/api/users                                  # 401 + WWW-Authenticate: deny by default
-curl -X POST localhost:3000/api/users -H 'authorization: Bearer member-token' \
+curl -X POST localhost:3000/api/users -H "authorization: Bearer $MEMBER_TOKEN" \
      -H 'content-type: application/json' -d '{"name":"Grace","email":"grace@example.com"}'   # 201
-curl -X POST localhost:3000/api/users -H 'authorization: Bearer member-token' \
+curl -X POST localhost:3000/api/users -H "authorization: Bearer $MEMBER_TOKEN" \
      -H 'content-type: application/json' -d '{"name":"A","email":"nope","role":"x"}'        # 400, each field named
-curl -i -X DELETE localhost:3000/api/users/1 -H 'authorization: Bearer member-token'     # 403: admin only
-curl localhost:3000/api/admin/audit -H 'authorization: Bearer admin-token'              # the event's audit trail
-curl localhost:3000/api/admin/metrics -H 'authorization: Bearer admin-token'            # the interceptor's timings
+curl -i -X DELETE localhost:3000/api/users/1 -H "authorization: Bearer $MEMBER_TOKEN"     # 403: admin only
+curl localhost:3000/api/admin/audit -H "authorization: Bearer $ADMIN_TOKEN"              # the event's audit trail
+curl localhost:3000/api/admin/metrics -H "authorization: Bearer $ADMIN_TOKEN"            # the interceptor's timings
 ```
 
 ## What to look at

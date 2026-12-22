@@ -14,7 +14,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 - **Every route needs a caller** (`guards: [requireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
 - To read `principal`, the route names a guard: `guards: [requireAuth<Account>()]` or `Roles.require<Account>("admin")`. Without one it does not compile.
 - Do not keep request data on `this` in a controller: it is frozen.
-- Side effects (connecting to a database) go in `bootstrap()`, not a constructor.
+- Side effects (connecting to a database) go in `bootstrap()`, not a constructor. Read a secret there too, once, and throw if it is missing: never write a fallback value. `src/auth/token.authenticator.ts` does this for `ADMIN_TOKEN` and `MEMBER_TOKEN` (`.env`, at least 32 bytes each).
 - Events: a class, published with `inject(EventEmitter).emit(new Event(...))`; handled by a class marked `@onEvent(Event)` with `handle(event)`, listed in a module.
 
 ## Commands
