@@ -68,6 +68,30 @@ it("is healthy", async () => {
 
 It takes a v5 application too, `createTestApp(app)` with the `app` from `createApp()` in `@expressots/core/next` and no `autoCleanup` to turn off: the same requests and assertions, answered in process with no port. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A v5 `@POST` answers 200 unless its route names a `status`, where v4 answers 201, and every error is a problem document.
 
+## Environment Variables (v5 preview)
+
+`defineEnv()` checks the variables an application needs when it loads, and types them. The schema is any synchronous Standard Schema of an object: zod, valibot, arktype.
+
+```typescript
+// src/env.ts
+import { defineEnv, token } from "@expressots/core/next";
+import { z } from "zod";
+
+export const env = defineEnv(
+  z.object({
+    DATABASE_URL: z.url(),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  }),
+);
+export const ENV = token<typeof env>("ENV");
+```
+
+- **A missing or wrong variable stops the start** with `EXP4008`, which names all of them at once. It never shows a value, nor the schema's own messages, which can repeat one.
+- **An empty variable counts as missing**, as `PORT=` in a `.env` file: the default applies, or the start is refused. To accept an empty one, write `.default("")`.
+- **Files are read by Node:** `node --env-file-if-exists=.env`.
+- **In a class,** list `{ provide: ENV, useValue: env }` in a module and write `inject(ENV)`. A test replaces it: `createTestApp(app, { mockProviders: [{ provide: ENV, useValue }] })`.
+- **On Workers,** pass the bindings: `import { env as bindings } from "cloudflare:workers"`, then `defineEnv(schema, bindings)`.
+
 `app.describe()` gives a v5 application as data. `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from `@expressots/core/next`, adds the JSON Schema of each route's `body`, `params`, `query` and `headers`: what the route accepts, from the schema's own Standard JSON Schema support (zod 4.6 has it). `"x-incomplete"` marks what JSON Schema cannot say. A bundle carries the converter only if it imports it. It holds the values written in the schemas, defaults included, so do not serve it if one of them is a secret. `expressots openapi` writes an OpenAPI 3.1 document from it.
 
 ## Documentation

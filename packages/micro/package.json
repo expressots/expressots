@@ -119,6 +119,8 @@
     "prepublish": "npm run build",
     "prepublishOnly": "node scripts/release/guard-no-file-deps.mjs",
     "test": "jest",
+    "test:bun": "node test/runtimes/run.mjs bun",
+    "test:deno": "node test/runtimes/run.mjs deno",
     "test:watch": "jest --watch",
     "coverage": "jest --coverage",
     "format": "prettier --write \"src/**/*.ts\" \"test/*.ts\" --cache",

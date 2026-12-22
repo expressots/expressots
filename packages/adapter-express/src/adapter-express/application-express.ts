@@ -1,5 +1,5 @@
 import express from "express";
-import { Server as HTTPServer } from "http";
+import { Server as HTTPServer, type RequestListener } from "http";
 // Node built-ins used by the port-conflict handling in listen(). Imported
 // statically: as `await import(...)` they compile to a dynamic import that
 // Jest's CJS VM cannot execute without --experimental-vm-modules, which
@@ -96,6 +96,8 @@ export interface ConfigContainerOptions extends interfaces.ContainerOptions {
  * @implements {IWebServer} - Interface for the WebServer application implementation.
  * @method configure - Configures the InversifyJS container.
  * @method listen - Start listening on the given port and environment.
+ * @method getRequestListener - Start without a port, to answer behind a v5 application.
+ * @method stop - Run the shutdown hooks, as a signal does after `listen()`.
  * @method setGlobalRoutePrefix - Sets the global route prefix for the application.
  * @method setEngine - Configures the application's view engine based on the provided configuration options.
  * @method isDevelopment - Verifies if the current environment is development.
@@ -129,6 +131,10 @@ export class AppExpress implements Server.IWebServer {
   private renderOptions: RenderEngine.RenderOptions = {} as RenderEngine.RenderOptions;
   private lifecycleRegistry: LifecycleRegistry;
   private isShuttingDown: boolean = false;
+  /** The start `getRequestListener()` made, so there is only one. */
+  private portlessStart: Promise<RequestListener> | undefined;
+  /** The shutdown a signal or `stop()` began, so its hooks run once. */
+  private stopping: Promise<void> | undefined;
   private bannerGenerator: BannerGenerator | null = null;
   private bannerConfig: BannerConfig | undefined;
   private shutdownHandlers: Map<NodeJS.Signals, () => void> = new Map();
@@ -566,9 +572,10 @@ export class AppExpress implements Server.IWebServer {
    * Create and configure the Express application.
    * @param container - The InversifyJS container.
    * @param middlewares - An array of Express middlewares to be applied.
+   * @param studio - Whether the Studio agent, which opens a port, may start.
    * @returns The configured Application instance.
    */
-  private async init(): Promise<AppExpress> {
+  private async init(studio: boolean = true): Promise<AppExpress> {
     if (!this.appContainer) {
       this.logger.error("No container provided for application configuration", "adapter-express");
       process.exit(1);
@@ -585,7 +592,7 @@ export class AppExpress implements Server.IWebServer {
     // to populate the Studio Status page.
     // A check run starts nothing that listens, the Studio agent included:
     // a dev server may be running next to it on the same ports.
-    if (!isCheckRun()) {
+    if (studio && !isCheckRun()) {
       await initializeStudio(
         tempApp,
         {
@@ -687,6 +694,113 @@ export class AppExpress implements Server.IWebServer {
   }
 
   /**
+   * Build the application: all of a start that comes before the port. In a
+   * check run it reports and ends the process instead of returning.
+   */
+  private async prepare(studio: boolean): Promise<void> {
+    try {
+      await this.init(studio);
+      await this.configEngine();
+
+      this.app.set("env", this.environment);
+
+      // Stop buffering and restore normal output (but don't flush yet)
+      AppExpress.stopBuffering();
+
+      // Flush all buffered logs that were captured during initialization
+      AppExpress.flushBufferedLogs();
+    } catch (error) {
+      // Ensure buffering is stopped and logs are flushed even on error
+      AppExpress.stopBuffering();
+      AppExpress.flushBufferedLogs();
+      if (isCheckRun()) {
+        reportCheckResult({ ok: false, error: describeCheckFailure(error) });
+      }
+      throw error;
+    }
+
+    // A check run ends here. Everything above is what a real start does
+    // before it listens; everything below touches the port, and freeing it
+    // would stop a server that is running on it.
+    if (isCheckRun()) {
+      await this.finishCheckRun();
+    }
+  }
+
+  /** The hooks that end a start: the application's own, then the providers'. */
+  private async runStartHooks(): Promise<void> {
+    // Call user's postServerInitialization hook
+    await this.handleSyncOrAsync(this.postServerInitialization());
+
+    // Execute bootstrap lifecycle hooks on all IBootstrap providers
+    if (this.lifecycleRegistry) {
+      await this.lifecycleRegistry.executeBootstrap();
+    }
+  }
+
+  /**
+   * Start the application without a port, and get the Node request listener
+   * that answers for it: the `fallback` of `serve()`, while an application
+   * moves from v4 to v5 a module at a time.
+   *
+   * It runs everything `listen()` runs, `postServerInitialization()` and the
+   * providers' `bootstrap()` included, and rejects with the same errors. It
+   * handles no signal, prints no banner and starts no Studio agent: the
+   * server that calls the listener does. Call {@link stop} when that server
+   * stops, or no shutdown hook of this application runs.
+   *
+   * The application starts once: a second call returns the same listener, a
+   * later `listen()` opens a port for it, and after `listen()` this returns
+   * the listener of the application that is running.
+   *
+   * @example
+   * ```typescript
+   * // src/main.ts: `app` is the v5 application, `App` the v4 one
+   * const v4 = new App();
+   * const fallback = await v4.getRequestListener();
+   * const stop = () => app.stop().finally(() => v4.stop());
+   *
+   * await serve({ ...app, stop }, { port: 3000, fallback });
+   * ```
+   * @public API
+   */
+  public getRequestListener(): Promise<RequestListener> {
+    if (this.serverInstance && !this.portlessStart) return Promise.resolve(this.app);
+    return (this.portlessStart ??= this.startWithoutPort());
+  }
+
+  private async startWithoutPort(): Promise<RequestListener> {
+    this.stopping = undefined;
+    this.isShuttingDown = false;
+    // What bootstrap() would set. Without it Express takes production for
+    // development, and sends stack traces.
+    this.environment ||= (process.env.NODE_ENV || "development") as Env.Environment;
+
+    await this.prepare(false);
+    this.displayMiddlewareStartupLogs();
+    await this.runStartHooks();
+    return this.app;
+  }
+
+  /**
+   * Stop the application: the providers' `shutdown()`, then
+   * `serverShutdown()`, then the server, if `listen()` opened one. It is what
+   * a signal does after `listen()`, without ending the process, for an
+   * application started with {@link getRequestListener}. The hooks run once,
+   * however often it is called, and are given no signal.
+   *
+   * @public API
+   */
+  public stop(): Promise<void> {
+    this.isShuttingDown = true;
+    return (this.stopping ??= this.handleExit().finally(() => {
+      this.removeShutdownHandlers();
+      this.serverInstance = null;
+      this.portlessStart = undefined;
+    }));
+  }
+
+  /**
    * Start listening on the given port and environment.
    * @param port - The port number to listen on.
    * @param appInfo - Optional message to display the app name and version.
@@ -712,6 +826,7 @@ export class AppExpress implements Server.IWebServer {
 
     // Reset shutdown flag
     this.isShuttingDown = false;
+    this.stopping = undefined;
 
     // Resolve banner configuration with environment-specific overrides
     this.displayEnvironment = this.environment || process.env.NODE_ENV || "development";
@@ -723,33 +838,10 @@ export class AppExpress implements Server.IWebServer {
     this.environment = this.environment || "development";
     this.port = typeof port === "string" ? parseInt(port, 10) : port;
 
-    try {
-      await this.init();
-      await this.configEngine();
-
-      this.app.set("env", this.environment);
-
-      // Stop buffering and restore normal output (but don't flush yet)
-      AppExpress.stopBuffering();
-
-      // Flush all buffered logs that were captured during initialization
-      AppExpress.flushBufferedLogs();
-    } catch (error) {
-      // Ensure buffering is stopped and logs are flushed even on error
-      AppExpress.stopBuffering();
-      AppExpress.flushBufferedLogs();
-      if (isCheckRun()) {
-        reportCheckResult({ ok: false, error: describeCheckFailure(error) });
-      }
-      throw error;
-    }
-
-    // A check run ends here. Everything above is what a real start does
-    // before it listens; everything below touches the port, and freeing it
-    // would stop a server that is running on it.
-    if (isCheckRun()) {
-      return this.finishCheckRun();
-    }
+    // Started already by getRequestListener(): it only needs the port.
+    const started = this.portlessStart;
+    if (started) await started;
+    else await this.prepare(true);
 
     // Ensure port is available (handles hot-reload scenarios)
     // This will kill the previous process if needed - safest approach for dev experience
@@ -897,7 +989,8 @@ export class AppExpress implements Server.IWebServer {
             // for `process.exit(0)` to fire from `handleExit` cleanly.
             overallTimer.unref();
 
-            this.handleExit(signal)
+            this.stopping = this.handleExit(signal);
+            this.stopping
               .then(() => {
                 if (forced) return;
                 clearTimeout(overallTimer);
@@ -949,13 +1042,7 @@ export class AppExpress implements Server.IWebServer {
         }
 
         try {
-          // Call user's postServerInitialization hook
-          await this.handleSyncOrAsync(this.postServerInitialization());
-
-          // Execute bootstrap lifecycle hooks on all IBootstrap providers
-          if (this.lifecycleRegistry) {
-            await this.lifecycleRegistry.executeBootstrap();
-          }
+          if (!started) await this.runStartHooks();
 
           resolve(this as IWebServerPublic);
         } catch (error) {
@@ -1293,11 +1380,14 @@ export class AppExpress implements Server.IWebServer {
    * By default, Studio is auto-enabled in development if the package is installed.
    * Use this method to customize behavior or enable in production.
    *
+   * Call it in `globalConfiguration()`. The agent starts before
+   * `configureServices()` runs, so settings made there are ignored.
+   *
    * @param config - Studio configuration options
    * @example
    * ```typescript
    * export class App extends AppExpress {
-   *   configureServices(): void {
+   *   globalConfiguration(): void {
    *     this.setStudio({
    *       enabled: true,    // Force enable (default: auto in dev)
    *       port: 3334,       // WebSocket port for UI connection
@@ -1407,6 +1497,16 @@ export class AppExpress implements Server.IWebServer {
     return false;
   }
 
+  /** Why there is no HTTP server to give, logged as it is reported. */
+  private noServer(): Error {
+    const message = this.portlessStart
+      ? "This application has no HTTP server: getRequestListener() opens no port. " +
+        "Use the server that serve() returns."
+      : "Server instance not initialized yet";
+    this.logger.error(message, "adapter-express");
+    return new Error(message);
+  }
+
   /**
    * Get the underlying HTTP server. (default: Express.js)
    * @returns The underlying HTTP server after initialization.
@@ -1414,8 +1514,7 @@ export class AppExpress implements Server.IWebServer {
    */
   public async getHttpServer(): Promise<HTTPServer> {
     if (!this.serverInstance) {
-      this.logger.error("Server instance not initialized yet", "adapter-express");
-      throw new Error("Server instance not initialized yet");
+      throw this.noServer();
     }
 
     return Promise.resolve(this.serverInstance);
@@ -1429,8 +1528,7 @@ export class AppExpress implements Server.IWebServer {
    */
   public async getPort(): Promise<number> {
     if (!this.serverInstance) {
-      this.logger.error("Server instance not initialized yet", "adapter-express");
-      throw new Error("Server instance not initialized yet");
+      throw this.noServer();
     }
 
     const address = this.serverInstance.address();

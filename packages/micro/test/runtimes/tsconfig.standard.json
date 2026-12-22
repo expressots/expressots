@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@expressots/core/next": ["../../../core/lib/esm/next/index.js"],
+      "@expressots/micro/middleware": ["../../lib/esm/middleware/index.js"]
+    }
+  }
+}
