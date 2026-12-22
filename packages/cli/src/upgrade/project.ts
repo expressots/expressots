@@ -56,6 +56,7 @@ export class Project {
 	) {}
 
 	private configured?: TS.Program;
+	private zod?: boolean;
 
 	static open(cwd: string): Project {
 		let root = slashes(cwd);
@@ -133,6 +134,34 @@ export class Project {
 			host,
 			oldProgram: program,
 		});
+	}
+
+	/** Whether the project has a zod that `@GET(…, { params })` takes: 3.24 or later. */
+	get hasZod(): boolean {
+		return (this.zod ??= this.readZod());
+	}
+
+	private readZod(): boolean {
+		const { ts, root } = this;
+		const isNamed =
+			this.files.some((file) =>
+				file.statements.some(
+					(one) =>
+						ts.isImportDeclaration(one) &&
+						ts.isStringLiteral(one.moduleSpecifier) &&
+						one.moduleSpecifier.text === "zod",
+				),
+			) || dependsOn(root, "zod");
+		if (!isNamed) return false;
+		const version = ts.resolveModuleName(
+			"zod",
+			join(root, "index.ts"),
+			this.options,
+			ts.sys,
+		).resolvedModule?.packageId?.version;
+		if (!version) return false;
+		const [major, minor] = version.split(".").map(Number);
+		return major > 3 || (major === 3 && minor >= 24);
 	}
 
 	edit(file: TS.SourceFile): FileEdits {
@@ -412,6 +441,16 @@ function originOf(module: string, name: string): Origin | undefined {
 			? "v4"
 			: "other";
 	return { api, module, name };
+}
+
+/** Whether a project's package.json has a package among its `dependencies`. */
+function dependsOn(root: string, name: string): boolean {
+	const file = join(root, "package.json");
+	if (!existsSync(file)) return false;
+	const { dependencies } = JSON.parse(readFileSync(file, "utf8")) as {
+		dependencies?: Record<string, string>;
+	};
+	return dependencies?.[name] !== undefined;
 }
 
 /** The project's files and compiler options. `root` is written with `/`. */

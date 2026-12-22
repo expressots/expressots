@@ -134,6 +134,36 @@ export const one = new One(new Users());
 	]);
 });
 
+it("says that a query value may be missing", () => {
+	const { findings } = run(
+		project({
+			"src/app.ts": appWith("[CreateModule([Search])]", {
+				before: `import { Search } from "./search";`,
+			}),
+			"src/search.ts": `import { controller, Get, query } from "@expressots/adapter-express";
+import { z } from "zod";
+
+export const Term = z.string();
+
+@controller("/search")
+export class Search {
+    @Get("/")
+    find(@query("q") q: string) {
+        return { q: q.trim() };
+    }
+}
+`,
+		}),
+	);
+	expect(findings[0]).toMatchObject({
+		level: "blocked",
+		rule: "type-error",
+		line: 10,
+		message: expect.stringContaining("'q' is possibly 'undefined'"),
+		fix: expect.stringContaining('@query("page") page = "1"'),
+	});
+});
+
 it("does not blame a module for an error v4's code has", () => {
 	const { ok, changes } = run(
 		project({
@@ -304,7 +334,7 @@ export class One {
 	]);
 });
 
-it("prints a diff of each file, and names what it does not finish", () => {
+it("prints a diff of each file", () => {
 	const root = project({
 		"src/app.ts": appWith("[UserModule]", {
 			before: `import { UserModule } from "./user.module";`,
@@ -340,7 +370,6 @@ export class UserController {
 				"src/user.module.ts",
 				"src/users.ts",
 			],
-			unfinished: ["src/user.controller.ts"],
 		},
 	]);
 	expect(formatReport(report).join("\n")).toMatchSnapshot();

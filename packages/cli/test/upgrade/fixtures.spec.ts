@@ -118,6 +118,36 @@ export class HeaderAuthenticator implements Authenticator {
 	});
 });
 
+it("rewrites routes, guards and interceptors whole", () => {
+	const root = fixture("routes");
+	const { ok, modules, findings } = run(root);
+	expect(ok).toBe(true);
+	// The application class is what is left.
+	expect(
+		modules.map(({ name, status, unfinished }) => [
+			name,
+			status,
+			unfinished,
+		]),
+	).toEqual([
+		["UserModule", "ready", ["src/app.ts"]],
+		["AdminModule", "ready", ["src/app.ts"]],
+	]);
+	// Every answer that differs between the two versions, and nothing else.
+	expect(
+		findings.map(({ rule, file, line }) => `${rule} ${file}:${line}`),
+	).toEqual([
+		"guard-status src/admin.controller.ts:29",
+		"guard-status src/admin.controller.ts:36",
+		"guard-status src/admin.controller.ts:42",
+		"param-type src/user.controller.ts:30",
+		"param-type src/user.controller.ts:36",
+		"status-default src/user.controller.ts:52",
+		"status-default src/user.controller.ts:57",
+		"param-type src/user.controller.ts:58",
+	]);
+});
+
 it("keeps a controller with data per request, and says so", () => {
 	const { ok, findings } = run(fixture("controller-state"));
 	expect(ok).toBe(true);
@@ -178,7 +208,6 @@ describe("several modules", () => {
 					"src/welcome/welcome.controller.ts",
 					"src/welcome/welcome.module.ts",
 				],
-				unfinished: ["src/welcome/welcome.controller.ts"],
 			},
 		]);
 		expect(findings).toEqual([]);

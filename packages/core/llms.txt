@@ -45,7 +45,7 @@ await bootstrap(App); // App extends AppExpress
 - `npx expressots upgrade --json` (4.6+): what blocks each module from moving to
   the v5 API (`@expressots/core/next`), each finding with its fix, and in
   `changes` what the ready ones become. Writes nothing. Do not apply `changes` to
-  a file in `unfinished`: its routes, guards or application class are still v4.
+  a file in `unfinished`: it still holds v4 code, such as the application class.
 - `EXPRESSOTS_LOG=json`: one JSON object per log line in any environment, with
   the framework code as a `code` field.
 
