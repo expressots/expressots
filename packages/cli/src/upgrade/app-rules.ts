@@ -44,10 +44,42 @@ const LOST_MIDDLEWARE: Readonly<Record<string, string>> = {
 	addContentNegotiation: "content-negotiation",
 };
 
+/** The options of the cors package that `cors()` of v5 has too. */
+const CORS_OPTIONS = [
+	"origin",
+	"credentials",
+	"methods",
+	"allowedHeaders",
+	"exposedHeaders",
+	"maxAge",
+];
+/** What v5's replacement answers differently, as its finding says it. */
+const DIFFERS: Readonly<Record<string, string>> = {
+	helmet: "secureHeaders() sends four of helmet's headers: Content-Security-Policy, Strict-Transport-Security and the others only when you give them a value.",
+	cors: "cors() names the request headers a page may send (Content-Type, Authorization, X-Requested-With) and lets a browser keep that answer for 10 minutes.",
+};
+/** What v4 reads of a body when it is told to, and nothing says how much. */
+const V4_BODY_LIMIT = 100 * 1024;
+
 /** Middleware v4 applies: what it is called, and what a message says of it. */
 interface Loss {
 	name: string;
 	shown: string;
+	/** What calls its replacement: `cors({ origin: "*" })`. */
+	v5?: string;
+	/** What the finding adds. */
+	note?: string;
+}
+
+/** How `main.ts` starts the application. */
+export interface Start {
+	file: TS.SourceFile;
+	/** `bootstrap(App, …)` */
+	call: TS.CallExpression;
+	/** The port, as the code says it. */
+	port?: TS.Expression;
+	/** `loadEnvSync(…);` */
+	env?: TS.ExpressionStatement;
 }
 
 export interface AppReading {
@@ -55,12 +87,22 @@ export interface AppReading {
 	authProvider?: Class;
 	/** The modules given to `configContainer()`. */
 	modules?: TS.Expression;
+	/** The prefix, as the code says it. */
+	prefixNode?: TS.Expression;
+	/** What replaces v4's middleware, by v4's name: `cors({ origin: "*" })`. */
+	middleware: Map<string, string>;
+	/** The largest body v4 reads, in bytes. Nothing where it is not told to read any. */
+	bodyLimit?: number;
+	start?: Start;
 }
 
 export class AppRules {
 	private readonly without: ReadonlySet<string>;
 	private readonly dropped: Array<string> = [];
-	private readonly reading: AppReading = { prefix: "" };
+	private readonly reading: AppReading = {
+		prefix: "",
+		middleware: new Map(),
+	};
 	private problemJson = false;
 
 	constructor(
@@ -74,6 +116,7 @@ export class AppRules {
 
 	check(): AppReading {
 		const { ts } = this.p;
+		this.place();
 		for (const member of this.app.members) {
 			if (ts.isPropertyDeclaration(member)) {
 				if (this.container(member.initializer)) continue;
@@ -110,6 +153,7 @@ export class AppRules {
 				"Errors are answered as `{ code, error }`. They will be problem documents (application/problem+json).",
 				"To make the change in v4 first, call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices().",
 			);
+		this.main();
 		if (this.dropped.length > 0)
 			this.report(
 				"changed",
@@ -118,8 +162,30 @@ export class AppRules {
 				`These go, and v5 has nothing in their place: ${[...new Set(this.dropped)].join(", ")}.`,
 				"Do it in your proxy if you need it.",
 			);
-		this.main();
 		return this.reading;
+	}
+
+	/** Where `check` finds the application, and what goes on it. */
+	private place(): void {
+		const { p, app } = this;
+		const path = join(p.sourceRoot, "app.ts");
+		const [decorator] = p.allDecorators(app);
+		if (decorator)
+			this.report(
+				"blocked",
+				"unknown-code",
+				decorator,
+				`${p.name(app)} has the decorator ${short(decorator.getText())}. In v5 the application is a value, which takes none.`,
+				"Take the decorator away.",
+			);
+		if (p.path(app.getSourceFile()) !== path)
+			this.report(
+				"blocked",
+				"unknown-code",
+				app,
+				`${p.name(app)} is not in ${path}, where expressots check looks for a v5 application.`,
+				`Move the class to ${path}.`,
+			);
 	}
 
 	/** `this.configContainer([...], options)`. */
@@ -267,8 +333,10 @@ export class AppRules {
 				return false;
 			case "setGlobalRoutePrefix": {
 				const prefix = p.literal(node.arguments[0]);
-				if (typeof prefix === "string") this.reading.prefix = prefix;
-				else
+				if (typeof prefix === "string") {
+					this.reading.prefix = prefix;
+					this.reading.prefixNode = node.arguments[0];
+				} else
 					this.report(
 						"blocked",
 						"unknown-code",
@@ -398,15 +466,25 @@ export class AppRules {
 					);
 					return true;
 				}
-				const config = {
+				const config: Record<string, unknown> = {
 					...preset,
 					...(overrides as Record<string, unknown>),
 				};
+				// v4 merges these, and replaces the rest.
+				if (isObject(config.parse))
+					config.parse = {
+						...Object(preset.parse),
+						...config.parse,
+					};
 				this.parsing(config.parse, node);
 				if (config.logger) this.dropped.push("request logging");
 				if (config.compress) this.dropped.push("compression");
 				const losses = config.security
-					? this.security(config.security, node)
+					? this.security(
+							config.security,
+							node,
+							this.property(second, "security"),
+						)
 					: [];
 				for (const key of ["session", "static"])
 					if (config[key]) losses.push({ name: key, shown: key });
@@ -421,7 +499,7 @@ export class AppRules {
 				this.lose(
 					node,
 					`${hook}() calls security()`,
-					this.security(value ?? "standard", node),
+					this.security(value ?? "standard", node, first),
 				);
 				return true;
 			case "compress":
@@ -454,7 +532,26 @@ export class AppRules {
 	}
 
 	private parsing(value: unknown, node: TS.Node): void {
-		const cookies = (value as { cookies?: unknown } | undefined)?.cookies;
+		const { cookies, json, urlencoded } = Object(value) as Record<
+			string,
+			unknown
+		>;
+		const limits = [json, urlencoded].map((one) =>
+			one === UNKNOWN || value === UNKNOWN
+				? undefined
+				: isObject(one) && "limit" in one
+					? bytesOf(one.limit)
+					: V4_BODY_LIMIT,
+		);
+		if (limits.includes(undefined))
+			this.report(
+				"blocked",
+				"unknown-code",
+				node,
+				"The largest body is not written in the code, and v5 needs it as maxBodySize.",
+				'Write it out, as in parse({ json: { limit: "2mb" } }).',
+			);
+		else this.reading.bodyLimit = Math.max(...(limits as Array<number>));
 		if (typeof cookies !== "object" || cookies === null) return;
 		this.report(
 			"blocked",
@@ -466,7 +563,11 @@ export class AppRules {
 	}
 
 	/** What `security()` turns on, with v4's own defaults. */
-	private security(value: unknown, node: TS.Node): Array<Loss> {
+	private security(
+		value: unknown,
+		node: TS.Node,
+		written?: TS.Expression,
+	): Array<Loss> {
 		const config =
 			value === true
 				? SECURITY_PRESETS.standard
@@ -486,9 +587,22 @@ export class AppRules {
 		const losses: Array<Loss> = [];
 		if (config.headers === "lusca")
 			losses.push({ name: "lusca", shown: "lusca" });
-		else if (config.headers !== false)
-			losses.push({ name: "helmet", shown: "helmet" });
-		if (config.cors !== false) losses.push({ name: "cors", shown: "CORS" });
+		else if (config.headers !== false) {
+			const options = this.property(written, "headers");
+			losses.push({
+				name: "helmet",
+				shown: "helmet",
+				v5: `secureHeaders(${typeof config.headers === "object" && options ? options.getText() : ""})`,
+			});
+		}
+		if (config.cors !== false) {
+			const cors = this.cors(
+				config.cors,
+				node,
+				this.property(written, "cors"),
+			);
+			if (cors) losses.push(cors);
+		}
 		if (config.rateLimit) {
 			const { max, windowMs } = Object(config.rateLimit) as {
 				max?: unknown;
@@ -506,6 +620,79 @@ export class AppRules {
 		if (config.custom)
 			losses.push({ name: "custom", shown: "security({ custom })" });
 		return losses;
+	}
+
+	/** `cors()` as v4's options have it, or nothing where they turn it off. */
+	private cors(
+		value: unknown,
+		node: TS.Node,
+		written?: TS.Expression,
+	): Loss | undefined {
+		const options: Record<string, unknown> = isObject(value)
+			? value
+			: value === UNKNOWN
+				? { unknown: value }
+				: { origin: true };
+		const unknown = Object.keys(options).filter(
+			(key) => !CORS_OPTIONS.includes(key),
+		);
+		if (unknown.length > 0)
+			this.report(
+				"blocked",
+				"unknown-code",
+				written ?? node,
+				value === UNKNOWN
+					? "The options of CORS are not written in the code."
+					: `CORS is given ${unknown.join(", ")}, which cors() of v5 does not have.`,
+				`Write the options out, from these: ${CORS_OPTIONS.join(", ")}.`,
+			);
+		const { origin = true } = options;
+		if (origin === false) return undefined;
+		const isAny = origin === true || origin === "*";
+		const entries = [`origin: ${isAny ? '"*"' : ""}`];
+		for (const key of CORS_OPTIONS) {
+			const one = options[key];
+			if (one === undefined || (key === "origin" && isAny)) continue;
+			if (key === "credentials" && (isAny || one === false)) continue;
+			// The cors package also takes "GET,POST"; v5 takes a list.
+			const list =
+				key !== "origin" && typeof one === "string"
+					? one.split(",").map((name) => name.trim())
+					: one;
+			const text = isWritten(list)
+				? JSON.stringify(list)?.replace(/","/g, '", "')
+				: this.property(written, key)?.getText();
+			if (key === "origin") entries[0] += text;
+			else entries.push(`${key}: ${text}`);
+		}
+		return {
+			name: "cors",
+			shown: "CORS",
+			v5: `cors({ ${entries.join(", ")} })`,
+			note:
+				isAny && options.credentials
+					? 'v4 let every site call with the caller\'s cookies; origin: "*" lets every site read, without cookies. If your pages send cookies, name them: cors({ origin: "https://app.example.com", credentials: true }).'
+					: undefined,
+		};
+	}
+
+	/** What an object written in the code gives a property. */
+	private property(
+		node: TS.Expression | undefined,
+		name: string,
+	): TS.Expression | undefined {
+		const { ts } = this.p;
+		const value = node && this.p.valueOf(node);
+		if (!value || !ts.isObjectLiteralExpression(value)) return undefined;
+		// Text of another file may name what is not here.
+		if (value.getSourceFile() !== node.getSourceFile()) return undefined;
+		for (const one of value.properties) {
+			if (one.name?.getText().replace(/^["']|["']$/g, "") !== name)
+				continue;
+			if (ts.isPropertyAssignment(one)) return one.initializer;
+			if (ts.isShorthandPropertyAssignment(one)) return one.name;
+		}
+		return undefined;
 	}
 
 	/**
@@ -533,12 +720,17 @@ export class AppRules {
 				`${what}: ${list(missing)}. v5 has none, so upgraded routes would answer without ${missing.length > 1 ? "them" : "it"}.`,
 				`Do it in your proxy, or write (request, ctx, next) middleware for createApp(..., { middleware }). Then run upgrade again with --without ${missing.map(({ name }) => slug(name)).join(",")}.`,
 			);
+		for (const { name, v5 } of replaced)
+			this.reading.middleware.set(name, v5!);
 		if (replaced.length > 0)
 			this.report(
 				"changed",
 				"express-middleware",
 				node,
-				`${what}: ${list(replaced)}. ${replaced.map(({ name }) => V5_MIDDLEWARE[name]).join(" and ")} of ${MIDDLEWARE_ENTRY} will do it.`,
+				`${what}: ${list(replaced)}. ${replaced.map(({ name }) => V5_MIDDLEWARE[name]).join(" and ")} of ${MIDDLEWARE_ENTRY} will do it. ${replaced
+					.flatMap(({ name, note }) => [DIFFERS[name], note])
+					.filter(Boolean)
+					.join(" ")}`,
 				"Compare the response headers before and after, above all if you pass options.",
 			);
 	}
@@ -611,27 +803,141 @@ export class AppRules {
 			if (p.v4Call(node) === "bootstrap")
 				call = node as TS.CallExpression;
 		});
-		const options = p.literal(call?.arguments[1]);
-		const statement =
+		const isStart = (one: TS.Statement): boolean =>
 			call !== undefined &&
-			file.statements.some(
-				(one) =>
-					ts.isExpressionStatement(one) &&
-					p.unwrap(one.expression) === call,
-			);
+			ts.isExpressionStatement(one) &&
+			p.unwrap(one.expression) === call;
 		if (
-			!statement ||
-			p.classOf(call!.arguments[0]) !== this.app ||
-			options === UNKNOWN
+			!call ||
+			!file.statements.some(isStart) ||
+			p.classOf(call.arguments[0]) !== this.app
 		)
-			this.report(
+			return this.report(
 				"blocked",
 				"unknown-code",
 				call ?? file.statements[0] ?? file,
 				`upgrade does not know how ${path} starts the application.`,
 				`Start it with one statement of its own: void bootstrap(${p.name(this.app)}, { port: 3000 }).`,
 			);
+
+		const start: Start = { file, call };
+		this.reading.start = start;
+		const [, given] = call.arguments;
+		const options = given ? p.literal(given) : {};
+		const others = isObject(options)
+			? Object.keys(options).filter(
+					(key) => !["port", "appName", "appVersion"].includes(key),
+				)
+			: ["options of another place"];
+		start.port = this.property(given, "port");
+		if (
+			others.length > 0 ||
+			(isObject(options) && "port" in options && !start.port)
+		)
+			this.report(
+				"blocked",
+				"unknown-code",
+				given,
+				`bootstrap() is given ${others.join(", ") || "a port of another file"}, and serve() of v5 takes the port alone.`,
+				"Leave { port: … }, written here. Load .env files with loadEnvSync({ files }) in a statement of its own.",
+			);
+		else if (isObject(options) && Object.keys(options).some(isBannerOption))
+			this.dropped.push("the name and version in the start banner");
+
+		// v5 builds the application when app.ts is imported, so before any
+		// statement here. Only what cannot tell the difference may stay.
+		for (const statement of file.statements) {
+			if (
+				isStart(statement) ||
+				ts.isImportDeclaration(statement) ||
+				ts.isFunctionDeclaration(statement) ||
+				ts.isInterfaceDeclaration(statement) ||
+				ts.isTypeAliasDeclaration(statement) ||
+				(ts.isVariableStatement(statement) &&
+					!this.callsProject(statement))
+			)
+				continue;
+			const env =
+				ts.isExpressionStatement(statement) &&
+				p.unwrap(statement.expression);
+			if (
+				env &&
+				p.v4Call(env) === "loadEnvSync" &&
+				!start.env &&
+				(env as TS.CallExpression).arguments.every(
+					(one) => isWritten(p.literal(one)) && !this.hasNames(one),
+				)
+			) {
+				start.env = statement as TS.ExpressionStatement;
+				continue;
+			}
+			this.report(
+				"blocked",
+				"unknown-code",
+				statement,
+				`${path} runs \`${short(statement.getText())}\`. v5 builds the application when app.ts is imported, which is before this.`,
+				"Move it to bootstrap() of a @provideSingleton() class that implements IBootstrap, or to a file of its own that app.ts imports first. loadEnvSync() may stay, once, with its options written out.",
+			);
+		}
 	}
+
+	/** Whether a value names another, which it would not find in another file. */
+	private hasNames(node: TS.Expression): boolean {
+		const { ts } = this.p;
+		let names = ts.isIdentifier(node);
+		this.p.walk(node, (one) => {
+			if (
+				ts.isIdentifier(one) &&
+				!(
+					ts.isPropertyAssignment(one.parent) &&
+					one.parent.name === one
+				)
+			)
+				names = true;
+		});
+		return names;
+	}
+
+	/** Whether a declaration calls code of the project, which could do anything. */
+	private callsProject(node: TS.Node): boolean {
+		const { ts } = this.p;
+		let calls = false;
+		this.p.walk(node, (one) => {
+			if (ts.isFunctionLike(one)) return false;
+			if (!ts.isCallExpression(one) && !ts.isNewExpression(one)) return;
+			const called = this.p.declarationOf(one.expression);
+			if (called && this.p.files.includes(called.getSourceFile()))
+				calls = true;
+		});
+		return calls;
+	}
+}
+
+const isBannerOption = (key: string): boolean => key !== "port";
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+/** Whether a value is known at any depth. */
+function isWritten(value: unknown): boolean {
+	return (
+		value !== UNKNOWN &&
+		(!isObject(value) || Object.values(value).every(isWritten))
+	);
+}
+
+/** `"10mb"` as Express reads it, in bytes. */
+function bytesOf(limit: unknown): number | undefined {
+	if (typeof limit === "number") return limit;
+	const [, size, unit = "b"] =
+		/^\s*(\d+(?:\.\d+)?)\s*(b|kb|mb|gb)?\s*$/i.exec(String(limit)) ?? [];
+	return size === undefined
+		? undefined
+		: Math.floor(
+				Number(size) *
+					1024 ** ["b", "kb", "mb", "gb"].indexOf(unit.toLowerCase()),
+			);
 }
 
 /** `rateLimit`, `rate-limit` and `Rate-Limit` are one name. */

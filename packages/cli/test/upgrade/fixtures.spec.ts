@@ -34,7 +34,10 @@ it.each(["application", "application-with-events"])(
 			"changed agents-file",
 			"changed v4-test",
 		]);
-		expect(report).toMatchObject({ ok: true, next: [] });
+		expect(report).toMatchObject({
+			ok: true,
+			next: ["expressots upgrade --write"],
+		});
 	},
 );
 
@@ -122,7 +125,7 @@ it("rewrites routes, guards and interceptors whole", () => {
 	const root = fixture("routes");
 	const { ok, modules, findings } = run(root);
 	expect(ok).toBe(true);
-	// The application class is what is left.
+	// Nothing is left part v4.
 	expect(
 		modules.map(({ name, status, unfinished }) => [
 			name,
@@ -130,8 +133,8 @@ it("rewrites routes, guards and interceptors whole", () => {
 			unfinished,
 		]),
 	).toEqual([
-		["UserModule", "ready", ["src/app.ts"]],
-		["AdminModule", "ready", ["src/app.ts"]],
+		["UserModule", "ready", undefined],
+		["AdminModule", "ready", undefined],
 	]);
 	// Every answer that differs between the two versions, and nothing else.
 	expect(
@@ -140,6 +143,8 @@ it("rewrites routes, guards and interceptors whole", () => {
 		"guard-status src/admin.controller.ts:29",
 		"guard-status src/admin.controller.ts:36",
 		"guard-status src/admin.controller.ts:42",
+		"auth-provider src/header-auth.provider.ts:9",
+		"legacy-decorators src/header-auth.provider.ts:8",
 		"param-type src/user.controller.ts:30",
 		"param-type src/user.controller.ts:36",
 		"status-default src/user.controller.ts:52",
@@ -215,7 +220,7 @@ describe("several modules", () => {
 
 	it("exits 0 when nothing is left by hand", () => {
 		const result = cli(fixture("shop"), "WelcomeModule", "--json");
-		expect(JSON.parse(result.stdout)).toMatchObject({ ok: true });
+		expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, next: [] });
 		expect(result.status).toBe(0);
 	});
 });

@@ -2,12 +2,13 @@
  * The readiness report: group a v4 project's classes into slices (a module
  * with everything it injects), check each, and let a slice wait where one
  * that stays on v4 shares a class with it or serves a route it would hide.
- * What is left is rewritten in memory, and is ready once that compiles.
+ * What is left is rewritten in memory, and is ready once that compiles. Once
+ * every module is, the application and the project's own files move too.
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import type TS from "typescript";
-import { AppRules } from "./app-rules";
+import { type AppReading, AppRules } from "./app-rules";
 import {
 	type AppFacts,
 	ClassRules,
@@ -19,11 +20,13 @@ import {
 import { type Class, Classes } from "./classes";
 import { type FileEdits, unified } from "./edits";
 import type { Finding, ModuleReport, UpgradeReport } from "./findings";
-import { join } from "./paths";
+import { join, relative } from "./paths";
+import { ProjectFiles } from "./project-files";
 import { Project, V4_MODULE } from "./project";
 import { type NewError, newErrors } from "./proof";
 import { Rewrite } from "./rewrite";
 import { UpgradeError } from "./upgrade-error";
+import type { WritePlan } from "./write";
 
 export interface UpgradeOptions {
 	cwd: string;
@@ -31,6 +34,8 @@ export interface UpgradeOptions {
 	modules: ReadonlyArray<string>;
 	/** Middleware whose loss is accepted. */
 	without: ReadonlyArray<string>;
+	/** Said in the report. Writing is up to the caller, with its `plan`. */
+	write?: boolean;
 }
 
 /** A module, with everything it injects: all of it moves, or none of it. */
@@ -72,15 +77,26 @@ class Upgrade {
 	/** What the ready modules become. */
 	private edits: ReadonlyMap<TS.SourceFile, FileEdits> = new Map();
 	private unfinished: ReadonlySet<TS.SourceFile> = new Set();
+	/** The edits of package.json, tsconfig.json and expressots.config.ts. */
+	private readonly fileEdits = new Map<TS.SourceFile, FileEdits>();
+	/** Files that are not there yet, by name. */
+	private created: ReadonlyMap<string, string> = new Map();
 	private rules!: ClassRules;
+	private reading!: AppReading;
+	/** v5's `Authenticator`, if the application has the one it can have. */
+	private authenticatorClass?: Class;
 	/** Whether the application has an authenticator, v4's or v5's. */
 	private authenticates = false;
+	/** Everything moves, the application with it. */
+	private isWhole = false;
+	private readonly ownFiles: ProjectFiles;
 
 	constructor(
 		private readonly p: Project,
 		private readonly options: UpgradeOptions,
 	) {
 		this.classes = new Classes(p);
+		this.ownFiles = new ProjectFiles(p);
 	}
 
 	run(): UpgradeReport {
@@ -118,7 +134,7 @@ class Upgrade {
 		if (app) {
 			this.prove(app);
 			this.projectFiles(app);
-		}
+		} else if (this.ownFiles.hasAdapter) this.moveFiles();
 		return this.report(done);
 	}
 
@@ -156,12 +172,12 @@ class Upgrade {
 
 	private read(app: Class): void {
 		const { p, classes } = this;
-		const reading = new AppRules(
+		const reading = (this.reading = new AppRules(
 			p,
 			app,
 			this.options.without,
 			this.reporter("*"),
-		).check();
+		).check());
 		this.container = reading.modules;
 		if (reading.modules) this.modules(reading.modules);
 
@@ -178,6 +194,8 @@ class Upgrade {
 		const rules = (this.rules = new ClassRules(p, classes, facts));
 		this.authenticates =
 			facts.authProvider !== undefined || facts.authenticators.length > 0;
+		if (facts.authenticators.length === 1)
+			[this.authenticatorClass] = facts.authenticators;
 		const checked = new Set<Class>();
 		const check = (slice: Slice, node: Class): void => {
 			if (checked.has(node)) return;
@@ -454,7 +472,7 @@ class Upgrade {
 		const guarded = [...slice.classes].find((node) =>
 			rules.needsAuthenticator(node),
 		);
-		if (!guarded || facts.authenticators.length === 1) return;
+		if (facts.authenticators.length === 1) return;
 		const report = this.reporter(slice.name, slice);
 		if (facts.authenticators.length > 1)
 			return report(
@@ -464,6 +482,7 @@ class Upgrade {
 				`${facts.authenticators.map((node) => p.name(node)).join(" and ")} both implement Authenticator, and an application has one.`,
 				"Keep one.",
 			);
+		if (!guarded) return;
 		const v4 = facts.authProvider;
 		report(
 			"blocked",
@@ -554,6 +573,7 @@ class Upgrade {
 			this.settle();
 			const moving = this.slices.filter((slice) => !stays(slice));
 			if (moving.length === 0 || this.appBlocked) return;
+			const isWhole = moving.length === this.slices.length;
 			const all = (slices: ReadonlyArray<Slice>): boolean =>
 				slices.length > 0 && !slices.some(stays);
 			const rewrite = new Rewrite(
@@ -570,6 +590,15 @@ class Upgrade {
 				})),
 				{
 					app,
+					...(isWhole && {
+						application: {
+							reading: this.reading,
+							authenticator: this.authenticatorClass,
+							authenticates: this.authenticates,
+						},
+					}),
+					authProvider: this.reading.authProvider,
+					report: this.reporter("*"),
 					authenticates: this.authenticates,
 					reached: new Set(
 						this.slices.flatMap((slice) => [...slice.classes]),
@@ -580,17 +609,92 @@ class Upgrade {
 				this.rules,
 			);
 			const edits = rewrite.run();
-			if (moving.some(stays)) continue;
-			const errors = newErrors(this.p, this.beside(edits)).filter(
-				(error) => !this.isAppCode(app, error),
-			);
+			if (this.appBlocked || moving.some(stays)) continue;
+			const errors = isWhole
+				? this.proveWhole(edits, rewrite.created)
+				: newErrors(this.p, this.beside(edits)).filter(
+						(error) => !this.isAppCode(app, error),
+					);
 			if (errors.length === 0) {
+				if (this.appBlocked) continue;
 				this.edits = edits;
 				this.unfinished = rewrite.unfinished;
+				this.created = rewrite.created;
+				this.isWhole = isWhole;
 				return;
 			}
-			this.blame(errors, moving, edits);
+			this.fileEdits.clear();
+			this.blame(errors, moving, edits, isWhole ? app : undefined);
 		}
+	}
+
+	/**
+	 * The whole application, with the project's own files. v4's decorator
+	 * settings go if nothing needs them and the code compiles without them.
+	 */
+	private proveWhole(
+		edits: ReadonlyMap<TS.SourceFile, FileEdits>,
+		created: ReadonlyMap<string, string>,
+	): Array<NewError> {
+		const { p, ownFiles } = this;
+		if (!ownFiles.config(this.fileEdits)) {
+			this.reporter("*")(
+				"blocked",
+				"unknown-code",
+				{ file: "expressots.config.ts", line: 1 },
+				'upgrade adds preview: "v5" to the object with sourceRoot or entryPoint, and finds none.',
+				"Write the config as an object in this file.",
+			);
+			return [];
+		}
+		const all = new Map(edits);
+		for (const [file, edit] of this.fileEdits)
+			if (p.files.includes(file)) all.set(file, edit);
+		const errors = (options?: TS.CompilerOptions): Array<NewError> =>
+			newErrors(p, all, created, options).filter(
+				({ code, message }) =>
+					// Added to package.json, and not installed yet. `--write`
+					// asks for it first.
+					code !== 2307 || !message.includes("'@expressots/micro/"),
+			);
+		const moved = new Set(
+			this.slices.flatMap(({ classes }) => [...classes]),
+		);
+		const foreign = this.foreignDecorator((node) => moved.has(node));
+		const standard = foreign ? undefined : ownFiles.standardDecorators();
+		const texts = new Map(created);
+		for (const [file, edit] of all) texts.set(file.fileName, edit.apply());
+		if (standard && errors(standard.options).length === 0)
+			this.fileEdits.set(standard.file, standard.edits);
+		else {
+			const found = errors();
+			if (found.length > 0) return found;
+			if (foreign && p.options.experimentalDecorators)
+				this.legacyFinding(foreign);
+		}
+		ownFiles.manifest(texts, this.fileEdits);
+		return [];
+	}
+
+	/** The class on v5 is done; what v4 needed may have gone since. */
+	private moveFiles(): void {
+		const { p, ownFiles } = this;
+		const before = new Map<TS.SourceFile, FileEdits>();
+		ownFiles.manifest(new Map(), before);
+		const standard = this.foreignDecorator()
+			? undefined
+			: ownFiles.standardDecorators();
+		// Only where the adapter goes: another setting is the project's choice.
+		const goes = [...before.values()].some(
+			(edits) => !edits.apply().includes("@expressots/adapter-express"),
+		);
+		if (!goes) return;
+		for (const [file, edits] of before) this.fileEdits.set(file, edits);
+		if (
+			standard &&
+			newErrors(p, new Map(), new Map(), standard.options).length === 0
+		)
+			this.fileEdits.set(standard.file, standard.edits);
 	}
 
 	/**
@@ -628,30 +732,57 @@ class Upgrade {
 		errors: ReadonlyArray<NewError>,
 		moving: ReadonlyArray<Slice>,
 		edits: ReadonlyMap<TS.SourceFile, FileEdits>,
+		app?: Class,
 	): void {
+		const main = this.reading.start?.file;
 		const shown = new Map<Slice, number>();
-		for (const error of errors)
+		for (const error of errors) {
+			const { file, position } = error;
+			if (
+				app &&
+				(file === main ||
+					(file === app.getSourceFile() &&
+						app.getStart() <= position &&
+						position < app.end))
+			) {
+				this.typeError("*", error, false);
+				continue;
+			}
 			for (const slice of this.owners(error, moving)) {
 				slice.blocked = true;
 				const count = (shown.get(slice) ?? 0) + 1;
 				shown.set(slice, count);
 				if (count > SHOWN_ERRORS) continue;
-				const isTest = !edits.has(error.file);
-				const { line } = error.file.getLineAndCharacterOfPosition(
-					error.position,
-				);
-				this.reporter(slice.name, slice)(
-					"blocked",
-					"type-error",
-					{ file: this.p.path(error.file), line: line + 1 },
-					`${isTest ? `With ${slice.name} rewritten, this no longer compiles` : "Rewritten, this does not compile"}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
-					error.code === 2554 && /\bnew\b/.test(error.line)
-						? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
-						: /\bundefined\b/.test(error.message)
-							? 'A query value, a header or a cookie may be missing, and its type now says so. Give it a value in the v4 code, as in @query("page") page = "1", or handle undefined.'
-							: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.",
-				);
+				// A test that only names the application is edited too.
+				const isBeside = !edits.has(file) || !this.p.isSource(file);
+				this.typeError(slice, error, isBeside);
 			}
+		}
+	}
+
+	private typeError(
+		slice: Slice | "*",
+		error: NewError,
+		isBeside: boolean,
+	): void {
+		const { line } = error.file.getLineAndCharacterOfPosition(
+			error.position,
+		);
+		const report =
+			slice === "*"
+				? this.reporter("*")
+				: this.reporter(slice.name, slice);
+		report(
+			"blocked",
+			"type-error",
+			{ file: this.p.path(error.file), line: line + 1 },
+			`${isBeside && slice !== "*" ? `With ${slice.name} rewritten, this no longer compiles` : "Rewritten, this does not compile"}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
+			error.code === 2554 && /\bnew\b/.test(error.line)
+				? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
+				: /\bundefined\b/.test(error.message)
+					? 'A query value, a header or a cookie may be missing, and its type now says so. Give it a value in the v4 code, as in @query("page") page = "1", or handle undefined.'
+					: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.",
+		);
 	}
 
 	private owners(
@@ -751,8 +882,8 @@ class Upgrade {
 					"changed",
 					"v4-test",
 					call,
-					`This test starts the v4 application with createTestApp(${p.name(app)}).`,
-					`Nothing to do in v4. After the upgrade the application is the value \`app\`, not the class ${p.name(app)}.`,
+					`This test starts the v4 application with createTestApp(${p.name(app)}). When the application moves it gets the value \`app\`, and its assertions stay.`,
+					"Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).",
 				);
 		}
 		const agents = join(p.root, "AGENTS.md");
@@ -771,43 +902,58 @@ class Upgrade {
 					fix: "After the upgrade, take the one of the v5 template: https://github.com/expressots/expressots/blob/main/templates/v5-preview/AGENTS.md",
 				});
 		}
-		// Only once no v4 code is left can the legacy settings go.
-		if (
-			!p.options.experimentalDecorators ||
-			this.appBlocked ||
-			this.slices.some((slice) => slice.blocked || !slice.selected)
-		)
-			return;
-		let needs: { owner: string; node: TS.Node } | undefined;
+		const { authProvider } = this.reading;
+		if (this.isWhole && authProvider)
+			this.reporter(undefined)(
+				"changed",
+				"auth-provider",
+				authProvider,
+				`${p.name(authProvider)} is v4's authenticator. Nothing uses it in v5, and it stays as it is.${this.authenticatorClass ? "" : " No route has a guard, so the application starts without one."}`,
+				`${this.authenticatorClass ? "" : "Before the first route that needs a caller, write a class that implements Authenticator and give it to createApp() as authenticate. "}Delete the class after the upgrade, keeping the types others import from its file. Then run upgrade --write once more: it takes what only v4 needed out of package.json and tsconfig.json.`,
+			);
+	}
+
+	/** A decorator that needs TypeScript's legacy settings: another library's, or v4's on a class that stays. */
+	private foreignDecorator(
+		moves: (node: Class) => boolean = () => false,
+	): { owner: Class; node: TS.Decorator } | undefined {
+		const { p } = this;
+		const { ts } = p;
+		let found: { owner: Class; node: TS.Decorator } | undefined;
 		for (const file of p.files)
 			p.walk(file, (node) => {
-				if (needs || !ts.isClassDeclaration(node)) return;
+				if (found) return false;
+				if (!ts.isClassDeclaration(node)) return;
 				const parameters = node.members.flatMap((member) =>
 					ts.isMethodDeclaration(member) ||
 					ts.isConstructorDeclaration(member)
 						? [...member.parameters]
 						: [],
 				);
-				for (const target of [node, ...node.members, ...parameters]) {
-					const [other] = p
-						.allDecorators(target)
-						.filter(
-							(decorator) =>
-								!p
-									.decorators(target)
-									.some((one) => one.node === decorator),
-						);
-					if (other) needs = { owner: p.name(node), node: other };
-				}
+				for (const target of [node, ...node.members, ...parameters])
+					for (const decorator of p.allDecorators(target)) {
+						const api = p
+							.decorators(target)
+							.find((one) => one.node === decorator)?.origin.api;
+						if (api !== "v5" && !(api === "v4" && moves(node)))
+							found ??= { owner: node, node: decorator };
+					}
 			});
-		if (needs)
-			this.reporter(undefined)(
-				"changed",
-				"legacy-decorators",
-				needs.node,
-				`${needs.owner} uses ${short(needs.node.getText())} of another library, so experimentalDecorators and emitDecoratorMetadata stay in tsconfig.json.`,
-				"Nothing to do: v5's decorators work with both settings.",
-			);
+		return found;
+	}
+
+	private legacyFinding(needs: { owner: Class; node: TS.Decorator }): void {
+		const { p } = this;
+		const isV4 = p
+			.decorators(needs.owner)
+			.some((one) => one.node === needs.node && one.origin.api === "v4");
+		this.reporter(undefined)(
+			"changed",
+			"legacy-decorators",
+			needs.node,
+			`${p.name(needs.owner)} uses ${short(needs.node.getText())} of ${isV4 ? "v4" : "another library"}, so experimentalDecorators and emitDecoratorMetadata stay in tsconfig.json.`,
+			"Nothing to do: v5's decorators work with both settings.",
+		);
 	}
 
 	// ── The report ─────────────────────────────────────────────────────
@@ -857,7 +1003,9 @@ class Upgrade {
 					a.line - b.line ||
 					a.rule.localeCompare(b.rule),
 			);
-		const changed = [...this.edits]
+		const isSubset =
+			chosen.length < this.slices.length && this.slices.length > 0;
+		const changed = [...this.edits, ...this.fileEdits]
 			.map(([file, edits]) => ({
 				path: p.path(file),
 				text: file.text,
@@ -867,29 +1015,103 @@ class Upgrade {
 		const joined = (lines: ReadonlyArray<string>): string =>
 			lines.join("").replace(/\r?\n$/, "");
 		const ok = !findings.some(({ level }) => level === "blocked");
+		const created = [...this.created].map(([file, text]) => ({
+			path: relative(p.root, file),
+			text,
+		}));
+		const plan =
+			ok && !isSubset && changed.length > 0
+				? this.writePlan(changed, created)
+				: undefined;
 		return {
 			json: {
 				version: 1,
-				mode: "dry-run",
+				mode: this.options.write ? "write" : "dry-run",
 				ok,
 				modules,
 				findings,
-				changes: changed.map(({ path, hunks }) => ({
-					file: path,
-					edits: hunks.map((hunk) => ({
-						line: hunk.line,
-						old: joined(hunk.old),
-						new: joined(hunk.new),
+				changes: [
+					...changed.map(({ path, hunks }) => ({
+						file: path,
+						edits: hunks.map((hunk) => ({
+							line: hunk.line,
+							old: joined(hunk.old),
+							new: joined(hunk.new),
+						})),
 					})),
-				})),
-				next: ok ? [] : [this.command()],
+					...created.map(({ path, text }) => ({
+						file: path,
+						created: true as const,
+						edits: [{ line: 1, old: "", new: joined([text]) }],
+					})),
+				],
+				...(this.options.write && { written: [] }),
+				next: plan
+					? [`${this.command()} --write`]
+					: ok
+						? []
+						: [this.command()],
 			},
 			routes: new Map(
 				chosen.map((slice) => [slice.name, slice.routes.length]),
 			),
-			diffs: changed.map(({ path, text, hunks }) =>
-				unified(path, text, hunks),
-			),
+			diffs: [
+				...changed.map(({ path, text, hunks }) =>
+					unified(path, text, hunks),
+				),
+				...created.map(({ path, text }) => {
+					const [, , ...rest] = unified(path, "", [
+						{
+							line: 1,
+							old: [],
+							new: text.match(/[^\n]*\n/g) ?? [],
+						},
+					]);
+					return ["--- /dev/null", `+++ b/${path}`, ...rest];
+				}),
+			],
+			hasFormat: this.ownFiles.hasScript("format"),
+			...(plan && { plan }),
+		};
+	}
+
+	/** Sources first: package.json and the settings are last to say "v5". */
+	private writePlan(
+		changed: ReadonlyArray<{ path: string; text: string }>,
+		created: ReadonlyArray<{ path: string; text: string }>,
+	): WritePlan {
+		const { p } = this;
+		const after = new Map(
+			[...this.edits, ...this.fileEdits].map(([file, edits]) => [
+				p.path(file),
+				edits.apply(),
+			]),
+		);
+		const own = new Set(
+			[...this.fileEdits.keys()].map((file) => p.path(file)),
+		);
+		const files = changed
+			.map(({ path, text }) => ({
+				path,
+				before: text,
+				after: after.get(path)!,
+			}))
+			.sort((a, b) => Number(own.has(a.path)) - Number(own.has(b.path)));
+		return {
+			root: p.root,
+			files: [
+				...created.map(({ path, text }) => ({ path, after: text })),
+				...files,
+			],
+			...(this.isWhole && {
+				v4Entry: { sourceRoot: p.sourceRoot, entryPoint: p.entryPoint },
+			}),
+			app: join(p.sourceRoot, "app.ts"),
+			// One an earlier run wrote, where this one only cleans up.
+			env:
+				created[0]?.path ??
+				(this.isWhole ? undefined : join(p.sourceRoot, "env.ts")),
+			needsMicro: this.isWhole,
 		};
 	}
 

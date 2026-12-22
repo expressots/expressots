@@ -91,10 +91,10 @@ exports[`several modules prints one JSON object, exits 1, and writes nothing 1`]
     },
     {
       "file": "test/app.check.ts",
-      "fix": "Nothing to do in v4. After the upgrade the application is the value \`app\`, not the class App.",
+      "fix": "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).",
       "level": "changed",
       "line": 4,
-      "message": "This test starts the v4 application with createTestApp(App).",
+      "message": "This test starts the v4 application with createTestApp(App). When the application moves it gets the value \`app\`, and its assertions stay.",
       "rule": "v4-test",
     },
   ],
@@ -176,8 +176,8 @@ CHANGED  src/user/user.controller.ts:20  param-type
   Fix: To choose the answer yourself, declare it \`string\` and convert it in UserController.rename.
 
 CHANGED  test/app.check.ts:4  v4-test
-  This test starts the v4 application with createTestApp(App).
-  Fix: Nothing to do in v4. After the upgrade the application is the value \`app\`, not the class App.
+  This test starts the v4 application with createTestApp(App). When the application moves it gets the value \`app\`, and its assertions stay.
+  Fix: Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).
 
 What the ready modules become. It compiles:
 

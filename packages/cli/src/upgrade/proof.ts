@@ -25,11 +25,15 @@ export interface NewError {
 export function newErrors(
 	p: Project,
 	edits: ReadonlyMap<TS.SourceFile, FileEdits>,
+	/** Files that are not there yet, by name. */
+	created: ReadonlyMap<string, string> = new Map(),
+	/** The project's settings, where these change too. */
+	options?: TS.CompilerOptions,
 ): Array<NewError> {
 	const { ts } = p;
-	const texts = new Map<string, string>();
+	const texts = new Map(created);
 	for (const [file, edit] of edits) texts.set(file.fileName, edit.apply());
-	const after = p.programWith(texts);
+	const after = p.programWith(texts, options);
 	const found: Array<NewError> = [];
 	for (const file of p.files) {
 		const now = after.getSourceFile(file.fileName);

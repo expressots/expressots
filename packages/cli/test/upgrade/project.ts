@@ -56,6 +56,8 @@ const source = (file: string): Array<string> => [
 	path.join(PACKAGES, file).split(path.sep).join("/"),
 ];
 const SOURCES = {
+	"@expressots/micro/node": source("micro/src/node/index.ts"),
+	"@expressots/micro/middleware": source("micro/src/middleware/index.ts"),
 	"@expressots/core": source("core/src/index.ts"),
 	"@expressots/core/next": source("core/src/next/index.ts"),
 	"@expressots/adapter-express": source("adapter-express/src/index.ts"),
@@ -118,7 +120,8 @@ export function project(
 		fs.symlinkSync(fs.realpathSync(target), at, "junction");
 	};
 	link("@expressots/core", CORE);
-	link("@expressots/adapter-express", path.join(PACKAGES, "adapter-express"));
+	for (const name of ["adapter-express", "micro", "shared"])
+		link(`@expressots/${name}`, path.join(PACKAGES, name));
 	for (const name of ["zod", "typescript", "class-validator"])
 		link(name, path.join(CORE, "node_modules", name));
 	return root;
