@@ -23,7 +23,8 @@
     "release": "node scripts/release/index.mjs",
     "prepare": "husky",
     "release:report": "node scripts/release/index.mjs --report-only",
-    "pack:local": "turbo run build && node scripts/pack-local.mjs"
+    "pack:local": "turbo run build && node scripts/pack-local.mjs",
+    "try-v5": "node scripts/try-v5.mjs"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.0",
