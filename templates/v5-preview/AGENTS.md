@@ -14,6 +14,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 - **Every route needs a caller** (`guards: [requireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
 - To read `principal`, the route names a guard: `guards: [requireAuth<Account>()]` or `Roles.require<Account>("admin")`. Without one it does not compile.
 - CORS and security headers: `createApp(..., { middleware: [cors({ origin: "https://app.example.com" }), secureHeaders()] })`, both from `@expressots/micro/middleware`. Not on a route: a preflight matches none. Options have the names of the `cors` package and helmet; `origin` is required, HSTS and CSP are off until given a value.
+- Access log: `requestLog()`, same import, first in `middleware`. In production it, errors and the start are one line of JSON each; there is no logger to inject.
 - Rate limit: on sign-in routes only, `@POST("/sign-in", { public: true, middleware: [rateLimit()] })`, from `@expressots/micro/node`: 100 requests a minute per client, then 429. Behind a proxy, `serve(app, { port, trustProxy: 1 })` (how many proxies), or all clients share one limit. `clientAddress(request)`, same import, is the caller's IP.
 - Do not keep state in a controller's fields: it is one frozen instance for all requests, and a mutable array, object, `Map` or `Set` in a field stops the start (EXP1010). Use a local variable or a provider.
 - Side effects (connecting to a database) go in `bootstrap()`, not a constructor, and are undone in `shutdown()`: `serve()` runs it on SIGTERM and SIGINT, so write no signal handler. A secret never gets a fallback value. The demo reads its two there: `src/auth/token.authenticator.ts`, `ADMIN_TOKEN` and `MEMBER_TOKEN` (`.env`, at least 32 bytes each).
@@ -57,6 +58,6 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 | EXP2008 | 502: the sign-in provider failed                                       | Do what `detail` says: usually the client secret or the callback URL                        |
 | EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`                                                     |
 | EXP4003 | 503: `bootstrap()` failed                                              | Fix the logged error and restart                                                            |
-| EXP4006 | Wrong option: `cors()`, `secureHeaders()`, `rateLimit()`, `serve()`    | Do what the message's `Fix` says                                                            |
+| EXP4006 | Wrong option: `serve()` or a middleware such as `cors()`               | Do what the message's `Fix` says                                                            |
 | EXP4007 | A test asked a v5 test application for what it does not have           | Follow its `Fix:` line: usually `mockProviders`                                             |
 | EXP4008 | An environment variable is missing or wrong                            | Set the variables it names in `.env` or the platform, as `src/env.ts` asks                  |

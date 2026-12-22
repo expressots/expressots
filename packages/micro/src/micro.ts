@@ -7,6 +7,7 @@
 import {
   adapterHooks,
   clientAddress,
+  ENVIRONMENT,
   EXPLAIN_ERROR,
   PARSED_URL,
   READ_BODY,
@@ -14,6 +15,7 @@ import {
   UNMATCHED,
   type AdapterRequest,
 } from "./adapter-hooks.js";
+import { environmentOf, log, requestFields } from "./log.js";
 import {
   errorTypeUri,
   HttpError,
@@ -148,9 +150,10 @@ export interface MicroOptions {
   /**
    * The environment, which decides what an error response tells. Outside
    * `"production"` a 404 lists the closest routes and an unexpected error's
-   * message is sent. Defaults to `NODE_ENV`. Where it is not set, that is
-   * `"development"` on Node, Bun and Deno, as in the rest of the framework,
-   * and `"production"` on Cloudflare Workers and runtimes with no `process`.
+   * message is sent, and logs are text, not JSON. Defaults to `NODE_ENV`.
+   * Where it is not set, that is `"development"` on Node, Bun and Deno, as in
+   * the rest of the framework, and `"production"` on Cloudflare Workers and
+   * runtimes with no `process`.
    */
   environment?: string;
   /**
@@ -349,53 +352,7 @@ async function readBody(
   return form ? fieldsOf(new URLSearchParams(text)) : text;
 }
 
-/**
- * The environment an application runs in: the one it names, else `NODE_ENV`,
- * else what the runtime means. `createApp()` in `@expressots/core/next` asks
- * it too, so the two cannot differ.
- * @internal
- */
-export function environmentOf(named?: string): string {
-  if (named) return named;
-  const runtime = globalThis as {
-    process?: { env?: Record<string, string | undefined> };
-    navigator?: { userAgent?: string };
-  };
-  const env = runtime.process?.env;
-  if (env?.NODE_ENV) return env.NODE_ENV;
-  // Neither a Worker nor a Lambda function has NODE_ENV unless one is
-  // configured, and a deployed one is production. Elsewhere an unset
-  // NODE_ENV means development. The same rule as isProductionEnvironment()
-  // in core.
-  if (env?.AWS_LAMBDA_FUNCTION_NAME) return "production";
-  if (runtime.navigator?.userAgent === "Cloudflare-Workers") return "production";
-  return runtime.process ? "development" : "production";
-}
-
 const REQUEST = /* @__PURE__ */ Symbol("request");
-
-/**
- * What handlers get as `ctx`. A class, so that `clientAddress` is a getter
- * they all share: a request that does not read it makes nothing for it.
- */
-class Context<TEnv> implements RouteContext<TEnv> {
-  readonly [REQUEST]: Request;
-  params: Record<string, string> = {};
-  state: Record<string, unknown> = {};
-  constructor(
-    request: Request,
-    public url: URL,
-    public query: Query,
-    public env: TEnv,
-    public waitUntil: RouteContext["waitUntil"],
-    public body: RouteContext["body"],
-  ) {
-    this[REQUEST] = request;
-  }
-  get clientAddress(): string | undefined {
-    return clientAddress(this[REQUEST]);
-  }
-}
 
 /**
  * Create a micro application.
@@ -413,7 +370,36 @@ class Context<TEnv> implements RouteContext<TEnv> {
  */
 export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv> {
   const prefix = joinPath(options.globalPrefix ?? "", "");
-  const production = environmentOf(options.environment) === "production";
+  const { environment } = options;
+  const production = environmentOf(environment) === "production";
+
+  /**
+   * What handlers get as `ctx`. A class, so that
+   * `clientAddress` and the environment are getters every request shares:
+   * one that reads neither makes nothing for them.
+   */
+  class Context implements RouteContext<TEnv> {
+    readonly [REQUEST]: Request;
+    params: Record<string, string> = {};
+    state: Record<string, unknown> = {};
+    constructor(
+      request: Request,
+      public url: URL,
+      public query: Query,
+      public env: TEnv,
+      public waitUntil: RouteContext["waitUntil"],
+      public body: RouteContext["body"],
+    ) {
+      this[REQUEST] = request;
+    }
+    get clientAddress(): string | undefined {
+      return clientAddress(this[REQUEST]);
+    }
+    get [ENVIRONMENT](): string | undefined {
+      return environment;
+    }
+  }
+
   const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
   const stack: Array<Layer<TEnv>> = [];
   const index = new RouteIndex();
@@ -481,14 +467,24 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         error = thrown;
       }
     }
-    const problem = problemFromError(error, {
-      instance: ctx.url.pathname,
-      exposeUnexpected: !production,
-    });
-    if (problem.status >= 500) {
-      console.error("[micro] Unhandled error in %s %s", request.method, ctx.url.pathname, error);
+    const respond = (failure: unknown): Response => {
+      const problem = problemFromError(failure, {
+        instance: ctx.url.pathname,
+        exposeUnexpected: !production,
+      });
+      const response = problemResponse(problem);
+      if (problem.status >= 500) {
+        const at = requestFields(request.method, ctx.url.pathname);
+        log(environment, "error", `Unhandled error in ${at.method} ${at.path}`, { ...at, error });
+      }
+      return response;
+    };
+    try {
+      return respond(error);
+    } catch {
+      // Reading the error threw, or its details are not JSON.
+      return respond(undefined);
     }
-    return problemResponse(problem);
   };
 
   const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
@@ -497,14 +493,18 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const pathname = url.pathname;
     const method = request.method.toUpperCase();
     let body: Promise<unknown> | undefined;
-    const ctx = new Context<TEnv>(
+    const ctx = new Context(
       request,
       url,
       url.search === "" ? {} : fieldsOf(url.searchParams),
       env as TEnv,
       (promise) => {
         if (executionContext) executionContext.waitUntil(promise);
-        else promise.catch((error) => console.error("[micro] waitUntil promise failed", error));
+        else {
+          promise.catch((error) =>
+            log(environment, "error", "A waitUntil() promise failed", { error }),
+          );
+        }
       },
       <T>() => (body ??= readBody(request, maxBodySize, hooks)) as Promise<T>,
     );
@@ -593,7 +593,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         layer.kind === "route" ? { method: layer.method, path: layer.compiled.path } : [],
       ),
 
-    handler,
+    handler: Object.assign(handler, { [ENVIRONMENT]: environment }),
   };
   return app;
 }
