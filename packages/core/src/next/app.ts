@@ -6,6 +6,7 @@
  */
 
 import {
+  environmentOf,
   micro,
   PROBLEM_JSON,
   type FetchHandler,
@@ -61,7 +62,12 @@ export interface CreateAppOptions {
   prefix?: string;
   /** micro middleware for every request, in order, before the routes. */
   middleware?: ReadonlyArray<Middleware>;
-  /** As micro's: decides what an error response tells. Defaults from `NODE_ENV`. */
+  /**
+   * As micro's: decides what an error response tells. Defaults to `NODE_ENV`;
+   * unset, that is production on Workers and Lambda and development elsewhere.
+   * Why the application did not start is sent only when this, or `NODE_ENV`,
+   * says `"development"`.
+   */
   environment?: string;
   /** The largest body read, in bytes, as micro's. Defaults to 1 MiB. */
   maxBodySize?: number;
@@ -348,10 +354,7 @@ export function createApp<Env = unknown>(
   const { process } = globalThis as {
     process?: { env?: Record<string, string | undefined> };
   };
-  const production =
-    (options.environment ||
-      (process?.env?.NODE_ENV ?? (process ? "development" : "production"))) ===
-    "production";
+  const production = environmentOf(options.environment) === "production";
 
   // Providers by token, each listed once, with the module that lists it.
   const providers = new Map<
@@ -780,7 +783,12 @@ export function createApp<Env = unknown>(
       "[expressots] The application did not start: bootstrap() failed.",
       error,
     );
-    const message = error instanceof Error ? error.message : String(error);
+    // The error often quotes a connection string, so it is sent only where
+    // someone said "development": an unset NODE_ENV is a guess.
+    const detail =
+      (options.environment || process?.env?.NODE_ENV) === "development"
+        ? `: ${error instanceof Error ? error.message : String(error)}`
+        : ". The error is in its log.";
     return micro<Env>({ environment: options.environment }).use(
       ...(options.middleware ?? []),
       (_request, ctx) =>
@@ -789,7 +797,7 @@ export function createApp<Env = unknown>(
             undefined,
             "Service Unavailable",
             503,
-            `The application did not start${production ? "." : `: ${message}`}`,
+            `The application did not start${detail}`,
             ctx.url.pathname,
             "EXP4003",
           ),

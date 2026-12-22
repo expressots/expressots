@@ -104,7 +104,7 @@ A header the handler sets on its own `Response` stays, for example a policy with
 
 Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; outside production the document lists the closest routes in `suggestions`. An `HttpError`, or an error carrying a 4xx `status`, keeps its status and message. Anything else is a 500 with code `EXP2002`, and its message is sent outside production only.
 
-The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node, Bun and Deno, as in the rest of ExpressoTS, and `"production"` on Cloudflare Workers, which have no `NODE_ENV`. `micro({ environment })` sets it explicitly.
+The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node, Bun and Deno, as in the rest of ExpressoTS, and `"production"` on Cloudflare Workers and AWS Lambda, which have no `NODE_ENV`. `micro({ environment })` sets it explicitly. `createApp()` in `@expressots/core/next` follows the same rule, and says why it did not start (503, `EXP4003`) only when `environment` or `NODE_ENV` is `"development"`.
 
 `app.setErrorHandler((error, request, ctx) => ...)` answers errors your way. When it returns nothing, the problem document is sent.
 

@@ -1,4 +1,5 @@
 export {
+  environmentOf,
   micro,
   type ErrorHandler,
   type ExecutionContextLike,

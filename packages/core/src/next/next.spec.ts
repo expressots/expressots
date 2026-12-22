@@ -475,7 +475,7 @@ describe("the v5 application's life", () => {
     expect(first.status).toBe(503);
     expect(await first.json()).toMatchObject({
       title: "Service Unavailable",
-      detail: "The application did not start.",
+      detail: "The application did not start. The error is in its log.",
       errorCode: "EXP4003",
     });
     expect(second.status).toBe(503);

@@ -333,19 +333,25 @@ async function readBody(
   return form ? fieldsOf(new URLSearchParams(text)) : text;
 }
 
-function environmentOf(options: MicroOptions): string {
-  if (options.environment) return options.environment;
+/**
+ * The environment an application runs in: the one it names, else `NODE_ENV`,
+ * else what the runtime means. `createApp()` in `@expressots/core/next` asks
+ * it too, so the two cannot differ.
+ * @internal
+ */
+export function environmentOf(named?: string): string {
+  if (named) return named;
   const runtime = globalThis as {
     process?: { env?: Record<string, string | undefined> };
     navigator?: { userAgent?: string };
   };
-  const named = runtime.process?.env?.NODE_ENV;
-  if (named) return named;
+  const env = runtime.process?.env;
+  if (env?.NODE_ENV) return env.NODE_ENV;
   // Neither a Worker nor a Lambda function has NODE_ENV unless one is
   // configured, and a deployed one is production. Elsewhere an unset
   // NODE_ENV means development. The same rule as isProductionEnvironment()
   // in core.
-  if (runtime.process?.env?.AWS_LAMBDA_FUNCTION_NAME) return "production";
+  if (env?.AWS_LAMBDA_FUNCTION_NAME) return "production";
   if (runtime.navigator?.userAgent === "Cloudflare-Workers") return "production";
   return runtime.process ? "development" : "production";
 }
@@ -366,7 +372,7 @@ function environmentOf(options: MicroOptions): string {
  */
 export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv> {
   const prefix = joinPath(options.globalPrefix ?? "", "");
-  const production = environmentOf(options) === "production";
+  const production = environmentOf(options.environment) === "production";
   const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
   const stack: Array<Layer<TEnv>> = [];
   const index = new RouteIndex();
