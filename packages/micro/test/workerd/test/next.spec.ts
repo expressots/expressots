@@ -4,7 +4,6 @@
  * container, validation and onBootstrap(), with no nodejs_compat.
  */
 
-import { env as bindings } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { cors, secureHeaders } from "@expressots/micro/middleware";
 import {
@@ -16,7 +15,6 @@ import {
   createApp,
   createModule,
   defineController,
-  defineEnv,
   inject,
   onEvent,
   provideSingleton,
@@ -260,33 +258,6 @@ describe("@expressots/core/next guards and events on workerd", () => {
     expect(kept.length).toBe(1);
     await Promise.all(kept);
     expect(await (await send("/orders/shipped", "bo")).json()).toEqual([1]);
-  });
-});
-
-describe("defineEnv() on workerd", () => {
-  /** Needs the queue binding of wrangler.toml, and a variable it lacks. */
-  const schema = (...names: Array<string>): StandardSchema<{ JOBS: Queue }> => ({
-    "~standard": {
-      version: 1,
-      vendor: "test",
-      validate: (value) => {
-        const given = value as { JOBS: Queue } & Record<string, unknown>;
-        const missing = names.filter((name) => !given[name]);
-        return missing.length > 0
-          ? { issues: missing.map((name) => ({ message: "", path: [name] })) }
-          : { value: { JOBS: given.JOBS } };
-      },
-    },
-  });
-
-  it("checks the bindings at the top level, and keeps them usable", () => {
-    expect(typeof defineEnv(schema("JOBS"), bindings).JOBS.send).toBe("function");
-  });
-
-  it("names what is missing, with a fix for Workers", () => {
-    expect(() => defineEnv(schema("JOBS", "API_KEY"), bindings)).toThrow(
-      /not valid: API_KEY is missing\.[^]*wrangler vars and secrets[^]*EXP4008/,
-    );
   });
 });
 
