@@ -555,7 +555,9 @@ describe("expressots openapi, end to end", () => {
 			"name: z.string()",
 			"name: z.string().default(process.env.API_KEY!)",
 		);
-		const result = run([], { API_KEY: "k-123456789" });
+		// As a project keeps it: the loader reads .env.
+		fs.writeFileSync(path.join(dir, ".env"), "API_KEY=k-123456789\n");
+		const result = run([]);
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(
 			"The body schema of POST /api/users holds the value of API_KEY",

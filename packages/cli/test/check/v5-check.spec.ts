@@ -100,6 +100,35 @@ describe("v5 check helpers", () => {
 		).toBe("bun");
 	});
 
+	it("passes the project's .env, only when there is one", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-env-"));
+		const sub = path.join(root, "src");
+		const flags = (runtime: "node" | "bun", cwd: string) =>
+			buildV5LoadCommand(runtime, "./app.ts", "check", cwd).args.slice(
+				0,
+				-3,
+			);
+		try {
+			fs.mkdirSync(sub);
+			fs.writeFileSync(path.join(root, "expressots.config.ts"), "");
+			expect(flags("node", root)).toEqual([]);
+			expect(flags("bun", sub)).toEqual([]);
+
+			fs.writeFileSync(path.join(root, ".env"), "");
+			// Not the .env of the folder the command runs in: `dev` reads
+			// the project's.
+			fs.writeFileSync(path.join(sub, ".env"), "");
+			const above = `--env-file=${path.join("..", ".env")}`;
+			expect(flags("node", root)).toEqual(["--env-file=.env"]);
+			expect(flags("node", sub)).toEqual([above]);
+			// Bun reads the .env of the folder it runs in by itself.
+			expect(flags("bun", root)).toEqual([]);
+			expect(flags("bun", sub)).toEqual([above]);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
 	it("says what passed, and prints a failure once", () => {
 		expect(
 			describeV5Pass({
@@ -228,12 +257,18 @@ export class Users {
 export const app = createApp(createModule([Users]), { prefix: "/api" });
 `;
 
-	const run = (...args: Array<string>) =>
+	const run = (...args: Array<string>) => runIn({}, ...args);
+
+	const runIn = (
+		{ cwd = dir, env = {} }: { cwd?: string; env?: NodeJS.ProcessEnv },
+		...args: Array<string>
+	) =>
 		spawnSync(process.execPath, [CLI, ...args], {
-			cwd: dir,
+			cwd,
 			encoding: "utf8",
 			env: {
 				...process.env,
+				...env,
 				PATH: `${BIN}${path.delimiter}${process.env.PATH ?? ""}`,
 			},
 			timeout: 60_000,
@@ -348,5 +383,82 @@ export const app = createApp(createModule([Users]), { prefix: "/api" });
 		const description = JSON.parse(json.stdout.trim());
 		expect(description.version).toBe(1);
 		expect(description.routes).toHaveLength(2);
+	});
+
+	describe("with an app.ts that checks its environment", () => {
+		const SECRET = "s3cret-from-dotenv";
+
+		beforeEach(() => {
+			fs.appendFileSync(
+				path.join(dir, "src", "app.ts"),
+				`if (!process.env.API_KEY) throw new Error("API_KEY is missing");
+if (process.env.API_KEY === "${SECRET}-wrong") throw new Error("API_KEY is wrong");
+`,
+			);
+		});
+
+		const writeEnv = (value: string): void =>
+			fs.writeFileSync(path.join(dir, ".env"), `API_KEY=${value}\n`);
+
+		it.each([["check"], ["inspect"]])(
+			"%s passes with a good .env, and prints none of it",
+			(command) => {
+				writeEnv(SECRET);
+				for (const flags of [[], ["--json"]]) {
+					const result = run(command, ...flags);
+					expect(result.status).toBe(0);
+					expect(result.stdout + result.stderr).not.toContain(SECRET);
+				}
+			},
+		);
+
+		it.each([["check"], ["inspect"]])(
+			"%s fails on a wrong value in .env, without printing it",
+			(command) => {
+				writeEnv(`${SECRET}-wrong`);
+				const result = run(command, "--json");
+				expect(result.status).toBe(1);
+				expect(JSON.parse(result.stdout.trim()).error.summary).toBe(
+					"API_KEY is wrong",
+				);
+				expect(result.stdout + result.stderr).not.toContain(SECRET);
+			},
+		);
+
+		it.each([["check"], ["inspect"]])(
+			"%s without a .env reports the application's error alone",
+			(command) => {
+				const text = run(command);
+				expect(text.status).toBe(1);
+				expect(text.stderr.trim()).toBe(
+					"Check failed: API_KEY is missing",
+				);
+				const json = run(command, "--json");
+				expect(JSON.parse(json.stdout.trim()).error).toEqual({
+					name: "Error",
+					summary: "API_KEY is missing",
+					message: "API_KEY is missing",
+				});
+				expect(json.stderr).toBe("");
+			},
+		);
+
+		it("lets a variable already set win over .env", () => {
+			writeEnv(`${SECRET}-wrong`);
+			const result = runIn({ env: { API_KEY: "shell" } }, "check");
+			expect(result.status).toBe(0);
+		});
+
+		it("reads the project's .env from a subfolder, with --app", () => {
+			writeEnv(SECRET);
+			const result = runIn(
+				{ cwd: path.join(dir, "src") },
+				"check",
+				"--app",
+				"./app.ts",
+			);
+			expect(result.stderr).toBe("");
+			expect(result.status).toBe(0);
+		});
 	});
 });

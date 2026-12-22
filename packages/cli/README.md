@@ -66,6 +66,13 @@ installed; otherwise they use Node (`tsx` in dev). Override per invocation with
 and other development features stay off. Another explicit value, such as
 `NODE_ENV=staging`, is kept; `development` is not.
 
+### Checking a v5 preview project
+
+`expressots check`, `inspect` and `openapi` load `src/app.ts` (or `--app <file>`)
+without starting it. As the template's `dev` script does, they read the project's
+`.env`, the one beside `expressots.config.ts`; a variable already set in the
+shell wins.
+
 ### OpenAPI
 
 `expressots openapi` writes an OpenAPI 3.1 document to `openapi.json` (`--out`,

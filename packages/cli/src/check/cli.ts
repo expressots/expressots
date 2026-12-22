@@ -13,7 +13,7 @@
 import chalk from "chalk";
 import type { CommandModule } from "yargs";
 import { existsSync } from "fs";
-import { join } from "path";
+import { dirname, join, relative } from "path";
 import Compiler from "../utils/compiler";
 import { RUNTIMES, RUNTIME_ENV, resolveRuntime } from "../utils/runtime";
 import { runCheck, supportsCheckRuns, type CheckOutcome } from "./run-check";
@@ -32,8 +32,25 @@ export type V5LoadMode = "check" | "inspect" | "openapi";
 export const DEFAULT_V5_APP = "app";
 
 /**
+ * The project's `.env`, relative to `cwd`, or `undefined` without one. It
+ * is the one beside `expressots.config.ts`, at `cwd` or above: package
+ * scripts such as `dev` run there, wherever they are called from.
+ */
+function projectEnvFile(cwd: string): string | undefined {
+	let root = cwd;
+	while (!existsSync(join(root, "expressots.config.ts"))) {
+		const parent = dirname(root);
+		if (parent === root) return undefined;
+		root = parent;
+	}
+	const file = join(root, ".env");
+	return existsSync(file) ? relative(cwd, file) : undefined;
+}
+
+/**
  * The program and arguments that load a v5 application without running
- * `main.ts`: the CLI's loader, run by `tsx` or Bun in the project.
+ * `main.ts`: the CLI's loader, run by `tsx` or Bun in the project, with
+ * the project's `.env`. A variable that is already set wins over the file.
  */
 export function buildV5LoadCommand(
 	runtime: "node" | "bun",
@@ -42,8 +59,16 @@ export function buildV5LoadCommand(
 	cwd: string = process.cwd(),
 ): { command: string; args: Array<string> } {
 	const loader = join(__dirname, "v5-loader.js");
-	if (runtime === "bun")
-		return { command: "bun", args: [loader, appFile, mode] };
+	const envFile = projectEnvFile(cwd);
+	// Not --env-file-if-exists: Node 22.0 to 22.8 refuse it, and the others
+	// print a notice when there is no file.
+	const envArgs = envFile ? [`--env-file=${envFile}`] : [];
+	if (runtime === "bun") {
+		// In the project folder Bun reads .env, .env.local and the like by
+		// itself, as in `dev`; the flag would turn the others off.
+		const bunArgs = envFile === ".env" ? [] : envArgs;
+		return { command: "bun", args: [...bunArgs, loader, appFile, mode] };
+	}
 	// The project's own tsx, so a global `expressots` works outside npm
 	// scripts too; else whatever tsx is on PATH.
 	const local = join(
@@ -54,7 +79,7 @@ export function buildV5LoadCommand(
 	);
 	return {
 		command: existsSync(local) ? local : "tsx",
-		args: [loader, appFile, mode],
+		args: [...envArgs, loader, appFile, mode],
 	};
 }
 
