@@ -22,6 +22,10 @@ function operations(document: Json): Map<string, Json> {
 	return out;
 }
 
+/** How many routes a document shows. */
+export const countOperations = (document: Json): number =>
+	operations(document).size;
+
 /** One line per difference, in the words of the committed document's reader. */
 export function diffV5Documents(committed: Json, current: Json): Array<string> {
 	const lines: Array<string> = [];

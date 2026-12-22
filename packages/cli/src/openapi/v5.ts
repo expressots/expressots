@@ -14,7 +14,7 @@ import {
 	listIncomplete,
 	type DescribedApp,
 } from "./v5-document";
-import { diffV5Documents } from "./v5-drift";
+import { countOperations, diffV5Documents } from "./v5-drift";
 
 export interface V5OpenApiOptions {
 	out: string;
@@ -112,7 +112,7 @@ export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 	const out = resolve(process.cwd(), options.out);
 	mkdirSync(dirname(out), { recursive: true });
 	writeFileSync(out, `${JSON.stringify(document, null, 2)}\n`, "utf8");
-	const shown = app.routes.length;
+	const shown = countOperations(document);
 	console.log(
 		chalk.green(
 			`\u2714 Wrote ${options.out}: ${shown} route${shown === 1 ? "" : "s"}.`,
