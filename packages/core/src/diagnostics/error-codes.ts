@@ -171,6 +171,12 @@ export const frameworkErrorCodes = {
       "A test asked createTestApp() or its result for something a v5 application does not have, such as an HTTP server or a provider replaced after the start.",
     preview: true,
   },
+  EXP4008: {
+    title: "Environment is not valid",
+    summary:
+      "defineEnv() found environment variables that are missing or that its schema refuses, or it cannot use the schema, so the application does not start.",
+    preview: true,
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**
