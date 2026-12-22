@@ -16,6 +16,10 @@ import {
 import { describeFailure, findApp } from "../../src/check/v5-loader";
 import { formatV5Report } from "../../src/inspect/v5-report";
 
+// The end-to-end tests below start the CLI, and through it tsx, once or
+// twice each: on a busy machine that takes longer than Jest's 5 seconds.
+jest.setTimeout(90_000);
+
 const CLI = path.resolve(__dirname, "../../bin/cli.js");
 const CORE = path.resolve(__dirname, "../../../core");
 const BIN = path.resolve(__dirname, "../../node_modules/.bin");
