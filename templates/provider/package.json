@@ -76,8 +76,6 @@
     "@types/express": "^5.0.0",
     "@types/jest": "30.0.0",
     "@types/node": "22.5.0",
-    "@typescript-eslint/eslint-plugin": "8.61.0",
-    "@typescript-eslint/parser": "8.61.0",
     "eslint": "9.39.2",
     "express": "^5.0.0",
     "husky": "9.1.5",
@@ -87,7 +85,18 @@
     "ts-jest": "29.4.6",
     "ts-node": "^10.9.2",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.61.0"
+    "typescript-eslint": "8.77.0"
+  },
+  "overrides": {
+    "glob": "^14.0.7",
+    "release-it": {
+      "proxy-agent": "^8.0.3",
+      "semver": "^7.8.6",
+      "undici": "^7.30.2"
+    },
+    "test-exclude": {
+      "glob": "^7.2.3"
+    }
   },
   "release-it": {
     "git": {

@@ -20,7 +20,7 @@ expressots new my-app --template application
 npm install
 npm run dev          # tsx --watch on src/api.ts
 npm run build        # tsc to dist/
-npm run prod         # node dist/src/api.js
+npm run prod         # node dist/src/api.js with NODE_ENV=production
 ```
 
 The default app responds on <http://localhost:3000/>.

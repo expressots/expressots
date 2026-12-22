@@ -19,7 +19,7 @@ ExpressoTS v4 application (opinionated layout) with the type-safe Event Bus wire
 ## Commands
 
 - `npm run dev`: dev server with reload.
-- `npm run build` / `npm run prod`: compile to `dist/` and run it.
+- `npm run build` / `npm run prod`: compile to `dist/` and run it with `NODE_ENV=production`.
 - `npm test`, `npm run lint`, `npm run format`.
 - `npx expressots check`: starts the app up to the point of listening and
   exits, status 0 or 1, without opening a port. Run it after changing

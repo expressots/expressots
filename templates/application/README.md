@@ -52,7 +52,7 @@ jest.config.ts                         # Jest + alias mapping
 | -------------------- | ----------------------------------------------------------------------------- |
 | `npm run dev`        | Dev server with hot reload (`expressots dev`).                                |
 | `npm run build`      | Compiles to `dist/`; rewrites `@alias/*` imports to relative paths.           |
-| `npm run prod`       | Runs the compiled output with `node`.                                         |
+| `npm run prod`       | Runs the compiled output with `NODE_ENV=production`: no Studio agent.         |
 | `npm test`           | Jest tests, one worker.                                                       |
 | `npm run test:watch` | Jest in watch mode.                                                           |
 | `npm run test:cov`   | Jest with coverage; same as `npm run coverage`.                               |
@@ -73,6 +73,8 @@ jest.config.ts                         # Jest + alias mapping
 | `development` | `.env` then `.env.local`                                   |
 | `production`  | `.env` then `.env.production` then `.env.production.local` |
 | `test`        | `.env` then `.env.test` then `.env.test.local`             |
+
+A `NODE_ENV` the process was started with wins over one in these files. Started without one, such as with a plain `node dist/src/main.js`, the application runs as in development: the Studio agent starts and records request bodies.
 
 `.env.example` lists the variables the template reads. Copy it to `.env` and adjust. To override the file mapping, pass `loadEnvSync({ files: { production: ".env.prod" } })`.
 
