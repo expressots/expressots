@@ -13,7 +13,10 @@
     "types": ["node", "jest"],
     // test/behaviour.spec.ts imports the package by its name, so the same
     // file can run against the built package on workerd.
-    "paths": { "@expressots/micro": ["./src/index.ts"] }
+    "paths": {
+      "@expressots/micro": ["./src/index.ts"],
+      "@expressots/micro/middleware": ["./src/middleware/index.ts"]
+    }
   },
   "include": ["./src/**/*.ts"],
   "exclude": ["node_modules", "src/**/*.spec.ts", "scripts/**/*"]

@@ -82,6 +82,15 @@ a `Fix:` line above it. Development warnings are off in production and with
   `app.post("/users", validateBody(Schema), (req) => ...)`, with `validateBody`
   from `@expressots/adapter-express`.
 
+## v5 preview: CORS and security headers
+
+`import { cors, secureHeaders } from
+"@expressots/micro/middleware"` and pass them to `createApp(modules, {
+middleware: [cors({ origin: "https://app.example.com" }), secureHeaders()] })`.
+Options have the names of the `cors` package and helmet. `origin` is required;
+`"*"` allows any site, never with credentials. HSTS and CSP are off until given a
+value: `strictTransportSecurity`, `contentSecurityPolicy`.
+
 ## Three mistakes to avoid
 
 1. Leaving `@inject` off a constructor parameter. `expressots dev` runs the code

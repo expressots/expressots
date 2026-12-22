@@ -10,6 +10,7 @@ const config: JestConfigWithTsJest = {
   collectCoverageFrom: ["src/**/*.ts", "!**/*.spec.ts", "!src/**/index.ts"],
   moduleNameMapper: {
     "^@expressots/micro$": "<rootDir>/src/index.ts",
+    "^@expressots/micro/middleware$": "<rootDir>/src/middleware/index.ts",
     "^(\\.{1,2}/.*)\\.js$": "$1",
   },
   transform: {

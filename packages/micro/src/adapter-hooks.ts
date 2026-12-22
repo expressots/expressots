@@ -30,6 +30,24 @@ export const EXPLAIN_ERROR = Symbol.for("expressots.micro.explainError");
  */
 export const UNMATCHED = Symbol.for("expressots.micro.unmatched");
 
+/** A light response's parts while no code has touched it: body, status and headers. */
+export const LIGHT_PARTS = /* @__PURE__ */ Symbol.for("expressots.micro.lightParts");
+
+/**
+ * Set on a request's context by middleware that changes whatever response
+ * the request ends with: a route's, a 404, or an error's, which no `next()`
+ * returns. Applied once, at the end.
+ */
+export const FINISH = Symbol.for("expressots.micro.finish");
+
+/** Changes the response, or gives another in its place. */
+export type FinishResponse = (response: Response) => Response;
+
+/** A context as {@link FINISH} extends it. */
+export interface FinishedContext {
+  [FINISH]?: FinishResponse;
+}
+
 /** A body the adapter reads from its source. */
 export interface DirectBody {
   /** The `Content-Type` header, or `""`. */

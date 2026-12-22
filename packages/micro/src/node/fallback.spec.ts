@@ -6,6 +6,7 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { micro, type MicroApp } from "../micro";
+import { cors, secureHeaders } from "../middleware";
 import { serve, type Fallback, type ServeOptions } from "./index";
 
 const agentConstructor = jest.fn();
@@ -102,6 +103,31 @@ describe.each([{ lightweight: true }, { lightweight: false }])(
       expect((await exchange(on, "/users/7", { method: "DELETE" })).headers["x-served-by"]).toBe(
         "v4",
       );
+    });
+
+    it("answers preflights for both with cors(), and leaves the fallback's headers to it", async () => {
+      const app = micro()
+        .use(cors({ origin: "https://app.example.com" }), secureHeaders())
+        .get("/users", () => ({ ok: true }));
+      const on = await start(app, v4, mode);
+      const origin = "https://app.example.com";
+      const own = await exchange(on, "/users", { headers: { origin } });
+      expect(own.headers).toMatchObject({
+        "access-control-allow-origin": origin,
+        "x-frame-options": "SAMEORIGIN",
+      });
+      const preflight = await exchange(on, "/orders", {
+        method: "OPTIONS",
+        headers: { origin, "access-control-request-method": "POST" },
+      });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers["access-control-allow-origin"]).toBe(origin);
+      const old = await exchange(on, "/orders", { ...JSON_POST, body: "{}" });
+      expect(JSON.parse(old.body)).toEqual({ method: "POST", url: "/orders", body: "{}" });
+      expect(old.headers["x-served-by"]).toBe("v4");
+      expect(old.headers).not.toHaveProperty("access-control-allow-origin");
+      expect(old.headers).not.toHaveProperty("x-frame-options");
+      expect(logged).not.toHaveBeenCalled();
     });
 
     it("gives the fallback Node's own request, its body unread", async () => {

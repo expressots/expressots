@@ -4,9 +4,9 @@ import { defineConfig } from "vitest/config";
 
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
 
-// Two suites run inside workerd against the built ESM package, which is what
+// These suites run inside workerd against the built ESM package, which is what
 // a Worker project installs:
-// - ../behaviour.spec.ts, the file Jest runs on Node;
+// - ../behaviour.spec.ts and ../middleware.spec.ts, the files Jest runs on Node;
 // - test/bindings.spec.ts, the adapter's bindings acceptance suite, against
 //   src/worker.ts, the same Worker built on @expressots/micro;
 // - test/next.spec.ts, the v5 API from @expressots/core/next, which runs on
@@ -17,12 +17,13 @@ export default defineConfig({
     alias: {
       "@expressots/core/next": here("../../../core/lib/esm/next/index.js"),
       "@expressots/micro/cloudflare": here("../../lib/esm/cloudflare/index.js"),
+      "@expressots/micro/middleware": here("../../lib/esm/middleware/index.js"),
       "@expressots/micro": here("../../lib/esm/index.mjs"),
     },
   },
   test: {
     dir: here(".."),
-    include: ["behaviour.spec.ts", "workerd/test/*.spec.ts"],
+    include: ["behaviour.spec.ts", "middleware.spec.ts", "workerd/test/*.spec.ts"],
     globals: true,
   },
   plugins: [

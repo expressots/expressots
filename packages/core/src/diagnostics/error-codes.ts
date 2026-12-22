@@ -141,6 +141,12 @@ export const frameworkErrorCodes = {
       "A provider's bootstrap() failed, so the application answers no request until it is restarted.",
     preview: true,
   },
+  EXP4006: {
+    title: "Middleware option is not valid",
+    summary:
+      "cors() or secureHeaders() was given an option it cannot use, so the start is refused.",
+    preview: true,
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

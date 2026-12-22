@@ -37,6 +37,16 @@
         "default": "./lib/cjs/cloudflare/index.js"
       }
     },
+    "./middleware": {
+      "import": {
+        "types": "./lib/esm/types/middleware/index.d.ts",
+        "default": "./lib/esm/middleware/index.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/middleware/index.d.ts",
+        "default": "./lib/cjs/middleware/index.js"
+      }
+    },
     "./package.json": "./package.json"
   },
   "typesVersions": {
@@ -46,6 +56,9 @@
       ],
       "cloudflare": [
         "./lib/cjs/types/cloudflare/index.d.ts"
+      ],
+      "middleware": [
+        "./lib/cjs/types/middleware/index.d.ts"
       ]
     }
   },
