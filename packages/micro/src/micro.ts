@@ -77,7 +77,8 @@ export interface RouteContext<TEnv = unknown> {
    * The largest body `body()` reads for this request, in bytes, `0` for any:
    * {@link MicroOptions.maxBodySize} until a middleware or the handler sets
    * another, before it calls `body()`. A body already read is held to a
-   * smaller limit set since, and one already refused stays refused.
+   * smaller limit set since, and one already refused stays refused. NaN or
+   * another value that is no whole number of bytes answers 500, body unread.
    */
   maxBodySize: number;
   /** Values a middleware leaves for the handlers after it. */
@@ -166,7 +167,8 @@ export interface MicroOptions {
   /**
    * The largest body `ctx.body()` reads, in bytes; a larger one is answered
    * with 413. Defaults to 1 MiB. `0` reads any size, which on Workers lets one
-   * request use up the isolate's 128 MB.
+   * request use up the isolate's 128 MB. Anything else that is not a whole
+   * number of bytes, such as NaN, stops the start (EXP4006).
    */
   maxBodySize?: number;
 }
@@ -211,27 +213,34 @@ type Layer<TEnv> =
     };
 
 /**
+ * A response with a body made here: the adapter's own object, given its
+ * hooks, which it writes without building a Fetch `Response`.
+ * @internal
+ */
+export function respond(
+  body: string | null,
+  status: number,
+  headers: Record<string, string>,
+  hooks: AdapterRequest | undefined,
+): Response {
+  return hooks ? hooks[RESPOND](body, status, headers) : new Response(body, { status, headers });
+}
+
+/**
  * Turn what a handler returned into the response. `status` is the route's
  * own, where it declares one: it holds for everything but a `Response`,
  * which has its own. Without one it is 200, or 204 for `undefined`. A status
- * that has no body (204, 205, 304) drops the value. With an adapter's hooks,
- * a plain value becomes the adapter's own response object, which it writes
- * without building a Fetch `Response`.
+ * that has no body (204, 205, 304) drops the value.
  * @internal
  */
 export function toResponse(value: unknown, hooks?: AdapterRequest, status?: number): Response {
   if (value instanceof Response) return value;
   status ??= value === undefined ? 204 : 200;
-  if (value === undefined || status === 204 || status === 205 || status === 304) {
-    return hooks ? hooks[RESPOND](null, status, {}) : new Response(null, { status });
-  }
-  if (typeof value === "string") {
-    // Text, not HTML: a string made from what a caller sent cannot run a script.
-    const headers = { "content-type": "text/plain; charset=utf-8" };
-    return hooks
-      ? hooks[RESPOND](value, status, headers)
-      : new Response(value, { status, headers });
-  }
+  if (value === undefined || status === 204 || status === 205 || status === 304)
+    return respond(null, status, {}, hooks);
+  // Text, not HTML: a string made from what a caller sent cannot run a script.
+  if (typeof value === "string")
+    return respond(value, status, { "content-type": "text/plain; charset=utf-8" }, hooks);
   if (
     value instanceof ReadableStream ||
     value instanceof Blob ||
@@ -240,13 +249,11 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
   ) {
     return new Response(value as BodyInit, { status });
   }
-  if (hooks) {
-    // undefined for a function or a symbol: Response.json() then throws as it always has.
-    const json = JSON.stringify(value);
-    if (json !== undefined)
-      return hooks[RESPOND](json, status, { "content-type": "application/json" });
-  }
-  return Response.json(value, { status });
+  const json = JSON.stringify(value);
+  // undefined for a function or a symbol: Response.json() then throws as it always has.
+  return json === undefined
+    ? Response.json(value)
+    : respond(json, status, { "content-type": "application/json" }, hooks);
 }
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
@@ -275,6 +282,23 @@ function tooLarge(limit: number): HttpError {
 const REQUEST = /* @__PURE__ */ Symbol("request");
 const BODY_SIZE = /* @__PURE__ */ Symbol("bodySize");
 
+/**
+ * Refuse a body limit that is not a whole number of bytes, `least` or more:
+ * NaN, which an unset variable gives, would otherwise compare as no limit.
+ * Reads as core's `FrameworkError`, as `optionError()` does.
+ * @internal
+ */
+export function checkLimit(limit: number, least: 0 | 1, requestedBy: string): void {
+  if (Number.isInteger(limit) && limit >= least) return;
+  const fix = `Use a whole number of bytes${least ? " above 0" : ", or 0 for no limit"}.`;
+  throw Object.assign(
+    new Error(
+      `maxBodySize is ${limit}.\n  Requested by: ${requestedBy}\n  Fix: ${fix}\n  Code: EXP4006`,
+    ),
+    { name: "FrameworkError", code: "EXP4006", details: { requestedBy, fix } },
+  );
+}
+
 /** The part of a request's `ctx` that its body is held to. */
 interface BodyLimit {
   maxBodySize: number;
@@ -284,6 +308,7 @@ interface BodyLimit {
 /** Leave a body's size on `ctx`, and refuse one over the limit `ctx` has now (0 for none). */
 function checkSize(ctx: BodyLimit, size: number): void {
   const limit = ctx.maxBodySize;
+  checkLimit(limit, 0, "ctx.maxBodySize");
   ctx[BODY_SIZE] = size;
   if (limit > 0 && size > limit) throw tooLarge(limit);
 }
@@ -399,6 +424,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
   const production = environmentOf(environment) === "production";
 
   const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
+  checkLimit(maxBodySize, 0, "createApp() or micro()");
 
   /**
    * What handlers get as `ctx`. A class, so that
@@ -495,7 +521,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         error = thrown;
       }
     }
-    const respond = (failure: unknown): Response => {
+    const answerWith = (failure: unknown): Response => {
       const problem = problemFromError(failure, {
         instance: ctx.url.pathname,
         exposeUnexpected: !production,
@@ -508,10 +534,10 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       return response;
     };
     try {
-      return respond(error);
+      return answerWith(error);
     } catch {
       // Reading the error threw, or its details are not JSON.
-      return respond(undefined);
+      return answerWith(undefined);
     }
   };
 

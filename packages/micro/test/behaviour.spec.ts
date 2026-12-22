@@ -263,6 +263,23 @@ describe("micro requests", () => {
     expect(await small.json()).toEqual({ body: "short" });
   });
 
+  it.each([NaN, -1, 1.5, Infinity, "5mb"])("does not start with a maxBodySize of %p", (limit) => {
+    expect(() => micro({ maxBodySize: limit as number })).toThrow(
+      `maxBodySize is ${limit}.\n  Requested by: createApp() or micro()\n` +
+        "  Fix: Use a whole number of bytes, or 0 for no limit.\n  Code: EXP4006",
+    );
+  });
+
+  it("reads any size with a maxBodySize of 0", async () => {
+    const app = micro({ maxBodySize: 0 }).post("/size", async (request, ctx) => ({
+      size: (await ctx.body<string>()).length,
+    }));
+    const body = "x".repeat(2 * 1024 * 1024);
+    expect(await (await call(app, "/size", { method: "POST", body })).json()).toEqual({
+      size: body.length,
+    });
+  });
+
   describe("with ctx.maxBodySize", () => {
     /** The body with its length declared, then with none: a stream. */
     const both = async (app: MicroApp, body: string): Promise<Array<Response>> => {
@@ -316,6 +333,38 @@ describe("micro requests", () => {
       await expectBoth(app, "ééé", refusedAt(4));
       await expectBoth(app, "123456789", refusedAt(8));
     });
+
+    it.each([NaN, -1, 1.5, Infinity, undefined, null, "5mb"])(
+      "reads no body when a middleware sets it to %p, and answers 500 with the fix",
+      async (limit) => {
+        const quiet = console.error;
+        console.error = () => undefined;
+        let read = false;
+        try {
+          for (const readBefore of [false, true]) {
+            const app = micro({ environment: "development" })
+              .use(async (request, ctx) => {
+                if (readBefore) await ctx.body();
+                ctx.maxBodySize = limit as number;
+              })
+              .post("/echo", async (request, ctx) => {
+                await ctx.body();
+                read = true;
+              });
+            for (const response of await both(app, "12345")) {
+              expect(response.status).toBe(500);
+              const { detail, errorCode } = await response.json();
+              expect(errorCode).toBe("EXP4006");
+              expect(detail).toContain(`maxBodySize is ${limit}.`);
+              expect(detail).toContain("Fix: Use a whole number of bytes, or 0 for no limit.");
+            }
+          }
+        } finally {
+          console.error = quiet;
+        }
+        expect(read).toBe(false);
+      },
+    );
 
     it("keeps a body the application's limit refused refused, whatever the route allows", async () => {
       const app = micro({ maxBodySize: 8 })

@@ -247,6 +247,30 @@ describe("a route's maxBodySize", () => {
     expect(refused.bodyUsed).toBe(false);
   });
 
+  /** What `build` throws, which must read as core's own FrameworkError does. */
+  const refusal = (
+    build: () => unknown,
+    limit: unknown,
+    requestedBy: string,
+    fix: string,
+  ): void => {
+    let error: unknown;
+    try {
+      build();
+    } catch (thrown) {
+      error = thrown;
+    }
+    const core = new FrameworkError(`maxBodySize is ${limit}.`, "EXP4006", {
+      requestedBy,
+      fix,
+    });
+    expect(error).toBeInstanceOf(Error);
+    expect({
+      ...(error as Error),
+      message: (error as Error).message,
+    }).toEqual({ ...core, message: core.message });
+  };
+
   it.each([0, -1, 1.5, NaN, Infinity, "5mb", null])(
     "stops createApp() when it is %p, naming the route and the fix",
     (maxBodySize) => {
@@ -257,23 +281,48 @@ describe("a route's maxBodySize", () => {
           return "";
         }
       }
-      let error: unknown;
-      try {
-        createApp([createModule([Avatars])], { prefix: "/api" });
-      } catch (thrown) {
-        error = thrown;
-      }
-      expect(error).toBeInstanceOf(FrameworkError);
-      expect((error as FrameworkError).code).toBe("EXP4006");
-      expect((error as FrameworkError).message).toContain(
-        `POST /api/avatars/:id has maxBodySize ${maxBodySize}.`,
+      refusal(
+        () => createApp([createModule([Avatars])], { prefix: "/api" }),
+        maxBodySize,
+        "POST /api/avatars/:id (Avatars.upload)",
+        "Use a whole number of bytes above 0.",
       );
-      expect((error as FrameworkError).details).toEqual({
-        requestedBy: "Avatars.upload",
-        fix: "Use a whole number of bytes, above 0.",
-      });
     },
   );
+
+  it.each([-1, 1.5, NaN, Infinity, "5mb"])(
+    "stops createApp() when the application's is %p, with the fix",
+    (maxBodySize) => {
+      refusal(
+        () =>
+          createApp([createModule([Files])], {
+            authenticate: HeaderAuth,
+            maxBodySize: maxBodySize as number,
+          }),
+        maxBodySize,
+        "createApp() or micro()",
+        "Use a whole number of bytes, or 0 for no limit.",
+      );
+    },
+  );
+
+  it("may be 0 for the application: any size, but on a route with its own", async () => {
+    const open = createApp([createModule([Files])], {
+      authenticate: HeaderAuth,
+      maxBodySize: 0,
+    });
+    const status = async (path: string, size: number): Promise<number> =>
+      (
+        await open.handler(
+          new Request(`https://api.test${path}`, {
+            method: "POST",
+            body: "x".repeat(size),
+          }),
+        )
+      ).status;
+    expect(await status("/files/default", 2 * 1024 * 1024)).toBe(200);
+    expect(await status("/files/small", 11)).toBe(413);
+  });
 
   it("is in describe() where a route names one, and only there", () => {
     @controller("/")

@@ -94,7 +94,7 @@ export const ENV = token<typeof env>("ENV");
 
 ## Uploads and Cookies (v5 preview)
 
-A route reads a body of up to 1 MiB, or `createApp()`'s `maxBodySize`. `maxBodySize` on a route replaces that limit, larger or smaller, in whole bytes above 0:
+A route reads a body of up to 1 MiB, or `createApp()`'s `maxBodySize`. `maxBodySize` on a route replaces that limit, larger or smaller, in whole bytes above 0. `0` is for the application alone, and means no limit; any other value that is not a whole number, such as `NaN` from an unset variable, stops the start (`EXP4006`):
 
 ```typescript
 @POST("/avatar", { maxBodySize: 5 * 1024 * 1024, guards: [requireAuth()] })

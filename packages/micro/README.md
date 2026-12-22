@@ -48,6 +48,8 @@ app.post("/avatar", signedIn, upTo5MiB, async (request, ctx) => save(await ctx.b
 
 A middleware that reads the body earlier reads it under the limit of that moment. A smaller limit set later still refuses the body; a larger one does not bring back a body already refused.
 
+A limit is a whole number of bytes, and `0` is no limit. Anything else, such as the `NaN` of `Number(process.env.X)` when it is unset, stops `micro()` with `EXP4006`; set on `ctx`, it is answered with 500 and the body is not read.
+
 Paths match as Express matches them: in any case, with or without a trailing slash. `:name` is a parameter, also inside a segment (`/files/:name.:ext`), and `*name` as the last segment is the rest of the path. `app.routes()` lists the routes.
 
 ## Middleware

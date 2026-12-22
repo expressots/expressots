@@ -1,9 +1,7 @@
 /**
- * The answers this package writes itself: a problem document's body, and
- * sending a body the cheapest way the runtime has.
+ * The body of the answers this package writes itself: a problem document.
  */
 
-import { adapterHooks, RESPOND } from "@expressots/micro";
 import {
   ERROR_TYPE_BLANK,
   errorTypeUri,
@@ -32,17 +30,4 @@ export function problem(
     errorCode,
     errors,
   });
-}
-
-/** Send a body: with micro's light response on Node, a `Response` elsewhere. */
-export function send(
-  request: Request,
-  body: string,
-  status: number,
-  headers: Record<string, string>,
-): Response {
-  return (
-    adapterHooks(request)?.[RESPOND](body, status, headers) ??
-    new Response(body, { status, headers })
-  );
 }

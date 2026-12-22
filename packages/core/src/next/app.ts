@@ -7,12 +7,14 @@
 
 import {
   adapterHooks,
+  checkLimit,
   ENVIRONMENT,
   environmentOf,
   joinPath,
   log,
   micro,
   PROBLEM_JSON,
+  respond,
   toResponse,
   type FetchHandler,
   type Middleware,
@@ -32,7 +34,7 @@ import { Container, scopeOf } from "./container.js";
 import { EventEmitter, listenersOf } from "./events.js";
 import type { Interceptor, InterceptorInput } from "./interceptors.js";
 import type { Bootstrap, Shutdown } from "./lifecycle.js";
-import { problem, send } from "./problem.js";
+import { problem } from "./problem.js";
 import type {
   ControllerRecord,
   Input,
@@ -245,13 +247,13 @@ function refusal(
   instance: string,
   scheme: string,
 ): Response {
+  const hooks = adapterHooks(request);
   const headers: Record<string, string> = {
     "content-type": PROBLEM_JSON,
     "cache-control": "no-store",
   };
   if (principal)
-    return send(
-      request,
+    return respond(
       problem(
         "forbidden",
         "Forbidden",
@@ -262,10 +264,10 @@ function refusal(
       ),
       403,
       headers,
+      hooks,
     );
   headers["www-authenticate"] = scheme;
-  return send(
-    request,
+  return respond(
     problem(
       "unauthorized",
       "Unauthorized",
@@ -276,6 +278,7 @@ function refusal(
     ),
     401,
     headers,
+    hooks,
   );
 }
 
@@ -583,9 +586,8 @@ export function createApp<Env = unknown>(
   }
 
   const router = micro<Env>({
+    ...options,
     globalPrefix: options.prefix,
-    environment: options.environment,
-    maxBodySize: options.maxBodySize,
   });
   if (options.middleware?.length) router.use(...options.middleware);
 
@@ -613,18 +615,8 @@ export function createApp<Env = unknown>(
     for (const { route, path, ...uses } of routes) {
       if (uses.entry !== entry) continue;
       const { body, maxBodySize, status, middleware = [] } = route.options;
-      if (
-        maxBodySize !== undefined &&
-        !(Number.isInteger(maxBodySize) && maxBodySize > 0)
-      )
-        throw new FrameworkError(
-          `${route.method} ${path} has maxBodySize ${maxBodySize}.`,
-          "EXP4006",
-          {
-            requestedBy: uses.handler,
-            fix: "Use a whole number of bytes, above 0.",
-          },
-        );
+      if (maxBodySize !== undefined)
+        checkLimit(maxBodySize, 1, `${route.method} ${path} (${uses.handler})`);
       const parts = (["params", "query", "headers"] as const).filter(
         (part) => route.options[part],
       );
@@ -827,7 +819,7 @@ export function createApp<Env = unknown>(
       controllers: record.controllers.map((entry) => entry.name),
       providers: record.providers.map((provider) => nameOf(provider.token)),
       imports: record.imports.map((entry) => entry.name),
-      ...(record.source ? { source: record.source } : {}),
+      source: record.source,
     })),
     routes: routes.map(({ entry, route, path, guards, interceptors }) => ({
       method: route.method,
@@ -843,7 +835,7 @@ export function createApp<Env = unknown>(
       interceptors: interceptors.map(labelOf),
       public: route.options.public === true,
       maxBodySize: route.options.maxBodySize,
-      ...(entry.source ? { source: entry.source } : {}),
+      source: entry.source,
     })),
     providers: [
       ...providers.values(),
