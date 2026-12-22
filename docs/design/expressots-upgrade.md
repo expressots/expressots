@@ -1,0 +1,461 @@
+# Design: `expressots upgrade`
+
+- **Status:** Proposed; the maintainer approves it before anyone builds it
+- **Date:** 2026-12-22
+- **Scope:** Item 7 of [What 4.6.0 has to build](../rfcs/2026-12-05-v5-decorator-first-api.md#what-460-has-to-build). The RFC's "Rewritten" and "Reported, not rewritten" lists are the boundary; anything added here says so.
+
+## Summary
+
+`expressots upgrade` rewrites a v4 project to `@expressots/core/next`, one module at a time, and names what it leaves.
+
+| Decision       | Choice                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------ |
+| Engine         | The TypeScript compiler API, loaded from the project, making small text edits                          |
+| Default        | Dry run. `--write` changes files                                                                       |
+| Unit           | A module with everything it injects: all of it moves to v5, or none of it                              |
+| Safety         | Known shapes only; the result must type-check and pass `check`, or the files go back                   |
+| What it leaves | A finding with a `rule`, a place and a `fix`. Most fixes can be made in v4 first, with its tests green |
+| Weight         | No new dependency, nothing in `@expressots/core/next`                                                  |
+
+**The main obstacle.** 14 of the 15 projects in `examples/` call `this.Middleware.applyPreset("api")`: helmet, CORS and a rate limit. v5 has none of the three. Upgraded silently, almost every application would lose them ([question 1](#7-decisions)).
+
+### Against the five tests
+
+| Test         | How the design meets it                                                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Speed        | The output is what the v5 template teaches; stateless providers become singletons (1.1 µs less per request). The proof takes about 1 s on the template |
+| Competitors  | Upgraded routes run on v5's own path, with no adapter or shim, so v5's figures against Hono apply to them                                              |
+| Tokens       | An agent reads findings, not files. Three options in all. Section 5 measures it                                                                        |
+| AI awareness | Every refusal has a rule, a line and a fix, as text and as JSON. Wiring is proved before writing, not at the first request                             |
+| Security     | Unknown code is never guessed. No route opens, no guard drops, no middleware is lost unsaid. No network, no install, no new dependency                 |
+
+**Where two tests conflict, security wins**, twice: lost middleware blocks although that costs an agent a turn, and authenticators are never rewritten although a project with working guards always has one.
+
+### What was run for this design
+
+Node 22.24, TypeScript 5.9.3, packages built from this branch. The "after" code of section 3 compiles with `experimentalDecorators` on and off, and its routes answered as shown.
+
+| Checked                                           | v4                                              | v5                                                                                     |
+| ------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `POST` with no status declared                    | 201                                             | 200                                                                                    |
+| `PUT` returning a value, no status declared       | 204, value dropped                              | 200 with the value                                                                     |
+| `status: 204` and a returned value                | 204                                             | 204 on Node; **500** through `app.handler()`                                           |
+| `GET` returning `undefined`                       | **404**                                         | **204** (`null`: 200, `null`)                                                          |
+| `@param("id") id: number`                         | number under `tsc`, string under `tsx`          | what the schema gives                                                                  |
+| A counter in a controller field, two requests     | 1, 1 (a controller per request)                 | throws: frozen                                                                         |
+| An array in a controller field, two requests      | not run; new per request, as the counter        | **1, 2**: freezing is shallow, so callers share it                                     |
+| Handlers with priority `10` and none              | 10 first (the default is 100; read in the code) | none first (the default is 0)                                                          |
+| `@onEvent` class injecting a `@provide()` class   | works (read in the code)                        | stops: EXP1003                                                                         |
+| Request through 2 providers, no HTTP, median of 9 |                                                 | `@provide()` 6.47 µs, `@provideSingleton()` 5.38 µs, plus a `z.string()` param 5.66 µs |
+
+Five statements in the RFC need correcting:
+
+| RFC                                                                                 | Found                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Under the legacy setting a mistyped handler compiles                                | It fails with TS1241 there too, so the compiler checks a mixed project                                                                                                |
+| Shared services: `{ provide: UserService, useValue: v4Container.get(UserService) }` | Does not compile if `UserService` has constructor parameters (TS2322; `inject()`: TS2345). The v4 container also does not exist yet when `createApp()` runs at import |
+| "A v4 `AppExpress` application is such a listener"                                  | It has no public way to give its listener without listening. Item 3 has to add one                                                                                    |
+| The tool cannot know a parameter is a number                                        | `id: number` says so, and v4 converts it in a `tsc` build                                                                                                             |
+| Risks: "the new default scope changes behaviour"                                    | Superseded on 2026-12-14: `@provide()` is per request in both. What remains is [scope](#scope-the-risks-item)                                                         |
+
+## 1. How the rewrite works
+
+**Recommendation: the TypeScript compiler API to read, text edits to write.**
+
+| Option                         | For                                                                                    | Against                                                                                                                       |
+| ------------------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Compiler API + text edits**  | Types and imports are resolved. Bytes outside an edit cannot change. No new dependency | We write the edit list (small: sort, reject overlaps, splice)                                                                 |
+| ts-morph 29                    | Friendlier API                                                                         | 15.4 MB unpacked with `@ts-morph/common`, which bundles its own compiler: a new runtime dependency                            |
+| Text scanners (`v5-wiring.ts`) | Already here; right for adding one name to one array                                   | No types, no scopes. It answers "unreadable" to `createApp<Env>([A])`, and to a file with a quote inside a regular expression |
+
+**Is `typescript` a dependency?** Only for development (5.2.2). At run time `ts-node`, which the CLI depends on, needs it as a peer. So `upgrade` loads the project's own copy (the v4 template pins 5.9.3), then the CLI's. TypeScript 7 is npm's latest, and its main entry has no compiler API (`createSourceFile` is absent in 7.1.2). Then `upgrade` stops with exit code 2: _"TypeScript 7 has no compiler API for tools. Fix: npm i -D typescript@5.9.3, upgrade, then move back."_
+
+**Steps**
+
+1. **Read** the program from `tsconfig.json`, tests included.
+2. **Recognise** v4 names by where they are imported from, not by spelling: `Get as HttpGet` is found, another library's `@controller` is not.
+3. **Group** classes into slices: a module, its controllers and handlers, and every provider, guard and interceptor they inject.
+4. **Plan** the edits. Every ExpressoTS decorator, argument and parameter must match a known shape. One that does not blocks its slice.
+5. **Settle.** A slice waits if a waiting slice shares one of its classes or event classes, or has a route that one of its own would catch first. Repeat until nothing changes.
+6. **Prove in memory.** Parse the new text, then type-check the whole program. A new error blocks that slice, and step 5 runs again.
+7. **Write** (`--write` only): each file to a temporary file, then renamed. Then run `expressots check`; if it fails, put every original back and report its EXP code.
+
+| Concern             | Rule                                                                                                                                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Half-rewritten file | Files are written only after the whole plan type-checks. v4 and v5 decorators never mix in one class                                                                                                                  |
+| Killed mid-write    | Several renames are not atomic together. So `--write` refuses if git has uncommitted changes in a file it would touch, or there is no git: `git restore .` undoes it, and only the new `src/env.ts` is left to delete |
+| Formatting          | New text takes the file's quotes, indent and line endings. No printer runs over the file. If the project has a `format` script, the report suggests it                                                                |
+| Comments            | Untouched outside edits. One inside an edited range moves above the new code                                                                                                                                          |
+| Method bodies       | Never edited. Destructuring keeps the old names: `@param("id") userId` becomes `{ params: { id: userId } }`                                                                                                           |
+| Project code        | The dry run executes none of it, and reads `expressots.config.ts` as text. `--write` runs `check` before and after, which loads the app but opens no port                                                             |
+
+## 2. Command shape
+
+```
+expressots upgrade [modules..]     dry run: what would change, what would not, and why
+  --write                          change the files
+  --without <names>                accept losing middleware, e.g. helmet,cors,rate-limit
+  --json                           print one JSON object and nothing else
+```
+
+| Question                          | Recommendation                                                                                                                                          | Reason                                                     |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Dry by default?                   | Yes                                                                                                                                                     | Security: nothing changes unasked                          |
+| A diff option?                    | No. `--write` needs a clean tree, so `git diff` is the diff                                                                                             | Tokens: one concept less, no diff code                     |
+| Granularity                       | Per module, as slices. Never per file: a use case cannot be v5 while a v4 controller injects it                                                         | A file on its own gives an application that does not start |
+| Idempotent?                       | Yes. A class importing from `core/next` is done; only v4 code is read. A second run changes nothing                                                     | The workflow is a loop: run, fix a finding, run again      |
+| Exit codes                        | `0` nothing is left by hand · `1` something is blocked · `2` could not run (no config, core older than 4.6, uncommitted changes, `check` already fails) | CI and agents can branch on it                             |
+| Override for uncommitted changes? | No. The message says to commit first                                                                                                                    | Security: it would remove the undo                         |
+
+```
+$ npx expressots upgrade
+Dry run. 2 of 3 modules can move to v5; nothing was changed.
+
+  ready    UserModule     6 files, 4 routes
+  ready    AuditModule    3 files, 1 route
+  blocked  FileModule     1 finding
+
+BLOCKED  src/file/file.controller.ts:18  express-response
+  FileController.download takes @response(). A v5 handler returns its response.
+  Fix: return the value, or new Response(body, { status, headers }). Then run upgrade again.
+
+CHANGED  src/user/user.controller.ts:31  status-default
+  PATCH /api/users/:id answered 204 and dropped the returned value. It will answer 200 with it.
+
+Next: expressots upgrade --write
+```
+
+`--json` carries the same facts, with no decoration and no source text:
+
+```json
+{
+  "version": 1,
+  "mode": "dry-run",
+  "ok": false,
+  "modules": [
+    {
+      "name": "UserModule",
+      "status": "ready",
+      "files": ["src/user/user.module.ts"]
+    },
+    {
+      "name": "FileModule",
+      "status": "blocked",
+      "files": ["src/file/file.module.ts"]
+    }
+  ],
+  "findings": [
+    {
+      "level": "blocked",
+      "rule": "express-response",
+      "module": "FileModule",
+      "file": "src/file/file.controller.ts",
+      "line": 18,
+      "message": "FileController.download takes @response(). A v5 handler returns its response.",
+      "fix": "Return the value, or new Response(body, { status, headers }). Then run upgrade again."
+    }
+  ],
+  "next": ["expressots upgrade --write"]
+}
+```
+
+- A module's `status` is `ready`, `written`, `blocked` or `v5`.
+- A finding has one of two levels. `blocked`: the module stays on v4. `changed`: rewritten, and a caller may notice.
+- A failure to run is `{ "ok": false, "error": { "name": "UpgradeError", "message", "fix" } }`, as `check --json` does.
+
+## 3. Every rewrite and every report
+
+Sources: **T** `templates/application`, **E** `templates/application-with-events`, **G** what v4's `expressots g` writes, **X** `examples/`. v4's template injects nothing and guards nothing, so those rows use G and X.
+
+### Rewritten: the RFC's list
+
+**Routes and bodies (T).** `Post` defaults to 201 in v4 and 200 in v5, so the status is written out.
+
+```ts
+// before
+@Post("/echo")
+echo(@validatedBody(EchoSchema) payload: Echo) {
+    return { message: payload.message };
+}
+// after
+@POST("/echo", { body: EchoSchema, status: StatusCode.Created })
+echo({ body: payload }: { body: Echo }) {
+    return { message: payload.message };
+}
+```
+
+| v4                                                                 | v5                                                                                                              |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `@Post` with no `@Http`                                            | `status: StatusCode.Created`                                                                                    |
+| `@Put`, `@Patch`, `@Delete` with no `@Http`, returning nothing     | nothing to add: 204 in both                                                                                     |
+| The same, returning a value                                        | no status, so 200 with the value. Finding `status-default`                                                      |
+| `@Http(n)`                                                         | `status: n`, left out when `n` is 200. A returned value with 204: no status, and `status-default`               |
+| `@validatedQuery(S)`, `@validatedParam(S)`, `@validatedHeaders(S)` | `query: S`, `params: S`, `headers: S`                                                                           |
+| `@query("page")`, `@headers("user-agent")`, `@cookies("sid")`      | `query: z.object({ page: z.string().optional() })`; `{ headers: { "user-agent": ua } }`; `{ cookies: { sid } }` |
+
+**Injection (G, X).** The RFC names constructor parameters. v4's own generator writes property injection, so both are covered.
+
+```ts
+// before
+@inject(CreateUserUseCase) private createUserUseCase: CreateUserUseCase;      // G
+constructor(@inject(UserRepository) private readonly users: UserRepository) {} // X
+// after
+private createUserUseCase = inject(CreateUserUseCase);
+private readonly users = inject(UserRepository);
+```
+
+- The new fields come first, so later initialisers can read them. An empty constructor goes; one with statements stays, without its parameters, if the statements reach them only through `this`. Otherwise, and with `super(...)` taking arguments, the slice is blocked.
+- `@optional()` becomes `inject(X, { optional: true })`. `@inject(Logger)` becomes `new Logger()`, as template E writes it: nothing provides v4's `Logger` in v5.
+
+**Path parameters (G).**
+
+```ts
+// before
+@Delete("/:id")
+execute(@param("id") id: string) { ... }
+// after
+@DELETE("/:id", { params: z.object({ id: z.string() }) })
+execute({ params: { id } }: { params: { id: string } }) { ... }
+```
+
+- `id: number` becomes `z.coerce.number()`, and `id: boolean` a transform with v4's rule (`"true"` or `"1"`; `z.coerce.boolean()` makes `"false"` true). Finding `param-type`: `/abc` was `NaN` and is now 400. On `@Post` v4 never converts, so there it blocks.
+- A `string` gets the same finding only if the body calls `Number(id)` or `parseInt(id)`: _"Declare it `z.coerce.number()` to answer 400 before the handler."_
+- A project without zod gets no schema: `{ params: { id } }: { params: Record<string, string> }`. No dependency is added.
+
+**Guards and the principal (X; the parameter is from another example).**
+
+```ts
+// before
+@controller("/admin")
+@RequireAuthentication()
+export class AdminController {
+    @Get("/dashboard")
+    @RequireRoles("admin")
+    dashboard(@principal() user: Principal) { ... }
+}
+// after
+@controller("/admin", { guards: [requireAuth()] })
+export class AdminController {
+    @GET("/dashboard", { guards: [requireRoles("admin")] })
+    dashboard({ principal: user }: { principal: Principal }) { ... }
+}
+```
+
+- `RequireRoles` means "any of these" in both. `@UseGuards(A, B)` becomes `guards: [A, B]`, ordered by v4's `priority`.
+- A handler that reads the principal on a route with no guard of its own repeats the controller's there, which types it. `createApp()` runs a repeated built-in guard once.
+- `await user.isInRole("x")` still works. `isAuthenticated()` and `isResourceOwner()` do not exist in v5: `no-v5-form`.
+- A custom guard class is rewritten if it reads only `principal` and `route.params`: `canActivate` becomes `check`, `GuardResult.allow()` becomes `true`, and it gains a `name`. The same holds for an interceptor that only calls `next.handle()`.
+- Finding `guard-status`: an anonymous caller at a role guard got 403 and gets 401.
+
+**Providers and modules (G).**
+
+| v4                                                                   | v5                                                                                              |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `@provide(CreateUserUseCase)`                                        | `@provideSingleton()` if provably stateless, else `@provide()` ([scope](#scope-the-risks-item)) |
+| `@provideSingleton(X)`, `@provideTransient(X)`                       | `@provideSingleton()`, `@provideTransient()`                                                    |
+| `@provide(IUserRepository)` on `UserRepository`, both classes        | `@provide(IUserRepository)`: the argument stays, since it is a different token                  |
+| `const UserModule: ContainerModule = CreateModule([UserController])` | `const UserModule = createModule([UserController])`                                             |
+| A `@provide` class listed in `CreateModule` beside the controllers   | Stays listed: v5 accepts it, and runs its `bootstrap()` even if nothing injects it              |
+
+**Events and life cycle (E, X).**
+
+```ts
+// before
+@provide(WelcomeEmailHandler)
+@OnEvent(UserCreatedEvent, { priority: 10 })
+export class WelcomeEmailHandler implements IEventHandler<UserCreatedEvent> {
+// after
+@onEvent(UserCreatedEvent, { priority: 10 })
+export class WelcomeEmailHandler implements EventHandler<UserCreatedEvent> {
+```
+
+- `@provide()` goes, or `createApp()` stops with EXP1008. The handler is added to its module if v4 only imported it.
+- If any handler of the event has a priority, the others get v4's default written out: `{ priority: 100 }`. v4 also sorts `0` as 100, so `0` becomes 100.
+- `implements IBootstrap, IShutdown` becomes `implements Bootstrap, Shutdown`. Methods stay. A class with these methods that nothing injects is added to its module, or v5 would never make it. Finding `shutdown-signal` if `shutdown(signal)` reads its argument: v5 passes none.
+
+**The application (T).** The RFC reports hooks with custom code, so hooks without any are rewritten.
+
+```ts
+// before: src/app.ts
+export class App extends AppExpress {
+  private readonly container: AppContainer = this.configContainer([
+    CreateModule([AppController]),
+  ]);
+  globalConfiguration(): void {
+    this.setGlobalRoutePrefix("/api");
+  }
+  async configureServices(): Promise<void> {
+    this.Middleware.setErrorHandler({ problemJson: true });
+  }
+}
+// after: src/app.ts
+export const app = createApp([createModule([AppController])], {
+  prefix: "/api",
+});
+```
+
+```ts
+// after: src/main.ts (before: loadEnvSync(); void bootstrap(App);)
+import "./env"; // loads .env before app.ts builds the application
+import { serve } from "@expressots/micro/node";
+import { app } from "./app";
+
+void serve(app, { port: Number(process.env.PORT ?? 3000) });
+```
+
+- `src/env.ts` holds v4's `loadEnvSync()` call. It must be the first import: `createApp()` runs when `app.ts` is imported, and a provider that reads `process.env` would get `undefined` (checked).
+- Body parsing goes, since v5 parses on demand. Its `limit` becomes `maxBodySize`: v5's default is 1 MiB, the `api` preset's is 10 MB. Compression and request logging go with finding `middleware-dropped`.
+- Without `problemJson: true`, finding `error-shape`: errors become problem documents.
+- With an authenticator, `createApp()` gets `guards: [requireAuth()]` and each route v4 left open gets `public: true`. Behaviour stays the same, and a route added later is denied by default ([question 6](#7-decisions)).
+
+### Reported: the RFC's list
+
+Each message is preceded by its place, and each fix ends with "Then run upgrade again."
+
+| Rule                                   | Level   | Message                                                                                                                                             | Fix                                                                                                                                                |
+| -------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `express-response`                     | blocked | `FileController.download` takes `@response()` (or `@next()`, or an Express `@request()`). A v5 handler returns its response.                        | Return the value, or `new Response(body, { status, headers })`. For `@next()`, throw the error.                                                    |
+| `express-middleware`                   | blocked | `configureServices()` applies the preset "api": helmet, CORS, rate limit (100 a minute). v5 has none, so upgraded routes would answer without them. | Do it in your proxy, or write `(request, ctx, next)` middleware for `createApp(..., { middleware })`. Then add `--without helmet,cors,rate-limit`. |
+| `express-middleware` (route)           | blocked | `@Get("/", audit)` runs the Express middleware `audit`.                                                                                             | Write it as an interceptor, or as micro middleware in the route's `middleware`.                                                                    |
+| `express-guard`, `express-interceptor` | blocked | `ApiKeyGuard.canActivate` reads `context.request.header()`, from Express. v5 gives a Fetch `Request`.                                               | Write a v5 guard: `{ name, check(context) }`, reading `context.request.headers.get("x-api-key")`.                                                  |
+| `app-hook`                             | blocked | `App.postServerInitialization()` has code of its own, and v5 has no such hook.                                                                      | Move it to `bootstrap()` of a `@provideSingleton()` class listed in a module (v4 runs `IBootstrap` too). `serverShutdown()`: `shutdown()`.         |
+| `controller-state`                     | changed | `CartController` keeps data in `items`. v4 made a controller per request; v5 makes one per application and freezes it.                              | Kept as v4 had it, with `@controller("/cart", { scope: "request" })`. Move the data to a provider and remove `scope`.                              |
+
+- An `app-hook` or an `express-middleware` in `App` blocks every module, since it applies to every route. The rest block their own slice.
+- `controller-state` is rewritten rather than only reported: `scope: "request"` is v4's lifetime. It applies to any field that is not `inject()` or a `readonly` primitive, **because freezing does not cover arrays and maps**: they would pass one caller's data to the next without an error.
+
+### Reported: found while designing
+
+| Rule               | Level   | Message                                                                                                    | Fix                                                                                                                                        |
+| ------------------ | ------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `auth-provider`    | blocked | Guards need an authenticator, and `JwtAuthProvider.getUser()` reads Express's `req`.                       | Write an `Authenticator`: return `{ details, roles }`, or `undefined` for an anonymous caller. `upgrade` passes it to `createApp()`.       |
+| `unvalidated-body` | blocked | `@body() dto: Credentials` is not checked. In v5 a body without a schema is `unknown`.                     | Use `@validatedBody(CredentialsSchema)`. A schema that fits: `z.object({ email: z.string(), password: z.string() })`.                      |
+| `class-schema`     | blocked | `CreateUserDTO` is validated by class-validator, which is not a Standard Schema.                           | Write it as a zod or valibot schema.                                                                                                       |
+| `empty-get`        | blocked | `GET /api/users/:id` can return `undefined`. v4 answers 404, v5 204.                                       | `throw new AppError("No such user", StatusCode.NotFound)`.                                                                                 |
+| `string-token`     | blocked | `@inject("IPermissionService")`: v5 has no string tokens.                                                  | `export const PERMISSIONS = token<IPermissionService>("PERMISSIONS")`, and `{ provide: PERMISSIONS, useClass: ... }` in a module.          |
+| `event-options`    | blocked | `@OnEvent(E, { retry: 3 })`: v5 has only `priority`. Also `@When`, `@OnEvents`, `emitAndWait`, `emitMany`. | Retry inside `handle()` or use a queue; test the condition in `handle()`; one `@onEvent` per event; `await emit()`.                        |
+| `no-v5-form`       | blocked | `@Version("1")` has no v5 form.                                                                            | By name, from a table: `@Version`: put `/v1` in the path. `@RequireOwnership`: check in the service. `@FileUpload`, `@Render`: keep on v4. |
+| `shared-class`     | blocked | `UserRepository` is also used by `FileModule`, which stays on v4.                                          | Clear `FileModule`'s findings first.                                                                                                       |
+| `shadowed-route`   | blocked | `GET /api/users/:id` would also catch `GET /api/users/export`, still on v4.                                | Upgrade both modules together.                                                                                                             |
+| `v4-test`          | changed | `test/app.spec.ts` calls `createTestApp(App)`.                                                             | See [question 5](#7-decisions).                                                                                                            |
+| `type-error`       | blocked | The upgraded code does not compile: TS2345, with its text.                                                 | The compiler's message, at the v4 line it came from.                                                                                       |
+| `unknown-code`     | blocked | `upgrade` does not know this use of `CreateModule`.                                                        | The v5 form it expected, and a link to the migration page.                                                                                 |
+
+- **`auth-provider` is never rewritten, for security.** v4's provider returns an anonymous principal for a caller without a token (example 02 does). Carried over, v5 would take that for a signed-in caller, and every guard would open.
+- **Most fixes are valid v4**: a schema, a thrown `AppError`, no `@response()`, `IBootstrap`. The user makes them with the old tests still passing, and the upgrade itself stays mechanical.
+- **A controller no module lists** (`unlisted-controller`, blocked) is left alone. v4 either stops on it (EXP4002) or does not serve it, and upgrading must not open a route.
+
+### Scope: the Risks item
+
+`@provide()` means "per request" in both versions. What breaks is something v5 makes once per application (`@onEvent`, guards, interceptors, `@provideSingleton()`) that injects such a class: v4 allowed it, v5 stops with EXP1003. v4's generator marks every use case `@provide`, so this is common.
+
+**Recommendation: write `@provideSingleton()` when it cannot make a difference.** A class qualifies if every field is `inject()` of a class that is itself once per application, or a `readonly` primitive; no method assigns to `this`; it has no constructor code and no base class. The v5 template marks such classes the same way, and each request is 1.1 µs faster with two of them (6.47 to 5.38 µs).
+
+Every other provider keeps `@provide()` and is listed:
+
+```
+CHANGED  src/audit/audit-trail.ts:5  request-scope
+  AuditTrail keeps data in `entries`, so it stays one per request, as in v4.
+  Fix: if it should live as long as the application, mark it @provideSingleton().
+
+BLOCKED  src/audit/user-created.handler.ts:9  request-scope
+  UserCreatedHandler is made once per application but injects AuditTrail, made per request (EXP1003).
+  Fix: mark AuditTrail @provideSingleton() if one instance may serve every caller, or pass its data in the event.
+```
+
+The same rule blocks:
+
+- a handler, guard or interceptor that keeps data in a field: v4 made a new one each time;
+- a `@provide()` class with a `bootstrap()` or `shutdown()`: v5 runs these only on classes made once per application (checked), so the method would silently never run.
+
+## 4. Project files and the mixed state
+
+| File                   | When the first module moves                                                                           | When the last v4 code is gone                                                                                                        |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `package.json`         | Adds `@expressots/micro` at core's version. Scripts stay                                              | Removes `@expressots/adapter-express`, `express` and `@types/express`, each only if nothing imports it                               |
+| `tsconfig.json`        | Nothing: v5 decorators compile under the v4 template's settings (checked, `isolatedModules` included) | Removes `experimentalDecorators` and `emitDecoratorMetadata` **if every decorator left is from `core/next`**, then type-checks again |
+| `expressots.config.ts` | Adds `preview: "v5"`. `scaffoldSchematics` stays, and v5's generators follow it                       | Nothing                                                                                                                              |
+| `AGENTS.md`            | Finding `agents-file`: it teaches v4. Fix: take `templates/v5-preview/AGENTS.md`                      | The same                                                                                                                             |
+
+- "The last parameter decorator" is not enough: TypeORM entities and class-validator DTOs need both settings after ExpressoTS stops needing them. If they stay, finding `legacy-decorators` names the class that needs them.
+- JSON edits are text edits too, so comments and order survive. The command prints `npm install`; it never runs it.
+
+**The mixed state.** One `app.ts` exports both halves. `check` finds `app` in such a file and passes (checked), and tests that import `App` keep working.
+
+```ts
+// src/app.ts
+export class App extends AppExpress {
+  /* as before, listing only the modules still on v4 */
+}
+export const app = createApp([UserModule], { prefix: "/api" });
+
+// src/main.ts; v4Listener stands for what item 3 adds
+void serve(app, { port, fallback: await v4Listener(App) });
+```
+
+| Risk in the mixed state                                   | What `upgrade` does                                                               |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| v5 answers before Express, so its middleware does not run | `express-middleware` blocks until `--without` accepts it                          |
+| Two containers: a shared provider would exist twice       | `shared-class`: the slices wait for each other                                    |
+| Two event emitters                                        | An event's emitters and handlers count as one slice                               |
+| `/users/:id` in v5 hides `/users/export` in v4            | `shadowed-route`                                                                  |
+| `check` and `inspect` read only the v5 half               | Not solved here. **Item 3 has to add it**, with a public listener on `AppExpress` |
+
+**Until item 3 is merged**, `--write` works only when every module is ready. Otherwise it changes nothing, reports and exits 1. So this item does not wait for item 3.
+
+## 5. Tests
+
+| Layer        | What                                                                                                                                                                    |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rules        | Per rule: before, after or finding, and a near miss that must block                                                                                                     |
+| Safety       | Bytes outside edits are identical. A type error or a failing `check` leaves every file as it was. Comments, CRLF, tabs and single quotes survive                        |
+| Fixtures     | `templates/application`, `application-with-events`, the output of each v4 generator, and `examples/`. Those needing a database, a queue or Docker are only type-checked |
+| Round trip   | `tsc` and tests on v4 → `upgrade --write` → `tsc` in both decorator modes → the same tests → a second run with an empty `git diff`                                      |
+| Same answers | One request list sent to both versions. **Every difference must be named by a `changed` finding, and every `changed` rule must be seen in a fixture**                   |
+| Security     | An open route stays open and listed. No guarded route becomes open. An unlisted controller stays unserved                                                               |
+
+**The benchmark's recovery tasks** are v4 projects with one mistake each, so `upgrade` must not hide it:
+
+| Task                            | Expected                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------- |
+| `recover-unbound-dependency`    | `--write` exits 2: `check` fails before anything is written (EXP1001)              |
+| `recover-missing-inject`        | The same (EXP1002). The dry run shows the `inject()` it would write, from the type |
+| `recover-body-not-parsed`       | Goes away: v5 parses on demand. The hidden check passes                            |
+| `recover-validation-skipped`    | `unvalidated-body`                                                                 |
+| `recover-controller-not-served` | `unlisted-controller`                                                              |
+
+With each task's solution applied, the upgraded project must pass its hidden check. I also propose an **upgrade** family for the maintainer to run: the same v4 project, migrated by an agent with and without the command. If the command does not save tokens at an equal pass rate, it fails test 3.
+
+## 6. Size and plan
+
+| Package                 | Change                                                                                                                                                                        |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@expressots/cli`       | `src/upgrade/`: about 2,000 lines plus tests (an estimate; `check`, the generator and the wiring are about 1,600 together). Under 100 KB in a `bin/` of 1.9 MB. No dependency |
+| `@expressots/core/next` | Nothing: 0 KiB in the Worker bundle, which has about 0.2 KiB left                                                                                                             |
+
+The command loads its code, and `typescript`, only when it runs, so other commands start as fast as now (`--version`: 0.21 s, to be compared in PR 1).
+
+| PR  | Content                                                                                        | Usable after it                       |
+| --- | ---------------------------------------------------------------------------------------------- | ------------------------------------- |
+| 1   | The command, slices, every blocking rule, text and JSON output. No `--write`                   | A readiness report for any v4 project |
+| 2   | The edit engine and its proof; rewrites for injection, providers, modules, events, life cycle  | Dry run shows what is ready           |
+| 3   | Rewrites for routes, parameters, status, guards, interceptors                                  | The same                              |
+| 4   | `app.ts`, `main.ts`, project files, `--write` with `check` and restore; the same-answers suite | Projects where every module is ready  |
+| 5   | The mixed state. Needs item 3                                                                  | Projects upgraded module by module    |
+
+Each PR carries a changeset, its README and `llms.txt` lines, and its docs page. PR 4 adds a "Migrate to v5" page with one anchor per rule. Separate and small: questions 1 and 5.
+
+## 7. Decisions
+
+The maintainer accepted every recommendation below on 22 December 2026.
+
+1. **Middleware v5 does not have.** 14 of 15 example projects would lose helmet, CORS and a rate limit. The RFC shows `middleware: [cors()]`, but no package exports `cors`.
+   **Recommend:** block unless `--without` names each loss, and ship `cors()` and `secureHeaders()` as a separate entry of `@expressots/micro` before `upgrade --write`. Rate limiting stays reported. Without this, almost no project upgrades without a loss.
+2. **Before or after item 3?** **Recommend:** before. Projects where every module is ready do not need the fallback, and PR 5 waits for it.
+3. **`@provide(X)` to `@provideSingleton()` when provably stateless?** The RFC's list says `@provide()`. **Recommend:** yes. Handlers and guards need it to start, it is 1.1 µs faster per request, and it is what the template teaches.
+4. **Parameters.** Amend the RFC so `id: number` becomes `z.coerce.number()`, and keep its `z.string()` schema for strings? **Recommend:** yes to both. The string schema costs about 0.3 µs, and gives the next edit its place.
+5. **Tests that call `createTestApp(App)`:** 14 of the 15 examples. **Recommend:** let `createTestApp` in `@expressots/core/testing` take a v5 `app` too, as its own PR. The upgrade then changes one word per test and every assertion stays. Otherwise users rewrite each test by hand, and "tests pass before and after" cannot be shown.
+6. **Deny by default in the upgraded app:** add `guards: [requireAuth()]` and mark today's open routes `public: true`? **Recommend:** yes, when there is an authenticator. Answers do not change, open routes become visible in `inspect`, and new routes are closed.
+7. **`GET` returning `undefined`:** block, or upgrade with a `changed` finding? **Recommend:** block. A 404 that becomes a 204 breaks clients silently, and the fix is one line that also works in v4.
+8. **Names of findings:** slugs such as `express-response`, or `EXP` codes? **Recommend:** slugs. `EXP` codes are for failures of a running application, and about 30 more would lengthen every `AGENTS.md`.
+9. **The five RFC corrections** listed at the top: amend the RFC in a separate PR? **Recommend:** yes, before item 3 is designed. Two of them change it.
