@@ -4,6 +4,8 @@
  */
 
 import { inspect } from "node:util";
+import type { Middleware } from "@expressots/micro";
+import { clientAddress, rateLimit } from "@expressots/micro/node";
 import {
   AppError,
   EventEmitter,
@@ -296,6 +298,71 @@ describe("requests to a v5 application", () => {
       .get("/api/users/env")
       .expectBodyPath("env", true)
       .execute();
+  });
+});
+
+describe("the client address of a v5 test application", () => {
+  const report: Middleware = async (_request, ctx, next) => {
+    const response = await next();
+    response.headers.set("x-in-middleware", `${ctx.clientAddress}`);
+    return response;
+  };
+  /** An application with a limiter of its own. */
+  const limited = (): ReturnType<typeof createApp> => {
+    @controller("/limited")
+    class Limited {
+      @GET("/", { middleware: [rateLimit({ max: 2 })] })
+      read(): string {
+        return "ok";
+      }
+
+      @GET("/address", { middleware: [report] })
+      address({ request }: { request: Request }): unknown {
+        return { address: clientAddress(request) ?? null };
+      }
+
+      @GET("/moved")
+      moved(): Response {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "/limited/address" },
+        });
+      }
+    }
+    return createApp([createModule([Limited])]);
+  };
+  const statuses = async (test: TestAppResult): Promise<Array<number>> => {
+    const seen: Array<number> = [];
+    for (let count = 0; count < 3; count++)
+      seen.push((await test.request.get("/limited").execute()).status);
+    return seen;
+  };
+
+  it("is 127.0.0.1 in a handler and in middleware, after a redirect too", async () => {
+    const test = await createTestApp(limited());
+    for (const path of ["/limited/address", "/limited/moved"]) {
+      const { body, headers } = await test.request.get(path).execute();
+      expect(body).toEqual({ address: "127.0.0.1" });
+      expect(headers["x-in-middleware"]).toBe("127.0.0.1");
+    }
+    await test.cleanup();
+  });
+
+  it("lets rateLimit() count all requests together, without a warning", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation();
+    const app = limited();
+    const first = await createTestApp(app);
+    expect(await statuses(first)).toEqual([200, 200, 429]);
+
+    // A limiter of its own starts fresh; the same one keeps its count.
+    const second = await createTestApp(limited());
+    expect(await statuses(second)).toEqual([200, 200, 429]);
+    const again = await createTestApp(app);
+    expect(await statuses(again)).toEqual([429, 429, 429]);
+
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+    await Promise.all([first, second, again].map((test) => test.cleanup()));
   });
 });
 

@@ -115,7 +115,8 @@ beforeAll(async () => {
 afterAll(() => test.cleanup());
 ```
 
-Each call makes a fresh application and starts it; `cleanup()` stops it. The
+Each call makes a fresh application and starts it; `cleanup()` stops it. Its
+requests come from 127.0.0.1, so `rateLimit()` counts them together. The
 JSDoc of `createTestApp` lists what a v5 application answers differently.
 
 ## Fluent Requests
