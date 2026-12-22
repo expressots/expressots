@@ -34,8 +34,12 @@ export function createApplicationFolder(installed: Array<string> = defaultInstal
     fs.symlinkSync(target, destination, "junction");
   };
   link("@expressots/adapter-express", packageRoot);
+  // What core depends on is there too: npm puts it beside core.
+  const from = [packageRoot, path.join(packageRoot, "node_modules", "@expressots", "core")];
   for (const name of installed) {
-    link(name, fs.realpathSync(path.join(packageRoot, "node_modules", name)));
+    const found = from.map((root) => path.join(root, "node_modules", name)).find(fs.existsSync);
+    if (!found) throw new Error(`${name} is not installed for this package or for core.`);
+    link(name, fs.realpathSync(found));
   }
   return dir;
 }
