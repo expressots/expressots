@@ -79,6 +79,19 @@ Pull requests, bug reports, and all other forms of contribution are welcomed and
 
 - **Triaging Issues**: You can triage issues which may include reproducing bug reports or asking for additional information, such as version numbers or reproduction instructions. Any help you can provide to quickly resolve an issue is very much appreciated!
 
+## Trying the v5 Preview Before a Release
+
+Create a fresh v5 application from your checkout, with nothing published to npm:
+
+```bash
+pnpm try-v5 ../my-v5-app              # --pm npm (default) | pnpm | yarn | bun
+cd ../my-v5-app && npm run dev        # then: curl http://localhost:3000/api/health
+```
+
+- **What it creates:** `../my-v5-app`, the application `expressots new my-v5-app --preview` makes, but from your `templates/v5-preview`; its `@expressots/*` packages are installed from tarballs of your build in `.local-packs/` (ignored by git). The folder must be new and outside the monorepo.
+- **After a change to the framework:** `pnpm pack:local --link ../my-v5-app` rebuilds and reinstalls. It also replaces the tarballs, so run it for an older application before you reinstall that one.
+- **To remove it:** stop the application, then delete `../my-v5-app` and, if you like, `.local-packs/`.
+
 ## Submitting Pull Requests
 
 We **love** pull requests! Before forking the repo and creating a pull request for non-trivial changes, it is usually best to first open an issue to discuss the changes, or discuss your intended approach for solving the problem in the comments for an existing issue.
