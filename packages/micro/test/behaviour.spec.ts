@@ -263,6 +263,74 @@ describe("micro requests", () => {
     expect(await small.json()).toEqual({ body: "short" });
   });
 
+  describe("with ctx.maxBodySize", () => {
+    /** The body with its length declared, then with none: a stream. */
+    const both = async (app: MicroApp, body: string): Promise<Array<Response>> => {
+      const headers = { "content-type": "text/plain" };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const byte of new TextEncoder().encode(body))
+            controller.enqueue(new Uint8Array([byte]));
+          controller.close();
+        },
+      });
+      return [
+        await call(app, "/echo", { method: "POST", headers, body }),
+        await call(app, "/echo", {
+          method: "POST",
+          headers,
+          body: stream,
+          duplex: "half",
+        } as RequestInit),
+      ];
+    };
+    const expectBoth = async (app: MicroApp, body: string, answer: object): Promise<void> => {
+      for (const response of await both(app, body))
+        expect({ status: response.status, ...(await response.json()) }).toMatchObject(answer);
+    };
+    const refusedAt = (limit: number): object => ({ status: 413, details: { limit } });
+
+    it("reads up to the limit a route's middleware sets, larger or smaller", async () => {
+      const app = (own: number): MicroApp =>
+        micro({ maxBodySize: 8 }).post(
+          "/echo",
+          (request, ctx) => {
+            ctx.maxBodySize = own;
+          },
+          async (request, ctx) => ({ body: await ctx.body() }),
+        );
+      await expectBoth(app(12), "123456789012", { status: 200, body: "123456789012" });
+      await expectBoth(app(12), "1234567890123", refusedAt(12));
+      await expectBoth(app(4), "1234", { status: 200, body: "1234" });
+      await expectBoth(app(4), "12345", refusedAt(4));
+    });
+
+    it("holds a body a middleware has read to the route's smaller limit, in bytes", async () => {
+      const app = micro({ maxBodySize: 8 })
+        .use(async (request, ctx) => void (await ctx.body()))
+        .post("/echo", async (request, ctx) => {
+          ctx.maxBodySize = 4;
+          return { body: await ctx.body(), again: await ctx.body() };
+        });
+      await expectBoth(app, "éé", { status: 200, body: "éé", again: "éé" });
+      await expectBoth(app, "ééé", refusedAt(4));
+      await expectBoth(app, "123456789", refusedAt(8));
+    });
+
+    it("keeps a body the application's limit refused refused, whatever the route allows", async () => {
+      const app = micro({ maxBodySize: 8 })
+        .use(async (request, ctx) => {
+          await ctx.body().catch(() => undefined);
+        })
+        .post("/echo", async (request, ctx) => {
+          ctx.maxBodySize = 100;
+          return { body: await ctx.body() };
+        });
+      await expectBoth(app, "12345678", { status: 200, body: "12345678" });
+      await expectBoth(app, "123456789", refusedAt(8));
+    });
+  });
+
   it("answers a malformed JSON body with 400", async () => {
     const app = micro().post("/echo", async (request, ctx) => ctx.body());
     const response = await call(app, "/echo", {

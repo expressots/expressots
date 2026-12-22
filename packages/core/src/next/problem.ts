@@ -3,13 +3,12 @@
  * sending a body the cheapest way the runtime has.
  */
 
+import { adapterHooks, RESPOND } from "@expressots/micro";
 import {
   ERROR_TYPE_BLANK,
   errorTypeUri,
   type ErrorTypeName,
 } from "../error/error-type.js";
-
-const RESPOND = Symbol.for("expressots.micro.respond");
 
 /**
  * A problem document, as JSON. With no type name, its type says nothing
@@ -42,8 +41,8 @@ export function send(
   status: number,
   headers: Record<string, string>,
 ): Response {
-  const respond = (request as unknown as Record<symbol, unknown>)[RESPOND];
-  return typeof respond === "function"
-    ? respond.call(request, body, status, headers)
-    : new Response(body, { status, headers });
+  return (
+    adapterHooks(request)?.[RESPOND](body, status, headers) ??
+    new Response(body, { status, headers })
+  );
 }

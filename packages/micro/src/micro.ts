@@ -70,9 +70,16 @@ export interface RouteContext<TEnv = unknown> {
    * The request body, read once and parsed by its `Content-Type`: JSON, a
    * form (an object, a repeated field becoming an array), text, or bytes
    * (`Uint8Array`). `undefined` when there is no body. A malformed JSON body
-   * is answered with 400, and one over {@link MicroOptions.maxBodySize} with 413.
+   * is answered with 400, and one over {@link maxBodySize} with 413.
    */
   body<T = unknown>(): Promise<T>;
+  /**
+   * The largest body `body()` reads for this request, in bytes, `0` for any:
+   * {@link MicroOptions.maxBodySize} until a middleware or the handler sets
+   * another, before it calls `body()`. A body already read is held to a
+   * smaller limit set since, and one already refused stays refused.
+   */
+  maxBodySize: number;
   /** Values a middleware leaves for the handlers after it. */
   state: Record<string, unknown>;
   /**
@@ -199,7 +206,8 @@ type Layer<TEnv> =
       method: Method;
       compiled: CompiledPath;
       middleware: Array<Middleware<TEnv>>;
-      handler: Handler<TEnv>;
+      /** `createApp()` leaves a route's own body limit on its handler. */
+      handler: Handler<TEnv> & { maxBodySize?: number };
     };
 
 /**
@@ -264,6 +272,22 @@ function tooLarge(limit: number): HttpError {
   });
 }
 
+const REQUEST = /* @__PURE__ */ Symbol("request");
+const BODY_SIZE = /* @__PURE__ */ Symbol("bodySize");
+
+/** The part of a request's `ctx` that its body is held to. */
+interface BodyLimit {
+  maxBodySize: number;
+  [BODY_SIZE]: number;
+}
+
+/** Leave a body's size on `ctx`, and refuse one over the limit `ctx` has now (0 for none). */
+function checkSize(ctx: BodyLimit, size: number): void {
+  const limit = ctx.maxBodySize;
+  ctx[BODY_SIZE] = size;
+  if (limit > 0 && size > limit) throw tooLarge(limit);
+}
+
 /** Read a body stream, stopping at `limit` bytes (0 for none) as it streams. */
 async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array> {
   const reader = body.getReader();
@@ -292,15 +316,15 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
 const utf8 = new TextDecoder();
 
 /**
- * Read and parse a body. One over `limit` bytes (0 for none) is refused
- * from its declared length before a byte is read, and counted as it
- * arrives when it declares none.
+ * Read and parse a body. One over the limit `ctx` has now is refused from its declared length before a
+ * byte is read, and counted as it arrives when it declares none.
  */
 async function readBody(
   request: Request,
-  limit: number,
+  ctx: BodyLimit,
   hooks: AdapterRequest | undefined,
 ): Promise<unknown> {
+  const limit = ctx.maxBodySize;
   const direct = hooks?.[READ_BODY]();
   if (direct === null) return undefined;
   let contentType: string;
@@ -313,7 +337,7 @@ async function readBody(
     contentType = request.headers.get("content-type") ?? "";
     declared = Number(request.headers.get("content-length"));
   }
-  if (limit > 0 && declared > limit) throw tooLarge(limit);
+  checkSize(ctx, declared);
   const type =
     contentType === "application/json"
       ? contentType
@@ -324,14 +348,16 @@ async function readBody(
   const textual = json || form || type.startsWith("text/");
   let text: string;
 
-  if (direct && textual) {
-    // An adapter decodes text from its own buffers, with no copy.
+  if (direct && textual && declared >= 0) {
+    // An adapter decodes text from its own buffers, with no copy. Its server
+    // ends the body at the declared length; without one, bytes are counted.
     text = await direct.text(limit, tooLarge);
     if (text === "") return undefined;
   } else {
     const bytes = direct
       ? await direct.read(limit, tooLarge)
       : await readBytes(request.body as ReadableStream<Uint8Array>, limit);
+    ctx[BODY_SIZE] = bytes.byteLength;
     if (bytes.byteLength === 0) return undefined;
     if (type === "multipart/form-data") {
       const headers = { "content-type": contentType };
@@ -352,8 +378,6 @@ async function readBody(
   return form ? fieldsOf(new URLSearchParams(text)) : text;
 }
 
-const REQUEST = /* @__PURE__ */ Symbol("request");
-
 /**
  * Create a micro application.
  *
@@ -373,6 +397,8 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
   const { environment } = options;
   const production = environmentOf(environment) === "production";
 
+  const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
+
   /**
    * What handlers get as `ctx`. A class, so that
    * `clientAddress` and the environment are getters every request shares:
@@ -382,6 +408,8 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     readonly [REQUEST]: Request;
     params: Record<string, string> = {};
     state: Record<string, unknown> = {};
+    maxBodySize = maxBodySize;
+    [BODY_SIZE] = 0;
     constructor(
       request: Request,
       public url: URL,
@@ -400,7 +428,6 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     }
   }
 
-  const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
   const stack: Array<Layer<TEnv>> = [];
   const index = new RouteIndex();
   let errorHandler: ErrorHandler<TEnv> | undefined;
@@ -493,7 +520,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const pathname = url.pathname;
     const method = request.method.toUpperCase();
     let body: Promise<unknown> | undefined;
-    const ctx = new Context(
+    const ctx: Context = new Context(
       request,
       url,
       url.search === "" ? {} : fieldsOf(url.searchParams),
@@ -506,7 +533,14 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
           );
         }
       },
-      <T>() => (body ??= readBody(request, maxBodySize, hooks)) as Promise<T>,
+      <T>() =>
+        (body = body
+          ? body.then((value) => {
+              // Read under a middleware's limit, perhaps: this one may be smaller.
+              checkSize(ctx, ctx[BODY_SIZE]);
+              return value;
+            })
+          : readBody(request, ctx, hooks)) as Promise<T>,
     );
 
     const chain = async (
@@ -540,6 +574,8 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         const params = matchPath(layer.compiled, pathname);
         if (!params) continue;
         ctx.params = params;
+        // Before the route's own middleware, which may read the body too.
+        ctx.maxBodySize = layer.handler.maxBodySize ?? ctx.maxBodySize;
         const answer = async (): Promise<Response> =>
           toResponse(await layer.handler(request, ctx), hooks);
         return layer.middleware.length === 0 ? answer() : chain(layer.middleware, 0, answer);

@@ -9,6 +9,7 @@ import {
   adapterHooks,
   ENVIRONMENT,
   environmentOf,
+  joinPath,
   log,
   micro,
   PROBLEM_JSON,
@@ -73,7 +74,7 @@ export interface CreateAppOptions {
    * says `"development"`.
    */
   environment?: string;
-  /** The largest body read, in bytes, as micro's. Defaults to 1 MiB. */
+  /** The largest body read, in bytes, as micro's, unless a route names its own. Defaults to 1 MiB. */
   maxBodySize?: number;
   /** Providers that replace the modules' own for the same token: for tests. */
   overrides?: ReadonlyArray<ProviderInput>;
@@ -120,6 +121,8 @@ export interface AppDescription {
     interceptors: Array<string>;
     /** Marked `public: true`: the application's guards do not apply. */
     public: boolean;
+    /** The route's own limit, in bytes, where it names one. */
+    maxBodySize?: number;
     source?: SourceLocation;
   }>;
   providers: Array<{
@@ -219,12 +222,6 @@ class RouteInput {
   get cookies(): Record<string, string> {
     return (this[COOKIES] ??= cookiesOf(this.request.headers.get("cookie")));
   }
-}
-
-/** Join path pieces as micro does: one leading slash, none trailing. */
-function joinPath(...pieces: Array<string>): string {
-  const joined = `/${pieces.join("/")}`.replace(/\/{2,}/g, "/");
-  return joined.length > 1 ? joined.replace(/\/$/, "") : joined;
 }
 
 /** A handler's result as the response, under the status its route declares. */
@@ -516,7 +513,7 @@ export function createApp<Env = unknown>(
       return {
         entry,
         route,
-        path: joinPath(options.prefix ?? "", entry.prefix, route.path),
+        path: joinPath(options.prefix ?? "", `${entry.prefix}/${route.path}`),
         handler: `${entry.name}.${route.name}`,
         guards: [...guards.values()],
         interceptors: [
@@ -615,7 +612,19 @@ export function createApp<Env = unknown>(
     }
     for (const { route, path, ...uses } of routes) {
       if (uses.entry !== entry) continue;
-      const { body, status, middleware = [] } = route.options;
+      const { body, maxBodySize, status, middleware = [] } = route.options;
+      if (
+        maxBodySize !== undefined &&
+        !(Number.isInteger(maxBodySize) && maxBodySize > 0)
+      )
+        throw new FrameworkError(
+          `${route.method} ${path} has maxBodySize ${maxBodySize}.`,
+          "EXP4006",
+          {
+            requestedBy: uses.handler,
+            fix: "Use a whole number of bytes, above 0.",
+          },
+        );
       const parts = (["params", "query", "headers"] as const).filter(
         (part) => route.options[part],
       );
@@ -739,7 +748,11 @@ export function createApp<Env = unknown>(
         path: string,
         ...handlers: Array<unknown>
       ) => unknown;
-      register(joinPath(entry.prefix, route.path), ...middleware, handler);
+      register(
+        `${entry.prefix}/${route.path}`,
+        ...middleware,
+        Object.assign(handler, { maxBodySize }),
+      );
     }
   }
 
@@ -829,6 +842,7 @@ export function createApp<Env = unknown>(
       guards: guards.map(labelOf),
       interceptors: interceptors.map(labelOf),
       public: route.options.public === true,
+      maxBodySize: route.options.maxBodySize,
       ...(entry.source ? { source: entry.source } : {}),
     })),
     providers: [
