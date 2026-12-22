@@ -205,9 +205,12 @@ export class UserCreatedHandler implements EventHandler<UserCreated> {
 - **`@controller(prefix)`** and **`@GET/@POST/@PUT/@PATCH/@DELETE(path, options)`**. Route options: `body`, `params`, `query`, `headers`, `status`, `guards`, `interceptors`, `public`, `middleware`.
   - A schema is any [Standard Schema](https://standardschema.dev) library, such as zod or valibot. The libraries v4 validates with that are not Standard Schema (yup, class-validator) go through v4's validation registry.
 - **A route method receives one object,** `{ body, params, query, headers, cookies, request, principal, env }`, and returns the response. `env` holds the runtime's bindings, a Worker's `env`, typed by `createApp<Env>()`:
-  - a value as JSON, with the route's status;
-  - a `Response` as it is;
-  - `undefined` as 204.
+  - a value as JSON;
+  - a string as `text/plain`, so that one quoting the request cannot run as a page;
+  - a `Response` as it is, with its own status;
+  - `undefined` with no body.
+
+  The route's `status` holds for all but a `Response`. Without one it is 200, or 204 for `undefined`.
 
   Without a `body` schema `body` is `unknown`. Without `params` or `query` schemas their values are strings. A handler type that disagrees fails with TS1241, followed by the two types, and the `AGENTS.md` the CLI writes says what that means.
 

@@ -223,6 +223,7 @@ function writeLight(response: Response, res: ServerResponse, head: boolean): Pro
   if (!parts) return writeResponse(response, res, head);
   const [body, status, headers] = parts;
   if (body !== null) headers["content-length"] = String(Buffer.byteLength(body));
+  else if (status !== 204 && status !== 304) headers["content-length"] = "0";
   res.writeHead(status, headers);
   res.end(head ? undefined : (body ?? undefined));
 }

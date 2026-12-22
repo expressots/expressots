@@ -6,9 +6,11 @@
  */
 
 import {
+  adapterHooks,
   environmentOf,
   micro,
   PROBLEM_JSON,
+  toResponse,
   type FetchHandler,
   type Middleware,
   type RouteContext,
@@ -223,30 +225,15 @@ function joinPath(...pieces: Array<string>): string {
   return joined.length > 1 ? joined.replace(/\/$/, "") : joined;
 }
 
-/**
- * A handler's result under a route's own status. A `Response`, `undefined`
- * or a string pass to micro as they are; a value becomes JSON with the status.
- * A status that has no body (204, 205, 304) answers without one, whatever the
- * handler returned: its return type is gone at runtime, so `createApp()`
- * cannot refuse it.
- */
+/** A handler's result as the response, under the status its route declares. */
 function withStatus(
   request: Request,
   result: unknown,
   status: number,
 ): unknown {
-  if (result instanceof Promise)
-    return result.then((value) => withStatus(request, value, status));
-  if (result instanceof Response) return result;
-  // micro answers undefined as 204, and on Node without a Fetch Response.
-  if (status === 204) return undefined;
-  if (status === 205 || status === 304) return new Response(null, { status });
-  if (result === undefined || typeof result === "string") return result;
-  const body = JSON.stringify(result);
-  // What JSON cannot say (a function, a symbol) fails as Response.json() fails.
-  return body === undefined
-    ? Response.json(result, { status })
-    : send(request, body, status, { "content-type": "application/json" });
+  return result instanceof Promise
+    ? result.then((value) => withStatus(request, value, status))
+    : toResponse(result, adapterHooks(request), status);
 }
 
 /**
@@ -626,7 +613,7 @@ export function createApp<Env = unknown>(
     }
     for (const { route, path, ...uses } of routes) {
       if (uses.entry !== entry) continue;
-      const { body, status = 200, middleware = [] } = route.options;
+      const { body, status, middleware = [] } = route.options;
       const parts = (["params", "query", "headers"] as const).filter(
         (part) => route.options[part],
       );
@@ -661,7 +648,7 @@ export function createApp<Env = unknown>(
                 );
           result = next(0);
         }
-        return status === 200
+        return status === undefined
           ? result
           : withStatus(input.request, result, status);
       };

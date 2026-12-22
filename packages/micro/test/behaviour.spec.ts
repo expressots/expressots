@@ -60,7 +60,7 @@ describe("micro routing", () => {
     const app = micro().get("/page", () => "<p>hello</p>");
     const response = await call(app, "/page", { method: "HEAD" });
     expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(response.headers.get("content-type")).toContain("text/plain");
     expect(await response.text()).toBe("");
   });
 
@@ -112,16 +112,17 @@ describe("micro routing among many routes", () => {
 describe("micro responses", () => {
   it("sends what a handler returns by its type", async () => {
     const app = micro()
-      .get("/html", () => "<b>hi</b>")
+      .get("/text", () => "<b>hi</b>")
       .get("/json", () => ({ a: 1 }))
       .get("/null", () => null)
       .get("/nothing", () => undefined)
       .get("/bytes", () => new Uint8Array([0, 255, 128]))
       .get("/own", () => new Response("made", { status: 202, headers: { "x-own": "yes" } }));
 
-    const html = await call(app, "/html");
-    expect(html.headers.get("content-type")).toContain("text/html");
-    expect(await html.text()).toBe("<b>hi</b>");
+    const text = await call(app, "/text");
+    // Never HTML: a string can carry what a caller sent.
+    expect(text.headers.get("content-type")?.toLowerCase()).toBe("text/plain; charset=utf-8");
+    expect(await text.text()).toBe("<b>hi</b>");
     expect(await (await call(app, "/json")).json()).toEqual({ a: 1 });
     expect(await (await call(app, "/null")).json()).toBeNull();
     const nothing = await call(app, "/nothing");

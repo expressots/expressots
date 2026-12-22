@@ -48,6 +48,15 @@ exports[`several modules prints one JSON object, exits 1, and writes nothing 1`]
       "rule": "shared-class",
     },
     {
+      "file": "src/file/file.controller.ts",
+      "fix": "If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from FileController.download.",
+      "level": "changed",
+      "line": 9,
+      "message": "GET /api/files/export returns a string. v4 sends it as text/html, v5 as text/plain.",
+      "module": "FileModule",
+      "rule": "string-html",
+    },
+    {
       "file": "src/user/user.controller.ts",
       "fix": "To keep 204, return nothing from UserController.rename.",
       "level": "changed",
@@ -141,6 +150,10 @@ BLOCKED  src/order/order.controller.ts:6  shadowed-route
 BLOCKED  src/user/user.repository.ts:3  shared-class
   UserModule shares UserRepository with FileModule, which stays on v4. Each version would make its own.
   Fix: Clear the findings of FileModule first. Then run upgrade again.
+
+CHANGED  src/file/file.controller.ts:9  string-html
+  GET /api/files/export returns a string. v4 sends it as text/html, v5 as text/plain.
+  Fix: If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from FileController.download.
 
 CHANGED  src/user/user.controller.ts:19  status-default
   PATCH /api/users/:id answered 204 and dropped the returned value. It will answer 200 with it.

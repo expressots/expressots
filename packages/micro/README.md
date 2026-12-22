@@ -30,10 +30,12 @@ What a handler returns is the response:
 | Returned                                                 | Response                                                         |
 | -------------------------------------------------------- | ---------------------------------------------------------------- |
 | a `Response`                                             | sent as it is, so a status, headers or a stream are yours to set |
-| a string                                                 | `text/html`                                                      |
+| a string                                                 | `text/plain`                                                     |
 | `undefined`                                              | 204 No Content                                                   |
 | a `ReadableStream`, `Blob`, `ArrayBuffer` or typed array | the body, streamed                                               |
 | anything else                                            | JSON                                                             |
+
+A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
 
 The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit.
 

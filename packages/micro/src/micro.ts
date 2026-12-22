@@ -76,7 +76,7 @@ export interface RouteContext<TEnv = unknown> {
 
 /**
  * A route handler. What it returns is the response: a `Response` as it is,
- * a string as HTML, `undefined` as 204 No Content, a stream, `Blob` or bytes
+ * a string as plain text, `undefined` as 204 No Content, a stream, `Blob` or bytes
  * as the body, and anything else as JSON.
  * @public API
  */
@@ -192,18 +192,26 @@ type Layer<TEnv> =
     };
 
 /**
- * Turn what a handler returned into the response. With an adapter's hooks,
+ * Turn what a handler returned into the response. `status` is the route's
+ * own, where it declares one: it holds for everything but a `Response`,
+ * which has its own. Without one it is 200, or 204 for `undefined`. A status
+ * that has no body (204, 205, 304) drops the value. With an adapter's hooks,
  * a plain value becomes the adapter's own response object, which it writes
  * without building a Fetch `Response`.
+ * @internal
  */
-export function toResponse(value: unknown, hooks?: AdapterRequest): Response {
+export function toResponse(value: unknown, hooks?: AdapterRequest, status?: number): Response {
   if (value instanceof Response) return value;
-  if (value === undefined) {
-    return hooks ? hooks[RESPOND](null, 204, {}) : new Response(null, { status: 204 });
+  status ??= value === undefined ? 204 : 200;
+  if (value === undefined || status === 204 || status === 205 || status === 304) {
+    return hooks ? hooks[RESPOND](null, status, {}) : new Response(null, { status });
   }
   if (typeof value === "string") {
-    const headers = { "content-type": "text/html; charset=utf-8" };
-    return hooks ? hooks[RESPOND](value, 200, headers) : new Response(value, { headers });
+    // Text, not HTML: a string made from what a caller sent cannot run a script.
+    const headers = { "content-type": "text/plain; charset=utf-8" };
+    return hooks
+      ? hooks[RESPOND](value, status, headers)
+      : new Response(value, { status, headers });
   }
   if (
     value instanceof ReadableStream ||
@@ -211,15 +219,15 @@ export function toResponse(value: unknown, hooks?: AdapterRequest): Response {
     value instanceof ArrayBuffer ||
     ArrayBuffer.isView(value)
   ) {
-    return new Response(value as BodyInit);
+    return new Response(value as BodyInit, { status });
   }
   if (hooks) {
     // undefined for a function or a symbol: Response.json() then throws as it always has.
     const json = JSON.stringify(value);
     if (json !== undefined)
-      return hooks[RESPOND](json, 200, { "content-type": "application/json" });
+      return hooks[RESPOND](json, status, { "content-type": "application/json" });
   }
-  return Response.json(value);
+  return Response.json(value, { status });
 }
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
