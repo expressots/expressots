@@ -14,6 +14,7 @@ import {
 	SECURITY_PRESETS,
 	V5_MIDDLEWARE,
 } from "./names";
+import { join } from "./paths";
 import { type Project, UNKNOWN } from "./project";
 
 const HOOKS = [
@@ -593,7 +594,7 @@ export class AppRules {
 	private main(): void {
 		const { p } = this;
 		const { ts } = p;
-		const path = `${p.sourceRoot}/${p.entryPoint}.ts`.replace(/^\.\//, "");
+		const path = join(p.sourceRoot, `${p.entryPoint}.ts`);
 		const file = p.files.find((one) => p.path(one) === path);
 		if (!file) {
 			this.report(

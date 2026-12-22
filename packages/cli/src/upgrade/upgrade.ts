@@ -5,7 +5,6 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type TS from "typescript";
 import { AppRules } from "./app-rules";
 import {
@@ -18,6 +17,7 @@ import {
 } from "./class-rules";
 import { type Class, Classes } from "./classes";
 import type { Finding, ModuleReport, UpgradeReport } from "./findings";
+import { join } from "./paths";
 import { Project, V4_MODULE } from "./project";
 import { UpgradeError } from "./upgrade-error";
 

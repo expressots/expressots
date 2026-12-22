@@ -6,8 +6,8 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type TS from "typescript";
+import { dirname, isInside, join, relative, slashes } from "./paths";
 import { loadTypeScript, type TypeScript } from "./typescript";
 import { UpgradeError } from "./upgrade-error";
 
@@ -34,6 +34,7 @@ const V5_MODULE = /^@expressots\/core\/next$/;
 export class Project {
 	private constructor(
 		readonly ts: TypeScript,
+		/** With `/`, as every path here: see `paths.ts`. */
 		readonly root: string,
 		readonly sourceRoot: string,
 		readonly entryPoint: string,
@@ -44,7 +45,7 @@ export class Project {
 	) {}
 
 	static open(cwd: string): Project {
-		let root = cwd;
+		let root = slashes(cwd);
 		while (!existsSync(join(root, "expressots.config.ts"))) {
 			const parent = dirname(root);
 			if (parent === root)
@@ -58,26 +59,7 @@ export class Project {
 		const ts = loadTypeScript(root);
 		const { sourceRoot, entryPoint } = readConfig(ts, root);
 
-		const tsconfig = join(root, "tsconfig.json");
-		if (!existsSync(tsconfig))
-			throw new UpgradeError(
-				"This project has no tsconfig.json, so its files and types cannot be read.",
-				"Add the tsconfig.json of the application template: https://github.com/expressots/expressots/tree/main/templates/application",
-			);
-		const text = (messageText: string | TS.DiagnosticMessageChain) =>
-			ts.flattenDiagnosticMessageText(messageText, " ");
-		const { config, error } = ts.readConfigFile(tsconfig, ts.sys.readFile);
-		if (error)
-			throw new UpgradeError(
-				`tsconfig.json cannot be read: ${text(error.messageText)}`,
-				"Correct tsconfig.json.",
-			);
-		const parsed = ts.parseJsonConfigFileContent(config, ts.sys, root);
-		if (parsed.fileNames.length === 0)
-			throw new UpgradeError(
-				"tsconfig.json includes no TypeScript file.",
-				'Name the sources in "include", as in ["src/**/*.ts", "test/**/*.ts"].',
-			);
+		const parsed = readTsconfig(ts, root);
 		const options: TS.CompilerOptions = {
 			...parsed.options,
 			// Whether a handler can return `undefined` is a question for the
@@ -162,7 +144,7 @@ export class Project {
 	}
 
 	path(file: TS.SourceFile): string {
-		return relative(this.root, file.fileName).split(sep).join("/");
+		return relative(this.root, file.fileName);
 	}
 
 	place(node: TS.Node): { file: string; line: number } {
@@ -384,14 +366,33 @@ function originOf(module: string, name: string): Origin | undefined {
 	return { api, module, name };
 }
 
-function isInside(root: string, file: string): boolean {
-	const path = relative(root, file);
-	return (
-		path !== "" &&
-		!path.startsWith("..") &&
-		!isAbsolute(path) &&
-		!path.split(/[\\/]/).includes("node_modules")
+/** The project's files and compiler options. `root` is written with `/`. */
+export function readTsconfig(
+	ts: TypeScript,
+	root: string,
+	sys: TS.ParseConfigHost = ts.sys,
+): TS.ParsedCommandLine {
+	const tsconfig = join(root, "tsconfig.json");
+	if (!sys.fileExists(tsconfig))
+		throw new UpgradeError(
+			"This project has no tsconfig.json, so its files and types cannot be read.",
+			"Add the tsconfig.json of the application template: https://github.com/expressots/expressots/tree/main/templates/application",
+		);
+	const { config, error } = ts.readConfigFile(tsconfig, (file) =>
+		sys.readFile(file),
 	);
+	if (error)
+		throw new UpgradeError(
+			`tsconfig.json cannot be read: ${ts.flattenDiagnosticMessageText(error.messageText, " ")}`,
+			"Correct tsconfig.json.",
+		);
+	const parsed = ts.parseJsonConfigFileContent(config, sys, root);
+	if (parsed.fileNames.length === 0)
+		throw new UpgradeError(
+			"tsconfig.json includes no TypeScript file.",
+			'Name the sources in "include", as in ["src/**/*.ts", "test/**/*.ts"].',
+		);
+	return parsed;
 }
 
 /** The installed core must have the v5 API: from 4.6. */
