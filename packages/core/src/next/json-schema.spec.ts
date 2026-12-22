@@ -1,4 +1,4 @@
-// describe({ schemas: true }): each route's schemas as JSON Schema, with a
+// describe({ schemas: jsonSchemaOf }): each route's schemas as JSON Schema, with a
 // mark where one says more than JSON Schema can.
 
 import { z } from "zod";
@@ -8,9 +8,9 @@ import {
   controller,
   createApp,
   createModule,
+  jsonSchemaOf,
   type StandardSchema,
 } from "./index";
-import { jsonSchemaOf } from "./json-schema";
 
 const Params = z.object({ id: z.coerce.number().int().positive() });
 const Create = z.object({ name: z.string().min(1) });
@@ -45,9 +45,9 @@ const standard = (
   },
 });
 
-describe("describe({ schemas: true })", () => {
+describe("describe({ schemas: jsonSchemaOf })", () => {
   it("adds the JSON Schema of each part a route checks", () => {
-    const [get, create, list] = app.describe({ schemas: true }).routes;
+    const [get, create, list] = app.describe({ schemas: jsonSchemaOf }).routes;
     expect(get.schemas).toEqual({
       params: {
         $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -72,8 +72,8 @@ describe("describe({ schemas: true })", () => {
     const plain = app.describe();
     expect(plain.routes.some((route) => "schemas" in route)).toBe(false);
     expect(app.describe({})).toEqual(plain);
-    expect(app.describe({ schemas: false })).toEqual(plain);
-    const { routes, ...rest } = app.describe({ schemas: true });
+    expect(app.describe({ schemas: undefined })).toEqual(plain);
+    const { routes, ...rest } = app.describe({ schemas: jsonSchemaOf });
     expect({
       ...rest,
       routes: routes.map(({ schemas: _, ...route }) => route),

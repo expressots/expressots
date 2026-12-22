@@ -21,7 +21,7 @@ export interface StandardSchema<Output = unknown> {
       value: unknown,
     ) => StandardResult<Output> | Promise<StandardResult<Output>>;
     readonly types?: { readonly input: unknown; readonly output: Output };
-    /** Standard JSON Schema, where the library has it: read by `describe({ schemas: true })`. */
+    /** Standard JSON Schema, where the library has it: read by `jsonSchemaOf()`. */
     readonly jsonSchema?: {
       input(options: {
         target: "draft-2020-12";

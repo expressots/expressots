@@ -1,6 +1,6 @@
 /**
  * `openapi` in a v5 preview project: the document is built from the
- * application's describe({ schemas: true }), never from its source.
+ * application's describe({ schemas: jsonSchemaOf }), never from its source.
  */
 
 import { spawnSync } from "node:child_process";
@@ -514,6 +514,40 @@ describe("expressots openapi, end to end", () => {
 		expect(drift.status).toBe(1);
 		expect(drift.stderr).toContain("POST /api/users: requestBody changed");
 		expect(read("openapi.json")).toBe(written);
+	});
+
+	it("reads the same document from an ESM project", () => {
+		expect(run([]).status).toBe(0);
+		const written = read("openapi.json");
+		fs.writeFileSync(
+			path.join(dir, "package.json"),
+			`{"name":"v5-openapi","version":"2.1.0","private":true,"type":"module"}`,
+		);
+		const esm = run(["--out", "esm.json"]);
+		expect(esm.stderr).not.toContain("No document written");
+		expect(read("esm.json")).toBe(written);
+	});
+
+	it("says so when the project's core is too old to describe schemas", () => {
+		const core = path.join(dir, "node_modules", "@expressots", "core");
+		fs.unlinkSync(core);
+		fs.mkdirSync(core);
+		fs.writeFileSync(
+			path.join(core, "package.json"),
+			`{"name":"@expressots/core","exports":{"./next":"./next.js"}}`,
+		);
+		fs.writeFileSync(
+			path.join(core, "next.js"),
+			`exports.createApp = () => ({ handler() {}, describe: () => ({ modules: [], routes: [], providers: [] }) });\n`,
+		);
+		fs.writeFileSync(
+			path.join(dir, "src", "app.ts"),
+			`import { createApp } from "@expressots/core/next";\nexport const app = createApp();\n`,
+		);
+		const result = run([]);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("Fix: upgrade @expressots/core");
+		expect(fs.existsSync(path.join(dir, "openapi.json"))).toBe(false);
 	});
 
 	it("writes nothing when a schema holds a secret, and never prints it", () => {

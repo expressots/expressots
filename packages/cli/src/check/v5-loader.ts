@@ -15,7 +15,8 @@
  */
 
 import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	findSecret,
@@ -35,7 +36,7 @@ interface Described {
 }
 
 interface AppLike {
-	describe(options?: { schemas?: boolean }): Described;
+	describe(options?: { schemas?: unknown }): Described;
 	handler: unknown;
 }
 
@@ -132,14 +133,38 @@ function report(result: Record<string, unknown>): number {
 }
 
 /**
- * `describe({ schemas: true })`, fit to publish: what `openapi` writes a
+ * `jsonSchemaOf` of the `@expressots/core` the application uses: looked up
+ * from the app file, as its own imports are, then from the project folder.
+ * It keeps no state, so the CommonJS build serves an ESM application too.
+ * `undefined` when that core is too old to have it.
+ */
+export function projectConverter(file: string): unknown {
+	const load = createRequire(resolve(file));
+	const core = load(
+		load.resolve("@expressots/core/next", {
+			paths: [dirname(resolve(file)), process.cwd()],
+		}),
+	) as { jsonSchemaOf?: unknown };
+	return core.jsonSchemaOf;
+}
+
+/**
+ * `describe({ schemas: jsonSchemaOf })`, fit to publish: what `openapi` writes a
  * document from. Described twice, a moment apart, to find the defaults a
  * schema computes; a secret from the environment stops it.
  */
-async function describeSchemas(app: AppLike): Promise<Described | Failure> {
-	const first = app.describe({ schemas: true });
+async function describeSchemas(
+	app: AppLike,
+	file: string,
+): Promise<Described | Failure> {
+	const schemas = projectConverter(file);
+	if (!schemas)
+		return loaderError(
+			"This project's @expressots/core cannot describe its schemas.\n  Fix: upgrade @expressots/core to the version of this CLI.",
+		);
+	const first = app.describe({ schemas });
 	await new Promise((done) => setTimeout(done, 10));
-	const second = app.describe({ schemas: true });
+	const second = app.describe({ schemas });
 	const routes = first.routes as Array<
 		Described["routes"][0] & DescribedRoute
 	>;
@@ -166,7 +191,7 @@ async function main(): Promise<number> {
 		} else {
 			const description =
 				mode === "openapi"
-					? await describeSchemas(found)
+					? await describeSchemas(found, file)
 					: found.describe();
 			if (!("routes" in description))
 				return report({ ok: false, error: description });

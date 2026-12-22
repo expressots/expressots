@@ -1,5 +1,5 @@
 /**
- * Moves the JSON Schemas of `describe({ schemas: true })` into an OpenAPI
+ * Moves the JSON Schemas of `describe({ schemas: jsonSchemaOf })` into an OpenAPI
  * document. A schema's own definitions become `components.schemas`, and its
  * references follow them: inside a document, `#/$defs/User` and `#` would
  * point at the document, not at the schema.

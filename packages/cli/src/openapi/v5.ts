@@ -88,10 +88,6 @@ export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 				.replace(/^Check failed/, "No document written"),
 		);
 	const app = outcome.description as DescribedApp;
-	if (app.routes.some((route) => route.validates.length && !route.schemas))
-		return failed(
-			"This project's @expressots/core cannot describe its schemas.\n  Fix: upgrade @expressots/core to the version of this CLI.",
-		);
 
 	const document = buildV5Document(app, {
 		title: options.title ?? "ExpressoTS API",

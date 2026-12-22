@@ -28,7 +28,7 @@ import {
 import { Container, scopeOf } from "./container.js";
 import { EventEmitter, listenersOf } from "./events.js";
 import type { Interceptor, InterceptorInput } from "./interceptors.js";
-import { jsonSchemaOf, type JsonSchema } from "./json-schema.js";
+import type { JsonSchema, SchemaConverter } from "./json-schema.js";
 import type { Bootstrap, Shutdown } from "./lifecycle.js";
 import { problem, send } from "./problem.js";
 import type {
@@ -112,7 +112,7 @@ export interface AppDescription {
     handler: string;
     status: number;
     validates: Array<Part>;
-    /** With `describe({ schemas: true })`: what each schema accepts. */
+    /** With `describe({ schemas: jsonSchemaOf })`: what each schema accepts. */
     schemas?: Partial<Record<Part, JsonSchema>>;
     scope: "application" | "request";
     /** Every guard that runs, the application's and the controller's first. */
@@ -147,12 +147,13 @@ export interface App<Env = unknown> {
   /** The routes, as micro lists them. */
   routes(): Array<{ method: string; path: string }>;
   /**
-   * The application as data. With `schemas`, each route also has the JSON
-   * Schema of every part it checks. That holds the values written in the
-   * schemas, defaults and enums: never answer a request with it if one of
-   * them comes from the environment.
+   * The application as data. With `{ schemas: jsonSchemaOf }`, each route
+   * also has the JSON Schema of every part it checks. The converter is
+   * passed in so that only a bundle that imports it carries it. A schema
+   * holds the values written in it, defaults and enums: never answer a
+   * request with this if one of them comes from the environment.
    */
-  describe(options?: { schemas?: boolean }): AppDescription;
+  describe(options?: { schemas?: SchemaConverter }): AppDescription;
   /** Run the providers' `bootstrap()`, once, dependencies first. `serve()` calls it before listening. */
   start(): Promise<void>;
   /** Run the providers' `shutdown()`, in reverse. `serve()` calls it when the server closes. */
@@ -814,8 +815,8 @@ export function createApp<Env = unknown>(
   // A provider of the module "provide" was found by `@provide()` when first
   // injected: no module lists it.
   const describe = ({
-    schemas = false,
-  }: { schemas?: boolean } = {}): AppDescription => ({
+    schemas,
+  }: { schemas?: SchemaConverter } = {}): AppDescription => ({
     version: 1,
     prefix: options.prefix ?? "",
     modules: [...modules].map((record) => ({
@@ -840,7 +841,7 @@ export function createApp<Env = unknown>(
         schemas: Object.fromEntries(
           PART_NAMES.flatMap((part) => {
             const schema = route.options[part];
-            return schema ? [[part, jsonSchemaOf(schema)]] : [];
+            return schema ? [[part, schemas(schema)]] : [];
           }),
         ),
       }),

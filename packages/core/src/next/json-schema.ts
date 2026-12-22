@@ -1,5 +1,5 @@
 /**
- * A route's schemas as JSON Schema, for `describe({ schemas: true })`: each
+ * A route's schemas as JSON Schema, for `describe({ schemas: jsonSchemaOf })`: each
  * library's own conversion, asked through Standard JSON Schema
  * (https://standardschema.dev/json-schema), of what the schema accepts.
  */
@@ -80,7 +80,22 @@ const libraryOptions = {
   },
 };
 
-/** What a schema accepts, as JSON Schema. It never throws: what is missing is marked. */
+/**
+ * Turns a route's schema into JSON Schema: what `describe({ schemas })` takes.
+ * @public API
+ */
+export type SchemaConverter = (schema: StandardSchema) => JsonSchema;
+
+/**
+ * What a schema accepts, as JSON Schema. It never throws: what is missing is
+ * marked `"x-incomplete"`.
+ *
+ * @example
+ * ```typescript
+ * app.describe({ schemas: jsonSchemaOf });
+ * ```
+ * @public API
+ */
 export function jsonSchemaOf(schema: StandardSchema): JsonSchema {
   const { jsonSchema, vendor } = schema["~standard"];
   try {

@@ -1,6 +1,6 @@
 /**
  * The OpenAPI 3.1 document of a v5 application, built from its own
- * `describe({ schemas: true })`. It says what the framework knows and marks
+ * `describe({ schemas: jsonSchemaOf })`. It says what the framework knows and marks
  * what it does not: response bodies are not declared in v5, and neither is
  * how a caller signs in. No guard's name is written, since a guard's name
  * holds the roles it asks for.
@@ -17,7 +17,7 @@ import {
 const PARTS = ["body", "params", "query", "headers"] as const;
 type Part = (typeof PARTS)[number];
 
-/** The fields of `describe({ schemas: true })` the document is made from. */
+/** The fields of `describe({ schemas: jsonSchemaOf })` the document is made from. */
 export interface DescribedApp {
 	routes: Array<{
 		method: string;

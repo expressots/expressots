@@ -1,5 +1,5 @@
 /**
- * What `describe({ schemas: true })` holds that a published document must
+ * What `describe({ schemas: jsonSchemaOf })` holds that a published document must
  * not: a default computed anew each time, and a secret the environment gave.
  * Plain Node only: the loader runs it in the user's project.
  */
