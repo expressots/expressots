@@ -145,7 +145,11 @@ import { serve } from "@expressots/micro/node";
 await serve(app, { port: 3000 });
 ```
 
-An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened. `toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
+An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened.
+
+On SIGTERM and SIGINT, `serve()` stops accepting requests, finishes those in progress and their `waitUntil()` work for up to 10 seconds, runs `stop()`, for up to as long again, and ends the process: with status 0, or 1 when something was cut off or failed. `serve(app, { shutdown: { timeout: 20_000 } })` changes the time; keep twice the timeout below what your platform waits before it kills the process (30 seconds on Kubernetes, 10 for `docker stop`). `serve(app, { shutdown: false })` leaves signals to you.
+
+`toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
 
 `serve(app, { fallback })` hands every request no route matches to another Node request listener, such as an Express application, instead of answering 404. The listener gets Node's own request with its body unread, so the two applications share one process and one port while routes move from one to the other:
 
