@@ -273,7 +273,16 @@ export class ClassRules {
 		if (!signature) return;
 		const gives = this.returned(signature.getReturnType());
 		const route = `${method} ${path}`;
+		const wasEmpty = isDropped(method, status);
 
+		if (gives.text && !wasEmpty)
+			report(
+				"changed",
+				"string-html",
+				member,
+				`${route} returns a string. v4 sends it as text/html, v5 as text/plain.`,
+				`If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from ${handler}.`,
+			);
 		if (method === "GET") {
 			if (gives.undefined || gives.null)
 				report(
@@ -293,7 +302,8 @@ export class ClassRules {
 				);
 			if (gives.undefined || gives.null) return;
 		}
-		const wasEmpty = isDropped(method, status);
+		// Any other status is written in the v5 route, where it holds for a
+		// string and for nothing as it does for a value.
 		if (wasEmpty) {
 			if (gives.value || gives.unknown)
 				report(
@@ -303,27 +313,7 @@ export class ClassRules {
 					`${route} answered 204 and dropped the returned value. It will answer 200 with it.`,
 					`To keep 204, return nothing from ${handler}.`,
 				);
-			return;
 		}
-		// v5 answers a string as text and nothing as 204, whatever the
-		// route's status is.
-		const was = status ?? (method === "GET" ? 200 : 201);
-		if (gives.text && was !== 200)
-			report(
-				"changed",
-				"status-default",
-				member,
-				`${route} answered ${was} with text. It will answer 200 with it.`,
-				`To keep ${was}, return an object from ${handler}.`,
-			);
-		if (gives.undefined)
-			report(
-				"changed",
-				"status-default",
-				member,
-				`${route} answered ${was} with no body when nothing is returned. It will answer 204.`,
-				`To keep ${was}, return an object from ${handler}.`,
-			);
 	}
 
 	status(node: TS.Expression | undefined): number | undefined {
@@ -341,8 +331,6 @@ export class ClassRules {
 		null: boolean;
 		text: boolean;
 		value: boolean;
-		/** A value that is not text: v5 answers it with the route's status. */
-		data: boolean;
 		unknown: boolean;
 	} {
 		const { checker, ts } = this.p;
@@ -351,7 +339,6 @@ export class ClassRules {
 			null: false,
 			text: false,
 			value: false,
-			data: false,
 			unknown: false,
 		};
 		const visit = (part: TS.Type): void => {
@@ -372,7 +359,6 @@ export class ClassRules {
 			else if (!(flags & ts.TypeFlags.Never)) {
 				gives.value = true;
 				if (flags & ts.TypeFlags.StringLike) gives.text = true;
-				else gives.data = true;
 			}
 		};
 		visit(type);

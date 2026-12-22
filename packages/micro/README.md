@@ -30,10 +30,12 @@ What a handler returns is the response:
 | Returned                                                 | Response                                                         |
 | -------------------------------------------------------- | ---------------------------------------------------------------- |
 | a `Response`                                             | sent as it is, so a status, headers or a stream are yours to set |
-| a string                                                 | `text/html`                                                      |
+| a string                                                 | `text/plain`                                                     |
 | `undefined`                                              | 204 No Content                                                   |
 | a `ReadableStream`, `Blob`, `ArrayBuffer` or typed array | the body, streamed                                               |
 | anything else                                            | JSON                                                             |
+
+A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
 
 The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit.
 
@@ -54,7 +56,7 @@ app.use("/admin", (request) => {
 });
 ```
 
-Middleware answers by returning a value, as a handler does, or lets the request go on by returning `next()` or nothing. It runs in the order it was added among the routes, as in Express. Middleware for one route goes before its handler: `app.get("/orders/:id", loadOrder, showOrder)`.
+Middleware answers by returning a value, as a handler does, or lets the request go on by returning `next()` or nothing. `next()` resolves with the response to an error thrown further in, as with any other response, and never rejects: what middleware does to a response, it does to a problem document too. To answer an error differently, use `setErrorHandler()`. Middleware runs in the order it was added among the routes, as in Express. Middleware for one route goes before its handler: `app.get("/orders/:id", loadOrder, showOrder)`.
 
 ### CORS and security headers
 
@@ -68,7 +70,7 @@ app.use(cors({ origin: "https://app.example.com", credentials: true }), secureHe
 // v5: createApp([AppModule], { middleware: [cors({ origin }), secureHeaders()] })
 ```
 
-Add them for the whole application, before the routes. They cover every answer, errors and 404s included, and `cors()` answers the browser's preflight requests, which match no route. What a `fallback` answers keeps its own headers.
+Add them for the whole application, first, before the routes and other middleware. They cover every answer given after them, errors and 404s included, and `cors()` answers the browser's preflight requests, which match no route. What a `fallback` answers keeps its own headers.
 
 **`cors()`** needs an `origin`: without one the application does not start. `"*"`, for any site, has to be written, and never goes with credentials (cookies), so no site can act as a signed-in user. Its options have the names of the `cors` package:
 
@@ -104,7 +106,7 @@ A header the handler sets on its own `Response` stays, for example a policy with
 
 Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; outside production the document lists the closest routes in `suggestions`. An `HttpError`, or an error carrying a 4xx `status`, keeps its status and message. Anything else is a 500 with code `EXP2002`, and its message is sent outside production only.
 
-The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node, Bun and Deno, as in the rest of ExpressoTS, and `"production"` on Cloudflare Workers, which have no `NODE_ENV`. `micro({ environment })` sets it explicitly.
+The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node, Bun and Deno, as in the rest of ExpressoTS, and `"production"` on Cloudflare Workers and AWS Lambda, which have no `NODE_ENV`. `micro({ environment })` sets it explicitly. `createApp()` in `@expressots/core/next` follows the same rule, and says why it did not start (503, `EXP4003`) only when `environment` or `NODE_ENV` is `"development"`.
 
 `app.setErrorHandler((error, request, ctx) => ...)` answers errors your way. When it returns nothing, the problem document is sent.
 
@@ -145,7 +147,11 @@ import { serve } from "@expressots/micro/node";
 await serve(app, { port: 3000 });
 ```
 
-An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened. `toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
+An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened.
+
+On SIGTERM and SIGINT, `serve()` stops accepting requests, finishes those in progress and their `waitUntil()` work for up to 10 seconds, runs `stop()`, for up to as long again, and ends the process: with status 0, or 1 when something was cut off or failed. `serve(app, { shutdown: { timeout: 20_000 } })` changes the time; keep twice the timeout below what your platform waits before it kills the process (30 seconds on Kubernetes, 10 for `docker stop`). `serve(app, { shutdown: false })` leaves signals to you. Windows has no SIGTERM: there only Ctrl+C runs this.
+
+`toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
 
 `serve(app, { fallback })` hands every request no route matches to another Node request listener, such as an Express application, instead of answering 404. The listener gets Node's own request with its body unread, so the two applications share one process and one port while routes move from one to the other:
 

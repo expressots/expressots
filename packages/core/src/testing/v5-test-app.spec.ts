@@ -168,11 +168,20 @@ const app = createApp(
 
 const open = (
   options: Parameters<typeof createTestApp>[1] = {},
-): Promise<TestAppResult> =>
-  createTestApp(app, { autoCleanup: false, ...options });
+): Promise<TestAppResult> => createTestApp(app, options);
 
 beforeEach(() => {
   log.length = 0;
+});
+
+describe("with no options, inside beforeAll", () => {
+  let test: TestAppResult;
+  beforeAll(async () => {
+    test = await createTestApp(app);
+  });
+  afterAll(() => test.cleanup());
+
+  it("starts", () => expect(test.port).toBe(0));
 });
 
 describe("requests to a v5 application", () => {
@@ -308,15 +317,21 @@ describe("the life of a v5 test application", () => {
     });
   });
 
-  it("cleans up through afterAll, registered once it has started", async () => {
+  it("registers cleanup in afterAll only when asked to, and once it has started", async () => {
     const hook = jest
       .spyOn(globalThis, "afterAll")
       .mockImplementation(() => undefined);
     try {
-      const failing = { env: { V5_TEST_SECRET: "short" } };
+      await (await createTestApp(app)).cleanup();
+      expect(hook).not.toHaveBeenCalled();
+      log.length = 0;
+      const failing = {
+        env: { V5_TEST_SECRET: "short" },
+        autoCleanup: true,
+      };
       await expect(createTestApp(app, failing)).rejects.toThrow();
       expect(hook).not.toHaveBeenCalled();
-      await createTestApp(app);
+      await createTestApp(app, { autoCleanup: true });
       expect(hook).toHaveBeenCalledTimes(1);
       await (hook.mock.calls[0][0] as () => Promise<void>)();
       expect(log).toEqual(["bootstrap", "shutdown"]);

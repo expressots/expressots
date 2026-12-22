@@ -103,8 +103,8 @@ The diff covers everything but the application class:
   later: `id: number` becomes `z.coerce.number()`, so `/abc` answers 400. A query
   value is optional in its schema and in its type, so a handler that does not
   allow for a missing one is blocked until it does.
-- `@POST` writes out v4's 201. `param-type`, `status-default` and `guard-status`
-  name each answer that will differ.
+- `@POST` writes out v4's 201. `param-type`, `status-default`, `string-html` and
+  `guard-status` name each answer that will differ.
 - A guard class moves if it reads only the caller and the path. One that reads the
   caller refuses an anonymous one first, with 401. An interceptor class moves if it
   returns what `next.handle()` gives.

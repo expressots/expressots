@@ -160,12 +160,16 @@ export class Routes {
 		const { p, rules } = this;
 		const [http] = p.v4(member, "Http");
 		const status = http && rules.status(http.args[0]);
-		if (isDropped(method, status) || status === 200) return undefined;
-		const signature = p.checker.getSignatureFromDeclaration(member);
-		const gives = signature && rules.returned(signature.getReturnType());
-		// v5 answers text with 200 and nothing with 204, whatever is written.
-		if (gives && !gives.unknown && !gives.null && !gives.data)
-			return undefined;
+		if (isDropped(method, status)) return undefined;
+		if (status === 200) {
+			// v5 answers 200 too, but 204 when nothing is returned. A GET
+			// that returns nothing was a 404 in v4.
+			const signature = p.checker.getSignatureFromDeclaration(member);
+			const gives =
+				signature && rules.returned(signature.getReturnType());
+			if (method === "GET" || !(gives?.undefined || gives?.unknown))
+				return undefined;
+		}
 		if (http) return this.rewrite.written(http.args[0], plan);
 		if (method !== "POST") return undefined;
 		return `${this.statusCode(plan)}.Created`;

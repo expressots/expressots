@@ -240,7 +240,7 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  *
  * let test: TestAppResult;
  * beforeAll(async () => {
- *   test = await createTestApp(app, { autoCleanup: false });
+ *   test = await createTestApp(app);
  * });
  * afterAll(() => test.cleanup());
  *
@@ -255,6 +255,7 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  * in process, with no port.
  *
  * What differs from v4:
+ * - `autoCleanup` is off unless you pass `true`: call `cleanup()` in `afterAll`.
  * - A route answers 200 unless it says `status`, a `@POST` too (v4: 201), and
  *   204 when its handler returns `undefined`.
  * - Every error is a problem document (RFC 9457): read `title`, `detail` and
@@ -292,7 +293,9 @@ export async function createTestApp<T extends IWebServer>(
       if (index > -1) activeTestApps.splice(index, 1);
       await app.close();
     };
-    if (options.autoCleanup !== false) registerCleanupHook(cleanup);
+    // Off unless asked for: Jest takes no afterAll() inside beforeAll(), which
+    // is where this is called.
+    if (options.autoCleanup) registerCleanupHook(cleanup);
     return { ...result, cleanup };
   }
 

@@ -6,8 +6,11 @@
  */
 
 import {
+  adapterHooks,
+  environmentOf,
   micro,
   PROBLEM_JSON,
+  toResponse,
   type FetchHandler,
   type Middleware,
   type RouteContext,
@@ -61,7 +64,12 @@ export interface CreateAppOptions {
   prefix?: string;
   /** micro middleware for every request, in order, before the routes. */
   middleware?: ReadonlyArray<Middleware>;
-  /** As micro's: decides what an error response tells. Defaults from `NODE_ENV`. */
+  /**
+   * As micro's: decides what an error response tells. Defaults to `NODE_ENV`;
+   * unset, that is production on Workers and Lambda and development elsewhere.
+   * Why the application did not start is sent only when this, or `NODE_ENV`,
+   * says `"development"`.
+   */
   environment?: string;
   /** The largest body read, in bytes, as micro's. Defaults to 1 MiB. */
   maxBodySize?: number;
@@ -217,30 +225,15 @@ function joinPath(...pieces: Array<string>): string {
   return joined.length > 1 ? joined.replace(/\/$/, "") : joined;
 }
 
-/**
- * A handler's result under a route's own status. A `Response`, `undefined`
- * or a string pass to micro as they are; a value becomes JSON with the status.
- * A status that has no body (204, 205, 304) answers without one, whatever the
- * handler returned: its return type is gone at runtime, so `createApp()`
- * cannot refuse it.
- */
+/** A handler's result as the response, under the status its route declares. */
 function withStatus(
   request: Request,
   result: unknown,
   status: number,
 ): unknown {
-  if (result instanceof Promise)
-    return result.then((value) => withStatus(request, value, status));
-  if (result instanceof Response) return result;
-  // micro answers undefined as 204, and on Node without a Fetch Response.
-  if (status === 204) return undefined;
-  if (status === 205 || status === 304) return new Response(null, { status });
-  if (result === undefined || typeof result === "string") return result;
-  const body = JSON.stringify(result);
-  // What JSON cannot say (a function, a symbol) fails as Response.json() fails.
-  return body === undefined
-    ? Response.json(result, { status })
-    : send(request, body, status, { "content-type": "application/json" });
+  return result instanceof Promise
+    ? result.then((value) => withStatus(request, value, status))
+    : toResponse(result, adapterHooks(request), status);
 }
 
 /**
@@ -348,10 +341,7 @@ export function createApp<Env = unknown>(
   const { process } = globalThis as {
     process?: { env?: Record<string, string | undefined> };
   };
-  const production =
-    (options.environment ||
-      (process?.env?.NODE_ENV ?? (process ? "development" : "production"))) ===
-    "production";
+  const production = environmentOf(options.environment) === "production";
 
   // Providers by token, each listed once, with the module that lists it.
   const providers = new Map<
@@ -623,7 +613,7 @@ export function createApp<Env = unknown>(
     }
     for (const { route, path, ...uses } of routes) {
       if (uses.entry !== entry) continue;
-      const { body, status = 200, middleware = [] } = route.options;
+      const { body, status, middleware = [] } = route.options;
       const parts = (["params", "query", "headers"] as const).filter(
         (part) => route.options[part],
       );
@@ -658,7 +648,7 @@ export function createApp<Env = unknown>(
                 );
           result = next(0);
         }
-        return status === 200
+        return status === undefined
           ? result
           : withStatus(input.request, result, status);
       };
@@ -770,34 +760,44 @@ export function createApp<Env = unknown>(
       started = true;
     }));
 
-  let reported = false;
+  /**
+   * What answers once bootstrap() has failed: the application's middleware,
+   * so a browser can read the answer, around a 503.
+   */
+  let down: FetchHandler<Env> | undefined;
+  const failed = (error: unknown): FetchHandler<Env> => {
+    console.error(
+      "[expressots] The application did not start: bootstrap() failed.",
+      error,
+    );
+    // The error often quotes a connection string, so it is sent only where
+    // someone said "development": an unset NODE_ENV is a guess.
+    const detail =
+      (options.environment || process?.env?.NODE_ENV) === "development"
+        ? `: ${error instanceof Error ? error.message : String(error)}`
+        : ". The error is in its log.";
+    return micro<Env>({ environment: options.environment }).use(
+      ...(options.middleware ?? []),
+      (_request, ctx) =>
+        new Response(
+          problem(
+            undefined,
+            "Service Unavailable",
+            503,
+            `The application did not start${detail}`,
+            ctx.url.pathname,
+            "EXP4003",
+          ),
+          { status: 503, headers: { "content-type": PROBLEM_JSON } },
+        ),
+    ).handler;
+  };
   const handler: FetchHandler<Env> = (request, env, ctx) =>
     started
       ? router.handler(request, env, ctx)
       : start().then(
           () => router.handler(request, env, ctx),
-          (error) => {
-            if (!reported) {
-              reported = true;
-              console.error(
-                "[expressots] The application did not start: bootstrap() failed.",
-                error,
-              );
-            }
-            const message =
-              error instanceof Error ? error.message : String(error);
-            return new Response(
-              problem(
-                undefined,
-                "Service Unavailable",
-                503,
-                `The application did not start${production ? "." : `: ${message}`}`,
-                new URL(request.url).pathname,
-                "EXP4003",
-              ),
-              { status: 503, headers: { "content-type": PROBLEM_JSON } },
-            );
-          },
+          (error) => (down ??= failed(error))(request, env, ctx),
         );
 
   // A provider of the module "provide" was found by `@provide()` when first

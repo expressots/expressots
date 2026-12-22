@@ -114,6 +114,27 @@ describe("@expressots/core/next on workerd", () => {
     });
   });
 
+  it("does not say why it did not start, with no environment named", async () => {
+    @provideSingleton()
+    class Database {
+      bootstrap(): void {
+        throw new Error("cannot connect to postgres://admin:hunter2@db.internal");
+      }
+    }
+    const broken = createApp(createModule([Database], { name: "Broken" }), {
+      middleware: [cors({ origin: "*" })],
+    });
+    const quiet = console.error;
+    console.error = () => undefined;
+    const response = await broken.handler(new Request("https://worker.test/"));
+    console.error = quiet;
+    expect(response.status).toBe(503);
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    const body = await response.text();
+    expect(body).toContain("EXP4003");
+    expect(body).not.toContain("hunter2");
+  });
+
   it("describes the application as data", () => {
     const { routes, edges } = app.describe();
     expect(routes.map((route) => `${route.method} ${route.path}`)).toEqual([

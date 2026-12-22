@@ -32,6 +32,7 @@ export type Rule =
 	| "shared-class"
 	| "shutdown-signal"
 	| "status-default"
+	| "string-html"
 	| "string-token"
 	| "type-error"
 	| "unknown-code"

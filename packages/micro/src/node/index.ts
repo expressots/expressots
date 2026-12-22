@@ -26,9 +26,11 @@ import {
   sentWith,
   type LightResponse,
 } from "./light.js";
+import { checkShutdown, finishOnSignal, type ShutdownOptions } from "./shutdown.js";
 import { onlyRoutes, startStudio, type StudioOptions } from "./studio.js";
 
 export type { Fallback } from "./fallback.js";
+export type { ShutdownOptions } from "./shutdown.js";
 export type { StudioOptions } from "./studio.js";
 
 /**
@@ -101,6 +103,13 @@ export interface ServeOptions<TEnv = unknown> extends NodeHandlerOptions<TEnv> {
    * `EXPRESSOTS_STUDIO=false` turns it off too.
    */
   studio?: boolean | StudioOptions;
+  /**
+   * On SIGTERM and SIGINT the server stops accepting requests, finishes those
+   * in progress and their `waitUntil()` work, for up to 10 seconds, runs the application's `stop()`, and
+   * ends the process: with status 1 if anything was cut off or failed.
+   * `{ timeout }` changes how long; `false` leaves signals to you.
+   */
+  shutdown?: false | ShutdownOptions;
 }
 
 function urlOf(req: IncomingMessage): URL {
@@ -214,6 +223,7 @@ function writeLight(response: Response, res: ServerResponse, head: boolean): Pro
   if (!parts) return writeResponse(response, res, head);
   const [body, status, headers] = parts;
   if (body !== null) headers["content-length"] = String(Buffer.byteLength(body));
+  else if (status !== 204 && status !== 304) headers["content-length"] = "0";
   res.writeHead(status, headers);
   res.end(head ? undefined : (body ?? undefined));
 }
@@ -299,7 +309,8 @@ function standardHandler<TEnv>(
  * await serve(app, { port: 3000 });
  * ```
  * An application with `start()` is started before the server listens, and
- * one with `stop()` is stopped after it closes. With `fallback`, an Express
+ * one with `stop()` is stopped after it closes, which SIGTERM and SIGINT make
+ * it do once it has answered the requests in progress. With `fallback`, an Express
  * application answers what no route matches, on the same port:
  * `serve(app, { port: 3000, fallback: express })`.
  * @returns The listening server, once it listens.
@@ -315,13 +326,16 @@ export async function serve<TEnv = unknown>(
       ? (): ReturnType<Listed["routes"]> => (app as unknown as Listed).routes()
       : undefined;
   const lifecycle = typeof app === "object" ? app : undefined;
+  checkShutdown(options.shutdown);
   // First, so an application that cannot start opens nothing: no agent, no port.
   await lifecycle?.start?.();
-  const stopApp = async (): Promise<void> => {
+  const stopApp = async (): Promise<boolean> => {
     try {
       await lifecycle?.stop?.();
+      return true;
     } catch (error) {
       console.error("[micro] The application did not stop cleanly:", error);
+      return false;
     }
   };
   const describe =
@@ -336,18 +350,38 @@ export async function serve<TEnv = unknown>(
     const recorded = studio.wrap(handler);
     handler = options.fallback ? onlyRoutes(routes, recorded, handler) : recorded;
   }
-  const server = createServer(toNodeHandler(handler, options));
-  server.once("close", () => {
-    void studio?.stop().catch(() => undefined);
-    void stopApp();
-  });
+  // Work that outlives its response, such as a deferred event listener: the
+  // application is stopped only after it.
+  const pending = new Set<Promise<unknown>>();
+  const context = {
+    waitUntil(promise: Promise<unknown>): void {
+      const work = promise
+        .catch((error) => console.error("[micro] waitUntil promise failed", error))
+        .finally(() => pending.delete(work));
+      pending.add(work);
+    },
+  };
+  const settled = async (): Promise<void> => {
+    while (pending.size > 0) await Promise.all(pending);
+  };
+  const served: FetchHandler<TEnv> = (request, env) => handler(request, env, context);
+  const server = createServer(toNodeHandler(served, options));
+  // Once, whichever comes first: the server closed, or a signal's time is up.
+  let stopped: Promise<boolean> | undefined;
+  const stop = (): Promise<boolean> =>
+    (stopped ??= Promise.all([stopApp(), studio?.stop().catch(() => undefined)]).then(
+      ([clean]) => clean,
+    ));
+  server.once("close", () => void settled().then(stop));
   return new Promise((resolve, reject) => {
     server.once("error", (error) => {
-      void studio?.stop().catch(() => undefined);
-      void stopApp().then(() => reject(error));
+      void stop().then(() => reject(error));
     });
     server.listen(Number(options.port ?? 3000), options.hostname, () => {
       server.removeAllListeners("error");
+      if (options.shutdown !== false) {
+        finishOnSignal(server, options.shutdown ?? {}, settled, stop);
+      }
       const address = server.address();
       if (studio && address && typeof address === "object") studio.listening(address.port);
       resolve(server);

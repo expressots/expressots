@@ -187,14 +187,14 @@ echo({ body: payload }: { body: Echo }) {
 }
 ```
 
-| v4                                                                 | v5                                                                                                              |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `@Post` with no `@Http`                                            | `status: StatusCode.Created`. Returning a string or nothing: `status-default`, since v5 ignores the status then |
-| `@Put`, `@Patch`, `@Delete` with no `@Http`, returning nothing     | nothing to add: 204 in both                                                                                     |
-| The same, returning a value                                        | no status, so 200 with the value. Finding `status-default`                                                      |
-| `@Http(n)`                                                         | `status: n`, left out when `n` is 200. A returned value with 204: no status, and `status-default`               |
-| `@validatedQuery(S)`, `@validatedParam(S)`, `@validatedHeaders(S)` | `query: S`, `params: S`, `headers: S`                                                                           |
-| `@query("page")`, `@headers("user-agent")`, `@cookies("sid")`      | `query: z.object({ page: z.string().optional() })`; `{ headers: { "user-agent": ua } }`; `{ cookies: { sid } }` |
+| v4                                                                 | v5                                                                                                                                         |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@Post` with no `@Http`                                            | `status: StatusCode.Created`, which holds for a string and for nothing too                                                                 |
+| `@Put`, `@Patch`, `@Delete` with no `@Http`, returning nothing     | nothing to add: 204 in both                                                                                                                |
+| The same, returning a value                                        | no status, so 200 with the value. Finding `status-default`                                                                                 |
+| `@Http(n)`                                                         | `status: n`, left out when `n` is 200 and the handler always returns something. A returned value with 204: no status, and `status-default` |
+| `@validatedQuery(S)`, `@validatedParam(S)`, `@validatedHeaders(S)` | `query: S`, `params: S`, `headers: S`                                                                                                      |
+| `@query("page")`, `@headers("user-agent")`, `@cookies("sid")`      | `query: z.object({ page: z.string().optional() })`; `{ headers: { "user-agent": ua } }`; `{ cookies: { sid } }`                            |
 
 **Injection (G, X).** The RFC names constructor parameters. v4's own generator writes property injection, so both are covered.
 
@@ -250,14 +250,13 @@ export class AdminController {
 - A custom guard class is rewritten if it reads only `principal` and `route.params`: `canActivate` becomes `check`, `GuardResult.allow()` becomes `true`, and it gains a `name`. The same holds for an interceptor that only calls `next.handle()`.
 - Finding `guard-status`: an anonymous caller at a role guard got 403 and gets 401. v4 runs stacked decorators from the lowest up, so this holds also under a `@RequireAuthentication()` written above the role guard.
 
-Found while building it. The guard, query and status points were checked by sending the same requests to both versions; the two on interceptors were read in v4's code, not run:
+Found while building it. The guard and query points were checked by sending the same requests to both versions; the two on interceptors were read in v4's code, not run:
 
 - v4 has a principal for an anonymous caller; v5 has `undefined`. A rewritten guard that reads it starts with `if (!context.principal) return false;`.
 - v4 drops what an interceptor returns, and `next.handle()` gives it nothing; v5 sends what the interceptor returns. So one that returns anything but the value of `next.handle()` is blocked.
 - v4 sorts the controller's and the route's interceptors together by priority; v5 runs the controller's outside. Where that differs, it is blocked.
 - `@query("page") page: string` can be missing in v4 whatever the type says. Its v5 type says so, and a handler that does not allow for it is `type-error`.
 - A query value sent twice (`?a=1&a=2`) reached v4's handler as an array, and answers 400 in v5: `param-type`, once for each controller.
-- A status is left out where v5 ignores it (only text or nothing returned), so `inspect` does not show one that is never sent.
 
 **Providers and modules (G).**
 
@@ -344,6 +343,7 @@ Each message is preceded by its place, and each fix ends with "Then run upgrade 
 | `unvalidated-body` | blocked | `@body() dto: Credentials` is not checked. In v5 a body without a schema is `unknown`.                     | Use `@validatedBody(CredentialsSchema)`. A schema that fits: `z.object({ email: z.string(), password: z.string() })`.                      |
 | `class-schema`     | blocked | `CreateUserDTO` is validated by class-validator, which is not a Standard Schema.                           | Write it as a zod or valibot schema.                                                                                                       |
 | `empty-get`        | blocked | `GET /api/users/:id` can return `undefined` or `null`. v4 answers 404, v5 204 or 200.                      | `throw new AppError("No such user", StatusCode.NotFound)`.                                                                                 |
+| `string-html`      | changed | `GET /api/hello` returns a string. v4 sends it as `text/html`, v5 as `text/plain`.                         | If it is HTML, `return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.                                   |
 | `string-token`     | blocked | `@inject("IPermissionService")`: v5 has no string tokens.                                                  | `export const PERMISSIONS = token<IPermissionService>("PERMISSIONS")`, and `{ provide: PERMISSIONS, useClass: ... }` in a module.          |
 | `event-options`    | blocked | `@OnEvent(E, { retry: 3 })`: v5 has only `priority`. Also `@When`, `@OnEvents`, `emitAndWait`, `emitMany`. | Retry inside `handle()` or use a queue; test the condition in `handle()`; one `@onEvent` per event; `await emit()`.                        |
 | `no-v5-form`       | blocked | `@Version("1")` has no v5 form.                                                                            | By name, from a table: `@Version`: put `/v1` in the path. `@RequireOwnership`: check in the service. `@FileUpload`, `@Render`: keep on v4. |

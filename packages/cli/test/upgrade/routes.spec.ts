@@ -212,6 +212,14 @@ export class One {
     @Post("/nothing")
     nothing(): void {}
 
+    @Http(200)
+    @Post("/quiet")
+    quiet(): void {}
+
+    @Get("/told")
+    @Http(202)
+    told() { return "later"; }
+
     @Put("/dropped")
     dropped() { return { a: 1 }; }
 
@@ -238,11 +246,17 @@ export class One {
     @POST("/ok")
     ok() { return { a: 1 }; }
 
-    @POST("/text")
+    @POST("/text", { status: StatusCode.Created })
     text() { return "made"; }
 
-    @POST("/nothing")
+    @POST("/nothing", { status: StatusCode.Created })
     nothing(): void {}
+
+    @POST("/quiet", { status: 200 })
+    quiet(): void {}
+
+    @GET("/told", { status: 202 })
+    told() { return "later"; }
 
     @PUT("/dropped")
     dropped() { return { a: 1 }; }
@@ -601,7 +615,7 @@ export class One {
 	});
 
 	it("is told to install it for a body's schema", () => {
-		const { findings } = at(`@body() dto: { a: string }`, "dto.a");
+		const { findings } = at(`@body() dto: { a: string }`, "{ a: dto.a }");
 		expect(rules(findings)).toEqual(["blocked unvalidated-body"]);
 		expect(findings[0].fix).toContain(
 			"A schema that fits: z.object({ a: z.string() }). Install zod 3.24 or later first.",

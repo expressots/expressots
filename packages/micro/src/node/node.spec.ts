@@ -167,7 +167,7 @@ describe("the Node adapter", () => {
     server = await serve(app, { port: 0, hostname: "127.0.0.1" });
     const answer = await exchange(server, { method: "HEAD", path: "/page" });
     expect(answer.status).toBe(200);
-    expect(answer.headers["content-type"]).toContain("text/html");
+    expect(answer.headers["content-type"]).toContain("text/plain");
     expect(answer.body.byteLength).toBe(0);
   });
 
@@ -344,17 +344,17 @@ describe("the Node adapter's light objects", () => {
     expect(new Response("x") instanceof Response).toBe(true);
   });
 
-  it("send a Content-Length with a JSON or HTML answer", async () => {
+  it("send a Content-Length with a JSON or text answer", async () => {
     const app = micro()
       .get("/json", () => ({ name: "Ada" }))
-      .get("/html", () => "<p>é</p>");
+      .get("/text", () => "<p>é</p>");
     server = await serve(app, { port: 0, hostname: "127.0.0.1" });
     const jsonAnswer = await exchange(server, { path: "/json" });
     expect(jsonAnswer.headers["content-length"]).toBe(String(jsonAnswer.body.byteLength));
     expect(jsonAnswer.headers["content-type"]).toBe("application/json");
-    const htmlAnswer = await exchange(server, { path: "/html" });
-    expect(htmlAnswer.headers["content-length"]).toBe(String(Buffer.byteLength("<p>é</p>")));
-    expect(htmlAnswer.body.toString()).toBe("<p>é</p>");
+    const textAnswer = await exchange(server, { path: "/text" });
+    expect(textAnswer.headers["content-length"]).toBe(String(Buffer.byteLength("<p>é</p>")));
+    expect(textAnswer.body.toString()).toBe("<p>é</p>");
   });
 
   it("let middleware change the response a handler's value became", async () => {
