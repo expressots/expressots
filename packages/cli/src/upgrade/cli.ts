@@ -24,7 +24,7 @@ export const upgradeCommand = (): CommandModule<
 > => ({
 	command: "upgrade [modules..]",
 	describe:
-		"Report which modules of a v4 project can move to the v5 API, and what blocks the rest.",
+		"Report which modules of a v4 project can move to the v5 API, what they become, and what blocks the rest.",
 	builder: (yargs) =>
 		yargs
 			.positional("modules", {

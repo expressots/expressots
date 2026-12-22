@@ -30,7 +30,7 @@ export interface Lifetime {
 	cause?: Class;
 }
 
-const PROVIDE = ["provide", "provideSingleton", "provideTransient"];
+export const PROVIDE = ["provide", "provideSingleton", "provideTransient"];
 /** Fields the framework reads, not data. */
 const FRAMEWORK_FIELDS = new Set(["priority", "cacheable"]);
 
@@ -214,7 +214,6 @@ export class Classes {
 	dataFields(node: Class): Array<string> {
 		const { ts } = this.p;
 		const fields: Array<string> = [];
-		const steady = new Set<string>();
 		for (const member of node.members) {
 			if (
 				!ts.isPropertyDeclaration(member) ||
@@ -225,19 +224,10 @@ export class Classes {
 			const name = member.name.getText();
 			if (FRAMEWORK_FIELDS.has(name)) continue;
 			if (this.keepsData(member)) fields.push(name);
-			else steady.add(name);
 		}
-		for (const parameter of this.constructorOf(node)?.parameters ?? [])
-			if (ts.isParameterPropertyDeclaration(parameter, parameter.parent))
-				steady.add(parameter.name.getText());
 		// `this.x = …` outside the constructor, for a field that looked steady.
-		for (const member of node.members) {
-			if (ts.isConstructorDeclaration(member)) continue;
-			this.p.walk(member, (child) => {
-				const name = this.assignedField(child);
-				if (name && !fields.includes(name)) fields.push(name);
-			});
-		}
+		for (const name of this.useOfThis(node).sets)
+			if (!fields.includes(name)) fields.push(name);
 		const base = this.baseOf(node);
 		return base ? [...this.dataFields(base), ...fields] : fields;
 	}
@@ -256,7 +246,10 @@ export class Classes {
 			ts.TypeFlags.Null;
 		const type = checker.getTypeAtLocation(field);
 		const parts = type.isUnion() ? type.types : [type];
-		return !parts.every((part) => (part.flags & primitive) !== 0);
+		return !(
+			parts.every((part) => (part.flags & primitive) !== 0) &&
+			this.isConstant(field.initializer)
+		);
 	}
 
 	/** `new Logger()`, or `new Logger().withContext("…")`: it holds no request's data. */
@@ -274,27 +267,131 @@ export class Classes {
 		);
 	}
 
-	private assignedField(node: TS.Node): string | undefined {
+	/**
+	 * What a class does with `this` outside its constructor: the fields it
+	 * sets, in any form (`this.x = 1`, `(this as any).x++`, `[this.x] = y`),
+	 * and whether it hands itself to code that could set them.
+	 */
+	private useOfThis(node: Class): { sets: Array<string>; escapes: boolean } {
 		const { ts } = this.p;
-		let target: TS.Node | undefined;
+		const sets: Array<string> = [];
+		let escapes = false;
+		for (const member of node.members) {
+			if (ts.isConstructorDeclaration(member)) continue;
+			this.p.walk(member, (child) => {
+				if (child.kind !== ts.SyntaxKind.ThisKeyword) return;
+				const self = this.wrapped(child);
+				const access = self.parent;
+				if (
+					!(
+						ts.isPropertyAccessExpression(access) ||
+						ts.isElementAccessExpression(access)
+					) ||
+					access.expression !== self
+				) {
+					escapes = true;
+					return;
+				}
+				const name = ts.isPropertyAccessExpression(access)
+					? access.name.text
+					: ts.isStringLiteralLike(access.argumentExpression)
+						? access.argumentExpression.text
+						: `[${access.argumentExpression.getText()}]`;
+				if (this.isSet(access) && !sets.includes(name)) sets.push(name);
+			});
+		}
+		return { sets, escapes };
+	}
+
+	/** A node with the parentheses, `as` and `!` around it. */
+	private wrapped(node: TS.Node): TS.Node {
+		const { ts } = this.p;
+		while (
+			ts.isParenthesizedExpression(node.parent) ||
+			ts.isAsExpression(node.parent) ||
+			ts.isTypeAssertionExpression(node.parent) ||
+			ts.isNonNullExpression(node.parent) ||
+			(ts.isSatisfiesExpression?.(node.parent) ?? false)
+		)
+			node = node.parent;
+		return node;
+	}
+
+	/** Whether an expression is given a value, alone or in a pattern. */
+	private isSet(node: TS.Node): boolean {
+		const { ts } = this.p;
+		const at = this.wrapped(node);
+		const { parent } = at;
+		if (ts.isBinaryExpression(parent))
+			return (
+				parent.left === at &&
+				parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+				parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+			);
+		if (ts.isPrefixUnaryExpression(parent))
+			return (
+				parent.operator === ts.SyntaxKind.PlusPlusToken ||
+				parent.operator === ts.SyntaxKind.MinusMinusToken
+			);
 		if (
-			ts.isBinaryExpression(node) &&
-			node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-			node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+			ts.isPostfixUnaryExpression(parent) ||
+			ts.isDeleteExpression(parent)
 		)
-			target = node.left;
-		else if (
-			(ts.isPrefixUnaryExpression(node) ||
-				ts.isPostfixUnaryExpression(node)) &&
-			(node.operator === ts.SyntaxKind.PlusPlusToken ||
-				node.operator === ts.SyntaxKind.MinusMinusToken)
+			return true;
+		if (ts.isForOfStatement(parent) || ts.isForInStatement(parent))
+			return parent.initializer === at;
+		// In a pattern: `[this.a, ...this.b] = …`, `({ x: this.a } = …)`.
+		if (
+			ts.isArrayLiteralExpression(parent) ||
+			ts.isSpreadElement(parent) ||
+			ts.isSpreadAssignment(parent)
 		)
-			target = node.operand;
-		return target &&
-			ts.isPropertyAccessExpression(target) &&
-			target.expression.kind === ts.SyntaxKind.ThisKeyword
-			? target.name.text
-			: undefined;
+			return this.isSet(parent);
+		return (
+			ts.isPropertyAssignment(parent) &&
+			parent.initializer === at &&
+			this.isSet(parent.parent)
+		);
+	}
+
+	/**
+	 * Whether a field's first value is the same whenever the instance is
+	 * made. `Date.now()` or `randomUUID()` is not: one instance for every
+	 * caller would give them all the first one's.
+	 */
+	private isConstant(node: TS.Expression | undefined): boolean {
+		if (!node) return true;
+		const { ts } = this.p;
+		const varies = (child: TS.Node): boolean => {
+			if (ts.isCallExpression(child))
+				return !/^(Number|String|Boolean|parseInt|parseFloat)$/.test(
+					child.expression.getText(),
+				);
+			if (ts.isIdentifier(child)) {
+				const found = this.p.declarationOf(child);
+				return (
+					found !== undefined &&
+					ts.isVariableDeclaration(found) &&
+					this.p.files.includes(found.getSourceFile()) &&
+					!(ts.getCombinedNodeFlags(found) & ts.NodeFlags.Const)
+				);
+			}
+			return (
+				ts.isNewExpression(child) ||
+				ts.isAwaitExpression(child) ||
+				ts.isTaggedTemplateExpression(child) ||
+				child.kind === ts.SyntaxKind.ThisKeyword ||
+				((ts.isPropertyAccessExpression(child) ||
+					ts.isIdentifier(child)) &&
+					this.isSet(child))
+			);
+		};
+		let constant = !varies(node);
+		this.p.walk(node, (child) => {
+			if (varies(child)) constant = false;
+			return constant;
+		});
+		return constant;
 	}
 
 	private has(node: TS.HasModifiers, kind: TS.SyntaxKind): boolean {
@@ -323,6 +420,15 @@ export class Classes {
 			return { scope: "application" };
 		if (p.v4(node, "provideTransient").length > 0)
 			return { scope: "transient" };
+		// A class on v5 already says it itself.
+		const own = p
+			.decorators(node)
+			.filter(({ origin }) => origin.api === "v5")
+			.map(({ origin }) => origin.name);
+		if (own.includes("provideTransient")) return { scope: "transient" };
+		if (own.includes("provide"))
+			return { scope: "request", reason: "is marked @provide()" };
+		if (own.length > 0) return { scope: "application" };
 		const data = this.dataFields(node);
 		if (data.length > 0)
 			return { scope: "request", reason: keeps(data), cause: node };
@@ -330,6 +436,12 @@ export class Classes {
 			return {
 				scope: "request",
 				reason: "runs code in its constructor",
+				cause: node,
+			};
+		if (this.useOfThis(node).escapes)
+			return {
+				scope: "request",
+				reason: "passes `this` to other code",
 				cause: node,
 			};
 		const base = this.extended(node);

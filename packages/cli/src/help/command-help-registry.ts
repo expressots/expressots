@@ -18,7 +18,7 @@ const SPECS: CommandHelpSpec[] = [
 		name: "upgrade",
 		usage: "expressots upgrade [modules..] [options]",
 		description:
-			"Report which modules of a v4 project can move to the v5 API, and what blocks the rest.",
+			"Report which modules of a v4 project can move to the v5 API, what they become, and what blocks the rest.",
 		groups: [
 			{
 				title: "Arguments",
@@ -39,7 +39,7 @@ const SPECS: CommandHelpSpec[] = [
 			},
 		],
 		notes: [
-			"It only reports: no file is written, and none of the project's code runs.",
+			"It only reports: the diff is not written, and none of the project's code runs.",
 			"Exit status: 0 nothing is left by hand, 1 something is blocked, 2 it could not run.",
 		],
 	},

@@ -131,7 +131,11 @@ const CASES: Array<[string, string, Array<string>]> = [
 	["@injectable()", listed(`@injectable() class P {}`, "P"), ["blocked no-v5-form"]],
 	// lifetimes
 	["a singleton with a per-request class", listed(`@provide(P) class P { items: string[] = []; }\n@provideSingleton(Q) class Q { @inject(P) private p: P; }`, "Q"), ["changed request-scope", "blocked request-scope"]],
-	["a field set in a method", listed(`@provide(P) class P { readonly last: string = ""; set(v: string) { (this as any).x = v; } }\n@provide(Q) class Q { @inject(P) private p: P; swap(p: P) { this.p = p; } }`, "P, Q"), ["changed request-scope"]],
+	["a field set in a method", listed(`@provide(P) class P { readonly last: string = ""; set(v: string) { (this as any).x = v; } }\n@provide(Q) class Q { @inject(P) private p: P; swap(p: P) { this.p = p; } }`, "P, Q"), ["changed request-scope", "changed request-scope"]],
+	["a value of its own at each start", listed(`@provide(P) class P { readonly id = Math.random(); }`, "P"), ["changed request-scope"]],
+	["a value every start has", listed(`@provide(P) class P { readonly port = Number(process.env.PORT ?? 3000); }`, "P"), []],
+	["a field set in a pattern", listed(`@provide(P) class P { readonly a: string = ""; set(v: string[]) { [(this as any).a] = v; } }`, "P"), ["changed request-scope"]],
+	["a class that hands itself on", listed(`@provide(P) class P { go() { keep(this); } }\nconst keep = (one: unknown) => void one;`, "P"), ["changed request-scope"]],
 	["a provider with a token of its own", listed(`abstract class Repo { abstract all(): string[]; }\n@provide(Repo) class Memory extends Object implements Repo { items: string[] = []; all() { return this.items; } }\n@provideSingleton(Q) class Q { @inject(Repo) private r: Repo; }`, "Q"), ["changed request-scope", "blocked request-scope"]],
 	["a transient class", listed(`@provideTransient(P) class P { items: string[] = []; }`, "P"), []],
 	// events

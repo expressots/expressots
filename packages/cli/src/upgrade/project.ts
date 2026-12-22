@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import type TS from "typescript";
+import { FileEdits } from "./edits";
 import { dirname, isInside, join, relative, slashes } from "./paths";
 import { loadTypeScript, type TypeScript } from "./typescript";
 import { UpgradeError } from "./upgrade-error";
@@ -31,6 +32,15 @@ export const UNKNOWN: unique symbol = Symbol("unknown");
 export const V4_MODULE = /^@expressots\/(core|adapter-express)(\/|$)/;
 const V5_MODULE = /^@expressots\/core\/next$/;
 
+/** Settings that make a program check and leave no file behind. */
+const CHECK_ONLY = {
+	skipLibCheck: true,
+	noEmit: true,
+	incremental: false,
+	composite: false,
+	tsBuildInfoFile: undefined,
+};
+
 export class Project {
 	private constructor(
 		readonly ts: TypeScript,
@@ -42,7 +52,10 @@ export class Project {
 		readonly checker: TS.TypeChecker,
 		/** The project's own files, tests included. */
 		readonly files: ReadonlyArray<TS.SourceFile>,
+		private readonly program: TS.Program,
 	) {}
+
+	private configured?: TS.Program;
 
 	static open(cwd: string): Project {
 		let root = slashes(cwd);
@@ -65,11 +78,7 @@ export class Project {
 			// Whether a handler can return `undefined` is a question for the
 			// types even where the project does not ask it.
 			strictNullChecks: true,
-			skipLibCheck: true,
-			noEmit: true,
-			incremental: false,
-			composite: false,
-			tsBuildInfoFile: undefined,
+			...CHECK_ONLY,
 		};
 		const program = ts.createProgram(parsed.fileNames, options);
 		const files = program
@@ -88,7 +97,46 @@ export class Project {
 			parsed.options,
 			program.getTypeChecker(),
 			files,
+			program,
 		);
+	}
+
+	/** The project under its own settings, which may be less strict than those it is read with. */
+	programAsConfigured(): TS.Program {
+		return (this.configured ??=
+			(this.options.strictNullChecks ?? this.options.strict)
+				? this.program
+				: this.programWith(new Map()));
+	}
+
+	/** The project under its own settings with other text in some files, by name. Nothing is written. */
+	programWith(texts: ReadonlyMap<string, string>): TS.Program {
+		const { ts, program } = this;
+		const options: TS.CompilerOptions = { ...this.options, ...CHECK_ONLY };
+		const host = ts.createCompilerHost(options, true);
+		const read = host.getSourceFile.bind(host);
+		host.getSourceFile = (name, settings, ...rest) => {
+			const text = texts.get(name);
+			if (text !== undefined)
+				return ts.createSourceFile(name, text, settings, true);
+			// A file parsed once is not parsed again. The same package in two
+			// folders is one file with two names, which a program sorts out.
+			const known = program.getSourceFile(name) as
+				(TS.SourceFile & { redirectInfo?: unknown }) | undefined;
+			return known && !known.redirectInfo
+				? known
+				: read(name, settings, ...rest);
+		};
+		return ts.createProgram({
+			rootNames: program.getRootFileNames(),
+			options,
+			host,
+			oldProgram: program,
+		});
+	}
+
+	edit(file: TS.SourceFile): FileEdits {
+		return new FileEdits(this.ts, file);
 	}
 
 	/** Whether a file is application code, not a test or a tool's config. */

@@ -24,6 +24,23 @@ describe("paths on Windows", () => {
 		expect(windows.relative(CWD, `${ROOT}/src/app.ts`)).toBe("src/app.ts");
 	});
 
+	it("give an import with / and no ending", () => {
+		const from = `${CWD}\\src\\user\\user.module.ts`;
+		expect(
+			[
+				`${ROOT}/src/user/user.handler.ts`,
+				`${CWD}\\src\\user\\events\\late.ts`,
+				`${ROOT}/src/shared/late.tsx`,
+				`${ROOT}/src/user/..late/late.mts`,
+			].map((to) => windows.specifier(from, to)),
+		).toEqual([
+			"./user.handler",
+			"./events/late",
+			"../shared/late",
+			"./..late/late",
+		]);
+	});
+
 	it("climb to the drive or the share, and stop there", () => {
 		const climb = (from: string): Array<string> => {
 			const seen = [windows.slashes(from)];

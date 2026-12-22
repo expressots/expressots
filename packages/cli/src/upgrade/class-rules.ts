@@ -14,7 +14,7 @@ import { type Decorator, type Project, UNKNOWN } from "./project";
 export type Report = (
 	level: Level,
 	rule: Rule,
-	at: TS.Node,
+	at: TS.Node | { file: string; line: number },
 	message: string,
 	fix: string,
 ) => void;
@@ -1402,7 +1402,7 @@ export class ClassRules {
 }
 
 /** One line of code, short enough for a message. */
-export function short(text: string): string {
+export function short(text: string, length = 60): string {
 	const line = text.replace(/\s+/g, " ");
-	return line.length > 60 ? `${line.slice(0, 57)}...` : line;
+	return line.length > length ? `${line.slice(0, length - 3)}...` : line;
 }

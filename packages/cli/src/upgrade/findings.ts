@@ -33,6 +33,7 @@ export type Rule =
 	| "shutdown-signal"
 	| "status-default"
 	| "string-token"
+	| "type-error"
 	| "unknown-code"
 	| "unlisted-controller"
 	| "unresolved-import"
@@ -57,6 +58,18 @@ export interface ModuleReport {
 	name: string;
 	status: ModuleStatus;
 	files: Array<string>;
+	/**
+	 * Of a ready module, the files `changes` does not finish: their routes,
+	 * guards, interceptors or application class are still v4's.
+	 */
+	unfinished?: Array<string>;
+}
+
+/** What a file of a ready module becomes: whole lines, at their v4 numbers. */
+export interface FileChange {
+	file: string;
+	/** `old` is empty where `new` is only added, before `line`. */
+	edits: Array<{ line: number; old: string; new: string }>;
 }
 
 /** What `--json` prints. */
@@ -66,6 +79,8 @@ export interface UpgradeResult {
 	ok: boolean;
 	modules: Array<ModuleReport>;
 	findings: Array<Finding>;
+	/** What the ready modules become. Proved to compile, not written. */
+	changes: Array<FileChange>;
 	next: Array<string>;
 }
 
@@ -73,4 +88,6 @@ export interface UpgradeResult {
 export interface UpgradeReport {
 	json: UpgradeResult;
 	routes: Map<string, number>;
+	/** `changes` as `diff -u` prints them, one entry per file. */
+	diffs: Array<Array<string>>;
 }

@@ -3,7 +3,11 @@
 import chalk from "chalk";
 import type { Finding, UpgradeReport } from "./findings";
 
-export function formatReport({ json, routes }: UpgradeReport): Array<string> {
+export function formatReport({
+	json,
+	routes,
+	diffs,
+}: UpgradeReport): Array<string> {
 	const { modules, findings } = json;
 	const v4 = modules.filter(({ status }) => status !== "v5");
 	const ready = v4.filter(({ status }) => status === "ready").length;
@@ -44,12 +48,25 @@ export function formatReport({ json, routes }: UpgradeReport): Array<string> {
 		);
 	}
 	for (const finding of findings) lines.push("", ...formatFinding(finding));
+	if (diffs.length > 0) {
+		lines.push("", "What the ready modules become. It compiles:");
+		for (const diff of diffs) lines.push("", ...diff.map(coloured));
+	}
+	const left = [
+		...new Set(modules.flatMap(({ unfinished }) => unfinished ?? [])),
+	].sort();
+	if (left.length > 0)
+		lines.push(
+			"",
+			"Not rewritten yet: routes, guards, interceptors and the application class. They are in",
+			...left.map((file) => `  ${file}`),
+		);
 	lines.push("");
 	if (json.next.length > 0)
 		lines.push(`Next: fix what is blocked, then ${json.next[0]}`);
 	else if (v4.length > 0)
 		lines.push(
-			"Nothing is in the way. This version only reports; a later one will make the change.",
+			"Nothing is in the way. This version only shows the change; a later one will make it.",
 		);
 	return lines;
 }
@@ -63,6 +80,12 @@ function formatFinding(finding: Finding): Array<string> {
 		`  ${message}`,
 		`  Fix: ${fix}`,
 	];
+}
+
+function coloured(line: string): string {
+	if (line.startsWith("+")) return chalk.green(line);
+	if (line.startsWith("-")) return chalk.red(line);
+	return line.startsWith("@@") ? chalk.cyan(line) : line;
 }
 
 function count(n: number, word: string): string {

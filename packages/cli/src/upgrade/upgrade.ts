@@ -2,6 +2,7 @@
  * The readiness report: group a v4 project's classes into slices (a module
  * with everything it injects), check each, and let a slice wait where one
  * that stays on v4 shares a class with it or serves a route it would hide.
+ * What is left is rewritten in memory, and is ready once that compiles.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -16,9 +17,12 @@ import {
 	short,
 } from "./class-rules";
 import { type Class, Classes } from "./classes";
+import { type FileEdits, unified } from "./edits";
 import type { Finding, ModuleReport, UpgradeReport } from "./findings";
 import { join } from "./paths";
 import { Project, V4_MODULE } from "./project";
+import { type NewError, newErrors } from "./proof";
+import { Rewrite } from "./rewrite";
 import { UpgradeError } from "./upgrade-error";
 
 export interface UpgradeOptions {
@@ -35,6 +39,8 @@ interface Slice {
 	node: TS.Node;
 	/** What the module lists. */
 	listed: Set<Class>;
+	/** Of those, the handlers it does not name: v4 found them by their import. */
+	found: Set<Class>;
 	/** What it lists, and everything that has to move with it. */
 	classes: Set<Class>;
 	routes: Array<Route>;
@@ -43,6 +49,8 @@ interface Slice {
 	blocked: boolean;
 }
 
+/** The most errors shown for one module: the first ones tell why. */
+const SHOWN_ERRORS = 5;
 const AGAIN = "Then run upgrade again.";
 
 export function upgrade(options: UpgradeOptions): UpgradeReport {
@@ -55,6 +63,15 @@ class Upgrade {
 	private readonly slices: Array<Slice> = [];
 	/** Something in the application itself blocks every module. */
 	private appBlocked = false;
+	/** What `configContainer()` is given. */
+	private container?: TS.Expression;
+	/** `combineModules()` calls, and the modules in each. */
+	private readonly combined = new Map<TS.CallExpression, Array<Slice>>();
+	/** The types written on lists of modules, and the modules in each. */
+	private readonly listTypes = new Map<TS.TypeNode, Array<Slice>>();
+	/** What the ready modules become. */
+	private edits: ReadonlyMap<TS.SourceFile, FileEdits> = new Map();
+	private unfinished: ReadonlySet<TS.SourceFile> = new Set();
 
 	constructor(
 		private readonly p: Project,
@@ -96,7 +113,7 @@ class Upgrade {
 		if (app) this.read(app);
 		this.select(done);
 		if (app) {
-			this.settle();
+			this.prove(app);
 			this.projectFiles(app);
 		}
 		return this.report(done);
@@ -142,6 +159,7 @@ class Upgrade {
 			this.options.without,
 			this.reporter("*"),
 		).check();
+		this.container = reading.modules;
 		if (reading.modules) this.modules(reading.modules);
 
 		const facts: AppFacts = {
@@ -191,7 +209,7 @@ class Upgrade {
 				level,
 				rule,
 				...(module === undefined ? {} : { module }),
-				...this.p.place(at),
+				...("kind" in at ? this.p.place(at) : at),
 				message,
 				fix:
 					level === "blocked" && !fix.includes("run upgrade again")
@@ -207,30 +225,43 @@ class Upgrade {
 	// ── Modules ────────────────────────────────────────────────────────
 
 	/** The modules given to `configContainer()`, through names, arrays and `combineModules()`. */
-	private modules(node: TS.Expression, name?: string): void {
+	private modules(node: TS.Expression, name?: string): Array<Slice> {
 		const { p } = this;
 		const { ts } = p;
 		const target = p.unwrap(node);
 		if (ts.isSpreadElement(target)) return this.modules(target.expression);
 		const value = p.valueOf(target);
 		if (ts.isArrayLiteralExpression(value)) {
-			for (const element of value.elements) this.modules(element);
-			return;
+			const found = value.elements.flatMap((one) => this.modules(one));
+			const { parent } = value;
+			if (ts.isVariableDeclaration(parent) && parent.type)
+				this.listTypes.set(parent.type, found);
+			return found;
 		}
 		const named =
 			ts.isIdentifier(target) && target !== value ? target.text : name;
 		const call = p.v4Call(value);
 		if (call === "combineModules") {
-			for (const module of (value as TS.CallExpression).arguments)
-				this.modules(module);
-			return;
+			const found = (value as TS.CallExpression).arguments.flatMap(
+				(module) => this.modules(module),
+			);
+			this.combined.set(value as TS.CallExpression, found);
+			return found;
 		}
+		// On v5 already: `v5Modules()` reports it.
+		if (
+			ts.isCallExpression(value) &&
+			p.origin(value.expression)?.api === "v5"
+		)
+			return [];
 		// The same module twice, as in two combined ones, is one slice.
-		if (this.slices.some((slice) => slice.node === value)) return;
+		const known = this.slices.find((slice) => slice.node === value);
+		if (known) return [known];
 		const slice: Slice = {
 			name: this.unused(named ?? "AppModule"),
 			node: value,
 			listed: new Set(),
+			found: new Set(),
 			classes: new Set(),
 			routes: [],
 			selected: true,
@@ -246,7 +277,7 @@ class Upgrade {
 				`upgrade does not know this module: \`${short(value.getText())}\`.`,
 				"Write it as CreateModule([UserController, …]) in this project.",
 			);
-			return;
+			return [slice];
 		}
 		const args = (value as TS.CallExpression).arguments;
 		if (args.length > 1)
@@ -258,6 +289,7 @@ class Upgrade {
 				"Mark each class with @provide(), @provideSingleton() or @provideTransient() instead.",
 			);
 		this.entries(args[0], slice, report);
+		return [slice];
 	}
 
 	private entries(
@@ -333,6 +365,7 @@ class Upgrade {
 				for (const handler of handlers) {
 					if (placed(handler)) continue;
 					slice.listed.add(handler);
+					slice.found.add(handler);
 					this.close(slice, facts);
 				}
 			}
@@ -493,8 +526,6 @@ class Upgrade {
 	 * does.
 	 */
 	private settle(): void {
-		const stays = (slice: Slice): boolean =>
-			slice.blocked || !slice.selected;
 		for (let changed = true; changed;) {
 			changed = false;
 			for (const slice of this.slices) {
@@ -506,6 +537,134 @@ class Upgrade {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Rewrite what can move, and check that it compiles. An error blocks its
+	 * module, which can hold back others, so this repeats until what is left
+	 * has none.
+	 */
+	private prove(app: Class): void {
+		for (;;) {
+			this.settle();
+			const moving = this.slices.filter((slice) => !stays(slice));
+			if (moving.length === 0 || this.appBlocked) return;
+			const all = (slices: ReadonlyArray<Slice>): boolean =>
+				slices.length > 0 && !slices.some(stays);
+			const rewrite = new Rewrite(
+				this.p,
+				this.classes,
+				moving.map((slice) => ({
+					...slice,
+					listed: new Set(
+						[...slice.listed].filter(
+							(node) => !slice.found.has(node),
+						),
+					),
+					report: this.reporter(slice.name, slice),
+				})),
+				{
+					app,
+					reached: new Set(
+						this.slices.flatMap((slice) => [...slice.classes]),
+					),
+					combined: keysWhere(this.combined, all),
+					listTypes: keysWhere(this.listTypes, all),
+				},
+			);
+			const edits = rewrite.run();
+			if (moving.some(stays)) continue;
+			const errors = newErrors(this.p, this.beside(edits));
+			if (errors.length === 0) {
+				this.edits = edits;
+				this.unfinished = rewrite.unfinished;
+				return;
+			}
+			this.blame(errors, moving, edits);
+		}
+	}
+
+	/**
+	 * The edits, with the modules taken out of `configContainer()`: v4's
+	 * application takes no v5 module, and what becomes of it is not written
+	 * yet. The list is still compiled where it is.
+	 */
+	private beside(
+		edits: ReadonlyMap<TS.SourceFile, FileEdits>,
+	): Map<TS.SourceFile, FileEdits> {
+		const node = this.container!;
+		const file = node.getSourceFile();
+		const checked = new Map(edits);
+		const copy = edits.get(file)?.copy() ?? this.p.edit(file);
+		copy.insert(node.getStart(), "[", node.getStart(), true);
+		copy.insert(node.end, "].slice(1) as never");
+		return checked.set(file, copy);
+	}
+
+	/** Give each error to the modules it comes from. */
+	private blame(
+		errors: ReadonlyArray<NewError>,
+		moving: ReadonlyArray<Slice>,
+		edits: ReadonlyMap<TS.SourceFile, FileEdits>,
+	): void {
+		const shown = new Map<Slice, number>();
+		for (const error of errors)
+			for (const slice of this.owners(error, moving)) {
+				slice.blocked = true;
+				const count = (shown.get(slice) ?? 0) + 1;
+				shown.set(slice, count);
+				if (count > SHOWN_ERRORS) continue;
+				const isTest = !edits.has(error.file);
+				const { line } = error.file.getLineAndCharacterOfPosition(
+					error.position,
+				);
+				this.reporter(slice.name, slice)(
+					"blocked",
+					"type-error",
+					{ file: this.p.path(error.file), line: line + 1 },
+					`${isTest ? `With ${slice.name} rewritten, this no longer compiles` : "Rewritten, this does not compile"}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
+					error.code === 2554 && /\bnew\b/.test(error.line)
+						? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
+						: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.",
+				);
+			}
+	}
+
+	private owners(
+		{ file, position }: NewError,
+		moving: ReadonlyArray<Slice>,
+	): ReadonlyArray<Slice> {
+		const { p } = this;
+		const { ts } = p;
+		const inFile = (slice: Slice, one: TS.SourceFile): boolean =>
+			[slice.node, ...slice.classes].some(
+				(node) => node.getSourceFile() === one,
+			);
+		const imported = new Set<TS.SourceFile>();
+		for (const statement of file.statements) {
+			if (!ts.isImportDeclaration(statement)) continue;
+			const from = p.checker.getSymbolAtLocation(
+				statement.moduleSpecifier,
+			)?.valueDeclaration;
+			if (from && ts.isSourceFile(from)) imported.add(from);
+		}
+		// The class or module at the error; else its file's; else those a
+		// test or another file imports; else no module is safe.
+		for (const owns of [
+			(slice: Slice) =>
+				[slice.node, ...slice.classes].some(
+					(node) =>
+						node.getSourceFile() === file &&
+						node.pos <= position &&
+						position < node.end,
+				),
+			(slice: Slice) => inFile(slice, file),
+			(slice: Slice) => [...imported].some((one) => inFile(slice, one)),
+		]) {
+			const found = moving.filter(owns);
+			if (found.length > 0) return found;
+		}
+		return moving;
 	}
 
 	private together(slice: Slice, other: Slice): string {
@@ -632,17 +791,27 @@ class Upgrade {
 	private report(done: ReadonlyArray<ModuleReport>): UpgradeReport {
 		const { p } = this;
 		const chosen = this.slices.filter((slice) => slice.selected);
-		const modules: Array<ModuleReport> = chosen.map((slice) => ({
-			name: slice.name,
-			status: slice.blocked || this.appBlocked ? "blocked" : "ready",
-			files: [
+		const modules: Array<ModuleReport> = chosen.map((slice) => {
+			const files = [
 				...new Set(
 					[slice.node, ...slice.classes].map((node) =>
-						p.path(node.getSourceFile()),
+						node.getSourceFile(),
 					),
 				),
-			].sort(),
-		}));
+			];
+			const paths = (some: ReadonlyArray<TS.SourceFile>) =>
+				some.map((file) => p.path(file)).sort();
+			const blocked = slice.blocked || this.appBlocked;
+			const left = blocked
+				? []
+				: files.filter((file) => this.unfinished.has(file));
+			return {
+				name: slice.name,
+				status: blocked ? "blocked" : "ready",
+				files: paths(files),
+				...(left.length > 0 ? { unfinished: paths(left) } : {}),
+			};
+		});
 		modules.push(
 			...done.filter(
 				({ name }) =>
@@ -664,6 +833,15 @@ class Upgrade {
 					a.line - b.line ||
 					a.rule.localeCompare(b.rule),
 			);
+		const changed = [...this.edits]
+			.map(([file, edits]) => ({
+				path: p.path(file),
+				text: file.text,
+				hunks: edits.hunks(),
+			}))
+			.sort((a, b) => a.path.localeCompare(b.path));
+		const joined = (lines: ReadonlyArray<string>): string =>
+			lines.join("").replace(/\r?\n$/, "");
 		const ok = !findings.some(({ level }) => level === "blocked");
 		return {
 			json: {
@@ -672,10 +850,21 @@ class Upgrade {
 				ok,
 				modules,
 				findings,
+				changes: changed.map(({ path, hunks }) => ({
+					file: path,
+					edits: hunks.map((hunk) => ({
+						line: hunk.line,
+						old: joined(hunk.old),
+						new: joined(hunk.new),
+					})),
+				})),
 				next: ok ? [] : [this.command()],
 			},
 			routes: new Map(
 				chosen.map((slice) => [slice.name, slice.routes.length]),
+			),
+			diffs: changed.map(({ path, text, hunks }) =>
+				unified(path, text, hunks),
 			),
 		};
 	}
@@ -688,6 +877,18 @@ class Upgrade {
 			...(without ? [`--without ${without}`] : []),
 		].join(" ");
 	}
+}
+
+/** A slice that stays on v4. */
+function stays(slice: Slice): boolean {
+	return slice.blocked || !slice.selected;
+}
+
+function keysWhere<K, V>(
+	map: ReadonlyMap<K, V>,
+	test: (value: V) => boolean,
+): Array<K> {
+	return [...map].filter(([, value]) => test(value)).map(([key]) => key);
 }
 
 /** Whether every path of `other` is one `path` answers: `/users/:id` covers `/users/export`. */

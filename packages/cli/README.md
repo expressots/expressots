@@ -65,8 +65,9 @@ installed; otherwise they use Node (`tsx` in dev). Override per invocation with
 ### Moving a v4 project to the v5 API
 
 `expressots upgrade` reports which modules of a v4 project can move to
-`@expressots/core/next`, and what blocks the rest. It writes no file and runs
-none of the project's code. It needs `@expressots/core` 4.6 or later.
+`@expressots/core/next`, what blocks the rest, and what each ready module
+becomes, as a diff. It writes no file and runs none of the project's code. It
+needs `@expressots/core` 4.6 or later.
 
 ```bash
 expressots upgrade                        # every module
@@ -79,6 +80,26 @@ Each finding has a rule, a place and a fix. `BLOCKED` keeps its module on v4;
 most fixes are valid v4, so you can make them with your tests still passing.
 `CHANGED` can move, and a caller may notice. In the JSON, `module` is `"*"` when
 a finding concerns every module, and absent when it concerns none.
+
+The diff covers injection, providers, modules, events and life cycle:
+
+| v4                                                                                           | v5                                                                                                            |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `constructor(@inject(Users) private users: Users) {}`, `@inject(Users) private users: Users` | `private users = inject(Users)`                                                                               |
+| `@provide(X)`                                                                                | `@provideSingleton()` if no field, constructor or injected class can keep a request's data, else `@provide()` |
+| `CreateModule([…])`                                                                          | `createModule([…])`, with the event handlers v4 found by their import                                         |
+| `@OnEvent(E)` and `IEventHandler`                                                            | `@onEvent(E)` and `EventHandler`, with v4's order written out                                                 |
+| `IBootstrap`, `IShutdown`                                                                    | `Bootstrap`, `Shutdown`                                                                                       |
+
+Routes, guards, interceptors and the application class are not rewritten yet.
+The report names their files, so do not apply the diff to those on its own. A
+module is ready only if the whole project, with the diff applied in memory, has
+no new type error; otherwise `type-error` gives the v4 line and TypeScript's
+message.
+
+In the JSON, `changes` lists each file's `edits` as whole lines: `line` is the
+v4 line, `old` what goes (empty where lines are only added before it), `new`
+what comes. `unfinished` on a module lists the files `changes` leaves part v4.
 
 Install the project's packages first: `unresolved-import` blocks every module
 while an import leads nowhere, because `upgrade` reads types to find problems.
