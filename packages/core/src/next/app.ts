@@ -29,6 +29,7 @@ import type { Bootstrap, Shutdown } from "./lifecycle.js";
 import type {
   ControllerRecord,
   Input,
+  ListenerRecord,
   Method,
   ModuleRecord,
   ProviderInput,
@@ -418,32 +419,18 @@ export function createApp<Env = unknown>(
       module: owner,
     });
   };
-  const classes = (
-    list: ReadonlyArray<GuardInput | InterceptorInput> | undefined,
-  ): Array<Class> =>
-    (list ?? []).filter(
-      (item) => typeof item === "function",
-    ) as unknown as Array<Class>;
+  const provideClasses = (
+    from: Pick<CreateAppOptions, "guards" | "interceptors">,
+    owner: string,
+  ): void => {
+    for (const item of [...(from.guards ?? []), ...(from.interceptors ?? [])])
+      if (typeof item === "function") provide(item as Class, owner);
+  };
   if (options.authenticate) provide(options.authenticate, "createApp");
-  for (const cls of [
-    ...classes(options.guards),
-    ...classes(options.interceptors),
-  ])
-    provide(cls, "createApp");
+  provideClasses(options, "createApp");
   for (const entry of controllers) {
-    for (const cls of [
-      ...classes(entry.guards),
-      ...classes(entry.interceptors),
-    ])
-      provide(cls, entry.name);
-    for (const route of entry.routes) {
-      for (const cls of [
-        ...classes(route.options.guards),
-        ...classes(route.options.interceptors),
-      ]) {
-        provide(cls, entry.name);
-      }
-    }
+    provideClasses(entry, entry.name);
+    for (const route of entry.routes) provideClasses(route.options, entry.name);
   }
   // The emitter every application has, and the data-style listeners' dependencies.
   const emitter = new EventEmitter();
@@ -474,20 +461,27 @@ export function createApp<Env = unknown>(
   // missing provider or a cycle under it shows now, not on a request. One
   // whose scope was not given, and that injects nothing made per request,
   // then lives once per application, as most do.
-  const controllerScope = new Map<ControllerRecord, Scope>();
+  const controllerScope = new Map<
+    ControllerRecord,
+    "application" | "request"
+  >();
   for (const entry of controllers) {
-    let scope = scopeOf(entry.provider);
-    if (inferredScope.has(entry) || scope !== "application") {
+    const inferred = inferredScope.has(entry);
+    let scope: "application" | "request" =
+      inferred || scopeOf(entry.provider) !== "application"
+        ? "request"
+        : "application";
+    if (scope === "request") {
       const frame = new Map();
       container.get(entry.provider.token, frame);
-      if (inferredScope.has(entry) && frame.size === 1) {
+      if (inferred && frame.size === 1) {
         container.replace(entry.provider);
         providers.set(entry.provider.token, {
           record: entry.provider,
           module: providers.get(entry.provider.token)!.module,
         });
         scope = "application";
-      } else if (inferredScope.has(entry)) scope = "request";
+      }
     }
     controllerScope.set(entry, scope);
   }
@@ -498,6 +492,15 @@ export function createApp<Env = unknown>(
     listener: string;
     priority: number;
   }> = [];
+  const subscribe = (listener: ListenerRecord, target: unknown): void => {
+    const { name, priority } = listener;
+    emitter.subscribe(listener.event, {
+      name,
+      priority,
+      run: (event) => listener.call(target, event),
+    });
+    listenerList.push({ event: listener.event.name, listener: name, priority });
+  };
   for (const { record } of providers.values()) {
     if (!("useClass" in record)) continue;
     const declared = listenersOf(record.useClass);
@@ -512,32 +515,13 @@ export function createApp<Env = unknown>(
       );
     }
     const instance = container.get(record.token);
-    for (const listener of declared) {
-      emitter.subscribe(listener.event, {
-        name: listener.name,
-        priority: listener.priority,
-        run: (event) => listener.call(instance, event),
-      });
-      listenerList.push({
-        event: listener.event.name,
-        listener: listener.name,
-        priority: listener.priority,
-      });
-    }
+    for (const listener of declared) subscribe(listener, instance);
   }
-  for (const listener of dataListeners) {
-    const deps = listener.deps ? container.get(listener.deps.token) : undefined;
-    emitter.subscribe(listener.event, {
-      name: listener.name,
-      priority: listener.priority,
-      run: (event) => listener.call(deps, event),
-    });
-    listenerList.push({
-      event: listener.event.name,
-      listener: listener.name,
-      priority: listener.priority,
-    });
-  }
+  for (const listener of dataListeners)
+    subscribe(
+      listener,
+      listener.deps ? container.get(listener.deps.token) : undefined,
+    );
   listenerList.sort((a, b) => a.priority - b.priority);
   const hasListeners = listenerList.length > 0;
 
@@ -551,6 +535,12 @@ export function createApp<Env = unknown>(
     ? container.get(options.authenticate as Token<Authenticator>)
     : undefined;
   const scheme = authenticator?.scheme ?? "Bearer";
+
+  /** A route's whole path, as a caller writes it. */
+  const pathOf = (
+    entry: ControllerRecord,
+    route: ControllerRecord["routes"][number],
+  ): string => joinPath(options.prefix ?? "", entry.prefix, route.path);
 
   /** The guards a route runs, the application's and the controller's first. */
   const guardsFor = (
@@ -588,14 +578,12 @@ export function createApp<Env = unknown>(
   const answering = new Map<string, string>();
   for (const entry of controllers) {
     for (const route of entry.routes) {
-      const path = joinPath(options.prefix ?? "", entry.prefix, route.path);
+      const path = pathOf(entry, route);
       const key = `${route.method} ${path.replace(/:[^/]+/g, ":")}`;
       const handler = `${entry.name}.${route.name}`;
       const first = answering.get(key);
-      if (first === undefined) {
-        answering.set(key, handler);
-        continue;
-      }
+      answering.set(key, handler);
+      if (first === undefined) continue;
       throw new FrameworkError(
         `${route.method} ${path} is answered by both ${first} and ${handler}.`,
         "EXP1009",
@@ -614,7 +602,7 @@ export function createApp<Env = unknown>(
       for (const route of entry.routes) {
         if (guardsFor(entry, route).length === 0) continue;
         throw new FrameworkError(
-          `${route.method} ${joinPath(options.prefix ?? "", entry.prefix, route.path)} has guards, but createApp() was given no authenticate.`,
+          `${route.method} ${pathOf(entry, route)} has guards, but createApp() was given no authenticate.`,
           "EXP1007",
           {
             requestedBy: `${entry.name}.${route.name}`,
@@ -642,10 +630,7 @@ export function createApp<Env = unknown>(
             !route.options.public &&
             guardsFor(entry, route).length === 0,
         )
-        .map(
-          (route) =>
-            `${route.method} ${joinPath(options.prefix ?? "", entry.prefix, route.path)}`,
-        ),
+        .map((route) => `${route.method} ${pathOf(entry, route)}`),
     );
     if (open.length > 0) {
       console.warn(
@@ -682,7 +667,7 @@ export function createApp<Env = unknown>(
       const interceptors = interceptorsFor(entry, route).map(interceptorOf);
       const routeInfo = Object.freeze({
         method: route.method,
-        path: joinPath(options.prefix ?? "", entry.prefix, route.path),
+        path: pathOf(entry, route),
         controller: entry.name,
         handler: route.name,
       });
@@ -905,68 +890,62 @@ export function createApp<Env = unknown>(
       ? router.handler(request, env, ctx)
       : firstRequest(request, env, ctx);
 
-  const describe = (): AppDescription => {
-    const nameOfModule = (record: ModuleRecord): string => record.name;
-    return {
-      version: 1,
-      prefix: options.prefix ?? "",
-      modules: modules.map((record) => ({
-        name: record.name,
-        controllers: record.controllers.map((entry) => entry.name),
-        providers: record.providers.map((provider) => nameOf(provider.token)),
-        imports: record.imports.map(nameOfModule),
-        ...(record.source ? { source: record.source } : {}),
+  const describe = (): AppDescription => ({
+    version: 1,
+    prefix: options.prefix ?? "",
+    modules: modules.map((record) => ({
+      name: record.name,
+      controllers: record.controllers.map((entry) => entry.name),
+      providers: record.providers.map((provider) => nameOf(provider.token)),
+      imports: record.imports.map((entry) => entry.name),
+      ...(record.source ? { source: record.source } : {}),
+    })),
+    routes: controllers.flatMap((entry) =>
+      entry.routes.map((route) => ({
+        method: route.method,
+        path: pathOf(entry, route),
+        controller: entry.name,
+        handler: route.name,
+        status: route.options.status ?? 200,
+        validates: (["body", "params", "query", "headers"] as const).filter(
+          (part) => route.options[part],
+        ),
+        scope: controllerScope.get(entry)!,
+        guards: guardsFor(entry, route).map(labelOf),
+        interceptors: interceptorsFor(entry, route).map(labelOf),
+        public: route.options.public === true,
+        ...(entry.source ? { source: entry.source } : {}),
       })),
-      routes: controllers.flatMap((entry) =>
-        entry.routes.map((route) => ({
-          method: route.method,
-          path: joinPath(options.prefix ?? "", entry.prefix, route.path),
-          controller: entry.name,
-          handler: route.name,
-          status: route.options.status ?? 200,
-          validates: (["body", "params", "query", "headers"] as const).filter(
-            (part) => route.options[part],
-          ),
-          scope:
-            controllerScope.get(entry) === "application"
-              ? ("application" as const)
-              : ("request" as const),
-          guards: guardsFor(entry, route).map(labelOf),
-          interceptors: interceptorsFor(entry, route).map(labelOf),
-          public: route.options.public === true,
-          ...(entry.source ? { source: entry.source } : {}),
-        })),
-      ),
-      providers: [
-        ...providers.values(),
-        // Found by @provide() when first injected: no module lists them.
-        ...container.provided.map((record) => ({ record, module: "provide" })),
-      ]
-        .filter(
-          ({ record }) =>
-            !controllers.some((entry) => entry.provider.token === record.token),
-        )
-        .map(({ record, module: owner }) => ({
-          token: nameOf(record.token),
-          kind:
-            "useValue" in record
-              ? ("value" as const)
-              : "useClass" in record
-                ? ("class" as const)
-                : ("factory" as const),
-          scope: scopeOf(record),
-          module: owner,
-        })),
-      edges: [...container.edges],
-      ...(options.authenticate
-        ? { authenticator: options.authenticate.name }
-        : {}),
-      listeners: [...listenerList],
-      middleware: (options.middleware ?? []).map(
-        (entry) => entry.name || "(anonymous)",
-      ),
-    };
-  };
+    ),
+    providers: [
+      ...providers.values(),
+      // Found by @provide() when first injected: no module lists them.
+      ...container.provided.map((record) => ({ record, module: "provide" })),
+    ]
+      .filter(
+        ({ record }) =>
+          !controllers.some((entry) => entry.provider.token === record.token),
+      )
+      .map(({ record, module: owner }) => ({
+        token: nameOf(record.token),
+        kind:
+          "useValue" in record
+            ? ("value" as const)
+            : "useClass" in record
+              ? ("class" as const)
+              : ("factory" as const),
+        scope: scopeOf(record),
+        module: owner,
+      })),
+    edges: [...container.edges],
+    ...(options.authenticate
+      ? { authenticator: options.authenticate.name }
+      : {}),
+    listeners: [...listenerList],
+    middleware: (options.middleware ?? []).map(
+      (entry) => entry.name || "(anonymous)",
+    ),
+  });
 
   return Object.freeze({
     handler,
