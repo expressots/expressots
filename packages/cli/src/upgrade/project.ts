@@ -1,0 +1,450 @@
+/**
+ * The project as the TypeScript compiler reads it, and the questions the
+ * rules ask of it. Nothing here runs project code or writes a file: the
+ * config is read as text too.
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
+import type TS from "typescript";
+import { dirname, isInside, join, relative, slashes } from "./paths";
+import { loadTypeScript, type TypeScript } from "./typescript";
+import { UpgradeError } from "./upgrade-error";
+
+/** A name imported from an ExpressoTS package, whatever the file calls it. */
+export interface Origin {
+	/** `v4` for core and the adapter, `v5` for `@expressots/core/next`. */
+	api: "v4" | "v5" | "other";
+	module: string;
+	name: string;
+}
+
+export interface Decorator {
+	node: TS.Decorator;
+	origin: Origin;
+	args: ReadonlyArray<TS.Expression>;
+}
+
+/** What {@link Project.literal} gives for a value only running the code would tell. */
+export const UNKNOWN: unique symbol = Symbol("unknown");
+
+export const V4_MODULE = /^@expressots\/(core|adapter-express)(\/|$)/;
+const V5_MODULE = /^@expressots\/core\/next$/;
+
+export class Project {
+	private constructor(
+		readonly ts: TypeScript,
+		/** With `/`, as every path here: see `paths.ts`. */
+		readonly root: string,
+		readonly sourceRoot: string,
+		readonly entryPoint: string,
+		readonly options: TS.CompilerOptions,
+		readonly checker: TS.TypeChecker,
+		/** The project's own files, tests included. */
+		readonly files: ReadonlyArray<TS.SourceFile>,
+	) {}
+
+	static open(cwd: string): Project {
+		let root = slashes(cwd);
+		while (!existsSync(join(root, "expressots.config.ts"))) {
+			const parent = dirname(root);
+			if (parent === root)
+				throw new UpgradeError(
+					"No expressots.config.ts here or in a folder above.",
+					"Run it in the root of an ExpressoTS project.",
+				);
+			root = parent;
+		}
+		requireV5(root);
+		const ts = loadTypeScript(root);
+		const { sourceRoot, entryPoint } = readConfig(ts, root);
+
+		const parsed = readTsconfig(ts, root);
+		const options: TS.CompilerOptions = {
+			...parsed.options,
+			// Whether a handler can return `undefined` is a question for the
+			// types even where the project does not ask it.
+			strictNullChecks: true,
+			skipLibCheck: true,
+			noEmit: true,
+			incremental: false,
+			composite: false,
+			tsBuildInfoFile: undefined,
+		};
+		const program = ts.createProgram(parsed.fileNames, options);
+		const files = program
+			.getSourceFiles()
+			.filter(
+				(file) =>
+					!file.isDeclarationFile &&
+					!program.isSourceFileFromExternalLibrary(file) &&
+					isInside(root, file.fileName),
+			);
+		return new Project(
+			ts,
+			root,
+			sourceRoot,
+			entryPoint,
+			parsed.options,
+			program.getTypeChecker(),
+			files,
+		);
+	}
+
+	/** Whether a file is application code, not a test or a tool's config. */
+	isSource(file: TS.SourceFile): boolean {
+		return (
+			isInside(join(this.root, this.sourceRoot), file.fileName) &&
+			!/\.(spec|test)\.[cm]?tsx?$/.test(file.fileName)
+		);
+	}
+
+	/**
+	 * The imports of application code that lead nowhere: a package that is
+	 * not installed, a file that is not there. What they bring is `any`, so
+	 * the rules that ask for types would find nothing wrong.
+	 */
+	unresolved(): Array<TS.StringLiteral> {
+		const { ts, options, checker } = this;
+		const found: Array<TS.StringLiteral> = [];
+		for (const file of this.files) {
+			if (!this.isSource(file)) continue;
+			for (const statement of file.statements) {
+				// `import "x"` brings no type.
+				const from =
+					(ts.isImportDeclaration(statement) &&
+						statement.importClause) ||
+					ts.isExportDeclaration(statement)
+						? statement.moduleSpecifier
+						: undefined;
+				if (
+					!from ||
+					!ts.isStringLiteral(from) ||
+					isBuiltin(from.text) ||
+					checker.getSymbolAtLocation(from)
+				)
+					continue;
+				// A file without exports, or a package in plain JavaScript,
+				// has no symbol either, but it is there. ExpressoTS's own
+				// packages must have their types.
+				const { resolvedModule } = ts.resolveModuleName(
+					from.text,
+					file.fileName,
+					options,
+					ts.sys,
+					undefined,
+					undefined,
+					file.impliedNodeFormat,
+				);
+				if (!resolvedModule || V4_MODULE.test(from.text))
+					found.push(from);
+			}
+		}
+		return found;
+	}
+
+	path(file: TS.SourceFile): string {
+		return relative(this.root, file.fileName);
+	}
+
+	place(node: TS.Node): { file: string; line: number } {
+		const file = node.getSourceFile();
+		return {
+			file: this.path(file),
+			line:
+				file.getLineAndCharacterOfPosition(node.getStart(file)).line +
+				1,
+		};
+	}
+
+	/** Every descendant, depth first. Return `false` to skip what is below a node. */
+	walk(node: TS.Node, visit: (node: TS.Node) => boolean | void): void {
+		this.ts.forEachChild(node, (child) => {
+			if (visit(child) !== false) this.walk(child, visit);
+		});
+	}
+
+	/** `a as T`, `(a)`, `a!` and `await a`, without their wrapping. */
+	unwrap(node: TS.Expression): TS.Expression {
+		const { ts } = this;
+		while (
+			ts.isParenthesizedExpression(node) ||
+			ts.isAsExpression(node) ||
+			ts.isNonNullExpression(node) ||
+			ts.isAwaitExpression(node) ||
+			ts.isVoidExpression(node) ||
+			(ts.isSatisfiesExpression?.(node) ?? false)
+		)
+			node = (node as TS.ParenthesizedExpression).expression;
+		return node;
+	}
+
+	/**
+	 * Where a name comes from, when it comes from an ExpressoTS package. It
+	 * follows the imports, not the spelling: `Get as HttpGet` and a
+	 * project's own re-export are found, another library's `controller` is
+	 * not.
+	 */
+	origin(node: TS.Node): Origin | undefined {
+		const { ts } = this;
+		if (
+			ts.isPropertyAccessExpression(node) &&
+			ts.isIdentifier(node.expression)
+		) {
+			const declared = this.checker.getSymbolAtLocation(node.expression)
+				?.declarations?.[0];
+			if (!declared || !ts.isNamespaceImport(declared)) return undefined;
+			const from = declared.parent.parent.moduleSpecifier;
+			return ts.isStringLiteral(from)
+				? originOf(from.text, node.name.text)
+				: undefined;
+		}
+		if (!ts.isIdentifier(node)) return undefined;
+		let symbol =
+			ts.isShorthandPropertyAssignment(node.parent) &&
+			node.parent.name === node
+				? this.checker.getShorthandAssignmentValueSymbol(node.parent)
+				: this.checker.getSymbolAtLocation(node);
+		for (let hops = 0; symbol && hops < 20; hops++) {
+			const found = symbol.declarations?.[0];
+			if (!found) return undefined;
+			let from: TS.Expression | undefined;
+			if (ts.isImportSpecifier(found))
+				from = found.parent.parent.parent.moduleSpecifier;
+			else if (ts.isExportSpecifier(found))
+				from = found.parent.parent.moduleSpecifier;
+			if (from && ts.isStringLiteral(from)) {
+				const specifier = found as TS.ImportSpecifier;
+				const origin = originOf(
+					from.text,
+					(specifier.propertyName ?? specifier.name).text,
+				);
+				if (origin) return origin;
+			}
+			if (!(symbol.flags & ts.SymbolFlags.Alias)) return undefined;
+			symbol = this.nextAlias(symbol);
+		}
+		return undefined;
+	}
+
+	/** One step along an import: public in TypeScript 5.9 and present in all of 5. */
+	private nextAlias(symbol: TS.Symbol): TS.Symbol | undefined {
+		const checker = this.checker as TS.TypeChecker & {
+			getImmediateAliasedSymbol?(s: TS.Symbol): TS.Symbol | undefined;
+		};
+		const next = checker.getImmediateAliasedSymbol
+			? checker.getImmediateAliasedSymbol(symbol)
+			: this.checker.getAliasedSymbol(symbol);
+		return next === symbol ? undefined : next;
+	}
+
+	/** The declaration a name stands for, through imports. */
+	declarationOf(node: TS.Expression): TS.Declaration | undefined {
+		let symbol = this.checker.getSymbolAtLocation(node);
+		if (symbol && symbol.flags & this.ts.SymbolFlags.Alias)
+			symbol = this.checker.getAliasedSymbol(symbol);
+		return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+	}
+
+	/** The project's class a name stands for. */
+	classOf(node: TS.Expression): TS.ClassDeclaration | undefined {
+		if (
+			!this.ts.isIdentifier(node) &&
+			!this.ts.isPropertyAccessExpression(node)
+		)
+			return undefined;
+		const found = this.declarationOf(node);
+		return found &&
+			this.ts.isClassDeclaration(found) &&
+			this.files.includes(found.getSourceFile())
+			? found
+			: undefined;
+	}
+
+	/** The value of a project's `const`, through imports; else the node itself. */
+	valueOf(node: TS.Expression): TS.Expression {
+		const { ts } = this;
+		node = this.unwrap(node);
+		if (!ts.isIdentifier(node)) return node;
+		const found = this.declarationOf(node);
+		if (!found || !this.files.includes(found.getSourceFile())) return node;
+		if (
+			ts.isVariableDeclaration(found) &&
+			found.initializer &&
+			ts.getCombinedNodeFlags(found) & ts.NodeFlags.Const
+		)
+			return this.unwrap(found.initializer);
+		if (ts.isExportAssignment(found)) return this.unwrap(found.expression);
+		return node;
+	}
+
+	/** The decorators of a node that come from ExpressoTS. */
+	decorators(node: TS.Node): Array<Decorator> {
+		const { ts } = this;
+		const found: Array<Decorator> = [];
+		for (const decorator of this.allDecorators(node)) {
+			const call = ts.isCallExpression(decorator.expression)
+				? decorator.expression
+				: undefined;
+			const origin = this.origin(
+				call?.expression ?? decorator.expression,
+			);
+			if (origin)
+				found.push({
+					node: decorator,
+					origin,
+					args: call?.arguments ?? [],
+				});
+		}
+		return found;
+	}
+
+	allDecorators(node: TS.Node): ReadonlyArray<TS.Decorator> {
+		return this.ts.canHaveDecorators(node)
+			? (this.ts.getDecorators(node) ?? [])
+			: [];
+	}
+
+	/** v4 decorators by name: `v4(node, "provide")`. */
+	v4(node: TS.Node, ...names: Array<string>): Array<Decorator> {
+		return this.decorators(node).filter(
+			({ origin }) =>
+				origin.api === "v4" &&
+				(names.length === 0 || names.includes(origin.name)),
+		);
+	}
+
+	/** The name of the v4 function a call calls. */
+	v4Call(node: TS.Node): string | undefined {
+		if (!this.ts.isCallExpression(node)) return undefined;
+		const origin = this.origin(node.expression);
+		return origin?.api === "v4" ? origin.name : undefined;
+	}
+
+	/** A value written out in the code, or {@link UNKNOWN}, at any depth. */
+	literal(node: TS.Expression | undefined): unknown {
+		const { ts } = this;
+		if (!node) return undefined;
+		node = this.valueOf(node);
+		if (ts.isStringLiteralLike(node)) return node.text;
+		if (ts.isNumericLiteral(node)) return Number(node.text);
+		if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+		if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+		if (node.kind === ts.SyntaxKind.NullKeyword) return null;
+		if (ts.isArrayLiteralExpression(node))
+			return node.elements.map((element) => this.literal(element));
+		if (ts.isObjectLiteralExpression(node)) {
+			const value: Record<string, unknown> = {};
+			for (const property of node.properties) {
+				if (
+					property.name === undefined ||
+					ts.isComputedPropertyName(property.name)
+				)
+					return UNKNOWN;
+				value[property.name.text] = ts.isPropertyAssignment(property)
+					? this.literal(property.initializer)
+					: UNKNOWN;
+			}
+			return value;
+		}
+		return UNKNOWN;
+	}
+
+	/** Name a class as its messages do. */
+	name(node: TS.ClassDeclaration): string {
+		return node.name?.text ?? "(anonymous class)";
+	}
+}
+
+function originOf(module: string, name: string): Origin | undefined {
+	if (!module.startsWith("@expressots/")) return undefined;
+	const api = V5_MODULE.test(module)
+		? "v5"
+		: V4_MODULE.test(module)
+			? "v4"
+			: "other";
+	return { api, module, name };
+}
+
+/** The project's files and compiler options. `root` is written with `/`. */
+export function readTsconfig(
+	ts: TypeScript,
+	root: string,
+	sys: TS.ParseConfigHost = ts.sys,
+): TS.ParsedCommandLine {
+	const tsconfig = join(root, "tsconfig.json");
+	if (!sys.fileExists(tsconfig))
+		throw new UpgradeError(
+			"This project has no tsconfig.json, so its files and types cannot be read.",
+			"Add the tsconfig.json of the application template: https://github.com/expressots/expressots/tree/main/templates/application",
+		);
+	const { config, error } = ts.readConfigFile(tsconfig, (file) =>
+		sys.readFile(file),
+	);
+	if (error)
+		throw new UpgradeError(
+			`tsconfig.json cannot be read: ${ts.flattenDiagnosticMessageText(error.messageText, " ")}`,
+			"Correct tsconfig.json.",
+		);
+	const parsed = ts.parseJsonConfigFileContent(config, sys, root);
+	if (parsed.fileNames.length === 0)
+		throw new UpgradeError(
+			"tsconfig.json includes no TypeScript file.",
+			'Name the sources in "include", as in ["src/**/*.ts", "test/**/*.ts"].',
+		);
+	return parsed;
+}
+
+/** The installed core must have the v5 API: from 4.6. */
+function requireV5(root: string): void {
+	let version: string | undefined;
+	let hasNext = false;
+	for (let dir = root; ; dir = dirname(dir)) {
+		const file = join(dir, "node_modules/@expressots/core/package.json");
+		if (existsSync(file)) {
+			const manifest = JSON.parse(readFileSync(file, "utf8")) as {
+				version?: string;
+				exports?: Record<string, unknown>;
+			};
+			version = manifest.version ?? "unknown";
+			hasNext = manifest.exports?.["./next"] !== undefined;
+			break;
+		}
+		if (dirname(dir) === dir) break;
+	}
+	if (version === undefined)
+		throw new UpgradeError(
+			"@expressots/core is not installed here, so the project's types cannot be read.",
+			"Install the project's packages (npm install), then run upgrade again.",
+		);
+	if (!hasNext)
+		throw new UpgradeError(
+			`@expressots/core ${version} does not have the v5 API; it comes with 4.6.`,
+			"Update @expressots/core and @expressots/adapter-express to 4.6 or later.",
+		);
+}
+
+function readConfig(
+	ts: TypeScript,
+	root: string,
+): { sourceRoot: string; entryPoint: string } {
+	const file = join(root, "expressots.config.ts");
+	const source = ts.createSourceFile(
+		file,
+		readFileSync(file, "utf8"),
+		ts.ScriptTarget.Latest,
+	);
+	const found = { sourceRoot: "src", entryPoint: "main" };
+	const visit = (node: TS.Node): void => {
+		if (
+			ts.isPropertyAssignment(node) &&
+			ts.isIdentifier(node.name) &&
+			ts.isStringLiteralLike(node.initializer) &&
+			(node.name.text === "sourceRoot" || node.name.text === "entryPoint")
+		)
+			found[node.name.text] = node.initializer.text;
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
+	return found;
+}

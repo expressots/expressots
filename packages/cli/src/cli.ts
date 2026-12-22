@@ -32,6 +32,7 @@ import { tryPrintCommandHelp } from "./help/command-help-registry";
 import { scriptsCommand } from "./scripts";
 import { studioCommand } from "./studio";
 import { openApiCommand } from "./openapi";
+import { upgradeCommand } from "./upgrade";
 
 /**
  * The current version of the ExpressoTS Bundle.
@@ -100,6 +101,7 @@ yargs(hideBin(process.argv))
 	.command(prodCommand)
 	.command(checkCommand())
 	.command(inspectCommand())
+	.command(upgradeCommand())
 	.command(createExternalProviderCMD())
 	.command(addProviderCMD())
 	.command(removeProviderCMD())
