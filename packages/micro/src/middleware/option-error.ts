@@ -18,7 +18,8 @@ export function optionError(
   const requestedBy = `${middleware}({ ${option} })`;
   return Object.assign(
     new Error(
-      `${middleware}() cannot use ${JSON.stringify(value)} as ${option}.\n  Requested by: ${requestedBy}${
+      // JSON has no NaN, which a missing environment variable gives.
+      `${middleware}() cannot use ${typeof value === "number" ? value : JSON.stringify(value)} as ${option}.\n  Requested by: ${requestedBy}${
         why ? `\n  Why: ${why}` : ""
       }\n  Fix: ${fix}\n  Code: ${code}`,
     ),

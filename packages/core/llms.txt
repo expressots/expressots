@@ -98,6 +98,14 @@ Options have the names of the `cors` package and helmet. `origin` is required;
 `"*"` allows any site, never with credentials. HSTS and CSP are off until given a
 value: `strictTransportSecurity`, `contentSecurityPolicy`.
 
+## v5 preview: rate limit
+
+`import { rateLimit } from "@expressots/micro/node"`, on sign-in routes only:
+`@POST("/sign-in", { public: true, middleware: [rateLimit()] })` answers 429 past
+100 requests a minute per client, before guards run. Options: `windowMs`, `max`.
+Behind a proxy pass `serve(app, { trustProxy: 1 })`, the number of proxies, or all
+clients share one limit. `clientAddress(request)` is the caller's IP address.
+
 ## Three mistakes to avoid
 
 1. Leaving `@inject` off a constructor parameter. `expressots dev` runs the code
