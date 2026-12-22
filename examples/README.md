@@ -14,7 +14,7 @@
 
 ## v4 catalog
 
-See **[CATALOG.md](./CATALOG.md)** for the full list of 15 examples mapped to documentation.
+See **[CATALOG.md](./CATALOG.md)** for the full list of 16 examples mapped to documentation.
 
 | #   | Example                                        | Topic                 |
 | --- | ---------------------------------------------- | --------------------- |
@@ -33,6 +33,7 @@ See **[CATALOG.md](./CATALOG.md)** for the full list of 15 examples mapped to do
 | 13  | [micro-api](./13-micro-api/)                   | Micro API             |
 | 14  | [interceptors](./14-interceptors/)             | Interceptors          |
 | 15  | [openapi-studio](./15-openapi-studio/)         | OpenAPI + Studio      |
+| 16  | [oauth-sign-in](./16-oauth-sign-in/)           | OAuth (v5 preview)    |
 
 **Version pin:** `@expressots/*@4.0.0`
 

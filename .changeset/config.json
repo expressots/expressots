@@ -8,6 +8,7 @@
       "@expressots/shared",
       "@expressots/adapter-express",
       "@expressots/micro",
+      "@expressots/auth",
       "@expressots/cli",
       "@expressots/studio",
       "@expressots/studio-agent"

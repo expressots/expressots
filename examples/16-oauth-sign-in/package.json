@@ -1,0 +1,38 @@
+{
+    "name": "expressots-oauth-sign-in",
+    "version": "1.0.0",
+    "description": "Sign in with Google and GitHub on the ExpressoTS v5 preview, with @expressots/auth",
+    "license": "MIT",
+    "private": true,
+    "engines": {
+        "node": ">=20.19.0"
+    },
+    "scripts": {
+        "dev": "tsx watch --env-file-if-exists=.env src/main.ts",
+        "build": "tsc -p tsconfig.build.json",
+        "prod": "node --env-file-if-exists=.env -e \"process.env.NODE_ENV='production';require('./dist/main.js')\"",
+        "check": "expressots check",
+        "inspect": "expressots inspect",
+        "test": "jest"
+    },
+    "dependencies": {
+        "@expressots/auth": "4.5.2",
+        "@expressots/core": "4.5.2",
+        "@expressots/micro": "4.5.2"
+    },
+    "devDependencies": {
+        "@expressots/cli": "4.5.2",
+        "@types/jest": "30.0.0",
+        "@types/node": "25.0.3",
+        "jest": "30.2.0",
+        "ts-jest": "29.4.6",
+        "tsx": "4.23.16",
+        "typescript": "5.9.3"
+    },
+    "overrides": {
+        "glob": "^14.0.7",
+        "test-exclude": {
+            "glob": "^7.2.3"
+        }
+    }
+}
