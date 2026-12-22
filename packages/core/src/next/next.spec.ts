@@ -475,7 +475,7 @@ describe("the v5 application's life", () => {
     expect(first.status).toBe(503);
     expect(await first.json()).toMatchObject({
       title: "Service Unavailable",
-      detail: "The application did not start.",
+      detail: "The application did not start. The error is in its log.",
       errorCode: "EXP4003",
     });
     expect(second.status).toBe(503);
@@ -577,6 +577,94 @@ describe("the v5 data API", () => {
       { BUCKET: "b" } as never,
     );
     expect(await response.json()).toEqual({ env: { BUCKET: "b" } });
+  });
+
+  it("sends a string as text, never as HTML", async () => {
+    @controller("/echo")
+    class Echo {
+      @GET("/")
+      get({ query }: { query: Record<string, unknown> }): string {
+        return `hi ${query.name}`;
+      }
+    }
+    const app = createApp(createModule([Echo]));
+    const response = await call(app, "/echo?name=<script>alert(1)</script>");
+    expect(response.headers.get("content-type")?.toLowerCase()).toBe(
+      "text/plain; charset=utf-8",
+    );
+    expect(await response.text()).toBe("hi <script>alert(1)</script>");
+  });
+
+  it("gives everything a handler returns the route's status, but a Response", async () => {
+    const values: Record<string, () => unknown> = {
+      object: () => ({ a: 1 }),
+      promise: async () => "later",
+      null: () => null,
+      text: () => "made",
+      nothing: () => undefined,
+      bytes: () => new Uint8Array([104, 105]),
+      stream: () => new Response("flow").body,
+      own: () => new Response("mine", { status: 418 }),
+    };
+    type Kind = { params: Record<string, string> };
+    const get = ({ params }: Kind): unknown => values[params.kind]();
+    @controller("/")
+    class Kinds {
+      @GET("/default/:kind")
+      standard(input: Kind): unknown {
+        return get(input);
+      }
+      @GET("/ok/:kind", { status: 200 })
+      ok(input: Kind): unknown {
+        return get(input);
+      }
+      @GET("/created/:kind", { status: 201 })
+      created(input: Kind): unknown {
+        return get(input);
+      }
+    }
+    const app = createApp(createModule([Kinds]));
+    const server = await serve(app, { port: 0, studio: false });
+    const { port } = server.address() as AddressInfo;
+    const bodies: Record<string, string> = {
+      object: '{"a":1}',
+      promise: "later",
+      null: "null",
+      text: "made",
+      nothing: "",
+      bytes: "hi",
+      stream: "flow",
+      own: "mine",
+    };
+    try {
+      for (const [prefix, status, empty] of [
+        ["default", 200, 204],
+        ["ok", 200, 200],
+        ["created", 201, 201],
+      ] as const) {
+        for (const kind of Object.keys(values)) {
+          const path = `/${prefix}/${kind}`;
+          const expected =
+            kind === "own" ? 418 : kind === "nothing" ? empty : status;
+          for (const response of [
+            await call(app, path),
+            await fetch(`http://127.0.0.1:${port}${path}`),
+          ]) {
+            expect([path, response.status, await response.text()]).toEqual([
+              path,
+              expected,
+              bodies[kind],
+            ]);
+          }
+        }
+      }
+      // An empty answer says so, instead of an empty chunked body.
+      const made = await fetch(`http://127.0.0.1:${port}/created/nothing`);
+      expect(made.headers.get("content-length")).toBe("0");
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it.each([204, 205, 304])(

@@ -1,13 +1,10 @@
-import {
-  FINISH,
-  LIGHT_PARTS,
-  type FinishedContext,
-  type FinishResponse,
-} from "../adapter-hooks.js";
-import type { RouteContext } from "../micro.js";
+import { LIGHT_PARTS } from "../adapter-hooks.js";
 
 /** Header names in lower case, with their values. */
 export type HeaderValues = Readonly<Record<string, string>>;
+
+/** Adds headers to a response, or gives a copy that has them. */
+export type HeaderWriter = (response: Response) => Response;
 
 /**
  * Build, once, the function that adds `headers` to a response. A header the
@@ -17,7 +14,7 @@ export type HeaderValues = Readonly<Record<string, string>>;
  * @param claim - When the response has this header, none of `headers` is
  *   added: headers that only make sense together are never mixed.
  */
-export function headerWriter(headers: HeaderValues, vary?: string, claim = ""): FinishResponse {
+export function headerWriter(headers: HeaderValues, vary?: string, claim = ""): HeaderWriter {
   const entries = Object.entries(headers);
   const write = (response: Response): Response => {
     const target = response.headers;
@@ -53,11 +50,4 @@ export function headerWriter(headers: HeaderValues, vary?: string, claim = ""): 
       return write(new Response(response.body, response));
     }
   };
-}
-
-/** Have `finish` change the response to this request, whoever answers it. */
-export function onResponse(ctx: RouteContext, finish: FinishResponse): void {
-  const context = ctx as FinishedContext;
-  const earlier = context[FINISH];
-  context[FINISH] = earlier ? (response): Response => finish(earlier(response)) : finish;
 }

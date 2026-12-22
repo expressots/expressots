@@ -31,7 +31,8 @@ await bootstrap(App); // App extends AppExpress
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,
   then `await request.get("/path").expectStatus(200).execute()`, and `cleanup()`
-  in `afterAll`. A v5 `app` from `createApp()` works the same, with no port.
+  in `afterAll`. A v5 `app` from `createApp()` works the same, with no port
+  and no `autoCleanup` to pass.
 
 ## Check your work (4.4+)
 

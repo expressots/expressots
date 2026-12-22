@@ -159,7 +159,7 @@ single-file, functional style. No DI container. Runs on workerd, not Node.js.
 ## Writing routes
 
 - A handler takes the Fetch \`Request\` and \`ctx\`, and what it returns is the
-  response: a \`Response\` as it is, a string as HTML, \`undefined\` as 204,
+  response: a \`Response\` as it is, a string as text, \`undefined\` as 204,
   anything else as JSON. Return \`new Response(body, { status })\` to choose a
   status or headers.
 - \`ctx.params\`, \`ctx.query\` (a repeated key is an array), \`ctx.url\`,

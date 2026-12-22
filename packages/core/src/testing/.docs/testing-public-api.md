@@ -110,7 +110,7 @@ import { app } from "../src/app";
 
 let test: TestAppResult;
 beforeAll(async () => {
-  test = await createTestApp(app, { autoCleanup: false });
+  test = await createTestApp(app);
 });
 afterAll(() => test.cleanup());
 ```

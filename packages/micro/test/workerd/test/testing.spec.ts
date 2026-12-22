@@ -36,14 +36,13 @@ class ClockController {
 const app = createApp([createModule([ClockController], { name: "ClockModule" })]);
 
 it("tests a v5 application on workerd, as on Node", async () => {
-  const test = await createTestApp(app, { autoCleanup: false });
+  const test = await createTestApp(app);
   await test.request.get("/clock").expectStatus(200).expectBody({ running: true }).execute();
   await test.request.get("/none").expectBodyPath("errorCode", "EXP2003").execute();
   await test.cleanup();
   expect(test.app.get(Clock).running).toBe(false);
 
   const mocked = await createTestApp(app, {
-    autoCleanup: false,
     mockProviders: [{ provide: Clock, useValue: { running: false } }],
   });
   await mocked.request.get("/clock").expectBody({ running: false }).execute();

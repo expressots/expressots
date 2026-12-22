@@ -219,7 +219,18 @@ export class ClassRules {
 		if (!signature) return;
 		const gives = this.returned(signature.getReturnType());
 		const route = `${method} ${path}`;
+		const wasEmpty =
+			status === 204 ||
+			(status === undefined && method !== "POST" && method !== "GET");
 
+		if (gives.text && !wasEmpty)
+			report(
+				"changed",
+				"string-html",
+				member,
+				`${route} returns a string. v4 sends it as text/html, v5 as text/plain.`,
+				`If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from ${handler}.`,
+			);
 		if (method === "GET") {
 			if (gives.undefined || gives.null)
 				report(
@@ -239,8 +250,8 @@ export class ClassRules {
 				);
 			return;
 		}
-		const wasEmpty =
-			status === 204 || (status === undefined && method !== "POST");
+		// Any other status is written in the v5 route, where it holds for a
+		// string and for nothing as it does for a value.
 		if (wasEmpty) {
 			if (gives.value || gives.unknown)
 				report(
@@ -252,25 +263,6 @@ export class ClassRules {
 				);
 			return;
 		}
-		// v5 answers a string as text and nothing as 204, whatever the
-		// route's status is.
-		const was = status ?? 201;
-		if (gives.text && was !== 200)
-			report(
-				"changed",
-				"status-default",
-				member,
-				`${route} answered ${was} with text. It will answer 200 with it.`,
-				`To keep ${was}, return an object from ${handler}.`,
-			);
-		if (gives.undefined)
-			report(
-				"changed",
-				"status-default",
-				member,
-				`${route} answered ${was} with no body when nothing is returned. It will answer 204.`,
-				`To keep ${was}, return an object from ${handler}.`,
-			);
 	}
 
 	private status(node: TS.Expression | undefined): number | undefined {

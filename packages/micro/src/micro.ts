@@ -7,13 +7,11 @@
 import {
   adapterHooks,
   EXPLAIN_ERROR,
-  FINISH,
   PARSED_URL,
   READ_BODY,
   RESPOND,
   UNMATCHED,
   type AdapterRequest,
-  type FinishedContext,
 } from "./adapter-hooks.js";
 import {
   errorTypeUri,
@@ -78,7 +76,7 @@ export interface RouteContext<TEnv = unknown> {
 
 /**
  * A route handler. What it returns is the response: a `Response` as it is,
- * a string as HTML, `undefined` as 204 No Content, a stream, `Blob` or bytes
+ * a string as plain text, `undefined` as 204 No Content, a stream, `Blob` or bytes
  * as the body, and anything else as JSON.
  * @public API
  */
@@ -87,7 +85,9 @@ export type Handler<TEnv = unknown> = (request: Request, ctx: RouteContext<TEnv>
 /**
  * Middleware. It answers by returning a value, as a handler does, or lets
  * the request go on by returning `next()` (whose response it may change)
- * or by returning nothing.
+ * or by returning nothing. `next()` resolves with the response to an error
+ * thrown further in, as to anything else: it does not reject, so what a
+ * middleware does to a response it does to an error's too.
  * @public API
  */
 export type Middleware<TEnv = unknown> = (
@@ -192,18 +192,26 @@ type Layer<TEnv> =
     };
 
 /**
- * Turn what a handler returned into the response. With an adapter's hooks,
+ * Turn what a handler returned into the response. `status` is the route's
+ * own, where it declares one: it holds for everything but a `Response`,
+ * which has its own. Without one it is 200, or 204 for `undefined`. A status
+ * that has no body (204, 205, 304) drops the value. With an adapter's hooks,
  * a plain value becomes the adapter's own response object, which it writes
  * without building a Fetch `Response`.
+ * @internal
  */
-export function toResponse(value: unknown, hooks?: AdapterRequest): Response {
+export function toResponse(value: unknown, hooks?: AdapterRequest, status?: number): Response {
   if (value instanceof Response) return value;
-  if (value === undefined) {
-    return hooks ? hooks[RESPOND](null, 204, {}) : new Response(null, { status: 204 });
+  status ??= value === undefined ? 204 : 200;
+  if (value === undefined || status === 204 || status === 205 || status === 304) {
+    return hooks ? hooks[RESPOND](null, status, {}) : new Response(null, { status });
   }
   if (typeof value === "string") {
-    const headers = { "content-type": "text/html; charset=utf-8" };
-    return hooks ? hooks[RESPOND](value, 200, headers) : new Response(value, { headers });
+    // Text, not HTML: a string made from what a caller sent cannot run a script.
+    const headers = { "content-type": "text/plain; charset=utf-8" };
+    return hooks
+      ? hooks[RESPOND](value, status, headers)
+      : new Response(value, { status, headers });
   }
   if (
     value instanceof ReadableStream ||
@@ -211,15 +219,15 @@ export function toResponse(value: unknown, hooks?: AdapterRequest): Response {
     value instanceof ArrayBuffer ||
     ArrayBuffer.isView(value)
   ) {
-    return new Response(value as BodyInit);
+    return new Response(value as BodyInit, { status });
   }
   if (hooks) {
     // undefined for a function or a symbol: Response.json() then throws as it always has.
     const json = JSON.stringify(value);
     if (json !== undefined)
-      return hooks[RESPOND](json, 200, { "content-type": "application/json" });
+      return hooks[RESPOND](json, status, { "content-type": "application/json" });
   }
-  return Response.json(value);
+  return Response.json(value, { status });
 }
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
@@ -333,19 +341,25 @@ async function readBody(
   return form ? fieldsOf(new URLSearchParams(text)) : text;
 }
 
-function environmentOf(options: MicroOptions): string {
-  if (options.environment) return options.environment;
+/**
+ * The environment an application runs in: the one it names, else `NODE_ENV`,
+ * else what the runtime means. `createApp()` in `@expressots/core/next` asks
+ * it too, so the two cannot differ.
+ * @internal
+ */
+export function environmentOf(named?: string): string {
+  if (named) return named;
   const runtime = globalThis as {
     process?: { env?: Record<string, string | undefined> };
     navigator?: { userAgent?: string };
   };
-  const named = runtime.process?.env?.NODE_ENV;
-  if (named) return named;
+  const env = runtime.process?.env;
+  if (env?.NODE_ENV) return env.NODE_ENV;
   // Neither a Worker nor a Lambda function has NODE_ENV unless one is
   // configured, and a deployed one is production. Elsewhere an unset
   // NODE_ENV means development. The same rule as isProductionEnvironment()
   // in core.
-  if (runtime.process?.env?.AWS_LAMBDA_FUNCTION_NAME) return "production";
+  if (env?.AWS_LAMBDA_FUNCTION_NAME) return "production";
   if (runtime.navigator?.userAgent === "Cloudflare-Workers") return "production";
   return runtime.process ? "development" : "production";
 }
@@ -366,7 +380,7 @@ function environmentOf(options: MicroOptions): string {
  */
 export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv> {
   const prefix = joinPath(options.globalPrefix ?? "", "");
-  const production = environmentOf(options) === "production";
+  const production = environmentOf(options.environment) === "production";
   const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
   const stack: Array<Layer<TEnv>> = [];
   const index = new RouteIndex();
@@ -468,11 +482,17 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       index: number,
       last: () => Promise<Response>,
     ): Promise<Response> => {
-      if (index === middleware.length) return last();
-      let downstream: Promise<Response> | undefined;
-      const next = (): Promise<Response> => (downstream ??= chain(middleware, index + 1, last));
-      const answer = await middleware[index](request, ctx, next);
-      return answer === undefined ? next() : toResponse(answer, hooks);
+      // An error is answered where it is thrown, so the middleware around it
+      // gets the response to it from next(), as it gets any other.
+      try {
+        if (index === middleware.length) return await last();
+        let downstream: Promise<Response> | undefined;
+        const next = (): Promise<Response> => (downstream ??= chain(middleware, index + 1, last));
+        const answer = await middleware[index](request, ctx, next);
+        return answer === undefined ? await next() : toResponse(answer, hooks);
+      } catch (error) {
+        return answerError(error, request, ctx, hooks);
+      }
     };
 
     // The layers this request can reach, in stack order: every middleware
@@ -505,7 +525,6 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     } catch (error) {
       response = await answerError(error, request, ctx, hooks);
     }
-    response = (ctx as FinishedContext)[FINISH]?.(response) ?? response;
     // An adapter with hooks leaves the body out itself.
     if (method === "HEAD" && !hooks && response.body !== null) {
       void response.body.cancel().catch(() => undefined);
