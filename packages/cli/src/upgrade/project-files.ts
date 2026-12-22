@@ -325,11 +325,25 @@ export class ProjectFiles {
 		from: number,
 		limit: number,
 	): number | undefined {
-		const { text } = edits.file;
-		const gap =
-			/^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*,/.exec(
-				text.slice(from, limit),
-			)?.[0].length ?? 0;
-		return gap > 0 ? from + gap : undefined;
+		const { ScriptTarget, SyntaxKind } = this.ts;
+		// TypeScript's scanner: a regular expression that skips any number of
+		// comments can take exponential time on a line of slashes.
+		const scanner = this.ts.createScanner(
+			ScriptTarget.Latest,
+			false,
+			undefined,
+			edits.file.text.slice(from, limit),
+		);
+		let end = from;
+		for (;;) {
+			const token = scanner.scan();
+			end += scanner.getTokenText().length;
+			if (token === SyntaxKind.CommaToken) return end;
+			if (
+				token < SyntaxKind.FirstTriviaToken ||
+				token > SyntaxKind.LastTriviaToken
+			)
+				return undefined;
+		}
 	}
 }

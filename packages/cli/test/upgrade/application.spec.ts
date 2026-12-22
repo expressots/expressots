@@ -400,6 +400,10 @@ export default config;
 			config(', // here\n    preview: "v5",'),
 		);
 		expect(after("")).toBe(config(',\n    preview: "v5"'));
+		// A line of slashes once took a regular expression longer than anyone waits.
+		const line = `\n    ${"/".repeat(200)}\n    ${"/**/".repeat(50)}`;
+		expect(after(line)).toBe(config(`,\n    preview: "v5"${line}`));
+		expect(after(`${line},`)).toBe(config(`${line},\n    preview: "v5",`));
 	});
 
 	it("blocks where the config is no object", () => {
