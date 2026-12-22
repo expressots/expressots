@@ -121,7 +121,10 @@ const CASES: Array<[string, string, Array<string>]> = [
 	// status-default
 	["a PUT that returns a value", route(`@Put("/") a() { return { a: 1 }; }`), ["changed status-default"]],
 	["a DELETE that returns nothing", route(`@Delete("/:id") async a(@param("id") id: string): Promise<void> { void id; }`), []],
-	["204 with a value", route(`@Http(204) @Post("/") a() { return { a: 1 }; }`), ["changed status-default"]],
+	["204 with a value", route(`@Http(204) @Post("/") a() { return { a: 1 }; }`), []],
+	["204 with text on a PUT", route(`@Http(StatusCode.NoContent) @Put("/") a() { return "Ok"; }`), []],
+	["204 with any", route(`@Http(204) @Delete("/") a(): any { return 1; }`), []],
+	["204 with any on a GET, a 404 when empty", route(`@Http(204) @Get("/") a(): any { return 1; }`), ["changed empty-get"]],
 	["a GET that returns text with a status", route(`@Http(202) @Get("/") a() { return "Ok"; }`), ["changed string-html"]],
 	["a status on two routes", route(`@Http(202) @Post("/") @Post("/b") a() { return { a: 1 }; }`), ["blocked unknown-code"]],
 	["a POST that returns text", route(`@Post("/") a() { return "Ok"; }`), ["changed string-html"]],

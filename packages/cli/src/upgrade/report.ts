@@ -75,6 +75,8 @@ export function formatReport({
 		lines.push(
 			"Nothing is in the way of these. --write moves all modules at once: run it without naming any.",
 		);
+	// Once, and not on each finding: the rule is all that differs.
+	if (json.docs) lines.push(`About each rule: ${json.docs}`);
 	return lines;
 }
 

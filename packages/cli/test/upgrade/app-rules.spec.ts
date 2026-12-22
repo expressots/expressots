@@ -83,6 +83,69 @@ it("accepts only the losses --without names", () => {
 	expect(JSON.stringify(findings)).not.toContain("CORS");
 });
 
+it("names what v5 has where the project loses that very thing", () => {
+	const before = `import limit from "express-rate-limit";
+import morgan from "morgan";
+import { rateLimit } from "./limit";
+const limiter = limit({ max: 5 });`;
+	const configure = `
+            ${M}.add(limiter);
+            ${M}.add(morgan("dev"));
+            ${M}.add(rateLimit());
+            ${M}.security({ headers: false, cors: false, rateLimit: true, csrf: true });
+            ${M}.logger();
+            ${M}.compress();`;
+	const files = {
+		"src/packages.d.ts": `declare module "express-rate-limit" { const limit: any; export default limit; }
+declare module "morgan" { const morgan: any; export default morgan; }
+`,
+		"src/limit.ts": `export const rateLimit = () => (_a: unknown, _b: unknown, next: () => void) => next();
+`,
+	};
+	const own = "write (request, ctx, next) middleware";
+	const [limiter, morgan, mine, security, dropped] = app(
+		{ before, configure },
+		files,
+	);
+	expect(limiter).toMatchObject({
+		level: "blocked",
+		message:
+			"configureServices() adds Express middleware: `limiter`. upgrade does not replace it, so upgraded routes would answer without it.",
+		fix: "To accept that, run upgrade again with --without limiter. Once upgraded, put rateLimit() of @expressots/micro/node on single routes such as sign-in (behind a proxy it needs trustProxy, an option of serve()).",
+	});
+	expect(morgan.fix).toContain("requestLog()");
+	expect(morgan.fix).not.toContain("rateLimit()");
+	// A function of the project is not known to be a rate limit.
+	expect(mine.message).toContain("v5 has none");
+	expect(mine.fix).not.toContain("@expressots/micro");
+	expect(security.fix).toContain(`For CSRF: do it in your proxy, or ${own}`);
+	expect(security.fix).toContain("--without rate-limit,csrf. Once upgraded");
+	expect(dropped).toMatchObject({
+		rule: "middleware-dropped",
+		message: "These go: request logging, compression.",
+		fix: "If you need them, add requestLog() of @expressots/micro/middleware to the middleware of createApp(). v5 has nothing for the rest: do it in your proxy.",
+	});
+
+	const accepted = app(
+		{
+			configure: `${M}.security({ headers: false, cors: false, rateLimit: true });`,
+		},
+		{},
+		{ without: ["rate-limit"] },
+	);
+	expect(accepted).toMatchObject([
+		{ level: "changed", message: "These go: rate limit (100 a minute)." },
+	]);
+	expect(accepted[0].fix).toContain("trustProxy");
+	expect(accepted[0].fix).not.toContain("the rest");
+
+	const [compression] = app({ configure: `${M}.compress();` });
+	expect(compression).toMatchObject({
+		message: "These go, and v5 has nothing in their place: compression.",
+		fix: "Do it in your proxy if you need it.",
+	});
+});
+
 it("never lets --without take a middleware off a route", () => {
 	const findings = app(
 		{},
@@ -268,11 +331,14 @@ export const app = createApp([UserModule]);
 `,
 			"src/main.ts": `import { app } from "./app";\nvoid app;\n`,
 		});
-		expect(run(root)).toMatchObject({
+		const report = run(root);
+		expect(report).toMatchObject({
 			ok: true,
 			findings: [],
 			modules: [{ status: "v5" }],
 		});
+		// No finding, so no address of what explains them.
+		expect(report).not.toHaveProperty("docs");
 	});
 });
 

@@ -190,7 +190,7 @@ export const Body = z.object({ name: z.string() });
 	{
 		name: "statuses, where v5's own would be another",
 		list: "One",
-		before: `import { controller, Delete, Get, Http, Post, Put } from "@expressots/adapter-express";
+		before: `import { controller, Delete, Get, Http, Patch, Post, Put } from "@expressots/adapter-express";
 import { StatusCode } from "@expressots/core";
 
 @controller("/one")
@@ -227,12 +227,31 @@ export class One {
     @Http(204)
     gone(): void {}
 
+    @Http(204)
+    @Post("/kept")
+    kept() { return { a: 1 }; }
+
+    @Put("/any")
+    @Http(StatusCode.NoContent)
+    async any(): Promise<any> { return { a: 1 }; }
+
+    @Patch("/null")
+    @Http(204)
+    empty() { return null; }
+
     @Get("/a")
     @Get("/b")
     either() { return { a: 1 }; }
 }
 `,
-		after: `import { controller, DELETE, GET, POST, PUT } from "@expressots/core/next";
+		after: `import {
+    controller,
+    DELETE,
+    GET,
+    PATCH,
+    POST,
+    PUT,
+} from "@expressots/core/next";
 import { StatusCode } from "@expressots/core";
 
 @controller("/one")
@@ -263,6 +282,15 @@ export class One {
 
     @DELETE("/gone")
     gone(): void {}
+
+    @POST("/kept", { status: 204 })
+    kept() { return { a: 1 }; }
+
+    @PUT("/any", { status: StatusCode.NoContent })
+    async any(): Promise<any> { return { a: 1 }; }
+
+    @PATCH("/null", { status: 204 })
+    empty() { return null; }
 
     @GET("/a")
     @GET("/b")

@@ -39,7 +39,7 @@ Node 22.24, TypeScript 5.9.3, packages built from this branch. The "after" code 
 | ------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `POST` with no status declared                    | 201                                             | 200                                                                                    |
 | `PUT` returning a value, no status declared       | 204, value dropped                              | 200 with the value                                                                     |
-| `status: 204` and a returned value                | 204                                             | 204 on Node; **500** through `app.handler()`                                           |
+| `status: 204` and a returned value                | 204, value dropped                              | 204, value dropped, on Node and through `app.handler()`                                |
 | `GET` returning `undefined` or `null`             | **404**                                         | **204**; `null`: **200**, `null`                                                       |
 | `POST` returning a string, or nothing             | 201                                             | **200**, or **204**, also with `status: 201`                                           |
 | `@param("id") id: number`                         | number under `tsc`, string under `tsx`          | what the schema gives                                                                  |
@@ -192,7 +192,7 @@ echo({ body: payload }: { body: Echo }) {
 | `@Post` with no `@Http`                                            | `status: StatusCode.Created`, which holds for a string and for nothing too                                                                 |
 | `@Put`, `@Patch`, `@Delete` with no `@Http`, returning nothing     | nothing to add: 204 in both                                                                                                                |
 | The same, returning a value                                        | no status, so 200 with the value. Finding `status-default`                                                                                 |
-| `@Http(n)`                                                         | `status: n`, left out when `n` is 200 and the handler always returns something. A returned value with 204: no status, and `status-default` |
+| `@Http(n)`                                                         | `status: n`, also for 204 with a returned value. Left out for 200 if something is always returned, and for 204 if nothing is ever returned |
 | `@validatedQuery(S)`, `@validatedParam(S)`, `@validatedHeaders(S)` | `query: S`, `params: S`, `headers: S`                                                                                                      |
 | `@query("page")`, `@headers("user-agent")`, `@cookies("sid")`      | `query: z.object({ page: z.string().optional() })`; `{ headers: { "user-agent": ua } }`; `{ cookies: { sid } }`                            |
 

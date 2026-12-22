@@ -16,6 +16,23 @@ export const V5_MIDDLEWARE: Readonly<Record<string, string>> = {
 	cors: "cors()",
 };
 
+/**
+ * Middleware v5 has and `upgrade` does not write, by what v4 calls it: a
+ * rate limit belongs on single routes, and what to log is the user's to say.
+ */
+export const V5_BY_HAND: Readonly<Record<string, string>> = {
+	"rate-limit":
+		"put rateLimit() of @expressots/micro/node on single routes such as sign-in (behind a proxy it needs trustProxy, an option of serve())",
+	"request-log": `add requestLog() of ${MIDDLEWARE_ENTRY} to the middleware of createApp()`,
+};
+
+/** The Express packages that do what {@link V5_BY_HAND} names. */
+export const BY_HAND_PACKAGES: Readonly<Record<string, string>> = {
+	"express-rate-limit": "rate-limit",
+	morgan: "request-log",
+	"pino-http": "request-log",
+};
+
 export const ROUTE_DECORATORS: Readonly<Record<string, string>> = {
 	Get: "GET",
 	Post: "POST",

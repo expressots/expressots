@@ -40,6 +40,18 @@ export class PageController {
         return { length: note.text.length };
     }
 
+    @Post("/silent")
+    @Http(204)
+    silent() {
+        return { kept: "back" };
+    }
+
+    @Put("/silent")
+    @Http(StatusCode.NoContent)
+    async silentAny(): Promise<any> {
+        return { kept: "back" };
+    }
+
     @Post("/later")
     @Http(202)
     later() {

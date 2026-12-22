@@ -103,5 +103,6 @@ What the ready modules become. It compiles:
 +
 +loadEnvSync();
 
-Next: expressots upgrade --write"
+Next: expressots upgrade --write
+About each rule: https://doc.expresso-ts.com/docs/v5-preview/migrate-to-v5#<rule>"
 `;

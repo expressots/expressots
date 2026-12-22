@@ -84,14 +84,15 @@ once every module is ready. It needs `@expressots/core` 4.6 or later.
 expressots upgrade                        # what would change, for every module
 expressots upgrade UserModule             # one module; the others stay on v4
 expressots upgrade --write                # change the files
-expressots upgrade --without rate-limit   # accept losing middleware v5 does not have
+expressots upgrade --without rate-limit   # accept losing middleware upgrade does not replace
 expressots upgrade --json                 # one JSON object, for CI and agents
 ```
 
 Each finding has a rule, a place and a fix. `BLOCKED` keeps its module on v4;
 most fixes are valid v4, so you can make them with your tests still passing.
 `CHANGED` can move, and a caller may notice. In the JSON, `module` is `"*"` when
-a finding concerns every module, and absent when it concerns none.
+a finding concerns every module, and absent when it concerns none. `docs`, and the
+last line of the text, is the address where each rule is explained.
 
 What the code becomes:
 

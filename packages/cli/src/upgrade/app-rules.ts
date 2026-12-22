@@ -9,9 +9,11 @@ import type { Report } from "./class-rules";
 import { short } from "./class-rules";
 import type { Class } from "./classes";
 import {
+	BY_HAND_PACKAGES,
 	MIDDLEWARE_ENTRY,
 	MIDDLEWARE_PRESETS,
 	SECURITY_PRESETS,
+	V5_BY_HAND,
 	V5_MIDDLEWARE,
 } from "./names";
 import { join } from "./paths";
@@ -69,7 +71,16 @@ interface Loss {
 	v5?: string;
 	/** What the finding adds. */
 	note?: string;
+	/** What it is in `V5_BY_HAND`, if v5 has it and upgrade does not write it. */
+	byHand?: string;
 }
+
+const REQUEST_LOG: Loss = {
+	name: "logger",
+	shown: "request logging",
+	byHand: "request-log",
+};
+const COMPRESSION: Loss = { name: "compress", shown: "compression" };
 
 /** How `main.ts` starts the application. */
 export interface Start {
@@ -100,7 +111,7 @@ export interface AppReading {
 
 export class AppRules {
 	private readonly without: ReadonlySet<string>;
-	private readonly dropped: Array<string> = [];
+	private readonly dropped: Array<Loss> = [];
 	private readonly reading: AppReading = {
 		prefix: "",
 		middleware: new Map(),
@@ -160,14 +171,22 @@ export class AppRules {
 				: "To make most of the change in v4 first, call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices().",
 		);
 		this.main();
-		if (this.dropped.length > 0)
+		if (this.dropped.length > 0) {
+			const shown = [...new Set(this.dropped.map((one) => one.shown))];
+			const adding = byHand(this.dropped);
+			const isAll = this.dropped.every((one) => one.byHand);
 			this.report(
 				"changed",
 				"middleware-dropped",
 				this.app,
-				`These go, and v5 has nothing in their place: ${[...new Set(this.dropped)].join(", ")}.`,
-				"Do it in your proxy if you need it.",
+				adding
+					? `These go: ${shown.join(", ")}.`
+					: `These go, and v5 has nothing in their place: ${shown.join(", ")}.`,
+				adding
+					? `If you need ${shown.length > 1 ? "them" : "it"}, ${adding}.${isAll ? "" : " v5 has nothing for the rest: do it in your proxy."}`
+					: "Do it in your proxy if you need it.",
 			);
+		}
 		return this.reading;
 	}
 
@@ -354,9 +373,13 @@ export class AppRules {
 			}
 			case "setBanner":
 			case "setStudio":
-				this.dropped.push(
-					method === "setBanner" ? "the start banner" : "setStudio()",
-				);
+				this.dropped.push({
+					name: method,
+					shown:
+						method === "setBanner"
+							? "the start banner"
+							: "setStudio()",
+				});
 				return true;
 			case "Provider.register": {
 				// A class that is a singleton already: v5 needs no more.
@@ -483,8 +506,8 @@ export class AppRules {
 						...config.parse,
 					};
 				this.parsing(config.parse, node);
-				if (config.logger) this.dropped.push("request logging");
-				if (config.compress) this.dropped.push("compression");
+				if (config.logger) this.dropped.push(REQUEST_LOG);
+				if (config.compress) this.dropped.push(COMPRESSION);
 				const losses = config.security
 					? this.security(
 							config.security,
@@ -509,10 +532,10 @@ export class AppRules {
 				);
 				return true;
 			case "compress":
-				this.dropped.push("compression");
+				this.dropped.push(COMPRESSION);
 				return true;
 			case "logger":
-				this.dropped.push("request logging");
+				this.dropped.push(REQUEST_LOG);
 				return true;
 			case "setErrorHandler":
 				this.errorHandler(value, node);
@@ -520,13 +543,10 @@ export class AppRules {
 			case "add":
 			case "register": {
 				// add(fn), add({ path, middlewares: [fn] }), register(name, fn)
-				const handlers = this.handlersIn(
-					method === "register" ? second : first,
-				);
 				this.lose(
 					node,
 					`${hook}() adds Express middleware`,
-					handlers.map((name) => ({ name, shown: `\`${name}\`` })),
+					this.handlersIn(method === "register" ? second : first),
 				);
 				return true;
 			}
@@ -627,7 +647,11 @@ export class AppRules {
 					: typeof max === "number" && windowMs === 60000
 						? ` (${max} a minute)`
 						: "";
-			losses.push({ name: "rate-limit", shown: `rate limit${limit}` });
+			losses.push({
+				name: "rate-limit",
+				shown: `rate limit${limit}`,
+				byHand: "rate-limit",
+			});
 		}
 		if (config.csrf) losses.push({ name: "csrf", shown: "CSRF" });
 		if (config.custom)
@@ -721,18 +745,30 @@ export class AppRules {
 		const accepted = losses.filter(({ name }) =>
 			this.without.has(slug(name)),
 		);
-		this.dropped.push(...accepted.map(({ shown }) => shown));
+		this.dropped.push(...accepted);
 		const left = losses.filter((loss) => !accepted.includes(loss));
 		const replaced = left.filter(({ name }) => V5_MIDDLEWARE[name]);
 		const missing = left.filter(({ name }) => !V5_MIDDLEWARE[name]);
-		if (missing.length > 0)
+		if (missing.length > 0) {
+			const adding = byHand(missing);
+			const rest = missing.filter((one) => !one.byHand);
+			const it = missing.length > 1 ? "them" : "it";
+			const again = `upgrade again with --without ${missing.map(({ name }) => slug(name)).join(",")}.`;
 			this.report(
 				"blocked",
 				"express-middleware",
 				node,
-				`${what}: ${list(missing)}. v5 has none, so upgraded routes would answer without ${missing.length > 1 ? "them" : "it"}.`,
-				`Do it in your proxy, or write (request, ctx, next) middleware for createApp(..., { middleware }). Then run upgrade again with --without ${missing.map(({ name }) => slug(name)).join(",")}.`,
+				`${what}: ${list(missing)}. ${adding ? `upgrade does not replace ${it}` : "v5 has none"}, so upgraded routes would answer without ${it}.`,
+				[
+					rest.length > 0
+						? `${adding ? `For ${list(rest)}: do` : "Do"} it in your proxy, or write (request, ctx, next) middleware for createApp(..., { middleware }). Then run ${again}`
+						: `To accept that, run ${again}`,
+					adding && `Once upgraded, ${adding}.`,
+				]
+					.filter(Boolean)
+					.join(" "),
 			);
+		}
 		// v4 goes without what is not installed. Calls from other origins
 		// stay refused then: the upgrade must not open them.
 		const isClosed = replaced.some(
@@ -764,10 +800,11 @@ export class AppRules {
 			);
 	}
 
-	/** The names of the functions in `add()`'s argument. */
-	private handlersIn(node: TS.Expression | undefined): Array<string> {
+	/** The functions in `add()`'s argument, by their names. */
+	private handlersIn(node: TS.Expression | undefined): Array<Loss> {
 		const { ts } = this.p;
-		if (!node) return ["middleware"];
+		const unnamed: Loss = { name: "middleware", shown: "`middleware`" };
+		if (!node) return [unnamed];
 		node = this.p.unwrap(node);
 		if (ts.isObjectLiteralExpression(node)) {
 			for (const property of node.properties)
@@ -776,14 +813,39 @@ export class AppRules {
 					property.name.getText() === "middlewares"
 				)
 					return this.handlersIn(property.initializer);
-			return ["middleware"];
+			return [unnamed];
 		}
 		if (ts.isArrayLiteralExpression(node))
 			return node.elements.flatMap((element) => this.handlersIn(element));
+		const kind = BY_HAND_PACKAGES[this.packageOf(node) ?? ""];
 		if (ts.isCallExpression(node) || ts.isNewExpression(node))
 			node = node.expression;
-		if (ts.isPropertyAccessExpression(node)) return [node.name.text];
-		return [ts.isIdentifier(node) ? node.text : "middleware"];
+		const name = ts.isPropertyAccessExpression(node)
+			? node.name.text
+			: ts.isIdentifier(node)
+				? node.text
+				: unnamed.name;
+		return [{ name, shown: `\`${name}\``, byHand: kind }];
+	}
+
+	/** The package whose function makes a handler: `rateLimit({ … })`, or a const of it. */
+	private packageOf(handler: TS.Expression): string | undefined {
+		const { p } = this;
+		const { ts } = p;
+		const made = p.valueOf(handler);
+		if (!ts.isCallExpression(made)) return undefined;
+		let called = made.expression;
+		if (ts.isPropertyAccessExpression(called)) called = called.expression;
+		// The import itself, whatever types the package has.
+		let at: TS.Node | undefined =
+			p.checker.getSymbolAtLocation(called)?.declarations?.[0];
+		while (at && !ts.isImportDeclaration(at) && !ts.isSourceFile(at))
+			at = at.parent;
+		return at &&
+			ts.isImportDeclaration(at) &&
+			ts.isStringLiteral(at.moduleSpecifier)
+			? at.moduleSpecifier.text
+			: undefined;
 	}
 
 	private errorHandler(value: unknown, node: TS.CallExpression): void {
@@ -871,7 +933,10 @@ export class AppRules {
 				"Leave { port: … }, written here. Load .env files with loadEnvSync({ files }) in a statement of its own.",
 			);
 		else if (isObject(options) && Object.keys(options).some(isBannerOption))
-			this.dropped.push("the name and version in the start banner");
+			this.dropped.push({
+				name: "banner",
+				shown: "the name and version in the start banner",
+			});
 
 		// v5 builds the application when app.ts is imported, so before any
 		// statement here. Only what cannot tell the difference may stay.
@@ -975,6 +1040,15 @@ function slug(name: string): string {
 		.trim()
 		.replace(/([a-z0-9])([A-Z])/g, "$1-$2")
 		.toLowerCase();
+}
+
+/** What the user adds to a v5 application for these, as the end of a sentence. */
+function byHand(losses: ReadonlyArray<Loss>): string {
+	const kinds = new Set(losses.map((one) => one.byHand));
+	return Object.keys(V5_BY_HAND)
+		.filter((kind) => kinds.has(kind))
+		.map((kind) => V5_BY_HAND[kind])
+		.join(", and ");
 }
 
 function list(losses: ReadonlyArray<Loss>): string {

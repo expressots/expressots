@@ -44,6 +44,10 @@ export type Rule =
 	| "unvalidated-body"
 	| "v4-test";
 
+/** The page that explains each rule, as the reports print it. */
+export const RULES_PAGE =
+	"https://doc.expresso-ts.com/docs/v5-preview/migrate-to-v5#<rule>";
+
 export interface Finding {
 	level: Level;
 	rule: Rule;
@@ -86,6 +90,8 @@ export interface UpgradeResult {
 	ok: boolean;
 	modules: Array<ModuleReport>;
 	findings: Array<Finding>;
+	/** Where each rule is explained, with `<rule>` to fill in. Only with findings. */
+	docs?: string;
 	/** What the ready modules become, and the project's own files with them. Proved to compile. Empty once written. */
 	changes: Array<FileChange>;
 	/** With `--write`: the files written. None if anything was in the way. */

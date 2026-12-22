@@ -289,7 +289,7 @@ export class ClassRules {
 					"blocked",
 					"empty-get",
 					member,
-					`${route} can return \`${gives.undefined ? "undefined" : "null"}\`. v4 answers 404, v5 ${gives.undefined ? "204" : "200 with `null`"}.`,
+					`${route} can return \`${gives.undefined ? "undefined" : "null"}\`. v4 answers 404, v5 ${gives.undefined || staysEmpty(status) ? "204" : "200 with `null`"}.`,
 					`In ${handler}, throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
 				);
 			else if (gives.unknown)
@@ -304,16 +304,14 @@ export class ClassRules {
 		}
 		// Any other status is written in the v5 route, where it holds for a
 		// string and for nothing as it does for a value.
-		if (wasEmpty) {
-			if (gives.value || gives.unknown)
-				report(
-					"changed",
-					"status-default",
-					member,
-					`${route} answered 204 and dropped the returned value. It will answer 200 with it.`,
-					`To keep 204, return nothing from ${handler}.`,
-				);
-		}
+		if (wasEmpty && !staysEmpty(status) && (gives.value || gives.unknown))
+			report(
+				"changed",
+				"status-default",
+				member,
+				`${route} answered 204 and dropped the returned value. It will answer 200 with it.`,
+				`To keep 204, return nothing from ${handler}.`,
+			);
 	}
 
 	status(node: TS.Expression | undefined): number | undefined {
@@ -1754,6 +1752,16 @@ export function isDropped(method: string, status: number | undefined): boolean {
 		status === 204 ||
 		(status === undefined && method !== "POST" && method !== "GET")
 	);
+}
+
+/**
+ * Whether the v5 route says 204 too, and so drops what is returned as v4
+ * did: where the code asks for it with `@Http(204)`. A PUT, PATCH or DELETE
+ * with no `@Http()` answers with the value instead, and `status-default`
+ * says so.
+ */
+export function staysEmpty(status: number | undefined): boolean {
+	return status === 204;
 }
 
 /** One line of code, short enough for a message. */
