@@ -10,6 +10,7 @@ import {
   PARSED_URL,
   READ_BODY,
   RESPOND,
+  UNMATCHED,
   type AdapterRequest,
 } from "./adapter-hooks.js";
 import {
@@ -219,15 +220,18 @@ export function toResponse(value: unknown, hooks?: AdapterRequest): Response {
   return Response.json(value);
 }
 
-function parseQuery(params: URLSearchParams): Query {
-  const query: Query = {};
-  params.forEach((value, key) => {
-    const existing = query[key];
-    if (existing === undefined) query[key] = value;
+/** The fields of a query or a form. A name given more than once becomes an array, in order. */
+function fieldsOf<T>(source: {
+  forEach(visit: (value: T, key: string) => void): void;
+}): Record<string, T | Array<T>> {
+  const fields: Record<string, T | Array<T>> = {};
+  source.forEach((value, key) => {
+    const existing = fields[key];
+    if (existing === undefined) fields[key] = value;
     else if (Array.isArray(existing)) existing.push(value);
-    else query[key] = [existing, value];
+    else fields[key] = [existing, value];
   });
-  return query;
+  return fields;
 }
 
 /** Default of {@link MicroOptions.maxBodySize}: 1 MiB, as the Cloudflare adapter has. */
@@ -308,7 +312,7 @@ async function readBody(
   if (direct && (json || form || type.startsWith("text/"))) {
     const decoded = await direct.text(limit, tooLarge);
     if (decoded === "") return undefined;
-    return json ? parseJson(decoded) : form ? parseQuery(new URLSearchParams(decoded)) : decoded;
+    return json ? parseJson(decoded) : form ? fieldsOf(new URLSearchParams(decoded)) : decoded;
   }
 
   const bytes = direct
@@ -320,17 +324,11 @@ async function readBody(
   const text = (): string => utf8.decode(bytes);
 
   if (json) return parseJson(text());
-  if (form) return parseQuery(new URLSearchParams(text()));
+  if (form) return fieldsOf(new URLSearchParams(text()));
   if (type === "multipart/form-data") {
-    const form = await new Response(bytes, { headers: { "content-type": contentType } }).formData();
-    const fields: Record<string, unknown> = {};
-    form.forEach((value, key) => {
-      const existing = fields[key];
-      if (existing === undefined) fields[key] = value;
-      else if (Array.isArray(existing)) existing.push(value);
-      else fields[key] = [existing, value];
-    });
-    return fields;
+    return fieldsOf(
+      await new Response(bytes, { headers: { "content-type": contentType } }).formData(),
+    );
   }
   if (type.startsWith("text/")) return text();
   return bytes;
@@ -420,16 +418,13 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
 
   /** An OPTIONS request no route answers: the methods its path has, as Express answers it. */
   const allowed = (pathname: string): Response | undefined => {
-    const methods = new Set<string>();
-    for (const layer of routeLayers()) {
-      if (layer.compiled.regex.test(pathname)) {
-        methods.add(layer.method);
-        if (layer.method === "GET") methods.add("HEAD");
-      }
-    }
-    if (methods.size === 0) return undefined;
-    const allow = [...methods].join(",");
-    return new Response(allow, { headers: { allow, "content-type": "text/plain; charset=utf-8" } });
+    const methods = routeLayers()
+      .filter((layer) => layer.compiled.regex.test(pathname))
+      .flatMap(({ method }) => (method === "GET" ? [method, "HEAD"] : method));
+    const allow = [...new Set(methods)].join(",");
+    return allow
+      ? new Response(allow, { headers: { allow, "content-type": "text/plain; charset=utf-8" } })
+      : undefined;
   };
 
   const answerError = async (
@@ -465,7 +460,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     let body: Promise<unknown> | undefined;
     const ctx: RouteContext<TEnv> = {
       params: {},
-      query: url.search === "" ? {} : parseQuery(url.searchParams),
+      query: url.search === "" ? {} : fieldsOf(url.searchParams),
       url,
       env: env as TEnv,
       waitUntil: (promise) => {
@@ -505,7 +500,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
           toResponse(await layer.handler(request, ctx), hooks);
         return layer.middleware.length === 0 ? answer() : chain(layer.middleware, 0, answer);
       }
-      return (method === "OPTIONS" && allowed(pathname)) || notFound(method, pathname);
+      return (
+        (method === "OPTIONS" && allowed(pathname)) ||
+        (request as Partial<AdapterRequest>)[UNMATCHED]?.() ||
+        notFound(method, pathname)
+      );
     };
 
     let response: Response;
@@ -545,8 +544,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       return app;
     },
 
-    routes: () =>
-      routeLayers().map((layer) => ({ method: layer.method, path: layer.compiled.path })),
+    routes: () => routeLayers().map(({ method, compiled }) => ({ method, path: compiled.path })),
 
     handler,
   };

@@ -16,9 +16,11 @@ import {
   PARSED_URL,
   READ_BODY,
   RESPOND,
+  UNMATCHED,
   type AdapterRequest,
   type DirectBody,
 } from "../adapter-hooks.js";
+import { handOver, lazyBody, type Fallback } from "./fallback.js";
 
 /** The `Request` and `Response` of the runtime, as they were before any override. */
 const FetchRequest = globalThis.Request;
@@ -31,6 +33,9 @@ export const TO_REQUEST = Symbol.for("expressots.micro.toRequest");
 export const LIGHT_PARTS = Symbol.for("expressots.micro.lightParts");
 
 const REAL = Symbol("real");
+
+/** Set once the fallback has the request: settles as {@link handOver}'s promise does. */
+export const HANDOVER = Symbol("handover");
 
 /** What a light response holds until it becomes a real one. */
 export type LightParts = [body: string | null, status: number, headers: Record<string, string>];
@@ -167,16 +172,19 @@ export class NodeRequest implements AdapterRequest {
   readonly #req: IncomingMessage;
   readonly #res: ServerResponse;
   readonly #href: string;
+  readonly #fallback: Fallback | undefined;
   #headers: Headers | undefined;
   #abort: AbortController | undefined;
   #body: BodyState = "unread";
   [REAL]: Request | undefined;
+  [HANDOVER]: Promise<Response> | undefined;
 
-  constructor(req: IncomingMessage, res: ServerResponse, url: URL) {
+  constructor(req: IncomingMessage, res: ServerResponse, url: URL, fallback?: Fallback) {
     this.#req = req;
     this.#res = res;
     this[PARSED_URL] = url;
     this.#href = url.href;
+    this.#fallback = fallback;
   }
 
   get method(): string {
@@ -259,6 +267,11 @@ export class NodeRequest implements AdapterRequest {
     );
   }
 
+  [UNMATCHED](): Promise<Response> | undefined {
+    if (!this.#fallback) return undefined;
+    return (this[HANDOVER] ??= handOver(this.#req, this.#res, this.#fallback)?.then(sentWith));
+  }
+
   /** The real `Request`, built the first time code needs one. */
   [TO_REQUEST](): Request {
     if (this[REAL]) return this[REAL];
@@ -274,7 +287,11 @@ export class NodeRequest implements AdapterRequest {
         throw new TypeError("The request body is being read by ctx.body(): await it first.");
       }
       if (Array.isArray(state)) init.body = toBytes(state);
-      else if (state === "unread") init.body = Readable.toWeb(this.#req) as ReadableStream;
+      else if (state === "unread") {
+        init.body = this.#fallback
+          ? lazyBody(this.#req)
+          : (Readable.toWeb(this.#req) as ReadableStream);
+      }
       init.duplex = "half";
     }
     return (this[REAL] = new FetchRequest(this.#href, init));
@@ -308,6 +325,11 @@ export class LightResponse {
     const status = this.status;
     return status >= 200 && status < 300;
   }
+}
+
+/** What the middleware around a fallback gets back for its response, already sent: the status. */
+export function sentWith(status: number): Response {
+  return new LightResponse(null, status, {}) as unknown as Response;
 }
 
 function realResponse(self: LightResponse): Response {
