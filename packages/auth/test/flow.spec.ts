@@ -23,6 +23,7 @@ import {
   FakeProvider,
   base64Url,
   makeKey,
+  sharedRsaKey,
   signJwt,
 } from "./fake-provider";
 
@@ -347,9 +348,20 @@ describe("3. ID tokens", () => {
   const refuse = async (): Promise<string> =>
     expectRefusal(await browser.signIn("/api/auth/corp"), 502, "EXP2008");
 
-  it("accepts ES256", async () => {
-    await provider.useKey(await makeKey("ec", "ES256"));
-    expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
+  it("accepts RS256 and ES256", async () => {
+    for (const key of [await sharedRsaKey(), await makeKey("ec", "ES256")]) {
+      await provider.useKey(key);
+      expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
+    }
+  });
+
+  it.each(["RS256", "ES256"])("refuses an altered %s token", async (alg) => {
+    if (alg === "RS256") await provider.useKey(await sharedRsaKey());
+    provider.idToken = async (claims) => {
+      const [head, , signature] = (await signJwt(claims, provider.key)).split(".");
+      return `${head}.${base64Url(JSON.stringify({ ...claims, sub: "admin" }))}.${signature}`;
+    };
+    expect(await refuse()).toContain("signature is not valid");
   });
 
   it("follows key rotation, and otherwise keeps the keys and the discovery document", async () => {
@@ -388,6 +400,7 @@ describe("3. ID tokens", () => {
   });
 
   it("refuses alg none, and HS256 signed with the public key", async () => {
+    await provider.useKey(await sharedRsaKey());
     provider.idToken = async (claims) =>
       `${base64Url('{"alg":"none"}')}.${base64Url(JSON.stringify(claims))}.`;
     await refuse();

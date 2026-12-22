@@ -38,7 +38,7 @@ export interface SigningKey {
 
 export async function makeKey(
   kid: string,
-  alg: "RS256" | "ES256" = "RS256",
+  alg: "RS256" | "ES256" = "ES256",
   bits = 2048,
 ): Promise<SigningKey> {
   const pair = (await crypto.subtle.generateKey(
@@ -64,8 +64,9 @@ interface Grant {
   redirectUri: string;
 }
 
-/** The key every provider starts with: making an RSA key is slow. */
-let firstKey: Promise<SigningKey> | undefined;
+/** Made once: an RSA key can take seconds on a busy machine. */
+let rsaKey: Promise<SigningKey> | undefined;
+export const sharedRsaKey = (): Promise<SigningKey> => (rsaKey ??= makeKey("rsa", "RS256"));
 
 export class FakeProvider {
   key!: SigningKey;
@@ -92,7 +93,7 @@ export class FakeProvider {
   ) {}
 
   async start(): Promise<this> {
-    await this.useKey(await (firstKey ??= makeKey("key-1")));
+    await this.useKey(await makeKey("key-1"));
     return this;
   }
 
