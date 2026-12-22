@@ -10,7 +10,7 @@
     "scripts": {
         "dev": "tsx watch --env-file-if-exists=.env src/main.ts",
         "build": "tsc -p tsconfig.build.json",
-        "prod": "node --env-file-if-exists=.env dist/main.js",
+        "prod": "node --env-file-if-exists=.env -e \"process.env.NODE_ENV='production';require('./dist/main.js')\"",
         "studio": "expressots-studio start",
         "check": "expressots check",
         "inspect": "expressots inspect",

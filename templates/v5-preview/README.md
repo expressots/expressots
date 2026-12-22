@@ -83,11 +83,13 @@ Open http://localhost:3333 while `npm run dev` runs:
 | Script                           | What it does                                                                   |
 | -------------------------------- | ------------------------------------------------------------------------------ |
 | `npm run dev`                    | Runs `src/main.ts` with reload                                                 |
-| `npm run build` / `npm run prod` | Compiles to `dist/` and runs it                                                |
+| `npm run build` / `npm run prod` | Compiles to `dist/` and runs it with `NODE_ENV=production`: no Studio agent    |
 | `npm test`                       | Runs the tests                                                                 |
 | `npm run studio`                 | Starts the Studio UI                                                           |
 | `npm run check`                  | Loads the app without starting it; reports wiring mistakes with their EXP code |
 | `npm run inspect`                | Lists routes, guards, public routes, providers and modules                     |
+
+Started another way, such as `node dist/main.js`, the application needs `NODE_ENV=production` in its environment. Without it, it runs as in development: the Studio agent starts and records request bodies.
 
 ## Documentation
 
