@@ -27,15 +27,15 @@
     "try-v5": "node scripts/try-v5.mjs"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.0",
+    "@arethetypeswrong/cli": "^0.18.6",
     "@changesets/cli": "^2.27.0",
     "@commitlint/cli": "^19.5.0",
     "@commitlint/config-conventional": "^19.5.0",
     "husky": "^9.1.7",
     "lint-staged": "^15.2.10",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.3",
     "publint": "^0.3.25",
-    "turbo": "^2.11.13"
+    "turbo": "^2.11.17"
   },
   "lint-staged": {
     "*.{ts,tsx,json,md,yml,yaml}": [
