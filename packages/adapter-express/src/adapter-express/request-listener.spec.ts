@@ -125,7 +125,10 @@ async function main() {
     sigterm: process.listenerCount("SIGTERM"),
     sighup: process.listenerCount("SIGHUP"),
   }));
-  process.kill(process.pid, "SIGTERM");
+  // Windows has no SIGTERM: process.kill() ends the process there at once,
+  // so the handler is called as the signal would call it.
+  if (process.platform === "win32") process.emit("SIGTERM", "SIGTERM");
+  else process.kill(process.pid, "SIGTERM");
 }
 main();
 `;
