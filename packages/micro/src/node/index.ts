@@ -16,8 +16,9 @@ import {
   type ServerResponse,
 } from "node:http";
 import { Readable } from "node:stream";
-import { LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
+import { CLIENT_ADDRESS, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
 import type { FetchHandler } from "../micro.js";
+import { addressReader, type TrustProxy } from "./client-address.js";
 import { handOver, lazyBody, type Fallback } from "./fallback.js";
 import {
   HANDOVER,
@@ -29,7 +30,10 @@ import {
 import { checkShutdown, finishOnSignal, type ShutdownOptions } from "./shutdown.js";
 import { onlyRoutes, startStudio, type StudioOptions } from "./studio.js";
 
+export { clientAddress } from "../adapter-hooks.js";
+export type { TrustProxy } from "./client-address.js";
 export type { Fallback } from "./fallback.js";
+export { rateLimit, type RateLimitOptions } from "./rate-limit.js";
 export type { ShutdownOptions } from "./shutdown.js";
 export type { StudioOptions } from "./studio.js";
 
@@ -85,6 +89,16 @@ export interface NodeHandlerOptions<TEnv = unknown> {
    * `#`, two slashes at the end) is answered with the 404, not handed over.
    */
   fallback?: Fallback;
+  /**
+   * The proxies in front of the application, so that `ctx.clientAddress` is
+   * the client's address and not the proxy's: how many there are (`1` behind
+   * one load balancer), or their addresses and ranges, e.g. `["10.0.0.0/8"]`.
+   * `X-Forwarded-For` is then read from its right end, past those proxies and
+   * no further, so a client cannot choose its address by sending the header.
+   * Left out, the header is ignored, and a request that has one is reported
+   * once; `false` says there is no proxy.
+   */
+  trustProxy?: TrustProxy;
 }
 
 /**
@@ -195,6 +209,7 @@ export function toNodeHandler<TEnv = unknown>(
   if (options.lightweight === false) return standardHandler(fetch, options);
   installRequestShim();
   const { env, fallback } = options;
+  const adapter = { fallback, addressOf: addressReader(options.trustProxy, "toNodeHandler") };
   return (req, res) => {
     let url: URL;
     try {
@@ -205,7 +220,7 @@ export function toNodeHandler<TEnv = unknown>(
       return;
     }
     const head = req.method === "HEAD";
-    const request = new NodeRequest(req, res, url, fallback);
+    const request = new NodeRequest(req, res, url, adapter);
     fetch(request as unknown as Request, env)
       .then((response) => {
         const handover = request[HANDOVER];
@@ -265,11 +280,17 @@ function fail(error: unknown, req: IncomingMessage, res: ServerResponse): void {
   }
 }
 
+const NODE_REQUEST = Symbol("nodeRequest");
+
 /** A full Fetch `Request` for every request, as before the light objects. */
 function standardHandler<TEnv>(
   fetch: FetchHandler<TEnv>,
-  { env, fallback }: NodeHandlerOptions<TEnv>,
+  { env, fallback, trustProxy }: NodeHandlerOptions<TEnv>,
 ): RequestListener {
+  const addressOf = addressReader(trustProxy, "toNodeHandler");
+  function readAddress(this: { [NODE_REQUEST]: IncomingMessage }): string | undefined {
+    return addressOf(this[NODE_REQUEST]);
+  }
   return (req, res) => {
     const aborted = new AbortController();
     res.once("close", () => {
@@ -285,6 +306,7 @@ function standardHandler<TEnv>(
       return;
     }
 
+    Object.assign(request, { [NODE_REQUEST]: req, [CLIENT_ADDRESS]: readAddress });
     let handover: Promise<Response> | undefined;
     if (fallback) {
       Object.defineProperty(request, UNMATCHED, {
@@ -332,6 +354,7 @@ export async function serve<TEnv = unknown>(
       : undefined;
   const lifecycle = typeof app === "object" ? app : undefined;
   checkShutdown(options.shutdown);
+  addressReader(options.trustProxy);
   // First, so an application that cannot start opens nothing: no agent, no port.
   await lifecycle?.start?.();
   const stopApp = async (): Promise<boolean> => {
