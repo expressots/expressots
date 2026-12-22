@@ -53,14 +53,20 @@ void bootstrap(App);
 ## Testing Utilities
 
 ```typescript
-import {
-  createTestApp,
-  setupExpressoTSMatchers,
-} from "@expressots/core/testing";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 
-const app = await createTestApp(App);
-await app.request().get("/health").expectStatus(200);
+let test: TestAppResult;
+beforeAll(async () => {
+  test = await createTestApp(App, { autoCleanup: false });
+});
+afterAll(() => test.cleanup());
+
+it("is healthy", async () => {
+  await test.request.get("/health").expectStatus(200).execute();
+});
 ```
+
+It takes a v5 application too, `createTestApp(app)` with the `app` from `createApp()` in `@expressots/core/next`: the same requests and assertions, answered in process with no port. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A v5 `@POST` answers 200 unless its route names a `status`, where v4 answers 201, and every error is a problem document.
 
 ## Documentation
 

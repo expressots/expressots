@@ -32,6 +32,7 @@ import {
   ResponseTimeDistribution,
   HttpMethod,
 } from "./testing.interfaces.js";
+import { send } from "./in-process.js";
 
 /**
  * Internal request result.
@@ -217,7 +218,7 @@ async function executeRequest(
       fetchOptions.body = JSON.stringify(body);
     }
 
-    const response = await fetch(url, fetchOptions);
+    const response = await send(url, fetchOptions);
     clearTimeout(timeoutId);
 
     const responseTime = Date.now() - startTime;

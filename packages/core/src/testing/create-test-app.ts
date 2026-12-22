@@ -34,6 +34,8 @@ import {
   MockProviderConfig,
 } from "./testing.interfaces.js";
 import { createFluentRequest } from "./fluent-request.js";
+import type { App } from "../next/app.js";
+import { createV5TestApp, isV5App } from "./v5-test-app.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 
 /**
@@ -190,7 +192,7 @@ class TestApp implements ITestApp {
 /**
  * Internal state for managing test apps.
  */
-const activeTestApps: Array<TestApp> = [];
+const activeTestApps: Array<Pick<ITestApp, "close">> = [];
 
 /**
  * Create a fully functional test application with zero configuration.
@@ -205,7 +207,7 @@ const activeTestApps: Array<TestApp> = [];
  * - Fluent HTTP request builder
  * - Automatic cleanup
  *
- * @param AppClass - The application class to test
+ * @param AppClass - The application class to test, or a v5 application
  * @param options - Optional configuration
  * @returns Test app result with app, container, and request builder
  *
@@ -229,11 +231,71 @@ const activeTestApps: Array<TestApp> = [];
  *   }
  * });
  * ```
+ *
+ * **A v5 application** (`createApp()` from `@expressots/core/next`) takes the
+ * same call, and the same requests and assertions work on it:
+ *
+ * ```typescript
+ * import { app } from "../src/app";
+ *
+ * let test: TestAppResult;
+ * beforeAll(async () => {
+ *   test = await createTestApp(app, { autoCleanup: false });
+ * });
+ * afterAll(() => test.cleanup());
+ *
+ * it("lists users", () =>
+ *   test.request.get("/api/users").expectStatus(200).execute());
+ * ```
+ *
+ * Each call makes the application again from its modules, with
+ * `mockProviders` in place and `env` set, and runs `start()`; `cleanup()`
+ * waits for `waitUntil()` work and runs `stop()`. If `bootstrap()` fails,
+ * `createTestApp()` rejects with its error. Requests go to the fetch handler
+ * in process, with no port.
+ *
+ * What differs from v4:
+ * - A route answers 200 unless it says `status`, a `@POST` too (v4: 201), and
+ *   204 when its handler returns `undefined`.
+ * - Every error is a problem document (RFC 9457): read `title`, `detail` and
+ *   `errorCode`. 401 carries `WWW-Authenticate`, and a refusal never says
+ *   which role was missing.
+ * - There is no HTTP server, so none of the headers one adds (`content-length`,
+ *   `date`), and `statusText` is empty. `port` is 0 and `getHttpServer()`
+ *   throws: to test over a socket, use `serve(app, { port: 0 })` from
+ *   `@expressots/micro/node`.
+ * - Providers are wired before the first request, so replace them with
+ *   `mockProviders`: `overrideProvider()` and `container.rebind()` throw
+ *   (EXP4007).
+ * - `env` sets `process.env`, as for v4, and is seen by constructors and
+ *   `bootstrap()`, not by code that ran when the module was imported.
+ *   Handlers get no `env` binding: for a Worker's, call `app.handler()`.
  */
-export async function createTestApp<T extends IWebServer>(
+export function createTestApp(
+  app: App<never>,
+  options?: CreateTestAppOptions,
+): Promise<TestAppResult>;
+export function createTestApp<T extends IWebServer>(
   AppClass: IWebServerConstructor<T>,
+  options?: CreateTestAppOptions,
+): Promise<TestAppResult>;
+export async function createTestApp<T extends IWebServer>(
+  AppClass: IWebServerConstructor<T> | App<never>,
   options: CreateTestAppOptions = {},
 ): Promise<TestAppResult> {
+  if (isV5App(AppClass)) {
+    const result = await createV5TestApp(AppClass, options);
+    const { app } = result;
+    activeTestApps.push(app);
+    const cleanup = async (): Promise<void> => {
+      const index = activeTestApps.indexOf(app);
+      if (index > -1) activeTestApps.splice(index, 1);
+      await app.close();
+    };
+    if (options.autoCleanup !== false) registerCleanupHook(cleanup);
+    return { ...result, cleanup };
+  }
+
   // Set up test environment variables
   const originalEnv = { ...process.env };
   if (options.env) {
@@ -389,7 +451,10 @@ function applyMockProviders(
     if (mockValue !== undefined) {
       // Cast: mockValue is unknown by construction; overrideProvider accepts
       // any partial implementation, including null overrides.
-      testApp.overrideProvider(provider.provide, mockValue as Partial<unknown>);
+      testApp.overrideProvider(
+        provider.provide as ServiceIdentifier,
+        mockValue as Partial<unknown>,
+      );
     }
   }
 }
@@ -409,9 +474,7 @@ function getContainerFromApp(appInstance: IWebServerBuilder): Container {
   for (const path of possiblePaths) {
     const appRecord = appInstance as unknown as Record<string, unknown>;
     const containerOrWrapper = appRecord[path] as
-      | { Container?: Container }
-      | Container
-      | undefined;
+      { Container?: Container } | Container | undefined;
     if (containerOrWrapper) {
       // Could be the container wrapper or the container itself
       if ("Container" in containerOrWrapper && containerOrWrapper.Container) {

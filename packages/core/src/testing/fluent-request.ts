@@ -23,6 +23,7 @@ import {
   HttpMethod,
   TimeAssertion,
 } from "./testing.interfaces.js";
+import { send } from "./in-process.js";
 
 /**
  * HTTP client implementation using fetch.
@@ -358,7 +359,7 @@ class FluentRequestImpl implements FluentRequest {
     fetchOptions.signal = controller.signal;
 
     try {
-      const fetchResponse = await fetch(url, fetchOptions);
+      const fetchResponse = await send(url, fetchOptions);
       const endTime = Date.now();
       const responseTime = endTime - startTime;
 
@@ -402,7 +403,8 @@ class FluentRequestImpl implements FluentRequest {
       return response;
     } catch (error) {
       clearTimeout(timeoutId);
-      if (error instanceof Error && error.name === "AbortError") {
+      // By name: Jest's Error is not the one the abort is an instance of.
+      if ((error as Error | null)?.name === "AbortError") {
         throw new Error(`Request timed out after ${this.config.timeout}ms`);
       }
       throw error;

@@ -9,6 +9,7 @@
 
 import { Container } from "../di/inversify.js";
 import { Request, Response } from "express";
+import type { TypedToken } from "../next/tokens.js";
 
 // ============================================================================
 // Test App Interfaces
@@ -51,13 +52,15 @@ export interface CreateTestAppOptions {
   enableLogging?: boolean;
 
   /**
-   * Auto-cleanup after each test.
+   * Clean up after the tests, through the test framework's `afterAll`. Jest
+   * takes one only while tests are being defined: inside `beforeAll`, pass
+   * `false` and call `cleanup()` in your own `afterAll`.
    * @default true
    */
   autoCleanup?: boolean;
 
   /**
-   * Port for the test server.
+   * Port for the test server. A v5 application has none: it is called in process.
    * @default 0 (auto-assign)
    */
   port?: number;
@@ -83,12 +86,13 @@ export interface TestAppResult {
   request: FluentRequestBuilder;
 
   /**
-   * The actual port the server is listening on.
+   * The actual port the server is listening on. 0 for a v5 application.
    */
   port: number;
 
   /**
-   * Base URL for the test server.
+   * Base URL for the test server. For a v5 application, one that `request()`,
+   * `snapshotRequest()` and `loadTest()` call in process.
    */
   baseUrl: string;
 
@@ -115,12 +119,12 @@ export interface ITestApp {
   /**
    * Get a service from the container.
    */
-  get<T>(serviceIdentifier: ServiceIdentifier<T>): T;
+  get<T>(serviceIdentifier: ServiceIdentifier<T> | TypedToken<T>): T;
 
   /**
    * Check if a service is bound in the container.
    */
-  isBound<T>(serviceIdentifier: ServiceIdentifier<T>): boolean;
+  isBound<T>(serviceIdentifier: ServiceIdentifier<T> | TypedToken<T>): boolean;
 
   /**
    * Override a provider with a mock.
@@ -139,18 +143,16 @@ export interface ITestApp {
  * Service identifier type (class or symbol).
  */
 export type ServiceIdentifier<T = unknown> =
-  | (new (...args: Array<unknown>) => T)
-  | symbol
-  | string;
+  (new (...args: Array<unknown>) => T) | symbol | string;
 
 /**
  * Configuration for mocking a provider.
  */
 export interface MockProviderConfig<T = unknown> {
   /**
-   * The service identifier to mock.
+   * The service identifier to mock. In a v5 application, a class or a `token()`.
    */
-  provide: ServiceIdentifier<T>;
+  provide: ServiceIdentifier<T> | TypedToken<T>;
 
   /**
    * The mock implementation.
@@ -287,13 +289,7 @@ export interface MockFunction<
  * HTTP methods supported by the fluent request builder.
  */
 export type HttpMethod =
-  | "GET"
-  | "POST"
-  | "PUT"
-  | "PATCH"
-  | "DELETE"
-  | "HEAD"
-  | "OPTIONS";
+  "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
 
 /**
  * Fluent request builder for testing HTTP endpoints.

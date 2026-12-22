@@ -29,7 +29,9 @@ await bootstrap(App); // App extends AppExpress
 - Config: `expressots.config.ts` typed by `ExpressoConfig` from `@expressots/shared`.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
-- Testing: `const app = await createTestApp(App)` then fluent `app.request()`.
+- Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,
+  then `await request.get("/path").expectStatus(200).execute()`, and `cleanup()`
+  in `afterAll`. A v5 `app` from `createApp()` works the same, with no port.
 
 ## Check your work (4.4+)
 

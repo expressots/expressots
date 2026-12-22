@@ -20,7 +20,7 @@ describe("UserController", () => {
     const response = await request
       .get("/users")
       .expectStatus(200)
-      .expectBody<User[]>(users => {
+      .expectBody<User[]>((users) => {
         expect(users).toHaveLength(10);
       })
       .execute();
@@ -35,6 +35,7 @@ describe("UserController", () => {
 ### Test Application
 
 A test application provides:
+
 - **Full App Instance**: Complete ExpressoTS application
 - **DI Container**: Access to all services
 - **Fluent Request Builder**: Chainable HTTP request builder
@@ -98,15 +99,31 @@ const { app, container, request } = await createTestApp(App, {
 });
 ```
 
+### A v5 Application
+
+`createTestApp()` also takes the `app` that `createApp()` from
+`@expressots/core/next` returns. Requests are answered in process, with no port:
+
+```typescript
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { app } from "../src/app";
+
+let test: TestAppResult;
+beforeAll(async () => {
+  test = await createTestApp(app, { autoCleanup: false });
+});
+afterAll(() => test.cleanup());
+```
+
+Each call makes a fresh application and starts it; `cleanup()` stops it. The
+JSDoc of `createTestApp` lists what a v5 application answers differently.
+
 ## Fluent Requests
 
 ### GET Request
 
 ```typescript
-await request
-  .get("/users")
-  .expectStatus(200)
-  .execute();
+await request.get("/users").expectStatus(200).execute();
 ```
 
 ### POST Request
@@ -116,7 +133,7 @@ await request
   .post("/users")
   .send({ name: "John", email: "john@example.com" })
   .expectStatus(201)
-  .expectBody<User>(user => {
+  .expectBody<User>((user) => {
     expect(user.name).toBe("John");
   })
   .execute();
@@ -135,10 +152,7 @@ await request
 ### DELETE Request
 
 ```typescript
-await request
-  .delete("/users/123")
-  .expectStatus(204)
-  .execute();
+await request.delete("/users/123").expectStatus(204).execute();
 ```
 
 ### Request Headers
@@ -154,19 +168,13 @@ await request
 ### Query Parameters
 
 ```typescript
-await request
-  .get("/users")
-  .query({ page: 1, limit: 10 })
-  .execute();
+await request.get("/users").query({ page: 1, limit: 10 }).execute();
 ```
 
 ### Authorization
 
 ```typescript
-await request
-  .get("/users")
-  .auth("token", "Bearer")
-  .execute();
+await request.get("/users").auth("token", "Bearer").execute();
 ```
 
 ## Assertions
@@ -174,10 +182,7 @@ await request
 ### Status Assertions
 
 ```typescript
-await request
-  .get("/users")
-  .expectStatus(200)
-  .execute();
+await request.get("/users").expectStatus(200).execute();
 ```
 
 ### Body Assertions
@@ -190,15 +195,12 @@ await request
   .execute();
 
 // Partial match
-await request
-  .get("/users/123")
-  .expectBody<User>({ name: "John" })
-  .execute();
+await request.get("/users/123").expectBody<User>({ name: "John" }).execute();
 
 // Predicate
 await request
   .get("/users")
-  .expectBody<User[]>(users => users.length > 0)
+  .expectBody<User[]>((users) => users.length > 0)
   .execute();
 ```
 
@@ -233,9 +235,11 @@ await request
 ```typescript
 await request
   .get("/users")
-  .expect(response => {
+  .expect((response) => {
     expect(response.headers["x-pagination"]).toBeDefined();
-    expect(JSON.parse(response.headers["x-pagination"])).toHaveProperty("total");
+    expect(JSON.parse(response.headers["x-pagination"])).toHaveProperty(
+      "total",
+    );
   })
   .execute();
 ```
@@ -311,9 +315,7 @@ const { service, mocks, container } = await mockProvider(UserService, {
 ```typescript
 import { snapshotRequest } from "@expressots/core";
 
-await snapshotRequest(app)
-  .get("/users")
-  .expectSnapshot();
+await snapshotRequest(app).get("/users").expectSnapshot();
 ```
 
 ### Snapshot with Options
@@ -330,9 +332,7 @@ await snapshotRequest(app)
 ### Update Snapshot
 
 ```typescript
-await snapshotRequest(app)
-  .get("/users")
-  .updateSnapshot();
+await snapshotRequest(app).get("/users").updateSnapshot();
 ```
 
 ## Load Testing
@@ -453,6 +453,7 @@ const result = await controller.getUser(context.getRequest());
 Creates a test application.
 
 **Parameters:**
+
 - `appClass`: Application class
 - `options`: Test app options
 
@@ -463,6 +464,7 @@ Creates a test application.
 Creates fluent request builder.
 
 **Parameters:**
+
 - `app`: Test application
 
 **Returns:** `FluentRequestBuilder` - Request builder
@@ -472,6 +474,7 @@ Creates fluent request builder.
 Creates mock provider.
 
 **Parameters:**
+
 - `serviceClass`: Service class to mock
 - `options`: Mock options
 
@@ -482,6 +485,7 @@ Creates mock provider.
 Creates snapshot request builder.
 
 **Parameters:**
+
 - `app`: Test application
 
 **Returns:** `SnapshotRequestBuilder` - Snapshot builder
@@ -491,6 +495,7 @@ Creates snapshot request builder.
 Runs load test.
 
 **Parameters:**
+
 - `app`: Test application
 - `options`: Load test options
 
@@ -501,6 +506,7 @@ Runs load test.
 Creates test database.
 
 **Parameters:**
+
 - `options`: Database options
 
 **Returns:** `ITestDatabase` - Test database
@@ -510,6 +516,7 @@ Creates test database.
 Creates mock context.
 
 **Parameters:**
+
 - `options`: Context options
 
 **Returns:** `MockContext` - Mock context
@@ -547,7 +554,7 @@ Creates mock context.
 ---
 
 **See Also:**
+
 - [Architecture Guide](./architecture.md) - Internal implementation
 - [Examples](./examples/) - Code examples
 - [Application Bootstrap](../application/.docs/bootstrap-public-api.md) - Application setup
-
