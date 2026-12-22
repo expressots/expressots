@@ -13,6 +13,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 - Errors: `throw new AppError(message, StatusCode.NotFound)`.
 - **Every route needs a caller** (`guards: [requireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
 - To read `principal`, the route names a guard: `guards: [requireAuth<Account>()]` or `Roles.require<Account>("admin")`. Without one it does not compile.
+- CORS and security headers: `createApp(..., { middleware: [cors({ origin: "https://app.example.com" }), secureHeaders()] })`, both from `@expressots/micro/middleware`. Not on a route: a preflight matches none. Options have the names of the `cors` package and helmet; `origin` is required, HSTS and CSP are off until given a value.
 - Do not keep state in a controller's fields: it is one frozen instance for all requests, and a mutable array, object, `Map` or `Set` in a field stops the start (EXP1010). Use a local variable or a provider.
 - Side effects (connecting to a database) go in `bootstrap()`, not a constructor. Read a secret there too, once, and throw if it is missing: never write a fallback value. `src/auth/token.authenticator.ts` does this for `ADMIN_TOKEN` and `MEMBER_TOKEN` (`.env`, at least 32 bytes each).
 - Events: a class, published with `inject(EventEmitter).emit(new Event(...))`; handled by a class marked `@onEvent(Event)` with `handle(event)`, listed in a module.
@@ -49,3 +50,4 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 | EXP2006 | 403: the caller lacks a role                                           | Check the route's guards                                                                    |
 | EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`                                                     |
 | EXP4003 | 503: `bootstrap()` failed                                              | Fix the logged error and restart                                                            |
+| EXP4006 | An option of `cors()` or `secureHeaders()` is not valid                | Do what the message's `Fix` says                                                            |

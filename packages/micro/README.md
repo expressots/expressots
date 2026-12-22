@@ -56,6 +56,50 @@ app.use("/admin", (request) => {
 
 Middleware answers by returning a value, as a handler does, or lets the request go on by returning `next()` or nothing. It runs in the order it was added among the routes, as in Express. Middleware for one route goes before its handler: `app.get("/orders/:id", loadOrder, showOrder)`.
 
+### CORS and security headers
+
+`@expressots/micro/middleware` has `cors()` and `secureHeaders()`. They work in `micro()` and in `createApp()` from `@expressots/core/next`, and an application that does not import them carries none of their code.
+
+```ts
+import { cors, secureHeaders } from "@expressots/micro/middleware";
+
+app.use(cors({ origin: "https://app.example.com", credentials: true }), secureHeaders());
+
+// v5: createApp([AppModule], { middleware: [cors({ origin }), secureHeaders()] })
+```
+
+Add them for the whole application, before the routes. They cover every answer, errors and 404s included, and `cors()` answers the browser's preflight requests, which match no route. What a `fallback` answers keeps its own headers.
+
+**`cors()`** needs an `origin`: without one the application does not start. `"*"`, for any site, has to be written, and never goes with credentials (cookies), so no site can act as a signed-in user. Its options have the names of the `cors` package:
+
+| Option           | Default                                       | Takes                                                                       |
+| ---------------- | --------------------------------------------- | --------------------------------------------------------------------------- |
+| `origin`         | required                                      | an origin, a list, `"*"`, or `(origin) => boolean`, which must not be async |
+| `credentials`    | `false`                                       | `true` only with named origins: with `"*"` the application does not start   |
+| `methods`        | GET, HEAD, POST, PUT, PATCH, DELETE           | a list                                                                      |
+| `allowedHeaders` | Content-Type, Authorization, X-Requested-With | a list: the headers a preflight asks for are never echoed                   |
+| `exposedHeaders` | none                                          | a list                                                                      |
+| `maxAge`         | `600`                                         | seconds a browser keeps a preflight's answer                                |
+
+CORS decides which pages may read an answer. It does not stop a request from being handled: that is a guard's work.
+
+**`secureHeaders()`** sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin`. Each option has helmet's name and takes the header's value, or `false` to leave the header out. helmet's other headers are sent when you give them a value. Two of them are yours to decide: `strictTransportSecurity`, when this application's domain is always served over HTTPS, and `contentSecurityPolicy`, when it serves HTML.
+
+```ts
+secureHeaders({
+  xFrameOptions: "DENY",
+  strictTransportSecurity: "max-age=31536000; includeSubDomains",
+  contentSecurityPolicy: {
+    directives: { scriptSrc: ["'self'", "https://cdn.example.com"], upgradeInsecureRequests: null },
+    reportOnly: true,
+  },
+});
+```
+
+`contentSecurityPolicy` takes the whole policy as a string, or `{ directives }`, changes to helmet's default policy; `{}` sends that policy as it is.
+
+A header the handler sets on its own `Response` stays, for example a policy with a nonce. A wrong option stops the start with code `EXP4006` and the fix.
+
 ## Errors
 
 Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; outside production the document lists the closest routes in `suggestions`. An `HttpError`, or an error carrying a 4xx `status`, keeps its status and message. Anything else is a 500 with code `EXP2002`, and its message is sent outside production only.
