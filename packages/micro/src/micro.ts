@@ -316,8 +316,9 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
 const utf8 = new TextDecoder();
 
 /**
- * Read and parse a body. One over the limit `ctx` has now is refused from its declared length before a
- * byte is read, and counted as it arrives when it declares none.
+ * Read and parse a body. One over the limit `ctx` has now is refused from
+ * its declared length before a byte is read, and counted as it arrives when
+ * it declares none.
  */
 async function readBody(
   request: Request,

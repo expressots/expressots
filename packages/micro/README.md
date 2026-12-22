@@ -40,7 +40,7 @@ A string is text, so one made from what a caller sent cannot run as a page. To s
 The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
 
 ```ts
-const upTo5MiB = (_request, ctx) => {
+const upTo5MiB: Middleware = (_request, ctx) => {
   ctx.maxBodySize = 5 * 1024 * 1024;
 };
 app.post("/avatar", signedIn, upTo5MiB, async (request, ctx) => save(await ctx.body()));
