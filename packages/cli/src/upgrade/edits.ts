@@ -34,6 +34,8 @@ export class FileEdits {
 	readonly newline: string;
 	readonly quote: string;
 	readonly semicolon: string;
+	/** One step of indentation. */
+	readonly unit: string;
 	private readonly edits: Array<Edit> = [];
 	private readonly kept = new Set<number>();
 	private found?: Array<Comment>;
@@ -43,6 +45,7 @@ export class FileEdits {
 		readonly file: TS.SourceFile,
 	) {
 		this.newline = /\r?\n/.exec(file.text)?.[0] ?? "\n";
+		this.unit = /\n([ \t]+)[^\s*]/.exec(file.text)?.[1] ?? "    ";
 		const from = file.statements.find(ts.isImportDeclaration);
 		this.quote = from?.moduleSpecifier.getText(file)[0] ?? '"';
 		this.semicolon = !from || from.getText(file).endsWith(";") ? ";" : "";

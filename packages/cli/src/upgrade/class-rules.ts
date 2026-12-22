@@ -4,6 +4,7 @@
  */
 
 import type TS from "typescript";
+import { Chain } from "./chain";
 import type { Class, Classes, Token } from "./classes";
 import { keeps } from "./classes";
 import type { Level, Rule } from "./findings";
@@ -48,6 +49,18 @@ const PARAMETERS = new Set(
 		"validatedBody validatedQuery validatedParam validatedHeaders params injectHttpContext"
 	).split(" "),
 );
+/** The part of the request each parameter decorator reads. */
+export const PART: Readonly<Record<string, string>> = {
+	param: "params",
+	validatedParam: "params",
+	query: "query",
+	validatedQuery: "query",
+	headers: "headers",
+	validatedHeaders: "headers",
+	cookies: "cookies",
+	validatedBody: "body",
+	principal: "principal",
+};
 /** What v5's principal has; v4's other members have no v5 form. */
 const PRINCIPAL = new Set(["details", "isInRole", "roles"]);
 const EMITTER = new Set(["emit"]);
@@ -57,12 +70,17 @@ export function joinPath(...parts: Array<string>): string {
 	return joined.length > 1 ? joined.replace(/\/$/, "") : joined;
 }
 
+/** The rules, and the readings of a route that its rewrite shares with them. */
 export class ClassRules {
+	private readonly chain: Chain;
+
 	constructor(
 		private readonly p: Project,
 		private readonly classes: Classes,
 		private readonly app: AppFacts,
-	) {}
+	) {
+		this.chain = new Chain(p, classes);
+	}
 
 	/**
 	 * Check one class; gives the routes it serves. An event class or a base
@@ -120,23 +138,59 @@ export class ClassRules {
 			);
 
 		const routes: Array<Route> = [];
+		const told = new Set<TS.Node>();
+		let isQueryTold = false;
 		for (const member of node.members) {
 			if (!ts.isMethodDeclaration(member)) continue;
 			const handler = `${name}.${member.name.getText()}`;
 			const decorators = p.v4(member);
-			for (const route of decorators) {
+			const served = decorators.filter(
+				({ origin }) => ROUTE_DECORATORS[origin.name],
+			);
+			const [http] = p.v4(member, "Http");
+			if (http && served.length > 1)
+				report(
+					"blocked",
+					"unknown-code",
+					http.node,
+					`${handler} serves ${served.length} routes, and v4 gives the status of @Http() to one of them.`,
+					"Write one method for each route.",
+				);
+			if (served.length === 0) continue;
+			this.wrapped(node, member, handler, report);
+			this.refusal(node, member, told, report);
+			const value = member.parameters.find((one) =>
+				p
+					.v4(one, "query")
+					.some(
+						({ args }) =>
+							typeof p.literal(args[0]) === "string" &&
+							this.isText(one),
+					),
+			);
+			// Once for a controller: it holds for every value taken by name.
+			if (value && p.hasZod && !isQueryTold) {
+				isQueryTold = true;
+				report(
+					"changed",
+					"param-type",
+					value,
+					`A query value sent twice, as in ?a=1&a=2, reached ${name} as an array. It will be answered with 400.`,
+					"To take several, check the query with a schema of your own: @validatedQuery(z.object({ … })).",
+				);
+			}
+			for (const route of served) {
 				const method = ROUTE_DECORATORS[route.origin.name];
-				if (!method) continue;
 				const own = this.routePath(route, handler, report);
 				this.routeMiddleware(route, `@${route.origin.name}`, report);
 				const path = joinPath(this.app.prefix, prefix, own);
 				routes.push({ method, path, node: route.node });
 				this.answer(member, method, path, handler, decorators, report);
-				this.parameters(node, member, method, handler, report);
+				this.parameters(node, member, method, path, handler, report);
 			}
 		}
 		for (const target of [node, ...node.members])
-			this.guardsAt(node, target, report);
+			this.listsAt(target, report);
 		return routes;
 	}
 
@@ -219,9 +273,7 @@ export class ClassRules {
 		if (!signature) return;
 		const gives = this.returned(signature.getReturnType());
 		const route = `${method} ${path}`;
-		const wasEmpty =
-			status === 204 ||
-			(status === undefined && method !== "POST" && method !== "GET");
+		const wasEmpty = isDropped(method, status);
 
 		if (gives.text && !wasEmpty)
 			report(
@@ -248,7 +300,7 @@ export class ClassRules {
 					`${route} returns \`any\`, so upgrade cannot tell whether it can be empty. For \`undefined\`, v4 answers 404 and v5 204.`,
 					`Declare the return type of ${handler}, and throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
 				);
-			return;
+			if (gives.undefined || gives.null) return;
 		}
 		// Any other status is written in the v5 route, where it holds for a
 		// string and for nothing as it does for a value.
@@ -261,11 +313,10 @@ export class ClassRules {
 					`${route} answered 204 and dropped the returned value. It will answer 200 with it.`,
 					`To keep 204, return nothing from ${handler}.`,
 				);
-			return;
 		}
 	}
 
-	private status(node: TS.Expression | undefined): number | undefined {
+	status(node: TS.Expression | undefined): number | undefined {
 		if (!node) return undefined;
 		const value = this.p.literal(node);
 		if (typeof value === "number") return value;
@@ -275,7 +326,7 @@ export class ClassRules {
 	}
 
 	/** What a handler gives once awaited. */
-	private returned(type: TS.Type): {
+	returned(type: TS.Type): {
 		undefined: boolean;
 		null: boolean;
 		text: boolean;
@@ -318,10 +369,12 @@ export class ClassRules {
 		owner: Class,
 		member: TS.MethodDeclaration,
 		method: string,
+		path: string,
 		handler: string,
 		report: Report,
 	): void {
 		const { p } = this;
+		this.parts(member, path, handler, report);
 		for (const parameter of member.parameters) {
 			const all = p.allDecorators(parameter);
 			const [decorator] = p
@@ -349,6 +402,60 @@ export class ClassRules {
 				handler,
 				report,
 			);
+		}
+	}
+
+	/**
+	 * What only shows across the parameters: v5 gives each part of the
+	 * request once, and checks a path parameter the path has.
+	 */
+	private parts(
+		member: TS.MethodDeclaration,
+		path: string,
+		handler: string,
+		report: Report,
+	): void {
+		const { p } = this;
+		const whole = new Set<string>();
+		const named = new Map<string, Map<string, string>>();
+		for (const parameter of member.parameters) {
+			const [decorator] = p.v4(parameter, ...Object.keys(PART));
+			if (!decorator) continue;
+			const part = PART[decorator.origin.name];
+			const name = p.literal(decorator.args[0]);
+			const names = named.get(part) ?? new Map<string, string>();
+			const type = parameter.type?.getText() ?? "";
+			const isWhole = typeof name !== "string";
+			const twice = isWhole
+				? whole.has(part) || names.size > 0
+				: whole.has(part) || (names.get(name) ?? type) !== type;
+			if (isWhole) whole.add(part);
+			else named.set(part, names.set(name, type));
+			if (twice)
+				report(
+					"blocked",
+					"unknown-code",
+					parameter,
+					`${handler} takes ${isWhole ? `the ${part}` : `"${name}" of the ${part}`} twice, as different things.`,
+					`Take it once, as in @${decorator.origin.name}(${isWhole ? decorator.args.map((arg) => short(arg.getText())).join(", ") : `"${name}"`}), and read the rest from it in the handler.`,
+				);
+			if (part !== "params" || isWhole) continue;
+			if (new RegExp(`\\*${name}$`).test(path))
+				report(
+					"changed",
+					"param-type",
+					parameter,
+					`"*${name}" of ${handler} was a list of the path's segments. It will be one string, as "a/b".`,
+					`Join it yourself in v4, if ${handler} reads it: v5 needs no change then.`,
+				);
+			else if (!new RegExp(`:${name}(?![\\w$])`).test(path))
+				report(
+					"blocked",
+					"unknown-code",
+					parameter,
+					`${handler} takes the path parameter "${name}", and its path ${path} has none of that name, so it is always undefined.`,
+					"Name one of the path, or take the parameter away.",
+				);
 		}
 	}
 
@@ -425,12 +532,87 @@ export class ClassRules {
 						`Give it one schema for the whole part: @${origin.name}(z.object({ … })).`,
 					);
 				if (args[0]) this.schema(parameter, args[0], report);
+				if (!args[0]) this.whole(parameter, decorator, handler, report);
+				else if (!parameter.type && !this.isZod(args[0]))
+					report(
+						"blocked",
+						"unknown-code",
+						parameter,
+						`\`${parameter.name.getText()}\` in ${handler} has no type, and v5's compiler asks for one.`,
+						"Give it the type the schema gives.",
+					);
 				return;
 			}
 			default:
 				// `params()` and the like: reported by name.
 				return;
 		}
+	}
+
+	/** Whether a parameter is text or untyped: any other type of a query value blocks. */
+	private isText(parameter: TS.ParameterDeclaration): boolean {
+		const { checker, ts } = this.p;
+		const type = checker.getTypeAtLocation(parameter);
+		return (type.isUnion() ? type.types : [type]).every(
+			({ flags }) =>
+				(flags &
+					(ts.TypeFlags.String |
+						ts.TypeFlags.Undefined |
+						ts.TypeFlags.Null |
+						ts.TypeFlags.Any |
+						ts.TypeFlags.Unknown)) !==
+				0,
+		);
+	}
+
+	/** Whether `z.infer<typeof schema>` names what a schema gives. */
+	private isZod(schema: TS.Expression): boolean {
+		return (
+			this.p.ts.isIdentifier(schema) &&
+			this.p.hasZod &&
+			this.p.checker
+				.getTypeAtLocation(schema)
+				.getProperty("safeParse") !== undefined
+		);
+	}
+
+	/** The whole path, query or headers, with no schema: text by any name. */
+	private whole(
+		parameter: TS.ParameterDeclaration,
+		decorator: Decorator,
+		handler: string,
+		report: Report,
+	): void {
+		const { checker, ts } = this.p;
+		if (!parameter.type) return;
+		const type = checker.getTypeAtLocation(parameter);
+		if (
+			type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
+			type.getStringIndexType()
+		)
+			return;
+		const asked = checker
+			.getPropertiesOfType(type)
+			.some(({ flags }) => !(flags & ts.SymbolFlags.Optional));
+		if (!asked) return;
+		const validated =
+			decorator.origin.name === "param" ||
+			decorator.origin.name === "validatedParam"
+				? "validatedParam"
+				: decorator.origin.name === "query" ||
+					  decorator.origin.name === "validatedQuery"
+					? "validatedQuery"
+					: "validatedHeaders";
+		const shape = this.zodOf(parameter.type);
+		report(
+			"blocked",
+			"param-type",
+			parameter,
+			`@${decorator.origin.name}() ${parameter.name.getText()} of ${handler} says \`${short(parameter.type.getText())}\`, but nothing checks it.`,
+			decorator.origin.name === "cookies"
+				? 'Take each cookie by name, as in @cookies("sid") sid?: string.'
+				: `Check it with a schema: @${validated}(${shape ?? "schema"}).`,
+		);
 	}
 
 	/** v5 takes any Standard Schema: zod, valibot, yup. */
@@ -505,7 +687,7 @@ export class ClassRules {
 			"unvalidated-body",
 			parameter,
 			`${handler} takes @body() ${name}${typed ? `: ${short(typed)}` : ""}, which nothing checks. In v5 a body without a schema is \`unknown\`.`,
-			`Use @validatedBody(${schema}).${shape ? ` A schema that fits: ${shape}.` : ""}`,
+			`Use @validatedBody(${schema}).${shape ? ` A schema that fits: ${shape}.${p.hasZod ? "" : " Install zod 3.24 or later first."}` : ""}`,
 		);
 	}
 
@@ -592,7 +774,8 @@ export class ClassRules {
 		const { checker, ts } = p;
 		const what = decorator.origin.name;
 		const written = `@${what}(${decorator.args.map((arg) => arg.getText()).join(", ")}) ${parameter.name.getText()}`;
-		if (decorator.args.length === 0) return;
+		if (decorator.args.length === 0)
+			return this.whole(parameter, decorator, handler, report);
 		const name = p.literal(decorator.args[0]);
 		if (typeof name !== "string")
 			return report(
@@ -625,6 +808,14 @@ export class ClassRules {
 		const typed = parameter.type.getText();
 		const number = every(ts.TypeFlags.Number);
 		if (what === "param" && (number || every(ts.TypeFlags.BooleanLike))) {
+			if (!p.hasZod)
+				return report(
+					"blocked",
+					"param-type",
+					parameter,
+					`${written} of ${handler} says \`${typed}\`. v5 converts it with a schema, and this project has no zod 3.24 or later.`,
+					`Install zod, or declare it \`string\` and convert it in ${handler}.`,
+				);
 			// Only routes made by enhancedHttpMethod() convert; @Post does not.
 			if (method !== "POST")
 				return report(
@@ -721,6 +912,18 @@ export class ClassRules {
 				`${handler} takes @principal() on a route no guard protects. v5 looks for the caller only on guarded routes.`,
 				"Add @RequireAuthentication() to the route, or take the principal away.",
 			);
+		else if (
+			!this.chain.needsCaller(
+				[owner, member].flatMap((target) => this.chain.guards(target)),
+			)
+		)
+			report(
+				"changed",
+				"guard-status",
+				parameter,
+				`${handler} takes the caller, and no guard of it asks for one. It will require one: an anonymous caller who got through will get 401.`,
+				"To answer 401 already in v4, add @RequireAuthentication() to the route.",
+			);
 		for (const { node, name } of this.uses(parameter, member))
 			this.principalMember(node, name, handler, report);
 	}
@@ -807,29 +1010,74 @@ export class ClassRules {
 		return found;
 	}
 
-	/** The guards on a class or a method, and one that refuses with nothing that asks for a caller first. */
-	private guardsAt(owner: Class, target: TS.Node, report: Report): void {
-		const { p } = this;
-		const isAuth = (arg: TS.Expression): boolean =>
-			p.v4Call(arg) === "RequireAuth";
-		const asks = (node: TS.Node): boolean =>
-			p.v4(node, "RequireAuthentication").length > 0 ||
-			p.v4(node, "UseGuards").some(({ args }) => args.some(isAuth));
-		const refusing = this.guardsOn(target).find(
-			({ origin, args }) =>
-				origin.name === "RequireRoles" ||
-				(origin.name === "UseGuards" && !args.every(isAuth)),
+	/** What a class or a method names as its guards and interceptors. */
+	private listsAt(target: TS.Node, report: Report): void {
+		for (const { args } of this.p.v4(target, "UseGuards"))
+			this.guardList(args, report);
+		for (const { args } of this.p.v4(target, "UseInterceptors"))
+			this.interceptorList(args, report);
+	}
+
+	/** A route whose first guard is not the one that asks for a caller. */
+	private refusal(
+		owner: Class,
+		member: TS.MethodDeclaration,
+		told: Set<TS.Node>,
+		report: Report,
+	): void {
+		const { p, chain } = this;
+		const first = chain.beforeCaller(owner, member);
+		if (!first?.at || told.has(first.at)) return;
+		told.add(first.at);
+		const reader = [owner, member]
+			.flatMap((target) => chain.guards(target))
+			.find((one) => one.class && chain.readsCaller(one.class));
+		report(
+			"changed",
+			"guard-status",
+			first.at,
+			`An anonymous caller refused here got 403 and will get 401.${reader ? ` ${p.name(reader.class!)} reads the caller, so it will refuse every anonymous one.` : ""}`,
+			`To answer 401 already in v4, write @RequireAuthentication() below it${first.priority < 100 ? ` and take the priority ${first.priority} away` : ""}: the lowest guard runs first.`,
 		);
-		for (const guard of p.v4(target, "UseGuards"))
-			this.guardList(guard.args, report);
-		if (refusing && !asks(owner) && !asks(target))
+	}
+
+	/** The interceptors around a route: v5 runs the controller's outside the route's. */
+	private wrapped(
+		owner: Class,
+		member: TS.MethodDeclaration,
+		handler: string,
+		report: Report,
+	): void {
+		const { p, chain } = this;
+		const own = chain.interceptors(member)[0];
+		const outside = chain.interceptors(owner).slice(-1)[0];
+		if (own && outside && own.priority < outside.priority)
 			report(
-				"changed",
-				"guard-status",
-				refusing.node,
-				"An anonymous caller refused here got 403 and will get 401.",
-				"To answer 401 already in v4, add @RequireAuthentication() above it.",
+				"blocked",
+				"express-interceptor",
+				own.named,
+				`${p.name(own.class)} on ${handler} has the priority ${own.priority} and runs outside ${p.name(outside.class)} (${outside.priority}) of the controller. v5 runs the controller's outside.`,
+				"Put both on the route, or give them priorities in the order controller, route.",
 			);
+	}
+
+	private interceptorList(
+		args: ReadonlyArray<TS.Expression>,
+		report: Report,
+	): void {
+		for (const arg of args) {
+			if (this.p.classOf(arg)) continue;
+			// A name from the table is reported by name.
+			const name = this.p.origin(arg)?.name ?? this.p.v4Call(arg);
+			if (name && NO_V5_FORM[name]) continue;
+			report(
+				"blocked",
+				"unknown-code",
+				arg,
+				`upgrade does not know the interceptor \`${short(arg.getText())}\` in @UseInterceptors().`,
+				"Name an interceptor class, as in @UseInterceptors(TimingInterceptor).",
+			);
+		}
 	}
 
 	private guardList(
@@ -875,6 +1123,26 @@ export class ClassRules {
 					: "Write canActivate(context: GuardContext) in the class itself.",
 			);
 		this.annotationPriority(node, "Guard", report);
+		if (this.classes.method(node, "check"))
+			report(
+				"blocked",
+				"unknown-code",
+				node,
+				`${name} has a method check() of its own, and that is what v5 calls instead of canActivate().`,
+				"Rename it.",
+			);
+		p.walk(method, (child) => {
+			if (p.ts.isFunctionLike(child)) return false;
+			if (p.ts.isThrowStatement(child))
+				report(
+					"changed",
+					"guard-status",
+					child,
+					`${name} throws. v4 answered 403 for any error in a guard; v5 answers an AppError with its own status, and any other with 500.`,
+					"Return false to refuse, and v5 sends 401 or 403.",
+				);
+			return true;
+		});
 		const [context] = method.parameters;
 		for (const use of context ? this.uses(context, method) : []) {
 			if (use.name === "principal") {
@@ -882,7 +1150,17 @@ export class ClassRules {
 					this.principalMember(use.node, use.next, name, report);
 				continue;
 			}
-			if (use.name === "route" && use.next === "params") continue;
+			if (use.name === "route" && use.next === "params") {
+				if (this.hasName(method, "params"))
+					report(
+						"blocked",
+						"unknown-code",
+						use.node,
+						`${name}.canActivate has a variable \`params\`, the name v5 gives route.params.`,
+						"Give the variable another name, or read context.route.params where it is used.",
+					);
+				continue;
+			}
 			report(
 				"blocked",
 				"express-guard",
@@ -908,6 +1186,24 @@ export class ClassRules {
 					"Use GuardResult.deny() with no argument.",
 				);
 		});
+	}
+
+	/** Whether a method declares a name that a destructured `params` would hide or meet. */
+	private hasName(method: TS.MethodDeclaration, name: string): boolean {
+		const { ts } = this.p;
+		if (!method.parameters.some((one) => !ts.isIdentifier(one.name)))
+			return false;
+		let found = false;
+		this.p.walk(method, (child) => {
+			if (
+				(ts.isVariableDeclaration(child) ||
+					ts.isParameter(child) ||
+					ts.isBindingElement(child)) &&
+				child.name.getText() === name
+			)
+				found = true;
+		});
+		return found;
 	}
 
 	private interceptor(node: Class, report: Report): void {
@@ -939,6 +1235,64 @@ export class ClassRules {
 					? `${name}.intercept reads \`context${read.name ? `.${read.name}` : ""}\`, which is v4's and built on Express.`
 					: `${name}.intercept uses \`next\` for something other than next.handle().`,
 				fix,
+			);
+		else if (next && !this.p.ts.isIdentifier(next.name))
+			report(
+				"blocked",
+				"unknown-code",
+				next,
+				`${name}.intercept takes \`${next.name.getText()}\` out of next. v5's next is a function.`,
+				"Write intercept(context, next), and call next.handle().",
+			);
+		else this.interceptorResult(method, name, report);
+	}
+
+	/**
+	 * v4 sends the handler's value itself and drops what an interceptor
+	 * returns; v5 sends what the interceptor returns. The same answer needs
+	 * an interceptor that hands the value on.
+	 */
+	private interceptorResult(
+		method: TS.MethodDeclaration,
+		name: string,
+		report: Report,
+	): void {
+		const { p } = this;
+		const { ts } = p;
+		const handsOn = (node: TS.Expression | undefined): boolean => {
+			if (!node) return false;
+			const value = p.valueOf(node);
+			return (
+				ts.isCallExpression(value) &&
+				ts.isPropertyAccessExpression(value.expression) &&
+				value.expression.name.text === "handle"
+			);
+		};
+		const returns: Array<TS.ReturnStatement> = [];
+		let catches: TS.Node | undefined;
+		p.walk(method.body!, (child) => {
+			if (ts.isFunctionLike(child) || ts.isClassLike(child)) return false;
+			if (ts.isReturnStatement(child)) returns.push(child);
+			if (ts.isTryStatement(child) && child.catchClause)
+				catches ??= child.catchClause;
+			return true;
+		});
+		const other = returns.find(({ expression }) => !handsOn(expression));
+		if (other || returns.length === 0)
+			return report(
+				"blocked",
+				"express-interceptor",
+				other ?? method,
+				`${name}.intercept ${other ? "returns something other than" : "does not return"} what next.handle() gives. v4 ignores that and sends the handler's value; v5 sends what intercept() returns.`,
+				"Return it unchanged, as in const result = await next.handle(); return result. Shape the answer in the handler.",
+			);
+		if (catches)
+			report(
+				"changed",
+				"express-interceptor",
+				catches,
+				`${name}.intercept catches errors. v4 never gave it the handler's; v5 will.`,
+				"Throw it again after what you do with it, so that the caller gets the same answer.",
 			);
 	}
 
@@ -1342,7 +1696,8 @@ export class ClassRules {
 				return false;
 			if (
 				ts.isHeritageClause(node) &&
-				node.token === ts.SyntaxKind.ImplementsKeyword
+				(node.token === ts.SyntaxKind.ImplementsKeyword ||
+					ts.isInterfaceDeclaration(node.parent))
 			)
 				return false;
 			if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node))
@@ -1391,6 +1746,14 @@ export class ClassRules {
 				return `${name}.${at.name.getText()}`;
 		return name;
 	}
+}
+
+/** Whether v4 answers 204 and drops what a handler returns. */
+export function isDropped(method: string, status: number | undefined): boolean {
+	return (
+		status === 204 ||
+		(status === undefined && method !== "POST" && method !== "GET")
+	);
 }
 
 /** One line of code, short enough for a message. */
