@@ -26,17 +26,26 @@ import { handOver, lazyBody, type Fallback } from "./fallback.js";
 /** The `Request` and `Response` of the runtime, as they were before any override. */
 const FetchRequest = globalThis.Request;
 const FetchResponse = globalThis.Response;
+const FetchHeaders = globalThis.Headers;
 
 /** Turns a light request into a real `Request`; shared by every copy of the package. */
 export const TO_REQUEST = Symbol.for("expressots.micro.toRequest");
 
 const REAL = Symbol("real");
+const HEADERS = Symbol("headers");
+const OWNER = Symbol("owner");
 
 /** Set once the fallback has the request: settles as {@link handOver}'s promise does. */
 export const HANDOVER = Symbol("handover");
 
+/**
+ * A light response's headers, by name in lower case. Only `set-cookie` can
+ * be an array: each cookie is a header of its own.
+ */
+export type HeaderRecord = Record<string, string | Array<string>>;
+
 /** What a light response holds until it becomes a real one. */
-export type LightParts = [body: string | null, status: number, headers: Record<string, string>];
+export type LightParts = [body: string | null, status: number, headers: HeaderRecord];
 
 /**
  * Forward every property of `real`'s prototype that `light` does not define
@@ -310,9 +319,18 @@ Object.defineProperty(NodeRequest.prototype, Symbol.toStringTag, { value: "Reque
 export class LightResponse {
   [LIGHT_PARTS]: LightParts | undefined;
   [REAL]: Response | undefined;
+  /** Made when `headers` is first read, so a response nothing touches has none. */
+  [HEADERS]: LightHeaders | undefined;
 
   constructor(body: string | null, status: number, headers: Record<string, string>) {
     this[LIGHT_PARTS] = [body, status, headers];
+  }
+
+  get headers(): Headers {
+    const headers =
+      this[HEADERS] ??
+      (this[LIGHT_PARTS] ? (this[HEADERS] = new LightHeaders(this)) : realResponse(this).headers);
+    return headers as unknown as Headers;
   }
 
   get status(): number {
@@ -333,8 +351,17 @@ export function sentWith(status: number): Response {
 function realResponse(self: LightResponse): Response {
   const parts = self[LIGHT_PARTS];
   if (parts) {
-    const [body, status, headers] = parts;
-    self[REAL] = new FetchResponse(body, { status, headers });
+    const [body, status, record] = parts;
+    // As pairs when there are several cookies: a record would join them into one.
+    const headers = Array.isArray(record["set-cookie"])
+      ? Object.entries(record).flatMap(([name, value]) =>
+          [value].flat().map((item): [string, string] => [name, item]),
+        )
+      : (record as Record<string, string>);
+    const real = new FetchResponse(body, { status, headers });
+    // `Response` gives a string body a type of its own, also where middleware deleted it.
+    if (!("content-type" in record)) real.headers.delete("content-type");
+    self[REAL] = real;
     self[LIGHT_PARTS] = undefined;
   }
   return self[REAL] as Response;
@@ -345,6 +372,115 @@ forward(LightResponse.prototype, FetchResponse.prototype, (self) =>
   realResponse(self as LightResponse),
 );
 Object.defineProperty(LightResponse.prototype, Symbol.toStringTag, { value: "Response" });
+
+/** A header name: an HTTP token. */
+const NAME = /^[\w!#$%&'*+.^`|~-]+$/;
+
+/**
+ * A value that is sent as it is: printable ASCII, no space at either end. A
+ * line break never matches. Text beyond ASCII would go out as UTF-8 when
+ * Node sends the head and a string body together, and not as Latin-1.
+ */
+const VALUE = /^(?:[!-~](?:[\t -~]*[!-~])?)?$/;
+
+/**
+ * Names whose values are left to the real object: `append` joins cookies
+ * with "; ", the two about the transfer do not go with the Content-Length a
+ * light response is sent with, and a plain object cannot hold the last.
+ */
+const LEFT_TO_REAL = new Set(["cookie", "transfer-encoding", "trailer", "__proto__"]);
+
+/** A method called with whatever arguments came, wrong ones too, so the errors are its own. */
+type Method = (...args: Iterable<unknown> & Array<unknown>) => never;
+
+/**
+ * The headers of a {@link LightResponse}, read and written in its parts. All
+ * state is the response's, so one kept in a variable stays live when the
+ * response becomes a real one. Input that is not plainly valid goes to the
+ * real `Headers`, which normalizes or refuses it, as does all it has beyond
+ * these methods, such as iteration.
+ */
+class LightHeaders {
+  readonly [OWNER]: LightResponse;
+
+  constructor(owner: LightResponse) {
+    this[OWNER] = owner;
+  }
+
+  /* eslint-disable prefer-rest-params -- no array per call, and the real method sees how many there were */
+  get(name: string): string | null {
+    const record = recordOf(this, name);
+    if (!record) return (realHeaders(this).get as Method)(...arguments);
+    // Not `in`: "constructor" is a header name too.
+    const value = record[name.toLowerCase()];
+    if (typeof value === "string") return value;
+    return Array.isArray(value) ? value.join(", ") : null;
+  }
+
+  has(name: string): boolean {
+    const record = recordOf(this, name);
+    if (!record) return (realHeaders(this).has as Method)(...arguments);
+    return Object.prototype.hasOwnProperty.call(record, name.toLowerCase());
+  }
+
+  set(name: string, value: string): void {
+    const record = writableRecordOf(this, name, value);
+    if (!record) return (realHeaders(this).set as Method)(...arguments);
+    record[name.toLowerCase()] = value;
+  }
+
+  append(name: string, value: string): void {
+    const record = writableRecordOf(this, name, value);
+    // Joining "" leaves a space at the end, which only the real one keeps as it is.
+    if (!record || value === "") return (realHeaders(this).append as Method)(...arguments);
+    const key = name.toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(record, key)) record[key] = value;
+    else if (key === "set-cookie") record[key] = [record[key], value].flat();
+    else record[key] = `${record[key] as string}, ${value}`;
+  }
+
+  delete(name: string): void {
+    const record = recordOf(this, name);
+    if (!record) return (realHeaders(this).delete as Method)(...arguments);
+    delete record[name.toLowerCase()];
+  }
+  /* eslint-enable prefer-rest-params */
+
+  getSetCookie(): Array<string> {
+    const record = this[OWNER][LIGHT_PARTS]?.[2];
+    return record ? [record["set-cookie"] ?? []].flat() : realHeaders(this).getSetCookie();
+  }
+}
+
+/** The light response's headers, when it still is one and `name` can be a header's. */
+function recordOf(self: LightHeaders, name: unknown): HeaderRecord | undefined {
+  const parts = self[OWNER][LIGHT_PARTS];
+  return parts && typeof name === "string" && NAME.test(name) ? parts[2] : undefined;
+}
+
+/** {@link recordOf}, when `value` can also be written there as it is. */
+function writableRecordOf(
+  self: LightHeaders,
+  name: string,
+  value: unknown,
+): HeaderRecord | undefined {
+  const record = recordOf(self, name);
+  return record &&
+    typeof value === "string" &&
+    VALUE.test(value) &&
+    !LEFT_TO_REAL.has(name.toLowerCase())
+    ? record
+    : undefined;
+}
+
+function realHeaders(self: LightHeaders): Headers {
+  return realResponse(self[OWNER]).headers;
+}
+
+Object.setPrototypeOf(LightHeaders.prototype, FetchHeaders.prototype);
+forward(LightHeaders.prototype, FetchHeaders.prototype, (self) =>
+  realHeaders(self as LightHeaders),
+);
 
 const SHIM = Symbol.for("expressots.micro.requestShim");
 
