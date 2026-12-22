@@ -7,18 +7,19 @@
 
 import {
   micro,
+  PROBLEM_JSON,
   type FetchHandler,
   type Middleware,
   type RouteContext,
 } from "@expressots/micro";
 import { FrameworkError } from "../diagnostics/framework-error.js";
-import { errorTypeUriForStatus } from "../error/error-type.js";
 import {
   isBuiltInGuard,
   principalOf,
   type Authenticator,
   type Identity,
   type Guard,
+  type GuardContext,
   type GuardInput,
   type Principal,
 } from "./auth.js";
@@ -26,6 +27,7 @@ import { Container, scopeOf } from "./container.js";
 import { EventEmitter, listenersOf } from "./events.js";
 import type { Interceptor, InterceptorInput } from "./interceptors.js";
 import type { Bootstrap, Shutdown } from "./lifecycle.js";
+import { problem, send } from "./problem.js";
 import type {
   ControllerRecord,
   Input,
@@ -36,7 +38,6 @@ import type {
   ProviderRecord,
   Scope,
   SourceLocation,
-  StandardSchema,
 } from "./records.js";
 import {
   combineModules,
@@ -47,7 +48,6 @@ import {
 import {
   check,
   validationResponse,
-  type Checked,
   type FieldError,
   type Part,
 } from "./schema.js";
@@ -144,7 +144,6 @@ export interface App<Env = unknown> {
   stop(): Promise<void>;
 }
 
-const RESPOND = Symbol.for("expressots.micro.respond");
 const BODYLESS = new Set(["GET", "HEAD"]);
 
 /** A request's headers as a plain object, names in lower case. */
@@ -259,37 +258,12 @@ function withStatus(
   if (status === 204) return undefined;
   if (status === 205 || status === 304) return new Response(null, { status });
   if (result === undefined || typeof result === "string") return result;
-  return json(request, result, status);
+  const body = JSON.stringify(result);
+  // What JSON cannot say (a function, a symbol) fails as Response.json() fails.
+  return body === undefined
+    ? Response.json(result, { status })
+    : send(request, body, status, { "content-type": "application/json" });
 }
-
-/** A value as JSON with a status: micro's light response on Node, a Response elsewhere. */
-function json(request: Request, value: unknown, status: number): Response {
-  const body = JSON.stringify(value);
-  const respond = (request as unknown as Record<symbol, unknown>)[RESPOND];
-  if (body !== undefined && typeof respond === "function") {
-    return (
-      respond as (
-        body: string,
-        status: number,
-        headers: Record<string, string>,
-      ) => Response
-    ).call(request, body, status, { "content-type": "application/json" });
-  }
-  return Response.json(value, { status });
-}
-
-const REFUSALS = {
-  401: {
-    title: "Unauthorized",
-    detail: "This route needs an authenticated caller.",
-    errorCode: "EXP2005",
-  },
-  403: {
-    title: "Forbidden",
-    detail: "The caller is not allowed to do this.",
-    errorCode: "EXP2006",
-  },
-} as const;
 
 /**
  * A refusal by a guard: 401 with no caller, 403 with one. It never says
@@ -297,35 +271,42 @@ const REFUSALS = {
  * where it can, so a refusal costs no more than an answer.
  */
 function refusal(
-  request: Request,
-  status: 401 | 403,
+  { request, principal }: GuardContext,
   instance: string,
   scheme: string,
 ): Response {
   const headers: Record<string, string> = {
-    "content-type": "application/problem+json",
+    "content-type": PROBLEM_JSON,
     "cache-control": "no-store",
   };
-  if (status === 401) headers["www-authenticate"] = scheme;
-  const body = JSON.stringify({
-    type: errorTypeUriForStatus(status),
-    title: REFUSALS[status].title,
-    status,
-    detail: REFUSALS[status].detail,
-    instance,
-    errorCode: REFUSALS[status].errorCode,
-  });
-  const respond = (request as unknown as Record<symbol, unknown>)[RESPOND];
-  if (typeof respond === "function") {
-    return (
-      respond as (
-        body: string,
-        status: number,
-        headers: Record<string, string>,
-      ) => Response
-    ).call(request, body, status, headers);
-  }
-  return new Response(body, { status, headers });
+  if (principal)
+    return send(
+      request,
+      problem(
+        "forbidden",
+        "Forbidden",
+        403,
+        "The caller is not allowed to do this.",
+        instance,
+        "EXP2006",
+      ),
+      403,
+      headers,
+    );
+  headers["www-authenticate"] = scheme;
+  return send(
+    request,
+    problem(
+      "unauthorized",
+      "Unauthorized",
+      401,
+      "This route needs an authenticated caller.",
+      instance,
+      "EXP2005",
+    ),
+    401,
+    headers,
+  );
 }
 
 /**
@@ -484,29 +465,16 @@ export function createApp<Env = unknown>(
   // missing provider or a cycle under it shows now, not on a request. One
   // whose scope was not given, and that injects nothing made per request,
   // then lives once per application, as most do.
-  const controllerScope = new Map<
-    ControllerRecord,
-    "application" | "request"
-  >();
+  const perRequest = new Set<ControllerRecord>();
   for (const entry of controllers) {
     const inferred = inferredScope.has(entry);
-    let scope: "application" | "request" =
-      inferred || scopeOf(entry.provider) !== "application"
-        ? "request"
-        : "application";
-    if (scope === "request") {
-      const frame = new Map();
-      container.get(entry.provider.token, frame);
-      if (inferred && frame.size === 1) {
-        container.replace(entry.provider);
-        providers.set(entry.provider.token, {
-          record: entry.provider,
-          module: providers.get(entry.provider.token)!.module,
-        });
-        scope = "application";
-      }
-    }
-    controllerScope.set(entry, scope);
+    if (!inferred && scopeOf(entry.provider) === "application") continue;
+    const frame = new Map();
+    container.get(entry.provider.token, frame);
+    if (inferred && frame.size === 1) {
+      container.replace(entry.provider);
+      providers.get(entry.provider.token)!.record = entry.provider;
+    } else perRequest.add(entry);
   }
 
   // Listeners: found on the providers, subscribed to the instances made above.
@@ -548,65 +516,57 @@ export function createApp<Env = unknown>(
   listenerList.sort((a, b) => a.priority - b.priority);
   const hasListeners = listenerList.length > 0;
 
-  const guardOf = (input: GuardInput): Guard =>
-    typeof input === "function" ? container.get(input as Token<Guard>) : input;
-  const interceptorOf = (input: InterceptorInput): Interceptor =>
+  /** A guard or interceptor as listed, or the instance of its class. */
+  const made = <T>(input: T | Class<T>): T =>
     typeof input === "function"
-      ? container.get(input as Token<Interceptor>)
-      : input;
+      ? container.get(input as Token<T>)
+      : (input as T);
   const authenticator = options.authenticate
     ? container.get(options.authenticate as Token<Authenticator>)
     : undefined;
   const scheme = authenticator?.scheme ?? "Bearer";
 
-  /** A route's whole path, as a caller writes it. */
-  const pathOf = (
-    entry: ControllerRecord,
-    route: ControllerRecord["routes"][number],
-  ): string => joinPath(options.prefix ?? "", entry.prefix, route.path);
-
-  /** The guards a route runs, the application's and the controller's first. */
-  const guardsFor = (
-    entry: ControllerRecord,
-    route: ControllerRecord["routes"][number],
-  ): Array<GuardInput> => {
-    // A guard that comes twice runs once: the same class, or the same
-    // built-in guard, as when a route repeats the application's requireAuth()
-    // to type its principal.
-    const seen = new Set<unknown>();
-    return [
-      ...(route.options.public ? [] : (options.guards ?? [])),
-      ...(entry.guards ?? []),
-      ...(route.options.guards ?? []),
-    ].filter((guard) => {
-      const key = isBuiltInGuard(guard) ? `built-in ${guard.name}` : guard;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  };
-  const interceptorsFor = (
-    entry: ControllerRecord,
-    route: ControllerRecord["routes"][number],
-  ): Array<InterceptorInput> => [
-    ...(options.interceptors ?? []),
-    ...(entry.interceptors ?? []),
-    ...(route.options.interceptors ?? []),
-  ];
+  // Every route, with its whole path as a caller writes it, and the guards
+  // and interceptors that run, the application's and the controller's first.
+  const routes = controllers.flatMap((entry) =>
+    entry.routes.map((route) => {
+      const { options: own } = route;
+      // A guard that comes twice runs once: the same class, or the same
+      // built-in guard, as when a route repeats the application's requireAuth()
+      // to type its principal.
+      const guards = new Map<unknown, GuardInput>();
+      for (const guard of [
+        ...(own.public ? [] : (options.guards ?? [])),
+        ...(entry.guards ?? []),
+        ...(own.guards ?? []),
+      ]) {
+        const key = isBuiltInGuard(guard) ? `built-in ${guard.name}` : guard;
+        if (!guards.has(key)) guards.set(key, guard);
+      }
+      return {
+        entry,
+        route,
+        path: joinPath(options.prefix ?? "", entry.prefix, route.path),
+        handler: `${entry.name}.${route.name}`,
+        guards: [...guards.values()],
+        interceptors: [
+          ...(options.interceptors ?? []),
+          ...(entry.interceptors ?? []),
+          ...(own.interceptors ?? []),
+        ],
+      };
+    }),
+  );
 
   // Two routes that answer the same request (EXP1009). The router would
   // keep both and serve the first, silently: a guarded route could hide
   // behind a public one. Parameter names do not matter to the match, so
   // `/users/:id` and `/users/:userId` are the same route.
   const answering = new Map<string, string>();
-  for (const entry of controllers) {
-    for (const route of entry.routes) {
-      const path = pathOf(entry, route);
-      const key = `${route.method} ${path.replace(/:[^/]+/g, ":")}`;
-      const handler = `${entry.name}.${route.name}`;
-      const first = answering.get(key);
-      answering.set(key, handler);
-      if (first === undefined) continue;
+  for (const { route, path, handler } of routes) {
+    const key = `${route.method} ${path.replace(/:[^/]+/g, ":")}`;
+    const first = answering.get(key);
+    if (first !== undefined)
       throw new FrameworkError(
         `${route.method} ${path} is answered by both ${first} and ${handler}.`,
         "EXP1009",
@@ -616,25 +576,22 @@ export function createApp<Env = unknown>(
           fix: "Change one path, or merge the two handlers.",
         },
       );
-    }
+    answering.set(key, handler);
   }
 
   // A guarded route needs to know who is calling (EXP1007).
-  if (!authenticator) {
-    for (const entry of controllers) {
-      for (const route of entry.routes) {
-        if (guardsFor(entry, route).length === 0) continue;
-        throw new FrameworkError(
-          `${route.method} ${pathOf(entry, route)} has guards, but createApp() was given no authenticate.`,
-          "EXP1007",
-          {
-            requestedBy: `${entry.name}.${route.name}`,
-            fix: "Pass createApp(..., { authenticate: YourAuthenticator }), a provider class with authenticate(request).",
-          },
-        );
-      }
-    }
-  }
+  const unidentified = authenticator
+    ? undefined
+    : routes.find(({ guards }) => guards.length > 0);
+  if (unidentified)
+    throw new FrameworkError(
+      `${unidentified.route.method} ${unidentified.path} has guards, but createApp() was given no authenticate.`,
+      "EXP1007",
+      {
+        requestedBy: unidentified.handler,
+        fix: "Pass createApp(..., { authenticate: YourAuthenticator }), a provider class with authenticate(request).",
+      },
+    );
 
   // In development, a write route nobody guards is worth a word, when the
   // application authenticates at all: it is the mistake of adding an
@@ -645,16 +602,14 @@ export function createApp<Env = unknown>(
     (globalThis as { process?: { env?: Record<string, string | undefined> } })
       .process?.env?.EXPRESSOTS_DEV_WARNINGS !== "off"
   ) {
-    const open = controllers.flatMap((entry) =>
-      entry.routes
-        .filter(
-          (route) =>
-            route.method !== "GET" &&
-            !route.options.public &&
-            guardsFor(entry, route).length === 0,
-        )
-        .map((route) => `${route.method} ${pathOf(entry, route)}`),
-    );
+    const open = routes
+      .filter(
+        ({ route, guards }) =>
+          route.method !== "GET" &&
+          !route.options.public &&
+          guards.length === 0,
+      )
+      .map(({ route, path }) => `${route.method} ${path}`);
     if (open.length > 0) {
       console.warn(
         `[expressots] These routes change data and no guard protects them: ${open.join(", ")}.\n` +
@@ -672,11 +627,11 @@ export function createApp<Env = unknown>(
 
   const known = new Set(container.created);
   for (const entry of controllers) {
-    const perRequest = controllerScope.get(entry) !== "application";
     // Frozen: a handler that keeps a caller's data on the controller would
     // hand it to the next caller, so that throws instead. A freeze is one
     // level deep, so a field that holds a collection stops the start.
-    const shared = perRequest
+    const ownInstance = perRequest.has(entry);
+    const shared = ownInstance
       ? undefined
       : Object.freeze(container.get(entry.provider.token));
     for (const [field, value] of Object.entries(shared ?? {})) {
@@ -691,25 +646,22 @@ export function createApp<Env = unknown>(
           },
         );
     }
-    for (const route of entry.routes) {
-      const {
-        body,
-        params,
-        query,
-        headers,
-        status = 200,
-        middleware = [],
-      } = route.options;
-      const guards = guardsFor(entry, route).map(guardOf);
-      const interceptors = interceptorsFor(entry, route).map(interceptorOf);
+    for (const { route, path, ...uses } of routes) {
+      if (uses.entry !== entry) continue;
+      const { body, status = 200, middleware = [] } = route.options;
+      const parts = (["params", "query", "headers"] as const).filter(
+        (part) => route.options[part],
+      );
+      const guards = uses.guards.map(made<Guard>);
+      const interceptors = uses.interceptors.map(made<Interceptor>);
       const routeInfo = Object.freeze({
         method: route.method,
-        path: pathOf(entry, route),
+        path,
         controller: entry.name,
         handler: route.name,
       });
       const run = (input: RouteInput): unknown => {
-        const instance = perRequest
+        const instance = ownInstance
           ? container.get(entry.provider.token, new Map())
           : shared;
         const call = (): unknown =>
@@ -736,44 +688,23 @@ export function createApp<Env = unknown>(
           : withStatus(input.request, result, status);
       };
       const readsBody = body !== undefined || !BODYLESS.has(route.method);
-      const checked = (
-        request: Request,
-        ctx: RouteContext<Env>,
-        input: RouteInput,
-      ): unknown => {
+      const checked = (ctx: RouteContext<Env>, input: RouteInput): unknown => {
         // Each part is checked only where the route has a schema for it,
         // and with no promise where the schema answers at once.
         const errors: Array<FieldError> = [];
-        const take = (part: Part, outcome: Checked): void => {
-          if ("errors" in outcome) errors.push(...outcome.errors);
-          else
-            (input as unknown as Record<string, unknown>)[part] = outcome.value;
-        };
         const pending: Array<Promise<void>> = [];
-        const checkPart = (
-          part: Part,
-          schema: StandardSchema,
-          value: unknown,
-        ): void => {
-          const outcome = check(schema, value, part);
-          if (outcome instanceof Promise)
-            pending.push(outcome.then((done) => take(part, done)));
-          else take(part, outcome);
-        };
-        const finish = (): unknown => {
-          if (errors.length > 0)
-            return validationResponse(errors, ctx.url.pathname);
-          return run(input);
-        };
+        const finish = (): unknown =>
+          errors.length > 0
+            ? validationResponse(errors, ctx.url.pathname)
+            : run(input);
         const afterParts = (): unknown =>
           pending.length > 0 ? Promise.all(pending).then(finish) : finish();
-        if (params) checkPart("params", params, ctx.params);
-        if (query) checkPart("query", query, ctx.query);
-        if (headers) checkPart("headers", headers, input.headers);
+        for (const part of parts)
+          check(route.options[part]!, input, part, errors, pending);
         if (!readsBody) return afterParts();
         return ctx.body().then((value) => {
-          if (body) checkPart("body", body, value);
-          else input.body = value;
+          input.body = value;
+          if (body) check(body, input, "body", errors, pending);
           return afterParts();
         });
       };
@@ -781,38 +712,25 @@ export function createApp<Env = unknown>(
       // refusal answers, before the schemas say anything about the route.
       // No promise is made where the authenticator and the guards answer at once.
       const afterGuards = (
-        request: Request,
         ctx: RouteContext<Env>,
         input: RouteInput,
-        context: { principal: Principal | undefined },
+        context: GuardContext,
         from: number,
       ): unknown => {
         for (let index = from; index < guards.length; index++) {
-          const verdict = guards[index].check(context as never);
+          const verdict = guards[index].check(context);
           if (verdict instanceof Promise) {
             return verdict.then((allowed) =>
               allowed
-                ? afterGuards(request, ctx, input, context, index + 1)
-                : refusal(
-                    request,
-                    context.principal ? 403 : 401,
-                    ctx.url.pathname,
-                    scheme,
-                  ),
+                ? afterGuards(ctx, input, context, index + 1)
+                : refusal(context, ctx.url.pathname, scheme),
             );
           }
-          if (!verdict)
-            return refusal(
-              request,
-              context.principal ? 403 : 401,
-              ctx.url.pathname,
-              scheme,
-            );
+          if (!verdict) return refusal(context, ctx.url.pathname, scheme);
         }
-        return checked(request, ctx, input);
+        return checked(ctx, input);
       };
       const withIdentity = (
-        request: Request,
         ctx: RouteContext<Env>,
         input: RouteInput,
         identity: Identity | undefined,
@@ -820,33 +738,24 @@ export function createApp<Env = unknown>(
         const principal = identity ? principalOf(identity) : undefined;
         input.principal = principal;
         const context = {
-          request,
+          request: input.request,
           params: ctx.params,
           query: ctx.query,
           env: ctx.env,
           principal,
         };
-        return afterGuards(request, ctx, input, context, 0);
+        return afterGuards(ctx, input, context, 0);
       };
-      const guarded = (
-        request: Request,
-        ctx: RouteContext<Env>,
-        input: RouteInput,
-      ): unknown => {
-        const identity = (authenticator as Authenticator).authenticate(
-          request,
-          ctx.env,
-        );
+      const guarded = (ctx: RouteContext<Env>, input: RouteInput): unknown => {
+        const identity = authenticator!.authenticate(input.request, ctx.env);
         return identity instanceof Promise
-          ? identity.then((found) => withIdentity(request, ctx, input, found))
-          : withIdentity(request, ctx, input, identity);
+          ? identity.then((found) => withIdentity(ctx, input, found))
+          : withIdentity(ctx, input, identity);
       };
       const handler = (request: Request, ctx: RouteContext<Env>): unknown => {
         const input = new RouteInput(request, ctx.env, ctx.params, ctx.query);
         const answer =
-          guards.length === 0
-            ? checked(request, ctx, input)
-            : guarded(request, ctx, input);
+          guards.length === 0 ? checked(ctx, input) : guarded(ctx, input);
         if (!hasListeners) return answer;
         // Deferred listeners outlive the response: on Workers through waitUntil.
         return Promise.resolve(answer).then((result) => {
@@ -873,37 +782,34 @@ export function createApp<Env = unknown>(
   // The life cycle, as v4's IBootstrap and IShutdown: bootstrap() in the
   // order instances were made, which puts every dependency before what
   // needs it; shutdown() in reverse. Only what lives once per application.
+  const runHooks = async (hook: "bootstrap" | "shutdown"): Promise<void> => {
+    const { created } = container;
+    for (const instance of hook === "shutdown"
+      ? [...created].reverse()
+      : created) {
+      const method = (instance as Partial<Bootstrap & Shutdown> | null)?.[hook];
+      if (typeof method === "function") await method.call(instance);
+    }
+  };
   let starting: Promise<void> | undefined;
   let started = false;
   const start = (): Promise<void> =>
-    (starting ??= (async (): Promise<void> => {
-      for (const instance of container.created) {
-        const hook = (instance as Partial<Bootstrap> | null)?.bootstrap;
-        if (typeof hook === "function") await hook.call(instance);
-      }
+    (starting ??= runHooks("bootstrap").then(() => {
       started = true;
-    })());
-  const stop = async (): Promise<void> => {
-    for (const instance of [...container.created].reverse()) {
-      const hook = (instance as Partial<Shutdown> | null)?.shutdown;
-      if (typeof hook === "function") await hook.call(instance);
-    }
-  };
+    }));
 
   const unavailable = (error: unknown, request: Request): Response => {
     const message = error instanceof Error ? error.message : String(error);
     return new Response(
-      JSON.stringify({
-        type: errorTypeUriForStatus(503),
-        title: "Service Unavailable",
-        status: 503,
-        detail: production
-          ? "The application did not start."
-          : `The application did not start: ${message}`,
-        instance: new URL(request.url).pathname,
-        errorCode: "EXP4003",
-      }),
-      { status: 503, headers: { "content-type": "application/problem+json" } },
+      problem(
+        undefined,
+        "Service Unavailable",
+        503,
+        `The application did not start${production ? "." : `: ${message}`}`,
+        new URL(request.url).pathname,
+        "EXP4003",
+      ),
+      { status: 503, headers: { "content-type": PROBLEM_JSON } },
     );
   };
   let reported = false;
@@ -937,23 +843,21 @@ export function createApp<Env = unknown>(
       imports: record.imports.map((entry) => entry.name),
       ...(record.source ? { source: record.source } : {}),
     })),
-    routes: controllers.flatMap((entry) =>
-      entry.routes.map((route) => ({
-        method: route.method,
-        path: pathOf(entry, route),
-        controller: entry.name,
-        handler: route.name,
-        status: route.options.status ?? 200,
-        validates: (["body", "params", "query", "headers"] as const).filter(
-          (part) => route.options[part],
-        ),
-        scope: controllerScope.get(entry)!,
-        guards: guardsFor(entry, route).map(labelOf),
-        interceptors: interceptorsFor(entry, route).map(labelOf),
-        public: route.options.public === true,
-        ...(entry.source ? { source: entry.source } : {}),
-      })),
-    ),
+    routes: routes.map(({ entry, route, path, guards, interceptors }) => ({
+      method: route.method,
+      path,
+      controller: entry.name,
+      handler: route.name,
+      status: route.options.status ?? 200,
+      validates: (["body", "params", "query", "headers"] as const).filter(
+        (part) => route.options[part],
+      ),
+      scope: perRequest.has(entry) ? "request" : "application",
+      guards: guards.map(labelOf),
+      interceptors: interceptors.map(labelOf),
+      public: route.options.public === true,
+      ...(entry.source ? { source: entry.source } : {}),
+    })),
     providers: [
       ...providers.values(),
       // Found by @provide() when first injected: no module lists them.
@@ -989,6 +893,6 @@ export function createApp<Env = unknown>(
     routes: () => router.routes(),
     describe,
     start,
-    stop,
+    stop: () => runHooks("shutdown"),
   });
 }
