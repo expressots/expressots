@@ -1,0 +1,276 @@
+# Design sketch: ExpressoTS 5.0.0
+
+- **Status:** for the maintainer's approval. Nothing here is built.
+- **Date:** 2026-12-22, against `2912311d`. Builds on the [v5 RFC](../rfcs/2026-12-05-v5-decorator-first-api.md); where this sketch departs from it, it says so.
+- **Marks:** **[ran]** I ran it for this sketch ([how](#appendix-what-was-run)). **[bench]** is from expressots/benchmark, 22 December. **[read]** is from the code. Anything else is a proposal.
+
+## In short
+
+1. `@expressots/core` becomes v5. v4's core moves to `@expressots/compat`; `adapter-express` keeps its name. A v4 project keeps building with **one changed line in `package.json`**, and can use v5 beside it. **[ran]**
+2. v5 is not ready to be the default. Four gaps block it: errors that skip middleware, no shutdown on SIGTERM, no CORS / headers / rate limit, no env validation. (`serve(app, { fallback })`, also listed when this was written, was merged in #1066.)
+3. The token gap to Express is mostly **turns** (+55%), not guidance length. Record tool calls before changing anything.
+4. Ship 4.6.0 first. It is not released (npm `latest` is 4.5.2), so nobody outside has used the API that would become the default.
+
+### The main choices against the five tests
+
+| Choice                                                      | Speed, competitors                                                             | Tokens, AI awareness                                                              | Security                                                                                                                                                   |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| v5 at the root, v4 behind an alias                          | A v5 app installs 2 packages, not 4                                            | One import path to teach. A v4 import fails to compile and names its fix          | reflect-metadata leaves the default install                                                                                                                |
+| Middleware functions, not new `createApp()` options         | Written to the light response: 3 µs, not 25. Unused ones cost a Worker nothing | One concept that already exists                                                   | CORS and headers also reach 404s, refusals and errors, once D1 is fixed                                                                                    |
+| Headers in the template, not in the core                    | Keeps the 17 KiB gate                                                          | One visible line                                                                  | **Conflict:** security alone would make them a default. Bundle size wins here because the template covers new apps ([Q4](#7-questions-for-the-maintainer)) |
+| Status 200 for every method                                 | None                                                                           | One rule. v4's 204 on PATCH dropped the body, which the benchmark lists as a trap | None. **Conflict** with migration: it is silent, so Upgrade must write the status                                                                          |
+| `defineEnv()`, `cookie()`, `rateLimit()` as plain functions | Run at start, or only where used                                               | One function each, no decorator, no module                                        | Safe by default; errors never show a value                                                                                                                 |
+
+## Corrections to the roadmap
+
+| Roadmap says                                                            | The code says                                                                                                                                                                                |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The inversify container leaves core's dependencies                      | Core has no `inversify` dependency: `src/di` is a fork inside core. `express` is an optional peer. What leaves is `reflect-metadata`, `@expressots/shared` and the optional peers **[read]** |
+| One compat package holds the decorators, the container and `AppExpress` | `AppExpress` and the Express parameter decorators already live in `adapter-express`. Only core's half has to move ([section 1](#1-package-layout))                                           |
+| "Finish" `expressots upgrade`                                           | The CLI has no `upgrade` command yet **[read]**                                                                                                                                              |
+| Production problem documents and the JSON banner flip in 5.0.0          | Only v4 code has these defaults. v5 always answers problem documents and has no banner, so the flips belong to compat and `adapter-express`                                                  |
+| 14 of 15 examples use the "api" preset (helmet, CORS, rate limit)       | They call it, but none installs `helmet`, `cors`, `express-rate-limit` or `compression`. The preset warns and applies none of them **[ran]**                                                 |
+
+### Defects found on the way
+
+| #   | Defect                                                                                                                                                                                                                                                                             | Consequence                                                                                                  |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| D1  | In micro, a thrown error rejects `next()`, so middleware after `await next()` never runs **[ran]**                                                                                                                                                                                 | CORS and security headers are missing on every `AppError` and 500. A browser reports a 404 as a CORS failure |
+| D2  | `environmentOf` in `core/next` lacks micro's Lambda and Workers rules. With `NODE_ENV` unset on Lambda, a failed `bootstrap()` answers 503 with the raw error, in my test a database URL with its password **[ran]**. A Worker with `nodejs_compat` takes the same path **[read]** | Secret leak                                                                                                  |
+| D3  | A returned string is sent as `text/html`. `"hi " + query.q` reflects a script tag **[ran]**. The RFC decided "sent as text"                                                                                                                                                        | XSS by default                                                                                               |
+| D4  | `serve()` has no SIGTERM / SIGINT handler **[ran]**. v4's `bootstrap()` has                                                                                                                                                                                                        | `shutdown()` never runs in a container                                                                       |
+
+## 1. Package layout
+
+| Package                                   | 5.0.0                                                                                                             | Runtime dependencies                                                      |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `@expressots/core`                        | `.` is today's `/next`. `./next` is the same module                                                               | `@expressots/micro`                                                       |
+| `@expressots/micro`                       | As today, plus `./middleware` ([section 2](#2-what-v5-lacks))                                                     | none                                                                      |
+| `@expressots/compat` (new)                | v4's core, unchanged: `.`, `/testing`, `/di`, `/render`, `/path-resolver`. Its `/next` re-exports the real core 5 | `shared`, `reflect-metadata`, core 5 under the name `@expressots/core-v5` |
+| `@expressots/adapter-express`             | As 4.6. `@expressots/core` becomes a **peer** instead of a dependency                                             | `express`, `qs`, `shared`, `reflect-metadata`                             |
+| `shared`, `cli`, `studio`, `studio-agent` | Same names                                                                                                        | as today                                                                  |
+
+**The one line.** Imports, `tsconfig` and code stay as they are:
+
+```diff
+-  "@expressots/core": "4.6.0",
++  "@expressots/core": "npm:@expressots/compat@5.0.0",
+```
+
+`adapter-express` and `shared` move to 5.0.0 like any version bump. Tested with trial packages on `examples/01-starter-api`, npm and pnpm: it type-checks and starts, there is one copy of v4's core, and one file imports v4 and `@expressots/core/next` together **[ran]**. Bun, Yarn and a real registry alias are not tested.
+
+| Choice                              | Recommendation                                                      | Why                                                                                                |
+| ----------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `/next`                             | Keep it through 5.x, teach only the root, remove in 6               | It is how v5 is imported in an aliased project. The preview's code keeps compiling. Costs no bytes |
+| `adapter-express` as a peer         | Yes                                                                 | As a dependency, an aliased project gets two cores, and v4's registries are per copy               |
+| Merge `adapter-express` into compat | No (departs from the RFC)                                           | It would change every adapter import to save one package                                           |
+| No change at all                    | Also supported: stay on 4.x ([Q2](#7-questions-for-the-maintainer)) |                                                                                                    |
+| ESM only                            | Not in 5.0                                                          | Halves the install, but the Jest setup in the templates is CommonJS                                |
+
+**Forgotten alias.** Core 5 exports compile-time tombstones, as `AppFactory` is today, for the names every v4 app imports: `bootstrap`, `AppContainer`, `CreateModule`, `loadEnvSync`. The compiler then prints the alias line and `expressots upgrade`; a call throws the same text with a new code, EXP1010. They are pure, so an unused one should cost a Worker nothing; the gate checks it.
+
+| Install, production only **[ran]** | Today                                 | 5.0.0                                                        |
+| ---------------------------------- | ------------------------------------- | ------------------------------------------------------------ |
+| v5 app                             | 4 packages, 10 MB (core alone 9.1 MB) | 2 packages, about 1.3 MB                                     |
+| v4 app, no preset packages         | 73 packages                           | 74 expected, not installed: compat brings core 5, about 1 MB |
+
+## 2. What v5 lacks
+
+Rule used: 5.0.0 needs what v4's templates and examples rely on, or what an app cannot safely run without. The rest waits, because `serve(app, { fallback })` can carry any Express middleware meanwhile.
+
+| Feature                                                   | v5 today                                                                                 | 5.0.0?                                                    | Smallest design                                                                                                                                                                                         | Others                                        |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| **Errors inside middleware** (D1)                         | Broken                                                                                   | **Yes, first**                                            | `next()` resolves with the problem document instead of rejecting                                                                                                                                        | Hono does this                                |
+| **Security headers**                                      | None                                                                                     | **Yes**                                                   | `secureHeaders()` in `micro/middleware`: a fixed object, listed in the template's `createApp()`                                                                                                         | Hono: built in, opt-in. Fastify, Nest: helmet |
+| **CORS**                                                  | None                                                                                     | **Yes**                                                   | `cors({ origin: [...] })`, the RFC's shape. `origin` is required. `"*"` with credentials stops the start                                                                                                | Hono built in; Fastify plugin; Nest option    |
+| **Rate limit**                                            | None, and the handler cannot see the client's address                                    | **Yes, Node**                                             | `rateLimit({ windowMs, max })` in `micro/node`, in memory, answering 429 with `Retry-After`. Needs `ctx.clientAddress` and `serve(app, { trustProxy })`, off by default. On Workers, use the platform's | Fastify, Nest: a package. Hono: third party   |
+| **Shutdown** (D4)                                         | `stop()` exists, nothing calls it on a signal                                            | **Yes**                                                   | `serve()` handles SIGTERM and SIGINT: stop accepting, wait up to 10 s, `app.stop()`                                                                                                                     | Nest opt-in; v4 does it                       |
+| **Express fallback**                                      | Not built                                                                                | **Yes** (4.6.0 item 3)                                    | As in the RFC. Document that `createApp()`'s guards do **not** cover fallback routes                                                                                                                    |                                               |
+| **Env validation**                                        | `env` in the handler is `undefined` on Node unless passed to `serve()`                   | **Yes**: all 16 v4 entry files checked call `loadEnvSync` | `defineEnv(schema)` returns a typed object, or throws EXP4004 naming each variable and never its value. Files are read by Node's `--env-file-if-exists`                                                 | Nest: a package. Hono: none                   |
+| **Logging**                                               | Multi-line `console.error` on a 500 only                                                 | **Yes, small**                                            | In production, one JSON line per unexpected error and one at start. `requestLog()` middleware for access logs. No logger abstraction                                                                    | Fastify: pino. Hono: `logger()`               |
+| **Cookies**                                               | Read only                                                                                | **Yes, small**                                            | `cookie(name, value, options)` returns a `Set-Cookie` value; `HttpOnly`, `Secure`, `SameSite=Lax` by default                                                                                            | Hono: helper. Fastify: plugin                 |
+| **File upload**                                           | Works: a multipart field is a `File` **[ran]**, but one 1 MiB limit covers the whole app | **Yes, small**                                            | A `maxBodySize` route option. Large files: stream `request.body`                                                                                                                                        | Fastify: plugin. Nest: multer                 |
+| **OpenAPI**                                               | CLI and Studio infer schemas from source and traffic                                     | **Yes**                                                   | `describe({ schemas: true })` adds each schema's Standard JSON Schema; `expressots openapi` writes the file. zod 4.6 provides it with no dependency **[ran]**                                           | Fastify, Nest: a package                      |
+| **Database**                                              | Providers with `bootstrap()` / `shutdown()` already fit                                  | **Example only**                                          | Port the Postgres and Prisma examples. v4's in-memory database stays in compat                                                                                                                          | all: none in core                             |
+| **Testing**                                               | `app.handler(new Request())`, `overrides`                                                | **Nothing to build**                                      | v4's `createTestApp` and matchers stay in compat                                                                                                                                                        | Hono: the same                                |
+| **Health checks**                                         | A public route in the template                                                           | **Nothing to build**                                      | Readiness is one more route                                                                                                                                                                             | Nest: a package                               |
+| **Studio**                                                | Map and recording work on Node                                                           | **Done for Node**                                         | Recording inside a Worker stays open, as in the RFC                                                                                                                                                     |                                               |
+| **Workers**                                               | Tested in CI                                                                             | **Done**                                                  | Add `expressots new --target cloudflare` for v5                                                                                                                                                         |                                               |
+| **Bun, Deno**                                             | `app.handler` should work; no CI                                                         | **CI job**                                                | Run micro's suite on both, or do not claim them                                                                                                                                                         | Hono tests both                               |
+| **Lambda**                                                | No adapter                                                                               | Later                                                     | `micro/lambda`. Until then `awsLambdaAdapter` in `adapter-express`                                                                                                                                      | Hono has one                                  |
+| **Static files**                                          | None                                                                                     | Later                                                     | `serveStatic()` in `micro/node`. Until then the fallback, or a CDN                                                                                                                                      |                                               |
+| **Sessions**                                              | None                                                                                     | Later                                                     | An `Authenticator` that reads a cookie; no session store in core                                                                                                                                        |                                               |
+| **WebSockets**                                            | None; v4 has none either **[read]**                                                      | Later                                                     | On Node, `serve()` returns the `Server`, so `ws` attaches to it                                                                                                                                         | Fastify plugin; Nest gateways                 |
+| **Compression, views, lazy modules, content negotiation** | None                                                                                     | No                                                        | Proxy or CDN for compression; compat for the rest                                                                                                                                                       |                                               |
+
+**Speed.** Middleware that sets a header turns micro's light response into a real `Response`. Five headers cost about **25 µs** per request that way, and about **3 µs** when written straight to the light response (39 → 64 against 42 µs) **[ran]**. So `LightResponse.headers` must accept `set`, `append`, `get` and `has` without building a `Response`. That is a Node-only change, adds nothing to a Worker, and speeds up everyone's middleware. Without it, `secureHeaders()` fails test 1.
+
+**Bundle.** The v5 Worker is 16.79 KiB of 17 **[ran]**: 212 bytes left. Middleware an app does not import costs nothing. What must live in the core:
+
+| Change                                                                | gzip, estimated from stand-in code |
+| --------------------------------------------------------------------- | ---------------------------------- |
+| D1                                                                    | about 60 B                         |
+| Default headers inside `createApp()`                                  | about 190 B                        |
+| `maxBodySize` per route, `clientAddress`, `describe({ schemas })`, D2 | not estimated                      |
+
+D1 and default headers together do not fit. That is why headers are a line in the template and not a default ([Q4](#7-questions-for-the-maintainer)).
+
+## 3. Breaking changes
+
+"Upgrade" is `expressots upgrade`, whose design is separate. 5.0.0 needs three things from it: it writes the alias line, it does the rewrites below, and it lists what it did not rewrite. The one-line path does not depend on it, so a late upgrade tool delays the launch message, not the packages.
+
+### For a v4 project that takes the one line
+
+| Change                                                                                     | What handles it                                                                       |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `@expressots/core` is v5                                                                   | Tombstones (EXP1010) name the alias line; Upgrade writes it                           |
+| `adapter-express` needs core as a peer                                                     | Every template already lists core                                                     |
+| An error with no handler answers a problem document in production, not Express's HTML page | Announced in the 4.x changelog. EXP2002 says it today. `setErrorHandler()` still wins |
+| The banner is JSON in production                                                           | An environment variable restores text; log parsers gain                               |
+| `AppFactory` tombstone and `setEngine()` removed, as announced                             | Compile error; `this.Middleware.render()`                                             |
+| Node 20 dropped (end of life since April 2026)                                             | `engines`; `check` says so ([Q3](#7-questions-for-the-maintainer))                    |
+
+### For code that moves to v5
+
+| Change                                                                                                                                   | Silent?                   | What handles it                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------- |
+| **Default status is 200 for every method.** v4: POST 201, PUT / PATCH / DELETE 204 **[ran, read]**                                       | **Yes**                   | Upgrade writes `status` on every such route. The most likely thing to break clients |
+| **No `ETag` or 304** (Express adds them) **[ran]**                                                                                       | **Yes**                   | Upgrade reports it once. Not planned: hashing every body fails test 1               |
+| **`?a[b]=1` is the key `a[b]`**, not a nested object **[ran]**                                                                           | **Yes**, without a schema | Upgrade reports bracket keys it finds; a `query` schema answers 400                 |
+| **A returned string is `text/plain`** (D3; v4 sends HTML)                                                                                | **Yes**                   | Upgrade reports handlers that return strings                                        |
+| **Body limit is 1 MiB**; the "api" preset allowed 10 MB                                                                                  | On large bodies           | 413 names the limit; Upgrade carries the old limit over                             |
+| `@provide(X)` → `@provide()`; same scope                                                                                                 | No                        | Upgrade                                                                             |
+| Constructor `@inject(X)` → `inject(X)` field                                                                                             | No                        | EXP1005 at import **[ran]**; Upgrade                                                |
+| Parameter decorators → the handler's object                                                                                              | No                        | Compile error; Upgrade                                                              |
+| `@Get`, `@Http(n)`, `CreateModule`, `@OnEvent`                                                                                           | No                        | Compile error; Upgrade                                                              |
+| Guard decorators → `guards` in the route's options                                                                                       | No                        | Compile error; Upgrade for built-in guards, report for custom ones                  |
+| `await principal.isInRole()` → plain data; `isAuthenticated()` gone                                                                      | No                        | Compile error for `isAuthenticated()`; the other still works                        |
+| `AppError(message, status, service, options)` → three arguments                                                                          | In JavaScript             | Compile error in TypeScript; Upgrade                                                |
+| `AuthProvider` → `Authenticator`, `undefined` for anonymous                                                                              | No                        | Upgrade reports it: a human must check it                                           |
+| A controller that keeps state on `this`                                                                                                  | At the first write        | It is frozen and throws; Upgrade lists each one                                     |
+| yup and class-validator schemas                                                                                                          | Depends on the library    | Works if it is a Standard Schema; otherwise Upgrade reports it                      |
+| `@response()`, `@next()`, Express middleware, `provideInScope`, permissions, exception filters, views, lazy modules, content negotiation | No                        | No v5 form. Upgrade reports each; it stays on compat behind the fallback            |
+
+`check` should print the rows marked silent as notes while a project has both `adapter-express` and v5 routes.
+
+## 4. The token gap to Express
+
+| 15 runs each **[bench]** | Express   | v5        | Ratio    |
+| ------------------------ | --------- | --------- | -------- |
+| Tokens                   | 1,560,102 | 2,742,164 | 1.76     |
+| Turns                    | 64        | 99        | **1.55** |
+| Tokens per turn          | 24.4k     | 27.7k     | 1.14     |
+| Output tokens            | 35,368    | 47,043    | 1.33     |
+| Cost                     | $1.23     | $1.72     | 1.40     |
+
+At Express's 64 turns, v5 would be 14% above it, not 76%. v5's `AGENTS.md` is 2.7 KB longer (about 0.7k tokens a turn), which explains about 6% of the gap. So **cut turns, not words**.
+
+Suspects, unproven, because transcripts keep only the final answer:
+
+| #   | Suspect                                                                                                                               | Sign in the data                                                                                | Change to try                                                        |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| T1  | `AGENTS.md` describes a route in prose and shows **no code**. Express's shows a whole route. The agent may read `.d.ts` files instead | More turns on 4 of 5 tasks, by median                                                           | One complete controller, with `params`, `body`, a guard and an error |
+| T2  | "Run `check` after a change" is one more turn beside `build` and `test`                                                               | `build-admin-delete`: exactly 8 turns, three times                                              | `npm test` runs `check` first; drop the instruction                  |
+| T3  | Authentication takes a class, `createApp()` options, a guard and a module                                                             | The guard tasks cost most: 8.7 turns against 5.3, 3.3 files against 1.7 (`build-api-key-guard`) | `authenticate` also accepts a plain function                         |
+| T4  | One controller needs its own module file                                                                                              | `build-admin-delete`: 6.3 files against 5.7                                                     | `createApp([UserModule, HealthController])`                          |
+| T5  | Every handler states its type twice, and a mismatch starts with TS1241                                                                | Output tokens +33%                                                                              | A helper type, the RFC's own follow-up                               |
+| T6  | The model knows Express and not v5                                                                                                    | `build-audit-log`, with the least new API, is level (103k against 98k)                          | Only time and public code fix this                                   |
+
+**Measure first, in this order:**
+
+1. The harness records each turn's tool name and target (file or command, no contents). Label turns as read, `node_modules` read, edit, check, build / test or fix. Rerun v5 and Express.
+2. Fix the harness's cache by commit, as the 22 December report asks.
+3. Change one thing at a time: T1, T2, then T3 and T4. Five rounds of five tasks cost about $3 per variant at the prices above. Keep a change only if the ranges of turns do not overlap or it wins on four of five tasks.
+4. Add Hono and NestJS, a second agent, and a task that Express fails.
+
+**Target for 5.0.0:** within 25% of Express, proposed. It decides the wording, not the release.
+
+### What the launch may claim
+
+| Claim                                                                  | Status                                                                                                              |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| "54% fewer agent tokens than ExpressoTS 4.4"                           | **Yes** **[bench]**: one agent, one model, five tasks. Say so                                                       |
+| "v5 passed 15 of 15 tasks; 4.4.1 failed 2, both only in the built app" | **Yes** **[bench]**                                                                                                 |
+| "No third-party runtime dependencies"                                  | **Yes, once core is split.** Today `reflect-metadata` is one                                                        |
+| "A handler that disagrees with its route's schemas does not compile"   | **Yes**, with standard decorators. Not the RFC's "a wrong program does not compile"                                 |
+| "The structure of NestJS at the speed of Fastify"                      | **Not yet.** The RFC has micro at 29.3 / 43.9 µs against Fastify's 25.1 / 35.9, and v5 is not in the HTTP benchmark |
+| "A guarded route at or below Hono"                                     | **Not yet.** "About what Hono costs" is in a changeset, not in the benchmark                                        |
+| "The fewest agent tokens"                                              | **No**                                                                                                              |
+
+## 5. Security defaults
+
+| Topic           | Settled (RFC, code)                                                                                                            | Proposed for 5.0.0                                                                                                                                                                                                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Deny by default | `guards: [requireAuth()]` in the template; `public: true` opens a route; guards with no authenticator stop the start (EXP1007) | Keep it in the template. As a framework default, a first hello-world would fail with EXP1007. `check` lists unguarded write routes, also when the app has no authenticator                                                                                                |
+| Refusals        | 401 with `WWW-Authenticate`, `no-store`, no role names, guards before schemas                                                  | No change                                                                                                                                                                                                                                                                 |
+| Caller          | Plain data; `undefined` when anonymous                                                                                         | No change                                                                                                                                                                                                                                                                 |
+| Errors          | Problem documents; no detail in production; values never echoed                                                                | Fix D2: one environment rule, micro's                                                                                                                                                                                                                                     |
+| Headers         | Nothing                                                                                                                        | `secureHeaders()` in the template: `nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`. A handler's own header wins. HSTS and CSP are opt-in: the first belongs to whoever ends TLS, the second to HTML |
+| CORS            | `middleware: [cors()]`                                                                                                         | Off unless asked for. `origin` is required, never reflected. `"*"` with `credentials: true` stops the start (EXP4005)                                                                                                                                                     |
+| Body limit      | 1 MiB, then 413 (Fastify has the same)                                                                                         | Keep it; raise it per route                                                                                                                                                                                                                                               |
+| Strings         | "Sent as text"                                                                                                                 | `text/plain` (D3). HTML takes a `Response`                                                                                                                                                                                                                                |
+| Client address  | Nothing                                                                                                                        | The socket's. `X-Forwarded-For` counts only with `trustProxy`                                                                                                                                                                                                             |
+| Cookies         | Nothing                                                                                                                        | `HttpOnly`, `Secure`, `SameSite=Lax`                                                                                                                                                                                                                                      |
+| Fallback        | Nothing                                                                                                                        | `check` warns that guards do not cover it                                                                                                                                                                                                                                 |
+
+## 6. Plan
+
+One row is one PR. PRs 1 to 5 and 7 can go into 4.6.0, since the preview is not released.
+
+| #     | PR                                                                                                                                                                                | Needs                | Blocked on          |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | ------------------- |
+| 1     | micro: errors are answered inside the chain (D1)                                                                                                                                  |                      | nothing             |
+| 2     | core/next: one environment rule (D2)                                                                                                                                              |                      | nothing             |
+| 3     | micro/node: headers on the light response without a `Response`                                                                                                                    |                      | nothing             |
+| 4     | micro/node: `serve()` handles signals (D4)                                                                                                                                        |                      | nothing             |
+| 5     | micro/node: `serve(app, { fallback })`                                                                                                                                            |                      | nothing             |
+| 6     | Withdrawn from this plan; tracked separately                                                                                                                                      |                      |                     |
+| 7     | Returned strings are `text/plain` (D3)                                                                                                                                            |                      | Q6                  |
+| 8     | benchmark repo: record tool calls; v5 in the HTTP suite                                                                                                                           |                      | nothing             |
+| –     | **Release 4.6.0**                                                                                                                                                                 | 1–5, 7, its own gate | maintainer          |
+| 9     | `micro/middleware`: `secureHeaders()`, `cors()`                                                                                                                                   | 1, 3                 | Q4                  |
+| 10    | `clientAddress`, `trustProxy`, `rateLimit()`                                                                                                                                      | 1                    |                     |
+| 11    | JSON error and start lines, `requestLog()`                                                                                                                                        | 1                    |                     |
+| 12    | `maxBodySize` per route; `cookie()`                                                                                                                                               |                      | Q4 if over the gate |
+| 13    | `defineEnv()` (EXP4004)                                                                                                                                                           |                      |                     |
+| 14    | `describe({ schemas })` and `expressots openapi` for v5                                                                                                                           |                      | Q4 if over the gate |
+| 15    | T1–T4, one PR each, each with its benchmark result                                                                                                                                | 8                    | Q7                  |
+| 16    | CI: micro's suite on Bun and Deno                                                                                                                                                 |                      |                     |
+| 17    | Create `@expressots/compat`: file moves only                                                                                                                                      | 4.6.0                | Q1                  |
+| 18    | Flip core: root exports v5, tombstones, `adapter-express` peer. CI builds example 01 through the alias on npm, pnpm, Yarn and Bun                                                 | 17                   | Q1, Q3              |
+| 19    | compat / adapter: problem documents and JSON banner in production; announced removals                                                                                             | 18                   |                     |
+| 20    | CLI: `new` writes v5, `--compat` writes v4, `--preview` stays as an alias. Generators tell v4 from v5 by the `adapter-express` dependency, unless the config says `preview: "v5"` | 18                   |                     |
+| 21    | Templates: application, events and micro on v5; `AGENTS.md`, `llms.txt`, preview flags off the error codes                                                                        | 9–14, 20             |                     |
+| 22–24 | Examples, five per PR: v5 versions; v4 versions kept on the 4.x branch                                                                                                            | 21                   |                     |
+| 25    | `expressots upgrade`, in its own series, tested on the 15 v4 examples                                                                                                             | 5, 18                | its own design      |
+| 26    | Docs site: v5 as current, 4.x as a version, a migration page with section 3's tables                                                                                              | 21                   |                     |
+| –     | **5.0.0-rc**, benchmark run, then **5.0.0**                                                                                                                                       | all                  | Q8                  |
+
+PRs 17 to 24 go on a `v5` branch, so that `main` can still release 4.x. Each PR carries its changeset, tests and docs, and reports µs, KiB and tokens where it touches them.
+
+## 7. Questions for the maintainer
+
+1. **Is it `@expressots/compat` for v4's core only, with `adapter-express` keeping its name?** Recommended: yes. It is what makes the one-line change possible.
+2. **How long is 4.x supported?** Recommended: security and serious bug fixes for 12 months after 5.0.0, and compat through all of 5.x.
+3. **Drop Node 20 in 5.0.0?** Recommended: yes, `>=22`. Node 20 is past its end of life, and a major is the time to do it.
+4. **The bundle gate has 212 bytes left. Should security headers be a framework default, which needs a higher limit?** Recommended: no. Keep 17 KiB and put `secureHeaders()` in the template. If PRs 12 or 14 do not fit, they come back to you with a measurement.
+5. Withdrawn from this sketch; tracked separately.
+6. **Send returned strings as `text/plain`?** Recommended: yes, before 4.6.0 freezes the behaviour. In bare micro too, or the two differ.
+7. **May `authenticate` take a function, and `createApp()` a bare controller (T3, T4)?** Each is a second way to do something. Recommended: only if the benchmark shows fewer turns.
+8. **What gates 5.0.0?** Recommended: 4.6.0 public for at least six weeks; every v4 example builds through the alias; the v5 examples pass; a guarded route at or below Hono in the HTTP benchmark; the token result published whatever it is.
+9. **Which defaults for the rate limit in the template?** v4's preset has 100 requests a minute per client. Recommended: the same number, on sign-in routes only. A global limit surprises people behind one address.
+
+## Appendix: what was run
+
+On this branch, Node 22.24, 8 cores. The scripts were throwaway and are not committed.
+
+| Check            | How                                                                                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Baseline         | `pnpm build` passes; `core/src/next` tests pass with legacy decorators (46). The full suites were not run: no code changed                                        |
+| Bundle           | `pnpm measure` in `packages/micro/test/workerd`: 16.79 KiB gzip, 12.22 KiB minified. Additions were estimated by appending stand-in code to that bundle           |
+| Alias            | Core, compat and adapter packed as trial 5.0.0 tarballs and installed with `file:` in a copy of example 01; `tsc`, start, and one file mixing both APIs           |
+| Install size     | `npm install` of packed tarballs, `du`. The 5.0.0 size is that of the trial core, which still carries v4's `error/` folder                                        |
+| Header cost      | CPU time of the server process per request, load from a second process, four rounds, medians. Rounds differ by up to 12 µs: read 3 and 25 µs as sizes, not digits |
+| D1–D4, defaults  | Requests against a v5 application                                                                                                                                 |
+| Tokens           | Computed from the 45 run files of 22 December                                                                                                                     |
+| Other frameworks | Hono's and Fastify's documentation for header and body-limit defaults; the rest of the "Others" column is from general knowledge                                  |
