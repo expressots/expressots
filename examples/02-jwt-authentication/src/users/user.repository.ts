@@ -15,10 +15,14 @@ export class UserRepository {
     private readonly users = new Map<string, StoredUser>();
 
     constructor() {
+        // No fallback: without a password of its own there is no demo account.
+        const demoPassword = process.env.DEMO_PASSWORD;
+        if (!demoPassword) return;
+
         const seed: StoredUser = {
             id: "u1",
             email: "demo@expressots.dev",
-            passwordHash: bcrypt.hashSync("password123", 10),
+            passwordHash: bcrypt.hashSync(demoPassword, 10),
             roles: ["user"],
             permissions: ["profile:read"],
         };

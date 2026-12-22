@@ -5,7 +5,8 @@ import {
 } from "@expressots/core";
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { App } from "../src/app";
-import { signTestToken, TEST_JWT_SECRET } from "./helpers";
+import { UserRepository } from "../src/users/user.repository";
+import { signTestToken, TEST_DEMO_PASSWORD, TEST_JWT_SECRET } from "./helpers";
 
 setupExpressoTSMatchers();
 
@@ -23,6 +24,16 @@ describe("JWT_SECRET", () => {
     });
 });
 
+describe("DEMO_PASSWORD", () => {
+    it("creates no demo account when it is missing", () => {
+        delete process.env.DEMO_PASSWORD;
+
+        expect(
+            new UserRepository().findByEmail("admin@expressots.dev"),
+        ).toBeUndefined();
+    });
+});
+
 describe("RBAC authorization", () => {
     let testApp: TestAppResult;
 
@@ -31,6 +42,7 @@ describe("RBAC authorization", () => {
             env: {
                 NODE_ENV: "test",
                 JWT_SECRET: TEST_JWT_SECRET,
+                DEMO_PASSWORD: TEST_DEMO_PASSWORD,
             },
             autoCleanup: false,
         });
@@ -38,6 +50,19 @@ describe("RBAC authorization", () => {
 
     afterAll(async () => {
         await testApp.cleanup();
+    });
+
+    it("logs in with the demo admin account", async () => {
+        const response = await testApp.request
+            .post("/api/auth/login")
+            .send({
+                email: "admin@expressots.dev",
+                password: TEST_DEMO_PASSWORD,
+            })
+            .expectStatus(201)
+            .execute();
+
+        expect(response.body.accessToken).toBeDefined();
     });
 
     describe("AdminController @RequireRoles('admin')", () => {

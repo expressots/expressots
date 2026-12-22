@@ -5,7 +5,8 @@ import {
 } from "@expressots/core";
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { App } from "../src/app";
-import { signTestToken, TEST_JWT_SECRET } from "./helpers";
+import { UserRepository } from "../src/users/user.repository";
+import { signTestToken, TEST_DEMO_PASSWORD, TEST_JWT_SECRET } from "./helpers";
 
 setupExpressoTSMatchers();
 
@@ -23,6 +24,16 @@ describe("JWT_SECRET", () => {
     });
 });
 
+describe("DEMO_PASSWORD", () => {
+    it("creates no demo account when it is missing", () => {
+        delete process.env.DEMO_PASSWORD;
+
+        expect(
+            new UserRepository().findByEmail("demo@expressots.dev"),
+        ).toBeUndefined();
+    });
+});
+
 describe("Authentication", () => {
     let testApp: TestAppResult;
 
@@ -31,6 +42,7 @@ describe("Authentication", () => {
             env: {
                 NODE_ENV: "test",
                 JWT_SECRET: TEST_JWT_SECRET,
+                DEMO_PASSWORD: TEST_DEMO_PASSWORD,
             },
             autoCleanup: false,
         });
@@ -58,7 +70,10 @@ describe("Authentication", () => {
     it("logs in with seeded demo user", async () => {
         const response = await testApp.request
             .post("/api/auth/login")
-            .send({ email: "demo@expressots.dev", password: "password123" })
+            .send({
+                email: "demo@expressots.dev",
+                password: TEST_DEMO_PASSWORD,
+            })
             .expectStatus(201)
             .execute();
 
