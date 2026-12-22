@@ -2,6 +2,23 @@
 
 exports[`several modules prints one JSON object, exits 1, and writes nothing 1`] = `
 {
+  "changes": [
+    {
+      "edits": [
+        {
+          "line": 1,
+          "new": "import { createModule } from "@expressots/core/next";",
+          "old": "import { type ContainerModule, CreateModule } from "@expressots/core";",
+        },
+        {
+          "line": 4,
+          "new": "export const WelcomeModule = createModule([WelcomeController]);",
+          "old": "export const WelcomeModule: ContainerModule = CreateModule([WelcomeController]);",
+        },
+      ],
+      "file": "src/welcome/welcome.module.ts",
+    },
+  ],
   "findings": [
     {
       "file": "src/file/file.controller.ts",
@@ -92,6 +109,9 @@ exports[`several modules prints one JSON object, exits 1, and writes nothing 1`]
       ],
       "name": "WelcomeModule",
       "status": "ready",
+      "unfinished": [
+        "src/welcome/welcome.controller.ts",
+      ],
     },
   ],
   "next": [
@@ -133,6 +153,21 @@ CHANGED  src/user/user.controller.ts:20  param-type
 CHANGED  test/app.check.ts:4  v4-test
   This test starts the v4 application with createTestApp(App).
   Fix: Nothing to do in v4. After the upgrade the application is the value \`app\`, not the class App.
+
+What the ready modules become. It compiles:
+
+--- a/src/welcome/welcome.module.ts
++++ b/src/welcome/welcome.module.ts
+@@ -1,4 +1,4 @@
+-import { type ContainerModule, CreateModule } from "@expressots/core";
++import { createModule } from "@expressots/core/next";
+ import { WelcomeController } from "./welcome.controller";
+ 
+-export const WelcomeModule: ContainerModule = CreateModule([WelcomeController]);
++export const WelcomeModule = createModule([WelcomeController]);
+
+Not rewritten yet: routes, guards, interceptors and the application class. They are in
+  src/welcome/welcome.controller.ts
 
 Next: fix what is blocked, then expressots upgrade
 "

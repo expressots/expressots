@@ -12,6 +12,8 @@ export interface Paths {
 	join(...parts: Array<string>): string;
 	dirname(path: string): string;
 	relative(from: string, to: string): string;
+	/** How one source file imports another: `./user/user.handler`. */
+	specifier(from: string, to: string): string;
 	/** Whether a file is below a folder, and not in its `node_modules`. */
 	isInside(folder: string, file: string): boolean;
 }
@@ -28,6 +30,13 @@ export function pathsOf(path: native.PlatformPath): Paths {
 		relative,
 		join: (...parts) => slashes(path.join(...parts)),
 		dirname: (one) => slashes(path.dirname(one)),
+		specifier(from, to) {
+			const inner = relative(path.dirname(from), to).replace(
+				/\.[cm]?tsx?$/,
+				"",
+			);
+			return inner.startsWith("../") ? inner : `./${inner}`;
+		},
 		isInside(folder, file) {
 			const inner = relative(folder, file);
 			return (
@@ -42,4 +51,5 @@ export function pathsOf(path: native.PlatformPath): Paths {
 	};
 }
 
-export const { slashes, join, dirname, relative, isInside } = pathsOf(native);
+export const { slashes, join, dirname, relative, specifier, isInside } =
+	pathsOf(native);

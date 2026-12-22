@@ -178,6 +178,7 @@ describe("several modules", () => {
 					"src/welcome/welcome.controller.ts",
 					"src/welcome/welcome.module.ts",
 				],
+				unfinished: ["src/welcome/welcome.controller.ts"],
 			},
 		]);
 		expect(findings).toEqual([]);

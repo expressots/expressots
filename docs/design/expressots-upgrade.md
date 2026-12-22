@@ -102,7 +102,7 @@ expressots upgrade [modules..]     dry run: what would change, what would not, a
 | Question                          | Recommendation                                                                                                                                          | Reason                                                     |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | Dry by default?                   | Yes                                                                                                                                                     | Security: nothing changes unasked                          |
-| A diff option?                    | No. `--write` needs a clean tree, so `git diff` is the diff                                                                                             | Tokens: one concept less, no diff code                     |
+| A diff option?                    | No option: the dry run always shows the diff of what is ready (`changes` in the JSON)                                                                   | Tokens: one concept less                                   |
 | Granularity                       | Per module, as slices. Never per file: a use case cannot be v5 while a v4 controller injects it                                                         | A file on its own gives an application that does not start |
 | Idempotent?                       | Yes. A class importing from `core/next` is done; only v4 code is read. A second run changes nothing                                                     | The workflow is a loop: run, fix a finding, run again      |
 | Exit codes                        | `0` nothing is left by hand · `1` something is blocked · `2` could not run (no config, core older than 4.6, uncommitted changes, `check` already fails) | CI and agents can branch on it                             |
@@ -160,6 +160,8 @@ Next: expressots upgrade --write
 }
 ```
 
+- `changes` holds what the ready modules become, by file: `{ "file", "edits": [{ "line", "old", "new" }] }`, in whole lines at their v4 numbers. `old` is empty where lines are only added.
+- `unfinished` on a ready module lists the files `changes` leaves part v4. PR 3 and PR 4 empty it.
 - A module's `status` is `ready`, `written`, `blocked` or `v5`.
 - A finding has one of two levels. `blocked`: the module stays on v4. `changed`: rewritten, and a caller may notice.
 - A failure to run is `{ "ok": false, "error": { "name": "UpgradeError", "message", "fix" } }`, as `check --json` does.
@@ -351,6 +353,8 @@ Each message is preceded by its place, and each fix ends with "Then run upgrade 
 `@provide()` means "per request" in both versions. What breaks is something v5 makes once per application (`@onEvent`, guards, interceptors, `@provideSingleton()`) that injects such a class: v4 allowed it, v5 stops with EXP1003. v4's generator marks every use case `@provide`, so this is common.
 
 **Recommendation: write `@provideSingleton()` when it cannot make a difference.** A class qualifies if every field is `inject()` of a class that is itself once per application, or a `readonly` primitive; no method assigns to `this`; it has no constructor code and no base class. The v5 template marks such classes the same way, and each request is 1.1 µs faster with two of them (6.47 to 5.38 µs).
+
+Two cases found while building it also keep `@provide()`, since one instance would answer differently: a primitive whose first value is computed (`readonly id = randomUUID()`), and a class that hands `this` to other code, which could set a field.
 
 Every other provider keeps `@provide()` and is listed:
 
