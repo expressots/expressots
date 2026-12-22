@@ -267,14 +267,6 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
   return bytes;
 }
 
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new HttpError(400, "The request body is not valid JSON.");
-  }
-}
-
 /** Decodes UTF-8. Without `stream` a decode keeps no state, so one serves every request. */
 const utf8 = new TextDecoder();
 
@@ -308,30 +300,35 @@ async function readBody(
   const json = type === "application/json" || type.endsWith("+json");
   const form = type === "application/x-www-form-urlencoded";
 
-  // An adapter decodes text from its own buffers, with no copy.
-  if (direct && (json || form || type.startsWith("text/"))) {
-    const decoded = await direct.text(limit, tooLarge);
-    if (decoded === "") return undefined;
-    return json ? parseJson(decoded) : form ? fieldsOf(new URLSearchParams(decoded)) : decoded;
-  }
+  const textual = json || form || type.startsWith("text/");
+  let text: string;
 
-  const bytes = direct
-    ? await direct.read(limit, tooLarge)
-    : await readBytes(request.body as ReadableStream<Uint8Array>, limit);
-  if (bytes.byteLength === 0) return undefined;
-  // Text is decoded from the bytes: workerd warns that `text()` on a form
-  // body may corrupt it.
-  const text = (): string => utf8.decode(bytes);
-
-  if (json) return parseJson(text());
-  if (form) return fieldsOf(new URLSearchParams(text()));
-  if (type === "multipart/form-data") {
-    return fieldsOf(
-      await new Response(bytes, { headers: { "content-type": contentType } }).formData(),
-    );
+  if (direct && textual) {
+    // An adapter decodes text from its own buffers, with no copy.
+    text = await direct.text(limit, tooLarge);
+    if (text === "") return undefined;
+  } else {
+    const bytes = direct
+      ? await direct.read(limit, tooLarge)
+      : await readBytes(request.body as ReadableStream<Uint8Array>, limit);
+    if (bytes.byteLength === 0) return undefined;
+    if (type === "multipart/form-data") {
+      const headers = { "content-type": contentType };
+      return fieldsOf(await new Response(bytes, { headers }).formData());
+    }
+    if (!textual) return bytes;
+    // Text is decoded from the bytes: workerd warns that `text()` on a form
+    // body may corrupt it.
+    text = utf8.decode(bytes);
   }
-  if (type.startsWith("text/")) return text();
-  return bytes;
+  if (json) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new HttpError(400, "The request body is not valid JSON.");
+    }
+  }
+  return form ? fieldsOf(new URLSearchParams(text)) : text;
 }
 
 function environmentOf(options: MicroOptions): string {
@@ -373,31 +370,20 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
   const index = new RouteIndex();
   let errorHandler: ErrorHandler<TEnv> | undefined;
 
-  const addRoute = (
-    method: Method,
-    path: string,
-    handlers: Array<Middleware<TEnv> | Handler<TEnv>>,
-  ): MicroApp<TEnv> => {
-    const handler = handlers[handlers.length - 1] as Handler<TEnv> | undefined;
-    if (typeof handler !== "function") {
-      throw new TypeError(`Route ${method} ${path} has no handler.`);
-    }
-    const compiled = compilePath(joinPath(prefix, path));
-    stack.push({
-      kind: "route",
-      method,
-      compiled,
-      middleware: handlers.slice(0, -1) as Array<Middleware<TEnv>>,
-      handler,
-    });
-    index.addRoute(stack.length - 1, method, compiled.path);
-    return app;
-  };
-
-  const routeLayers = (): Array<Extract<Layer<TEnv>, { kind: "route" }>> =>
-    stack.filter(
-      (layer): layer is Extract<Layer<TEnv>, { kind: "route" }> => layer.kind === "route",
-    );
+  /** The function that registers routes for a method. */
+  const adder =
+    (method: Method) =>
+    (path: string, ...handlers: Array<Middleware<TEnv> | Handler<TEnv>>): MicroApp<TEnv> => {
+      const handler = handlers.pop() as Handler<TEnv> | undefined;
+      if (typeof handler !== "function") {
+        throw new TypeError(`Route ${method} ${path} has no handler.`);
+      }
+      const compiled = compilePath(joinPath(prefix, path));
+      const middleware = handlers as Array<Middleware<TEnv>>;
+      stack.push({ kind: "route", method, compiled, middleware, handler });
+      index.addRoute(stack.length - 1, method, compiled.path);
+      return app;
+    };
 
   const notFound = (method: string, pathname: string): Response => {
     const problem: ProblemDocument = {
@@ -418,9 +404,13 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
 
   /** An OPTIONS request no route answers: the methods its path has, as Express answers it. */
   const allowed = (pathname: string): Response | undefined => {
-    const methods = routeLayers()
-      .filter((layer) => layer.compiled.regex.test(pathname))
-      .flatMap(({ method }) => (method === "GET" ? [method, "HEAD"] : method));
+    const methods = stack.flatMap((layer) =>
+      layer.kind === "route" && layer.compiled.regex.test(pathname)
+        ? layer.method === "GET"
+          ? ["GET", "HEAD"]
+          : layer.method
+        : [],
+    );
     const allow = [...new Set(methods)].join(",");
     return allow
       ? new Response(allow, { headers: { allow, "content-type": "text/plain; charset=utf-8" } })
@@ -522,11 +512,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
   };
 
   const app: MicroApp<TEnv> = {
-    get: (path, ...handlers) => addRoute("GET", path, handlers),
-    post: (path, ...handlers) => addRoute("POST", path, handlers),
-    put: (path, ...handlers) => addRoute("PUT", path, handlers),
-    patch: (path, ...handlers) => addRoute("PATCH", path, handlers),
-    delete: (path, ...handlers) => addRoute("DELETE", path, handlers),
+    get: adder("GET"),
+    post: adder("POST"),
+    put: adder("PUT"),
+    patch: adder("PATCH"),
+    delete: adder("DELETE"),
 
     use(...args: Array<string | Middleware<TEnv>>) {
       const mount = typeof args[0] === "string" ? joinPath(args.shift() as string, "") : "/";
@@ -544,7 +534,10 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       return app;
     },
 
-    routes: () => routeLayers().map(({ method, compiled }) => ({ method, path: compiled.path })),
+    routes: () =>
+      stack.flatMap((layer) =>
+        layer.kind === "route" ? { method: layer.method, path: layer.compiled.path } : [],
+      ),
 
     handler,
   };

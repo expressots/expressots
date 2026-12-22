@@ -159,68 +159,44 @@ export function suggestRoutes(
   const requested = normalize(pathname);
   const found: Array<RouteSuggestion> = [];
   const seen = new Set<string>();
+  const suggest = (path: string, own: string, similarity: number, reason: string): void => {
+    found.push({ method: own, path, similarity, reason });
+  };
 
-  for (const route of routes) {
-    const candidate = normalize(route.path);
+  for (const { method: own, path } of routes) {
+    const candidate = normalize(path);
     const longest = Math.max(requested.length, candidate.length);
     const similarity = longest === 0 ? 1 : 1 - levenshtein(requested, candidate) / longest;
     if (similarity < 0.3) continue;
-
-    let reason: string;
-    if (candidate === requested && route.method !== method) {
-      reason = `Route exists but method is ${route.method} (you used ${method})`;
-    } else if (similarity >= 0.8) {
-      reason = "Very similar route";
-    } else if (similarity >= 0.6) {
-      reason = "Similar route";
-    } else if (route.path.startsWith(pathname)) {
-      reason = "Route starts with this path";
-    } else {
-      reason = "Possible match";
-    }
-    seen.add(`${route.method} ${route.path}`);
-    found.push({
-      method: route.method,
-      path: route.path,
-      similarity: Math.round(similarity * 100),
-      reason,
-    });
+    seen.add(`${own} ${path}`);
+    suggest(
+      path,
+      own,
+      Math.round(similarity * 100),
+      candidate === requested && own !== method
+        ? `Route exists but method is ${own} (you used ${method})`
+        : similarity >= 0.8
+          ? "Very similar route"
+          : similarity >= 0.6
+            ? "Similar route"
+            : path.startsWith(pathname)
+              ? "Route starts with this path"
+              : "Possible match",
+    );
   }
 
   found.sort((a, b) => b.similarity - a.similarity);
 
   const prefix = pathname.replace(/\/$/, "") || "/";
-  for (const route of routes) {
-    if (!seen.has(`${route.method} ${route.path}`) && route.path.startsWith(prefix)) {
-      found.push({
-        method: route.method,
-        path: route.path,
-        similarity: 50,
-        reason: "Route starts with this path",
-      });
-    }
+  for (const { method: own, path } of routes) {
+    if (!seen.has(`${own} ${path}`) && path.startsWith(prefix))
+      suggest(path, own, 50, "Route starts with this path");
   }
   return found.slice(0, 3);
 }
 
 /** The methods a route can have; HEAD is answered by GET routes. */
 const ROUTE_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
-
-/**
- * The literal segments a route path starts with, lowercased: a request can
- * match the path only when its own first segments are these. Stops at a
- * parameter, a wildcard, or a segment with characters other than printable
- * ASCII, whose case-insensitive match a lowercase compare might not mirror.
- */
-function literalPrefix(path: string): Array<string> {
-  const literal: Array<string> = [];
-  for (const segment of path.split("/")) {
-    if (segment === "") continue;
-    if (segment.startsWith("*") || segment.includes(":") || !/^[\x20-\x7e]+$/.test(segment)) break;
-    literal.push(segment.toLowerCase());
-  }
-  return literal;
-}
 
 interface IndexNode {
   children: Map<string, IndexNode>;
@@ -251,9 +227,19 @@ export class RouteIndex {
   readonly #middleware: Array<number> = [];
   readonly #nodes: Array<IndexNode> = [this.#root];
 
+  /**
+   * Put a route under the literal segments its path starts with, lowercased:
+   * a request can match the path only when its own first segments are these.
+   */
   addRoute(at: number, method: string, path: string): void {
     let node = this.#root;
-    for (const segment of literalPrefix(path)) {
+    for (const part of path.split("/")) {
+      if (part === "") continue;
+      // Stops at a parameter, a wildcard, or a segment with characters other
+      // than printable ASCII, whose case-insensitive match a lowercase
+      // compare might not mirror.
+      if (part.startsWith("*") || part.includes(":") || !/^[\x20-\x7e]+$/.test(part)) break;
+      const segment = part.toLowerCase();
       let child = node.children.get(segment);
       if (!child) {
         child = indexNode(node);
