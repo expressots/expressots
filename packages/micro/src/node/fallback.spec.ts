@@ -410,22 +410,25 @@ describe("serve() and what stops the fallback", () => {
     steps.push(words);
     throw new Error(words);
   };
-  const closed = async (on: Server): Promise<void> => {
+  /** Close, and wait for that many steps, not for a time: a busy machine takes longer. */
+  const closed = async (on: Server, count: number): Promise<void> => {
     await new Promise((resolve) => on.close(resolve));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    while (steps.length < count) await new Promise((resolve) => setTimeout(resolve, 5));
+    // What follows the last step, a report or a step too many, needs no timer.
+    await new Promise((resolve) => setImmediate(resolve));
   };
 
   beforeEach(() => (steps = []));
 
   it("stops the application, then the fallback, once, when the server closes", async () => {
-    await closed(await serve(app(), { ...options, fallback: fallback() }));
+    await closed(await serve(app(), { ...options, fallback: fallback() }), 2);
     expect(steps).toEqual(["v5", "v4"]);
   });
 
   it("stops the fallback when the application's stop() rejects, and reports both", async () => {
     const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
     const stops = { ...options, fallback: fallback(fails("v4 fails")) };
-    await closed(await serve(app({ stop: fails("v5 fails") }), stops));
+    await closed(await serve(app({ stop: fails("v5 fails") }), stops), 2);
     const said = error.mock.calls.map(([words]) => words);
     error.mockRestore();
     expect(steps).toEqual(["v5 fails", "v4 fails"]);
@@ -436,7 +439,7 @@ describe("serve() and what stops the fallback", () => {
   });
 
   it("stops the fallback of an application given as its handler alone", async () => {
-    await closed(await serve(micro().handler, { ...options, fallback: fallback() }));
+    await closed(await serve(micro().handler, { ...options, fallback: fallback() }), 1);
     expect(steps).toEqual(["v4"]);
   });
 
@@ -462,7 +465,7 @@ describe("serve() and what stops the fallback", () => {
     const own = Object.assign<Fallback, object>((_, res) => void res.end(), {
       stop: () => steps.push("its own"),
     });
-    await closed(await serve(app(), { ...options, fallback: own }));
+    await closed(await serve(app(), { ...options, fallback: own }), 1);
     expect(steps).toEqual(["v5"]);
   });
 });
