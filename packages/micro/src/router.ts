@@ -221,23 +221,29 @@ const indexNode = (parent: IndexNode | undefined): IndexNode => ({
  * and only routes on that walk can match. The answer keeps the stack's
  * order and every middleware layer, so the first route that matches is the
  * one it always was, and the route's regular expression still decides.
+ *
+ * (Its members are described here because an unminified bundle ships
+ * comments inside a class.)
+ *
+ * - `addRoute()` puts a route under the literal segments its path starts
+ *   with, lowercased: a request can match the path only when its own first
+ *   segments are these. They stop at a parameter, a wildcard, or a segment
+ *   with characters other than printable ASCII, whose case-insensitive match
+ *   a lowercase compare might not mirror.
+ * - `candidates()` gives the stack positions to try for a request, in stack
+ *   order.
+ * - `#forget()`: a route or middleware added after requests came in changes
+ *   every list.
  */
 export class RouteIndex {
   readonly #root = indexNode(undefined);
   readonly #middleware: Array<number> = [];
   readonly #nodes: Array<IndexNode> = [this.#root];
 
-  /**
-   * Put a route under the literal segments its path starts with, lowercased:
-   * a request can match the path only when its own first segments are these.
-   */
   addRoute(at: number, method: string, path: string): void {
     let node = this.#root;
     for (const part of path.split("/")) {
       if (part === "") continue;
-      // Stops at a parameter, a wildcard, or a segment with characters other
-      // than printable ASCII, whose case-insensitive match a lowercase
-      // compare might not mirror.
       if (part.startsWith("*") || part.includes(":") || !/^[\x20-\x7e]+$/.test(part)) break;
       const segment = part.toLowerCase();
       let child = node.children.get(segment);
@@ -257,7 +263,6 @@ export class RouteIndex {
     this.#forget();
   }
 
-  /** The stack positions to try for a request, in stack order. */
   candidates(method: string, pathname: string): Array<number> {
     let node = this.#root;
     let start = 1;
@@ -285,7 +290,6 @@ export class RouteIndex {
     return list;
   }
 
-  /** A route or middleware added after requests came in changes every list. */
   #forget(): void {
     for (const node of this.#nodes) node.lists.clear();
   }

@@ -17,7 +17,6 @@ import {
   isBuiltInGuard,
   principalOf,
   type Authenticator,
-  type Identity,
   type Guard,
   type GuardContext,
   type GuardInput,

@@ -80,26 +80,33 @@ function pathTo(from: Resolution, name: string): Array<string> {
   return [...from.chain.map((link) => link.name), name];
 }
 
-/** Builds and keeps an application's instances. */
+/**
+ * Builds and keeps an application's instances. (Its members are described
+ * here because an unminified bundle ships comments inside a class.)
+ *
+ * - `created`: application-scoped instances in the order they were made,
+ *   dependencies first.
+ * - `edges`: who needs whom, by name.
+ * - `provided`: providers no module lists, found by `@provide()` when first
+ *   injected.
+ * - `get()`: an instance, from outside any creation: `createApp()` asking for
+ *   an application-scoped one, or a request asking with its frame.
+ * - `replace()`: change how a token is made, when `createApp()` settles a
+ *   controller's scope.
+ * - `resolve()`: called by `inject()` and by `get()`.
+ */
 export class Container {
   private readonly records = new Map<Token, ProviderRecord>();
   private readonly singletons = new Map<Token, unknown>();
   private readonly constructing: Array<Token> = [];
-  /** Application-scoped instances in the order they were made: dependencies first. */
   readonly created: Array<unknown> = [];
-  /** Who needs whom, by name. */
   readonly edges = new Map<string, { from: string; to: string }>();
-  /** Providers no module lists, found by `@provide()` when first injected. */
   readonly provided: Array<ProviderRecord> = [];
 
   constructor(records: Iterable<ProviderRecord>) {
     for (const record of records) this.records.set(record.token, record);
   }
 
-  /**
-   * An instance, from outside any creation: `createApp()` asking for an
-   * application-scoped one, or a request asking with its frame.
-   */
   get<T>(token: Token<T>, frame?: Frame): T {
     return this.resolve(
       token,
@@ -108,12 +115,10 @@ export class Container {
     ) as T;
   }
 
-  /** Replace how a token is made: `createApp()` settling a controller's scope. */
   replace(record: ProviderRecord): void {
     this.records.set(record.token, record);
   }
 
-  /** Called by `inject()` and by {@link get}. */
   resolve(token: Token, from: Resolution, optional: boolean): unknown {
     const name = nameOf(token);
     let record = this.records.get(token);
