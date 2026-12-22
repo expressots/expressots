@@ -53,6 +53,7 @@ curl localhost:3000/api/admin/metrics -H "authorization: Bearer $ADMIN_TOKEN"   
 | File                                | What it shows                                                                                                                                  |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/app.ts`                        | `createApp()` with the modules, the authenticator, deny-by-default guards, and an interceptor for every route                                  |
+| `src/env.ts`                        | `defineEnv()`: the environment variables the application needs, checked and typed; it does not start when one is missing or wrong              |
 | `src/users/user.controller.ts`      | `@controller`, `@GET`/`@POST`/`@DELETE` with schemas and guards; the handler's one object; `principal` typed by the route's guard; typed roles |
 | `src/users/create-user.usecase.ts`  | A use case: `@provideSingleton()`, `inject()`, `execute()`, and an event published after the response                                          |
 | `src/users/user.dto.ts`             | The DTOs: zod schemas and the types they give                                                                                                  |
