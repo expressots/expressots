@@ -15,6 +15,35 @@ import { Readable } from "node:stream";
 export type Fallback = (req: IncomingMessage, res: ServerResponse) => void;
 
 /**
+ * Where a fallback carries what stops the application behind it, as the
+ * listener of `AppExpress.getRequestListener()` does. A registered symbol,
+ * not a plain `stop`: applications put a `stop()` of their own on an Express
+ * application, often one that closes a server or ends the process. The
+ * adapter names the same symbol, and neither package needs the other.
+ */
+const STOP = Symbol.for("expressots.micro.stop");
+
+/** Stops a fallback, once; `false` when that failed. */
+export type StopFallback = (signal?: NodeJS.Signals) => Promise<boolean>;
+
+/** What stops a fallback, when it carries that. */
+export function stopperOf(fallback: Fallback | undefined): StopFallback | undefined {
+  const stop = (fallback as { [STOP]?: (signal?: NodeJS.Signals) => unknown } | undefined)?.[STOP];
+  if (!stop) return undefined;
+  const run = async (signal?: NodeJS.Signals): Promise<boolean> => {
+    try {
+      await stop(signal);
+      return true;
+    } catch (error) {
+      console.error("[micro] The fallback did not stop cleanly:", error);
+      return false;
+    }
+  };
+  let stopped: Promise<boolean> | undefined;
+  return (signal) => (stopped ??= run(signal));
+}
+
+/**
  * A target Express reads as another path than the application does: one the
  * `URL` parser rewrites (a dot segment, encoded or not, a backslash, a
  * fragment), or one that ends in two slashes, which Express ignores as it

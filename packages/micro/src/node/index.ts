@@ -19,7 +19,7 @@ import { Readable } from "node:stream";
 import { CLIENT_ADDRESS, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
 import type { FetchHandler } from "../micro.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
-import { handOver, lazyBody, type Fallback } from "./fallback.js";
+import { handOver, lazyBody, stopperOf, type Fallback, type StopFallback } from "./fallback.js";
 import {
   HANDOVER,
   installRequestShim,
@@ -27,7 +27,7 @@ import {
   sentWith,
   type LightResponse,
 } from "./light.js";
-import { checkShutdown, finishOnSignal, type ShutdownOptions } from "./shutdown.js";
+import { checkShutdown, finishOnSignal, stoppingOn, type ShutdownOptions } from "./shutdown.js";
 import { onlyRoutes, startStudio, type StudioOptions } from "./studio.js";
 
 export { clientAddress } from "../adapter-hooks.js";
@@ -87,6 +87,10 @@ export interface NodeHandlerOptions<TEnv = unknown> {
    * route, OPTIONS on a route's path, any case, a trailing slash. A target
    * the two could read as different paths (dot segments, a backslash, a
    * `#`, two slashes at the end) is answered with the 404, not handed over.
+   *
+   * {@link serve} stops the listener of `AppExpress.getRequestListener()`
+   * (ExpressoTS v4) after the application, however the server ends. Pass that
+   * listener itself: a function around it is not stopped.
    */
   fallback?: Fallback;
   /**
@@ -119,8 +123,8 @@ export interface ServeOptions<TEnv = unknown> extends NodeHandlerOptions<TEnv> {
   studio?: boolean | StudioOptions;
   /**
    * On SIGTERM and SIGINT the server stops accepting requests, finishes those
-   * in progress and their `waitUntil()` work, for up to 10 seconds, runs the application's `stop()`, and
-   * ends the process: with status 1 if anything was cut off or failed.
+   * in progress and their `waitUntil()` work, for up to 10 seconds, runs the application's `stop()`,
+   * stops the v4 application given as `fallback`, and ends the process: with status 1 if anything was cut off or failed.
    * `{ timeout }` changes how long; `false` leaves signals to you.
    */
   shutdown?: false | ShutdownOptions;
@@ -199,6 +203,8 @@ async function writeResponse(
  *
  * createServer(toNodeHandler(app)).listen(3000);
  * ```
+ * It has no life cycle: it starts and stops neither the application nor a
+ * `fallback`. Call their `stop()` yourself, or use {@link serve}.
  * @public API
  */
 export function toNodeHandler<TEnv = unknown>(
@@ -339,13 +345,27 @@ function standardHandler<TEnv>(
  * one with `stop()` is stopped after it closes, which SIGTERM and SIGINT make
  * it do once it has answered the requests in progress. With `fallback`, an Express
  * application answers what no route matches, on the same port:
- * `serve(app, { port: 3000, fallback: express })`.
+ * `serve(app, { port: 3000, fallback: express })`. A v4 application is stopped
+ * too, after this one: `fallback: await v4.getRequestListener()`.
  * @returns The listening server, once it listens.
  * @public API
  */
 export async function serve<TEnv = unknown>(
   app: Fetchable<TEnv>,
   options: ServeOptions<TEnv> = {},
+): Promise<Server> {
+  const stopFallback = stopperOf(options.fallback);
+  // The fallback has started already, so whatever fails from here stops it.
+  return start(app, options, stopFallback).catch(async (error) => {
+    await stopFallback?.();
+    throw error;
+  });
+}
+
+async function start<TEnv>(
+  app: Fetchable<TEnv>,
+  options: ServeOptions<TEnv>,
+  stopFallback: StopFallback | undefined,
 ): Promise<Server> {
   type Listed = { routes: () => Array<{ method: string; path: string }> };
   const routes =
@@ -396,23 +416,36 @@ export async function serve<TEnv = unknown>(
   const server = createServer(toNodeHandler(served, options));
   // Once, whichever comes first: the server closed, or a signal's time is up.
   let stopped: Promise<boolean> | undefined;
+  let slow = stopFallback
+    ? "The fallback was not stopped: the application's stop()"
+    : "The application's stop()";
+  // The fallback last, as it started first, and also when the application's stop() failed.
+  const stopBoth = async (): Promise<boolean> => {
+    const clean = await stopApp();
+    if (!stopFallback) return clean;
+    slow = "Stopping the fallback";
+    return (await stopFallback(stoppingOn())) && clean;
+  };
   const stop = (): Promise<boolean> =>
-    (stopped ??= Promise.all([stopApp(), studio?.stop().catch(() => undefined)]).then(
+    (stopped ??= Promise.all([stopBoth(), studio?.stop().catch(() => undefined)]).then(
       ([clean]) => clean,
     ));
   server.once("close", () => void settled().then(stop));
-  return new Promise((resolve, reject) => {
+  return new Promise<Server>((resolve, reject) => {
     server.once("error", (error) => {
       void stop().then(() => reject(error));
     });
     server.listen(Number(options.port ?? 3000), options.hostname, () => {
       server.removeAllListeners("error");
       if (options.shutdown !== false) {
-        finishOnSignal(server, options.shutdown ?? {}, settled, stop);
+        finishOnSignal(server, options.shutdown ?? {}, settled, stop, () => slow);
       }
       const address = server.address();
       if (studio && address && typeof address === "object") studio.listening(address.port);
       resolve(server);
     });
+  }).catch(async (error) => {
+    await stop(); // listen() throws, and emits nothing, for a port that is none
+    throw error;
   });
 }

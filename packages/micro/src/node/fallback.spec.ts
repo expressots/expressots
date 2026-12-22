@@ -7,7 +7,7 @@ import {
 import type { AddressInfo } from "node:net";
 import { micro, type MicroApp } from "../micro";
 import { cors, secureHeaders } from "../middleware";
-import { serve, type Fallback, type ServeOptions } from "./index";
+import { serve, type Fallback, type ServableApp, type ServeOptions } from "./index";
 
 const agentConstructor = jest.fn();
 jest.mock("@expressots/studio-agent", () => ({ StudioAgent: agentConstructor }));
@@ -391,5 +391,78 @@ describe("serve() around a fallback", () => {
     expect(JSON.parse(old.body).body).toBe('{"b":2}');
     await exchange(on, "/users/7", { method: "HEAD" });
     expect(recorded).toEqual(['POST /users/ {"a":1}', "HEAD /users/7 "]);
+  });
+});
+
+describe("serve() and what stops the fallback", () => {
+  const STOP = Symbol.for("expressots.micro.stop");
+  let steps: Array<string>;
+  const options = { port: 0, hostname: "127.0.0.1", studio: false } as const;
+  const fallback = (stop: () => unknown = () => void steps.push("v4")): Fallback =>
+    Object.assign<Fallback, object>((_, res) => void res.end(), { [STOP]: stop });
+  const app = (changes: Partial<ServableApp> = {}): ServableApp => ({
+    handler: micro().handler,
+    stop: () => void steps.push("v5"),
+    ...changes,
+  });
+  const fails = (words: string) => async (): Promise<never> => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    steps.push(words);
+    throw new Error(words);
+  };
+  const closed = async (on: Server): Promise<void> => {
+    await new Promise((resolve) => on.close(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  };
+
+  beforeEach(() => (steps = []));
+
+  it("stops the application, then the fallback, once, when the server closes", async () => {
+    await closed(await serve(app(), { ...options, fallback: fallback() }));
+    expect(steps).toEqual(["v5", "v4"]);
+  });
+
+  it("stops the fallback when the application's stop() rejects, and reports both", async () => {
+    const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const stops = { ...options, fallback: fallback(fails("v4 fails")) };
+    await closed(await serve(app({ stop: fails("v5 fails") }), stops));
+    const said = error.mock.calls.map(([words]) => words);
+    error.mockRestore();
+    expect(steps).toEqual(["v5 fails", "v4 fails"]);
+    expect(said).toEqual([
+      "[micro] The application did not stop cleanly:",
+      "[micro] The fallback did not stop cleanly:",
+    ]);
+  });
+
+  it("stops the fallback of an application given as its handler alone", async () => {
+    await closed(await serve(micro().handler, { ...options, fallback: fallback() }));
+    expect(steps).toEqual(["v4"]);
+  });
+
+  it.each([
+    ["an option is refused", {}, { shutdown: { timeout: -1 } }, "shutdown.timeout", ["v4"]],
+    ["start() fails", { start: fails("no database") }, {}, "no database", ["no database", "v4"]],
+    ["the port is no port", {}, { port: "abc" }, /port/i, ["v5", "v4"]],
+  ])("stops the fallback when %s", async (_, changes, wrong, message, expected) => {
+    const start = serve(app(changes), { ...options, ...wrong, fallback: fallback() });
+    await expect(start).rejects.toThrow(message);
+    expect(steps).toEqual(expected);
+  });
+
+  it("stops the application, then the fallback, once, when the port is taken", async () => {
+    const taken = (server = await serve(micro(), options));
+    const { port } = taken.address() as AddressInfo;
+    const start = serve(app(), { ...options, port, fallback: fallback() });
+    await expect(start).rejects.toThrow(/EADDRINUSE|in use/i);
+    expect(steps).toEqual(["v5", "v4"]);
+  });
+
+  it("leaves alone a stop() of the listener's own", async () => {
+    const own = Object.assign<Fallback, object>((_, res) => void res.end(), {
+      stop: () => steps.push("its own"),
+    });
+    await closed(await serve(app(), { ...options, fallback: own }));
+    expect(steps).toEqual(["v5"]);
   });
 });

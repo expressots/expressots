@@ -14,9 +14,8 @@ language models in its package root, which is also what npm installs:
 Moving from v4 to the v5 preview (`@expressots/core/next`) route by route, on Node:
 `serve(app, { fallback })` from `@expressots/micro/node` hands every request no v5
 route matches to a Node request listener, such as an Express application.
-For an `AppExpress`: `const v4 = new App()`, `fallback: await v4.getRequestListener()`,
-and `serve({ ...app, stop: () => app.stop().finally(() => v4.stop()) }, ...)`, or v4's
-shutdown hooks do not run (`packages/adapter-express/README.md`).
+For an `AppExpress`: `const v4 = new App()`, `fallback: await v4.getRequestListener()`;
+`serve()` stops both, v5 first (`packages/adapter-express/README.md`).
 
 Sign in with Google, GitHub or OpenID Connect on the v5 preview: `createAuth()` from
 `@expressots/auth` (`packages/auth/README.md`).

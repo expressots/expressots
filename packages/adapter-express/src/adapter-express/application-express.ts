@@ -73,6 +73,9 @@ import {
   refreshStudioContainer,
 } from "./studio/index.js";
 
+/** Where `serve()` of `@expressots/micro/node` finds what stops its `fallback`. */
+const STOP = Symbol.for("expressots.micro.stop");
+
 /**
  * Options for `configContainer()`: the container's own, and which
  * controllers the application serves.
@@ -746,8 +749,12 @@ export class AppExpress implements Server.IWebServer {
    * It runs everything `listen()` runs, `postServerInitialization()` and the
    * providers' `bootstrap()` included, and rejects with the same errors. It
    * handles no signal, prints no banner and starts no Studio agent: the
-   * server that calls the listener does. Call {@link stop} when that server
-   * stops, or no shutdown hook of this application runs.
+   * server that calls the listener does.
+   *
+   * `serve()` runs {@link stop} by itself when it ends, after the v5
+   * application's: on a signal, when its server is closed, or when it fails to
+   * start. Give it this listener, not a function around it. With any other
+   * server, `toNodeHandler()` included, call {@link stop} yourself.
    *
    * The application starts once: a second call returns the same listener, a
    * later `listen()` opens a port for it, and after `listen()` this returns
@@ -757,10 +764,7 @@ export class AppExpress implements Server.IWebServer {
    * ```typescript
    * // src/main.ts: `app` is the v5 application, `App` the v4 one
    * const v4 = new App();
-   * const fallback = await v4.getRequestListener();
-   * const stop = () => app.stop().finally(() => v4.stop());
-   *
-   * await serve({ ...app, stop }, { port: 3000, fallback });
+   * await serve(app, { port: 3000, fallback: await v4.getRequestListener() });
    * ```
    * @public API
    */
@@ -779,7 +783,9 @@ export class AppExpress implements Server.IWebServer {
     await this.prepare(false);
     this.displayMiddlewareStartupLogs();
     await this.runStartHooks();
-    return this.app;
+    return Object.assign(this.app, {
+      [STOP]: (signal?: NodeJS.Signals): Promise<void> => this.stop(signal),
+    });
   }
 
   /**
@@ -787,13 +793,14 @@ export class AppExpress implements Server.IWebServer {
    * `serverShutdown()`, then the server, if `listen()` opened one. It is what
    * a signal does after `listen()`, without ending the process, for an
    * application started with {@link getRequestListener}. The hooks run once,
-   * however often it is called, and are given no signal.
+   * however often it is called.
    *
+   * @param signal - The signal that ends the process, for the hooks.
    * @public API
    */
-  public stop(): Promise<void> {
+  public stop(signal?: NodeJS.Signals): Promise<void> {
     this.isShuttingDown = true;
-    return (this.stopping ??= this.handleExit().finally(() => {
+    return (this.stopping ??= this.handleExit(signal).finally(() => {
       this.removeShutdownHandlers();
       this.serverInstance = null;
       this.portlessStart = undefined;

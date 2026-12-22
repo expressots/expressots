@@ -6,10 +6,8 @@
 
 ```ts
 const v4 = new App();
-const fallback = await v4.getRequestListener();
-const stop = () => app.stop().finally(() => v4.stop());
 
-await serve({ ...app, stop }, { port: 3000, fallback });
+await serve(app, { port: 3000, fallback: await v4.getRequestListener() });
 ```
 
 - It opens no port, stops no other process, prints no banner, starts no Studio agent and handles no signal: `serve()` owns those. A start that fails rejects with the error `listen()` gives.

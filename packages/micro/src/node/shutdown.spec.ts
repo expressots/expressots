@@ -153,6 +153,50 @@ describe("serve() on a signal", () => {
     expect(out).toContain(message);
   });
 
+  // The listener of a v4 application, as far as serve() knows one.
+  const v4 = (stop: string): { before: string } => ({
+    before: `const fallback = Object.assign(
+      async (req, res) => { console.log("v4 begun"); await wait(300); res.end("v4"); },
+      { [Symbol.for("expressots.micro.stop")]: async (signal) => { ${stop} console.log("v4 " + signal); } });`,
+  });
+
+  it("answers the fallback's request in progress too, and stops it last, with the signal", async () => {
+    const app = await run("{ fallback }", v4("await wait(50);"));
+    const answers = [answerOf(app.port, "/slow"), answerOf(app.port, "/old")];
+    await app.printed("v4 begun");
+    await app.printed("\nbegun");
+    app.signal();
+    expect(await Promise.all(answers)).toEqual(['{"slow":true}', "v4"]);
+    const { code, out } = await app.ended;
+    expect(out).toMatch(/\nstopped\nv4 SIGTERM\n$/);
+    expect(code).toBe(0);
+  });
+
+  it.each([
+    ["the application's stop() fails", "throw new Error('stuck');", "", "v4 SIGTERM"],
+    ["the fallback's fails", "", "throw new Error('stuck');", "The fallback did not stop cleanly"],
+    [
+      "the fallback's hangs",
+      "",
+      "await wait(9000);",
+      "Stopping the fallback took longer than 300 ms",
+    ],
+    ["both share the time", "await wait(200);", "await wait(200);", "Stopping the fallback took"],
+    [
+      "the application's takes all the time",
+      "await wait(9000);",
+      "",
+      "The fallback was not stopped: the application's stop() took longer than 300 ms",
+    ],
+  ])("exits 1 when %s, and says so", async (_, stop, stopV4, message) => {
+    const app = await run("{ fallback, shutdown: { timeout: 300 } }", { stop, ...v4(stopV4) });
+    app.signal();
+    const { code, out, ms } = await app.ended;
+    expect(out).toContain(message);
+    expect(code).toBe(1);
+    expect(ms).toBeLessThan(4000);
+  });
+
   it("finishes every server of the process before it exits", async () => {
     const app = await run("{}", {
       before: `serve({ handler: app.handler, stop: async () => { await wait(200); console.log("other stopped"); } },
