@@ -150,7 +150,7 @@ export interface MicroOptions {
   /**
    * The environment, which decides what an error response tells. Outside
    * `"production"` a 404 lists the closest routes and an unexpected error's
-   * message is sent. Defaults to `NODE_ENV`. Where it is not set, that is
+   * message is sent, and what is logged is text rather than JSON. Defaults to `NODE_ENV`. Where it is not set, that is
    * `"development"` on Node, Bun and Deno, as in the rest of the framework,
    * and `"production"` on Cloudflare Workers and runtimes with no `process`.
    */

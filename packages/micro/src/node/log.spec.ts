@@ -87,7 +87,9 @@ describe("serve() in production", () => {
       await fetch(`${base}/boom`);
       await fetch(`${base}/late`);
       await fetch(`${base}/bad?token=s3cret`).catch(() => undefined);
-      await raw(app.port(), "/x\x9b31m\x85?token=s3cret");
+      // Node refuses the bytes themselves, and the log keeps the encoded ones encoded.
+      expect(await raw(app.port(), "/x\x9b31m\x85?token=s3cret")).toContain("400 Bad Request");
+      await raw(app.port(), '/x%0A%1B[2J{"level":"info"}?token=s3cret');
       await raw(app.port(), `/${"a".repeat(8000)}`);
       app.child.kill("SIGTERM");
       const { code, out } = await app.ended;
@@ -112,6 +114,8 @@ describe("serve() in production", () => {
           "GET /boom 500",
           "A waitUntil() promise failed",
           "Could not answer GET /bad",
+          "GET /x%0A%1B[2J%7B%22level%22:%22info%22%7D 404".slice(0, 40),
+          `GET /${"a".repeat(35)}`,
         ]),
       );
       expect(lines[1]).toMatchObject({ clientAddress: "127.0.0.1", statusCode: 200 });
