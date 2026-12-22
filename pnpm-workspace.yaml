@@ -11,8 +11,10 @@ onlyBuiltDependencies:
 overrides:
   brace-expansion: ">=5.0.12"
   "@hono/node-server": ">=2.1.6"
-  # express 5.2.1 pins qs below the fix for the arrayLimit bypass
-  "qs": "^6.16.1"
+  # express 5.2.1 pins qs below the fix for the arrayLimit bypass. Keep this
+  # equal to adapter-express's qs range: a lower floor lets express keep an
+  # older copy, and a second qs adds 9 KiB gzip to the Cloudflare Worker.
+  "qs": "^6.17.2"
   # vite's postcss pins nanoid 3.3.16; predictable-ID fix landed in 3.3.18
   "nanoid@3": "^3.3.18"
   # istanbul/read-yaml-file (3.x) and changesets/eslint/cosmiconfig (4.x)
