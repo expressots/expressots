@@ -75,14 +75,15 @@ shell wins.
 
 ### Moving a v4 project to the v5 API
 
-`expressots upgrade` reports which modules of a v4 project can move to
-`@expressots/core/next`, what blocks the rest, and what each ready module
-becomes, as a diff. It writes no file and runs none of the project's code. It
-needs `@expressots/core` 4.6 or later.
+`expressots upgrade` moves a v4 project to `@expressots/core/next`. Alone, it
+shows what each module becomes, as a diff, and what blocks the rest: it writes no
+file and runs none of the project's code. With `--write` it changes the files,
+once every module is ready. It needs `@expressots/core` 4.6 or later.
 
 ```bash
-expressots upgrade                        # every module
+expressots upgrade                        # what would change, for every module
 expressots upgrade UserModule             # one module; the others stay on v4
+expressots upgrade --write                # change the files
 expressots upgrade --without rate-limit   # accept losing middleware v5 does not have
 expressots upgrade --json                 # one JSON object, for CI and agents
 ```
@@ -92,7 +93,7 @@ most fixes are valid v4, so you can make them with your tests still passing.
 `CHANGED` can move, and a caller may notice. In the JSON, `module` is `"*"` when
 a finding concerns every module, and absent when it concerns none.
 
-The diff covers everything but the application class:
+What the code becomes:
 
 | v4                                                                                           | v5                                                                                                            |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -105,6 +106,9 @@ The diff covers everything but the application class:
 | `@validatedBody(S) dto: T`, `@Http(202)`                                                     | `{ body: S, status: 202 }` on the route, and `{ body: dto }: { body: T }`                                     |
 | `@RequireAuthentication()`, `@RequireRoles("admin")`, `@UseGuards(G)`, `@UseInterceptors(I)` | `{ guards: [requireAuth(), requireRoles("admin"), G], interceptors: [I] }`                                    |
 | `IGuard.canActivate()`, `IInterceptor.intercept(context, next)`                              | `Guard.check()` answering true or false, `Interceptor.intercept()` where `next` is a function                 |
+| `class App extends AppExpress` with its hooks                                                | `export const app = createApp([…], { prefix, authenticate, guards, middleware, maxBodySize })`                |
+| `loadEnvSync(); void bootstrap(App);`                                                        | `import "./env";` first, then `void serve(app, { port })`                                                     |
+| `createTestApp(App)`                                                                         | `createTestApp(app)`                                                                                          |
 
 - Path parameters and query values get a schema where the project has zod 3.24 or
   later: `id: number` becomes `z.coerce.number()`, so `/abc` answers 400. A query
@@ -115,23 +119,32 @@ The diff covers everything but the application class:
 - A guard class moves if it reads only the caller and the path. One that reads the
   caller refuses an anonymous one first, with 401. An interceptor class moves if it
   returns what `next.handle()` gives.
-- In an application with an authenticator, each route v4 left open says
-  `public: true`: the upgraded application will deny by default.
+- An application with an authenticator denies by default, with
+  `guards: [requireAuth()]`, and each route v4 left open says `public: true`.
+- `package.json` gets `@expressots/micro` and loses the Express packages nothing
+  imports any more, `tsconfig.json` its legacy decorator settings if nothing needs
+  them, and `expressots.config.ts` gets `preview: "v5"`. Comments and order stay.
 
-The application class is not rewritten yet: do not apply the diff to a file in
-`unfinished` on its own. A module is ready only if the whole project, with the
-diff applied in memory, has no new type error; otherwise `type-error` gives the
-v4 line and TypeScript's message.
+A module is ready only if the whole project, changed in memory, has no new type
+error; otherwise `type-error` gives the v4 line and TypeScript's message.
+
+`--write` asks for every file it changes to be committed in git, and for
+`expressots check` to pass. It then writes, and runs `check` on the result. If that
+fails, or anything stops it, every file goes back byte for byte. It never installs:
+run `npm install` after it, and your tests.
 
 In the JSON, `changes` lists each file's `edits` as whole lines: `line` is the
 v4 line, `old` what goes (empty where lines are only added before it), `new`
-what comes. `unfinished` on a module lists the files `changes` leaves part v4.
+what comes. A file with `created` is new. While a module stays on v4, `unfinished`
+lists the files `changes` leaves part v4: do not apply those on their own. After
+`--write`, `written` lists the files.
 
 Install the project's packages first: `unresolved-import` blocks every module
 while an import leads nowhere, because `upgrade` reads types to find problems.
 
 Exit status: `0` nothing is left to do by hand, `1` something is blocked, `2`
-the command could not run.
+the command could not run, as with uncommitted changes or a failing `check`.
+Whenever it is not `0`, no file has changed.
 
 ## Documentation
 

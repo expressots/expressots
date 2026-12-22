@@ -76,11 +76,11 @@ it("accepts only the losses --without names", () => {
 	expect(rules(findings)).toEqual([
 		"blocked express-middleware",
 		"changed middleware-dropped",
-		"changed express-middleware",
 	]);
 	expect(findings[0].message).toContain("rate limit (60 a minute)");
 	expect(findings[1].message).toContain("helmet");
-	expect(findings[2].message).toContain("CORS. cors()");
+	// "production" has `origin: false`, with which v4 sends no CORS header.
+	expect(JSON.stringify(findings)).not.toContain("CORS");
 });
 
 it("never lets --without take a middleware off a route", () => {

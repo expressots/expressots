@@ -44,8 +44,9 @@ await bootstrap(App); // App extends AppExpress
   modules and who depends on whom, read from source. Needs `@expressots/studio`.
 - `npx expressots upgrade --json` (4.6+): what blocks each module from moving to
   the v5 API (`@expressots/core/next`), each finding with its fix, and in
-  `changes` what the ready ones become. Writes nothing. Do not apply `changes` to
-  a file in `unfinished`: it still holds v4 code, such as the application class.
+  `changes` what the ready ones become. Writes nothing. Once `ok` is true and git
+  is clean, `npx expressots upgrade --write` changes the files, all or none, then
+  run `npm install` and the tests. Status 2: it could not run; `fix` says why.
 - `EXPRESSOTS_LOG=json`: one JSON object per log line in any environment, with
   the framework code as a `code` field.
 
@@ -97,6 +98,15 @@ middleware: [cors({ origin: "https://app.example.com" }), secureHeaders()] })`.
 Options have the names of the `cors` package and helmet. `origin` is required;
 `"*"` allows any site, never with credentials. HSTS and CSP are off until given a
 value: `strictTransportSecurity`, `contentSecurityPolicy`.
+
+## v5 preview: environment variables
+
+`export const env = defineEnv(z.object({ DATABASE_URL: z.url() }))` from
+`@expressots/core/next` returns the typed variables, or stops the start with
+EXP4008, naming each one that is missing or wrong and showing no value. An empty
+variable counts as missing. The schema must be synchronous. On Workers pass the
+bindings second: `defineEnv(schema, env)`, with `env` from `cloudflare:workers`.
+To inject it: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`.
 
 ## v5 preview: rate limit
 
