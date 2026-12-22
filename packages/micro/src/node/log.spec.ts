@@ -6,25 +6,22 @@ import { requestLog } from "../middleware";
 import { serve } from "./index";
 
 // The process's real output, as a log collector reads it: the lines a server
-// writes from its start to SIGTERM. The package runs from its source.
-const ROOT = join(__dirname, "../..");
+// writes from its start to SIGTERM. The processes run the built package, as
+// those of shutdown.spec.ts do: compiling the source in each of them takes
+// longer than a test may on a busy machine.
+const LIB = JSON.stringify(join(__dirname, "../../lib/cjs"));
 const WINDOWS = process.platform === "win32";
-const REGISTER = `
-  const { readFileSync } = require("node:fs"); const ts = require("typescript"); const Module = require("node:module");
-  const find = Module._resolveFilename;
-  Module._resolveFilename = function (name, ...rest) {
-    try { return find.call(this, name, ...rest); }
-    catch (error) { return find.call(this, name.replace(/\\.js$/, ".ts"), ...rest); }
-  };
-  require.extensions[".ts"] = (module, file) => module._compile(ts.transpileModule(readFileSync(file, "utf8"),
-    { compilerOptions: { module: 1, target: 9, esModuleInterop: true } }).outputText, file);
-  const { micro } = require("./src/index.ts");
-  const { requestLog } = require("./src/middleware/index.ts");
-  const { serve } = require("./src/node/index.ts");`;
+
+// Starting a process takes seconds on Windows and on a busy machine.
+jest.setTimeout(20_000);
+
+const REQUIRE = `
+  const { micro } = require(${LIB});
+  const { requestLog } = require(${LIB} + "/middleware");
+  const { serve } = require(${LIB} + "/node");`;
 
 function run(script: string, env: Record<string, string> = {}) {
-  const child = spawn(process.execPath, ["-e", REGISTER + script], {
-    cwd: ROOT,
+  const child = spawn(process.execPath, ["-e", REQUIRE + script], {
     env: { ...process.env, NODE_ENV: "production", ...env },
   });
   let out = "";
@@ -140,12 +137,15 @@ describe("serve() in production", () => {
     expect(code).toBe(1);
   });
 
-  it("leaves a process with handlers of its own alone, and other failures as they are", async () => {
+  it("leaves a process with handlers of its own alone", async () => {
     const own = await run(
       `process.on("unhandledRejection", (e) => console.log("own " + e.message)); serve(micro(), { port: 70000 });`,
     ).ended;
     expect(own.code).toBe(0);
     expect(own.out).toContain("own options.port");
+  });
+
+  it("leaves other failures as they are", async () => {
     const other = await run(
       `serve(micro(), { port: 70000 }).catch(() => undefined); setTimeout(() => Promise.reject(new Error("other")), 50);`,
     ).ended;
