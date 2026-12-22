@@ -1,6 +1,6 @@
 import type { Middleware } from "../micro.js";
 import { checkOptions, optionError } from "./option-error.js";
-import { headerWriter, onResponse } from "./response-headers.js";
+import { headerWriter, type HeaderWriter } from "./response-headers.js";
 
 /**
  * Options of {@link cors}, named as in the `cors` package.
@@ -130,7 +130,7 @@ export function cors(options: CorsOptions): Middleware {
   };
   const exposed = list("exposedHeaders", []);
   if (exposed) shared["access-control-expose-headers"] = exposed;
-  const writerFor = (allowed: string): ReturnType<typeof headerWriter> =>
+  const writerFor = (allowed: string): HeaderWriter =>
     headerWriter({ [ALLOW_ORIGIN]: allowed, ...shared }, vary, ALLOW_ORIGIN);
 
   // One origin gets the same headers whoever asks, so the request's own
@@ -141,7 +141,7 @@ export function cors(options: CorsOptions): Middleware {
   );
   const refused = headerWriter({}, vary);
 
-  return function cors(request, ctx) {
+  return function cors(request, _ctx, next) {
     const asked = only ?? request.headers.get("origin");
     const allowed =
       asked !== null &&
@@ -152,6 +152,6 @@ export function cors(options: CorsOptions): Middleware {
         headers: allowed ? { [ALLOW_ORIGIN]: asked, ...preflight } : { vary: "Origin" },
       });
     }
-    onResponse(ctx, allowed ? (writers.get(asked) ?? writerFor(asked)) : refused);
+    return next().then(allowed ? (writers.get(asked) ?? writerFor(asked)) : refused);
   };
 }

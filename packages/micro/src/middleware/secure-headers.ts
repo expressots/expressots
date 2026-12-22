@@ -1,6 +1,6 @@
 import type { Middleware } from "../micro.js";
 import { checkOptions, optionError } from "./option-error.js";
-import { headerWriter, onResponse } from "./response-headers.js";
+import { headerWriter } from "./response-headers.js";
 
 /**
  * A directive of the content security policy, in camelCase.
@@ -203,8 +203,8 @@ export function secureHeaders(options: SecureHeadersOptions = {}): Middleware {
     }
     headers[header] = value as string;
   }
-  const finish = headerWriter(headers);
-  return function secureHeaders(_request, ctx) {
-    onResponse(ctx, finish);
+  const write = headerWriter(headers);
+  return function secureHeaders(_request, _ctx, next) {
+    return next().then(write);
   };
 }

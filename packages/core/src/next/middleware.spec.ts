@@ -9,6 +9,7 @@ import {
   controller,
   createApp,
   createModule,
+  provideSingleton,
   requireAuth,
   type Authenticator,
   type Identity,
@@ -82,6 +83,58 @@ describe("cors() and secureHeaders() in createApp()", () => {
     expect(response.headers.get("access-control-allow-methods")).toContain(
       "POST",
     );
+  });
+
+  it("cover the 503 of an application that did not start", async () => {
+    const errors = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    @provideSingleton()
+    class Database {
+      bootstrap(): void {
+        throw new Error("refused");
+      }
+    }
+    const broken = createApp(createModule([Database], { name: "Root" }), {
+      environment: "production",
+      middleware: [cors({ origin: ORIGIN }), secureHeaders()],
+    });
+    for (let index = 0; index < 2; index++) {
+      const response = await broken.handler(new Request("https://api.test/"));
+      expect(response.status).toBe(503);
+      expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    }
+    expect(errors).toHaveBeenCalledTimes(1);
+    errors.mockRestore();
+  });
+
+  it("let a middleware of the application's own see an error's response", async () => {
+    const seen: Array<number> = [];
+    const own = createApp([createModule([Orders])], {
+      environment: "production",
+      authenticate: HeaderAuth,
+      guards: [requireAuth()],
+      middleware: [
+        async (_request, _ctx, next) => {
+          const response = await next();
+          seen.push(response.status);
+          response.headers.set("x-request-id", "r1");
+          return response;
+        },
+      ],
+    });
+    for (const [path, method] of [
+      ["/orders/none", "GET"],
+      ["/orders", "POST"],
+      ["/nothing", "GET"],
+    ]) {
+      const response = await own.handler(
+        new Request(`https://api.test${path}`, { method }),
+      );
+      expect(response.headers.get("x-request-id")).toBe("r1");
+    }
+    expect(seen).toEqual([404, 401, 404]);
   });
 
   it("have names in describe()", () => {

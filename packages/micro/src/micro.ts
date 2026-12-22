@@ -7,13 +7,11 @@
 import {
   adapterHooks,
   EXPLAIN_ERROR,
-  FINISH,
   PARSED_URL,
   READ_BODY,
   RESPOND,
   UNMATCHED,
   type AdapterRequest,
-  type FinishedContext,
 } from "./adapter-hooks.js";
 import {
   errorTypeUri,
@@ -87,7 +85,9 @@ export type Handler<TEnv = unknown> = (request: Request, ctx: RouteContext<TEnv>
 /**
  * Middleware. It answers by returning a value, as a handler does, or lets
  * the request go on by returning `next()` (whose response it may change)
- * or by returning nothing.
+ * or by returning nothing. `next()` resolves with the response to an error
+ * thrown further in, as to anything else: it does not reject, so what a
+ * middleware does to a response it does to an error's too.
  * @public API
  */
 export type Middleware<TEnv = unknown> = (
@@ -468,11 +468,17 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       index: number,
       last: () => Promise<Response>,
     ): Promise<Response> => {
-      if (index === middleware.length) return last();
-      let downstream: Promise<Response> | undefined;
-      const next = (): Promise<Response> => (downstream ??= chain(middleware, index + 1, last));
-      const answer = await middleware[index](request, ctx, next);
-      return answer === undefined ? next() : toResponse(answer, hooks);
+      // An error is answered where it is thrown, so the middleware around it
+      // gets the response to it from next(), as it gets any other.
+      try {
+        if (index === middleware.length) return await last();
+        let downstream: Promise<Response> | undefined;
+        const next = (): Promise<Response> => (downstream ??= chain(middleware, index + 1, last));
+        const answer = await middleware[index](request, ctx, next);
+        return answer === undefined ? await next() : toResponse(answer, hooks);
+      } catch (error) {
+        return answerError(error, request, ctx, hooks);
+      }
     };
 
     // The layers this request can reach, in stack order: every middleware
@@ -505,7 +511,6 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     } catch (error) {
       response = await answerError(error, request, ctx, hooks);
     }
-    response = (ctx as FinishedContext)[FINISH]?.(response) ?? response;
     // An adapter with hooks leaves the body out itself.
     if (method === "HEAD" && !hooks && response.body !== null) {
       void response.body.cancel().catch(() => undefined);

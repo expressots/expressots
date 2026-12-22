@@ -312,6 +312,88 @@ describe("micro middleware", () => {
     expect(order).toEqual(["before", "handler", "after"]);
   });
 
+  it("gets the answer to an error from next(), and can change it as any other", async () => {
+    const quiet = console.error;
+    console.error = () => undefined;
+    try {
+      const app = micro({ environment: "production" })
+        .use(async (request, ctx, next) => {
+          const response = await next();
+          response.headers.set("x-seen", String(response.status));
+          return response;
+        })
+        .use("/refused", () => {
+          throw new HttpError(403, "Not you");
+        })
+        .get("/missing", () => {
+          throw new HttpError(404, "No such user");
+        })
+        .get(
+          "/later",
+          () => undefined,
+          async () => {
+            throw new Error("secret");
+          },
+        )
+        .get("/fine", () => ({ ok: true }));
+      for (const [path, status, code] of [
+        ["/refused", 403],
+        ["/missing", 404],
+        ["/later", 500, "EXP2002"],
+        ["/nowhere", 404, "EXP2003"],
+      ] as const) {
+        const response = await call(app, path);
+        expect([path, response.status]).toEqual([path, status]);
+        expect(response.headers.get("x-seen")).toBe(String(status));
+        expect(response.headers.get("content-type")).toContain("application/problem+json");
+        const body = (await response.json()) as { errorCode?: string };
+        expect(body.errorCode).toBe(code);
+        expect(JSON.stringify(body)).not.toContain("secret");
+      }
+      expect((await call(app, "/fine")).headers.get("x-seen")).toBe("200");
+    } finally {
+      console.error = quiet;
+    }
+  });
+
+  it("gets what the error handler answers, which runs once", async () => {
+    let runs = 0;
+    const app = micro()
+      .use(async (request, ctx, next) => {
+        const response = await next();
+        response.headers.set("x-seen", "yes");
+        return response;
+      })
+      .use(() => undefined)
+      .get("/boom", () => {
+        throw new Error("boom");
+      })
+      .setErrorHandler(() => {
+        runs++;
+        return { sorry: true };
+      });
+    const response = await call(app, "/boom");
+    expect(response.headers.get("x-seen")).toBe("yes");
+    expect(await response.json()).toEqual({ sorry: true });
+    expect(runs).toBe(1);
+  });
+
+  it("answers an error thrown after next() in the middleware around it", async () => {
+    const app = micro()
+      .use(async (request, ctx, next) => {
+        const response = await next();
+        response.headers.set("x-seen", String(response.status));
+        return response;
+      })
+      .use(async (request, ctx, next) => {
+        await next();
+        throw new HttpError(409, "Too late");
+      })
+      .get("/", () => ({ ok: true }));
+    const response = await call(app, "/");
+    expect([response.status, response.headers.get("x-seen")]).toEqual([409, "409"]);
+  });
+
   it("answers in place of the route when it returns a value", async () => {
     const app = micro()
       .use("/admin", (request) =>

@@ -770,34 +770,39 @@ export function createApp<Env = unknown>(
       started = true;
     }));
 
-  let reported = false;
+  /**
+   * What answers once bootstrap() has failed: the application's middleware,
+   * so a browser can read the answer, around a 503.
+   */
+  let down: FetchHandler<Env> | undefined;
+  const failed = (error: unknown): FetchHandler<Env> => {
+    console.error(
+      "[expressots] The application did not start: bootstrap() failed.",
+      error,
+    );
+    const message = error instanceof Error ? error.message : String(error);
+    return micro<Env>({ environment: options.environment }).use(
+      ...(options.middleware ?? []),
+      (_request, ctx) =>
+        new Response(
+          problem(
+            undefined,
+            "Service Unavailable",
+            503,
+            `The application did not start${production ? "." : `: ${message}`}`,
+            ctx.url.pathname,
+            "EXP4003",
+          ),
+          { status: 503, headers: { "content-type": PROBLEM_JSON } },
+        ),
+    ).handler;
+  };
   const handler: FetchHandler<Env> = (request, env, ctx) =>
     started
       ? router.handler(request, env, ctx)
       : start().then(
           () => router.handler(request, env, ctx),
-          (error) => {
-            if (!reported) {
-              reported = true;
-              console.error(
-                "[expressots] The application did not start: bootstrap() failed.",
-                error,
-              );
-            }
-            const message =
-              error instanceof Error ? error.message : String(error);
-            return new Response(
-              problem(
-                undefined,
-                "Service Unavailable",
-                503,
-                `The application did not start${production ? "." : `: ${message}`}`,
-                new URL(request.url).pathname,
-                "EXP4003",
-              ),
-              { status: 503, headers: { "content-type": PROBLEM_JSON } },
-            );
-          },
+          (error) => (down ??= failed(error))(request, env, ctx),
         );
 
   // A provider of the module "provide" was found by `@provide()` when first

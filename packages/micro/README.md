@@ -54,7 +54,7 @@ app.use("/admin", (request) => {
 });
 ```
 
-Middleware answers by returning a value, as a handler does, or lets the request go on by returning `next()` or nothing. It runs in the order it was added among the routes, as in Express. Middleware for one route goes before its handler: `app.get("/orders/:id", loadOrder, showOrder)`.
+Middleware answers by returning a value, as a handler does, or lets the request go on by returning `next()` or nothing. `next()` resolves with the response to an error thrown further in, as with any other response, and never rejects: what middleware does to a response, it does to a problem document too. To answer an error differently, use `setErrorHandler()`. Middleware runs in the order it was added among the routes, as in Express. Middleware for one route goes before its handler: `app.get("/orders/:id", loadOrder, showOrder)`.
 
 ### CORS and security headers
 
@@ -68,7 +68,7 @@ app.use(cors({ origin: "https://app.example.com", credentials: true }), secureHe
 // v5: createApp([AppModule], { middleware: [cors({ origin }), secureHeaders()] })
 ```
 
-Add them for the whole application, before the routes. They cover every answer, errors and 404s included, and `cors()` answers the browser's preflight requests, which match no route. What a `fallback` answers keeps its own headers.
+Add them for the whole application, first, before the routes and other middleware. They cover every answer given after them, errors and 404s included, and `cors()` answers the browser's preflight requests, which match no route. What a `fallback` answers keeps its own headers.
 
 **`cors()`** needs an `origin`: without one the application does not start. `"*"`, for any site, has to be written, and never goes with credentials (cookies), so no site can act as a signed-in user. Its options have the names of the `cors` package:
 
