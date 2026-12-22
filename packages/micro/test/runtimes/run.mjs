@@ -77,9 +77,10 @@ if (version.error || version.status !== 0) {
   process.exit(1);
 }
 const running = /\d+\.\d+\.\d+\S*/.exec(version.stdout)?.[0];
-const pinned = new RegExp(`^${runtime} (.+)$`, "m").exec(
-  readFileSync(new URL(".tool-versions", import.meta.url), "utf8"),
-)[1];
+const pinned = readFileSync(new URL(".tool-versions", import.meta.url), "utf8")
+  .split(/\r?\n/)
+  .map((line) => line.split(" "))
+  .find(([name]) => name === runtime)[1];
 
 const started = Date.now();
 const reports = mkdtempSync(join(tmpdir(), "micro-runtimes-"));
