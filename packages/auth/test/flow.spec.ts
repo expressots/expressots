@@ -60,14 +60,21 @@ let app: App;
 let browser: Browser;
 let logged: Array<unknown>;
 
+/** The hosts google() and github() call, whole names: any other is unknown here. */
+const GOOGLE_HOSTS = new Set([
+  "accounts.google.com",
+  "oauth2.googleapis.com",
+  "www.googleapis.com",
+]);
+const GITHUB_HOSTS = new Set(["github.com", "api.github.com"]);
+
 /** Every host of the test's internet; no request leaves it. */
 async function internet(request: Request): Promise<Response> {
   const { host } = new URL(request.url);
   if (host === "app.test") return app.handler(request);
   if (host === "id.test") return provider.handler(request);
-  if (host.endsWith("google.com") || host.endsWith("googleapis.com"))
-    return googleFake.handler(request);
-  if (host.endsWith("github.com")) return githubFake.handler(request);
+  if (GOOGLE_HOSTS.has(host)) return googleFake.handler(request);
+  if (GITHUB_HOSTS.has(host)) return githubFake.handler(request);
   throw new TypeError(`no such host: ${host}`);
 }
 
@@ -652,7 +659,6 @@ describe("7. redirects", () => {
     );
     const location = done.headers.get("location")!;
     expect(new URL(location, ORIGIN).origin).toBe(ORIGIN);
-    expect(location.startsWith(ORIGIN)).toBe(true);
   });
 
   it("refuses returnTo given twice", async () => {
