@@ -344,7 +344,8 @@ export interface LoadEnvSyncOptions {
  * `NODE_ENV` must already be set in the **shell** (or inherited from
  * the process) before `loadEnvSync()` runs. The function reads
  * `process.env.NODE_ENV` to decide which file to load; it does **not**
- * derive the environment from file contents.
+ * derive the environment from file contents. A `NODE_ENV` in a file
+ * applies only when the process was started without one.
  *
  * @param options - See {@link LoadEnvSyncOptions} for all fields.
  *
@@ -399,7 +400,8 @@ export function loadEnvSync(options?: LoadEnvSyncOptions): void {
   }
 
   // Determine current environment
-  const currentEnvironment = process.env.NODE_ENV ?? "development";
+  const shellEnvironment = process.env.NODE_ENV;
+  const currentEnvironment = shellEnvironment ?? "development";
 
   // Determine the file name for current environment
   const envFileName =
@@ -423,8 +425,19 @@ export function loadEnvSync(options?: LoadEnvSyncOptions): void {
     config({ path: envFileName, override: true });
   }
 
+  restoreNodeEnv(shellEnvironment);
+
   // Mark as loaded
   process.env._EXPRESSOTS_ENV_LOADED = "true";
+}
+
+/**
+ * A `NODE_ENV` the process was started with wins over one in a file.
+ * Otherwise the `NODE_ENV=development` of a `.env` turns a production start
+ * into a development one, Studio agent included.
+ */
+function restoreNodeEnv(shellEnvironment: string | undefined): void {
+  if (shellEnvironment) process.env.NODE_ENV = shellEnvironment;
 }
 
 /**
@@ -1033,6 +1046,7 @@ async function loadAndValidateEnvironment(
   }
 
   // 🎯 Local Development: Load from files
+  const shellEnvironment = process.env.NODE_ENV;
   const validateFile = envFileConfig.validateFile ?? true;
   const validateValues =
     envFileConfig.validateValues ?? currentEnvironment === "production";
@@ -1119,6 +1133,8 @@ async function loadAndValidateEnvironment(
     config({ path: envFileName, override: true });
     result.loaded.push(envFileName);
   }
+
+  restoreNodeEnv(shellEnvironment);
 
   // Validate variables have values
   if (
