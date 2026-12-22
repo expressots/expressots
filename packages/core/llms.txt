@@ -106,6 +106,15 @@ value: `strictTransportSecurity`, `contentSecurityPolicy`.
 Behind a proxy pass `serve(app, { trustProxy: 1 })`, the number of proxies, or all
 clients share one limit. `clientAddress(request)` is the caller's IP address.
 
+## v5 preview: logs
+
+In production the framework logs one line of JSON per unexpected error, and at
+the start and stop of `serve()`: `time`, `level`, `severity`, `message`, `error`
+(`name`, `message`, `stack`, `cause`), `method`, `path`. For access logs, put
+`requestLog()` from `@expressots/micro/middleware` first in `middleware`; it never
+logs the query, headers or bodies. `requestLog({ clientAddress: false })` leaves
+the client's address out. There is no logger to inject.
+
 ## Three mistakes to avoid
 
 1. Leaving `@inject` off a constructor parameter. `expressots dev` runs the code
