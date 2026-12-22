@@ -28,6 +28,7 @@ import {
 import { Container, scopeOf } from "./container.js";
 import { EventEmitter, listenersOf } from "./events.js";
 import type { Interceptor, InterceptorInput } from "./interceptors.js";
+import { jsonSchemaOf, type JsonSchema } from "./json-schema.js";
 import type { Bootstrap, Shutdown } from "./lifecycle.js";
 import { problem, send } from "./problem.js";
 import type {
@@ -111,6 +112,8 @@ export interface AppDescription {
     handler: string;
     status: number;
     validates: Array<Part>;
+    /** With `describe({ schemas: true })`: what each schema accepts. */
+    schemas?: Partial<Record<Part, JsonSchema>>;
     scope: "application" | "request";
     /** Every guard that runs, the application's and the controller's first. */
     guards: Array<string>;
@@ -143,8 +146,13 @@ export interface App<Env = unknown> {
   readonly handler: FetchHandler<Env>;
   /** The routes, as micro lists them. */
   routes(): Array<{ method: string; path: string }>;
-  /** The application as data. */
-  describe(): AppDescription;
+  /**
+   * The application as data. With `schemas`, each route also has the JSON
+   * Schema of every part it checks. That holds the values written in the
+   * schemas, defaults and enums: never answer a request with it if one of
+   * them comes from the environment.
+   */
+  describe(options?: { schemas?: boolean }): AppDescription;
   /** Run the providers' `bootstrap()`, once, dependencies first. `serve()` calls it before listening. */
   start(): Promise<void>;
   /** Run the providers' `shutdown()`, in reverse. `serve()` calls it when the server closes. */
@@ -156,6 +164,9 @@ export interface App<Env = unknown> {
  * providers. A function, so printing an application shows no provider's value.
  */
 const PARTS = Symbol.for("expressots.next.parts");
+
+/** What a route can check, in the order `describe()` lists it. */
+const PART_NAMES = ["body", "params", "query", "headers"] as const;
 
 /** A request's headers as a plain object, names in lower case. */
 function headersOf(request: Request): Record<string, string> {
@@ -802,7 +813,9 @@ export function createApp<Env = unknown>(
 
   // A provider of the module "provide" was found by `@provide()` when first
   // injected: no module lists it.
-  const describe = (): AppDescription => ({
+  const describe = ({
+    schemas = false,
+  }: { schemas?: boolean } = {}): AppDescription => ({
     version: 1,
     prefix: options.prefix ?? "",
     modules: [...modules].map((record) => ({
@@ -818,13 +831,19 @@ export function createApp<Env = unknown>(
       controller: entry.name,
       handler: route.name,
       status: route.options.status ?? 200,
-      validates: (["body", "params", "query", "headers"] as const).filter(
-        (part) => route.options[part],
-      ),
+      validates: PART_NAMES.filter((part) => route.options[part]),
       scope: perRequest.has(entry) ? "request" : "application",
       guards: guards.map(labelOf),
       interceptors: interceptors.map(labelOf),
       public: route.options.public === true,
+      ...(schemas && {
+        schemas: Object.fromEntries(
+          PART_NAMES.flatMap((part) => {
+            const schema = route.options[part];
+            return schema ? [[part, jsonSchemaOf(schema)]] : [];
+          }),
+        ),
+      }),
       ...(entry.source ? { source: entry.source } : {}),
     })),
     providers: [

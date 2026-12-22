@@ -1,0 +1,532 @@
+/**
+ * `openapi` in a v5 preview project: the document is built from the
+ * application's describe({ schemas: true }), never from its source.
+ */
+
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+	findSecret,
+	markComputedDefaults,
+	type DescribedRoute,
+} from "../../src/check/v5-schemas";
+import { refusedOption } from "../../src/openapi/v5";
+import {
+	buildV5Document,
+	listIncomplete,
+	toTemplate,
+	type DescribedApp,
+} from "../../src/openapi/v5-document";
+import { diffV5Documents } from "../../src/openapi/v5-drift";
+
+// The end-to-end tests start the CLI, and through it tsx, a few times each.
+jest.setTimeout(90_000);
+
+type Route = DescribedApp["routes"][number];
+
+const route = (over: Partial<Route>): Route => ({
+	method: "GET",
+	path: "/",
+	controller: "UserController",
+	handler: "get",
+	status: 200,
+	validates: Object.keys(over.schemas ?? {}),
+	guards: [],
+	...over,
+});
+
+const INFO = { title: "T", version: "1.0.0" };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const build = (...routes: Array<Route>): any =>
+	buildV5Document({ routes }, INFO);
+
+const text = { type: "string" };
+const object = (properties: Record<string, object>, ...required: string[]) => ({
+	type: "object",
+	properties,
+	required,
+});
+
+describe("paths", () => {
+	it("writes micro's patterns as templates", () => {
+		expect(toTemplate("/users/:id").template).toBe("/users/{0}");
+		const { paths } = build(
+			route({ path: "/files/:name.:ext", handler: "a" }),
+			route({ path: "/static/*rest", handler: "b" }),
+			route({ path: "/v:major/{x}", handler: "c" }),
+		);
+		expect(Object.keys(paths)).toEqual([
+			"/files/{name}.{ext}",
+			"/static/{rest}",
+			"/v{major}/%7Bx%7D",
+		]);
+		expect(paths["/static/{rest}"].get.parameters).toEqual([
+			{
+				name: "rest",
+				in: "path",
+				required: true,
+				description: "The rest of the path, slashes included.",
+				schema: text,
+			},
+		]);
+	});
+
+	it("puts two methods under one path when only a name differs", () => {
+		const { paths } = build(
+			route({ path: "/users/:id" }),
+			route({
+				path: "/users/:userId",
+				method: "DELETE",
+				handler: "remove",
+				schemas: { params: object({ userId: { type: "integer" } }) },
+			}),
+		);
+		expect(Object.keys(paths)).toEqual(["/users/{id}"]);
+		expect(paths["/users/{id}"].delete.parameters).toEqual([
+			{
+				name: "id",
+				in: "path",
+				required: true,
+				schema: { type: "integer" },
+			},
+		]);
+	});
+
+	it("gives a repeated name to its last place, as micro does", () => {
+		const { paths } = build(route({ path: "/a/:id/b/:id" }));
+		expect(Object.keys(paths)).toEqual(["/a/{id_1}/b/{id}"]);
+	});
+
+	it("says which route it cannot show", () => {
+		const document = build(
+			route({ path: "/files/*rest", handler: "all" }),
+			route({ path: "/files/:id", handler: "one" }),
+		);
+		expect(Object.keys(document.paths)).toEqual(["/files/{rest}"]);
+		expect(listIncomplete(document)).toEqual([
+			"/files/{rest}: GET /files/:id is not shown: OpenAPI cannot tell its path from this one.",
+		]);
+	});
+});
+
+describe("operations", () => {
+	it("keeps ids whatever the order, and tells shared names apart", () => {
+		const routes = [
+			route({ path: "/users/:id" }),
+			route({ path: "/admin/users/:id" }),
+			route({
+				path: "/health",
+				controller: "defineController(/health)",
+				handler: "live",
+			}),
+		];
+		const document = build(...routes);
+		expect(JSON.stringify(document)).toBe(
+			JSON.stringify(build(...[...routes].reverse())),
+		);
+		expect(
+			Object.values(
+				document.paths as Record<string, { get: object }>,
+			).map((item) => (item.get as { operationId: string }).operationId),
+		).toEqual([
+			"UserController_get_get_admin_users_id",
+			"health_live",
+			"UserController_get_get_users_id",
+		]);
+	});
+
+	it("declares 400 where validated and 401, 403 where guarded, with no role", () => {
+		const document = build(
+			route({
+				path: "/a",
+				guards: ["requireRoles(root-admin)"],
+				status: 201,
+				schemas: { query: object({ q: text }) },
+			}),
+			route({ path: "/b", handler: "open", status: 204 }),
+		);
+		const { a, b } = {
+			a: document.paths["/a"].get,
+			b: document.paths["/b"].get,
+		};
+		expect(Object.keys(a.responses)).toEqual(["201", "400", "401", "403"]);
+		expect(a["x-guarded"]).toBe(true);
+		expect(a).not.toHaveProperty("security");
+		expect(Object.keys(b.responses)).toEqual(["204"]);
+		expect(b.security).toEqual([]);
+		expect(JSON.stringify(document)).not.toMatch(/root-admin|requireRoles/);
+	});
+
+	it("lists query and header fields, and says what it cannot list", () => {
+		const { paths } = build(
+			route({
+				path: "/a",
+				schemas: {
+					query: {
+						...object(
+							{
+								q: { ...text, description: "Words" },
+								page: text,
+							},
+							"q",
+						),
+						"x-incomplete": "A custom check is not shown.",
+					},
+					headers: object(
+						{ "x-tenant": text, authorization: text },
+						"x-tenant",
+					),
+				},
+			}),
+			route({
+				path: "/b",
+				handler: "either",
+				schemas: { query: { anyOf: [object({ a: text })] } },
+			}),
+		);
+		const { parameters, ...a } = paths["/a"].get;
+		expect(parameters).toEqual([
+			{
+				name: "q",
+				in: "query",
+				description: "Words",
+				required: true,
+				schema: text,
+			},
+			{ name: "page", in: "query", schema: text },
+			{ name: "x-tenant", in: "header", required: true, schema: text },
+		]);
+		expect(a["x-incomplete"]).toEqual({
+			query: "A custom check is not shown.",
+		});
+		expect(paths["/b"].get["x-incomplete"]).toEqual({
+			query: "Its fields cannot be listed one by one.",
+		});
+	});
+
+	it("shows the 204 of a route that declares no status", () => {
+		const statuses = (status: number): Array<string> =>
+			Object.keys(build(route({ status })).paths["/"].get.responses);
+		expect(statuses(200)).toEqual(["200", "204"]);
+		expect(statuses(202)).toEqual(["202"]);
+	});
+
+	it("requires a body unless the schema lets it be left out", () => {
+		const body = object({ name: text }, "name");
+		const { paths } = build(
+			route({ path: "/a", method: "POST", schemas: { body } }),
+			route({
+				path: "/b",
+				method: "POST",
+				handler: "b",
+				schemas: { body: { ...body, "x-optional": true } },
+			}),
+		);
+		expect(paths["/a"].post.requestBody).toEqual({
+			required: true,
+			content: { "application/json": { schema: body } },
+		});
+		expect(paths["/b"].post.requestBody).toEqual({
+			content: { "application/json": { schema: body } },
+		});
+	});
+});
+
+describe("components", () => {
+	const post = (path: string, body: object): Route =>
+		route({
+			path,
+			method: "POST",
+			handler: path.slice(1),
+			schemas: { body: body as Record<string, unknown> },
+		});
+	const ref = (name: string) => ({ $ref: `#/$defs/${name}` });
+
+	it("moves definitions, shares equal ones, and renames the others", () => {
+		const document = build(
+			post("/a", {
+				...ref("User"),
+				$defs: { User: object({ a: text }) },
+			}),
+			post("/b", {
+				...ref("User"),
+				$defs: { User: object({ a: text }) },
+			}),
+			post("/c", {
+				...ref("User"),
+				$defs: { User: object({ c: text }) },
+			}),
+			// A name the document uses itself.
+			post("/d", {
+				...ref("Problem"),
+				$defs: { Problem: object({ d: text }) },
+			}),
+		);
+		const used = (path: string): string =>
+			document.paths[path].post.requestBody.content["application/json"]
+				.schema.$ref;
+		expect(used("/a")).toBe("#/components/schemas/User");
+		expect(used("/b")).toBe(used("/a"));
+		expect(used("/c")).toBe(
+			"#/components/schemas/UserController_c_body_User",
+		);
+		expect(used("/d")).toBe(
+			"#/components/schemas/UserController_d_body_Problem",
+		);
+		expect(document.components.schemas.User).toEqual(object({ a: text }));
+	});
+
+	it("follows a schema that contains itself, and leaves values alone", () => {
+		const document = build(
+			post(
+				"/tree",
+				object({
+					kids: { type: "array", items: { $ref: "#" } },
+					$ref: { type: "string", default: { $ref: "#" } },
+				}),
+			),
+		);
+		const name = "UserController_tree_body";
+		const self = { $ref: `#/components/schemas/${name}` };
+		expect(
+			document.paths["/tree"].post.requestBody.content["application/json"]
+				.schema,
+		).toEqual(self);
+		expect(document.components.schemas[name].properties).toEqual({
+			kids: { type: "array", items: self },
+			$ref: { type: "string", default: { $ref: "#" } },
+		});
+	});
+
+	it("leaves out what nothing refers to", () => {
+		expect(build(route({}))).not.toHaveProperty("components");
+	});
+});
+
+describe("drift", () => {
+	const before = (): Record<string, any> =>
+		// eslint-disable-line
+		build(
+			route({
+				path: "/a",
+				guards: ["g"],
+				schemas: { query: object({}) },
+			}),
+			route({ path: "/b", handler: "b" }),
+		);
+
+	it("ignores info, formatting and what was added by hand", () => {
+		const committed = before();
+		committed.info = { version: "9", title: "Other" };
+		committed.servers = [{ url: "https://api.example.com" }];
+		committed.components.securitySchemes = {
+			bearer: { type: "http", scheme: "bearer" },
+		};
+		committed.paths["/a"].get.security = [{ bearer: [] }];
+		expect(diffV5Documents(committed, before())).toEqual([]);
+	});
+
+	it("names each route that differs, and how", () => {
+		const now = build(
+			route({
+				path: "/a",
+				schemas: { query: object({ q: text }) },
+			}),
+			route({ path: "/c", handler: "c" }),
+		);
+		expect(diffV5Documents(before(), now)).toEqual([
+			"GET /a: responses, x-guarded, parameters, security changed",
+			"GET /b: no longer in the application",
+			"GET /c: not in the document",
+			"components.schemas.Problem: no longer in the application",
+			"components.responses.Forbidden: no longer in the application",
+			"components.responses.Unauthorized: no longer in the application",
+		]);
+	});
+});
+
+describe("what the loader takes out", () => {
+	const described = (schema: object): Array<DescribedRoute> => [
+		{
+			method: "POST",
+			path: "/a",
+			schemas: { body: schema as Record<string, unknown> },
+		},
+	];
+
+	it("marks a default that is computed, and keeps the others", () => {
+		const make = (at: string) =>
+			described({
+				properties: {
+					at: { type: "string", default: at },
+					size: { type: "number", default: 1 },
+					// A field named as the keyword.
+					default: { type: "string", default: at },
+				},
+			});
+		const first = make("10:00:00.001");
+		markComputedDefaults(first, make("10:00:00.011"));
+		const computed = {
+			type: "string",
+			"x-incomplete": "The default is computed for each request.",
+		};
+		expect(first[0].schemas?.body.properties).toEqual({
+			at: computed,
+			size: { type: "number", default: 1 },
+			default: computed,
+		});
+	});
+
+	it("finds a secret from the environment, by its name or as a URL", () => {
+		const env = {
+			API_KEY: "k-123456789",
+			DATABASE: "postgres://app:hunter2@db/app",
+			REGION: "eu-central-1",
+			DB_PASS: "short",
+		};
+		const at = (value: string) =>
+			findSecret(described({ default: value }), env)?.variable;
+		expect(at("Bearer k-123456789")).toBe("API_KEY");
+		expect(at("postgres://app:hunter2@db/app")).toBe("DATABASE");
+		expect(at("eu-central-1")).toBeUndefined();
+		expect(at("short")).toBeUndefined();
+	});
+});
+
+it("refuses the options that only the v4 scanner has", () => {
+	const out = "openapi.json";
+	expect(refusedOption({ out })).toBeUndefined();
+	expect(refusedOption({ out, src: "./src" })).toContain("--app");
+	expect(refusedOption({ out, "global-prefix": "" })).toContain("prefix");
+	expect(refusedOption({ out, "api-version": "2" })).toContain("remove it");
+});
+
+const CLI = path.resolve(__dirname, "../../bin/cli.js");
+const CORE = path.resolve(__dirname, "../../../core");
+const BIN = path.resolve(__dirname, "../../node_modules/.bin");
+
+const APP = `import { z } from "zod";
+import { GET, POST, controller, createApp, createModule, requireRoles } from "@expressots/core/next";
+
+const Create = z.object({ name: z.string(), at: z.string().default(() => new Date().toISOString()) });
+
+@controller("/users")
+class UserController {
+  @GET("/:id", { public: true })
+  get({ params }: { params: Record<string, string> }) { return params; }
+  @POST("/", { body: Create, status: 201, guards: [requireRoles("root-admin")] })
+  create({ body }: { body: z.infer<typeof Create> }) { return body; }
+}
+class Nobody { authenticate() { return undefined; } }
+
+export const app = createApp([createModule([UserController])], { prefix: "/api", authenticate: Nobody });
+`;
+
+describe("expressots openapi, end to end", () => {
+	let dir: string;
+
+	const run = (args: Array<string>, env: Record<string, string> = {}) =>
+		spawnSync(process.execPath, [CLI, "openapi", ...args], {
+			cwd: dir,
+			encoding: "utf8",
+			env: {
+				...process.env,
+				PATH: `${BIN}${path.delimiter}${process.env.PATH ?? ""}`,
+				...env,
+			},
+			timeout: 60_000,
+		});
+	const read = (file: string): string =>
+		fs.readFileSync(path.join(dir, file), "utf8");
+	const edit = (from: string, to: string): void =>
+		fs.writeFileSync(
+			path.join(dir, "src", "app.ts"),
+			read("src/app.ts").replace(from, to),
+		);
+
+	beforeEach(() => {
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-v5-openapi-"));
+		fs.mkdirSync(path.join(dir, "src"));
+		fs.mkdirSync(path.join(dir, "node_modules", "@expressots"), {
+			recursive: true,
+		});
+		fs.symlinkSync(
+			CORE,
+			path.join(dir, "node_modules", "@expressots", "core"),
+			"junction",
+		);
+		fs.symlinkSync(
+			fs.realpathSync(path.join(CORE, "node_modules", "zod")),
+			path.join(dir, "node_modules", "zod"),
+			"junction",
+		);
+		fs.writeFileSync(
+			path.join(dir, "package.json"),
+			`{"name":"v5-openapi","version":"2.1.0","private":true}`,
+		);
+		fs.writeFileSync(
+			path.join(dir, "tsconfig.json"),
+			`{"compilerOptions":{"target":"ES2022","module":"node16","moduleResolution":"node16","strict":true}}`,
+		);
+		fs.writeFileSync(
+			path.join(dir, "expressots.config.ts"),
+			`export default { entryPoint: "main", sourceRoot: "src", scaffoldPattern: "kebab-case", opinionated: true, preview: "v5" };\n`,
+		);
+		fs.writeFileSync(path.join(dir, "src", "app.ts"), APP);
+		fs.writeFileSync(
+			path.join(dir, "src", "main.ts"),
+			`throw new Error("main.ts ran");\n`,
+		);
+	});
+
+	afterEach(() => {
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("writes the same document twice, and fails once a schema changes", () => {
+		const first = run(["--title", "Users"]);
+		expect(first.stderr).toContain(
+			"POST /api/users body.at: The default is computed for each request.",
+		);
+		expect(first.status).toBe(0);
+		const written = read("openapi.json");
+		const document = JSON.parse(written);
+		expect(document.info).toEqual({ title: "Users", version: "2.1.0" });
+		expect(Object.keys(document.paths)).toEqual([
+			"/api/users",
+			"/api/users/{id}",
+		]);
+		expect(written).not.toContain("root-admin");
+
+		const again = run([
+			"--title",
+			"Users",
+			"--fail-on-drift",
+			"openapi.json",
+		]);
+		expect(again.status).toBe(0);
+		expect(read("openapi.json")).toBe(written);
+
+		edit("name: z.string()", "name: z.string().max(9)");
+		const drift = run(["--fail-on-drift", "openapi.json"]);
+		expect(drift.status).toBe(1);
+		expect(drift.stderr).toContain("POST /api/users: requestBody changed");
+		expect(read("openapi.json")).toBe(written);
+	});
+
+	it("writes nothing when a schema holds a secret, and never prints it", () => {
+		edit(
+			"name: z.string()",
+			"name: z.string().default(process.env.API_KEY!)",
+		);
+		const result = run([], { API_KEY: "k-123456789" });
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(
+			"The body schema of POST /api/users holds the value of API_KEY",
+		);
+		expect(result.stdout + result.stderr).not.toContain("k-123456789");
+		expect(fs.existsSync(path.join(dir, "openapi.json"))).toBe(false);
+	});
+});

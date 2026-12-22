@@ -1,0 +1,132 @@
+/**
+ * `openapi` in a v5 project: the document is written from the running
+ * application's description, loaded as `check` and `inspect` load it.
+ * `main.ts` never runs, and `@expressots/studio` is not needed.
+ */
+
+import chalk from "chalk";
+import { mkdirSync, readFileSync, writeFileSync } from "fs";
+import { dirname, resolve } from "path";
+import { describeV5Failure, loadV5App } from "../check/cli";
+import { isObject, type Json } from "./v5-components";
+import {
+	buildV5Document,
+	listIncomplete,
+	type DescribedApp,
+} from "./v5-document";
+import { diffV5Documents } from "./v5-drift";
+
+export interface V5OpenApiOptions {
+	out: string;
+	app?: string;
+	title?: string;
+	"fail-on-drift"?: string;
+	src?: string;
+	"api-version"?: string;
+	"global-prefix"?: string;
+}
+
+/** Why an option of the v4 command means nothing here, if one was given. */
+export function refusedOption(options: V5OpenApiOptions): string | undefined {
+	if (options.src !== undefined)
+		return "--src has no use in a v5 project: the document comes from the application, not from its source.\n  Fix: remove it, or name the file that exports the application with --app.";
+	if (options["global-prefix"] !== undefined)
+		return "--global-prefix has no use in a v5 project: the document has the prefix the application has.\n  Fix: remove it, and set createApp(..., { prefix }).";
+	if (options["api-version"] !== undefined)
+		return "--api-version has no use in a v5 project: v5 routes have no version besides their path.\n  Fix: remove it.";
+	return undefined;
+}
+
+function projectVersion(): string {
+	try {
+		const { version } = JSON.parse(
+			readFileSync(resolve(process.cwd(), "package.json"), "utf8"),
+		) as { version?: string };
+		return version || "0.0.0";
+	} catch {
+		return "0.0.0";
+	}
+}
+
+function readDocument(file: string): Json | string {
+	try {
+		const parsed: unknown = JSON.parse(
+			readFileSync(resolve(process.cwd(), file), "utf8"),
+		);
+		return isObject(parsed) ? parsed : "it is not a JSON object";
+	} catch (error) {
+		return (error as Error).message;
+	}
+}
+
+const failed = (message: string): number => {
+	const [first, ...rest] = message.split("\n");
+	console.error([chalk.red(first), ...rest].join("\n"));
+	return 1;
+};
+
+/** Run the command. Gives the exit status: 1 when nothing was written. */
+export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
+	const refused = refusedOption(options);
+	if (refused) return failed(refused);
+
+	const drift = options["fail-on-drift"];
+	const committed = drift ? readDocument(drift) : undefined;
+	if (typeof committed === "string")
+		return failed(
+			`Could not read ${drift}: ${committed}\n  Fix: write it once with expressots openapi --out ${drift}, and commit it.`,
+		);
+
+	const outcome = await loadV5App("openapi", {
+		app: options.app,
+		showOutput: false,
+	});
+	if (!outcome.ok)
+		return failed(
+			describeV5Failure(outcome)
+				.join("\n")
+				.replace(/^Check failed/, "No document written"),
+		);
+	const app = outcome.description as DescribedApp;
+	if (app.routes.some((route) => route.validates.length && !route.schemas))
+		return failed(
+			"This project's @expressots/core cannot describe its schemas.\n  Fix: upgrade @expressots/core to the version of this CLI.",
+		);
+
+	const document = buildV5Document(app, {
+		title: options.title ?? "ExpressoTS API",
+		version: projectVersion(),
+	});
+	if (committed) {
+		const changes = diffV5Documents(committed, document);
+		if (changes.length > 0)
+			return failed(
+				[
+					`${drift} does not match the application:`,
+					...changes.map((line) => `  ${line}`),
+					`  Fix: run expressots openapi --out ${drift} and commit it, or undo the change to the API.`,
+				].join("\n"),
+			);
+	}
+
+	const out = resolve(process.cwd(), options.out);
+	mkdirSync(dirname(out), { recursive: true });
+	writeFileSync(out, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+	const shown = app.routes.length;
+	console.log(
+		chalk.green(
+			`\u2714 Wrote ${options.out}: ${shown} route${shown === 1 ? "" : "s"}.`,
+		),
+	);
+	const incomplete = listIncomplete(document);
+	if (incomplete.length > 0)
+		console.error(
+			[
+				chalk.yellow(
+					'Marked "x-incomplete", where the schemas do more than JSON Schema can say:',
+				),
+				...incomplete.map((line) => `  ${line}`),
+			].join("\n"),
+		);
+	return 0;
+}
