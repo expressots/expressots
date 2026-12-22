@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -15,6 +16,8 @@ describe("NODE_ENV of the shell and of the .env files", () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-env-"));
     process.chdir(dir);
     delete process.env._EXPRESSOTS_ENV_LOADED;
+    delete process.env.DOTENV_KEY;
+    delete process.env.FROM;
     fs.writeFileSync(".env", "NODE_ENV=development\nFROM=base\n");
     fs.writeFileSync(".env.production", "FROM=production\n");
   });
@@ -45,17 +48,60 @@ describe("NODE_ENV of the shell and of the .env files", () => {
     expect(process.env.FROM).toBe("base");
   });
 
-  it("bootstrap({ envFileConfig }) keeps the shell's", async () => {
-    process.env.NODE_ENV = "production";
-    jest.spyOn(AppFactory, "create").mockRejectedValue(new Error("stop here"));
-    jest.spyOn(console, "error").mockImplementation(() => undefined);
-    jest.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+  // `ciMode` is always given: without it, bootstrap() asks the machine running
+  // the tests whether it is a CI, and a CI reads no .env files.
+  describe("bootstrap({ envFileConfig }) keeps the shell's", () => {
+    async function start(ciMode: boolean): Promise<void> {
+      const stop = new Error("stop here");
+      const create = jest.spyOn(AppFactory, "create").mockRejectedValue(stop);
+      jest.spyOn(console, "error").mockImplementation(() => undefined);
+      jest
+        .spyOn(process, "exit")
+        .mockImplementation((() => undefined) as never);
 
-    await bootstrap(class {} as unknown as new () => IWebServer, {
-      envFileConfig: { validateValues: false },
-    }).catch(() => undefined);
+      await bootstrap(class {} as unknown as new () => IWebServer, {
+        envFileConfig: { ciMode, validateValues: false },
+      }).catch(() => undefined);
 
-    expect(process.env.FROM).toBe("production");
-    expect(process.env.NODE_ENV).toBe("production");
+      // The environment was loaded without an error of its own.
+      expect(create).toHaveBeenCalled();
+    }
+
+    beforeEach(() => {
+      process.env.NODE_ENV = "production";
+    });
+
+    it("when it loads the files", async () => {
+      await start(false);
+
+      expect(process.env.FROM).toBe("production");
+      expect(process.env.NODE_ENV).toBe("production");
+    });
+
+    it("in CI, where it reads no .env files", async () => {
+      await start(true);
+
+      expect(process.env.FROM).toBeUndefined();
+      expect(process.env.NODE_ENV).toBe("production");
+    });
+
+    it("in CI, where it reads an encrypted .env.vault", async () => {
+      const key = crypto.randomBytes(32);
+      const nonce = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv("aes-256-gcm", key, nonce);
+      const vault = Buffer.concat([
+        nonce,
+        cipher.update("NODE_ENV=development\nFROM=vault\n"),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ]).toString("base64");
+      fs.writeFileSync(".env.vault", `DOTENV_VAULT_PRODUCTION="${vault}"\n`);
+      process.env.DOTENV_KEY = `dotenv://:key_${key.toString("hex")}@dotenvx.com/vault/.env.vault?environment=production`;
+
+      await start(true);
+
+      expect(process.env.FROM).toBe("vault");
+      expect(process.env.NODE_ENV).toBe("production");
+    });
   });
 });
