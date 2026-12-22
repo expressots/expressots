@@ -104,6 +104,8 @@ export function defineController<
       }),
   );
   const source = callerLocation();
+  // Its dependencies are a factory provider, so the container creates a
+  // data-style controller as it creates a decorated one.
   const record: ControllerRecord = Object.freeze({
     name,
     prefix,
@@ -111,8 +113,6 @@ export function defineController<
     ...(spec.interceptors?.length
       ? { interceptors: Object.freeze([...spec.interceptors]) }
       : {}),
-    // Its dependencies are a factory provider, so the container creates a
-    // data-style controller as it creates a decorated one.
     provider: Object.freeze({
       token: token(name),
       useFactory: () =>
