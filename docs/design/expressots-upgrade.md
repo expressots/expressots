@@ -40,7 +40,8 @@ Node 22.24, TypeScript 5.9.3, packages built from this branch. The "after" code 
 | `POST` with no status declared                    | 201                                             | 200                                                                                    |
 | `PUT` returning a value, no status declared       | 204, value dropped                              | 200 with the value                                                                     |
 | `status: 204` and a returned value                | 204                                             | 204 on Node; **500** through `app.handler()`                                           |
-| `GET` returning `undefined`                       | **404**                                         | **204** (`null`: 200, `null`)                                                          |
+| `GET` returning `undefined` or `null`             | **404**                                         | **204**; `null`: **200**, `null`                                                       |
+| `POST` returning a string, or nothing             | 201                                             | **200**, or **204**, also with `status: 201`                                           |
 | `@param("id") id: number`                         | number under `tsc`, string under `tsx`          | what the schema gives                                                                  |
 | A counter in a controller field, two requests     | 1, 1 (a controller per request)                 | throws: frozen                                                                         |
 | An array in a controller field, two requests      | not run; new per request, as the counter        | **1, 2**: freezing is shallow, so callers share it                                     |
@@ -186,7 +187,7 @@ echo({ body: payload }: { body: Echo }) {
 
 | v4                                                                 | v5                                                                                                              |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `@Post` with no `@Http`                                            | `status: StatusCode.Created`                                                                                    |
+| `@Post` with no `@Http`                                            | `status: StatusCode.Created`. Returning a string or nothing: `status-default`, since v5 ignores the status then |
 | `@Put`, `@Patch`, `@Delete` with no `@Http`, returning nothing     | nothing to add: 204 in both                                                                                     |
 | The same, returning a value                                        | no status, so 200 with the value. Finding `status-default`                                                      |
 | `@Http(n)`                                                         | `status: n`, left out when `n` is 200. A returned value with 204: no status, and `status-default`               |
@@ -331,7 +332,7 @@ Each message is preceded by its place, and each fix ends with "Then run upgrade 
 | `auth-provider`    | blocked | Guards need an authenticator, and `JwtAuthProvider.getUser()` reads Express's `req`.                       | Write an `Authenticator`: return `{ details, roles }`, or `undefined` for an anonymous caller. `upgrade` passes it to `createApp()`.       |
 | `unvalidated-body` | blocked | `@body() dto: Credentials` is not checked. In v5 a body without a schema is `unknown`.                     | Use `@validatedBody(CredentialsSchema)`. A schema that fits: `z.object({ email: z.string(), password: z.string() })`.                      |
 | `class-schema`     | blocked | `CreateUserDTO` is validated by class-validator, which is not a Standard Schema.                           | Write it as a zod or valibot schema.                                                                                                       |
-| `empty-get`        | blocked | `GET /api/users/:id` can return `undefined`. v4 answers 404, v5 204.                                       | `throw new AppError("No such user", StatusCode.NotFound)`.                                                                                 |
+| `empty-get`        | blocked | `GET /api/users/:id` can return `undefined` or `null`. v4 answers 404, v5 204 or 200.                      | `throw new AppError("No such user", StatusCode.NotFound)`.                                                                                 |
 | `string-token`     | blocked | `@inject("IPermissionService")`: v5 has no string tokens.                                                  | `export const PERMISSIONS = token<IPermissionService>("PERMISSIONS")`, and `{ provide: PERMISSIONS, useClass: ... }` in a module.          |
 | `event-options`    | blocked | `@OnEvent(E, { retry: 3 })`: v5 has only `priority`. Also `@When`, `@OnEvents`, `emitAndWait`, `emitMany`. | Retry inside `handle()` or use a queue; test the condition in `handle()`; one `@onEvent` per event; `await emit()`.                        |
 | `no-v5-form`       | blocked | `@Version("1")` has no v5 form.                                                                            | By name, from a table: `@Version`: put `/v1` in the path. `@RequireOwnership`: check in the service. `@FileUpload`, `@Render`: keep on v4. |
