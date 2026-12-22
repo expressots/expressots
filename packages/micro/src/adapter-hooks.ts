@@ -23,6 +23,13 @@ export const RESPOND = Symbol.for("expressots.micro.respond");
 /** Explain an error the adapter's request object causes, or return it as it is. */
 export const EXPLAIN_ERROR = Symbol.for("expressots.micro.explainError");
 
+/**
+ * Answer a request no route matched instead of the 404: the response, or
+ * `undefined` to leave it to micro. Read from the request itself, so a real
+ * `Request` can carry it alone, and only once no route has matched.
+ */
+export const UNMATCHED = Symbol.for("expressots.micro.unmatched");
+
 /** A body the adapter reads from its source. */
 export interface DirectBody {
   /** The `Content-Type` header, or `""`. */
@@ -41,6 +48,7 @@ export interface AdapterRequest {
   [READ_BODY](): DirectBody | null | undefined;
   [RESPOND](body: string | null, status: number, headers: Record<string, string>): Response;
   [EXPLAIN_ERROR](error: unknown): unknown;
+  [UNMATCHED]?(): Promise<Response> | undefined;
 }
 
 /** The request's hooks, when an adapter that has them built it. */

@@ -8,6 +8,7 @@
  */
 
 import type { FetchHandler } from "../micro.js";
+import { compilePath, type CompiledPath } from "../router.js";
 
 /**
  * Options of the Studio agent, for {@link ServeOptions.studio}.
@@ -114,5 +115,30 @@ export async function startStudio(
     wrap: (handler) => agent.wrapFetch(handler),
     listening: (appPort) => agent.updateRuntimeInfo?.({ appPort }),
     stop: () => agent.stop(),
+  };
+}
+
+/**
+ * A handler that records only the requests a route answers. The others go
+ * to `plain`, their body unread, for `serve()`'s fallback.
+ */
+export function onlyRoutes<TEnv>(
+  routes: (() => Array<{ method: string; path: string }>) | undefined,
+  recorded: FetchHandler<TEnv>,
+  plain: FetchHandler<TEnv>,
+): FetchHandler<TEnv> {
+  const compiled = new Map<string, CompiledPath>();
+  const matches = (path: string, pathname: string): boolean => {
+    let entry = compiled.get(path);
+    if (!entry) compiled.set(path, (entry = compilePath(path)));
+    return entry.regex.test(pathname);
+  };
+  return (request, ...rest) => {
+    const method = request.method === "HEAD" ? "GET" : request.method;
+    const { pathname } = new URL(request.url);
+    const routed = routes?.().some(
+      (route) => route.method === method && matches(route.path, pathname),
+    );
+    return (routed ? recorded : plain)(request, ...rest);
   };
 }

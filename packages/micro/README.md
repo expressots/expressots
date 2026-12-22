@@ -103,6 +103,26 @@ await serve(app, { port: 3000 });
 
 An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened. `toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
 
+`serve(app, { fallback })` hands every request no route matches to another Node request listener, such as an Express application, instead of answering 404. The listener gets Node's own request with its body unread, so the two applications share one process and one port while routes move from one to the other:
+
+```ts
+import express from "express";
+
+const legacy = express();
+legacy.use(express.json());
+legacy.post("/orders", (req, res) => res.status(201).json(req.body));
+
+await serve(app, { port: 3000, fallback: legacy });
+```
+
+- This application's middleware runs first, for every request. It may answer, and it must not read the body of a request it lets through: that is a 500 whose message says so. What `next()` returns for a request the fallback answered carries the status only; changes to it are not sent.
+- OPTIONS on a path that has a route here is answered here, with this application's methods. For CORS, put the middleware in this application, where it answers for both.
+- A path Express could read as another one (`/users/..`, `/users\7`, a raw `#`, two slashes at the end) gets the 404, so it cannot reach an old copy of a route that has moved.
+- If the fallback throws, or returns a promise that rejects, before it has answered, the request is answered with 500 as for a handler.
+- Studio records the requests this application's routes answer, not those handed over.
+
+`toNodeHandler(app, { fallback })` takes it too. WebSocket upgrades are not requests: attach them to the server `serve()` returns.
+
 Handlers on Node get a light request, which builds a full Fetch `Request` only when code needs one, and a value a handler returns is written without building a `Response`. That makes a request two to three times cheaper than building both. `instanceof Request` holds, and so that `new Request(request)` works, the adapter replaces `globalThis.Request` once with a subclass that accepts the light request, as Hono's Node server does. One difference remains: Node's `fetch()` does not take the light request as it is. Pass `request.clone()`, or `new Request(url, request)` to send it to another URL; in development the error says so. `serve(app, { lightweight: false })` builds a full `Request` for every request and changes no global.
 
 **ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, as adapter-express does. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.

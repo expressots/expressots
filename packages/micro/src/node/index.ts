@@ -16,10 +16,20 @@ import {
   type ServerResponse,
 } from "node:http";
 import { Readable } from "node:stream";
+import { UNMATCHED } from "../adapter-hooks.js";
 import type { FetchHandler } from "../micro.js";
-import { installRequestShim, LIGHT_PARTS, NodeRequest, type LightResponse } from "./light.js";
-import { startStudio, type StudioOptions } from "./studio.js";
+import { handOver, lazyBody, type Fallback } from "./fallback.js";
+import {
+  HANDOVER,
+  installRequestShim,
+  LIGHT_PARTS,
+  NodeRequest,
+  sentWith,
+  type LightResponse,
+} from "./light.js";
+import { onlyRoutes, startStudio, type StudioOptions } from "./studio.js";
 
+export type { Fallback } from "./fallback.js";
 export type { StudioOptions } from "./studio.js";
 
 /**
@@ -60,6 +70,20 @@ export interface NodeHandlerOptions<TEnv = unknown> {
    * request and touches no global. Defaults to `true`.
    */
   lightweight?: boolean;
+  /**
+   * Answers every request no route matches, instead of the 404: a Node
+   * request listener, such as an Express application, given Node's own
+   * request with its body unread. It runs where the 404 would be made, so
+   * the application's middleware runs first. Left out, such a request is
+   * answered with the 404 problem document. The application has to be built
+   * with `micro()` or `createApp()`.
+   *
+   * The application keeps what its routes match: HEAD where there is a GET
+   * route, OPTIONS on a route's path, any case, a trailing slash. A target
+   * the two could read as different paths (dot segments, a backslash, a
+   * `#`, two slashes at the end) is answered with the 404, not handed over.
+   */
+  fallback?: Fallback;
 }
 
 /**
@@ -91,7 +115,7 @@ function urlOf(req: IncomingMessage): URL {
   return new URL(target);
 }
 
-function toRequest(req: IncomingMessage, signal: AbortSignal): Request {
+function toRequest(req: IncomingMessage, signal: AbortSignal, lazy: boolean): Request {
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
@@ -100,7 +124,7 @@ function toRequest(req: IncomingMessage, signal: AbortSignal): Request {
   const method = req.method ?? "GET";
   const init: RequestInit & { duplex?: "half" } = { method, headers, signal };
   if (method !== "GET" && method !== "HEAD") {
-    init.body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
+    init.body = lazy ? lazyBody(req) : (Readable.toWeb(req) as ReadableStream<Uint8Array>);
     init.duplex = "half";
   }
   return new Request(urlOf(req), init);
@@ -162,6 +186,7 @@ export function toNodeHandler<TEnv = unknown>(
   const fetch = typeof app === "function" ? app : app.handler;
   if (options.lightweight === false) return standardHandler(fetch, options);
   installRequestShim();
+  const { env, fallback } = options;
   return (req, res) => {
     let url: URL;
     try {
@@ -172,17 +197,48 @@ export function toNodeHandler<TEnv = unknown>(
       return;
     }
     const head = req.method === "HEAD";
-    fetch(new NodeRequest(req, res, url) as unknown as Request, options.env)
+    const request = new NodeRequest(req, res, url, fallback);
+    fetch(request as unknown as Request, env)
       .then((response) => {
-        const parts = (response as unknown as LightResponse)[LIGHT_PARTS];
-        if (!parts) return writeResponse(response, res, head);
-        const [body, status, headers] = parts;
-        if (body !== null) headers["content-length"] = String(Buffer.byteLength(body));
-        res.writeHead(status, headers);
-        res.end(head ? undefined : (body ?? undefined));
+        const handover = request[HANDOVER];
+        return handover
+          ? unlessAnswered(handover, () => writeLight(response, res, head))
+          : writeLight(response, res, head);
       })
-      .catch((error) => fail(error, req, res));
+      .catch((error) => failUnlessAnswered(request[HANDOVER], error, req, res));
   };
+}
+
+/** Write a response, straight from its parts while it is still a light one. */
+function writeLight(response: Response, res: ServerResponse, head: boolean): Promise<void> | void {
+  const parts = (response as unknown as LightResponse)[LIGHT_PARTS];
+  if (!parts) return writeResponse(response, res, head);
+  const [body, status, headers] = parts;
+  if (body !== null) headers["content-length"] = String(Buffer.byteLength(body));
+  res.writeHead(status, headers);
+  res.end(head ? undefined : (body ?? undefined));
+}
+
+/**
+ * For a request the fallback was given: its answer stands, whatever the
+ * application's middleware returned after it. Only when it failed before
+ * answering is the application's response, the error's, written.
+ */
+function unlessAnswered(
+  handover: Promise<Response>,
+  write: () => Promise<void> | void,
+): Promise<void> {
+  return handover.then(() => undefined, write);
+}
+
+function failUnlessAnswered(
+  handover: Promise<Response> | undefined,
+  error: unknown,
+  req: IncomingMessage,
+  res: ServerResponse,
+): void {
+  if (handover) void unlessAnswered(handover, () => fail(error, req, res));
+  else fail(error, req, res);
 }
 
 function fail(error: unknown, req: IncomingMessage, res: ServerResponse): void {
@@ -198,7 +254,7 @@ function fail(error: unknown, req: IncomingMessage, res: ServerResponse): void {
 /** A full Fetch `Request` for every request, as before the light objects. */
 function standardHandler<TEnv>(
   fetch: FetchHandler<TEnv>,
-  options: NodeHandlerOptions<TEnv>,
+  { env, fallback }: NodeHandlerOptions<TEnv>,
 ): RequestListener {
   return (req, res) => {
     const aborted = new AbortController();
@@ -208,16 +264,25 @@ function standardHandler<TEnv>(
 
     let request: Request;
     try {
-      request = toRequest(req, aborted.signal);
+      request = toRequest(req, aborted.signal, fallback !== undefined);
     } catch {
       res.statusCode = 400;
       res.end();
       return;
     }
 
-    fetch(request, options.env)
-      .then((response) => writeResponse(response, res, request.method === "HEAD"))
-      .catch((error) => fail(error, req, res));
+    let handover: Promise<Response> | undefined;
+    if (fallback) {
+      Object.defineProperty(request, UNMATCHED, {
+        value: () => (handover ??= handOver(req, res, fallback)?.then(sentWith)),
+      });
+    }
+    fetch(request, env)
+      .then((response) => {
+        const write = (): Promise<void> => writeResponse(response, res, request.method === "HEAD");
+        return handover ? unlessAnswered(handover, write) : write();
+      })
+      .catch((error) => failUnlessAnswered(handover, error, req, res));
   };
 }
 
@@ -235,7 +300,9 @@ function standardHandler<TEnv>(
  * await serve(app, { port: 3000 });
  * ```
  * An application with `start()` is started before the server listens, and
- * one with `stop()` is stopped after it closes.
+ * one with `stop()` is stopped after it closes. With `fallback`, an Express
+ * application answers what no route matches, on the same port:
+ * `serve(app, { port: 3000, fallback: express })`.
  * @returns The listening server, once it listens.
  * @public API
  */
@@ -263,8 +330,14 @@ export async function serve<TEnv = unknown>(
       ? (): unknown => (app as unknown as { describe: () => unknown }).describe()
       : undefined;
   const studio = await startStudio(routes, options.studio, undefined, describe);
-  const handler = typeof app === "function" ? app : app.handler;
-  const server = createServer(toNodeHandler(studio ? studio.wrap(handler) : handler, options));
+  let handler = typeof app === "function" ? app : app.handler;
+  if (studio) {
+    // Studio reads a copy of the body before the handler runs, which would
+    // leave the fallback none: with one, it records what a route answers.
+    const recorded = studio.wrap(handler);
+    handler = options.fallback ? onlyRoutes(routes, recorded, handler) : recorded;
+  }
+  const server = createServer(toNodeHandler(handler, options));
   server.once("close", () => {
     void studio?.stop().catch(() => undefined);
     void stopApp();
