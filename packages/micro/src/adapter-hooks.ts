@@ -30,6 +30,12 @@ export const EXPLAIN_ERROR = Symbol.for("expressots.micro.explainError");
  */
 export const UNMATCHED = Symbol.for("expressots.micro.unmatched");
 
+/**
+ * The client's address. Read from the request itself, so a real `Request`
+ * can carry it alone, and only when code asks for the address.
+ */
+export const CLIENT_ADDRESS = /* @__PURE__ */ Symbol.for("expressots.micro.clientAddress");
+
 /** A light response's parts while no code has touched it: body, status and headers. */
 export const LIGHT_PARTS = /* @__PURE__ */ Symbol.for("expressots.micro.lightParts");
 
@@ -52,9 +58,31 @@ export interface AdapterRequest {
   [RESPOND](body: string | null, status: number, headers: Record<string, string>): Response;
   [EXPLAIN_ERROR](error: unknown): unknown;
   [UNMATCHED]?(): Promise<Response> | undefined;
+  [CLIENT_ADDRESS]?(): string | undefined;
 }
 
 /** The request's hooks, when an adapter that has them built it. */
 export function adapterHooks(request: Request): AdapterRequest | undefined {
   return PARSED_URL in request ? (request as unknown as AdapterRequest) : undefined;
+}
+
+/**
+ * The address of the client that sent a request, as `ctx.clientAddress` has
+ * it, where there is only the request: in a v5 handler, guard, interceptor or
+ * authenticator. `undefined` for a request `serve()` or `toNodeHandler()`
+ * did not make, such as a copy or one a test builds.
+ *
+ * @example
+ * ```typescript
+ * import { clientAddress } from "@expressots/micro/node";
+ *
+ * @POST("/sign-in", { public: true, body: SignIn })
+ * signIn({ body, request }: { body: SignIn; request: Request }) {
+ *   return this.sessions.open(body, clientAddress(request));
+ * }
+ * ```
+ * @public API
+ */
+export function clientAddress(request: Request): string | undefined {
+  return (request as Partial<AdapterRequest>)[CLIENT_ADDRESS]?.();
 }
