@@ -229,7 +229,7 @@ The rest of v4's application model carries over, with these changes:
 | `@provide`, `@provideSingleton`, `@provideTransient`, `CreateModule`                                                            | The same names and scopes, with no argument needed; `createModule([...])`. `provideInScope` has no v5 form yet                                                 |
 | `@validatedBody(schema)`, `@body()`, `@param()`, `@query()`, `@headers()`, `@cookies()`, `@request()`, `@response()`, `@next()` | The route's options and the handler's object, with the same names. Parameter decorators do not exist in the standard                                           |
 | `AppError(message, status)`, `StatusCode`                                                                                       | The same                                                                                                                                                       |
-| Express middleware (`helmet`, `multer`, ...)                                                                                    | Not in core. On Node, through the fallback below; on Workers it never ran                                                                                      |
+| Express middleware (`helmet`, `multer`, ...)                                                                                    | Not in core. On Node, for routes still behind the fallback below; on Workers it never ran                                                                      |
 
 ### The container
 
@@ -352,7 +352,10 @@ A v4 application cannot switch in one step, and should not have to. Three mechan
 - Checked on 2026-12-05: the same decorator compiles and records its route under both settings. Under the standard, a handler typed without its schema fails with TS1241. Under the legacy setting it compiles, as legacy decorators always have.
 - So a project keeps `experimentalDecorators`, mixes v4 and v5 controllers, and turns the setting off when its last parameter decorator is gone. That is when the compiler starts checking handlers.
 
-**2. One process: v5 first, v4 behind it.** On Node, `serve(app, { fallback })` takes a Node request listener and passes it every request no v5 route matches. A v4 `AppExpress` application is such a listener. Routes move from v4 controllers to v5 ones without a second port or a proxy.
+**2. One process: v5 first, v4 behind it.** On Node, `serve(app, { fallback })` takes a Node request listener and passes it every request no v5 route matches. An Express application is such a listener. Routes move from v4 controllers to v5 ones without a proxy.
+
+- **`AppExpress` has no public listener.** It builds its Express application inside `listen()`. Until it can return one, `main.ts` starts v4 on a free port, closes that port, and passes requests on with `(await v4.getHttpServer()).emit("request", req, res)`. That port is open while v4 starts.
+- **Some paths are never handed over.** Express reads dot segments, a backslash, a raw `#` and two slashes at the end differently from v5, so they could reach the old copy of a route that has moved. v5 answers them with the 404.
 
 **3. Shared services.** A service both halves use is created once and handed to v5 as a value: `{ provide: UserService, useValue: v4Container.get(UserService) }`.
 
@@ -417,7 +420,7 @@ A v4 application cannot switch in one step, and should not have to. Three mechan
    - the container and its four rules;
    - `createApp`.
 2. Guards in route options with the typed principal. Interceptors and events on the v5 context.
-3. `serve(app, { fallback })` in `@expressots/micro/node`, and `bootstrap()` before listening.
+3. `serve(app, { fallback })` in `@expressots/micro/node`, and `bootstrap()` before listening. **Done** (#1066).
 4. The validation error above for v5 routes.
 5. `expressots new --preview`, generators that follow the project, and an `AGENTS.md` for the v5 style that explains TS1241.
 6. `inspect`, `check` and ExpressoTS Studio reading a v5 application's data.

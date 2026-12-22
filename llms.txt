@@ -11,4 +11,8 @@ language models in its package root, which is also what npm installs:
 - Scaffolded projects carry an `AGENTS.md` with the same rules (see `templates/`).
 - Installed projects can print the current guidance with `expressots llms`.
 
+Moving from v4 to the v5 preview (`@expressots/core/next`) route by route, on Node:
+`serve(app, { fallback })` from `@expressots/micro/node` hands every request no v5
+route matches to a Node request listener, such as an Express application.
+
 Docs: https://doc.expresso-ts.com

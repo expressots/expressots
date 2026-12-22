@@ -116,7 +116,7 @@ await serve(app, { port: 3000, fallback: legacy });
 ```
 
 - This application's middleware runs first, for every request. It may answer, and it must not read the body of a request it lets through: that is a 500 whose message says so. What `next()` returns for a request the fallback answered carries the status only; changes to it are not sent.
-- OPTIONS on a path that has a route here is answered here, with this application's methods. For CORS, put the middleware in this application, where it answers for both.
+- OPTIONS on a path that has a route here is answered here, with this application's methods. For CORS, answer preflights in this application's middleware, for both; each application sets the CORS headers of its own responses.
 - A path Express could read as another one (`/users/..`, `/users\7`, a raw `#`, two slashes at the end) gets the 404, so it cannot reach an old copy of a route that has moved.
 - If the fallback throws, or returns a promise that rejects, before it has answered, the request is answered with 500 as for a handler.
 - Studio records the requests this application's routes answer, not those handed over.
