@@ -3,11 +3,25 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
-import { afterAll, beforeAll, describe, it } from "@jest/globals";
+import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { App } from "../src/app";
-import { signTestToken } from "./helpers";
+import { signTestToken, TEST_JWT_SECRET } from "./helpers";
 
 setupExpressoTSMatchers();
+
+describe("JWT_SECRET", () => {
+    it.each([
+        ["missing", ""],
+        ["the .env.example placeholder", "replace-me"],
+        ["31 bytes long", "x".repeat(31)],
+    ])("stops the start when it is %s", async (_case, JWT_SECRET) => {
+        await expect(
+            createTestApp(App, { env: { JWT_SECRET } }),
+        ).rejects.toThrow(
+            "Set JWT_SECRET to a random value of at least 32 bytes",
+        );
+    });
+});
 
 describe("RBAC authorization", () => {
     let testApp: TestAppResult;
@@ -16,7 +30,7 @@ describe("RBAC authorization", () => {
         testApp = await createTestApp(App, {
             env: {
                 NODE_ENV: "test",
-                JWT_SECRET: "dev-secret-change-me-min-32-chars-long",
+                JWT_SECRET: TEST_JWT_SECRET,
             },
             autoCleanup: false,
         });
@@ -28,7 +42,10 @@ describe("RBAC authorization", () => {
 
     describe("AdminController @RequireRoles('admin')", () => {
         it("returns 401 without authentication", async () => {
-            await testApp.request.get("/api/admin/dashboard").expectStatus(401).execute();
+            await testApp.request
+                .get("/api/admin/dashboard")
+                .expectStatus(401)
+                .execute();
         });
 
         it("returns 403 for authenticated user without admin role", async () => {
@@ -59,11 +76,18 @@ describe("RBAC authorization", () => {
 
     describe("DocumentsController @RequirePermissions('documents:read')", () => {
         it("returns 401 without authentication", async () => {
-            await testApp.request.get("/api/documents").expectStatus(401).execute();
+            await testApp.request
+                .get("/api/documents")
+                .expectStatus(401)
+                .execute();
         });
 
         it("returns 403 without documents:read permission", async () => {
-            const token = signTestToken({ id: "u1", roles: ["user"], permissions: ["profile:read"] });
+            const token = signTestToken({
+                id: "u1",
+                roles: ["user"],
+                permissions: ["profile:read"],
+            });
 
             await testApp.request
                 .get("/api/documents")

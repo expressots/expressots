@@ -1,8 +1,9 @@
 import type { AuthProvider } from "@expressots/adapter-express";
-import { provide } from "@expressots/core";
+import { inject, provide } from "@expressots/core";
 import type { NextFunction, Request, Response } from "express";
 import * as jwt from "jsonwebtoken";
 import { AppPrincipal, UserDetails } from "./app-principal";
+import { JWT_SECRET } from "./jwt-secret";
 
 const ANONYMOUS = new AppPrincipal({
     id: "",
@@ -13,7 +14,7 @@ const ANONYMOUS = new AppPrincipal({
 
 @provide(JwtAuthProvider)
 export class JwtAuthProvider implements AuthProvider {
-    private readonly secret = process.env.JWT_SECRET ?? "dev-secret-change-me-min-32-chars-long";
+    @inject(JWT_SECRET) private readonly secret: string;
 
     async getUser(req: Request, _res: Response, _next: NextFunction) {
         const header = req.headers.authorization;
@@ -22,7 +23,10 @@ export class JwtAuthProvider implements AuthProvider {
         }
 
         try {
-            const payload = jwt.verify(header.slice(7), this.secret) as UserDetails;
+            const payload = jwt.verify(
+                header.slice(7),
+                this.secret,
+            ) as UserDetails;
             return new AppPrincipal(payload);
         } catch {
             return ANONYMOUS;

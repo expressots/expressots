@@ -3,7 +3,6 @@
 set -uo pipefail
 
 export SKIP_DB=1
-export JWT_SECRET=dev-secret-change-me-min-32-chars-long
 export NODE_ENV=test
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

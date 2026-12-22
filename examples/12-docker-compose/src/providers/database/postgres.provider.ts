@@ -27,12 +27,19 @@ export class PostgresProvider implements IBootstrap, IShutdown {
             return;
         }
 
+        const password = process.env.DB_PASSWORD;
+        if (!password) {
+            throw new Error(
+                "Set DB_PASSWORD to the password of the database user, e.g. one made with `openssl rand -hex 24`",
+            );
+        }
+
         this.pool = new Pool({
             host,
             port: Number(process.env.DB_PORT ?? 5432),
             database: process.env.DB_NAME ?? "expressots",
             user: process.env.DB_USER ?? "postgres",
-            password: process.env.DB_PASSWORD ?? "postgres",
+            password,
         });
 
         await this.pool.query("SELECT 1");

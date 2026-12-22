@@ -1,6 +1,10 @@
-import { AppExpress, setupAuthorizationForExpress } from "@expressots/adapter-express";
+import {
+    AppExpress,
+    setupAuthorizationForExpress,
+} from "@expressots/adapter-express";
 import { AppContainer, CreateModule } from "@expressots/core";
 import { JwtAuthProvider } from "./auth/jwt-auth.provider";
+import { JWT_SECRET, readJwtSecret } from "./auth/jwt-secret";
 import { AuthController } from "./auth/auth.controller";
 import { UserPermissionService } from "./auth/user-permission.service";
 import { AdminController } from "./admin/admin.controller";
@@ -24,6 +28,9 @@ export class App extends AppExpress {
     }
 
     async configureServices(): Promise<void> {
+        this.container.Container.bind(JWT_SECRET).toConstantValue(
+            readJwtSecret(),
+        );
         this.Middleware.applyPreset("api");
 
         const di = this.container.Container;

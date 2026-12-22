@@ -1,4 +1,9 @@
-import { IBootstrap, IShutdown, Logger, provideSingleton } from "@expressots/core";
+import {
+    IBootstrap,
+    IShutdown,
+    Logger,
+    provideSingleton,
+} from "@expressots/core";
 import { Pool, type PoolClient } from "pg";
 
 @provideSingleton(PostgresProvider)
@@ -7,12 +12,19 @@ export class PostgresProvider implements IBootstrap, IShutdown {
     private readonly logger = new Logger();
 
     async bootstrap(): Promise<void> {
+        const password = process.env.DB_PASSWORD;
+        if (!password) {
+            throw new Error(
+                "Set DB_PASSWORD to the password of the database user, e.g. one made with `openssl rand -hex 24`",
+            );
+        }
+
         this.pool = new Pool({
             host: process.env.DB_HOST ?? "localhost",
             port: Number(process.env.DB_PORT ?? 5432),
             database: process.env.DB_NAME ?? "expressots",
             user: process.env.DB_USER ?? "postgres",
-            password: process.env.DB_PASSWORD ?? "postgres",
+            password,
             max: 20,
             idleTimeoutMillis: 30_000,
             connectionTimeoutMillis: 2_000,
@@ -36,7 +48,10 @@ export class PostgresProvider implements IBootstrap, IShutdown {
         this.logger.info("Postgres pool closed", "PostgresProvider");
     }
 
-    query<T extends object>(sql: string, params?: Array<unknown>): Promise<Array<T>> {
+    query<T extends object>(
+        sql: string,
+        params?: Array<unknown>,
+    ): Promise<Array<T>> {
         return this.pool.query<T>(sql, params).then((result) => result.rows);
     }
 

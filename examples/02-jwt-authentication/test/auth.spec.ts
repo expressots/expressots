@@ -5,9 +5,23 @@ import {
 } from "@expressots/core";
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { App } from "../src/app";
-import { signTestToken } from "./helpers";
+import { signTestToken, TEST_JWT_SECRET } from "./helpers";
 
 setupExpressoTSMatchers();
+
+describe("JWT_SECRET", () => {
+    it.each([
+        ["missing", ""],
+        ["the .env.example placeholder", "replace-me"],
+        ["31 bytes long", "x".repeat(31)],
+    ])("stops the start when it is %s", async (_case, JWT_SECRET) => {
+        await expect(
+            createTestApp(App, { env: { JWT_SECRET } }),
+        ).rejects.toThrow(
+            "Set JWT_SECRET to a random value of at least 32 bytes",
+        );
+    });
+});
 
 describe("Authentication", () => {
     let testApp: TestAppResult;
@@ -16,7 +30,7 @@ describe("Authentication", () => {
         testApp = await createTestApp(App, {
             env: {
                 NODE_ENV: "test",
-                JWT_SECRET: "dev-secret-change-me-min-32-chars-long",
+                JWT_SECRET: TEST_JWT_SECRET,
             },
             autoCleanup: false,
         });
