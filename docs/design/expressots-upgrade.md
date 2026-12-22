@@ -250,7 +250,7 @@ export class AdminController {
 - A custom guard class is rewritten if it reads only `principal` and `route.params`: `canActivate` becomes `check`, `GuardResult.allow()` becomes `true`, and it gains a `name`. The same holds for an interceptor that only calls `next.handle()`.
 - Finding `guard-status`: an anonymous caller at a role guard got 403 and gets 401. v4 runs stacked decorators from the lowest up, so this holds also under a `@RequireAuthentication()` written above the role guard.
 
-Found while building it, and checked by sending the same requests to both versions:
+Found while building it. The guard, query and status points were checked by sending the same requests to both versions; the two on interceptors were read in v4's code, not run:
 
 - v4 has a principal for an anonymous caller; v5 has `undefined`. A rewritten guard that reads it starts with `if (!context.principal) return false;`.
 - v4 drops what an interceptor returns, and `next.handle()` gives it nothing; v5 sends what the interceptor returns. So one that returns anything but the value of `next.handle()` is blocked.
