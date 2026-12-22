@@ -23,6 +23,8 @@
  *   5. Rename the entry to `.mjs` and drop `lib/esm/package.json` with
  *      `{"type":"module"}` so Node treats every .js file under lib/esm
  *      as ESM at runtime, regardless of the source `package.json`.
+ *   6. Strip the comments no tool reads from the JavaScript (not the
+ *      declarations): see packages/micro/scripts/strip-comments.js.
  *
  * The window where `package.json` on disk has `"type": "module"` is the
  * tsc compile time only - a few seconds. During that window, `npm`
@@ -32,6 +34,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execSync } = require("child_process");
+const { stripDirectory } = require("./strip-comments.js");
 
 const PKG_PATH = "package.json";
 const TSCONFIG = "tsconfig.esm.json";
@@ -81,3 +84,5 @@ try {
     process.stdout.write(`[build-esm] Restored ${PKG_PATH}.\n`);
   }
 }
+
+stripDirectory(ESM_DIR);

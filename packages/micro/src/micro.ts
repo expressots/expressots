@@ -6,6 +6,7 @@
 
 import {
   adapterHooks,
+  clientAddress,
   EXPLAIN_ERROR,
   PARSED_URL,
   READ_BODY,
@@ -72,6 +73,13 @@ export interface RouteContext<TEnv = unknown> {
   body<T = unknown>(): Promise<T>;
   /** Values a middleware leaves for the handlers after it. */
   state: Record<string, unknown>;
+  /**
+   * The client's IP address on Node: the socket's or, with `serve()`'s
+   * `trustProxy`, the one your proxies vouch for. `undefined` where the
+   * runtime gives none, as on Workers, whose platform sends it in the
+   * `cf-connecting-ip` header.
+   */
+  readonly clientAddress: string | undefined;
 }
 
 /**
@@ -364,6 +372,31 @@ export function environmentOf(named?: string): string {
   return runtime.process ? "development" : "production";
 }
 
+const REQUEST = /* @__PURE__ */ Symbol("request");
+
+/**
+ * What handlers get as `ctx`. A class, so that `clientAddress` is a getter
+ * they all share: a request that does not read it makes nothing for it.
+ */
+class Context<TEnv> implements RouteContext<TEnv> {
+  readonly [REQUEST]: Request;
+  params: Record<string, string> = {};
+  state: Record<string, unknown> = {};
+  constructor(
+    request: Request,
+    public url: URL,
+    public query: Query,
+    public env: TEnv,
+    public waitUntil: RouteContext["waitUntil"],
+    public body: RouteContext["body"],
+  ) {
+    this[REQUEST] = request;
+  }
+  get clientAddress(): string | undefined {
+    return clientAddress(this[REQUEST]);
+  }
+}
+
 /**
  * Create a micro application.
  *
@@ -464,18 +497,17 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const pathname = url.pathname;
     const method = request.method.toUpperCase();
     let body: Promise<unknown> | undefined;
-    const ctx: RouteContext<TEnv> = {
-      params: {},
-      query: url.search === "" ? {} : fieldsOf(url.searchParams),
+    const ctx = new Context<TEnv>(
+      request,
       url,
-      env: env as TEnv,
-      waitUntil: (promise) => {
+      url.search === "" ? {} : fieldsOf(url.searchParams),
+      env as TEnv,
+      (promise) => {
         if (executionContext) executionContext.waitUntil(promise);
         else promise.catch((error) => console.error("[micro] waitUntil promise failed", error));
       },
-      body: <T>() => (body ??= readBody(request, maxBodySize, hooks)) as Promise<T>,
-      state: {},
-    };
+      <T>() => (body ??= readBody(request, maxBodySize, hooks)) as Promise<T>,
+    );
 
     const chain = async (
       middleware: Array<Middleware<TEnv>>,
