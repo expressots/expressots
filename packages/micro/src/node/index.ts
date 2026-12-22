@@ -354,7 +354,7 @@ export async function serve<TEnv = unknown>(
       : undefined;
   const lifecycle = typeof app === "object" ? app : undefined;
   checkShutdown(options.shutdown);
-  addressReader(options.trustProxy);
+  addressReader(options.trustProxy); // a setting it refuses stops the start here
   // First, so an application that cannot start opens nothing: no agent, no port.
   await lifecycle?.start?.();
   const stopApp = async (): Promise<boolean> => {
