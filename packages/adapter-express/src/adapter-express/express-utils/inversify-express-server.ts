@@ -76,7 +76,7 @@ import { getControllerGuards, getMethodGuards } from "./guard-utils.js";
 import { GuardMiddleware } from "./guard-middleware.js";
 
 import { ValidationService } from "./validation-service.js";
-import { warnIfBodyNotParsed } from "./dev-warnings.js";
+import { warnIfBodyNotParsed, warnIfNotValidated } from "./dev-warnings.js";
 import { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
 import { getHttpContext, setHttpContext } from "./http-context-store.js";
 import { installRouteInfoAccessors, setRouteInfo, type RouteInfo } from "./route-info-store.js";
@@ -511,6 +511,11 @@ export class InversifyExpressServer {
           if (parameterMetadata) {
             paramList = parameterMetadata[metadata.key] || [];
           }
+          warnIfNotValidated(
+            controller.constructor as NewableFunction,
+            metadata.key,
+            this._validationService,
+          );
 
           // Create base handler
           let handler: express.RequestHandler = this.handlerFactory(
