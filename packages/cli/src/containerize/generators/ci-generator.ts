@@ -6,6 +6,11 @@ import {
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
+import { action } from "../../cicd/actions";
+import {
+	GITHUB_DOCKER_PIPELINE,
+	PIPELINE_FILES,
+} from "../../cicd/pipeline-files";
 import { getPresetConfig } from "../presets/preset-registry";
 import { deployedDockerfile } from "./dockerfile-generator";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
@@ -62,21 +67,24 @@ const PLATFORMS: Record<
 	// File name `cd-docker.yml` makes the CD intent explicit and
 	// avoids visual clash with `cicd init`'s `ci.yml`.
 	github: {
-		file: ".github/workflows/cd-docker.yml",
+		file: GITHUB_DOCKER_PIPELINE,
 		content: generateGitHubActionsWorkflow,
 	},
-	gitlab: { file: ".gitlab-ci.yml", content: generateGitLabCIConfig },
+	gitlab: { file: PIPELINE_FILES.gitlab, content: generateGitLabCIConfig },
 	circleci: {
-		file: ".circleci/config.yml",
+		file: PIPELINE_FILES.circleci,
 		content: generateCircleCIConfig,
 	},
-	jenkins: { file: "Jenkinsfile", content: generateJenkinsfileConfig },
+	jenkins: {
+		file: PIPELINE_FILES.jenkins,
+		content: generateJenkinsfileConfig,
+	},
 	bitbucket: {
-		file: "bitbucket-pipelines.yml",
+		file: PIPELINE_FILES.bitbucket,
 		content: generateBitbucketPipelinesConfig,
 	},
 	azure: {
-		file: "azure-pipelines.yml",
+		file: PIPELINE_FILES.azure,
 		content: generateAzureDevOpsConfig,
 	},
 };
@@ -226,7 +234,7 @@ jobs:
         continue-on-error: true
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: ${action("codecov/codecov-action")}
         with:
           token: \${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/lcov.info
@@ -247,7 +255,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+        uses: ${action("aquasecurity/trivy-action")}
         with:
           scan-type: 'fs'
           scan-ref: '.'
@@ -256,13 +264,13 @@ jobs:
         continue-on-error: true
 
       - name: Upload Trivy results to GitHub Security
-        uses: github/codeql-action/upload-sarif@v3
+        uses: ${action("github/codeql-action/upload-sarif")}
         with:
           sarif_file: 'trivy-results.sarif'
         continue-on-error: true
 
       - name: Run Snyk security scan
-        uses: snyk/actions/node@master
+        uses: ${action("snyk/actions/node")}
         env:
           SNYK_TOKEN: \${{ secrets.SNYK_TOKEN }}
         with:
@@ -288,22 +296,22 @@ jobs:
 ${
 	platforms
 		? `      - name: Set up QEMU, to build for other platforms
-        uses: docker/setup-qemu-action@v3
+        uses: ${action("docker/setup-qemu-action")}
 
 `
 		: ""
 }      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: ${action("docker/setup-buildx-action")}
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: ${action("docker/login-action")}
         with:
           username: \${{ secrets.DOCKER_USERNAME }}
           password: \${{ secrets.DOCKER_PASSWORD }}
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: ${action("docker/metadata-action")}
         with:
           images: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}
           tags: |
@@ -314,7 +322,7 @@ ${
             type=sha,prefix={{branch}}-
 
       - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+        uses: ${action("docker/build-push-action")}
         with:
           context: .
           file: ${deployedDockerfile(options.environment)}${platforms ? `\n          platforms: ${platforms}` : ""}
@@ -329,7 +337,7 @@ ${
 ${
 	includeSecurityScans
 		? `      - name: Scan Docker image for vulnerabilities
-        uses: aquasecurity/trivy-action@master
+        uses: ${action("aquasecurity/trivy-action")}
         with:
           image-ref: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}:latest
           format: 'table'
@@ -353,7 +361,7 @@ ${
         uses: actions/checkout@v4
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: ${action("docker/login-action")}
         with:
           username: \${{ secrets.DOCKER_USERNAME }}
           password: \${{ secrets.DOCKER_PASSWORD }}
