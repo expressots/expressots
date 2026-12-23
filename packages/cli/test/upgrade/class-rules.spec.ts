@@ -91,7 +91,11 @@ const CASES: Array<[string, string, Array<string>]> = [
 	["a member of a principal of its own", route(`@Get("/") @RequireAuthentication() a(@principal() user: Caller) { return { can: user.can("x") }; }`), ["blocked no-v5-form"]],
 	["the principal's details and roles", route(`@Get("/") @RequireAuthentication() async a(@principal() user: Principal<{ id: string }>) { return { id: user.details.id, admin: await user.isInRole("admin") }; }`), []],
 	["a guard inside a decorator of the project", route(`@Get("/") @Admin() a() { return { a: 1 }; }`, `const roles = () => RequireRoles("admin");\nconst Admin = () => roles();`), ["blocked unknown-code"]],
-	["a decorator of the project with no v4 in it", route(`@Get("/") @Timed() a() { return { a: 1 }; }`, `const Timed = () => (_t: object, _k: string, d: PropertyDescriptor) => d;`), []],
+	["a decorator of the project with no v4 in it", route(`@Get("/") @Timed() a() { return { a: 1 }; }`, `const Timed = () => (_t: object, _k: string, d: PropertyDescriptor) => d;`), ["blocked unknown-code"]],
+	["a decorator of the project on a controller", route(`@Get("/") a() { return { a: 1 }; }`, `const Timed = () => (_t: Function) => undefined;`, "@Timed()"), ["blocked unknown-code"]],
+	["a decorator of the project on a guard's canActivate()", route(`@Get("/") a() { return { a: 1 }; }`,
+		`const Timed = () => (_t: object, _k: string, _d: PropertyDescriptor) => undefined;\n@provide(G) class G implements IGuard { @Timed() async canActivate(context: GuardContext) { return context.principal.isInRole("a"); } }`, "@UseGuards(G)"), ["blocked unknown-code", "changed guard-status"]],
+	["a decorator of the project where v5 changes no argument", route(`@Get("/") a() { return { a: this.b() }; } @Timed() b() { return 1; }`, `const Timed = () => (_t: object, _k: string, d: PropertyDescriptor) => d;`), []],
 	["a decorator of another package on a route", route(`@Get("/") @IsString() a() { return { a: 1 }; }`), ["blocked unknown-code"]],
 	["guarded routes in a base class", route(`@Get("/") a() { return { a: 1 }; }`, `abstract class Base { @Get("/b") @RequireRoles("admin") b() { return { b: 1 }; } }`).replace("class C {", "class C extends Base {"), ["blocked unknown-code"]],
 	// guard-status

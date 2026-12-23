@@ -77,7 +77,7 @@ Five statements in the RFC need correcting:
 2. **Recognise** v4 names by where they are imported from, not by spelling: `Get as HttpGet` is found, another library's `@controller` is not.
 3. **Group** classes into slices: a module, its controllers and handlers, and every provider, guard and interceptor they inject.
 4. **Plan** the edits. Every ExpressoTS decorator, argument and parameter must match a known shape. One that does not blocks its slice.
-5. **Settle.** A slice waits if a waiting slice shares one of its classes or event classes, or has a route that one of its own would catch first. Repeat until nothing changes.
+5. **Settle.** A slice waits if a waiting slice shares one of its classes or event classes, or has a route that one of its own would catch first, or if v5 would give a request two moving routes share to another one than v4 does. Repeat until nothing changes; every round blocks something, so it ends.
 6. **Prove in memory.** Parse the new text, then type-check the whole program. A new error blocks that slice, and step 5 runs again.
 7. **Write** (`--write` only): each file to a temporary file, then renamed. Then run `expressots check`; if it fails, put every original back and report its EXP code.
 
@@ -99,14 +99,14 @@ expressots upgrade [modules..]     dry run: what would change, what would not, a
   --json                           print one JSON object and nothing else
 ```
 
-| Question                          | Recommendation                                                                                                                                          | Reason                                                     |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Dry by default?                   | Yes                                                                                                                                                     | Security: nothing changes unasked                          |
-| A diff option?                    | No option: the dry run always shows the diff of what is ready (`changes` in the JSON)                                                                   | Tokens: one concept less                                   |
-| Granularity                       | Per module, as slices. Never per file: a use case cannot be v5 while a v4 controller injects it                                                         | A file on its own gives an application that does not start |
-| Idempotent?                       | Yes. A class importing from `core/next` is done; only v4 code is read. A second run changes nothing                                                     | The workflow is a loop: run, fix a finding, run again      |
-| Exit codes                        | `0` nothing is left by hand · `1` something is blocked · `2` could not run (no config, core older than 4.6, uncommitted changes, `check` already fails) | CI and agents can branch on it                             |
-| Override for uncommitted changes? | No. The message says to commit first                                                                                                                    | Security: it would remove the undo                         |
+| Question                          | Recommendation                                                                                                                                                                                                          | Reason                                                     |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Dry by default?                   | Yes                                                                                                                                                                                                                     | Security: nothing changes unasked                          |
+| A diff option?                    | No option: the dry run always shows the diff of what is ready (`changes` in the JSON)                                                                                                                                   | Tokens: one concept less                                   |
+| Granularity                       | Per module, as slices. Never per file: a use case cannot be v5 while a v4 controller injects it                                                                                                                         | A file on its own gives an application that does not start |
+| Idempotent?                       | Yes. A class importing from `core/next` is done; only v4 code is read. A second run changes nothing                                                                                                                     | The workflow is a loop: run, fix a finding, run again      |
+| Exit codes                        | `0` nothing is left by hand · `1` something is blocked · `2` could not run (no config, a source that does not parse, a name `--without` does not know, core older than 4.6, uncommitted changes, `check` already fails) | CI and agents can branch on it                             |
+| Override for uncommitted changes? | No. The message says to commit first                                                                                                                                                                                    | Security: it would remove the undo                         |
 
 ```
 $ npx expressots upgrade
@@ -340,6 +340,7 @@ Each message is preceded by its place, and each fix ends with "Then run upgrade 
 | `app-hook`                             | blocked | `App.postServerInitialization()` has code of its own, and v5 has no such hook.                                                                      | Move it to `bootstrap()` of a `@provideSingleton()` class listed in a module (v4 runs `IBootstrap` too). `serverShutdown()`: `shutdown()`.         |
 | `controller-state`                     | changed | `CartController` keeps data in `items`. v4 made a controller per request; v5 makes one per application and freezes it.                              | Kept as v4 had it, with `@controller("/cart", { scope: "request" })`. Move the data to a provider and remove `scope`.                              |
 
+- Middleware that is not a statement of its own (behind an `if`, in a loop, by a function that is handed `this`) is `express-middleware` too, never `app-hook`: `bootstrap()` of a provider has no `this.Middleware`, so the check would be lost.
 - An `app-hook` or an `express-middleware` in `App` blocks every module, since it applies to every route. The rest block their own slice.
 - `controller-state` is rewritten rather than only reported: `scope: "request"` is v4's lifetime. It applies to any field that is not `inject()` or a `readonly` primitive, **because freezing does not cover arrays and maps**: they would pass one caller's data to the next without an error.
 
@@ -363,9 +364,34 @@ Each message is preceded by its place, and each fix ends with "Then run upgrade 
 | `type-error`       | blocked | The upgraded code does not compile: TS2345, with its text.                                                 | The compiler's message, at the v4 line it came from.                                                                                       |
 | `unknown-code`     | blocked | `upgrade` does not know this use of `CreateModule`.                                                        | The v5 form it expected, and a link to the migration page.                                                                                 |
 
+- **`shadowed-route` also compares the routes that move with each other**, across modules and within one. See [which route answers](#which-route-answers).
+- **`unknown-code` for every decorator of the project on a route**, on its controller, or on what a guard or an interceptor runs. v5 gives those methods other arguments, so `if (args[0] === "secret") throw …` would never match again. This also stops decorators that do no harm, such as one that measures time: whether one reads its arguments cannot be proved in general, and one that only composes v4's own has to be written out anyway.
 - **`auth-provider` is never rewritten, for security.** v4's provider returns an anonymous principal for a caller without a token (example 02 does). Carried over, v5 would take that for a signed-in caller, and every guard would open.
 - **Most fixes are valid v4**: a schema, a thrown `AppError`, no `@response()`, `IBootstrap`. The user makes them with the old tests still passing, and the upgrade itself stays mechanical.
 - **A controller no module lists** (`unlisted-controller`, blocked) is left alone. v4 either stops on it (EXP4002) or does not serve it, and upgrading must not open a route.
+
+### Which route answers
+
+Checked by sending requests to both, and in the code of both routers. Neither prefers a literal path to a parameter: the first route that matches answers.
+
+| Order           | v4                                                                                       | v5                              |
+| --------------- | ---------------------------------------------------------------------------------------- | ------------------------------- |
+| Of controllers  | The one whose file is **loaded last** comes first. The lists of the modules do not count | As listed, module by module     |
+| In a controller | As written                                                                               | As written                      |
+| The same route  | The first of that order answers, the other never does                                    | `createApp()` stops: EXP1009    |
+| `id: number`    | Does not choose the route: `/latest` reaches `/:id` as `NaN`                             | Does not either: it answers 400 |
+
+- `upgrade` follows the imports from the entry point as Node loads them, once with the imports only decorator metadata needs (`tsc`) and once without (`tsx`). If the two differ, or a file is loaded by `import()`, the order is not known and an overlap blocks.
+- Only where the winner differs does it block. The fix is the order of the list: v4 does not read it, so its answers stay, and v5 then has v4's winner. A test makes each fix word for word.
+- A module that is on v5 already answers before v4 today, and goes on doing so, since the modules that move are listed after it. Only the same route twice blocks there.
+
+### What kept callers out
+
+The three places where v4 can refuse someone that v5 would let in without a word:
+
+- **Middleware.** It counts as authentication by its name, its package, or its code: 401 or 403 in it, as a number, a `StatusCode` or an error, up to two calls deep in the project. A CSRF check that answers 403 counts too, which costs a line in the report and opens nothing. With `--without`, `middleware-dropped` lists by method and path the routes that lose it, whether or not it is recognised, and those that are open to anyone.
+- **No `Authenticator`.** Accepting the loss of such middleware does not open its routes: `auth-provider` blocks their module until something stands in its place, so `--write` ends with 1 and the module stays on v4. Refusing was chosen over writing and then exiting with 1, because a file that is written gets deployed. A route that is meant for everyone gets out by taking the middleware off its path in v4, where its tests see it.
+- **Who the caller is.** v4 asks `principal.isInRole()`, v5 compares `roles`. An `isInRole()` that is more than a look in a list is quoted in `auth-provider`, with the routes it decides about. `permissionHierarchy` is named too. Where v4 had several ways to sign in, one `Authenticator` knows them all, and `middleware-dropped` lists the routes that callers of another kind reach.
 
 ### Scope: the Risks item
 
@@ -435,14 +461,15 @@ await serve(app, { port, fallback: await v4.getRequestListener() });
 
 ## 5. Tests
 
-| Layer        | What                                                                                                                                                                    |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rules        | Per rule: before, after or finding, and a near miss that must block                                                                                                     |
-| Safety       | Bytes outside edits are identical. A type error or a failing `check` leaves every file as it was. Comments, CRLF, tabs and single quotes survive                        |
-| Fixtures     | `templates/application`, `application-with-events`, the output of each v4 generator, and `examples/`. Those needing a database, a queue or Docker are only type-checked |
-| Round trip   | `tsc` and tests on v4 → `upgrade --write` → `tsc` in both decorator modes → the same tests → a second run with an empty `git diff`                                      |
-| Same answers | One request list sent to both versions. **Every difference must be named by a `changed` finding, and every `changed` rule must be seen in a fixture**                   |
-| Security     | An open route stays open and listed. No guarded route becomes open. An unlisted controller stays unserved                                                               |
+| Layer        | What                                                                                                                                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rules        | Per rule: before, after or finding, and a near miss that must block                                                                                                                                  |
+| Safety       | Bytes outside edits are identical. A type error or a failing `check` leaves every file as it was. Comments, CRLF, tabs and single quotes survive                                                     |
+| Fixtures     | `templates/application`, `application-with-events`, the output of each v4 generator, and `examples/`. Those needing a database, a queue or Docker are only type-checked                              |
+| Round trip   | `tsc` and tests on v4 → `upgrade --write` → `tsc` in both decorator modes → the same tests → a second run with an empty `git diff`                                                                   |
+| Same answers | One request list sent to both versions. **Every difference must be named by a `changed` finding, and every `changed` rule must be seen in a fixture**                                                |
+| Security     | An open route stays open and listed. No guarded route becomes open. An unlisted controller stays unserved                                                                                            |
+| Traps        | `fixtures/traps`: every route its files write, asked by every kind of caller, before and after. **A status that differs without a finding naming its route fails**, so a new trap is only a new file |
 
 **The benchmark's recovery tasks** are v4 projects with one mistake each, so `upgrade` must not hide it:
 

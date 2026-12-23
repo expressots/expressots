@@ -193,13 +193,24 @@ same `createApp()`, and the last run takes `App` and the fallback away. Until th
 not `App`, and `check` and `inspect` read only the v5 half, which they say
 (`notCovered` in the JSON).
 
-Express middleware that looks like authentication, by its name or package
-(`passport`, `express-jwt`, `requireLogin`), blocks with a warning: v5 does not run
-it, so the routes that move would be open to anyone. Write an `Authenticator` first.
-`createApp()` then gets `guards: [requireAuth()]`, and the routes the middleware
-covered are not marked `public`. `--without <name>` still accepts the loss, and
-`middleware-dropped` names the routes that are open, or closed by `requireAuth()`.
-A name that does not tell, such as `gate`, gets no warning: read what you accept.
+Express middleware that looks like authentication blocks with a warning: by its
+name or package (`passport`, `express-jwt`, `requireLogin`), or because its code
+in the project answers 401 or 403. v5 does not run it, so the routes that move would
+be open to anyone. Write an `Authenticator` first. `createApp()` then gets
+`guards: [requireAuth()]`, and the routes the middleware covered are not marked
+`public`. `--without <name>` accepts the loss, and `middleware-dropped` lists every
+route that loses it. Without an `Authenticator` those routes stay on v4
+(`auth-provider`), whatever `--without` says. A name `--without` does not know is refused.
+
+When two routes match one request, v4 asks the controller imported last and v5 the
+one listed first. Where that is another one, `shadowed-route` blocks and names both.
+List v4's winner first, as in `CreateModule([DraftController, PageController])`: v4
+does not go by the list, so its answers stay.
+
+Three more things v5 would do without a word are named: a decorator of your own
+on a route blocks, since the method gets one object instead of its parameters; an
+`isInRole()` that is more than a look in the list of roles, and `permissionHierarchy`,
+are in `auth-provider`, since v5 only compares the roles your `Authenticator` returns.
 
 A module is ready only if the whole project, changed in memory, has no new type
 error; otherwise `type-error` gives the v4 line and TypeScript's message.
@@ -219,7 +230,8 @@ Install the project's packages first: `unresolved-import` blocks every module
 while an import leads nowhere, because `upgrade` reads types to find problems.
 
 Exit status: `0` nothing is left to do by hand, `1` something is blocked, `2`
-the command could not run, as with uncommitted changes or a failing `check`.
+the command could not run, as with uncommitted changes, a syntax error or a failing
+`check`.
 With `1`, `--write` may still have moved the modules that were ready: `written`
 lists the files. With `2`, no file has changed.
 

@@ -51,6 +51,17 @@ const LOST_MIDDLEWARE: Readonly<Record<string, string>> = {
 	addContentNegotiation: "content-negotiation",
 };
 
+/**
+ * Names `--without` takes whether or not the project has them: what upgrade
+ * itself calls middleware. A command that worked goes on working once the
+ * middleware is gone.
+ */
+const OWN_NAMES = new Set([
+	...Object.values(LOST_MIDDLEWARE),
+	..."helmet lusca cors rate-limit csrf custom".split(" "),
+	..."error-handler exception-filters logger compress".split(" "),
+]);
+
 /** The options of the cors package that `cors()` of v5 has too. */
 const CORS_OPTIONS = [
 	"origin",
@@ -82,6 +93,8 @@ interface Loss {
 	isAuth?: boolean;
 	/** The path it was on, if not on every one. */
 	path?: string;
+	/** A function, added by hand: only its code says what it does. */
+	isAdded?: boolean;
 }
 
 const REQUEST_LOG: Loss = {
@@ -130,15 +143,21 @@ export interface AppReading {
 	start?: Start;
 	/** The modules on v5 already, in a project that is on both. */
 	v5?: V5Half;
-	/** What looks like authentication, and `--without` accepted losing. */
+	/** What kept some callers out, or may have, and `--without` accepted losing. */
 	openings: Array<Opening>;
+	/** What `--without` does not know, and the names it could have had. */
+	mistyped: { names: Array<string>; known: Array<string> };
 }
 
 export interface Opening {
 	node: TS.Node;
 	shown: string;
+	/** What it is called, without its path. */
+	name: string;
 	/** The path it was on, without the prefix. Every one if there is none. */
 	path?: string;
+	/** It looks like authentication: no route it was on may say `public`. */
+	isAuth: boolean;
 }
 
 export class AppRules {
@@ -149,8 +168,11 @@ export class AppRules {
 		middleware: new Map(),
 		parsed: { json: false, forms: false },
 		openings: [],
+		mistyped: { names: [], known: [] },
 	};
 	private problemJson = false;
+	/** What `--without` can name here. */
+	private readonly names = new Set<string>();
 
 	constructor(
 		private readonly p: Project,
@@ -158,7 +180,7 @@ export class AppRules {
 		without: ReadonlyArray<string>,
 		private readonly report: Report,
 	) {
-		this.without = new Set(without.map(slug));
+		this.without = new Set(without.map(slug).filter(Boolean));
 	}
 
 	check(): AppReading {
@@ -206,6 +228,12 @@ export class AppRules {
 				: "To make most of the change in v4 first, call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices().",
 		);
 		if (isKnown) this.main();
+		this.reading.mistyped = {
+			names: [...this.without].filter(
+				(name) => !this.names.has(name) && !OWN_NAMES.has(name),
+			),
+			known: [...this.names].sort(),
+		};
 		if (this.dropped.length > 0) {
 			const shown = [...new Set(this.dropped.map((one) => one.shown))];
 			const adding = byHand(this.dropped);
@@ -389,6 +417,7 @@ export class AppRules {
 				this.p.unwrap(statement.expression);
 			if (call && this.known(name, call)) continue;
 			if (this.binding(statement)) continue;
+			if (this.addsMiddleware(name, statement)) continue;
 			const own =
 				name === "postServerInitialization" ||
 				name === "serverShutdown";
@@ -404,6 +433,100 @@ export class AppRules {
 					: "Move it to bootstrap() of a @provideSingleton() class that implements IBootstrap, and list the class in a module.",
 			);
 		}
+	}
+
+	/**
+	 * Middleware that is not added by a statement of its own: behind an
+	 * `if`, in a loop, or by a function that is handed `this`. It is lost as
+	 * any other is. True where the statement holds nothing else to report.
+	 */
+	private addsMiddleware(hook: string, statement: TS.Statement): boolean {
+		const { p } = this;
+		const { ts } = p;
+		if (!this.reachesMiddleware(statement, new Set())) return false;
+		const calls: Array<{ method: string; call: TS.CallExpression }> = [];
+		/** Whether an `if` does nothing but add functions, which `lose()` can name. */
+		const isPlain = (node: TS.Statement | undefined): boolean => {
+			if (!node || ts.isEmptyStatement(node)) return true;
+			if (ts.isBlock(node)) return node.statements.every(isPlain);
+			if (ts.isIfStatement(node)) {
+				let calling = false;
+				p.walk(node.expression, (one) => {
+					if (ts.isCallExpression(one)) calling = true;
+				});
+				return (
+					!calling &&
+					!ts.isCallExpression(node.expression) &&
+					isPlain(node.thenStatement) &&
+					isPlain(node.elseStatement)
+				);
+			}
+			const call =
+				ts.isExpressionStatement(node) && p.unwrap(node.expression);
+			if (!call || !ts.isCallExpression(call)) return false;
+			const [on, method] = this.onThis(call)?.split(".") ?? [];
+			if (on !== "Middleware") return false;
+			calls.push({ method, call });
+			return ["add", "register"].includes(method);
+		};
+		if (ts.isIfStatement(statement) && isPlain(statement)) {
+			for (const { method, call } of calls)
+				this.middleware(hook, method, call);
+			return true;
+		}
+		this.report(
+			"blocked",
+			"express-middleware",
+			statement,
+			`${hook === "constructor" ? "The constructor" : `${hook}()`} adds Express middleware in a way upgrade cannot read: ${short(statement.getText())} v5 does not run it, so a check it makes would be lost.`,
+			"Add each in a statement of its own in configureServices(): this.Middleware.add(audit). A condition goes inside the function: (req, res, next) => (isOn ? audit(req, res, next) : next()).",
+		);
+		return true;
+	}
+
+	/** Whether code gets at `this.Middleware` or Express's `use()`, also through a method of the class. */
+	private reachesMiddleware(code: TS.Node, seen: Set<TS.Node>): boolean {
+		const { p, app } = this;
+		const { ts } = p;
+		if (seen.has(code)) return false;
+		seen.add(code);
+		let reaches = false;
+		p.walk(code, (node) => {
+			if (reaches) return false;
+			if (ts.isCallExpression(node))
+				reaches =
+					(ts.isPropertyAccessExpression(node.expression) &&
+						node.expression.name.text === "use") ||
+					(node.arguments.some(
+						(one) => one.kind === ts.SyntaxKind.ThisKeyword,
+					) &&
+						this.namesMiddleware(node.expression));
+			else if (
+				ts.isPropertyAccessExpression(node) &&
+				node.expression.kind === ts.SyntaxKind.ThisKeyword
+			) {
+				const { text } = node.name;
+				const own = app.members.find(
+					(one) => one.name?.getText() === text,
+				);
+				reaches =
+					text === "Middleware" ||
+					(own !== undefined && this.reachesMiddleware(own, seen));
+			}
+			return true;
+		});
+		return reaches;
+	}
+
+	/** Whether a function that is given the application may add middleware. One of a package may. */
+	private namesMiddleware(called: TS.Expression): boolean {
+		const { p } = this;
+		const declared = p.declarationOf(called);
+		return (
+			!declared ||
+			!p.files.includes(declared.getSourceFile()) ||
+			/\bMiddleware\b|\.use\(/.test(declared.getText())
+		);
 	}
 
 	/** `const di = this.container.Container;` */
@@ -565,6 +688,18 @@ export class AppRules {
 						"setupAuthorizationForExpress() has options upgrade does not know.",
 						`Leave only ${known.join(", ")}.`,
 					);
+				if (
+					isObject(options) &&
+					options.permissionHierarchy !== undefined &&
+					Object.keys(Object(options.permissionHierarchy)).length > 0
+				)
+					this.report(
+						"changed",
+						"auth-provider",
+						node,
+						"setupAuthorizationForExpress() sets permissionHierarchy, and v5 has none: requireRoles() lets in the roles your Authenticator returns, and no role stands for another.",
+						"Let authenticate() return every role v4's isInRole() says yes to for that caller, and no more. If a class reads the hierarchy, keep it in a provider of your own.",
+					);
 				const provider = node.arguments[3];
 				if (provider) this.reading.authProvider = p.classOf(provider);
 				return true;
@@ -681,6 +816,7 @@ export class AppRules {
 							...one,
 							shown: `\`${one.name}\`${where}`,
 							path,
+							isAdded: true,
 							isAuth: one.isAuth || (isAuth && !one.byHand),
 						}),
 					),
@@ -798,6 +934,7 @@ export class AppRules {
 			losses.push({
 				name: "custom",
 				shown: "security({ custom })",
+				isAdded: true,
 				isAuth: handlersIn(
 					this.p,
 					this.property(written, "custom"),
@@ -890,14 +1027,24 @@ export class AppRules {
 		what: string,
 		losses: ReadonlyArray<Loss>,
 	): void {
+		for (const { name } of losses) this.names.add(slug(name));
 		const accepted = losses.filter(({ name }) =>
 			this.without.has(slug(name)),
 		);
 		this.dropped.push(...accepted.filter(({ isAuth }) => !isAuth));
 		this.reading.openings.push(
 			...accepted
-				.filter(({ isAuth }) => isAuth)
-				.map(({ shown, path }) => ({ node, shown, path })),
+				.filter(
+					({ isAuth, isAdded, byHand, path }) =>
+						isAuth || (isAdded && (!byHand || path !== undefined)),
+				)
+				.map(({ name, shown, path, isAuth }) => ({
+					node,
+					name,
+					shown,
+					path,
+					isAuth: isAuth === true,
+				})),
 		);
 		const left = losses.filter((loss) => !accepted.includes(loss));
 		const replaced = left.filter(({ v5 }) => v5);

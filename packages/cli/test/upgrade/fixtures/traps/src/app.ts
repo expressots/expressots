@@ -1,0 +1,54 @@
+import { AppExpress, setupAuthorizationForExpress } from "@expressots/adapter-express";
+import { AppContainer } from "@expressots/core";
+import { HeaderAuthProvider } from "./header-auth.provider";
+import { deskKey, lounge, stamp, vault, workspace } from "./middleware";
+import { AgreedModule } from "./traps/agreed";
+import { DeskModule, LoungeModule } from "./traps/two-ways";
+import { OrderModule } from "./traps/orders";
+import { PageModule } from "./traps/pages";
+import { TurnoverModule } from "./traps/turnover";
+import { ReportModule } from "./traps/reports";
+import { SameModule } from "./traps/same";
+import { SecretModule } from "./traps/secret";
+import { StaffModule } from "./traps/staff";
+import { StampedModule } from "./traps/stamped";
+import { TogetherModule } from "./traps/together";
+import { TwinModule } from "./traps/twin";
+import { TypedModule } from "./traps/typed";
+import { VaultModule } from "./traps/vault";
+
+export class App extends AppExpress {
+    private readonly container: AppContainer = this.configContainer([
+        AgreedModule,
+        DeskModule,
+        LoungeModule,
+        OrderModule,
+        PageModule,
+        TurnoverModule,
+        ReportModule,
+        SameModule,
+        SecretModule,
+        StaffModule,
+        StampedModule,
+        TogetherModule,
+        TwinModule,
+        TypedModule,
+        VaultModule,
+    ]);
+
+    globalConfiguration(): void {
+        this.setGlobalRoutePrefix("/api");
+    }
+
+    async configureServices(): Promise<void> {
+        this.Middleware.setErrorHandler({ problemJson: true });
+        this.Middleware.add({ path: "/orders", middlewares: [workspace] });
+        this.Middleware.add({ path: "/desk", middlewares: [deskKey] });
+        this.Middleware.add({ path: "/lounge", middlewares: [lounge] });
+        this.Middleware.add({ path: "/stamped", middlewares: [stamp] });
+        if (process.env.VAULT !== "open") {
+            this.Middleware.add({ path: "/vault", middlewares: [vault] });
+        }
+        setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, HeaderAuthProvider);
+    }
+}
