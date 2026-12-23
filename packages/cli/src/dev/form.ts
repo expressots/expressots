@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
 import chalk from "chalk";
-import { spawn, execSync, SpawnOptions } from "child_process";
+import { execSync, SpawnOptions } from "child_process";
+import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 
 export interface DevOptions {
 	container: boolean;
@@ -239,31 +240,70 @@ function isDockerRunning(): boolean {
 }
 
 /**
+ * The Compose this machine has: `docker compose` (v2), or `docker-compose`
+ * (v1) when there is no `docker` or it has no `compose`.
+ *
+ * It is asked for before the command runs, so a command that fails under v2
+ * is reported once and is not run a second time under v1.
+ */
+function findCompose(
+	cwd: SpawnOptions["cwd"],
+	env: NodeJS.ProcessEnv,
+): { command: string; prefix: string[]; name: string } {
+	const answers = (command: string, args: string[]): boolean => {
+		const { error, status } = safeSpawnSync(command, args, {
+			cwd,
+			env,
+			stdio: "ignore",
+		});
+		return !error && status === 0;
+	};
+
+	if (answers("docker", ["compose", "version"])) {
+		return {
+			command: "docker",
+			prefix: ["compose"],
+			name: "docker compose",
+		};
+	}
+	if (answers("docker-compose", ["version"])) {
+		return {
+			command: "docker-compose",
+			prefix: [],
+			name: "docker-compose",
+		};
+	}
+
+	throw new Error(
+		"Neither `docker compose` nor `docker-compose` runs here. Install Docker Compose: https://docs.docker.com/compose/install/",
+	);
+}
+
+/**
  * Run docker-compose command synchronously
  */
 function runDockerCompose(
 	args: string[],
 	options: { cwd: string; env?: NodeJS.ProcessEnv },
 ): void {
-	try {
-		// Try docker compose (v2) first
-		execSync(`docker compose ${args.join(" ")}`, {
-			cwd: options.cwd,
-			env: options.env || process.env,
-			stdio: "inherit",
-		});
-	} catch {
-		// Fall back to docker-compose (v1)
-		try {
-			execSync(`docker-compose ${args.join(" ")}`, {
-				cwd: options.cwd,
-				env: options.env || process.env,
-				stdio: "inherit",
-			});
-		} catch (error) {
-			console.log(chalk.red("Error running docker-compose"));
-			throw error;
-		}
+	const { cwd, env = process.env } = options;
+	const { command, prefix, name } = findCompose(cwd, env);
+
+	// The arguments go as a list, with no shell to read the paths in them.
+	const { error, status, signal } = safeSpawnSync(
+		command,
+		[...prefix, ...args],
+		{ cwd, env, stdio: "inherit" },
+	);
+
+	if (error || status !== 0) {
+		console.log(chalk.red(`Error running ${name}`));
+		throw (
+			error ??
+			new Error(
+				`${name} ${signal ? `was stopped by ${signal}` : `exited with code ${status}`}`,
+			)
+		);
 	}
 }
 
@@ -271,18 +311,14 @@ function runDockerCompose(
  * Spawn docker-compose command (for interactive/streaming)
  */
 function spawnDockerCompose(args: string[], options: SpawnOptions): void {
-	// Try docker compose (v2) first
-	const proc = spawn("docker", ["compose", ...args], {
-		...options,
-		shell: true,
-	});
+	const { command, prefix, name } = findCompose(
+		options.cwd,
+		options.env ?? process.env,
+	);
 
-	proc.on("error", () => {
-		// Fall back to docker-compose (v1)
-		spawn("docker-compose", args, {
-			...options,
-			shell: true,
-		});
+	safeSpawn(command, [...prefix, ...args], options).on("error", (error) => {
+		console.log(chalk.red(`Error running ${name}: ${error.message}`));
+		process.exitCode = 1;
 	});
 }
 
