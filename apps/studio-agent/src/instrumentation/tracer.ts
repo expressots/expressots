@@ -20,7 +20,9 @@ import {
   context,
   SpanKind,
   SpanStatusCode,
+  ProxyTracerProvider,
   type Attributes,
+  type TracerProvider,
 } from "@opentelemetry/api";
 import type { SpanInfo, TraceInfo } from "../types/index.js";
 
@@ -235,6 +237,14 @@ export class StudioSpanProcessor implements SpanProcessor {
   }
 }
 
+/** The tracer provider behind OpenTelemetry's global one. */
+function registeredProvider(): TracerProvider {
+  const provider = trace.getTracerProvider();
+  return provider instanceof ProxyTracerProvider
+    ? provider.getDelegate()
+    : provider;
+}
+
 /**
  * Wrapper around the OpenTelemetry Node SDK used by the agent.
  *
@@ -245,6 +255,9 @@ export class StudioSpanProcessor implements SpanProcessor {
  */
 export class StudioTracer {
   private sdk: NodeSDK | null = null;
+  private instrumentations: ReturnType<typeof getNodeAutoInstrumentations> = [];
+  /** Whether the process's tracer provider is this one, not the application's. */
+  private registered = false;
   private spanProcessor: StudioSpanProcessor | null = null;
   private serviceName: string;
   private serviceVersion: string;
@@ -272,26 +285,28 @@ export class StudioTracer {
   async start(onTraceComplete?: (trace: TraceInfo) => void): Promise<void> {
     this.spanProcessor = new StudioSpanProcessor(onTraceComplete);
 
+    this.instrumentations = getNodeAutoInstrumentations({
+      "@opentelemetry/instrumentation-fs": { enabled: false },
+      // The agent opens the span of an incoming request itself, see
+      // `server-span.ts`. This one starts only if something loads
+      // `http` later, and would then trace the agent's own server too.
+      "@opentelemetry/instrumentation-http": {
+        disableIncomingRequestInstrumentation: true,
+      },
+    });
+
     this.sdk = new NodeSDK({
       resource: resourceFromAttributes({
         [ATTR_SERVICE_NAME]: this.serviceName,
         [ATTR_SERVICE_VERSION]: this.serviceVersion,
       }),
       spanProcessors: [this.spanProcessor],
-      instrumentations: [
-        getNodeAutoInstrumentations({
-          "@opentelemetry/instrumentation-fs": { enabled: false },
-          // The agent opens the span of an incoming request itself, see
-          // `server-span.ts`. This one starts only if something loads
-          // `http` later, and would then trace the agent's own server too.
-          "@opentelemetry/instrumentation-http": {
-            disableIncomingRequestInstrumentation: true,
-          },
-        }),
-      ],
+      instrumentations: this.instrumentations,
     });
 
+    const before = registeredProvider();
     await this.sdk.start();
+    this.registered = registeredProvider() !== before;
   }
 
   /**
@@ -307,6 +322,14 @@ export class StudioTracer {
     if (!this.sdk) return;
     const sdk = this.sdk;
     this.sdk = null;
+    // The SDK leaves both in place when it shuts down. An agent started
+    // later in this process would record nothing, and every outgoing
+    // request would carry a second `traceparent`.
+    if (this.registered) trace.disable();
+    this.registered = false;
+    for (const instrumentation of this.instrumentations) {
+      instrumentation.disable();
+    }
 
     // Suppress the IPC channel error that OpenTelemetry's HTTP exporter
     // can emit on the process when running under `tsx --watch`. The OTLP

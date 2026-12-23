@@ -145,4 +145,13 @@ describe("StudioTracer", () => {
     expect(traces.filter((t) => t.traceId === trace.traceId)).toEqual([trace]);
     expect(trace.spans).toHaveLength(1);
   });
+
+  // Last: it stops the tracer the other tests share.
+  it("records again after a stop and a start in the same process", async () => {
+    await tracer.stop();
+    await tracer.start((trace) => traces.push(trace));
+    await tracer.createSpan("restarted", () => undefined);
+
+    expect((await traceNamed("restarted")).spans).toHaveLength(1);
+  });
 });
