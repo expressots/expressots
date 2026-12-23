@@ -58,7 +58,7 @@ export class EventEmitter {
    */
   emit(event: object, options: EmitOptions = {}): Promise<void> {
     const list = this.listeners.get(event.constructor as EventClass);
-    if (!list || list.length === 0) return Promise.resolve();
+    if (!list) return Promise.resolve();
     const run = async (): Promise<void> => {
       for (const listener of list) {
         try {
@@ -136,11 +136,6 @@ export function onEvent<E extends EventClass>(
     );
     listenerRecords.set(target, list);
   };
-}
-
-/** The `@onEvent` listeners a class declares. */
-export function listenersOf(owner: Class): ReadonlyArray<ListenerRecord> {
-  return listenerRecords.get(owner) ?? [];
 }
 
 type Instances<D> = { [K in keyof D]: D[K] extends Token<infer T> ? T : never };

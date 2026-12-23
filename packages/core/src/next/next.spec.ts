@@ -264,6 +264,24 @@ describe("the v5 container", () => {
     ).toBe("EXP1004: First needs Second, which needs First.");
   });
 
+  it("names only the loop of a cycle that something outside it leads to", () => {
+    @provideSingleton()
+    class Entry {
+      readonly next: unknown = inject(Left);
+    }
+    @provideSingleton()
+    class Left {
+      readonly next: unknown = inject(Right);
+    }
+    @provideSingleton()
+    class Right {
+      readonly back: unknown = inject(Left);
+    }
+    expect(code(() => createApp(createModule([Entry], { name: "Root" })))).toBe(
+      "EXP1004: Left needs Right, which needs Left.",
+    );
+  });
+
   it("refuses inject() outside the application (EXP1005)", () => {
     expect(code(() => inject(AuditLog))).toBe(
       "EXP1005: inject(AuditLog) was called outside the application.",
