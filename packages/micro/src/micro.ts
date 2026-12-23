@@ -7,6 +7,7 @@
 import {
   adapterHooks,
   CLIENT_ADDRESS,
+  DIRECT,
   ENVIRONMENT,
   EXPLAIN_ERROR,
   PARSED_URL,
@@ -564,7 +565,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     }
   };
 
-  const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
+  const direct = (
+    request: Request,
+    env?: unknown,
+    executionContext?: ExecutionContextLike,
+  ): Response | Promise<Response> => {
     const hooks = adapterHooks(request);
     const url = hooks ? hooks[PARSED_URL] : new URL(request.url);
     const pathname = url.pathname;
@@ -637,20 +642,25 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       );
     };
 
-    let response: Response;
+    const failed = (error: unknown): Promise<Response> => answerError(error, request, ctx, hooks);
     try {
-      const answered = dispatch(0);
-      response = answered instanceof Promise ? await answered : answered;
+      const answer = dispatch(0);
+      return answer instanceof Promise ? answer.catch(failed) : answer;
     } catch (error) {
-      response = await answerError(error, request, ctx, hooks);
+      return failed(error);
     }
+  };
+  const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
+    const response = await direct(request, env, executionContext);
     // An adapter with hooks leaves the body out itself.
-    if (method === "HEAD" && !hooks && response.body !== null) {
+    if (request.method === "HEAD" && !adapterHooks(request) && response.body !== null) {
       void response.body.cancel().catch(() => undefined);
       return new Response(null, response);
     }
     return response;
   };
+
+  DIRECT.set(handler, direct);
 
   const app: MicroApp<TEnv> = {
     get: adder("GET"),

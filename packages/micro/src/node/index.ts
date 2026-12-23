@@ -16,7 +16,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { Readable } from "node:stream";
-import { CLIENT_ADDRESS, ENVIRONMENT, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
+import { CLIENT_ADDRESS, DIRECT, ENVIRONMENT, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
 import { environmentOf, log, requestFields } from "../log.js";
 import type { FetchHandler } from "../micro.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
@@ -231,6 +231,7 @@ export function toNodeHandler<TEnv = unknown>(
     addressOf: addressReader(options.trustProxy, "toNodeHandler", environment),
   };
   const readUrl = urlReader();
+  const answerTo = DIRECT.get(fetch) ?? fetch;
   return (req, res) => {
     let url: URL;
     try {
@@ -244,8 +245,7 @@ export function toNodeHandler<TEnv = unknown>(
     const request = new NodeRequest(req, res, url, adapter);
     const failed = (error: unknown): void =>
       failUnlessAnswered(request[HANDOVER], error, req, res, environment);
-    // One promise for the answer, and another only where writing it takes one.
-    fetch(request as unknown as Request, env).then((response) => {
+    const write = (response: Response): Promise<void> | void => {
       const handover = request[HANDOVER];
       if (handover) {
         return unlessAnswered(handover, () => writeLight(response, res, head)).catch(failed);
@@ -255,7 +255,16 @@ export function toNodeHandler<TEnv = unknown>(
       } catch (error) {
         return failed(error);
       }
-    }, failed);
+    };
+    let answer: Response | Promise<Response>;
+    try {
+      answer = answerTo(request as unknown as Request, env);
+    } catch (error) {
+      return failed(error);
+    }
+    // An answer that is there is written at once, in the event of its request.
+    if (answer instanceof Response) void write(answer);
+    else answer.then(write, failed);
   };
 }
 
@@ -459,6 +468,8 @@ async function listen<TEnv>(
     (request: Request, env?: TEnv) => handler(request, env, context),
     { [ENVIRONMENT]: environment },
   );
+  const direct = DIRECT.get(handler);
+  if (direct) DIRECT.set(served, (request, env) => direct(request, env, context));
   const server = createServer(toNodeHandler(served, options));
   // Once, whichever comes first: the server closed, or a signal's time is up.
   let stopped: Promise<boolean> | undefined;
