@@ -6,26 +6,108 @@ import { NodeSDK } from "@opentelemetry/sdk-node";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import {
+  ATTR_EXCEPTION_MESSAGE,
+  ATTR_EXCEPTION_STACKTRACE,
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
+  ATTR_URL_FULL,
+  ATTR_URL_QUERY,
+  ATTR_USER_AGENT_ORIGINAL,
 } from "@opentelemetry/semantic-conventions";
 import { SpanProcessor, ReadableSpan, Span } from "@opentelemetry/sdk-trace";
-import { trace, context, SpanKind, SpanStatusCode } from "@opentelemetry/api";
+import {
+  trace,
+  context,
+  SpanKind,
+  SpanStatusCode,
+  type Attributes,
+} from "@opentelemetry/api";
 import type { SpanInfo, TraceInfo } from "../types/index.js";
+
+/** Most spans kept for one trace; a request that never ends stays bounded. */
+const MAX_SPANS_PER_TRACE = 1000;
+
+/**
+ * Attributes that hold a query string, a header, or an error's message,
+ * which can repeat a value of the request: never kept.
+ */
+const DROPPED_ATTRIBUTES: ReadonlySet<string> = new Set([
+  ATTR_URL_QUERY,
+  ATTR_USER_AGENT_ORIGINAL,
+  ATTR_EXCEPTION_MESSAGE,
+  ATTR_EXCEPTION_STACKTRACE,
+  "http.user_agent",
+]);
+
+/** Attributes that hold a URL: kept without its credentials and query. */
+const URL_ATTRIBUTES: ReadonlySet<string> = new Set([
+  ATTR_URL_FULL,
+  "http.url",
+  "http.target",
+]);
+
+function isDropped(key: string): boolean {
+  return (
+    DROPPED_ATTRIBUTES.has(key) ||
+    key.startsWith("http.request.header.") ||
+    key.startsWith("http.response.header.")
+  );
+}
+
+function bareUrl(url: string): string {
+  const end = url.search(/[?#]/);
+  return (end === -1 ? url : url.slice(0, end)).replace(
+    /^([a-z][a-z\d+.-]*:\/\/)[^/]*@/i,
+    "$1",
+  );
+}
+
+/** What Studio keeps of a span's or an event's attributes. */
+function keptAttributes(
+  all: Attributes = {},
+): Record<string, string | number | boolean> {
+  const kept: Record<string, string | number | boolean> = {};
+  for (const [key, value] of Object.entries(all)) {
+    if (value === undefined || isDropped(key)) continue;
+    if (typeof value === "string") {
+      kept[key] = URL_ATTRIBUTES.has(key) ? bareUrl(value) : value;
+    } else {
+      kept[key] =
+        typeof value === "number" || typeof value === "boolean"
+          ? value
+          : String(value);
+    }
+  }
+  return kept;
+}
+
+/** A trace that is still being collected. */
+interface PendingTrace {
+  spans: SpanInfo[];
+  /** Spans without a parent in this process that have not ended. */
+  openRoots: number;
+  timer?: NodeJS.Timeout;
+}
+
+/** Whether a span starts a trace in this process. */
+function isRoot(span: ReadableSpan): boolean {
+  return !span.parentSpanContext || span.parentSpanContext.isRemote === true;
+}
 
 /**
  * OpenTelemetry span processor that assembles finished spans into
  * complete traces for Studio.
  *
- * Spans are buffered per trace id; a trace is considered complete one
- * second after its last span ends, at which point the `onTraceComplete`
- * callback receives a `TraceInfo` with the root span identified and all
- * spans sorted by start time.
+ * Spans are buffered per trace id. A trace is complete one second after
+ * its last span ends, and never before its root span has ended, so a slow
+ * request is one trace; the `onTraceComplete` callback then receives a
+ * `TraceInfo` with the root span identified and all spans sorted by start
+ * time. A span that ends after that is dropped: it would be delivered as
+ * a second trace with the same id.
  */
 export class StudioSpanProcessor implements SpanProcessor {
-  private spans: Map<string, SpanInfo[]> = new Map();
+  private pending: Map<string, PendingTrace> = new Map();
   private onTraceComplete?: (trace: TraceInfo) => void;
-  private traceTimeouts: Map<string, NodeJS.Timeout> = new Map();
   private traceCompletionDelay = 1000; // Wait 1 second for all spans
 
   /**
@@ -41,37 +123,38 @@ export class StudioSpanProcessor implements SpanProcessor {
     return Promise.resolve();
   }
 
-  onStart(_span: Span): void {
-    // Span started - can emit event if needed
+  /** A root span opens its trace. */
+  onStart(span: Span): void {
+    if (!isRoot(span)) return;
+    const { traceId } = span.spanContext();
+    const pending = this.pending.get(traceId);
+    if (pending) pending.openRoots++;
+    else this.pending.set(traceId, { spans: [], openRoots: 1 });
   }
 
   /** Buffer the finished span and (re)arm the trace-completion timeout. */
   onEnd(span: ReadableSpan): void {
-    const traceId = span.spanContext().traceId;
-    const spanInfo = this.convertSpan(span);
+    const { traceId } = span.spanContext();
+    const pending = this.pending.get(traceId);
+    if (!pending) return;
 
-    if (!this.spans.has(traceId)) {
-      this.spans.set(traceId, []);
-    }
-    this.spans.get(traceId)!.push(spanInfo);
-
-    // Reset timeout for this trace
-    const existingTimeout = this.traceTimeouts.get(traceId);
-    if (existingTimeout) {
-      clearTimeout(existingTimeout);
+    const root = isRoot(span);
+    if (root) pending.openRoots--;
+    if (root || pending.spans.length < MAX_SPANS_PER_TRACE) {
+      pending.spans.push(this.convertSpan(span));
     }
 
-    // Set new timeout to complete the trace
-    const timeout = setTimeout(() => {
+    clearTimeout(pending.timer);
+    if (pending.openRoots > 0) return;
+    pending.timer = setTimeout(() => {
       this.completeTrace(traceId);
     }, this.traceCompletionDelay);
-
-    this.traceTimeouts.set(traceId, timeout);
   }
 
   private completeTrace(traceId: string): void {
-    const spans = this.spans.get(traceId);
+    const spans = this.pending.get(traceId)?.spans;
     if (!spans || spans.length === 0) return;
+    this.pending.delete(traceId);
 
     // Find root span (one without parent or with parent not in this trace)
     const spanIds = new Set(spans.map((s) => s.spanId));
@@ -90,26 +173,9 @@ export class StudioSpanProcessor implements SpanProcessor {
     traceInfo.duration = traceInfo.endTime - traceInfo.startTime;
 
     this.onTraceComplete?.(traceInfo);
-
-    // Cleanup
-    this.spans.delete(traceId);
-    this.traceTimeouts.delete(traceId);
   }
 
   private convertSpan(span: ReadableSpan): SpanInfo {
-    const attributes: Record<string, string | number | boolean> = {};
-    for (const [key, value] of Object.entries(span.attributes)) {
-      if (
-        typeof value === "string" ||
-        typeof value === "number" ||
-        typeof value === "boolean"
-      ) {
-        attributes[key] = value;
-      } else if (value !== undefined) {
-        attributes[key] = String(value);
-      }
-    }
-
     return {
       traceId: span.spanContext().traceId,
       spanId: span.spanContext().spanId,
@@ -122,11 +188,11 @@ export class StudioSpanProcessor implements SpanProcessor {
         (span.endTime[0] - span.startTime[0]) * 1000 +
         (span.endTime[1] - span.startTime[1]) / 1e6,
       status: this.getStatusName(span.status.code),
-      attributes,
+      attributes: keptAttributes(span.attributes),
       events: span.events.map((e) => ({
         name: e.name,
         timestamp: e.time[0] * 1000 + e.time[1] / 1e6,
-        attributes: e.attributes as Record<string, string | number | boolean>,
+        attributes: keptAttributes(e.attributes),
       })),
     };
   }
@@ -161,11 +227,10 @@ export class StudioSpanProcessor implements SpanProcessor {
 
   /** Cancel pending trace timeouts and drop buffered spans. */
   shutdown(): Promise<void> {
-    for (const timeout of this.traceTimeouts.values()) {
-      clearTimeout(timeout);
+    for (const { timer } of this.pending.values()) {
+      clearTimeout(timer);
     }
-    this.traceTimeouts.clear();
-    this.spans.clear();
+    this.pending.clear();
     return Promise.resolve();
   }
 }
@@ -173,9 +238,10 @@ export class StudioSpanProcessor implements SpanProcessor {
 /**
  * Wrapper around the OpenTelemetry Node SDK used by the agent.
  *
- * Configures auto-instrumentation (with the noisy `fs` instrumentation
- * disabled) and routes finished spans through a `StudioSpanProcessor`
- * so completed traces reach the agent as `TraceInfo` objects.
+ * Configures auto-instrumentation (without the noisy `fs` one and the
+ * incoming half of `http`) and routes finished spans through a
+ * `StudioSpanProcessor` so completed traces reach the agent as
+ * `TraceInfo` objects.
  */
 export class StudioTracer {
   private sdk: NodeSDK | null = null;
@@ -215,6 +281,12 @@ export class StudioTracer {
       instrumentations: [
         getNodeAutoInstrumentations({
           "@opentelemetry/instrumentation-fs": { enabled: false },
+          // The agent opens the span of an incoming request itself, see
+          // `server-span.ts`. This one starts only if something loads
+          // `http` later, and would then trace the agent's own server too.
+          "@opentelemetry/instrumentation-http": {
+            disableIncomingRequestInstrumentation: true,
+          },
         }),
       ],
     });

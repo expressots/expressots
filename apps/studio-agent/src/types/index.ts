@@ -178,7 +178,7 @@ export interface AgentConfig {
   maxRecordedExchanges: number;
   /** Enable performance profiling */
   enableProfiling: boolean;
-  /** Sample rate for tracing (0-1) */
+  /** Not applied: every request is traced */
   traceSampleRate: number;
   /** Custom service name */
   serviceName: string;
