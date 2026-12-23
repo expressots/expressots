@@ -1,4 +1,8 @@
 import { micro } from "@expressots/adapter-express";
+import { loadEnvSync } from "@expressots/core";
+
+// Before the first line that reads process.env. Without a `.env` it does nothing.
+loadEnvSync();
 
 const MOCK_USERS = [
     { id: "1", name: "Ada Lovelace", email: "ada@example.com" },
