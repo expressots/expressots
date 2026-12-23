@@ -120,11 +120,26 @@ describe("the v5 preview application", () => {
 
     it("describes itself: public routes, guards and who needs whom", () => {
         const { routes, edges } = app.describe();
+        const open = routes
+            .filter((route) => route.public || route.guards.length === 0)
+            .map((route) => `${route.method} ${route.path}`);
+        expect(open).toContain("GET /api/health");
+        // Fails when one of these opens to everyone. Your own public routes
+        // are fine; add the ones that must stay closed.
+        const closed = [
+            "GET /api/users",
+            "GET /api/users/:id",
+            "POST /api/users",
+            "DELETE /api/users/:id",
+            "GET /api/admin/audit",
+            "GET /api/admin/metrics",
+        ];
+        expect(closed.filter((route) => open.includes(route))).toEqual([]);
         expect(
-            routes.filter((route) => route.public).map((route) => route.path),
-        ).toEqual(["/api/health"]);
-        expect(
-            routes.find((route) => route.method === "DELETE")?.guards,
+            routes.find(
+                ({ method, path }) =>
+                    method === "DELETE" && path === "/api/users/:id",
+            )?.guards,
         ).toEqual(["requireAuth", "requireRoles(admin)"]);
         expect(edges).toEqual(
             expect.arrayContaining([
