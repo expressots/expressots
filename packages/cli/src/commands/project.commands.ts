@@ -5,6 +5,7 @@ import {
 	existsSync,
 	mkdirSync,
 	readdirSync,
+	realpathSync,
 } from "fs";
 import os from "os";
 import path, { join } from "path";
@@ -654,6 +655,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 	const dockerSetupFile = join(cwd, "docker-setup.js");
 	const dockerDepsDir = join(cwd, ".docker-deps");
 	const packageDockerJson = join(cwd, "package.docker.json");
+	const localPackages = hasLocalPackages(cwd);
 
 	// Check if Docker is running
 	if (!isDockerRunning()) {
@@ -672,21 +674,24 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 		);
 
 		try {
-			// Import and run containerize
-			const { containerizeProject } =
+			const { writeContainerFiles } =
 				await import("../containerize/form.js");
-			await containerizeProject({
+			await writeContainerFiles({
 				target: "docker",
 				environment: "development",
 				preset: "standard",
 				analyze: true,
 				skipCompose: false,
 				includeCi: false,
-				onlyMissing: true,
 			});
 			console.log();
 		} catch (error) {
 			console.log(chalk.red("❌ Failed to generate Docker files."));
+			console.log(
+				chalk.gray(
+					`   ${error instanceof Error ? error.message : String(error)}`,
+				),
+			);
 			console.log(
 				chalk.gray(
 					"   No existing file was replaced. Fix the cause above, then run expressots dev -c again.",
@@ -784,13 +789,21 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 		console.log(chalk.gray("   (Bootstrap analysis skipped)"));
 	}
 
-	// Step 2: Auto-run docker:setup if local dependencies exist
-	if (existsSync(packageDockerJson) && existsSync(dockerSetupFile)) {
-		// Check if .docker-deps needs to be updated
+	// Step 2: Before the first build, run the docker-setup.js of a project with
+	// local packages. It makes package.docker.json and .docker-deps.
+	if (localPackages && existsSync(dockerSetupFile)) {
 		const needsSetup =
-			!existsSync(dockerDepsDir) || isDirEmpty(dockerDepsDir);
+			!existsSync(packageDockerJson) ||
+			!existsSync(dockerDepsDir) ||
+			isDirEmpty(dockerDepsDir);
 
-		if (needsSetup) {
+		if (needsSetup && !isInFolder(dockerSetupFile, cwd)) {
+			console.log(
+				chalk.yellow(
+					"⚠️  docker-setup.js leads out of the project, so it was not run. Run it yourself if you trust it: node docker-setup.js",
+				),
+			);
+		} else if (needsSetup) {
 			console.log(chalk.yellow("📦 Setting up local dependencies..."));
 			try {
 				const setupResult = safeSpawnSync(
@@ -812,7 +825,9 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 					chalk.red("❌ Failed to setup local dependencies."),
 				);
 				console.log(
-					chalk.gray("   Run manually: node docker-setup.js"),
+					chalk.gray(
+						"   Fix the cause above, or see it again with: node docker-setup.js. Delete the script if your Dockerfile.development needs neither package.docker.json nor .docker-deps.",
+					),
 				);
 				process.exitCode = 1;
 				return;
@@ -878,6 +893,25 @@ function isDockerRunning(): boolean {
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	return !result.error && result.status === 0;
+}
+
+/** Whether a package of the project is a file or a folder of this machine. */
+function hasLocalPackages(cwd: string): boolean {
+	try {
+		const { dependencies, devDependencies } = JSON.parse(
+			readFileSync(join(cwd, "package.json"), "utf-8"),
+		);
+		return Object.values({ ...dependencies, ...devDependencies }).some(
+			(version) => /^(file|link):/.test(String(version)),
+		);
+	} catch {
+		return false;
+	}
+}
+
+/** Whether a file is in a folder, also after its links are followed. */
+function isInFolder(file: string, folder: string): boolean {
+	return realpathSync(file).startsWith(realpathSync(folder) + path.sep);
 }
 
 /**

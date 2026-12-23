@@ -321,6 +321,11 @@ const SPECS: CommandHelpSpec[] = [
 						"End-to-end tests in CI",
 						"default: false",
 					),
+					o(
+						"--force",
+						"Write files that exist again, and lose the changes in them",
+						"default: false",
+					),
 				],
 			},
 		],

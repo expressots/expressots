@@ -12,7 +12,10 @@ import {
 	analyzeProject,
 	type ProjectAnalysis,
 } from "./analyzers/project-analyzer";
-import { generateDockerfiles } from "./generators/dockerfile-generator";
+import {
+	addDockerScripts,
+	generateDockerfiles,
+} from "./generators/dockerfile-generator";
 import { generateKubernetesConfigs } from "./generators/kubernetes-generator";
 import { generateDockerCompose } from "./generators/docker-compose-generator";
 import {
@@ -20,6 +23,7 @@ import {
 	type CIPlatform,
 	type CIStrategy,
 } from "./generators/ci-generator";
+import type { WrittenFile } from "./generators/write-file";
 import { shouldCopyEnvFiles } from "./analyzers/bootstrap-analyzer";
 
 type ContainerizeOptions = {
@@ -33,119 +37,80 @@ type ContainerizeOptions = {
 	ciStrategy?: CIStrategy;
 	includeSecurityScans?: boolean;
 	includeE2E?: boolean;
-	/** Create the files of `environment` that are missing, and replace none. */
-	onlyMissing?: boolean;
+	/** Write files that exist again. Without it they stay as they are. */
+	force?: boolean;
+};
+
+/**
+ * Write the container files of a target and its environment. `package.json` is
+ * the developer's, and stays as it is.
+ */
+export const writeContainerFiles = async (
+	options: ContainerizeOptions,
+): Promise<{ files: Array<WrittenFile>; analysis?: ProjectAnalysis }> => {
+	printSection("🐳 ExpressoTS Containerization");
+
+	// Step 1: Analyze project (if enabled)
+	let analysis: ProjectAnalysis | undefined;
+	if (options.analyze) {
+		printSection("📊 Project Analysis");
+		analysis = await analyzeProject();
+
+		printKeyValue("Node version", analysis.nodeVersion);
+		printKeyValue("Package manager", analysis.packageManager);
+		printKeyValue("Dependencies", String(analysis.dependencies.length));
+		printKeyValue("Controllers", String(analysis.controllers.length));
+
+		if (analysis.hasLocalDependencies) {
+			stdout.write("\n");
+			printWarning(
+				`Detected ${analysis.localDependencyPaths.length} local file dependencies`,
+				"containerize",
+			);
+			printBullet(
+				chalk.gray(
+					"These will be copied into the Docker image. For production,",
+				),
+			);
+			printBullet(
+				chalk.gray("consider publishing to npm registry instead."),
+			);
+		}
+
+		printBootstrapAnalysis(analysis);
+	}
+
+	// Step 2: Generate based on target. Compose names the Dockerfile it builds
+	// by its path, so that one is written with it.
+	const files = await generateDockerfiles(options, analysis);
+	if (options.target === "kubernetes" || options.target === "k8s") {
+		files.push(...(await generateKubernetesConfigs(options, analysis)));
+	} else if (options.target === "compose" || !options.skipCompose) {
+		files.push(...(await generateDockerCompose(options, analysis)));
+	}
+
+	// Step 3: Generate CI/CD config (if requested)
+	if (options.includeCi) {
+		files.push(...(await generateCIConfig(options, analysis)));
+	}
+
+	return { files, analysis };
 };
 
 export const containerizeProject = async (
 	options: ContainerizeOptions,
 ): Promise<void> => {
 	try {
-		printSection("🐳 ExpressoTS Containerization");
-
-		// Step 1: Analyze project (if enabled)
-		let analysis: ProjectAnalysis | undefined;
-		if (options.analyze) {
-			printSection("📊 Project Analysis");
-			analysis = await analyzeProject();
-
-			printKeyValue("Node version", analysis.nodeVersion);
-			printKeyValue("Package manager", analysis.packageManager);
-			printKeyValue("Dependencies", String(analysis.dependencies.length));
-			printKeyValue("Controllers", String(analysis.controllers.length));
-
-			if (analysis.hasLocalDependencies) {
-				stdout.write("\n");
-				printWarning(
-					`Detected ${analysis.localDependencyPaths.length} local file dependencies`,
-					"containerize",
-				);
-				printBullet(
-					chalk.gray(
-						"These will be copied into the Docker image. For production,",
-					),
-				);
-				printBullet(
-					chalk.gray("consider publishing to npm registry instead."),
-				);
-			}
-
-			printBootstrapAnalysis(analysis);
-		}
-
-		// Step 2: Generate based on target
-		switch (options.target) {
-			case "docker":
-				await generateDockerfiles(options, analysis);
-				if (!options.skipCompose) {
-					await generateDockerCompose(options, analysis);
-				}
-				break;
-
-			case "kubernetes":
-			case "k8s":
-				await generateDockerfiles(options, analysis);
-				await generateKubernetesConfigs(options, analysis);
-				break;
-
-			case "compose":
-				// Compose `build:` blocks reference Dockerfiles by
-				// path (Dockerfile or Dockerfile.development), so the
-				// compose-only target must also emit them — otherwise
-				// `docker compose up --build` fails with "no such file
-				// or directory".
-				await generateDockerfiles(options, analysis);
-				await generateDockerCompose(options, analysis);
-				break;
-
-			default:
-				await generateDockerfiles(options, analysis);
-				break;
-		}
-
-		// Step 3: Generate CI/CD config (if requested)
-		if (options.includeCi) {
-			await generateCIConfig(options, analysis);
-		}
-
-		// The caller goes on by itself, and says what is next.
-		if (options.onlyMissing) return;
-
-		// Step 4: Success message
-		stdout.write("\n");
-		printSuccess(
-			"Container configuration generated successfully",
-			"containerize",
-		);
-
-		printSection("📋 Summary");
-		printBullet("Generated files are fully customizable");
-		printBullet("Edit them to fit your specific needs");
-		printBullet(
-			`Run ${chalk.cyan("expressots container profile")} to optimize`,
-		);
-
-		printSection("📖 Next steps");
-
+		const { files, analysis } = await writeContainerFiles(options);
 		if (analysis?.hasLocalDependencies) {
-			const pm = analysis.packageManager;
-			printBullet(`Review generated files`);
-			printBullet(`Run setup: ${chalk.cyan(`${pm} run docker:setup`)}`);
-			printBullet(`Build: ${chalk.cyan("docker build -t myapp .")}`);
-			printBullet(`Run: ${chalk.cyan("docker compose up")}`);
-
-			stdout.write("\n");
-			printWarning(
-				"docker-setup.js copies local dependencies to .docker-deps/ for the Docker build context.",
-				"containerize",
+			files.push(
+				...addDockerScripts(analysis.packageManager, options.force),
 			);
-		} else {
-			printBullet("Review generated files");
-			printBullet("Customize as needed");
-			printBullet(`Build: ${chalk.cyan("docker build -t myapp .")}`);
-			printBullet(`Run: ${chalk.cyan("docker compose up")}`);
 		}
-
+		printOutcome(files);
+		if (files.some(({ result }) => result !== "kept")) {
+			printNextSteps(files, analysis);
+		}
 		stdout.write("\n");
 	} catch (error) {
 		printError(
@@ -155,6 +120,86 @@ export const containerizeProject = async (
 		throw error;
 	}
 };
+
+/** Say what was written and what was kept, and how to write that again. */
+function printOutcome(files: Array<WrittenFile>): void {
+	const names = (result: WrittenFile["result"]): string =>
+		files
+			.filter((file) => file.result === result)
+			.map(({ name }) => name)
+			.join(", ");
+	const [created, replaced, kept] = [
+		names("created"),
+		names("replaced"),
+		names("kept"),
+	];
+
+	stdout.write("\n");
+	printSuccess(
+		created || replaced
+			? "Container configuration written"
+			: "Nothing to write: every file exists",
+		"containerize",
+	);
+
+	printSection("📋 Summary");
+	if (created) printBullet(`Created: ${created}`);
+	if (replaced) printBullet(`Replaced: ${replaced}`);
+	if (!kept) return;
+
+	printBullet(`Kept as they were: ${kept}`);
+	for (const old of files.filter(({ result }) => result === "kept")) {
+		const partners = files
+			.filter(
+				(file) =>
+					file.result === "created" &&
+					(file.uses?.includes(old.name) ||
+						old.uses?.includes(file.name)),
+			)
+			.map(({ name }) => name);
+		if (partners.length === 0) continue;
+		printWarning(
+			`${old.name} was kept and may not fit the new ${partners.join(", ")}: compare the ports, stages and file names in them.`,
+			"containerize",
+		);
+	}
+	printWarning(
+		"Files were kept. To write them again, and lose the changes in them, add --force.",
+		"containerize",
+	);
+}
+
+function printNextSteps(
+	files: Array<WrittenFile>,
+	analysis?: ProjectAnalysis,
+): void {
+	const names = files.map(({ name }) => name);
+	const find = (production: string, start: string): string | undefined =>
+		names.includes(production)
+			? production
+			: names.find((name) => name.startsWith(start));
+	const dockerfile = find("Dockerfile", "Dockerfile.");
+	const compose = find("docker-compose.yml", "docker-compose.");
+
+	printSection("📖 Next steps");
+	printBullet("Review the files, and edit them to fit your needs");
+	if (analysis?.hasLocalDependencies) {
+		printBullet(
+			`Run setup: ${chalk.cyan("node docker-setup.js")}, which copies local dependencies to .docker-deps/ for the build`,
+		);
+	}
+	printBullet(
+		`Build: ${chalk.cyan(`docker build ${dockerfile === "Dockerfile" ? "" : `-f ${dockerfile} `}-t myapp .`)}`,
+	);
+	if (compose) {
+		printBullet(
+			`Run: ${chalk.cyan(`docker compose ${compose === "docker-compose.yml" ? "" : `-f ${compose} `}up`)}`,
+		);
+	}
+	if (dockerfile === "Dockerfile") {
+		printBullet(`Optimize: ${chalk.cyan("expressots profile container")}`);
+	}
+}
 
 /**
  * Print bootstrap configuration analysis and recommendations

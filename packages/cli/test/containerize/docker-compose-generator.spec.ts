@@ -116,7 +116,7 @@ describe("generateDockerCompose", () => {
 		expect(compose).toContain("NODE_ENV=development");
 	});
 
-	test("environment=development also produces a production compose file", async () => {
+	test("environment=development produces no production compose file", async () => {
 		await generateDockerCompose(
 			{ environment: "development", preset: "standard" },
 			makeAnalysis(),
@@ -125,7 +125,7 @@ describe("generateDockerCompose", () => {
 			fs.existsSync(path.join(tmpDir, "docker-compose.development.yml")),
 		).toBe(true);
 		expect(fs.existsSync(path.join(tmpDir, "docker-compose.yml"))).toBe(
-			true,
+			false,
 		);
 	});
 

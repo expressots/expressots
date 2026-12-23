@@ -217,12 +217,21 @@ export async function showLogs(options: DevOptions): Promise<void> {
  */
 function composeFileMissing(name: string): void {
 	console.log(chalk.red(`Error: ${name} not found.`));
-	console.log(
-		chalk.gray("Run the following to generate development config:"),
-	);
-	console.log(
-		chalk.white("  expressots containerize docker --env development"),
-	);
+	// The names that `containerize` writes; no command writes another one.
+	const [written, environment = "production"] =
+		/^docker-compose(?:\.(development|staging))?\.yml$/.exec(name) ?? [];
+	if (written) {
+		console.log(
+			chalk.gray(
+				"Create it, and the Dockerfile it builds if that is missing. No file that exists is replaced:",
+			),
+		);
+		console.log(
+			chalk.white(`  expressots containerize compose ${environment}`),
+		);
+	} else {
+		console.log(chalk.gray("See if --compose-file names the right file."));
+	}
 	process.exitCode = 1;
 }
 

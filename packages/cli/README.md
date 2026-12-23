@@ -115,6 +115,22 @@ the name you gave, or are refused.
 (`--package` for another), to paste or to append to a rules file. In a v5 preview
 project it prints the v5 API alone, and names the file that has v4's.
 
+### Container files
+
+`expressots containerize docker`, `compose` or `kubernetes` creates the files that
+are missing and leaves those that exist as they are, whatever is in them: Docker,
+Compose, Kubernetes and the pipelines of `--include-ci`. It lists both, and exits
+with 0 also when there was nothing to write. `--force` writes all of them again, and
+your changes in them are lost.
+
+- With `--env development` it writes the development files alone. The production
+  `Dockerfile` comes with them for `kubernetes` and `--include-ci`, which use it.
+- When a file is kept and one that belongs to it is new, such as a compose file and
+  its Dockerfile, it says that they may not fit. It merges nothing.
+- A project with local packages (`file:`) gets `docker:setup` in its `package.json`,
+  and `docker:build` and `docker:run` when there is a `Dockerfile`. A script that
+  exists with another command stays, unless `--force`.
+
 ### Development in Docker
 
 `expressots dev -c` starts the project's containers; `-b` rebuilds them first and
@@ -124,8 +140,11 @@ Ctrl+C is no failure: the command waits for Compose to stop and exits with 0.
 Both exit with 1 when Docker is not running. When `Dockerfile.development` or
 `docker-compose.development.yml` is missing, `dev -c` creates what development
 lacks, replaces no file, and lists what it created and kept; `container-dev`
-exits with 1 and names a command. `expressots containerize` writes its files again,
-edited ones too.
+exits with 1 and names the command that creates them.
+
+In a project with local packages (`file:` or `link:`), `dev -c` runs its
+`docker-setup.js` before the first build, which makes `package.docker.json` and
+`.docker-deps`. It runs no script that is a link out of the project's folder.
 
 ### OpenAPI
 
@@ -164,8 +183,9 @@ In a v5 preview project the document comes from the application itself
 arrive as they are and are never printed. When a variable could not be
 set, nothing is deployed: the script names it, says how to finish by hand, and
 exits with 1. It also stops, before it creates anything, when it can read the
-variables neither from Heroku nor from `.env.heroku`. An application that Heroku says
-has none is deployed.
+variables neither from Heroku nor from `.env.heroku`, or when a line of that file is
+no variable, comment or empty line: it names the number of each such line and what is
+wrong, never what is in it. An application that Heroku says has none is deployed.
 
 Every command names the application: on Fly.io the one in `FLY_APP_NAME`, whatever
 `fly.toml` says; on Railway the service named as in `HEROKU_APP_NAME`, and a second

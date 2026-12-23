@@ -1,27 +1,20 @@
-import fs from "fs";
-import path from "path";
-import chalk from "chalk";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import { loadKubernetesTemplate, logTemplateSource } from "./template-loader";
-import { printBullet, printSection } from "../../utils/cli-ui";
+import { printSection } from "../../utils/cli-ui";
+import { writeProjectFile, type WrittenFile } from "./write-file";
 
 type GeneratorOptions = {
 	environment: string;
 	preset: string;
+	/** Write files that exist again. */
+	force?: boolean;
 	[key: string]: any;
 };
 
 export async function generateKubernetesConfigs(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
-): Promise<void> {
-	const cwd = process.cwd();
-	const k8sDir = path.join(cwd, "k8s");
-
-	if (!fs.existsSync(k8sDir)) {
-		fs.mkdirSync(k8sDir, { recursive: true });
-	}
-
+): Promise<Array<WrittenFile>> {
 	printSection(`📝 Generating Kubernetes configurations`);
 
 	const vars = {
@@ -34,45 +27,35 @@ export async function generateKubernetesConfigs(
 		healthCheckPath: analysis?.healthCheckPaths?.[0] || "/health",
 	};
 
-	// Generate deployment
-	const deploymentResult = await loadKubernetesTemplate(
-		"deployment",
-		vars,
-		() => generateDeployment(options, analysis),
-	);
-	logTemplateSource("k8s/deployment", deploymentResult.source);
-	fs.writeFileSync(
-		path.join(k8sDir, "deployment.yaml"),
-		deploymentResult.content,
-		"utf-8",
-	);
-	printBullet(chalk.green(`✓ Created k8s/deployment.yaml`));
+	const write = (
+		name: string,
+		embedded: () => string,
+		uses: Array<string> = [],
+	): Promise<WrittenFile> =>
+		writeProjectFile(
+			`k8s/${name}.yaml`,
+			async () => {
+				const result = await loadKubernetesTemplate(
+					name,
+					vars,
+					embedded,
+				);
+				logTemplateSource(`k8s/${name}`, result.source);
+				return result.content;
+			},
+			{ force: options.force, uses },
+		);
 
-	// Generate service
-	const serviceResult = await loadKubernetesTemplate("service", vars, () =>
-		generateService(options, analysis),
-	);
-	logTemplateSource("k8s/service", serviceResult.source);
-	fs.writeFileSync(
-		path.join(k8sDir, "service.yaml"),
-		serviceResult.content,
-		"utf-8",
-	);
-	printBullet(chalk.green(`✓ Created k8s/service.yaml`));
-
-	// Generate config map
-	const configMapResult = await loadKubernetesTemplate(
-		"configmap",
-		vars,
-		() => generateConfigMap(options, analysis),
-	);
-	logTemplateSource("k8s/configmap", configMapResult.source);
-	fs.writeFileSync(
-		path.join(k8sDir, "configmap.yaml"),
-		configMapResult.content,
-		"utf-8",
-	);
-	printBullet(chalk.green(`✓ Created k8s/configmap.yaml`));
+	return [
+		await write("deployment", () => generateDeployment(options, analysis), [
+			"Dockerfile",
+			"k8s/configmap.yaml",
+		]),
+		await write("service", () => generateService(options, analysis), [
+			"k8s/deployment.yaml",
+		]),
+		await write("configmap", () => generateConfigMap(options, analysis)),
+	];
 }
 
 function generateDeployment(

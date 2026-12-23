@@ -293,6 +293,84 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 		},
 	);
 
+	it.each([
+		["has no =", "marker", 'there is no "="'],
+		["has a space in the name", "MY KEY=marker", "not the name"],
+		["is a shell command", "export KEY=marker", "not the name"],
+		["has a name with a digit first", "1KEY=marker", "not the name"],
+		["opens a quote that stays open", "KEY='marker", "starts with a quote"],
+		["escapes the last quote", String.raw`KEY="marker\"`, "starts with a"],
+		["has more after the quote", 'KEY="marker" # x', "starts with a quote"],
+	])(
+		"creates and deploys nothing when a line of .env.heroku %s",
+		(_, line, why) => {
+			programs.add(program, platform.body);
+			fs.writeFileSync(
+				path.join(project, ".env.heroku"),
+				["# marker", "", "GOOD=marker", line, "LAST=marker", ""].join(
+					"\r\n",
+				),
+			);
+
+			const { status, output } = migrate();
+
+			expect(status).toBe(1);
+			expect(commands(program)).toEqual([]);
+			expect(output).toContain(`  Line 4: `);
+			expect(output).toContain(why);
+			expect(output.match(/Line \d+/g)).toHaveLength(1);
+			expect(output).toContain("Nothing was created or deployed");
+			expect(output).toContain("npm install -g heroku");
+			// Neither the values nor the names of the file.
+			expect(output).not.toMatch(/marker|KEY=[^v]|MY KEY|GOOD|LAST/);
+		},
+	);
+
+	it("names every line of a value over several lines", () => {
+		programs.add(program, platform.body);
+		fs.writeFileSync(
+			path.join(project, ".env.heroku"),
+			"A=marker\nPEM='marker\nmarker/+\nmarker'\n",
+		);
+
+		const { status, output } = migrate();
+
+		expect(status).toBe(1);
+		expect(commands(program)).toEqual([]);
+		expect(output.match(/Line \d+/g)).toEqual([
+			"Line 2",
+			"Line 3",
+			"Line 4",
+		]);
+		expect(output).not.toContain("marker");
+	});
+
+	it("reads .env.heroku with comments, empty lines and a byte order mark", () => {
+		programs.add(program, platform.body);
+		fs.writeFileSync(
+			path.join(project, ".env.heroku"),
+			"\uFEFFA=marker\r\n\r\n  \t\r\n# no variable\r\n  # nor this\r\nB='it''s'",
+		);
+
+		expect(migrate().status).toBe(0);
+
+		expect(commands(program)).toEqual(
+			everything(platform, { A: "marker", B: "it''s" }),
+		);
+	});
+
+	it("does not mind .env.heroku when Heroku answers", () => {
+		programs.add("heroku", printsConfig({ A: "marker" }));
+		programs.add(program, platform.body);
+		fs.writeFileSync(path.join(project, ".env.heroku"), "marker\n");
+
+		expect(migrate().status).toBe(0);
+
+		expect(commands(program)).toEqual(
+			everything(platform, { A: "marker" }),
+		);
+	});
+
 	it("deploys an application that has no variables, and says so", () => {
 		programs.add("heroku", printsConfig({}));
 		programs.add(program, platform.body);
