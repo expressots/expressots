@@ -68,6 +68,12 @@ describe("dev --container", () => {
 		expect(commands()).toHaveLength(1);
 	});
 
+	it("exits with the code of Compose in the foreground", () => {
+		programs.add("docker", `if (args.includes("up")) process.exit(14);`);
+
+		expect(dev("-c").status).toBe(14);
+	});
+
 	it("runs docker-compose where docker has no compose", () => {
 		programs.add("docker", `if (args[0] === "compose") process.exit(1);`);
 		programs.add("docker-compose");

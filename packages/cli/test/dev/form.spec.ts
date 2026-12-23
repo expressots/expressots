@@ -202,3 +202,64 @@ describe("which Compose runs", () => {
 		},
 	);
 });
+
+describe("how a command in the foreground ends", () => {
+	it.each([["attach"], ["shell"], ["logs"], ["start", "-c"]])(
+		"%s exits with the code of Compose",
+		(...action) => {
+			programs.add(
+				"docker",
+				`if (args[1] === "-f") {
+	console.error("no such service");
+	process.exit(14);
+}`,
+			);
+
+			const { status, output } = run(...action);
+
+			expect(status).toBe(14);
+			expect(output).toContain("no such service");
+			expect(commands()).toHaveLength(1);
+		},
+	);
+
+	it("a signal that ends Compose is a failure, as in a shell", () => {
+		programs.add(
+			"docker",
+			`if (args[1] === "-f") process.kill(process.pid, "SIGKILL");`,
+		);
+
+		// Windows has no signals: there the program ends with 1.
+		expect(run("logs").status).toBe(
+			process.platform === "win32" ? 1 : 128 + 9,
+		);
+	});
+
+	it("130, a shell that was left after Ctrl+C, is no failure", () => {
+		programs.add("docker", `if (args[1] === "-f") process.exit(130);`);
+
+		expect(run("shell").status).toBe(0);
+	});
+
+	// `process.kill()` on Windows ends the program and sends no signal.
+	(process.platform === "win32" ? it.skip : it).each([0, 1, 130])(
+		"Ctrl+C waits for Compose and exits with 0, whatever Compose exits with: %i",
+		(code) => {
+			programs.add(
+				"docker",
+				`if (args[1] === "-f") {
+	process.kill(process.ppid, "SIGINT");
+	setTimeout(() => {
+		console.log("containers stopped");
+		process.exit(${code});
+	}, 300);
+}`,
+			);
+
+			const { status, output } = run("logs");
+
+			expect(status).toBe(0);
+			expect(output).toContain("containers stopped");
+		},
+	);
+});

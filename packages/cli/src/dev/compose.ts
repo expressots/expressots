@@ -1,3 +1,4 @@
+import { constants } from "os";
 import chalk from "chalk";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 
@@ -70,7 +71,9 @@ export function runDockerCompose(
 }
 
 /**
- * Run a Compose command in the foreground, until it ends or the user stops it
+ * Run a Compose command in the foreground. The CLI exits as it does: with its
+ * exit code, or 128 plus the signal's number where a signal ended it, as a
+ * shell reports it. A stop with Ctrl+C is no failure and exits with 0.
  */
 export function spawnDockerCompose(
 	args: string[],
@@ -79,12 +82,26 @@ export function spawnDockerCompose(
 	const { cwd, env = process.env } = options;
 	const { command, prefix, name } = findCompose(cwd, env);
 
-	safeSpawn(command, [...prefix, ...args], {
-		cwd,
-		env,
-		stdio: "inherit",
-	}).on("error", (error) => {
-		console.log(chalk.red(`Error running ${name}: ${error.message}`));
-		process.exitCode = 1;
-	});
+	// The terminal sends Ctrl+C to Compose too. Staying alive until Compose has
+	// ended keeps the prompt from coming back while it still stops containers.
+	let interrupted = false;
+	const onInterrupt = (): void => {
+		interrupted = true;
+	};
+	process.on("SIGINT", onInterrupt);
+
+	safeSpawn(command, [...prefix, ...args], { cwd, env, stdio: "inherit" })
+		.on("error", (error) => {
+			process.off("SIGINT", onInterrupt);
+			console.log(chalk.red(`Error running ${name}: ${error.message}`));
+			process.exitCode = 1;
+		})
+		.on("exit", (code, signal) => {
+			process.off("SIGINT", onInterrupt);
+			// 130 is Ctrl+C as well: a shell in the container that got it, or
+			// Compose where only Compose did.
+			if (interrupted || code === 130 || signal === "SIGINT") return;
+			process.exitCode =
+				code ?? 128 + (signal ? constants.signals[signal] : 0);
+		});
 }
