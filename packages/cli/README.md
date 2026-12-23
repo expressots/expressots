@@ -112,15 +112,19 @@ project it prints the v5 API alone, and names the file that has v4's.
 `-d` leaves them in the background. In the foreground it exits with the code of
 Docker Compose, as `container-dev attach`, `shell`, `logs` and `start -c` do.
 Ctrl+C is no failure: the command waits for Compose to stop and exits with 0.
-Both exit with 1 when Docker is not running. `dev -c` writes a missing compose
-file; `container-dev` exits with 1 and names the command that does.
+Both exit with 1 when Docker is not running. When `Dockerfile.development` or
+`docker-compose.development.yml` is missing, `dev -c` creates what development
+lacks, replaces no file, and lists what it created and kept; `container-dev`
+exits with 1 and names a command. `expressots containerize` writes its files again,
+edited ones too.
 
 ### OpenAPI
 
 `expressots openapi` writes an OpenAPI 3.1 document to `openapi.json` (`--out`,
 `--title`). `--fail-on-drift openapi.json` exits 1, and writes nothing, when the
 committed document no longer matches the project: run it in CI. When it matches, a
-v4 project's document is written again, to `--out`; a v5 project's is not.
+v4 project's document is written again, to `--out`; a v5 project's is not. In a
+folder with no application it writes nothing and exits with 1, with every option.
 
 In a v5 preview project the document comes from the application itself
 (`src/app.ts`, or the file `--app` names), without starting it and without
@@ -150,8 +154,13 @@ In a v5 preview project the document comes from the application itself
 `migrate.js` that creates the application, sets its variables and deploys. Values
 arrive as they are and are never printed. When a variable could not be
 set, nothing is deployed: the script names it, says how to finish by hand, and
-exits with 1. On Railway the service gets the name in `HEROKU_APP_NAME`, and a
-second run in the same folder goes on with it.
+exits with 1. It also stops, before it creates anything, when it can read the
+variables neither from Heroku nor from `.env.heroku`. An application that Heroku says
+has none is deployed.
+
+Every command names the application: on Fly.io the one in `FLY_APP_NAME`, whatever
+`fly.toml` says; on Railway the service named as in `HEROKU_APP_NAME`, and a second
+run in the same folder goes on with it.
 
 ### Moving a v4 project to the v5 API
 

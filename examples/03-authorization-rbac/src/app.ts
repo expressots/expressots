@@ -40,15 +40,7 @@ export class App extends AppExpress {
                 .inSingletonScope();
         }
 
-        setupAuthorizationForExpress(
-            di,
-            {
-                enablePreloading: true,
-                enableCaching: true,
-            },
-            this.Middleware,
-            JwtAuthProvider,
-        );
+        setupAuthorizationForExpress(di, {}, this.Middleware, JwtAuthProvider);
     }
 
     async postServerInitialization(): Promise<void> {}

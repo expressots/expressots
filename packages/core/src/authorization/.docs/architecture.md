@@ -245,14 +245,14 @@ async isInRole(role: string): Promise<boolean> {
 
 ### Custom Scope Extractors
 
+Bind your own `IScopeExtractor` (`@expressots/adapter-express`) before the setup, which keeps it:
+
 ```typescript
-setupAuthorization(container, {
-  scopeExtractors: {
-    tenant: (req) => req.headers["x-tenant-id"],
-    session: (req) => req.session?.id,
-  },
-});
+container.bind("IScopeExtractor").to(MyScopeExtractor).inSingletonScope();
+setupAuthorizationForExpress(container, {}, this.Middleware, MyAuthProvider);
 ```
+
+`AuthorizationConfig.scopeExtractors` is deprecated: neither function is called.
 
 ### Custom Cache Keys
 

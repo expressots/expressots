@@ -21,6 +21,44 @@ export const defaultAuthorizationConfig: AuthorizationConfig = {
   defaultGuardPriority: 100,
 };
 
+/** The options that have no effect, and what to do instead. */
+const WITHOUT_EFFECT = {
+  enablePreloading:
+    "load permissions in your AuthProvider's getUser(), and answer for them in the principal's hasPermission()",
+  enableCaching:
+    "a result is cached only for a guard whose @Guard() says cacheable: true",
+  scopeExtractors:
+    "bind your own IScopeExtractor before setupAuthorizationForExpress()",
+  defaultGuardPriority: "set priority in the @Guard() of each guard",
+} satisfies Partial<Record<keyof AuthorizationConfig, string>>;
+
+/** Whether the warning below was printed: it is printed once per process. */
+let warnedOfNoEffect = false;
+
+/**
+ * Name in development the options the application sets that have no effect.
+ * Logged like `devWarning()`, without a code: the catalogue has none for it.
+ *
+ * @param config - What the application passed, without the defaults.
+ */
+function warnOfNoEffect(config: AuthorizationConfig): void {
+  if (warnedOfNoEffect || !devWarningsEnabled()) return;
+  const set = Object.entries(WITHOUT_EFFECT).filter(
+    ([name]) => config[name as keyof typeof WITHOUT_EFFECT] !== undefined,
+  );
+  if (set.length === 0) return;
+  warnedOfNoEffect = true;
+  new Logger().warn(
+    [
+      `Options of setupAuthorization() that are deprecated and have no effect: ${set.map(([name]) => name).join(", ")}.`,
+      "  Why: nothing reads them. Guards decide the same with them and without them.",
+      "  Fix: remove them. If you need what one stands for:",
+      ...set.map(([name, instead]) => `    ${name}: ${instead}.`),
+    ].join("\n"),
+    "dev-warning",
+  );
+}
+
 /** Whether the warning below was printed: it is printed once per process. */
 let warnedOfHierarchy = false;
 
@@ -57,10 +95,7 @@ function warnOfPermissionHierarchy(): void {
  * ```typescript
  * export class App extends AppExpress {
  *   configureServices(): void {
- *     setupAuthorization(this.container, {
- *       enablePreloading: true,
- *       enableCaching: true,
- *     });
+ *     setupAuthorization(this.container);
  *   }
  * }
  * ```
@@ -95,14 +130,10 @@ function warnOfPermissionHierarchy(): void {
  *
  * **Advanced Configuration**
  *
- * With custom scope extractors:
+ * With your own guard cache, bound before the call:
  * ```typescript
- * setupAuthorization(this.container, {
- *   scopeExtractors: {
- *     tenant: (req) => req.headers["x-tenant-id"],
- *     session: (req) => req.session?.id
- *   }
- * });
+ * this.container.bind<IGuardCache>("IGuardCache").to(MyGuardCache).inSingletonScope();
+ * setupAuthorization(this.container);
  * ```
  *
  * @public API
@@ -112,6 +143,7 @@ export function setupAuthorization(
   config: AuthorizationConfig = {},
 ): void {
   const finalConfig = { ...defaultAuthorizationConfig, ...config };
+  warnOfNoEffect(config);
 
   // Register core services
   if (!container.isBound("IGuardCache")) {

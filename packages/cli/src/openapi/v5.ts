@@ -5,9 +5,10 @@
  */
 
 import chalk from "chalk";
-import { mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
-import { describeV5Failure, loadV5App } from "../check/cli";
+import { describeV5Failure, loadV5App, v5AppFile } from "../check/cli";
+import Compiler from "../utils/compiler";
 import { isObject, type Json } from "./v5-components";
 import {
 	buildV5Document,
@@ -74,6 +75,13 @@ const failed = (message: string): number => {
 export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 	const refused = refusedOption(options);
 	if (refused) return failed(refused);
+
+	const { sourceRoot } = await Compiler.loadConfig();
+	const appFile = v5AppFile(sourceRoot, options.app);
+	if (!existsSync(resolve(process.cwd(), appFile)))
+		return failed(
+			`No document written: there is no application here, ${appFile} does not exist.\n  Fix: run expressots openapi in the folder of your application, or name the file that exports it with --app <file>.`,
+		);
 
 	const drift = options["fail-on-drift"];
 	const committed = drift ? readDocument(drift) : undefined;

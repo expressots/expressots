@@ -5,12 +5,20 @@ import { Request } from "express";
  */
 export interface AuthorizationConfig {
   /**
-   * Enable permission preloading middleware (default: true)
+   * Meant to load the permissions of the caller before the guards run. It has
+   * no effect: nothing is loaded, with `true` or with `false`.
+   *
+   * @deprecated Remove it. Load the permissions in your AuthProvider's
+   * `getUser()`, and answer for them in the principal's `hasPermission()`.
    */
   enablePreloading?: boolean;
 
   /**
-   * Enable guard result caching (default: true)
+   * Meant to turn the caching of guard results on or off. It has no effect:
+   * the guard alone decides.
+   *
+   * @deprecated Remove it. A result is cached only for a guard whose
+   * `@Guard()` says `cacheable: true`.
    */
   enableCaching?: boolean;
 
@@ -28,7 +36,11 @@ export interface AuthorizationConfig {
   permissionHierarchy?: Record<string, Array<string>>;
 
   /**
-   * Custom scope extractors
+   * Meant to read the tenant and the session from the request. It has no
+   * effect: neither function is called.
+   *
+   * @deprecated Remove it. Bind your own `IScopeExtractor` in the container
+   * before `setupAuthorizationForExpress()`, which then keeps it.
    */
   scopeExtractors?: {
     /**
@@ -43,7 +55,10 @@ export interface AuthorizationConfig {
   };
 
   /**
-   * Default guard priority (default: 100)
+   * Meant to be the priority of a guard that has none. It has no effect: that
+   * priority is always 100.
+   *
+   * @deprecated Remove it. Set `priority` in the `@Guard()` of each guard.
    */
   defaultGuardPriority?: number;
 }

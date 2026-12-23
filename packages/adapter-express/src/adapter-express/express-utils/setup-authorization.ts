@@ -13,7 +13,7 @@ import type { IMiddleware } from "@expressots/core";
  * Automatically registers all adapter-specific services and middleware
  *
  * @param container - DI container
- * @param config - Authorization configuration
+ * @param config - Authorization configuration. Every option is deprecated: pass `{}`
  * @param middleware - Optional middleware manager to add PermissionPreloaderMiddleware
  * @param authProvider - Optional AuthProvider class (if not already bound)
  *
@@ -23,10 +23,7 @@ import type { IMiddleware } from "@expressots/core";
  *   async configureServices(): Promise<void> {
  *     setupAuthorizationForExpress(
  *       this.config.Container,
- *       {
- *         enablePreloading: true,
- *         enableCaching: true,
- *       },
+ *       {},
  *       this.Middleware,
  *     );
  *   }
@@ -60,7 +57,8 @@ export function setupAuthorizationForExpress(
     container.bind<AuthProvider>(TYPE.AuthProvider).to(authProvider).inSingletonScope();
   }
 
-  // Add permission preloader middleware if enabled and middleware manager provided
+  // Add permission preloader middleware if enabled and middleware manager provided.
+  // It loads nothing (see its comment), so enablePreloading is deprecated.
   // PermissionPreloaderMiddleware extends BaseMiddleware which has a handler() method
   // The middleware system accepts BaseMiddleware instances as IExpressoMiddleware
   if (config.enablePreloading !== false && middleware) {

@@ -33,6 +33,8 @@ type ContainerizeOptions = {
 	ciStrategy?: CIStrategy;
 	includeSecurityScans?: boolean;
 	includeE2E?: boolean;
+	/** Create the files of `environment` that are missing, and replace none. */
+	onlyMissing?: boolean;
 };
 
 export const containerizeProject = async (
@@ -105,6 +107,9 @@ export const containerizeProject = async (
 		if (options.includeCi) {
 			await generateCIConfig(options, analysis);
 		}
+
+		// The caller goes on by itself, and says what is next.
+		if (options.onlyMissing) return;
 
 		// Step 4: Success message
 		stdout.write("\n");

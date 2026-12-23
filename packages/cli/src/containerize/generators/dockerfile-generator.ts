@@ -14,10 +14,13 @@ import {
 	shouldCopyEnvFiles,
 	getEnvFileForEnvironment,
 } from "../analyzers/bootstrap-analyzer";
+import { keepsFile, writeGenerated } from "./write-file";
 
 type GeneratorOptions = {
 	environment: string;
 	preset: string;
+	/** Create the files of `environment` that are missing, and replace none. */
+	onlyMissing?: boolean;
 	[key: string]: any;
 };
 
@@ -93,11 +96,15 @@ export async function generateDockerfiles(
 	const environments =
 		options.environment === "all"
 			? ["development", "production"]
-			: options.environment === "development"
+			: options.environment === "development" && !options.onlyMissing
 				? ["development", "production"] // Also generate production Dockerfile
 				: [options.environment];
 
 	for (const env of environments) {
+		const filename =
+			env === "production" ? "Dockerfile" : `Dockerfile.${env}`;
+		if (keepsFile(filename, options.onlyMissing)) continue;
+
 		// `staging` is a production-like environment (multi-stage
 		// build, prune dev deps, no source-mount expected) but with a
 		// distinct `NODE_ENV`, so it picks the production template.
@@ -116,45 +123,48 @@ export async function generateDockerfiles(
 
 		logTemplateSource(`Dockerfile.${env}`, result.source);
 
-		const filename =
-			env === "production" ? "Dockerfile" : `Dockerfile.${env}`;
-		const filepath = path.join(cwd, filename);
-
-		fs.writeFileSync(filepath, result.content, "utf-8");
-		printBullet(chalk.green(`✓ Created ${filename}`));
+		writeGenerated(filename, result.content, options.onlyMissing);
 	}
 
 	// Generate .dockerignore
-	const dockerignore = generateDockerignoreContent(analysis);
-	fs.writeFileSync(path.join(cwd, ".dockerignore"), dockerignore, "utf-8");
-	printBullet(chalk.green(`✓ Created .dockerignore`));
+	if (!keepsFile(".dockerignore", options.onlyMissing)) {
+		writeGenerated(
+			".dockerignore",
+			generateDockerignoreContent(analysis),
+			options.onlyMissing,
+		);
+	}
 
 	// Generate helper script for local dependencies ONLY if needed
 	// This is a temporary solution for unpublished packages
 	if (analysis?.hasLocalDependencies) {
-		const setupScriptNode = generateDockerSetupScriptNode(
-			analysis.localDependencyPaths,
-			analysis.packageManager ?? "npm",
-		);
-		fs.writeFileSync(
-			path.join(cwd, "docker-setup.js"),
-			setupScriptNode,
-			"utf-8",
-		);
-		printBullet(
-			chalk.green(`✓ Created docker-setup.js (for local dependencies)`),
-		);
+		if (!keepsFile("docker-setup.js", options.onlyMissing)) {
+			writeGenerated(
+				"docker-setup.js",
+				generateDockerSetupScriptNode(
+					analysis.localDependencyPaths,
+					analysis.packageManager ?? "npm",
+				),
+				options.onlyMissing,
+				" (for local dependencies)",
+			);
+		}
 
 		// Also update package.json with docker:setup script using the
 		// detected package manager so the generated `docker:build`
 		// composite script works for pnpm/yarn/bun users too.
-		updatePackageJsonWithDockerScript(
-			cwd,
-			analysis?.packageManager ?? "npm",
-		);
-		printBullet(
-			chalk.green(`✓ Updated package.json with docker:setup script`),
-		);
+		if (options.onlyMissing) {
+			// package.json is the developer's, so it gets no script.
+			printBullet("Run it before the first build: node docker-setup.js");
+		} else {
+			updatePackageJsonWithDockerScript(
+				cwd,
+				analysis?.packageManager ?? "npm",
+			);
+			printBullet(
+				chalk.green(`✓ Updated package.json with docker:setup script`),
+			);
+		}
 
 		stdout.write("\n");
 		printWarning(

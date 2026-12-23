@@ -5,8 +5,12 @@ import type { ISecurityContext } from "@expressots/core";
 import type { HttpContext } from "./interfaces.js";
 
 /**
- * Middleware that preloads permissions for authenticated users
- * Caches permissions in request-scoped SecurityContext
+ * Meant to preload the permissions of the caller into SecurityContext.
+ *
+ * It passes every request on without loading anything: it looks for
+ * `req.__expressotsHttpContext`, which nothing sets. No guard needs it:
+ * `RequirePermissions()` asks the principal's `hasPermission()`.
+ * Load permissions in your AuthProvider's `getUser()`.
  */
 export class PermissionPreloaderMiddleware extends BaseMiddleware {
   @inject("ISecurityContext")

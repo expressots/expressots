@@ -71,7 +71,7 @@ export class AuthenticatedGuard implements IGuard {
 @Guard({ priority: 50, cacheable: true })
 export class RoleGuard implements IGuard {
   constructor(private requiredRole: string) {}
-  
+
   async canActivate(context: GuardContext): Promise<GuardResult> {
     const hasRole = await context.principal.isInRole(this.requiredRole);
     return hasRole ? GuardResult.allow() : GuardResult.deny();
@@ -81,7 +81,7 @@ export class RoleGuard implements IGuard {
 // Usage
 @UseGuards(AuthenticatedGuard, new RoleGuard("admin"))
 @controller("/admin")
-export class AdminController { }
+export class AdminController {}
 ```
 
 ---
@@ -93,6 +93,7 @@ export class AdminController { }
 Guards are classes that implement `IGuard` and decide whether a request should proceed.
 
 **Key Features:**
+
 - Execute in priority order
 - Can be cached within request scope
 - Have access to full request context
@@ -101,6 +102,7 @@ Guards are classes that implement `IGuard` and decide whether a request should p
 ### Guard Context
 
 Every guard receives a `GuardContext` with:
+
 - `request` - Express request object
 - `response` - Express response object
 - `principal` - Authenticated user
@@ -111,6 +113,7 @@ Every guard receives a `GuardContext` with:
 ### Guard Result
 
 Guards return `GuardResult`:
+
 - `GuardResult.allow()` - Request proceeds
 - `GuardResult.deny(error?)` - Request blocked
 
@@ -125,16 +128,12 @@ Setup authorization system with optional configuration.
 **Parameters:**
 
 - `container` - DI container from your app
-- `config` - Optional authorization configuration (see below)
+- `config` - Optional. All its options are deprecated: `permissionHierarchy` only configures the `IPermissionHierarchy` service, and `enablePreloading`, `enableCaching`, `scopeExtractors` and `defaultGuardPriority` have no effect
 
 **Example:**
 
 ```typescript
-setupAuthorization(this.container, {
-  enablePreloading: true,
-  enableCaching: true,
-  defaultGuardPriority: 100
-});
+setupAuthorization(this.container);
 ```
 
 ### `@Guard(options?)`
@@ -150,7 +149,7 @@ Decorator to mark a class as a guard (for auto-discovery).
 
 ```typescript
 @Guard({ priority: 1, cacheable: true })
-export class MyGuard implements IGuard { }
+export class MyGuard implements IGuard {}
 ```
 
 ### `@UseGuards(...guards)`
@@ -166,7 +165,7 @@ Apply guards at controller or method level.
 ```typescript
 @UseGuards(AuthenticatedGuard, RoleGuard)
 @controller("/users")
-export class UserController { }
+export class UserController {}
 ```
 
 ### `IGuard` Interface
@@ -202,7 +201,7 @@ interface GuardContext {
 class GuardResult {
   readonly allowed: boolean;
   readonly error?: AppError;
-  
+
   static allow(): GuardResult;
   static deny(error?: AppError): GuardResult;
 }
@@ -218,7 +217,7 @@ class GuardResult {
 @Guard({ priority: 50 })
 export class RoleGuard implements IGuard {
   constructor(private requiredRole: string) {}
-  
+
   async canActivate(context: GuardContext): Promise<GuardResult> {
     const hasRole = await context.principal.isInRole(this.requiredRole);
     return hasRole ? GuardResult.allow() : GuardResult.deny();
@@ -227,7 +226,7 @@ export class RoleGuard implements IGuard {
 
 @UseGuards(AuthenticatedGuard, new RoleGuard("admin"))
 @controller("/admin")
-export class AdminController { }
+export class AdminController {}
 ```
 
 ### 🔐 Scenario: Resource Ownership
@@ -258,14 +257,16 @@ export class UserController {
 @Guard({ priority: 75, cacheable: true })
 export class PermissionGuard implements IGuard {
   constructor(private permission: string) {}
-  
-  cacheKey = (context) => `perm:${this.permission}:${context.principal.details.id}`;
-  
+
+  cacheKey = (context) =>
+    `perm:${this.permission}:${context.principal.details.id}`;
+
   async canActivate(context: GuardContext): Promise<GuardResult> {
-    const permissionService = context.getScoped<IPermissionService>("IPermissionService");
+    const permissionService =
+      context.getScoped<IPermissionService>("IPermissionService");
     const hasPermission = await permissionService.hasPermission(
       context.principal,
-      this.permission
+      this.permission,
     );
     return hasPermission ? GuardResult.allow() : GuardResult.deny();
   }
@@ -273,7 +274,7 @@ export class PermissionGuard implements IGuard {
 
 @UseGuards(AuthenticatedGuard, new PermissionGuard("users:read"))
 @controller("/users")
-export class UserController { }
+export class UserController {}
 ```
 
 ### 🏗️ Scenario: Multi-Tenant Authorization
@@ -286,7 +287,7 @@ export class TenantGuard implements IGuard {
     if (!tenantId) {
       return GuardResult.deny(AppError.badRequest("Tenant ID required"));
     }
-    
+
     // Verify tenant access
     const hasAccess = await verifyTenantAccess(context.principal, tenantId);
     return hasAccess ? GuardResult.allow() : GuardResult.deny();
@@ -295,7 +296,7 @@ export class TenantGuard implements IGuard {
 
 @UseGuards(TenantGuard, AuthenticatedGuard)
 @controller("/:tenantId/data")
-export class DataController { }
+export class DataController {}
 ```
 
 ---
@@ -308,7 +309,7 @@ export class DataController { }
 @Guard({ priority: 1 })
 export class AuthenticatedGuard implements IGuard {
   async canActivate(context: GuardContext): Promise<GuardResult> {
-    return await context.principal.isAuthenticated()
+    return (await context.principal.isAuthenticated())
       ? GuardResult.allow()
       : GuardResult.deny(AppError.unauthorized());
   }
@@ -321,7 +322,7 @@ export class AuthenticatedGuard implements IGuard {
 @Guard({ priority: 50, cacheable: true })
 export class CachedGuard implements IGuard {
   cacheKey = (context) => `guard:${context.principal.details.id}`;
-  
+
   async canActivate(context: GuardContext): Promise<GuardResult> {
     // Expensive check - cached for request scope
     return GuardResult.allow();
@@ -335,7 +336,7 @@ export class CachedGuard implements IGuard {
 @Guard()
 export class ConditionalGuard implements IGuard {
   constructor(private condition: () => boolean) {}
-  
+
   async canActivate(context: GuardContext): Promise<GuardResult> {
     return this.condition() ? GuardResult.allow() : GuardResult.deny();
   }
@@ -351,7 +352,7 @@ export class ConditionalGuard implements IGuard {
 @Guard()
 export class CompositeGuard implements IGuard {
   constructor(private guards: IGuard[]) {}
-  
+
   async canActivate(context: GuardContext): Promise<GuardResult> {
     for (const guard of this.guards) {
       const result = await guard.canActivate(context);
@@ -397,9 +398,8 @@ export class CompositeGuard implements IGuard {
 **Solutions**:
 
 1. Set `cacheable: true` in `@Guard()` options
-2. Ensure `enableCaching: true` in setup config
-3. Check cache key is consistent
-4. Verify guard returns `GuardResult.allow()` (only allowed results are cached)
+2. Check cache key is consistent
+3. Verify guard returns `GuardResult.allow()` (only allowed results are cached)
 
 ---
 
@@ -419,4 +419,3 @@ export class CompositeGuard implements IGuard {
 - [Architecture Guide](./architecture.md) - Internal implementation details
 - [Decision Log](./decision-log.md) - Design decisions
 - [Examples](./examples/) - Runnable code examples
-
