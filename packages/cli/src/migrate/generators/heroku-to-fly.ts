@@ -98,7 +98,7 @@ kill_timeout = "5s"
 			"Mac/Linux: curl -L https://fly.io/install.sh | sh",
 		],
 		setup: "const FLY_APP = process.env.FLY_APP_NAME || 'expressots-app';",
-		create: "['apps', 'create', FLY_APP]",
+		create: "show(cli, ['apps', 'create', FLY_APP]);",
 		set: "['secrets', 'set', pair, '--app', FLY_APP]",
 		status: "['status', '--app', FLY_APP]",
 		deploy: "['deploy']",

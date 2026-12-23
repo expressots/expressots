@@ -4,7 +4,8 @@ import chalk from "chalk";
 
 /**
  * Where a Heroku application moves to. The commands are JavaScript source:
- * the arguments as a list, with the constants `setup` declares.
+ * the arguments as a list, with the constants `setup` declares. `create` may
+ * use `cli`, and the functions of the script.
  */
 interface HerokuTarget {
 	name: string;
@@ -13,7 +14,7 @@ interface HerokuTarget {
 	/** How to install that CLI, one line each. */
 	install: Array<string>;
 	setup?: string;
-	/** Creates the application. */
+	/** The statements that create the application. */
 	create: string;
 	/** Sets the variable that `pair` holds as `KEY=value`. */
 	set: string;
@@ -118,10 +119,17 @@ function run(program, args, options) {
     }
 }
 
+/** A command as a person types it. */
+function byHand(...command) {
+    const quoted = (arg) =>
+        process.platform === 'win32' ? '"' + arg + '"' : "'" + arg.replace(/'/g, "'\\''") + "'";
+    return command.map((arg) => (/^[\w@.:\/-]+$/.test(arg) ? arg : quoted(arg))).join(' ');
+}
+
 /** Run a command that holds no value, and show it. */
-function show(program, args) {
-    console.log('  Running: ' + [program, ...args].join(' '));
-    return run(program, args, { stdio: 'inherit' }).failure;
+function show(program, args, stdio = 'inherit') {
+    console.log('  Running: ' + byHand(program, ...args));
+    return run(program, args, { stdio }).failure;
 }
 
 function isInstalled(program) {
@@ -180,7 +188,7 @@ function main() {
     const variables = readHeroku() || readFile();
 
     console.log('\nCreating the application...');
-    show(cli, ${create});
+    ${create}
 
     console.log('\nSetting the variables...');
     const setting = (pair) => ${set};
@@ -200,13 +208,11 @@ function main() {
     }
 
     if (missing.length > 0) {
-        const quote = process.platform === 'win32' ? '"' : "'";
-        const byHand = (args) => [cli, ...args].join(' ');
         console.error('\nNot set on ${name}: ' + missing.join(', '));
-        console.error('Nothing was deployed. To see what is wrong: ' + byHand(${status}));
+        console.error('Nothing was deployed. To see what is wrong: ' + byHand(cli, ...${status}));
         console.error('To finish by hand:');
-        console.error('  1. Set each one in the dashboard, or with: ' + byHand(setting(quote + 'KEY=value' + quote)));
-        console.error('  2. Deploy: ' + byHand(${deploy}));
+        console.error('  1. Set each one in the dashboard, or with: ' + byHand(cli, ...setting('KEY=value')));
+        console.error('  2. Deploy: ' + byHand(cli, ...${deploy}));
         process.exit(1);
     }
 

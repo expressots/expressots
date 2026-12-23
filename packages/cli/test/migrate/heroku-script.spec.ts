@@ -40,14 +40,30 @@ const PLATFORMS = {
 	fly: {
 		generate: generateHerokuToFly,
 		program: "flyctl",
-		create: ["apps", "create", "my-app"],
+		body: "",
+		create: [["apps", "create", "my-app"]],
 		set: (pair: string) => ["secrets", "set", pair, "--app", "my-app"],
 		deploy: ["deploy"],
 	},
 	railway: {
 		generate: generateHerokuToRailway,
 		program: "railway",
-		create: ["init"],
+		// Railway's CLI as its source has it: a service is there after `add`,
+		// and a variable needs one.
+		body: `
+const service = require("path").join(__dirname, "service");
+const has = require("fs").existsSync(service);
+if (args[0] === "add") {
+	if (process.stdout.isTTY || process.stdin.isTTY) process.exit(90);
+	require("fs").writeFileSync(service, args[2]);
+}
+if (args[0] === "variables" && !has) process.exit(91);
+`,
+		create: [
+			["variables", "--service", "old-app"],
+			["init"],
+			["add", "--service", "old-app"],
+		],
 		set: (pair: string) => ["variables", "set", pair],
 		deploy: ["up"],
 	},
@@ -87,7 +103,7 @@ const everything = (
 	{ create, set, deploy }: (typeof PLATFORMS)["fly"],
 	variables = VARIABLES,
 ) => [
-	create,
+	...create,
 	...Object.entries(variables).map(([key, value]) => set(`${key}=${value}`)),
 	deploy,
 ];
@@ -127,7 +143,10 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 	it("passes every variable as it is, and prints and stores none", () => {
 		programs.add("heroku", printsConfig(VARIABLES));
 		// A program that repeats what it is told, on both outputs.
-		programs.add(program, "console.log(line); console.error(line);");
+		programs.add(
+			program,
+			`${platform.body}console.log(line); console.error(line);`,
+		);
 
 		const { status, output } = migrate();
 
@@ -140,7 +159,7 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 	});
 
 	it("reads .env.heroku, as `heroku config --shell` writes it", () => {
-		programs.add(program);
+		programs.add(program, platform.body);
 		// Printed by the quote() of heroku 11.15.0.
 		fs.writeFileSync(
 			path.join(project, ".env.heroku"),
@@ -171,7 +190,7 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 		programs.add("heroku", printsConfig(VARIABLES));
 		programs.add(
 			program,
-			`if (/(DOLLAR|LINES)=/.test(line)) { console.error(line); process.exit(3); }`,
+			`${platform.body}if (/(DOLLAR|LINES)=/.test(line)) { console.error(line); process.exit(3); }`,
 		);
 
 		const { status, output } = migrate();
@@ -193,7 +212,7 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 
 	it("does not quote an answer of heroku it cannot read", () => {
 		programs.add("heroku", `console.log("marker, not JSON");`);
-		programs.add(program);
+		programs.add(program, platform.body);
 
 		const { output } = migrate();
 
@@ -204,7 +223,7 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 	it("fails when the deployment fails", () => {
 		programs.add(
 			program,
-			`if (line === "${platform.deploy}") process.exit(4);`,
+			`${platform.body}if (line === "${platform.deploy}") process.exit(4);`,
 		);
 
 		const { status, output } = migrate();
@@ -227,7 +246,7 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 		"migrate.sh does the same",
 		() => {
 			programs.add("heroku", printsConfig(VARIABLES));
-			programs.add(program);
+			programs.add(program, platform.body);
 
 			const { status } = programs.run(
 				path.join(project, "migration"),
@@ -240,6 +259,82 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 			expect(commands(program)).toEqual(everything(platform));
 		},
 	);
+});
+
+describe("the service of the Railway project", () => {
+	const { body } = PLATFORMS.railway;
+	const railway = () => commands("railway").map((args) => args.join(" "));
+
+	beforeEach(async () => {
+		await generate("railway");
+		programs.add("heroku", printsConfig({ A: "marker" }));
+	});
+
+	it("a second run goes on with the project of the first", () => {
+		// The first run stops at the variable.
+		programs.add(
+			"railway",
+			`${body}if (args[1] === "set") process.exit(3);`,
+		);
+		expect(migrate().status).toBe(1);
+		const first = railway().length;
+		programs.add("railway", body);
+
+		expect(migrate().status).toBe(0);
+
+		expect(railway().slice(first)).toEqual([
+			"variables --service old-app",
+			"variables set A=marker",
+			"up",
+		]);
+	});
+
+	it.each([
+		["init", ["variables --service old-app", "init"]],
+		[
+			"add",
+			["variables --service old-app", "init", "add --service old-app"],
+		],
+	])("stops before the variables when `%s` fails", (failing, ran) => {
+		programs.add(
+			"railway",
+			`if (args[0] === "${failing}") {
+	console.error("the reason");
+	process.exit(5);
+}
+${body}`,
+		);
+
+		const { status, output } = migrate();
+
+		expect(status).toBe(1);
+		expect(railway()).toEqual(ran);
+		expect(output).toContain("the reason");
+		expect(output).toContain("railway ended with 5");
+		expect(output).toContain("un this script again");
+		if (failing === "add")
+			expect(output).toContain(
+				"asked for a variable: railway add --service old-app\n",
+			);
+	});
+
+	it("passes a name with shell characters as it is, and quotes it by hand", () => {
+		const name = "it's $(touch injected)";
+		programs.add(
+			"railway",
+			`if (args[0] === "add") process.exit(5);${body}`,
+		);
+
+		const { output } = migrate({ HEROKU_APP_NAME: name });
+
+		expect(commands("railway")).toContainEqual(["add", "--service", name]);
+		expect(output).toContain(
+			process.platform === "win32"
+				? `railway add --service "${name}"\n`
+				: `railway add --service 'it'\\''s $(touch injected)'\n`,
+		);
+		expect(fs.existsSync(path.join(project, "injected"))).toBe(false);
+	});
 });
 
 /** On other systems the script is told it is on Windows, with a stand-in for cmd.exe. */
@@ -269,7 +364,7 @@ describe("migrate.js on Windows", () => {
 		await generate("railway");
 		addBatch("heroku", printsConfig(VARIABLES));
 		if (!windows) programs.add("cmd", printsConfig(VARIABLES));
-		programs.add("railway");
+		programs.add("railway", PLATFORMS.railway.body);
 		// The last line of what npm writes for `npm i -g @railway/cli`.
 		fs.writeFileSync(
 			path.join(bin, "railway.cmd"),

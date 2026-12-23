@@ -9,6 +9,35 @@ import {
 	logTemplateSource,
 } from "./template-loader";
 
+/**
+ * `railway init` creates a project without a service, and a variable needs
+ * one. Each `init` creates another project, so a second run of the script goes
+ * on with the project of the first.
+ */
+const CREATE_SERVICE = String.raw`// This lists variables, so it is not shown. It fails unless the project linked
+    // to this folder has the service.
+    if (run(cli, ['variables', '--service', HEROKU_APP], { stdio: 'ignore' }).failure) {
+        const notCreated = show(cli, ['init']);
+        if (notCreated) {
+            console.error('  Error: ' + notCreated);
+            console.error('Nothing was set or deployed. Sign in with "railway login", then run this script again.');
+            process.exit(1);
+        }
+
+        // With a terminal as its output, it would ask for variables.
+        const add = ['add', '--service', HEROKU_APP];
+        const notAdded = show(cli, add, ['ignore', 'ignore', 'inherit']);
+        if (notAdded) {
+            console.error('  Error: ' + notAdded);
+            console.error('The project has no service, so nothing was set or deployed. To finish by hand:');
+            console.error('  1. Create the service, and press Esc when asked for a variable: ' + byHand(cli, ...add));
+            console.error('  2. Run this script again in this folder. It goes on with the same project.');
+            process.exit(1);
+        }
+    } else {
+        console.log('  The linked project has the service ' + HEROKU_APP + ' already: going on with it.');
+    }`;
+
 export async function generateHerokuToRailway(
 	outputDir: string,
 	options: MigrationOptions,
@@ -69,7 +98,7 @@ export async function generateHerokuToRailway(
 		name: "Railway",
 		programs: ["railway"],
 		install: ["npm i -g @railway/cli"],
-		create: "['init']",
+		create: CREATE_SERVICE,
 		set: "['variables', 'set', pair]",
 		status: "['status']",
 		deploy: "['up']",
@@ -140,6 +169,7 @@ node migrate.js
 - [ ] Install Railway CLI: \`npm install -g @railway/cli\`
 - [ ] Login: \`railway login\`
 - [ ] Create new project: \`railway init\`
+- [ ] Create its service, which the variables belong to: \`railway add --service your-app\`
 
 ## Configuration
 

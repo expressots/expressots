@@ -144,7 +144,8 @@ In a v5 preview project the document comes from the application itself
 `migrate.js` that creates the application, sets its variables and deploys. Values
 arrive as they are and are never printed. When a variable could not be
 set, nothing is deployed: the script names it, says how to finish by hand, and
-exits with 1.
+exits with 1. On Railway the service gets the name in `HEROKU_APP_NAME`, and a
+second run in the same folder goes on with it.
 
 ### Moving a v4 project to the v5 API
 
