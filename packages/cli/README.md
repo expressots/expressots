@@ -123,7 +123,8 @@ edited ones too.
 `expressots openapi` writes an OpenAPI 3.1 document to `openapi.json` (`--out`,
 `--title`). `--fail-on-drift openapi.json` exits 1, and writes nothing, when the
 committed document no longer matches the project: run it in CI. When it matches, a
-v4 project's document is written again, to `--out`; a v5 project's is not.
+v4 project's document is written again, to `--out`; a v5 project's is not. In a
+folder with no application it writes nothing and exits with 1, with every option.
 
 In a v5 preview project the document comes from the application itself
 (`src/app.ts`, or the file `--app` names), without starting it and without
