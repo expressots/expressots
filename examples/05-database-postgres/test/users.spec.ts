@@ -87,17 +87,15 @@ describe("Users API (postgres)", () => {
     });
 
     it("gives an address to one of two requests sent together, and answers 409 to the other", async () => {
-        if (!dbAvailable) {
+        const app = testApp;
+        if (!app) {
             return;
         }
 
         const email = `twice-${Date.now()}@example.com`;
         const answers = await Promise.all(
             ["First", "Second"].map((name) =>
-                testApp!.request
-                    .post("/api/users")
-                    .send({ email, name })
-                    .execute(),
+                app.request.post("/api/users").send({ email, name }).execute(),
             ),
         );
         const refused = answers.find(({ status }) => status === 409);
