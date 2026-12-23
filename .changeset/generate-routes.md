@@ -2,7 +2,7 @@
 "@expressots/cli": patch
 ---
 
-`expressots generate` gives a file its own name, and two resources of a feature their own routes:
+`expressots generate` gives a file its own name, and no two controllers the same request:
 
 - With `opinionated: false`, a name that has its schematic's name in it is kept. `g p provider-x` wrote `providers-x.provider.ts` with the starter's `scaffoldSchematics`; it now writes `provider-x.providers.ts`, as `g p x` writes `x.providers.ts`. Entities, guards and interceptors had the same fault.
 - In the opinionated layout, `g s user/list get` and then `g s user/find get` both got `GET /user`, and nothing said so. The first keeps it. The second gets its own name behind the folders, `GET /user/find`, and the command says so. `POST /user` and `GET /user` still share the route.
