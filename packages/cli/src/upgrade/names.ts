@@ -141,8 +141,6 @@ export const V4_TOKENS: ReadonlyMap<string, string> = new Map(
 			'Take it out, and let your Authenticator return the roles a role includes too, as in roles: ["admin", "user"]',
 		IGuardCache: NO_PART,
 		IScopeExtractor: NO_PART,
-		IDataProvider:
-			"Make a class of yours that creates an InMemoryDBProvider, mark it @provideSingleton(X), and inject that",
 	}),
 );
 

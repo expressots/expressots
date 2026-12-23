@@ -36,6 +36,7 @@ export function asResponse(
 	if (!member.body || !ts.isIdentifier(parameter.name)) return undefined;
 	const response = parameter.name.text;
 	const headers = new Map<string, string>();
+	const cookies: Array<string> = [];
 	let status: string | undefined;
 	let body = "body";
 	let isFound = false;
@@ -118,14 +119,12 @@ export function asResponse(
 				body = `await readFile(${text(first, "path")})`;
 				return type(literal(first), true);
 			case "cookie":
-				headers.set(
-					"set-cookie",
+				cookies.push(
 					`cookie(${text(first, '"name"')}, ${text(second, "value")})`,
 				);
 				return;
 			case "clearCookie":
-				headers.set(
-					"set-cookie",
+				cookies.push(
 					`cookie(${text(first, '"name"')}, "", { maxAge: 0 })`,
 				);
 				return;
@@ -142,7 +141,16 @@ export function asResponse(
 				return;
 			case "send":
 			case "end":
-				if (first) body = text(first, "body");
+				if (!first) return;
+				body = text(first, "body");
+				// What Express makes of a text no type is set for.
+				if (
+					name === "send" &&
+					!headers.has("content-type") &&
+					p.checker.getTypeAtLocation(first).flags &
+						ts.TypeFlags.StringLike
+				)
+					type("html");
 				return;
 			case "json":
 				if (first) body = `JSON.stringify(${text(first, "value")})`;
@@ -173,17 +181,31 @@ export function asResponse(
 	visit(member.body);
 	if (!isFound) return undefined;
 
-	const entries = [...headers].map(([name, value]) =>
-		/^\w+$/.test(name) ? `${name}: ${value}` : `"${name}": ${value}`,
-	);
+	const all = [
+		...headers,
+		...cookies.map((one) => ["set-cookie", one] as const),
+	];
+	// An object has one value for a name, and each cookie is a header.
+	const written =
+		cookies.length > 1
+			? `[${all.map(([name, value]) => `["${name}", ${value}]`).join(", ")}]`
+			: `{ ${
+					all
+						.map(([name, value]) =>
+							/^\w+$/.test(name)
+								? `${name}: ${value}`
+								: `"${name}": ${value}`,
+						)
+						.join(", ") || '"name": "value"'
+				} }`;
 	const options = [
 		...(status ? [`status: ${status}`] : []),
-		`headers: { ${entries.join(", ") || '"name": "value"'} }`,
+		`headers: ${written}`,
 	];
 	const imports = [
 		body.includes("readFile(") && 'readFile of "node:fs/promises"',
-		headers.get("set-cookie")?.startsWith("cookie(") &&
-			'cookie of "@expressots/core/next"',
+		cookies.length > 0 &&
+			'cookie of "@expressots/core/next" (it adds HttpOnly, Secure and SameSite=Lax, each an option)',
 	].filter(Boolean);
 	return `Return what it sends with its headers, which a value alone would lose: return new Response(${body}, { ${options.join(", ")} })${imports.length > 0 ? `, with ${imports.join(" and ")}` : ""}. Only v5 sends a Response as it is, so do this last, with upgrade --write right after it.`;
 }

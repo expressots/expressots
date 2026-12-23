@@ -335,7 +335,12 @@ describe("express-response", () => {
 		[
 			"a cookie",
 			`res.cookie("a", "1"); res.send("x");`,
-			`return new Response("x", { headers: { "set-cookie": cookie("a", "1") } }), with cookie of "@expressots/core/next"`,
+			`return new Response("x", { headers: { "content-type": "text/html; charset=utf-8", "set-cookie": cookie("a", "1") } }), with cookie of "@expressots/core/next"`,
+		],
+		[
+			"two cookies",
+			`res.cookie("a", "1").clearCookie("b").end();`,
+			`headers: [["set-cookie", cookie("a", "1")], ["set-cookie", cookie("b", "", { maxAge: 0 })]] })`,
 		],
 		[
 			"a redirect",
@@ -358,7 +363,6 @@ it.each([
 	["IPermissionHierarchy", "return the roles a role includes too"],
 	["IGuardCache", "take it out"],
 	["IScopeExtractor", "take it out"],
-	["IDataProvider", "creates an InMemoryDBProvider"],
 ])("says what replaces v4's own %s", (token, fix) => {
 	const { findings } = run(
 		route(
