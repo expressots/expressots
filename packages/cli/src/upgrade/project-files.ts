@@ -5,23 +5,40 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import type TS from "typescript";
 import type { FileEdits } from "./edits";
-import { join } from "./paths";
-import { type Project, readTsconfig } from "./project";
+import { join, relative } from "./paths";
+import { installed, type Project, readTsconfig } from "./project";
 import type { TypeScript } from "./typescript";
 
-const ADAPTER = "@expressots/adapter-express";
-/** What v4 needed, and what in a file says that the project still does. */
-const V4_PACKAGES: Readonly<Record<string, RegExp>> = {
-	[ADAPTER]: /["'`]@expressots\/adapter-express\b/,
-	express: /["'`]express(\/[^"'`]*)?["'`]/,
-	"@types/express": /["'`]express(\/[^"'`]*)?["'`]|\bExpress\./,
+export const ADAPTER = "@expressots/adapter-express";
+/** What v4 needed, and the package whose import says that the project still does. */
+const V4_PACKAGES: Readonly<Record<string, string>> = {
+	[ADAPTER]: ADAPTER,
+	express: "express",
+	"@types/express": "express",
 };
+/** A package named to a function that loads it, or stands in for it. */
+const LOADED =
+	/\b(?:mock|doMock|unmock|requireActual|requireMock|resolve)\(\s*["'`]([^"'`]+)["'`]/g;
+/** `Express.Multer.File`, which `@types/express` declares for every file. */
+const EXPRESS_TYPE = /\bExpress\.[A-Z]/;
+/** Where package managers pin versions, by the path in package.json. */
+const PINS = [["overrides"], ["resolutions"], ["pnpm", "overrides"]];
 const LEGACY = ["experimentalDecorators", "emitDecoratorMetadata"];
 const SKIPPED = new Set(["node_modules", "dist", "coverage"]);
 
 type Edited = Map<TS.SourceFile, FileEdits>;
+
+/** A package only v4 needed that package.json goes on naming. */
+export interface Kept {
+	name: string;
+	/** Where the project uses it: the first place in each file. */
+	uses: Array<{ file: string; line: number }>;
+	/** Nothing does: the setting that names it, as `overrides`. */
+	list?: string;
+}
 
 export class ProjectFiles {
 	private readonly ts: TypeScript;
@@ -38,16 +55,16 @@ export class ProjectFiles {
 	/**
 	 * Add `@expressots/micro` at core's version, and take out what nothing
 	 * imports any more, unless v4 stays: its adapter needs Express's types.
-	 * `texts` is what files become, by name.
+	 * `texts` is what files become, by name. Gives what stays, and why.
 	 */
 	manifest(
 		texts: ReadonlyMap<string, string>,
 		edited: Edited,
 		v4Stays = false,
-	): void {
+	): Array<Kept> {
 		const { p } = this;
 		const file = this.json("package.json");
-		if (!file) return;
+		if (!file) return [];
 		const edits = p.edit(file);
 		const all = this.dependencies(file);
 		const used = this.stillUsed(texts);
@@ -66,15 +83,11 @@ export class ProjectFiles {
 				.slice(all.indexOf(adds) + 1)
 				.every(isGone);
 		if (adds) {
-			const text = adds.property.initializer.getText(file);
-			const version = /^"(file|link|portal):/.test(text)
-				? text.replace(/core(?=\/?"$)/, "micro")
-				: text;
 			this.add(
 				edits,
 				adds.list,
 				adds.property,
-				`"@expressots/micro": ${version}`,
+				`"@expressots/micro": ${JSON.stringify(this.microVersion(file, adds.property))}`,
 				isLast,
 			);
 		}
@@ -88,6 +101,113 @@ export class ProjectFiles {
 				isLast && list === adds?.list,
 			);
 		if (!edits.isEmpty) edited.set(file, edits);
+		if (v4Stays) return [];
+		const root = this.root(file)!;
+		return [
+			...all.flatMap(({ name }) => {
+				const uses = used.get(name);
+				return uses ? [{ name, uses }] : [];
+			}),
+			...PINS.flatMap((path) => {
+				let list: TS.Expression | undefined = root;
+				for (const key of path)
+					list =
+						list && this.ts.isObjectLiteralExpression(list)
+							? this.value(list, key)
+							: undefined;
+				if (!list || !this.ts.isObjectLiteralExpression(list))
+					return [];
+				return this.properties(list)
+					.map((one) => this.key(one))
+					.filter((name) => name in V4_PACKAGES && !used.has(name))
+					.map((name) => ({
+						name,
+						uses: [],
+						list: path.join("."),
+					}));
+			}),
+		];
+	}
+
+	/** The version of `@expressots/micro` that goes with core's, as package.json says that. */
+	private microVersion(
+		file: TS.JsonSourceFile,
+		core: TS.PropertyAssignment,
+	): string {
+		const { ts, p } = this;
+		const { initializer } = core;
+		const version = ts.isStringLiteral(initializer) ? initializer.text : "";
+		const [, protocol, path] =
+			/^(file|link|portal):(.*)$/.exec(version) ?? [];
+		if (!protocol) return version;
+		// npm refuses a version that is not the one its overrides name.
+		const root = this.root(file)!;
+		for (const key of ["overrides", "resolutions"]) {
+			const pins = this.value(root, key);
+			const pin =
+				pins &&
+				ts.isObjectLiteralExpression(pins) &&
+				this.value(pins, "@expressots/micro");
+			if (pin && ts.isStringLiteral(pin)) return pin.text;
+		}
+		// Beside core: a folder, or a tarball, whose name has a hash of its own.
+		const at = path.search(/[^/\\]*[/\\]?$/);
+		const folder = path.slice(0, at);
+		const name = path.slice(at);
+		if (/^core[/\\]?$/.test(name))
+			return `${protocol}:${folder}${name.replace("core", "micro")}`;
+		const [, start, isLinked] =
+			/^(.*)core-.*?(-linked-\w+)?\.(?:tgz|tar\.gz)$/.exec(name) ?? [];
+		if (start !== undefined) {
+			const from = isAbsolute(folder) ? folder : join(p.root, folder);
+			const beside = (existsSync(from) ? readdirSync(from) : [])
+				.filter(
+					(one) =>
+						one.startsWith(`${start}micro-`) &&
+						/\.(tgz|tar\.gz)$/.test(one) &&
+						one.includes("-linked-") === Boolean(isLinked),
+				)
+				.sort();
+			if (beside.length > 0)
+				return `${protocol}:${folder}${beside[beside.length - 1]}`;
+		}
+		return installed(p.root, "@expressots/core")?.version ?? "latest";
+	}
+
+	/** Where the project's test runner is set up. */
+	jest(): {
+		file: string;
+		isJson: boolean;
+		hasSetup: boolean;
+		/** A file of the project, as `setupFiles` names it. */
+		path: (file: string) => string;
+	} {
+		const { root } = this.p;
+		const own = readdirSync(root).find((name) =>
+			/^(jest|vitest)\.config\.\w+$/.test(name),
+		);
+		const file = own ?? "package.json";
+		const at = join(root, file);
+		let text = existsSync(at) ? readFileSync(at, "utf8") : "";
+		if (!own) {
+			const manifest = this.json("package.json");
+			const jest =
+				manifest &&
+				this.root(manifest) &&
+				this.value(this.root(manifest)!, "jest");
+			text = jest?.getText(manifest) ?? "";
+		}
+		const folder =
+			/\brootDir["']?\s*:\s*["'`]([^"'`]+)["'`]/.exec(text)?.[1] ?? ".";
+		return {
+			file: own ?? "jest in package.json",
+			isJson: !own || file.endsWith(".json"),
+			hasSetup: /\bsetupFiles/.test(text),
+			path: (name) =>
+				file.startsWith("vitest")
+					? `./${name}`
+					: `<rootDir>/${relative(join(root, folder), join(root, name))}`,
+		};
 	}
 
 	/**
@@ -170,20 +290,49 @@ export class ProjectFiles {
 
 	// ── What still needs v4's packages ─────────────────────────────────
 
-	/** Read from every code file, tools' own configuration included. */
-	private stillUsed(texts: ReadonlyMap<string, string>): Set<string> {
-		const used = new Set<string>();
+	/** The uses of each, one for a file, in every code file, tools' own configuration included. */
+	private stillUsed(
+		texts: ReadonlyMap<string, string>,
+	): Map<string, Kept["uses"]> {
+		const { ts } = this;
+		const used = new Map<string, Kept["uses"]>();
+		const read = (file: string, text: string): void => {
+			// Most files name neither, and need no closer look.
+			if (!/express/i.test(text)) return;
+			const { importedFiles, typeReferenceDirectives } =
+				ts.preProcessFile(text, true, true);
+			const named = [
+				...importedFiles.map(({ fileName, pos }) => [fileName, pos]),
+				...typeReferenceDirectives.map(({ fileName, pos }) => [
+					fileName,
+					pos,
+				]),
+				...[...text.matchAll(LOADED)].map(({ 1: name, index }) => [
+					name,
+					index,
+				]),
+			] as Array<[string, number]>;
+			const add = (name: string, position: number): void => {
+				const uses = used.get(name) ?? [];
+				if (uses.some((one) => one.file === file)) return;
+				const line = text.slice(0, position).split("\n").length;
+				used.set(name, [...uses, { file, line }]);
+			};
+			for (const [name, needs] of Object.entries(V4_PACKAGES))
+				for (const [module, position] of named)
+					if (module === needs || module.startsWith(`${needs}/`))
+						add(name, position);
+			const type = text.search(EXPRESS_TYPE);
+			if (type >= 0) add("@types/express", type);
+		};
 		const visit = (folder: string): void => {
 			for (const entry of readdirSync(folder, { withFileTypes: true })) {
 				if (entry.name.startsWith(".") || SKIPPED.has(entry.name))
 					continue;
 				const file = join(folder, entry.name);
 				if (entry.isDirectory()) visit(file);
-				else if (/\.[cm]?[jt]sx?$/.test(entry.name)) {
-					const text = texts.get(file) ?? readFileSync(file, "utf8");
-					for (const [name, needs] of Object.entries(V4_PACKAGES))
-						if (needs.test(text)) used.add(name);
-				}
+				else if (/\.[cm]?[jt]sx?$/.test(entry.name))
+					read(file, texts.get(file) ?? readFileSync(file, "utf8"));
 			}
 		};
 		visit(this.p.root);

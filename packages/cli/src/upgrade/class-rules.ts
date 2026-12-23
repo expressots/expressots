@@ -8,8 +8,15 @@ import { Chain } from "./chain";
 import type { Class, Classes, Token } from "./classes";
 import { keeps } from "./classes";
 import { handlersIn, keptOnRoute, slug } from "./express";
+import { asResponse } from "./express-response";
 import type { Level, Rule } from "./findings";
-import { HANDLED, NO_V5_FORM, PLAIN, ROUTE_DECORATORS } from "./names";
+import {
+	HANDLED,
+	NO_V5_FORM,
+	PLAIN,
+	ROUTE_DECORATORS,
+	V4_TOKENS,
+} from "./names";
 import { type Decorator, type Project, UNKNOWN } from "./project";
 
 /** Report a finding at a node. `scope` is filled in by the caller. */
@@ -387,7 +394,8 @@ export class ClassRules {
 				`${route} returns a string. v4 sends it as text/html, v5 as text/plain.`,
 				`If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from ${handler}.`,
 			);
-		if (method === "GET") {
+		// One that answers through Express returns nothing, and is not empty.
+		if (method === "GET" && !this.answersItself(member)) {
 			if (gives.undefined || gives.null)
 				report(
 					"blocked",
@@ -405,6 +413,15 @@ export class ClassRules {
 					`Declare the return type of ${handler}, and throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
 				);
 		}
+	}
+
+	/** Whether a handler has Express's response, by its decorator or, with none, by its place. */
+	private answersItself(member: TS.MethodDeclaration): boolean {
+		return member.parameters.some(
+			(one) =>
+				this.p.v4(one, "response").length > 0 ||
+				this.p.allDecorators(one).length === 0,
+		);
 	}
 
 	/**
@@ -618,7 +635,8 @@ export class ClassRules {
 					"express-response",
 					parameter,
 					`${handler} takes @response(). A v5 handler returns its response.`,
-					"Return the value. For a status, use @Http(n) or throw new AppError(message, status).",
+					asResponse(p, parameter, member) ??
+						"Return the value. For a status, use @Http(n) or throw new AppError(message, status).",
 				);
 			case "next":
 				return report(
@@ -1548,6 +1566,15 @@ export class ClassRules {
 
 	private stringToken(text: string, at: TS.Node, report: Report): void {
 		const name = text.replace(/[^\w]/g, "") || "Service";
+		const instead = V4_TOKENS.get(name);
+		if (instead)
+			return report(
+				"blocked",
+				"string-token",
+				at,
+				`${text} is v4's own, and v5 has nothing under it.`,
+				`${instead}.`,
+			);
 		report(
 			"blocked",
 			"string-token",

@@ -16,13 +16,14 @@ export function formatReport({
 	const { written } = json;
 	const lines = [headline(v4.length, ready, isMixed, json), ""];
 	const width = Math.max(0, ...modules.map(({ name }) => name.length));
+	const blocking = findings.filter(({ level }) => level === "blocked");
+	const first = blocking.filter(({ waitsFor }) => !waitsFor);
 	const own = (name: string): number =>
-		findings.filter(
-			({ level, module }) => level === "blocked" && module === name,
-		).length;
+		first.filter(({ module }) => module === name).length;
 	const shared = own("*");
+	const waiting = causes(blocking);
 	for (const { name, status, files } of modules) {
-		const blocking = own(name);
+		const held = own(name);
 		const facts =
 			status !== "blocked"
 				? [
@@ -32,7 +33,12 @@ export function formatReport({
 							: []),
 					].join(", ")
 				: [
-						...(blocking > 0 ? [count(blocking, "finding")] : []),
+						...(held > 0 ? [count(held, "finding")] : []),
+						...(waiting.has(name)
+							? [
+									`waits for ${[...waiting.get(name)!].join(", ")}`,
+								]
+							: []),
 						...(shared > 0 ? [`${shared} in the application`] : []),
 					].join(", ");
 		const colour =
@@ -45,7 +51,19 @@ export function formatReport({
 			`  ${colour(status.padEnd(7))}  ${name.padEnd(width)}  ${facts}`,
 		);
 	}
-	for (const finding of findings) lines.push("", ...formatFinding(finding));
+	for (const same of alike(first)) lines.push("", ...formatFinding(same));
+	if (waiting.size > 0)
+		lines.push(
+			"",
+			...formatWaiting(
+				waiting,
+				new Set(first.map(({ module }) => module)),
+			),
+		);
+	for (const same of alike(
+		findings.filter(({ level }) => level !== "blocked"),
+	))
+		lines.push("", ...formatFinding(same));
 	for (const note of json.notes ?? []) lines.push("", note);
 	// Once written, `git diff` shows it.
 	if (diffs.length > 0 && !written?.length) {
@@ -106,12 +124,70 @@ function headline(
 		: `Dry run. ${can}; nothing was changed.`;
 }
 
-function formatFinding(finding: Finding): Array<string> {
-	const { level, rule, file, line, message, fix } = finding;
+/**
+ * What each waiting module waits for in the end: a module with a finding of
+ * its own, past those that only wait themselves.
+ */
+function causes(
+	blocking: ReadonlyArray<Finding>,
+): Map<string, ReadonlySet<string>> {
+	const next = new Map<string, Set<string>>();
+	for (const { module, waitsFor } of blocking)
+		if (module && waitsFor)
+			next.set(module, (next.get(module) ?? new Set()).add(waitsFor));
+	const found = new Map<string, ReadonlySet<string>>();
+	for (const module of next.keys()) {
+		const seen = new Set([module]);
+		const ends = new Set<string>();
+		for (const one of seen)
+			if (next.has(one)) next.get(one)!.forEach((to) => seen.add(to));
+			else ends.add(one);
+		found.set(module, ends);
+	}
+	return found;
+}
+
+/** Each first cause once, with the modules that move when it is cleared. */
+function formatWaiting(
+	waiting: ReadonlyMap<string, ReadonlySet<string>>,
+	shown: ReadonlySet<string | undefined>,
+): Array<string> {
+	const by = new Map<string, Array<string>>();
+	for (const [module, ends] of waiting) {
+		const cause = [...ends].join(", ");
+		by.set(cause, [...(by.get(cause) ?? []), module]);
+	}
+	const lines: Array<string> = [];
+	for (const [cause, modules] of by) {
+		const hidden = cause.split(", ").filter((name) => !shown.has(name));
+		lines.push(
+			`${chalk.red("WAITING")}  for ${cause}: ${modules.join(", ")}`,
+			`  Each shares a class or a request with it, itself or through another. Nothing to do here: clear ${cause}. --json has what each shares.${hidden.length > 0 ? ` Its findings: expressots upgrade ${hidden.join(" ")}` : ""}`,
+		);
+	}
+	return lines;
+}
+
+/** Findings that say the same of several places, together. */
+function alike(findings: ReadonlyArray<Finding>): Array<Array<Finding>> {
+	const by = new Map<string, Array<Finding>>();
+	for (const finding of findings) {
+		const { rule, message, fix } = finding;
+		const key = JSON.stringify([rule, message, fix]);
+		by.set(key, [...(by.get(key) ?? []), finding]);
+	}
+	return [...by.values()];
+}
+
+function formatFinding(same: ReadonlyArray<Finding>): Array<string> {
+	const [{ level, rule, message, fix }] = same;
+	const places = [
+		...new Set(same.map(({ file, line }) => `${file}:${line}`)),
+	];
 	const label =
 		level === "blocked" ? chalk.red("BLOCKED") : chalk.yellow("CHANGED");
 	return [
-		`${label}  ${file}:${line}  ${rule}`,
+		`${label}  ${places.join(", ")}  ${rule}`,
 		`  ${message}`,
 		`  Fix: ${fix}`,
 	];

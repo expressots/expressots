@@ -26,9 +26,9 @@ import {
 	type UpgradeReport,
 } from "./findings";
 import { LoadOrder } from "./load-order";
-import { join, relative } from "./paths";
-import { ProjectFiles } from "./project-files";
-import { Project, V4_MODULE } from "./project";
+import { dirname, join, relative } from "./paths";
+import { ADAPTER, ProjectFiles } from "./project-files";
+import { oldMicro, Project, V4_MODULE } from "./project";
 import { type NewError, newErrors } from "./proof";
 import { Rewrite } from "./rewrite";
 import { roleRules } from "./roles";
@@ -64,6 +64,8 @@ interface Slice {
 
 /** The most errors shown for one module: the first ones tell why. */
 const SHOWN_ERRORS = 5;
+/** The most files named for a package that stays. */
+const SHOWN_USES = 10;
 const AGAIN = "Then run upgrade again.";
 
 export function upgrade(options: UpgradeOptions): UpgradeReport {
@@ -87,6 +89,8 @@ class Upgrade {
 	private readonly fileEdits = new Map<TS.SourceFile, FileEdits>();
 	/** Files that are not there yet, by name. */
 	private created: ReadonlyMap<string, string> = new Map();
+	/** What stays in package.json that only v4 needed, and why. */
+	private keeps: Array<string> = [];
 	private rules!: ClassRules;
 	private reading!: AppReading;
 	/** v5's `Authenticator`, if the application has the one it can have. */
@@ -149,6 +153,15 @@ class Upgrade {
 					: "Install the project's packages (npm install).",
 			);
 		if (app) this.read(app);
+		const old = this.slices.length > 0 && oldMicro(this.p.root);
+		if (old)
+			this.reporter("*")(
+				"blocked",
+				"type-error",
+				{ file: "package.json", line: 1 },
+				old.message,
+				`${old.fix}.`,
+			);
 		this.select(done);
 		if (app) {
 			this.prove(app);
@@ -777,13 +790,35 @@ class Upgrade {
 				!moving.some(({ classes }) => classes.has(one)),
 		);
 		if (left.length === 0) return true;
-		const names = left.map((one) => this.p.name(one)).join(", ");
+		const names = listed(left.map((one) => this.p.name(one)));
+		// Where only v4's authenticator holds the class back, what lets its
+		// module move is said there, and clears this too.
+		const held = this.slices.find(
+			(slice) =>
+				left.every((one) => slice.classes.has(one)) &&
+				this.findings.some(
+					({ module, rule, waitsFor }) =>
+						module === slice.name &&
+						rule === "shared-class" &&
+						!waitsFor,
+				),
+		);
+		const holders = this.slices.filter(
+			(slice) =>
+				stays(slice) && left.some((one) => slice.classes.has(one)),
+		);
+		const isOne = left.length === 1;
+		const own = `write ${names} once more under ${isOne ? "another name" : "other names"}, marked @provideSingleton() of "@expressots/core/next", and inject the ${isOne ? "copy" : "copies"} in ${this.p.name(node)}`;
 		this.reporter("*")(
 			"blocked",
 			"auth-provider",
 			node,
 			`${this.p.name(node)} needs ${names}, still on v4, so the v5 application cannot make it.`,
-			`Clear the findings of ${this.staying()} first, so that every module moves at once. Or give the authenticator a class of its own, marked @provideSingleton() of "@expressots/core/next".`,
+			held
+				? `Do what the shared-class finding of ${held.name} says: this one goes with it.`
+				: holders.length > 0
+					? `Clear the findings of ${listed(holders.map(({ name }) => name))}, or ${own}.`
+					: `${own[0].toUpperCase()}${own.slice(1)}.`,
 		);
 		return false;
 	}
@@ -864,7 +899,17 @@ class Upgrade {
 			if (foreign && p.options.experimentalDecorators)
 				this.legacyFinding(foreign);
 		}
-		ownFiles.manifest(texts, this.fileEdits, !isWhole);
+		const kept = ownFiles.manifest(texts, this.fileEdits, !isWhole);
+		// v4's authenticator has a finding of its own.
+		const own = this.reading.authProvider?.getSourceFile();
+		this.keeps = isWhole
+			? this.kept(
+					kept.filter(
+						({ uses }) =>
+							uses.length !== 1 || uses[0].file !== own?.fileName,
+					),
+				)
+			: [];
 		return [];
 	}
 
@@ -872,21 +917,34 @@ class Upgrade {
 	private moveFiles(): void {
 		const { p, ownFiles } = this;
 		const before = new Map<TS.SourceFile, FileEdits>();
-		ownFiles.manifest(new Map(), before);
-		const standard = this.foreignDecorator()
-			? undefined
-			: ownFiles.standardDecorators();
+		const kept = ownFiles.manifest(new Map(), before);
+		this.keeps = this.kept(kept);
 		// Only where the adapter goes: another setting is the project's choice.
-		const goes = [...before.values()].some(
-			(edits) => !edits.apply().includes("@expressots/adapter-express"),
-		);
-		if (!goes) return;
+		if (kept.some(({ name, list }) => name === ADAPTER && !list)) return;
+		const foreign = this.foreignDecorator();
+		const standard = foreign ? undefined : ownFiles.standardDecorators();
+		if (foreign && p.options.experimentalDecorators)
+			this.legacyFinding(foreign);
 		for (const [file, edits] of before) this.fileEdits.set(file, edits);
 		if (
 			standard &&
 			newErrors(p, new Map(), new Map(), standard.options).length === 0
 		)
 			this.fileEdits.set(standard.file, standard.edits);
+	}
+
+	/** What a package that stays is for, and what still names one that goes. */
+	private kept(kept: ReturnType<ProjectFiles["manifest"]>): Array<string> {
+		return kept.map(({ name, uses, list }) => {
+			if (list)
+				return `package.json still names ${name} under ${list}, and nothing here uses it any more. Take that entry out before you install.`;
+			const places = uses.map(
+				({ file, line }) => `${relative(this.p.root, file)}:${line}`,
+			);
+			const shown = places.slice(0, SHOWN_USES);
+			const more = places.length - shown.length;
+			return `package.json keeps ${name}, for ${listed(more > 0 ? [...shown, `${more} more`] : shown)}. Once nothing there needs it, run expressots upgrade --write again to take it out.`;
+		});
 	}
 
 	/** Give each error to the modules it comes from. */
@@ -940,10 +998,33 @@ class Upgrade {
 			`${!isBeside ? "Rewritten, this does not compile" : slice === "*" ? "With the application rewritten, this no longer compiles" : `With ${slice.name} rewritten, this no longer compiles`}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
 			error.code === 2554 && /\bnew\b/.test(error.line)
 				? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
-				: /\bundefined\b/.test(error.message)
-					? 'A query value, a header or a cookie may be missing, and its type now says so. Give it a value in the v4 code, as in @query("page") page = "1", or handle undefined.'
-					: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.",
+				: slice === "*"
+					? this.applicationFix(error)
+					: /\bundefined\b/.test(error.message)
+						? 'A query value, a header or a cookie may be missing, and its type now says so. Give it a value in the v4 code, as in @query("page") page = "1", or handle undefined.'
+						: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.",
 		);
+	}
+
+	/** An error that is no module's: which code to change depends on whose line it is. */
+	private applicationFix({ file, position, line }: NewError): string {
+		const { v5, start } = this.reading;
+		if (file !== start?.file && /\bfallback\b/.test(line))
+			return "Nothing is left on v4 to fall back to: take fallback out of this serve(), and App out of the imports.";
+		const versions =
+			"If it names serve(), fallback or createApp() itself, install @expressots/core and @expressots/micro at one version.";
+		if (file === start?.file && /\bserve\(/.test(line))
+			return `upgrade writes this call from what ${this.p.path(file)} gives bootstrap(). Give serve() the types it asks for there: port is a number or a string, never null. ${versions}`;
+		if (
+			v5 &&
+			file === v5.call.getSourceFile() &&
+			v5.call.getStart() <= position &&
+			position < v5.call.end
+		)
+			return `This is the v5 application, not v4 code: correct its list or its option here. ${versions}`;
+		if (this.slices.length === 0)
+			return "No module is left on v4, and its class goes with this run. This line is v5 code that still needs that class or a v4 name: write it without. If only a v4 leftover uses it, delete that.";
+		return "The application is the value `app` here now, and no class. Take out what needs the class: its type, its name, or `new`.";
 	}
 
 	private owners(
@@ -983,32 +1064,52 @@ class Upgrade {
 		return moving;
 	}
 
-	private together(slice: Slice, other: Slice): string {
-		return other.blocked
-			? `Clear the findings of ${other.name} first.`
-			: `Upgrade both: expressots upgrade ${[...this.slices]
-					.filter((one) => one.selected || one === other)
-					.map(({ name }) => name)
-					.join(" ")}.`;
+	/** A module that could move, held back by one that stays. */
+	private wait(
+		slice: Slice,
+		other: Slice,
+		rule: "shared-class" | "shadowed-route",
+		at: TS.Node,
+		message: string,
+	): void {
+		this.reporter(slice.name, slice)(
+			"blocked",
+			rule,
+			at,
+			message,
+			other.blocked
+				? `Clear the findings of ${other.name} first.`
+				: `Upgrade both: expressots upgrade ${[...this.slices]
+						.filter((one) => one.selected || one === other)
+						.map(({ name }) => name)
+						.join(" ")}.`,
+		);
+		if (other.blocked)
+			this.findings[this.findings.length - 1].waitsFor = other.name;
 	}
 
 	/** v4's class stays with the modules that do, and its authenticator with it. */
 	private sharesWithApp(slice: Slice): boolean {
-		const left = this.slices.filter(stays);
-		const shared = [...slice.classes].find((node) =>
+		const { p } = this;
+		const shared = [...slice.classes].filter((node) =>
 			this.appClasses.has(node),
 		);
 		const provider = this.reading?.authProvider;
-		if (left.length === 0 || !shared || !provider) return false;
+		if (!this.slices.some(stays) || shared.length === 0 || !provider)
+			return false;
+		const names = listed(shared.map((node) => p.name(node)));
+		const users = [...this.appClasses].filter(
+			(node) =>
+				!shared.includes(node) &&
+				this.classes.related(node).some((one) => shared.includes(one)),
+		);
+		const isOne = shared.length === 1;
 		this.reporter(slice.name, slice)(
 			"blocked",
 			"shared-class",
-			shared,
-			`${slice.name} shares ${this.p.name(shared)} with ${this.p.name(provider)}, v4's authenticator, which stays as long as ${this.staying()} does. Each version would make its own.`,
-			this.together(
-				slice,
-				left.find(({ blocked }) => blocked) ?? left[0],
-			),
+			shared[0],
+			`${slice.name} shares ${names} with ${p.name(provider)}, v4's authenticator, which stays as long as a module does. Each version would make its own.`,
+			`Write ${names} once more under ${isOne ? "another name" : "other names"}, with @provide() of that name, and use the ${isOne ? "copy" : "copies"} in ${listed((users.length > 0 ? users : [provider]).map((node) => p.name(node)))}. Not if ${names} ${isOne ? "keeps" : "keep"} data both versions must see, such as revoked tokens: then clear every other finding, and all modules move at once.`,
 		);
 		return true;
 	}
@@ -1019,12 +1120,12 @@ class Upgrade {
 		);
 		if (shared.length === 0) return false;
 		const names = shared.map((node) => this.p.name(node));
-		this.reporter(slice.name, slice)(
-			"blocked",
+		this.wait(
+			slice,
+			other,
 			"shared-class",
 			shared[0],
 			`${slice.name} shares ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""} with ${other.name}, which stays on v4. Each version would make its own.`,
-			this.together(slice, other),
 		);
 		return true;
 	}
@@ -1041,14 +1142,14 @@ class Upgrade {
 				both.find((one) => covers(route.path, one.path)) ?? both[0];
 			if (!hidden) continue;
 			found = true;
-			this.reporter(slice.name, slice)(
-				"blocked",
+			this.wait(
+				slice,
+				other,
 				"shadowed-route",
 				route.node,
 				covers(route.path, hidden.path)
 					? `${route.method} ${route.path} would also catch ${hidden.method} ${hidden.path} of ${other.name}, still on v4: v5 answers first.`
 					: `${hidden.method} ${hidden.path} of ${other.name}, still on v4, catches some of the requests of ${route.method} ${route.path} if v4 imports it first. v5 would always answer them.`,
-				this.together(slice, other),
 			);
 		}
 		return found;
@@ -1260,24 +1361,7 @@ class Upgrade {
 			!this.isWhole && (this.edits.size > 0 || !!this.reading.v5);
 		if (isMixed && this.slices.length > 0) this.mixedState(app);
 		this.openings();
-		for (const file of p.files) {
-			let call: TS.Node | undefined;
-			p.walk(file, (node) => {
-				if (p.v4Call(node) === "createTestApp") call ??= node;
-			});
-			if (call)
-				this.reporter(undefined)(
-					"changed",
-					"v4-test",
-					call,
-					isMixed
-						? `This test starts v4's half alone with createTestApp(${p.name(app)}), where the routes of the modules on v5 answer 404.`
-						: `This test starts the v4 application with createTestApp(${p.name(app)}). When the application moves it gets the value \`app\`, and its assertions stay.`,
-					isMixed
-						? "Give the tests of those routes the value `app` of the same file: createTestApp(app). The last run of upgrade does it for the rest."
-						: "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).",
-				);
-		}
+		this.tests(app, isMixed);
 		const agents = join(p.root, "AGENTS.md");
 		if (existsSync(agents)) {
 			const lines = readFileSync(agents, "utf8").split("\n");
@@ -1301,8 +1385,99 @@ class Upgrade {
 				"auth-provider",
 				authProvider,
 				`${p.name(authProvider)} is v4's authenticator. Nothing uses it in v5, and it stays as it is.${this.authenticatorClass ? "" : " No route has a guard, so the application starts without one."}`,
-				`${this.authenticatorClass ? "" : "Before the first route that needs a caller, write a class that implements Authenticator and give it to createApp() as authenticate. "}Delete the class after the upgrade, keeping the types others import from its file. Then run upgrade --write once more: it takes what only v4 needed out of package.json and tsconfig.json.`,
+				`${this.authenticatorClass ? "" : "Before the first route that needs a caller, write a class that implements Authenticator and give it to createApp() as authenticate. "}Delete the class after the upgrade, with what only it used, and keep the types others import from its file. Then run upgrade --write once more: it takes what only v4 needed out of package.json and tsconfig.json.`,
 			);
+	}
+
+	/** Tests start one of the two, and what they set for it may come too late. */
+	private tests(app: Class, isMixed: boolean): void {
+		const { p } = this;
+		const { ts } = p;
+		const { v5 } = this.reading;
+		const report = this.reporter(undefined);
+		const passed: Array<{ node: TS.Node; value: TS.Expression }> = [];
+		for (const file of p.files) {
+			let call: TS.Node | undefined;
+			p.walk(file, (node) => {
+				if (p.v4Call(node) !== "createTestApp") return;
+				const [tested, given] = (node as TS.CallExpression).arguments;
+				if (
+					!v5 ||
+					!tested ||
+					p.declarationOf(tested) !== v5.call.parent
+				)
+					call ??= node;
+				const options = given && p.valueOf(given);
+				if (options && ts.isObjectLiteralExpression(options))
+					for (const one of options.properties)
+						if (one.name?.getText() === "env")
+							passed.push({
+								node,
+								value: ts.isPropertyAssignment(one)
+									? one.initializer
+									: (one.name as TS.Identifier),
+							});
+			});
+			if (call)
+				report(
+					"changed",
+					"v4-test",
+					call,
+					isMixed
+						? `This test starts v4's half alone with createTestApp(${p.name(app)}), where the routes of the modules on v5 answer 404.`
+						: `This test starts the v4 application with createTestApp(${p.name(app)}). When the application moves it gets the value \`app\`, and its assertions stay.`,
+					isMixed
+						? `Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new ${p.name(app)}().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade does the rest.`
+						: "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).",
+				);
+		}
+		if (passed.length > 0) this.testEnv(passed);
+	}
+
+	/** `createTestApp()` sets `env` once it is called, and `app.ts` builds the v5 application before, on import. */
+	private testEnv(
+		passed: ReadonlyArray<{ node: TS.Node; value: TS.Expression }>,
+	): void {
+		const { p } = this;
+		const { ts } = p;
+		const config = this.ownFiles.jest();
+		if (config.hasSetup) return;
+		const variables = new Map<string, string>();
+		let isRead = true;
+		for (const { value } of passed) {
+			const env = p.valueOf(value);
+			if (!ts.isObjectLiteralExpression(env)) {
+				isRead = false;
+				continue;
+			}
+			for (const one of env.properties) {
+				const name = one.name?.getText();
+				if (!name) isRead = false;
+				else if (!variables.has(name))
+					variables.set(
+						name,
+						ts.isPropertyAssignment(one) &&
+							ts.isStringLiteralLike(one.initializer)
+							? one.initializer.getText()
+							: '"…"',
+					);
+			}
+		}
+		// Jest sets it before any test.
+		variables.delete("NODE_ENV");
+		if (isRead && variables.size === 0) return;
+		const [{ node }] = passed;
+		const folder = dirname(p.path(node.getSourceFile())).split("/")[0];
+		const file = join(folder, "setup-env.ts");
+		const lines = [...variables].map(([name, text]) => `${name}: ${text}`);
+		if (!isRead) lines.push("…");
+		this.reporter(undefined)(
+			"changed",
+			"v4-test",
+			node,
+			`Tests pass \`env\` to createTestApp(), which sets it when called. Once a module has moved, app.ts builds the v5 application when it is imported, before that: a provider that needs ${variables.size > 0 ? [...variables.keys()].join(", ") : "one of them"} then stops the test from loading.`,
+			`Set it before the import. Write ${file}: Object.assign(process.env, { ${lines.join(", ")} }); and add to ${config.file}: ${config.isJson ? '"setupFiles"' : "setupFiles"}: ["${config.path(file)}"]. The tests keep their env.`,
+		);
 	}
 
 	/** Whether the v5 application asks for a caller where a route says nothing. */
@@ -1642,15 +1817,17 @@ class Upgrade {
 
 	/** Facts of the result that ask for nothing. */
 	private notes(): Array<string> {
-		if (this.edits.size === 0) return [];
+		const { keeps } = this;
+		if (this.edits.size === 0) return keeps;
 		const empty = this.slices
 			.filter((slice) => !stays(slice))
 			.flatMap(({ routes }) => routes)
 			.filter(({ saysEmpty }) => saysEmpty)
 			.map(({ method, path }) => `${method} ${path}`);
 		return empty.length === 0
-			? []
+			? keeps
 			: [
+					...keeps,
 					`v4 answered 204 on these and dropped what the handler returns, so they say status: 204. Delete it to send the value: ${empty.join(", ")}.`,
 				];
 	}
@@ -1725,6 +1902,13 @@ class Upgrade {
 /** What `createApp()` compares: two routes with the same are EXP1009. */
 function answering({ method, path }: { method: string; path: string }): string {
 	return `${method} ${path.replace(/:[^/]+/g, ":")}`;
+}
+
+/** "A", "A and B", "A, B and C". */
+function listed(names: ReadonlyArray<string>): string {
+	return names.length < 2
+		? names.join("")
+		: `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 function shownRoutes(routes: ReadonlyArray<Route>): string {

@@ -23,6 +23,7 @@ import {
 } from "../check/run-check";
 import { resolveRuntime } from "../utils/runtime";
 import { safeSpawnSync } from "../utils/safe-spawn";
+import { oldMicro } from "./project";
 import { UpgradeError } from "./upgrade-error";
 
 /** One file to write. */
@@ -324,6 +325,12 @@ function hasMicro(root: string): void {
 			"Install @expressots/micro at the version of @expressots/core, commit, and run upgrade --write again.",
 		);
 	}
+	const old = oldMicro(root);
+	if (old)
+		throw new UpgradeError(
+			`${old.message} ${NOTHING}`,
+			`${old.fix}, commit, and run upgrade --write again.`,
+		);
 }
 
 // ── expressots check ───────────────────────────────────────────────────

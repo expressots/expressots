@@ -10,8 +10,6 @@ import { UserModule } from "./user/user.module";
 import { HeaderAuthenticator } from "./header.authenticator";
 import { FEATURES } from "./features";
 
-const ORIGIN = "https://app.example.com";
-
 /** The shop. */
 export const app = createApp(
     [

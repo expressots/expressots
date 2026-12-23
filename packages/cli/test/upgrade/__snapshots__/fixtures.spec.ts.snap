@@ -128,6 +128,7 @@ loadEnvSync();",
       "message": "GET /api/files/:order would also catch GET /api/files/export of FileModule, still on v4: v5 answers first.",
       "module": "OrderModule",
       "rule": "shadowed-route",
+      "waitsFor": "FileModule",
     },
     {
       "file": "src/user/user.repository.ts",
@@ -137,6 +138,7 @@ loadEnvSync();",
       "message": "UserModule shares UserRepository with FileModule, which stays on v4. Each version would make its own.",
       "module": "UserModule",
       "rule": "shared-class",
+      "waitsFor": "FileModule",
     },
     {
       "file": "src/app.ts",
@@ -185,7 +187,7 @@ loadEnvSync();",
     },
     {
       "file": "test/app.check.ts",
-      "fix": "Give the tests of those routes the value \`app\` of the same file: createTestApp(app). The last run of upgrade does it for the rest.",
+      "fix": "Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new App().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade does the rest.",
       "level": "changed",
       "line": 4,
       "message": "This test starts v4's half alone with createTestApp(App), where the routes of the modules on v5 answer 404.",
@@ -240,8 +242,8 @@ loadEnvSync();",
 exports[`several modules prints the same facts as text 1`] = `
 "Dry run. 1 of 4 modules can move to v5; nothing was changed.
 
-  blocked  UserModule     1 finding
-  blocked  OrderModule    1 finding
+  blocked  UserModule     waits for FileModule
+  blocked  OrderModule    waits for FileModule
   blocked  FileModule     1 finding
   ready    WelcomeModule  2 files, 1 route
 
@@ -249,13 +251,8 @@ BLOCKED  src/file/file.controller.ts:10  express-response
   FileController.download takes @response(). A v5 handler returns its response.
   Fix: Return the value. For a status, use @Http(n) or throw new AppError(message, status). Then run upgrade again.
 
-BLOCKED  src/order/order.controller.ts:6  shadowed-route
-  GET /api/files/:order would also catch GET /api/files/export of FileModule, still on v4: v5 answers first.
-  Fix: Clear the findings of FileModule first. Then run upgrade again.
-
-BLOCKED  src/user/user.repository.ts:3  shared-class
-  UserModule shares UserRepository with FileModule, which stays on v4. Each version would make its own.
-  Fix: Clear the findings of FileModule first. Then run upgrade again.
+WAITING  for FileModule: OrderModule, UserModule
+  Each shares a class or a request with it, itself or through another. Nothing to do here: clear FileModule. --json has what each shares.
 
 CHANGED  src/app.ts:10  body-parsing
   v4 is not told to read any bodies, so a route that takes one refuses them. v5 reads JSON and forms where a route has a body schema.
@@ -279,7 +276,7 @@ CHANGED  src/user/user.controller.ts:20  param-type
 
 CHANGED  test/app.check.ts:4  v4-test
   This test starts v4's half alone with createTestApp(App), where the routes of the modules on v5 answer 404.
-  Fix: Give the tests of those routes the value \`app\` of the same file: createTestApp(app). The last run of upgrade does it for the rest.
+  Fix: Give the tests of those routes the value \`app\` of the same file: createTestApp(app). One that asks routes of both starts both, and uses fetch: serve(app, { port: 0, fallback: await new App().getRequestListener() }) of "@expressots/micro/node". The last run of upgrade does the rest.
 
 What the ready modules become. It compiles:
 

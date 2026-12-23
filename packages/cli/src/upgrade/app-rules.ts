@@ -76,6 +76,17 @@ const DIFFERS: Readonly<Record<string, string>> = {
 	helmet: "secureHeaders() sends four of helmet's headers: Content-Security-Policy, Strict-Transport-Security and the others only when you give them a value.",
 	cors: "cors() names the request headers a page may send (Content-Type, Authorization, X-Requested-With) and lets a browser keep that answer for 10 minutes.",
 };
+/** v5 has nothing under these names because it needs nothing: what to do with the code. */
+const ERRORS: ReadonlyMap<string, string> = new Map([
+	[
+		"exception-filters",
+		"Throw new AppError(message, status) where a filter chose the answer: v5 answers every error as a problem document. Then take enableExceptionFilters out of setErrorHandler(), and delete the filters.",
+	],
+	[
+		"error-handler",
+		"Throw new AppError(message, status) where the handler chose the answer: v5 answers every error as a problem document. Then take errorHandler out of setErrorHandler().",
+	],
+]);
 /** What v4 reads of a body when it is told to, and nothing says how much. */
 const V4_BODY_LIMIT = 100 * 1024;
 
@@ -237,7 +248,9 @@ export class AppRules {
 		if (this.dropped.length > 0) {
 			const shown = [...new Set(this.dropped.map((one) => one.shown))];
 			const adding = byHand(this.dropped);
-			const isAll = this.dropped.every((one) => one.byHand);
+			const rest = this.dropped.filter((one) => !one.byHand);
+			const errors = rest.some(({ name }) => ERRORS.has(name));
+			const other = rest.some(({ name }) => !ERRORS.has(name));
 			this.report(
 				"changed",
 				"middleware-dropped",
@@ -245,9 +258,18 @@ export class AppRules {
 				adding
 					? `These go: ${shown.join(", ")}.`
 					: `These go, and v5 has nothing in their place: ${shown.join(", ")}.`,
-				adding
-					? `If you need ${shown.length > 1 ? "them" : "it"}, ${adding}.${isAll ? "" : " v5 has nothing for the rest: do it in your proxy."}`
-					: "Do it in your proxy if you need it.",
+				[
+					adding &&
+						`If you need ${shown.length > 1 ? "them" : "it"}, ${adding}.`,
+					other &&
+						(adding
+							? "v5 has nothing for the rest: do it in your proxy."
+							: "Do it in your proxy if you need it."),
+					errors &&
+						"To choose the answer of an error, throw new AppError(message, status).",
+				]
+					.filter(Boolean)
+					.join(" "),
 			);
 		}
 		return this.reading;
@@ -1057,7 +1079,20 @@ export class AppRules {
 				`${what}: ${list(open)}. That looks like authentication, and v5 does not run it: the routes that move would be open to anyone.`,
 				`Before they move, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.`,
 			);
-		const missing = left.filter(({ v5, isAuth }) => !v5 && !isAuth);
+		const missing = left.filter(
+			({ v5, isAuth, name }) => !v5 && !isAuth && !ERRORS.has(name),
+		);
+		for (const { name, shown } of left) {
+			const fix = ERRORS.get(name);
+			if (fix)
+				this.report(
+					"blocked",
+					"express-middleware",
+					node,
+					`${what}, and v5 has no place for ${shown}.`,
+					fix,
+				);
+		}
 		if (missing.length > 0) {
 			const adding = byHand(missing);
 			const rest = missing.filter((one) => !one.byHand);

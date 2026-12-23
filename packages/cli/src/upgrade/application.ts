@@ -58,7 +58,9 @@ export class ApplicationRewrite {
 		if (start.serving) {
 			if (!stays) this.alone(start.file, start.serving);
 		} else this.main(start);
-		if (!stays) for (const file of this.p.files) this.rename(file);
+		if (stays) return;
+		this.sweep();
+		for (const file of this.p.files) this.rename(file);
 	}
 
 	// ── app.ts ─────────────────────────────────────────────────────────
@@ -95,6 +97,62 @@ export class ApplicationRewrite {
 					? `${edits.newline}${edits.newline}export default app${end}`
 					: ""),
 		);
+	}
+
+	/** What app.ts declares and only v4's class used, as the options of a rate limit. */
+	private sweep(): void {
+		const { p, app, rewrite } = this;
+		const { ts } = p;
+		const file = app.getSourceFile();
+		const plan = rewrite.plan(app);
+		const { edits, removed, reused } = plan;
+		const isGone = (node: TS.Node): boolean =>
+			removed.some(
+				([start, end]) => start <= node.getStart() && node.end <= end,
+			);
+		// What one of them needs may have no other use, so again until none goes.
+		for (let found = true; found;) {
+			found = false;
+			for (const statement of file.statements) {
+				if (isGone(statement)) continue;
+				const names = ts.isFunctionDeclaration(statement)
+					? [statement.name]
+					: ts.isVariableStatement(statement)
+						? statement.declarationList.declarations.map(
+								({ name }) => name,
+							)
+						: [];
+				if (
+					names.length === 0 ||
+					(statement as TS.VariableStatement).modifiers?.length ||
+					!names.every((name) => {
+						if (!name || !ts.isIdentifier(name)) return false;
+						const uses = this.uses(file, name);
+						return (
+							uses.length > 0 &&
+							!reused.has(name.text) &&
+							uses.every(isGone)
+						);
+					})
+				)
+					continue;
+				const [start, end] = this.lines(statement, edits);
+				// A comment right above is about it. One apart from it stays.
+				let from = start;
+				for (const comment of (
+					ts.getLeadingCommentRanges(file.text, statement.pos) ?? []
+				).reverse()) {
+					const between = file.text.slice(comment.end, from);
+					if ((between.match(/\n/g) ?? []).length > 1) break;
+					from = edits.lineStart(comment.pos);
+				}
+				for (const comment of edits.comments(from, end))
+					edits.keep(comment);
+				removed.push([from, end]);
+				edits.replace(from, end, "");
+				found = true;
+			}
+		}
 	}
 
 	private get isDefault(): boolean {
@@ -591,7 +649,9 @@ export class ApplicationRewrite {
 			if (
 				ts.isIdentifier(node) &&
 				node !== name &&
-				checker.getSymbolAtLocation(node) === symbol
+				(ts.isShorthandPropertyAssignment(node.parent)
+					? checker.getShorthandAssignmentValueSymbol(node.parent)
+					: checker.getSymbolAtLocation(node)) === symbol
 			)
 				found.push(node);
 		});
