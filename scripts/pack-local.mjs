@@ -11,6 +11,8 @@
  * internal @expressots/* dependencies (workspace:* is rewritten to the
  * real version by `pnpm pack`) from the sibling tarballs instead of npm.
  *
+ * It packs what `pnpm build` made, and stops if a package is not built.
+ *
  * Or point an existing project at the freshly packed build in one step:
  *
  *   pnpm pack:local --link ../my-test-app
@@ -79,10 +81,46 @@ if (pmIndex !== -1) {
   }
 }
 
+const groups = ["packages", "apps"];
+
+// `pnpm pack` leaves out what is not there without a word, and an empty
+// tarball fails only in the project that installs it.
+const unbuilt = [];
+for (const group of groups) {
+  const groupDir = path.join(ROOT, group);
+  if (!fs.existsSync(groupDir)) continue;
+  for (const entry of fs.readdirSync(groupDir)) {
+    const pkgDir = path.join(groupDir, entry);
+    const manifest = path.join(pkgDir, "package.json");
+    if (!fs.existsSync(manifest)) continue;
+    const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    if (pkg.private) continue;
+    const entries = [
+      pkg.main,
+      ...(typeof pkg.bin === "string"
+        ? [pkg.bin]
+        : Object.values(pkg.bin ?? {})),
+    ].filter(Boolean);
+    const missing = entries.find(
+      (file) => !fs.existsSync(path.join(pkgDir, file)),
+    );
+    if (missing)
+      unbuilt.push(
+        `${pkg.name} (no ${path.posix.join(group, entry, missing)})`,
+      );
+  }
+}
+if (unbuilt.length > 0) {
+  console.error(`  Not built: ${unbuilt.join(", ")}`);
+  console.error(
+    "  Nothing was packed. Run pnpm build first, then pnpm pack:local.",
+  );
+  process.exit(1);
+}
+
 fs.rmSync(DEST, { recursive: true, force: true });
 fs.mkdirSync(DEST, { recursive: true });
 
-const groups = ["packages", "apps"];
 const packed = [];
 for (const group of groups) {
   const groupDir = path.join(ROOT, group);

@@ -57,7 +57,7 @@ export const NO_V5_FORM: Readonly<Record<string, string>> = {
 	All: ONE_ROUTE_PER_METHOD,
 	Method: ONE_ROUTE_PER_METHOD,
 	Head: "Remove it: v5 answers HEAD with the GET route of the same path",
-	FileUpload: OWN_MODULE,
+	FileUpload: `${OWN_MODULE}. To move it, write it for v5 by hand in a createModule([...]) that createApp() lists: @POST("/avatar", { maxBodySize: 5 * 1024 * 1024 }), and in the handler const { avatar } = body as { avatar: File }. Not request.formData(): the body is read by then. maxBodySize is for the whole form; without it, over 1 MiB is a 413`,
 	Render: OWN_MODULE,
 	Accept: OWN_MODULE,
 	Consumes: OWN_MODULE,
@@ -126,6 +126,23 @@ export const NO_V5_FORM: Readonly<Record<string, string>> = {
 	ExpressoMiddleware:
 		"Write it as an interceptor, or as micro middleware for createApp(..., { middleware })",
 };
+
+const OWN_LOOK_UP =
+	"Put the look-up in a class of yours, marked @provideSingleton(X), and inject that: it moves as it is. To guard a whole route, let your Authenticator return the permission as a role, and use @RequireRoles()";
+const NO_PART =
+	"It is a part of v4 itself, so take it out. Keep what you need of it in a class of yours, marked @provideSingleton(X)";
+
+/** String tokens v4 binds itself: no class of the project can take their place. */
+export const V4_TOKENS: ReadonlyMap<string, string> = new Map(
+	Object.entries({
+		IPermissionService: OWN_LOOK_UP,
+		ISecurityContext: OWN_LOOK_UP,
+		IPermissionHierarchy:
+			'Take it out, and let your Authenticator return the roles a role includes too, as in roles: ["admin", "user"]',
+		IGuardCache: NO_PART,
+		IScopeExtractor: NO_PART,
+	}),
+);
 
 /** Names a rule of their own looks at, or that become a v5 name unchanged in meaning. */
 export const HANDLED: ReadonlySet<string> = new Set([
