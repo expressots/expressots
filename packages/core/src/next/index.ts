@@ -66,8 +66,9 @@ export { AppError, StatusCode } from "./errors.js";
 export { FrameworkError } from "../diagnostics/framework-error.js";
 export { errorTypeUriForStatus } from "../error/error-type.js";
 /**
- * What `@expressots/auth` logs with, and where `ctx` holds the application's
- * environment, so an application's log has one format. Not for applications.
+ * What a package built on this entry logs with, and where `ctx` holds the
+ * application's environment, so an application's log has one format. Not for
+ * applications.
  * @internal
  */
 export { ENVIRONMENT, log } from "@expressots/micro";

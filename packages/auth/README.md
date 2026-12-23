@@ -2,8 +2,13 @@
 
 Sign in with Google, GitHub or any OpenID Connect provider, for the ExpressoTS v5 preview (`@expressots/core/next`). It runs on Node and on Workers, on Web Crypto and `fetch`, with no dependency of its own.
 
+**It is not on npm yet**, so `npm install @expressots/auth` finds nothing. To try it, use a checkout of this repository:
+
 ```bash
-npm install @expressots/auth
+pnpm install
+pnpm try-v5 ../my-v5-app              # a new v5 application on your build
+# add "@expressots/auth": "*" to "dependencies" in ../my-v5-app/package.json
+pnpm pack:local --link ../my-v5-app   # packs this package too, and installs it
 ```
 
 ## Sign in with Google

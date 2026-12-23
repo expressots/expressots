@@ -35,6 +35,8 @@ See **[CATALOG.md](./CATALOG.md)** for the full list of 16 examples mapped to do
 | 15  | [openapi-studio](./15-openapi-studio/)         | OpenAPI + Studio      |
 | 16  | [oauth-sign-in](./16-oauth-sign-in/)           | OAuth (v5 preview)    |
 
+16 needs `@expressots/auth`, which is not on npm yet: [its README](./16-oauth-sign-in/README.md#run-it) says how to run it from a checkout.
+
 **Version pin:** `@expressots/*@4.0.0`
 
 ## Quick start

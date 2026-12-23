@@ -49,8 +49,7 @@ const MAX_SIZE = 4096;
  * percent-encoded, and the handler's `cookies` gives it back as it was.
  *
  * It does not sign or encrypt: whoever has the cookie can read and change it.
- * For a session, use `@expressots/auth`, or send only a random id and keep
- * the rest on the server.
+ * For a session, send only a random id and keep the rest on the server.
  *
  * @example
  * ```typescript

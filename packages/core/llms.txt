@@ -126,7 +126,7 @@ field is a `File` in `body`. `cookie(name, value, { maxAge })` from
 `Secure`, `SameSite=Lax`, `maxAge` in seconds: `return Response.json(data, {
 headers: [["set-cookie", cookie("a", "1")], ["set-cookie", cookie("b", "2")]] })`.
 Remove one with `cookie("a", "", { maxAge: 0 })`. It is neither signed nor
-encrypted: for a session use `@expressots/auth`, or send only a random id.
+encrypted: for a session send only a random id, and keep the rest on the server.
 
 ## v5 preview: rate limit
 

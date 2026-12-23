@@ -1,0 +1,74 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const SCRIPT = "scripts/pack-local.mjs";
+
+// The script names every package it would pack that is not built, and stops
+// before it packs or installs anything. That says which ones it chose.
+describe("pack:local --link", () => {
+	let root: string;
+
+	const write = (file: string, content: string): void => {
+		const at = path.join(root, file);
+		fs.mkdirSync(path.dirname(at), { recursive: true });
+		fs.writeFileSync(at, content);
+	};
+
+	const link = (manifest: object): string => {
+		write("app/package.json", JSON.stringify(manifest));
+		const { status, stderr } = spawnSync(
+			process.execPath,
+			[path.join(root, SCRIPT), "--link", path.join(root, "app")],
+			{ encoding: "utf8" },
+		);
+		expect(status).toBe(1);
+		return stderr;
+	};
+
+	beforeEach(() => {
+		root = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-link-"));
+		write(
+			SCRIPT,
+			fs.readFileSync(
+				path.resolve(__dirname, "../../..", SCRIPT),
+				"utf8",
+			),
+		);
+		for (const [name, isPrivate] of [
+			["public", false],
+			["held", true],
+			["internal", true],
+		] as const) {
+			write(
+				`packages/${name}/package.json`,
+				JSON.stringify({
+					name: `@x/${name}`,
+					version: "1.0.0",
+					main: "./lib/index.js",
+					private: isPrivate,
+				}),
+			);
+		}
+	});
+
+	afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+	it.each(["dependencies", "devDependencies"])(
+		"packs a private package the application lists in %s, and no other",
+		(section) => {
+			const chosen = link({ [section]: { "@x/held": "*" } });
+			expect(chosen).toContain("@x/public");
+			expect(chosen).toContain("@x/held");
+			expect(chosen).not.toContain("@x/internal");
+		},
+	);
+
+	it("packs no private package for an application that lists none", () => {
+		const chosen = link({ dependencies: { "@x/public": "*" } });
+		expect(chosen).toContain("@x/public");
+		expect(chosen).not.toContain("@x/held");
+		expect(chosen).not.toContain("@x/internal");
+	});
+});
