@@ -28,6 +28,7 @@ import {
   sentWith,
   type LightResponse,
 } from "./light.js";
+import { urlReader } from "./light-url.js";
 import { listenError } from "./port-in-use.js";
 import { checkShutdown, finishOnSignal, stoppingOn, type ShutdownOptions } from "./shutdown.js";
 import { endQuietly } from "./start-failure.js";
@@ -229,10 +230,11 @@ export function toNodeHandler<TEnv = unknown>(
     environment,
     addressOf: addressReader(options.trustProxy, "toNodeHandler", environment),
   };
+  const readUrl = urlReader();
   return (req, res) => {
     let url: URL;
     try {
-      url = urlOf(req);
+      url = readUrl(req);
     } catch {
       res.statusCode = 400;
       res.end();

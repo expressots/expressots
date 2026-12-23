@@ -1,0 +1,90 @@
+/**
+ * A request's headers, read from what Node parsed. A native `Headers` costs
+ * more than the rest of a guarded request, and most requests ask for one name.
+ */
+
+import type { IncomingMessage } from "node:http";
+import { forward } from "./forward.js";
+
+const RECORD = Symbol("record");
+const REAL = Symbol("real");
+
+/** A header name: an HTTP token. */
+export const NAME = /^[\w!#$%&'*+.^`|~-]+$/;
+
+/**
+ * A value that is given or sent as it is: printable ASCII, no space at either
+ * end. A line break never matches. Text beyond ASCII would go out as UTF-8 when
+ * Node sends the head and a string body together, and not as Latin-1.
+ */
+export const VALUE = /^(?:[!-~](?:[\t -~]*[!-~])?)?$/;
+
+/** A method called with whatever arguments came, wrong ones too, so the errors are its own. */
+export type Method = (...args: Iterable<unknown> & Array<unknown>) => never;
+
+/** What `Headers` refuses in a value, or trims from its ends. */
+const REFUSED = /[\0\r\n\u0100-\uffff]/;
+
+/** Copy Node's parsed headers: a repeated header Node joins stays joined. */
+function copy(record: IncomingMessage["headers"]): Headers {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(record)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) for (const item of value) headers.append(name, item);
+    else headers.append(name, value);
+  }
+  return headers;
+}
+
+/**
+ * Passes for the `Headers` {@link copy} makes, and makes it for all but
+ * reading a plain value by name: from then on everything is the copy's.
+ */
+class LightRequestHeaders {
+  declare readonly [RECORD]: IncomingMessage["headers"];
+  declare [REAL]: Headers | undefined;
+
+  constructor(record: IncomingMessage["headers"]) {
+    this[RECORD] = record;
+    this[REAL] = undefined;
+  }
+
+  /* eslint-disable prefer-rest-params -- no array per call, and the real method sees how many there were */
+  get(name: string): string | null {
+    if (!this[REAL] && typeof name === "string" && NAME.test(name)) {
+      const value = this[RECORD][name.toLowerCase()];
+      if (value === undefined) return null;
+      // Not a string: several cookies, or "constructor", which every object has.
+      if (typeof value === "string" && VALUE.test(value)) return value;
+    }
+    return (realHeaders(this).get as Method)(...arguments);
+  }
+  /* eslint-enable prefer-rest-params */
+}
+
+/** The native `Headers` behind a light one, or the one given. */
+export function realHeaders(headers: object): Headers {
+  const light = headers as LightRequestHeaders;
+  return light[RECORD] ? (light[REAL] ??= copy(light[RECORD])) : (headers as Headers);
+}
+
+Object.setPrototypeOf(LightRequestHeaders.prototype, Headers.prototype);
+forward(LightRequestHeaders.prototype, Headers.prototype, realHeaders);
+
+/**
+ * A request's headers. Every one is looked at, whichever is asked for: a
+ * request with one that `Headers` refuses is refused here, as it always was.
+ *
+ * @throws TypeError from `Headers`, for a name or value it refuses.
+ */
+export function headersOf(req: IncomingMessage): Headers {
+  const record = req.headers;
+  for (const name in record) {
+    const value = record[name];
+    // ":method" and the like, of HTTP/2, are no names.
+    if ((typeof value === "string" && REFUSED.test(value)) || name.charCodeAt(0) === 58) {
+      return copy(record);
+    }
+  }
+  return new LightRequestHeaders(record) as unknown as Headers;
+}
