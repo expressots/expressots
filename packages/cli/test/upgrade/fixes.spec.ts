@@ -535,7 +535,7 @@ export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 		);
 	});
 
-	it("know the project's Jest config, and a rootDir in it", () => {
+	it("set it at the top of a Jest config that is code", () => {
 		const [finding] = env(
 			project(
 				files(ENV, {
@@ -544,7 +544,7 @@ export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 			),
 		);
 		expect(finding.fix).toContain(
-			'add to jest.config.ts: setupFiles: ["<rootDir>/../test/setup-env.ts"]',
+			'Write at the top of jest.config.ts, below its imports: process.env.KEY = "abc"; process.env.URL = "x"; The tests keep their env.',
 		);
 	});
 
@@ -552,7 +552,7 @@ export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 		env(
 			project(
 				files(ENV, {
-					"jest.config.ts": `export default { ${list} };\n`,
+					"vitest.config.ts": `export default { ${list} };\n`,
 					...more,
 				}),
 			),
@@ -570,6 +570,15 @@ export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 		])
 			expect(setup(list, both)).toEqual([]);
 		expect(
+			env(
+				project(
+					files(ENV, {
+						"jest.config.ts": `process.env.KEY = "a"; process.env.URL = "b";\nexport default {};\n`,
+					}),
+				),
+			),
+		).toEqual([]);
+		expect(
 			env(project(files("export const one = createTestApp(App);"))),
 		).toEqual([]);
 	});
@@ -580,7 +589,7 @@ export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 			"test/setup.ts": `import "reflect-metadata";\n`,
 		});
 		expect(other.fix).toBe(
-			'Set it before the import. Add to test/setup.ts, which jest.config.ts runs before each test file: Object.assign(process.env, { KEY: "abc", URL: "x" }); The tests keep their env.',
+			'Set it before the import. Add to test/setup.ts, which vitest.config.ts runs before each test file: Object.assign(process.env, { KEY: "abc", URL: "x" }); The tests keep their env.',
 		);
 		// One of two, and a name that only contains the other.
 		const [part] = setup(list, {
@@ -593,7 +602,7 @@ export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 	it("add a file to the list that is there, where it names only packages", () => {
 		const [finding] = setup('setupFiles: ["reflect-metadata"]');
 		expect(finding.fix).toBe(
-			'Set it before the import. Write test/setup-env.ts: Object.assign(process.env, { KEY: "abc", URL: "x" }); and add "<rootDir>/test/setup-env.ts" to the list setupFiles that jest.config.ts has. The tests keep their env.',
+			'Set it before the import. Write test/setup-env.ts: Object.assign(process.env, { KEY: "abc", URL: "x" }); and add "./test/setup-env.ts" to the list setupFiles that vitest.config.ts has. The tests keep their env.',
 		);
 		const [inPackage] = env(
 			project(

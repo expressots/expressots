@@ -107,6 +107,8 @@ interface Loss {
 	isAuth?: boolean;
 	/** That is only because it can end a request without passing it on. */
 	isGate?: boolean;
+	/** The package it is of, whose code nobody read. */
+	unread?: string;
 	/** The path it was on, if not on every one. */
 	path?: string;
 	/** A function, added by hand: only its code says what it does. */
@@ -176,6 +178,10 @@ export interface Opening {
 	isAuth: boolean;
 	/** That is only because it can end a request without passing it on. */
 	isGate?: boolean;
+	/** The package it is of, whose code nobody read. */
+	unread?: string;
+	/** What it is in `V5_BY_HAND`, if v5 has it. */
+	byHand?: string;
 }
 
 export class AppRules {
@@ -696,7 +702,11 @@ export class AppRules {
 				return true;
 			}
 			case "setupAuthorizationForExpress": {
-				const options = p.literal(node.arguments[1]);
+				const given = node.arguments[1];
+				const options =
+					given?.getText() === "undefined"
+						? undefined
+						: p.literal(given);
 				const known = [
 					"enablePreloading",
 					"enableCaching",
@@ -848,6 +858,7 @@ export class AppRules {
 							isAdded: true,
 							isAuth: one.isAuth || (isAuth && !one.byHand),
 							isGate: one.isGate && !isAuth,
+							unread: isAuth ? undefined : one.unread,
 						}),
 					),
 				);
@@ -1066,21 +1077,33 @@ export class AppRules {
 		const accepted = losses.filter(({ name }) =>
 			this.without.has(slug(name)),
 		);
-		this.dropped.push(...accepted.filter(({ isAuth }) => !isAuth));
+		// One finding for each: with the routes that lose it, or in one line.
+		const hasRoutes = ({ isAuth, isAdded, byHand, path }: Loss) =>
+			isAuth || (isAdded && (!byHand || path !== undefined));
+		this.dropped.push(...accepted.filter((loss) => !hasRoutes(loss)));
 		this.reading.openings.push(
 			...accepted
-				.filter(
-					({ isAuth, isAdded, byHand, path }) =>
-						isAuth || (isAdded && (!byHand || path !== undefined)),
-				)
-				.map(({ name, shown, path, isAuth, isGate }) => ({
-					node,
-					name,
-					shown,
-					path,
-					isAuth: isAuth === true,
-					isGate: isGate === true,
-				})),
+				.filter(hasRoutes)
+				.map(
+					({
+						name,
+						shown,
+						path,
+						isAuth,
+						isGate,
+						unread,
+						byHand,
+					}) => ({
+						node,
+						name,
+						shown,
+						path,
+						isAuth: isAuth === true,
+						isGate: isGate === true,
+						unread,
+						byHand,
+					}),
+				),
 		);
 		const left = losses.filter((loss) => !accepted.includes(loss));
 		const replaced = left.filter(({ v5 }) => v5);
@@ -1091,7 +1114,7 @@ export class AppRules {
 				"express-middleware",
 				node,
 				`${what}: ${list(open)}. ${whyAuth(open)}, and v5 does not run it: the routes that move would be open to anyone.`,
-				`Before they move, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.${open.some(({ isGate }) => isGate) ? ` What it refuses besides callers nobody knows, refuse before you deploy ${REFUSE_FIRST}. ${ANY_CASE}` : ""}`,
+				`${left.some(({ unread }) => unread) ? "If it refuses nobody, as one that only sets a header, take this call away in v4 and run upgrade again. Else, before they move" : "Before they move"}, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.${open.some(({ isGate }) => isGate) ? ` What it refuses besides callers nobody knows, refuse before you deploy ${REFUSE_FIRST}. ${ANY_CASE}` : ""}`,
 			);
 		const missing = left.filter(
 			({ v5, isAuth, name }) => !v5 && !isAuth && !ERRORS.has(name),

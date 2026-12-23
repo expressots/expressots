@@ -7,7 +7,8 @@
  */
 
 import type TS from "typescript";
-import { isFromPackage, ownOf, returnsOf } from "./callees";
+import { isFromPackage, ownOf, packageOf, returnsOf } from "./callees";
+import { OPEN_PACKAGES } from "./names";
 import type { Project } from "./project";
 import { sendsIn } from "./sends";
 import { throwsIn } from "./throws";
@@ -15,7 +16,7 @@ import { throwsIn } from "./throws";
 /** Lists of handlers, made from others. */
 const LISTS = /^(bind|concat|filter|flat|reverse|slice)$/;
 
-/** Whether some way through a handler ends the request. What a package made is not read, and what cannot be read counts. */
+/** Whether some way through a handler ends the request. What cannot be read counts, and so does what a package made, but for those that ask nobody who they are. */
 export function answersItself(
 	p: Project,
 	handler: TS.Expression,
@@ -55,7 +56,11 @@ export function answersItself(
 					(one === callee.expression || isHandler(p, one)) &&
 					again(one),
 			);
-		if (!isFromPackage(p, node)) return true;
+		if (
+			!isFromPackage(p, node) ||
+			!OPEN_PACKAGES.has(packageOf(p, node) ?? "")
+		)
+			return true;
 		// `asyncHandler(load)` of a package runs what it is given.
 		return (
 			isMade &&
@@ -235,7 +240,14 @@ function alwaysNext(
 	const handed = new Map<TS.Node, boolean>();
 	const passesNext = (call: TS.CallExpression, arg: TS.Expression) => {
 		const declared = ownOf(p, call.expression);
-		if (!declared) return true;
+		// `doorman()(req, res, next)` is middleware too.
+		if (!declared)
+			return !(
+				at === 2 &&
+				call.arguments.length === 3 &&
+				call.arguments[2] === arg &&
+				answersItself(p, call.expression, new Set(seen).add(made))
+			);
 		const other = p.madeBy(declared);
 		return (
 			ts.isFunctionLike(other) &&

@@ -212,7 +212,7 @@ const FORMS: Array<[string, string, string, boolean]> = [
 		"health",
 		true,
 	],
-	["a package's", "", "plain()", false],
+	["a package's", "", "plain()", true],
 	[
 		"one a package wraps",
 		"const one = (req: any, res: any, next: any) => res.end();",
@@ -456,5 +456,143 @@ void start();
 				"middleware-dropped",
 			),
 		).toContain("on these routes too: GET /api/home");
+	});
+});
+
+describe("the middleware of a package", () => {
+	/** Refuses who has no x-user, and nothing in its name says so. */
+	const DOORMAN = {
+		"package.json": `{ "name": "v4-project", "private": true, "dependencies": { "zod": "^4.0.0" } }\n`,
+		"node_modules/doorman/package.json": `{ "name": "doorman", "version": "1.0.0", "main": "index.js", "types": "index.d.ts" }`,
+		"node_modules/doorman/index.d.ts": `declare function doorman(): (req: any, res: any, next: any) => void;
+declare namespace doorman { const ready: (req: any, res: any, next: any) => void; }
+export = doorman;
+`,
+		"node_modules/doorman/index.js": `module.exports = () => (req, res, next) => req.headers["x-user"] ? next() : res.sendStatus(401);
+module.exports.ready = module.exports();
+`,
+		"node_modules/compression/package.json": `{ "name": "compression", "version": "1.0.0", "main": "index.js", "types": "index.d.ts" }`,
+		"node_modules/compression/index.d.ts": `declare function compression(options?: any): (req: any, res: any, next: any) => void;
+export = compression;
+`,
+		"node_modules/compression/index.js": `module.exports = () => (req, res, next) => next();\n`,
+	};
+	const IMPORT = 'import doorman from "doorman";';
+	const CALLERS: Array<Record<string, string>> = [{}, { "x-user": "ann" }];
+	const ASKED = CALLERS.flatMap((headers) => [
+		{ path: "/api/home", headers },
+		{ path: "/api/home/admin/1", method: "POST", headers },
+	]);
+	const statuses = async (root: string) => {
+		expect(build(root)).toEqual([]);
+		return (await answers(root, ASKED)).map(({ status }) => status);
+	};
+	const write = (root: string) =>
+		cli(root, "--write", "--without", "doorman");
+
+	it.each([
+		["called", `${M}.add(doorman());`, IMPORT],
+		[
+			"on a path",
+			`${M}.add({ path: "/home", middlewares: [doorman()] } as never);`,
+			IMPORT,
+		],
+		[
+			"in a function",
+			`${M}.add(own);`,
+			`${IMPORT}\nconst own = (req: any, res: any, next: any) => doorman()(req, res, next);`,
+		],
+	])(
+		"refuses with an Authenticator whom it refused: %s",
+		async (_name, configure, before) => {
+			const root = committed({
+				...files(configure, before),
+				...DOORMAN,
+				...AUTHENTICATOR,
+			});
+			expect(await statuses(root)).toEqual([401, 401, 200, 201]);
+			const { json, status } = configure.includes("own")
+				? cli(root, "--write", "--without", "own")
+				: write(root);
+			expect(json.error).toBeUndefined();
+			expect(status).toBe(0);
+			expect(only(json.findings, "middleware-dropped")).toHaveLength(1);
+			expect(
+				fs.readFileSync(path.join(root, "src/home.ts"), "utf8"),
+			).not.toContain("public");
+			expect(await statuses(root)).toEqual([401, 401, 200, 201]);
+		},
+	);
+
+	it("keeps its routes on v4 without one, and says why", async () => {
+		const root = committed({
+			...files(`${M}.add(doorman());`, IMPORT),
+			...DOORMAN,
+		});
+		const [found] = only(run(root).findings, "express-middleware");
+		expect(found.message).toContain(
+			"upgrade does not read the code of a package, and does not know doorman: it may keep callers out",
+		);
+		expect(found.fix).toMatch(
+			/^If it refuses nobody, as one that only sets a header, take this call away in v4 and run upgrade again\. Else, before/,
+		);
+		const { json, status } = write(root);
+		expect(json.error).toBeUndefined();
+		expect(status).toBe(1);
+		expect(json.written).toEqual([]);
+		expect(only(json.findings, "auth-provider")[0]).toMatchObject({
+			level: "blocked",
+			message: expect.stringContaining(
+				"GET /api/home, POST /api/home/admin/:id",
+			),
+		});
+		const [dropped, ...more] = only(json.findings, "middleware-dropped");
+		expect(more).toEqual([]);
+		expect(dropped.message).not.toContain("open to anyone");
+		expect(dropped.message).toContain(
+			"These routes stay on v4, where it still runs: GET /api/home, POST /api/home/admin/:id.",
+		);
+		expect(await statuses(root)).toEqual([401, 401, 200, 201]);
+	});
+
+	it.each([
+		["as it is", "doorman.ready", IMPORT, true],
+		["in a const", "gate", `${IMPORT}\nconst gate = doorman();`, true],
+		["by require", "gate", 'const gate = require("doorman")();', true],
+		[
+			"known",
+			"compression()",
+			'import compression from "compression";',
+			false,
+		],
+		[
+			"known, by require",
+			"gate",
+			'const gate = require("compression")({ level: 1 });',
+			false,
+		],
+		[
+			"known, in a function",
+			"own",
+			'import compression from "compression";\nconst own = (req: any, res: any, next: any) => compression()(req, res, next);',
+			false,
+		],
+		[
+			"known, given what refuses",
+			"compression(hold)",
+			'import compression from "compression";\nconst hold = (_req: any, res: any, _next: any) => { res.sendStatus(404); };',
+			true,
+		],
+	])("counts where it is not known: %s", (_name, code, before, isAuth) => {
+		const [found] = only(
+			run(
+				project({
+					...files(`${M}.add(${code} as never);`, before),
+					...DOORMAN,
+				}),
+			).findings,
+			"express-middleware",
+		);
+		expect(found.message.includes("may keep callers out")).toBe(isAuth);
 	});
 });
