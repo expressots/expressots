@@ -160,9 +160,9 @@ import { audit, limiter } from "./limits";
 void [morgan, audit, limiter];
 ${HOME.replace(from, to)}`,
 	});
-	const fixOf = (from: string, to: string) => {
+	const fixOf = (from: string, to: string, name = "limiter") => {
 		const [finding, ...others] = app({}, files(from, to), {
-			without: ["limiter"],
+			without: [name],
 		});
 		expect(others).toEqual([]);
 		// Accepting the loss by name does not reach a route.
@@ -185,7 +185,7 @@ ${HOME.replace(from, to)}`,
 	);
 	expect(controller).toContain('path: "/auth"');
 	expect(controller).toContain("each of its routes");
-	const log = fixOf('@Get("/")', '@Get("/", morgan("dev"))');
+	const log = fixOf('@Get("/")', '@Get("/", morgan("dev"))', "morgan");
 	expect(log).toContain("write middleware: [requestLog()]");
 	expect(log).not.toMatch(/trustProxy|windowMs/);
 
@@ -268,7 +268,7 @@ class Plain {}`,
 		"app-hook", // postServerInitialization
 		"app-hook", // serverShutdown
 		"unknown-code", // register(Plain)
-		"app-hook", // the condition
+		"express-middleware", // behind a condition
 		"unknown-code", // bind(Plain)
 		"middleware-dropped", // the banner
 	]);
@@ -466,4 +466,105 @@ it.each([
 ])("overlaps(%s, %s) is %s, whichever comes first", (path, other, expected) => {
 	expect(overlaps(path, other)).toBe(expected);
 	expect(overlaps(other, path)).toBe(expected);
+});
+
+describe("middleware that is not in a statement of its own", () => {
+	const before = `const gate = (_req: unknown, res: { sendStatus(n: number): void }, _next: () => void) => { res.sendStatus(401); };
+const secure = (one: any) => { one.Middleware.add(gate); };`;
+	const line = `if (process.env.GATE) { ${M}.add({ path: "/orders", middlewares: [gate] } as never); }`;
+
+	it("is lost as any other is, behind an if", () => {
+		const [found] = app({ before, configure: line });
+		expect(found).toMatchObject({
+			level: "blocked",
+			rule: "express-middleware",
+			message: expect.stringContaining(
+				"`gate` on /orders. That looks like authentication",
+			),
+			fix: expect.stringContaining("--without gate"),
+		});
+		expect(
+			app({ before, configure: line }, {}, { without: ["gate"] }).map(
+				({ level }) => level,
+			),
+		).not.toContain("blocked");
+	});
+
+	it("blocks in any other form, and never says bootstrap()", () => {
+		const forms = [
+			`for (const one of [gate]) ${M}.add(one as never);`,
+			`if (process.env.GATE) ${M}.applyPreset("api");`,
+			`if (Number(process.env.GATE)) ${M}.add(gate as never);`,
+			"this.gates();",
+			"secure(this);",
+			"(this as any).app.use(gate);",
+		];
+		const found = app({
+			before,
+			configure: forms.join("\n"),
+			members: `private gates(): void { ${M}.add(gate as never); }`,
+		}).filter(({ level }) => level === "blocked");
+		expect(found.map(({ rule }) => rule)).toEqual(
+			forms.map(() => "express-middleware"),
+		);
+		for (const { fix } of found) {
+			expect(fix).toContain("in a statement of its own");
+			expect(fix).not.toContain("bootstrap()");
+		}
+	});
+});
+
+it("lists the routes of middleware it does not recognise", () => {
+	const findings = app(
+		{
+			before: `const tag = (_req: unknown, _res: unknown, next: () => void) => next();
+const stamp = tag;`,
+			configure: `${M}.add({ path: "/home", middlewares: [tag] } as never); ${M}.add(stamp as never);`,
+		},
+		{ "src/home.ts": HOME.replace('"/"', '"/home"') },
+		{ without: ["tag", "stamp"] },
+	).filter(({ rule }) => rule === "middleware-dropped");
+	expect(findings.map(({ message }) => message)).toEqual(
+		expect.arrayContaining([
+			expect.stringMatching(
+				/`tag` on \/home\..*These routes lose it: GET \/api\/home\. Open to anyone in v5: all of them\./,
+			),
+			expect.stringMatching(
+				/`stamp`\..*Every route that moves loses it\. Open to anyone in v5: GET \/api\/home\./,
+			),
+		]),
+	);
+});
+
+it("says that v5 has no permissionHierarchy", () => {
+	const setup = (options: string) =>
+		app({
+			before: `import { provide } from "@expressots/core";
+@provide(Provider) export class Provider { async getUser(): Promise<any> { return undefined; } }`,
+			configure: `setupAuthorizationForExpress(this.container.Container, ${options}, ${M}, Provider);`,
+		}).filter(({ message }) => message.includes("permissionHierarchy"));
+	expect(setup("{ permissionHierarchy: {} }")).toEqual([]);
+	expect(setup('{ permissionHierarchy: { admin: ["editor"] } }')).toEqual([
+		expect.objectContaining({
+			level: "changed",
+			rule: "auth-provider",
+			fix: expect.stringContaining("isInRole()"),
+		}),
+	]);
+});
+
+it("refuses a name --without cannot mean, and lists those it can", () => {
+	const configure = `${M}.applyPreset("api"); ${M}.add(audit);`;
+	const before =
+		"const audit = (_req: unknown, _res: unknown, next: () => void) => next();";
+	const run = (without: Array<string>) =>
+		app({ before, configure }, {}, { without });
+	expect(() => run(["audti"])).toThrow(
+		expect.objectContaining({
+			message: expect.stringContaining("--without names audti"),
+			fix: "Name what it has: audit, cors, helmet, rate-limit.",
+		}),
+	);
+	// One of upgrade's own, for what the project no longer has.
+	expect(() => run(["audit", "session"])).not.toThrow();
 });

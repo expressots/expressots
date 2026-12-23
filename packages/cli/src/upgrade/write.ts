@@ -41,6 +41,8 @@ export interface WritePlan {
 	v4?: {
 		sourceRoot: string;
 		entryPoint: string;
+		/** Whether `configContainer()` lists no module: v4 does not start then, so there is nothing to check. */
+		isEmpty?: boolean;
 		/** Whether v4 keeps some modules, behind the v5 application. */
 		stays: boolean;
 	};
@@ -71,7 +73,7 @@ export async function write(plan: WritePlan): Promise<void> {
 	if (plan.needsMicro) hasMicro(root);
 	const before = await checks(
 		plan,
-		plan.v4 !== undefined,
+		plan.v4 !== undefined && !plan.v4.isEmpty,
 		!plan.v4 || plan.wasMixed === true,
 	);
 	if (!before.ok)

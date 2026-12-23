@@ -209,7 +209,7 @@ it("wants an Authenticator where only v4 has one", () => {
 	);
 	expect(modules[0].status).toBe("blocked");
 	expect(only(findings, "auth-provider")[0].message).toContain(
-		"The routes of AppModule that only a middleware kept closed need an authenticator",
+		"The routes of AppModule that only a middleware kept closed (GET /api/home, POST /api/home/admin/:id) need an authenticator",
 	);
 });
 
@@ -275,22 +275,25 @@ describe("once --without accepts it", () => {
 		expect(text).not.toMatch(/POST\([^)]*public: true/);
 	});
 
-	it("says after --write which routes are open without one", async () => {
+	it("writes nothing while the routes would be open without one, and names them", () => {
 		const root = committed(files(`${M}.add(requireLogin);`, LOGIN));
-		const { json } = write(root);
+		const { json, status: exit } = write(root);
 		expect(json.error).toBeUndefined();
-		expect(json.written).toContain("src/app.ts");
-		const [finding] = only(json.findings, "middleware-dropped");
-		expect(finding.message).toContain(
-			"Open to anyone in v5: GET /api/home, POST /api/home/admin/:id.",
-		);
-		expect(finding.fix).toMatch(/^Close them before you deploy/);
-		expect(build(root)).toEqual([]);
-		expect(await status(root)).toEqual([200, 201, 200, 201]);
+		expect(exit).toBe(1);
+		expect(json.written).toEqual([]);
+		const [finding] = only(json.findings, "auth-provider");
+		expect(finding).toMatchObject({
+			level: "blocked",
+			message:
+				"The routes of AppModule that only a middleware kept closed (GET /api/home, POST /api/home/admin/:id) need an authenticator, and the application names none.",
+			fix: expect.stringMatching(
+				/^If these are meant for everyone, take the middleware off their path in v4 first\. Else: Add a class/,
+			),
+		});
 	});
 
 	it("reads what a createApp() that is there does", () => {
-		const second = (options: string) => {
+		const second = (options: string, rule: string) => {
 			const all = files(`${M}.add(requireLogin);`, LOGIN);
 			return only(
 				run(
@@ -314,13 +317,16 @@ void start();
 					}),
 					{ without: ["requireLogin"] },
 				).findings,
-				"middleware-dropped",
+				rule,
 			)[0].message;
 		};
-		expect(second("")).toContain("Open to anyone in v5: GET /api/home");
+		expect(second("", "auth-provider")).toContain(
+			"keeps callers out of GET /api/home, POST /api/home/admin/:id, and createApp() has no guard",
+		);
 		expect(
 			second(
 				", authenticate: HeaderAuthenticator, guards: [requireAuth()]",
+				"middleware-dropped",
 			),
 		).toContain("on these routes too: GET /api/home");
 	});

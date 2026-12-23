@@ -105,6 +105,21 @@ export class Project {
 		);
 	}
 
+	/** The first place in the sources that is no TypeScript: what follows it is misread. */
+	syntaxError(): { file: string; line: number; message: string } | undefined {
+		for (const file of this.files) {
+			if (!this.isSource(file)) continue;
+			const [found] = this.program.getSyntacticDiagnostics(file);
+			if (!found) continue;
+			return {
+				file: this.path(file),
+				line: file.getLineAndCharacterOfPosition(found.start).line + 1,
+				message: `TS${found.code}: ${this.ts.flattenDiagnosticMessageText(found.messageText, " ")}`,
+			};
+		}
+		return undefined;
+	}
+
 	/** The project under its own settings, which may be less strict than those it is read with. */
 	programAsConfigured(): TS.Program {
 		return (this.configured ??=

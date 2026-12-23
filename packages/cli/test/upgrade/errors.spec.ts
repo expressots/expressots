@@ -4,8 +4,10 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { formatReport } from "../../src/upgrade/report";
+import { upgrade } from "../../src/upgrade/upgrade";
 import { UpgradeError } from "../../src/upgrade/upgrade-error";
-import { CLI, fixture, project, removeProjects, run } from "./project";
+import { appWith, CLI, fixture, project, removeProjects, run } from "./project";
 
 jest.setTimeout(60_000);
 afterAll(removeProjects);
@@ -141,6 +143,35 @@ export const all = [readFileSync, plain, Pool];
 			"Restore the file, or generate it if a tool writes it. Then run upgrade again.",
 		],
 	]);
+});
+
+it("says where the application is no TypeScript, and not that all is done", () => {
+	const root = project({
+		"src/done.ts": `import { createModule } from "@expressots/core/next";
+export const DoneModule = createModule([]);
+`,
+		"src/app.ts": `${appWith("[]").replace("configContainer([])", "configContainer([)")}`,
+	});
+	expect(() => run(root)).toThrow(
+		expect.objectContaining({
+			message: expect.stringMatching(
+				/^src\/app\.ts:5 is not valid TypeScript, .*TS1/,
+			),
+			fix: expect.stringContaining("compiles"),
+		}),
+	);
+});
+
+it("does not say that all is done where it cannot find v4's modules", () => {
+	const root = project({
+		"src/done.ts": `import { createModule } from "@expressots/core/next";
+export const DoneModule = createModule([]);
+`,
+		"src/app.ts": appWith("[]").replace(/ = this\.configContainer.*/, ";"),
+	});
+	const report = upgrade({ cwd: root, modules: [], without: [] });
+	expect(report.json.ok).toBe(false);
+	expect(formatReport(report)[0]).toMatch(/^Nothing was changed: no module/);
 });
 
 it("needs a tsconfig.json it can read", () => {
