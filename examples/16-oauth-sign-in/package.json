@@ -5,7 +5,7 @@
     "license": "MIT",
     "private": true,
     "engines": {
-        "node": ">=20.19.0"
+        "node": "^20.19.0 || >=22.9.0"
     },
     "scripts": {
         "dev": "tsx watch --env-file-if-exists=.env src/main.ts",

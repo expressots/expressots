@@ -38,7 +38,7 @@ export interface CheckOutcome {
 	modules?: number;
 	public?: number;
 	durationMs?: number;
-	/** v5, for `inspect`: the application's describe(). */
+	/** v5, for `inspect` and `openapi`: the application's describe(). */
 	description?: unknown;
 	error?: CheckFailure;
 }

@@ -1,5 +1,7 @@
 export {
+  checkLimit,
   micro,
+  respond,
   toResponse,
   type ErrorHandler,
   type ExecutionContextLike,
@@ -15,4 +17,5 @@ export {
 export { adapterHooks, ENVIRONMENT } from "./adapter-hooks.js";
 export { environmentOf, log } from "./log.js";
 export { HttpError, PROBLEM_JSON, type ProblemDocument } from "./problem.js";
+export { joinPath } from "./router.js";
 export type { RouteSuggestion } from "./router.js";

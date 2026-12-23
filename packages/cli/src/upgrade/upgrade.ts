@@ -19,7 +19,12 @@ import {
 } from "./class-rules";
 import { type Class, Classes } from "./classes";
 import { type FileEdits, unified } from "./edits";
-import type { Finding, ModuleReport, UpgradeReport } from "./findings";
+import {
+	type Finding,
+	type ModuleReport,
+	RULES_PAGE,
+	type UpgradeReport,
+} from "./findings";
 import { join, relative } from "./paths";
 import { ProjectFiles } from "./project-files";
 import { Project, V4_MODULE } from "./project";
@@ -1056,6 +1061,7 @@ class Upgrade {
 				ok,
 				modules,
 				findings,
+				...(findings.length > 0 && { docs: RULES_PAGE }),
 				changes: [
 					...changed.map(({ path, hunks }) => ({
 						file: path,

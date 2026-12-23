@@ -265,6 +265,9 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  *   `date`), and `statusText` is empty. `port` is 0 and `getHttpServer()`
  *   throws: to test over a socket, use `serve(app, { port: 0 })` from
  *   `@expressots/micro/node`.
+ * - Every request comes from 127.0.0.1, so `rateLimit()` counts them together.
+ *   A limit keeps its count for as long as the module that made it is loaded,
+ *   also when a later `createTestApp()` takes the same `app`.
  * - Providers are wired before the first request, so replace them with
  *   `mockProviders`: `overrideProvider()` and `container.rebind()` throw
  *   (EXP4007).

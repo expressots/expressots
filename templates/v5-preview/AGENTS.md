@@ -10,6 +10,8 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 - A use case, repository or provider is `@provideSingleton()` (one per application) unless it keeps per-request state (`@provide()`). No module lists it. Get dependencies with `inject(Class)` in a field. Values use a typed token, `token<string>("NAME")`, listed in a module: `{ provide: NAME, useValue }`.
 - A module: `export const XModule = createModule([XController, XHandler])`, added to `createApp([...])` in `src/app.ts`.
 - A route: `@GET("/:id", { params, query, body, headers, status, guards, interceptors, public })`. Schemas are zod. The handler takes one object, `{ body, params, query, headers, cookies, principal, request, env }`, and returns the response: a value as JSON, a string as plain text (HTML takes a `Response`), or a `Response`. `status` holds for all but a `Response`; without it: 200, or 204 when nothing is returned. With `status: 204` (205, 304) a returned value is dropped.
+- Upload: `@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`. Without it a body over 1 MiB is a 413.
+- Set a cookie: `return Response.json(data, { headers: { "set-cookie": cookie("theme", "dark", { maxAge: 86400 }) } })`, `cookie` from `@expressots/core/next`, seconds; two: `headers: [["set-cookie", a], ["set-cookie", b]]`; remove: `cookie("theme", "", { maxAge: 0 })`. Not signed: for a session, use `@expressots/auth` or send only a random id.
 - Errors: `throw new AppError(message, StatusCode.NotFound)`.
 - **Every route needs a caller** (`guards: [requireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
 - To read `principal`, the route names a guard: `guards: [requireAuth<Account>()]` or `Roles.require<Account>("admin")`. Without one it does not compile.
@@ -27,6 +29,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 
 - `npm run dev`, `npm test`, `npm run build`.
 - `npm run check`: loads `src/app.ts` without starting it and reports a wiring mistake with its EXP code. Run it after a change. `npm run inspect` lists routes, guards, public routes and providers (`-- --json` for `describe()`).
+- `npx expressots openapi` writes `openapi.json` from the application; never edit it by hand. `--fail-on-drift openapi.json` checks it in CI.
 - `TS1241` on a route decorator means the handler's type does not fit the route's options. Read the two types after it.
 
 ## Generating code
@@ -58,6 +61,6 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 | EXP2008 | 502: the sign-in provider failed                                       | Do what `detail` says: usually the client secret or the callback URL                        |
 | EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`                                                     |
 | EXP4003 | 503: `bootstrap()` failed                                              | Fix the logged error and restart                                                            |
-| EXP4006 | Wrong option: `serve()` or a middleware such as `cors()`               | Do what the message's `Fix` says                                                            |
+| EXP4006 | Wrong option: `serve()`, `maxBodySize`, `cookie()`, or a middleware    | Do what the message's `Fix` says                                                            |
 | EXP4007 | A test asked a v5 test application for what it does not have           | Follow its `Fix:` line: usually `mockProviders`                                             |
 | EXP4008 | An environment variable is missing or wrong                            | Set the variables it names in `.env` or the platform, as `src/env.ts` asks                  |

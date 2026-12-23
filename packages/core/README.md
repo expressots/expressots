@@ -66,7 +66,7 @@ it("is healthy", async () => {
 });
 ```
 
-It takes a v5 application too, `createTestApp(app)` with the `app` from `createApp()` in `@expressots/core/next` and no `autoCleanup` to turn off: the same requests and assertions, answered in process with no port. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A v5 `@POST` answers 200 unless its route names a `status`, where v4 answers 201, and every error is a problem document.
+It takes a v5 application too, `createTestApp(app)` with the `app` from `createApp()` in `@expressots/core/next` and no `autoCleanup` to turn off: the same requests and assertions, answered in process with no port, from the client address 127.0.0.1. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A v5 `@POST` answers 200 unless its route names a `status`, where v4 answers 201, and every error is a problem document.
 
 ## Environment Variables (v5 preview)
 
@@ -91,6 +91,53 @@ export const ENV = token<typeof env>("ENV");
 - **Files are read by Node:** `node --env-file-if-exists=.env`.
 - **In a class,** list `{ provide: ENV, useValue: env }` in a module and write `inject(ENV)`. A test replaces it: `createTestApp(app, { mockProviders: [{ provide: ENV, useValue }] })`.
 - **On Workers,** pass the bindings: `import { env as bindings } from "cloudflare:workers"`, then `defineEnv(schema, bindings)`.
+
+## The Application as Data (v5 preview)
+
+`app.describe()` gives a v5 application as data. `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from `@expressots/core/next`, adds the JSON Schema of each route's `body`, `params`, `query` and `headers`: what the route accepts, from the schema's own Standard JSON Schema support (zod 4.6 has it). `"x-incomplete"` marks what JSON Schema cannot say. A bundle carries the converter only if it imports it. It holds the values written in the schemas, defaults included, so do not serve it if one of them is a secret. `expressots openapi` writes an OpenAPI 3.1 document from it.
+
+## Uploads and Cookies (v5 preview)
+
+A route reads a body of up to 1 MiB, or `createApp()`'s `maxBodySize`. `maxBodySize` on a route replaces that limit, larger or smaller, in whole bytes above 0. `0` is for the application alone, and means no limit; any other value that is not a whole number, such as `NaN` from an unset variable, stops the start (`EXP4006`):
+
+```typescript
+@POST("/avatar", { maxBodySize: 5 * 1024 * 1024, guards: [requireAuth()] })
+upload({ body }: { body: unknown }) {
+  const { file } = body as { file: File }; // a multipart form field
+  return { size: file.size };
+}
+```
+
+- **Over the limit is 413.** A declared length is refused before a byte is read; without one, bytes are counted as they arrive. Guards run first, so a refused caller is answered with no byte of the body read.
+- **The body is held in memory whole.** For large files, let the client upload to your storage with a signed URL.
+- **A middleware of `createApp()` that reads the body** reads it under the application's limit: a body over that is refused on every route, and a route's smaller limit is applied after. A route's own `middleware` has the route's limit, but runs before the guards: do not read the body there on a guarded upload.
+
+`cookie(name, value, options?)` returns the text of one `Set-Cookie` header, `HttpOnly`, `Secure`, `SameSite=Lax` and `Path=/` unless told otherwise. The handler's `cookies` reads the value back as it was written:
+
+```typescript
+import { cookie } from "@expressots/core/next";
+
+// One, kept for a day (maxAge is in seconds)
+return Response.json(user, {
+  headers: { "set-cookie": cookie("theme", "dark", { maxAge: 86400 }) },
+});
+// Two
+return Response.json(user, {
+  headers: [
+    ["set-cookie", cookie("theme", "dark")],
+    ["set-cookie", cookie("lang", "en")],
+  ],
+});
+// Remove one, with the path and domain it was set with
+return new Response(null, {
+  status: 204,
+  headers: { "set-cookie": cookie("theme", "", { maxAge: 0 }) },
+});
+```
+
+- **It does not sign or encrypt:** whoever has the cookie can read and change it. For a session use `@expressots/auth`, or put only a random id in the cookie (`crypto.randomUUID()`), keep the rest on the server and look it up in your `Authenticator`.
+- **What a browser would drop in silence is an error here** (EXP4006, with the fix and never the value): a name that is no token, more than 4096 bytes, `sameSite: "none"` or `partitioned` without `secure`, a broken `__Host-` or `__Secure-` rule.
+- **`Secure` on `http://localhost`:** Chrome and Firefox accept it there; Safari may not, and none does on another plain-HTTP address. Develop over HTTPS, or make it a variable that is on unless set: `COOKIE_SECURE: z.stringbool().default(true)` in `defineEnv()`, `COOKIE_SECURE=false` in your own `.env`, and `cookie(name, value, { secure: env.COOKIE_SECURE })`. Nothing turns it off by itself.
 
 ## Documentation
 

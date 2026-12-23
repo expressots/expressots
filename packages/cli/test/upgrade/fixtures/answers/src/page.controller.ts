@@ -1,4 +1,4 @@
-import { controller, Get, Http, param, Post, Put, validatedBody } from "@expressots/adapter-express";
+import { controller, Delete, Get, Http, param, Post, Put, validatedBody } from "@expressots/adapter-express";
 import { AppError, StatusCode } from "@expressots/core";
 import { z } from "zod";
 
@@ -38,6 +38,26 @@ export class PageController {
     @Post("/note")
     note(@validatedBody(Note) note: z.infer<typeof Note>) {
         return { length: note.text.length };
+    }
+
+    @Post("/silent")
+    @Http(204)
+    silent() {
+        return { kept: "back" };
+    }
+
+    @Put("/silent")
+    @Http(StatusCode.NoContent)
+    async silentAny(): Promise<any> {
+        return { kept: "back" };
+    }
+
+    /** Declared to return nothing, and v4 kept back what it does return. */
+    @Delete("/silent")
+    @Http(204)
+    silentVoid(): void {
+        const remove: () => void = () => ({ kept: "back" });
+        return remove();
     }
 
     @Post("/later")

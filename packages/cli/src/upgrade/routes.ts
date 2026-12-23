@@ -7,7 +7,7 @@
 
 import type TS from "typescript";
 import { Chain, type GuardUse, type InterceptorUse } from "./chain";
-import { type ClassRules, isDropped, PART } from "./class-rules";
+import { type ClassRules, isDropped, PART, staysEmpty } from "./class-rules";
 import type { Class, Classes } from "./classes";
 import { ROUTE_DECORATORS } from "./names";
 import type { Decorator, Project } from "./project";
@@ -160,7 +160,7 @@ export class Routes {
 		const { p, rules } = this;
 		const [http] = p.v4(member, "Http");
 		const status = http && rules.status(http.args[0]);
-		if (isDropped(method, status)) return undefined;
+		if (isDropped(method, status) && !staysEmpty(status)) return undefined;
 		if (status === 200) {
 			// v5 answers 200 too, but 204 when nothing is returned. A GET
 			// that returns nothing was a 404 in v4.

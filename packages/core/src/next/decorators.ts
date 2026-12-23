@@ -120,13 +120,9 @@ export function controller(prefix: string, options: ControllerOptions = {}) {
         scope: options.scope ?? "application",
       }),
       routes: Object.freeze(routes),
-      ...(options.guards?.length
-        ? { guards: Object.freeze([...options.guards]) }
-        : {}),
-      ...(options.interceptors?.length
-        ? { interceptors: Object.freeze([...options.interceptors]) }
-        : {}),
-      ...(source ? { source } : {}),
+      guards: Object.freeze([...(options.guards ?? [])]),
+      interceptors: Object.freeze([...(options.interceptors ?? [])]),
+      source,
     });
     if (options.scope === undefined) inferredScope.add(record);
     controllerRecords.set(target, record);

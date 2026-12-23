@@ -37,7 +37,18 @@ What a handler returns is the response:
 
 A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
 
-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit.
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
+
+```ts
+const upTo5MiB: Middleware = (_request, ctx) => {
+  ctx.maxBodySize = 5 * 1024 * 1024;
+};
+app.post("/avatar", signedIn, upTo5MiB, async (request, ctx) => save(await ctx.body()));
+```
+
+A middleware that reads the body earlier reads it under the limit of that moment. A smaller limit set later still refuses the body; a larger one does not bring back a body already refused.
+
+A limit is a whole number of bytes, and `0` is no limit. Anything else, such as the `NaN` of `Number(process.env.X)` when it is unset, stops `micro()` with `EXP4006`; set on `ctx`, it is answered with 500 and the body is not read.
 
 Paths match as Express matches them: in any case, with or without a trailing slash. `:name` is a parameter, also inside a segment (`/files/:name.:ext`), and `*name` as the last segment is the rest of the path. `app.routes()` lists the routes.
 
@@ -150,7 +161,7 @@ Past the limit the answer is a 429 problem document with `Retry-After` and `Cach
 - **An IPv6 client** is counted by its /64, since one subscriber has that many addresses.
 - **Each process counts for itself.** With four processes a client gets up to four times the limit, and a restart forgets the counts. For one limit across processes, use your proxy's.
 - **Memory is bounded:** at most 100,000 clients for each of two windows, about 14 MiB (30 with IPv6). Past that the client seen first is forgotten.
-- **Without a client address**, as in a test that calls `app.handler()`, requests share one limit and a warning says so.
+- **Without a client address**, as in a test that calls `app.handler()`, requests share one limit and a warning says so. Under `createTestApp(app)` they all come from 127.0.0.1, so they share one limit with no warning.
 
 On Workers, use Cloudflare's own rate limiting: a Worker's memory is not shared between its instances.
 

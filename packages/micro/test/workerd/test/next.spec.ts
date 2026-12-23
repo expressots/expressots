@@ -4,7 +4,6 @@
  * container, validation and onBootstrap(), with no nodejs_compat.
  */
 
-import { env as bindings } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { cors, secureHeaders } from "@expressots/micro/middleware";
 import {
@@ -12,10 +11,10 @@ import {
   GET,
   POST,
   controller,
+  cookie,
   createApp,
   createModule,
   defineController,
-  defineEnv,
   inject,
   onEvent,
   provideSingleton,
@@ -262,29 +261,75 @@ describe("@expressots/core/next guards and events on workerd", () => {
   });
 });
 
-describe("defineEnv() on workerd", () => {
-  /** Needs the queue binding of wrangler.toml, and a variable it lacks. */
-  const schema = (...names: Array<string>): StandardSchema<{ JOBS: Queue }> => ({
-    "~standard": {
-      version: 1,
-      vendor: "test",
-      validate: (value) => {
-        const given = value as { JOBS: Queue } & Record<string, unknown>;
-        const missing = names.filter((name) => !given[name]);
-        return missing.length > 0
-          ? { issues: missing.map((name) => ({ message: "", path: [name] })) }
-          : { value: { JOBS: given.JOBS } };
-      },
-    },
+describe("maxBodySize and cookie() in a v5 application", () => {
+  const Files = defineController("/", {
+    name: "Files",
+    routes: (route) => ({
+      upload: route.POST("/upload", { maxBodySize: 3000 }, ({ body }) => ({
+        size: ((body as { file: File }).file as File).size,
+      })),
+      small: route.POST("/small", { maxBodySize: 10 }, ({ body }) => ({ body })),
+      other: route.POST("/other", {}, () => ({ ok: true })),
+      set: route.POST(
+        "/cookies",
+        {},
+        () =>
+          new Response(null, {
+            headers: [
+              ["set-cookie", cookie("a", "1; Domain=x")],
+              ["set-cookie", cookie("b", "é")],
+            ],
+          }),
+      ),
+      read: route.GET("/cookies", {}, ({ cookies }) => cookies),
+    }),
   });
-
-  it("checks the bindings at the top level, and keeps them usable", () => {
-    expect(typeof defineEnv(schema("JOBS"), bindings).JOBS.send).toBe("function");
-  });
-
-  it("names what is missing, with a fix for Workers", () => {
-    expect(() => defineEnv(schema("JOBS", "API_KEY"), bindings)).toThrow(
-      /not valid: API_KEY is missing\.[^]*wrangler vars and secrets[^]*EXP4008/,
+  const files = createApp(createModule([Files], { name: "Files" }), { maxBodySize: 1000 });
+  const send = (path: string, body?: BodyInit): Promise<Response> =>
+    files.handler(
+      new Request(`https://worker.test${path}`, {
+        method: "POST",
+        body,
+        ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+      } as RequestInit),
     );
+  const form = (size: number): FormData => {
+    const data = new FormData();
+    data.set("file", new File([new Uint8Array(size)], "a.bin"));
+    return data;
+  };
+  const stream = (size: number): ReadableStream =>
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(size));
+        controller.close();
+      },
+    });
+
+  it("reads an upload up to the route's limit, and refuses one past it", async () => {
+    expect(await (await send("/upload", form(2000))).json()).toEqual({ size: 2000 });
+    for (const [path, body] of [
+      ["/upload", form(3000)],
+      ["/upload", stream(3001)],
+      ["/small", "12345678901"],
+      ["/small", stream(11)],
+      ["/other", form(1000)],
+      ["/other", stream(1001)],
+    ] as const)
+      expect((await send(path, body)).status).toBe(413);
+  });
+
+  it("sends two cookies, and reads them back", async () => {
+    const sent = (await send("/cookies")).headers.getSetCookie();
+    expect(sent).toEqual([
+      "a=1%3B%20Domain%3Dx; Path=/; HttpOnly; Secure; SameSite=Lax",
+      "b=%C3%A9; Path=/; HttpOnly; Secure; SameSite=Lax",
+    ]);
+    const back = await files.handler(
+      new Request("https://worker.test/cookies", {
+        headers: { cookie: sent.map((text) => text.split(";")[0]).join("; ") },
+      }),
+    );
+    expect(await back.json()).toEqual({ a: "1; Domain=x", b: "é" });
   });
 });

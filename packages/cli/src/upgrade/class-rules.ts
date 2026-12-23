@@ -7,6 +7,7 @@ import type TS from "typescript";
 import { Chain } from "./chain";
 import type { Class, Classes, Token } from "./classes";
 import { keeps } from "./classes";
+import { keptOnRoute } from "./express";
 import type { Level, Rule } from "./findings";
 import { HANDLED, NO_V5_FORM, PLAIN, ROUTE_DECORATORS } from "./names";
 import { type Decorator, type Project, UNKNOWN } from "./project";
@@ -125,7 +126,7 @@ export class ClassRules {
 		const name = p.name(node);
 		const [decorator] = p.v4(node, "controller");
 		const prefix = this.routePath(decorator, name, report);
-		this.routeMiddleware(decorator, "@controller", report);
+		this.routeMiddleware(decorator, prefix, report);
 
 		const data = this.classes.dataFields(node);
 		if (data.length > 0)
@@ -182,7 +183,7 @@ export class ClassRules {
 			for (const route of served) {
 				const method = ROUTE_DECORATORS[route.origin.name];
 				const own = this.routePath(route, handler, report);
-				this.routeMiddleware(route, `@${route.origin.name}`, report);
+				this.routeMiddleware(route, joinPath(prefix, own), report);
 				const path = joinPath(this.app.prefix, prefix, own);
 				routes.push({ method, path, node: route.node });
 				this.answer(member, method, path, handler, decorators, report);
@@ -230,17 +231,29 @@ export class ClassRules {
 
 	private routeMiddleware(
 		decorator: Decorator,
-		written: string,
+		/** Without the application's prefix. */
+		path: string,
 		report: Report,
 	): void {
-		if (decorator.args.length < 2) return;
-		const names = decorator.args.slice(1).map((arg) => arg.getText());
+		const [at, ...args] = decorator.args;
+		if (args.length === 0) return;
+		const { name } = decorator.origin;
+		const list = (some: ReadonlyArray<TS.Expression>): string =>
+			some.map((one) => `\`${short(one.getText())}\``).join(", ");
+		const kept = keptOnRoute(this.p, args, path, name === "controller");
+		const others = kept?.others ?? args;
 		report(
 			"blocked",
 			"express-middleware",
 			decorator.node,
-			`${written}(${decorator.args[0].getText()}, …) runs the Express middleware ${names.map((one) => `\`${short(one)}\``).join(", ")}.`,
-			"Write it as an interceptor that only calls next.handle(), as a guard, or in the service, and take it off the route.",
+			`@${name}(${at.getText()}, …) runs the Express middleware ${list(args)}.`,
+			[
+				others.length > 0 &&
+					`Write ${kept ? list(others) : "it"} as an interceptor that only calls next.handle(), as a guard, or in the service, and take it off the route.`,
+				kept?.fix,
+			]
+				.filter(Boolean)
+				.join(" "),
 		);
 	}
 
@@ -289,7 +302,7 @@ export class ClassRules {
 					"blocked",
 					"empty-get",
 					member,
-					`${route} can return \`${gives.undefined ? "undefined" : "null"}\`. v4 answers 404, v5 ${gives.undefined ? "204" : "200 with `null`"}.`,
+					`${route} can return \`${gives.undefined ? "undefined" : "null"}\`. v4 answers 404, v5 ${gives.undefined || staysEmpty(status) ? "204" : "200 with `null`"}.`,
 					`In ${handler}, throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
 				);
 			else if (gives.unknown)
@@ -304,16 +317,14 @@ export class ClassRules {
 		}
 		// Any other status is written in the v5 route, where it holds for a
 		// string and for nothing as it does for a value.
-		if (wasEmpty) {
-			if (gives.value || gives.unknown)
-				report(
-					"changed",
-					"status-default",
-					member,
-					`${route} answered 204 and dropped the returned value. It will answer 200 with it.`,
-					`To keep 204, return nothing from ${handler}.`,
-				);
-		}
+		if (wasEmpty && !staysEmpty(status) && (gives.value || gives.unknown))
+			report(
+				"changed",
+				"status-default",
+				member,
+				`${route} answered 204 and dropped the returned value. It will answer 200 with it.`,
+				`To keep 204, return nothing from ${handler}.`,
+			);
 	}
 
 	status(node: TS.Expression | undefined): number | undefined {
@@ -1754,6 +1765,17 @@ export function isDropped(method: string, status: number | undefined): boolean {
 		status === 204 ||
 		(status === undefined && method !== "POST" && method !== "GET")
 	);
+}
+
+/**
+ * Whether the v5 route says 204 too, and so drops what is returned as v4
+ * did: where the code asks for it with `@Http(204)`, whatever type the
+ * handler declares, since `void` may hide data. A PUT, PATCH or DELETE
+ * with no `@Http()` answers with the value instead, and `status-default`
+ * says so.
+ */
+export function staysEmpty(status: number | undefined): boolean {
+	return status === 204;
 }
 
 /** One line of code, short enough for a message. */
