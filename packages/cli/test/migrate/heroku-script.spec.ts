@@ -43,7 +43,7 @@ const PLATFORMS = {
 		body: "",
 		create: [["apps", "create", "my-app"]],
 		set: (pair: string) => ["secrets", "set", pair, "--app", "my-app"],
-		deploy: ["deploy"],
+		deploy: ["deploy", "--app", "my-app"],
 	},
 	railway: {
 		generate: generateHerokuToRailway,
@@ -64,8 +64,14 @@ if (args[0] === "variables" && !has) process.exit(91);
 			["init"],
 			["add", "--service", "old-app"],
 		],
-		set: (pair: string) => ["variables", "set", pair],
-		deploy: ["up"],
+		set: (pair: string) => [
+			"variables",
+			"set",
+			pair,
+			"--service",
+			"old-app",
+		],
+		deploy: ["up", "--service", "old-app"],
 	},
 };
 const names = Object.keys(PLATFORMS) as Array<keyof typeof PLATFORMS>;
@@ -363,8 +369,8 @@ describe("the service of the Railway project", () => {
 
 		expect(railway().slice(first)).toEqual([
 			"variables --service old-app",
-			"variables set A=marker",
-			"up",
+			"variables set A=marker --service old-app",
+			"up --service old-app",
 		]);
 	});
 

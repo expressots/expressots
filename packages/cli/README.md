@@ -157,8 +157,9 @@ exits with 1. It also stops, before it creates anything, when it can read the
 variables neither from Heroku nor from `.env.heroku`. An application that Heroku says
 has none is deployed.
 
-On Railway the service gets the name in `HEROKU_APP_NAME`, and a second run in the
-same folder goes on with it.
+Every command names the application: on Fly.io the one in `FLY_APP_NAME`, whatever
+`fly.toml` says; on Railway the service named as in `HEROKU_APP_NAME`, and a second
+run in the same folder goes on with it.
 
 ### Moving a v4 project to the v5 API
 
