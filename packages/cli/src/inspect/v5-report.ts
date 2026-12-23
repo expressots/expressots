@@ -3,6 +3,8 @@
  * a person. `--json` prints `describe()` itself, unchanged.
  */
 
+import { type V4Half, v4Rows } from "./v4-routes";
+
 /** The parts of `describe()` the report prints. */
 export interface V5Description {
 	routes: Array<{
@@ -46,9 +48,11 @@ function table(rows: Array<Array<string>>): Array<string> {
 }
 
 /** The report, one line per route, provider, module and listener. */
-export function formatV5Report(d: V5Description): Array<string> {
+export function formatV5Report(d: V5Description, v4?: V4Half): Array<string> {
 	const open = d.routes.filter((route) => route.public).length;
-	const lines = [`Routes (${d.routes.length}, ${open} public)`];
+	const lines = [
+		`Routes${v4 ? " on v5" : ""} (${d.routes.length}, ${open} public)`,
+	];
 	lines.push(
 		...table(
 			d.routes.map((route) => [
@@ -65,7 +69,12 @@ export function formatV5Report(d: V5Description): Array<string> {
 			]),
 		),
 	);
-	lines.push(`Providers (${d.providers.length})`);
+	if (v4?.routes) {
+		lines.push(`Routes on v4 (${v4.routes.length}), asked after v5's`);
+		lines.push(...table(v4Rows(v4)));
+	}
+	if (v4?.notCovered) lines.push(v4.notCovered);
+	lines.push(`Providers${v4 ? " on v5" : ""} (${d.providers.length})`);
 	lines.push(
 		...table(
 			d.providers.map((provider) => [
@@ -83,7 +92,7 @@ export function formatV5Report(d: V5Description): Array<string> {
 			m.providers.length > 0 ||
 			m.imports.length === 0,
 	);
-	lines.push(`Modules (${modules.length})`);
+	lines.push(`Modules${v4 ? " on v5" : ""} (${modules.length})`);
 	lines.push(
 		...table(
 			modules.map((module) => [

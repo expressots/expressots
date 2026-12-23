@@ -41,9 +41,11 @@ await bootstrap(App); // App extends AppExpress
   dev server. Run it after changing providers, `@inject` or modules. `--json`
   prints one JSON object with the error's code, requester and fix, and
   development warnings under `warnings` (they pass, status 0). No provider's
-  `bootstrap()` runs, so a wrong secret or database passes.
+  `bootstrap()` runs, so a wrong secret or database passes. In a project on v4 and
+  v5 it checks both: `v4` has v4's counts, `error.half` says which half failed.
 - `npx expressots inspect --json`: routes, controllers, providers, middleware,
   modules and who depends on whom, read from source. Needs `@expressots/studio`.
+  On v4 and v5, `v4.routes` has v4's; `answeredBy` names the v5 route that answers first.
 - `npx expressots openapi`: writes `openapi.json`; `--fail-on-drift openapi.json`
   exits 1 when it is out of date. In a v5 project the check writes nothing, and
   the document comes from `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from

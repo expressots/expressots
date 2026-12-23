@@ -20,8 +20,15 @@ import {
 	getAddPackageArgs,
 } from "../utils/package-manager-commands";
 import { safeSpawn } from "../utils/safe-spawn";
-import { describeV5Failure, loadV5App } from "../check/cli";
+import { ofHalf } from "../check/both-halves";
+import {
+	describeFailure,
+	describeV5Failure,
+	loadV5App,
+	withV4Half,
+} from "../check/cli";
 import Compiler from "../utils/compiler";
+import { v4Half } from "./v4-routes";
 import { formatV5Report, type V5Description } from "./v5-report";
 
 interface InspectCommandOptions {
@@ -93,38 +100,57 @@ function runInspect(options: InspectCommandOptions): Promise<number> {
 /**
  * `inspect` in a v5 project. It loads the application as `check` does,
  * which runs the top level of the app file and what it imports, but not
- * `main.ts`: nothing listens and no `bootstrap()` runs.
+ * `main.ts`: nothing listens and no `bootstrap()` runs. In a project on
+ * both versions `main.ts` runs as a check run, for the routes v4 has.
  */
 async function inspectV5(options: InspectCommandOptions): Promise<number> {
-	const outcome = await loadV5App("inspect", {
-		app: options.app,
-		runtime: options.runtime,
-		timeout: options.timeout,
-		showOutput: false,
-	});
-	if (!outcome.ok) {
+	const { app, runtime, timeout } = options;
+	const outcome = await withV4Half(
+		loadV5App("inspect", { app, runtime, timeout, showOutput: false }),
+		{ runtime, timeout },
+		true,
+	);
+	const { notCovered, v4 } = outcome;
+	const description = outcome.description as V5Description | undefined;
+	if (!description) {
 		if (options.json) process.stdout.write(`${JSON.stringify(outcome)}\n`);
 		else
 			describeV5Failure(outcome).forEach((line, i) =>
-				console.error(i === 0 ? chalk.red(line) : line),
+				console.error(
+					i === 0
+						? chalk.red(
+								v4 ? ofHalf(line, outcome.error?.half) : line,
+							)
+						: line,
+				),
 			);
 		return 1;
 	}
-	const { notCovered } = outcome;
+	const half =
+		v4 && v4Half({ ...v4, error: outcome.error }, description.routes);
 	if (options.json) {
-		const description = outcome.description as V5Description;
 		process.stdout.write(
-			`${JSON.stringify(notCovered ? { notCovered, ...description } : description)}\n`,
+			`${JSON.stringify({
+				...(notCovered && { notCovered }),
+				...description,
+				...(half && { v4: half }),
+			})}\n`,
 		);
 	} else {
 		if (notCovered) console.log(`${chalk.yellow(notCovered)}\n`);
-		for (const line of formatV5Report(
-			outcome.description as V5Description,
-		)) {
-			console.log(line);
-		}
+		for (const line of formatV5Report(description, half)) console.log(line);
+		if (v4 && !v4.ok)
+			describeFailure(outcome).forEach((line, i) =>
+				console.error(
+					i === 0
+						? chalk.red(
+								`${ofHalf(line, "v4")}\nIts routes are not listed.`,
+							)
+						: line,
+				),
+			);
 	}
-	return 0;
+	return outcome.ok ? 0 : 1;
 }
 
 export const inspectCommand = (): CommandModule<
@@ -134,7 +160,7 @@ export const inspectCommand = (): CommandModule<
 	return {
 		command: "inspect",
 		describe:
-			"Print the project's routes, providers, middleware and dependencies: read from source, or in a v5 preview project from the application's describe(), which runs app.ts without starting it.",
+			"Print the project's routes, providers, middleware and dependencies: read from source, or in a v5 preview project from the application's describe(), which runs app.ts without starting it. In a project on v4 and v5 it lists the routes of both.",
 		builder: {
 			json: {
 				type: "boolean",

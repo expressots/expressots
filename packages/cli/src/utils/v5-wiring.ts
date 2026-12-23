@@ -68,6 +68,33 @@ function findStandaloneCall(
 	return null;
 }
 
+/** Whether code calls a method: `.name(` or `?.name(`, not in a string or a comment. */
+export function callsMethod(source: string, name: string): boolean {
+	let i = 0;
+	while (i < source.length) {
+		const ch = source[i];
+		const after =
+			ch === '"' || ch === "'" || ch === "`"
+				? skipString(source, i)
+				: skipComment(source, i);
+		if (after !== i) {
+			i = after;
+			continue;
+		}
+		if (ch === ".") {
+			const start = skipTrivia(source, i + 1);
+			const end = start + name.length;
+			if (
+				source.startsWith(name, start) &&
+				source[skipTrivia(source, end)] === "("
+			)
+				return true;
+		}
+		i++;
+	}
+	return false;
+}
+
 /** Index of the first character after whitespace and comments. */
 function skipTrivia(source: string, i: number): number {
 	for (;;) {
