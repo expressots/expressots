@@ -4,10 +4,13 @@ import { HeaderAuthProvider } from "./header-auth.provider";
 import { deskKey, hidden, lounge, moved, stamp, unpaid, vault, workspace } from "./middleware";
 import { AccountModule } from "./traps/account";
 import { AgreedModule } from "./traps/agreed";
+import { AliasedModule, CastModule, ChosenModule, MadeModule } from "./traps/bases";
+import { MixinModule, PackagedModule, PickedModule } from "./traps/bases";
 import { DashboardModule } from "./traps/dashboard";
 import { DeskModule, LoungeModule } from "./traps/two-ways";
 import { DoorModule } from "./traps/door";
 import { GatedModule } from "./traps/gated";
+import { DecidedModule, LockedModule } from "./traps/helped";
 import { OrderModule } from "./traps/orders";
 import { PageModule } from "./traps/pages";
 import { TurnoverModule } from "./traps/turnover";
@@ -25,13 +28,22 @@ export class App extends AppExpress {
     private readonly container: AppContainer = this.configContainer([
         AccountModule,
         AgreedModule,
+        AliasedModule,
+        CastModule,
+        ChosenModule,
         DashboardModule,
+        DecidedModule,
         DeskModule,
         DoorModule,
         GatedModule,
+        LockedModule,
         LoungeModule,
+        MadeModule,
+        MixinModule,
         OrderModule,
+        PackagedModule,
         PageModule,
+        PickedModule,
         TurnoverModule,
         ReportModule,
         SameModule,

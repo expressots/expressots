@@ -43,6 +43,15 @@ const TRAPS = path.join(FIXTURES, "traps/src/traps");
 const PACKAGE = {
 	"package.json": `{ "name": "traps", "private": true, "dependencies": { "zod": "^4.0.0" } }\n`,
 	".env": "DOOR=open\n",
+	// A guarded class of another package, as built.
+	"node_modules/staffed/package.json": `{ "name": "staffed", "version": "1.0.0", "main": "index.js", "types": "index.d.ts" }`,
+	"node_modules/staffed/index.d.ts": "export declare class Staffed {}\n",
+	"node_modules/staffed/index.js": `const { injectable, RequireRoles } = require("@expressots/core");
+class Staffed {}
+injectable()(Staffed);
+RequireRoles("admin")(Staffed);
+exports.Staffed = Staffed;
+`,
 };
 
 interface Asked {
@@ -90,6 +99,13 @@ function names(message: string, { method, path }: Asked): boolean {
 	});
 }
 
+/** Whether a finding that lists many routes explains this difference, and does not hide what another has to say. */
+function explains(message: string, { caller }: Asked, v4: number): boolean {
+	if (message.includes("getUser() throws")) return caller === "banned";
+	// Another kind of caller, whom v4 did not know there.
+	return !message.includes("v5 has one Authenticator") || v4 === 401;
+}
+
 /** The differences no finding names. */
 function unnamed(
 	asked: ReadonlyArray<Asked>,
@@ -102,7 +118,7 @@ function unnamed(
 		if (v4 === v5) return [];
 		const isNamed = findings.some(
 			({ message, file, rule }) =>
-				names(message, one) ||
+				(names(message, one) && explains(message, one, v4)) ||
 				// 403 became 401, for the anonymous: still nobody gets in.
 				(v5 >= 400 &&
 					rule === "guard-status" &&
@@ -146,7 +162,7 @@ describe("every trap", () => {
 		);
 		expect([...refused].sort()).toEqual(
 			[
-				"account agreed dashboard desk door hidden lounge moved orders pages reports same secret staff stamped together twin typed unpaid vault",
+				"account agreed aliased cast chosen dashboard decided desk door hidden locked lounge made mixin moved orders packaged pages picked reports same secret staff stamped together twin typed unpaid vault",
 			].flatMap((names) => names.split(" ")),
 		);
 	});
@@ -183,8 +199,17 @@ describe("every trap", () => {
 	it("keeps on v4 what would answer another way, and nothing else", () => {
 		expect(written.status).toBe(1);
 		expect(blocked()).toEqual([
+			"AliasedModule",
+			"CastModule",
+			"ChosenModule",
 			"DashboardModule",
+			"DecidedModule",
+			"LockedModule",
+			"MadeModule",
+			"MixinModule",
+			"PackagedModule",
 			"PageModule",
+			"PickedModule",
 			"ReportModule",
 			"SameModule",
 			"SecretModule",
@@ -272,12 +297,68 @@ describe("every trap", () => {
 			"    override audit()",
 			`    ${onAudit}\n    audit()`,
 		);
+		// A base class: its guard, on the controller itself.
+		for (const [name, base] of [
+			["Mixin", "Guarded(Plain)"],
+			["Made", "make()"],
+			["Picked", "bases.Staff"],
+			["Aliased", "Aliased"],
+			["Cast", "(Staff as any)"],
+			["Chosen", "(isStrict ? Staff : Plain)"],
+			["Packaged", "Staffed"],
+		]) {
+			const { message, fix } = written.json.findings.find(
+				(one) =>
+					one.level === "blocked" &&
+					one.message.startsWith(`${name}Controller extends `),
+			)!;
+			// Read, or named with what to look for.
+			expect(`${message} ${fix}`).toContain("RequireRoles");
+			expect(fix).toContain(`${name}Controller itself`);
+			edit(
+				"traps/bases.ts",
+				`export class ${name}Controller extends ${base} {`,
+				`@RequireRoles("admin")\nexport class ${name}Controller {`,
+			);
+		}
+		edit(
+			"traps/bases.ts",
+			"{ CreateModule }",
+			"{ CreateModule, RequireRoles }",
+		);
+		for (const line of [
+			'import { Staffed } from "staffed";\n',
+			'import { Aliased, bases, Guarded, make, Plain, Staff } from "../bases";\n',
+			"const isStrict = true;\n",
+		])
+			edit("traps/bases.ts", line, "");
+		// A helper: what it did, in its place.
+		edit("traps/helped.ts", "lock(LockedController);\n", "");
+		edit(
+			"traps/helped.ts",
+			'@controller("/locked")',
+			'@RequireRoles("admin")\n@controller("/locked")',
+		);
+		edit(
+			"traps/helped.ts",
+			"RequireAuthentication,",
+			"RequireAuthentication, RequireRoles,",
+		);
+		edit("traps/helped.ts", "import { decide, lock }", "import { decide }");
+		fs.writeFileSync(
+			path.join(root, "src/helpers.ts"),
+			"export const decide = (isOk: boolean): boolean => isOk;\n",
+		);
+		fs.rmSync(path.join(root, "src/bases.ts"));
 		git(root, "add", "-A");
 		git(root, "commit", "-qm", "fixes");
 		expect(build(root)).toEqual([]);
 		const mixed = await answers(root, asked);
 		const { json, status } = cli(root, "--write", "--without", WITHOUT);
 		expect(json.error).toBeUndefined();
+		expect(
+			json.findings.filter(({ level }) => level === "blocked"),
+		).toEqual([]);
 		expect(json).toMatchObject({ ok: true });
 		expect(status).toBe(0);
 		expect(build(root)).toEqual([]);
@@ -290,6 +371,37 @@ describe("every trap", () => {
 			});
 		expect(said(mixed)).toEqual(said(after));
 		expect(unnamed(asked, mixed, last, json)).toEqual([]);
+
+		// What getUser() refused on an open route, refused as its fix says:
+		// for that caller, before any guard, however the path is written.
+		const { fix } = written.json.findings.find(({ message }) =>
+			message.includes("getUser() throws"),
+		)!;
+		const [, options] = /(\{ public: true, middleware: \[refuse\] \})/.exec(
+			fix,
+		)!;
+		const [, refuse] = /(const refuse: .*? : next\(\)),/.exec(fix)!;
+		edit("traps/stamped.ts", "{ public: true }", options);
+		edit(
+			"traps/stamped.ts",
+			"@controller(",
+			`import type { Middleware } from "@expressots/micro";
+const isRefused = (request: Request) => request.headers.get("x-user") === "mallory";
+${refuse};
+@controller(`,
+		);
+		expect(build(root)).toEqual([]);
+		const paths = ["/api/stamped", "/api/STAMPED/", "/API/Stamped"];
+		const open = await answers(
+			root,
+			paths.flatMap((path) => [
+				{ path, headers: CALLERS.banned },
+				{ path, headers: CALLERS.anonymous },
+			]),
+		);
+		expect(open.map(({ status }) => status)).toEqual([
+			401, 200, 401, 200, 401, 200,
+		]);
 	});
 });
 

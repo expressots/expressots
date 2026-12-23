@@ -124,7 +124,7 @@ export const NO_V5_FORM: Readonly<Record<string, string>> = {
 	createModule: "Use CreateModule([...]) with @provide() classes",
 	// Express in a class
 	ExpressoMiddleware:
-		"Write it as an interceptor, or as micro middleware for createApp(..., { middleware })",
+		"Write it as micro middleware, in the options of the routes it is for: { middleware: [check] }. Where it is for every route, in those of createApp(). A check of the path there needs lower case: v5 matches paths in any case",
 };
 
 const OWN_LOOK_UP =

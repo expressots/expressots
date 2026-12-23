@@ -4,6 +4,7 @@
  */
 
 import type TS from "typescript";
+import { isFromPackage } from "./callees";
 import type { Project } from "./project";
 
 export type Class = TS.ClassDeclaration;
@@ -158,7 +159,63 @@ export class Classes {
 	/** The class it extends, when that is one of the project's. */
 	baseOf(node: Class): Class | undefined {
 		const base = this.extended(node);
-		return base && this.p.classOf(base);
+		return base && this.classBehind(base, new Set());
+	}
+
+	/** Through `(Staff as any)`, `const Alias = Staff` and `bases.Staff` of an object in the code. */
+	private classBehind(
+		named: TS.Expression,
+		seen: Set<TS.Node>,
+	): Class | undefined {
+		const { p } = this;
+		const { ts, checker } = p;
+		const node = p.unwrap(named);
+		const found = p.classOf(node);
+		if (found || seen.has(node)) return found;
+		seen.add(node);
+		let declared = p.declarationOf(node);
+		if (declared && ts.isShorthandPropertyAssignment(declared))
+			declared =
+				checker.getShorthandAssignmentValueSymbol(
+					declared,
+				)?.valueDeclaration;
+		if (!declared || !p.files.includes(declared.getSourceFile()))
+			return undefined;
+		if (ts.isClassDeclaration(declared)) return declared;
+		const value = ts.isExportAssignment(declared)
+			? declared.expression
+			: ts.isPropertyAssignment(declared) ||
+				  (ts.isVariableDeclaration(declared) &&
+						ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const)
+				? declared.initializer
+				: undefined;
+		return value && this.classBehind(value, seen);
+	}
+
+	/**
+	 * The first `extends` above a class that leads to no class of the project:
+	 * a mixin, a value the code works out, or a package's class. Those of
+	 * ExpressoTS and of JavaScript itself hold no guard.
+	 */
+	unreadBase(
+		node: Class,
+	): { owner: Class; base: TS.Expression; isPackage: boolean } | undefined {
+		const { p } = this;
+		for (const owner of [node, ...this.bases(node)]) {
+			const base = this.extended(owner);
+			if (!base || this.baseOf(owner) || p.origin(base)) continue;
+			if (p.isBuiltin(base)) continue;
+			const named = p.unwrap(base);
+			return {
+				owner,
+				base,
+				isPackage:
+					(p.ts.isIdentifier(named) ||
+						p.ts.isPropertyAccessExpression(named)) &&
+					isFromPackage(p, named),
+			};
+		}
+		return undefined;
 	}
 
 	/** Every class of the project above it, the nearest first. */

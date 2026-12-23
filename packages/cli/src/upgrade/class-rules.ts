@@ -64,6 +64,8 @@ export interface AppFacts {
 	authenticators: ReadonlyArray<Class>;
 	/** Whether v4 is told to parse cookies: without that, `@cookies()` gives nothing. */
 	hasCookies: boolean;
+	/** What v4 does with a class that only the type of a body names. */
+	inferred: string;
 }
 
 /** v4 has class-validator convert by the type of the property. */
@@ -871,7 +873,7 @@ export class ClassRules {
 				"class-schema",
 				parameter,
 				`${text} is a class, validated by class-validator, which is not a Standard Schema.`,
-				`Write it as a zod or valibot schema, as in const ${text}Schema = z.object({ … }). ${COERCED}`,
+				`Write it as a zod or valibot schema, as in const ${text}Schema = z.object({ … }). ${COERCED}${this.optional(this.p.classOf(schema)!)}`,
 			);
 		const type = checker.getTypeAtLocation(schema);
 		if (type.flags & ts.TypeFlags.Any)
@@ -919,8 +921,8 @@ export class ClassRules {
 				"blocked",
 				"class-schema",
 				parameter,
-				`${typed} is validated by class-validator, which is not a Standard Schema.`,
-				`Write it as a zod or valibot schema, and name it: @validatedBody(${typed}Schema). ${COERCED}`,
+				`${typed} has rules of class-validator, which is not a Standard Schema. ${this.app.inferred}`,
+				`Write it as a zod or valibot schema, and name it: @validatedBody(${typed}Schema). ${COERCED}${this.optional(dto)}`,
 			);
 		const schema = `${reference ? reference.text : "Body"}Schema`;
 		const shape = parameter.type && this.zodOf(parameter.type);
@@ -931,6 +933,18 @@ export class ClassRules {
 			`${handler} takes @body() ${name}${typed ? `: ${short(typed)}` : ""}, which nothing checks. In v5 a body without a schema is \`unknown\`.`,
 			`Use @validatedBody(${schema}).${shape ? ` A schema that fits: ${shape}.${p.hasZod ? "" : " Install zod 3.24 or later first."}` : ""}`,
 		);
+	}
+
+	/** `@IsOptional()` lets `null` through, which `.optional()` refuses. */
+	private optional(dto: Class): string {
+		const isOptional = dto.members.some((member) =>
+			this.p
+				.allDecorators(member)
+				.some((one) => /^@IsOptional\b/.test(one.getText())),
+		);
+		return isOptional
+			? " @IsOptional() takes null as well as a missing value: write .nullish() for it, not .optional()."
+			: "";
 	}
 
 	private importedFrom(decorator: TS.Decorator, module: string): boolean {
@@ -1385,6 +1399,7 @@ export class ClassRules {
 				);
 			return true;
 		});
+		this.verdicts(method, name, report);
 		const [context] = method.parameters;
 		for (const use of context ? this.uses(context, method) : []) {
 			if (use.name === "principal") {
@@ -1427,6 +1442,34 @@ export class ClassRules {
 					`${name} refuses with an error of its own. A v5 guard answers true or false, and v5 sends 401 or 403.`,
 					"Use GuardResult.deny() with no argument.",
 				);
+		});
+	}
+
+	/** v4 lets in for `true` and for a result that says `allowed`, v5 for anything truthy: an object that refuses, too. */
+	private verdicts(
+		method: TS.MethodDeclaration,
+		name: string,
+		report: Report,
+	): void {
+		const { p } = this;
+		const { ts, checker } = p;
+		p.walk(method.body!, (child) => {
+			if (ts.isFunctionLike(child) || ts.isClassLike(child)) return false;
+			if (!ts.isReturnStatement(child) || !child.expression) return true;
+			let type = checker.getTypeAtLocation(child.expression);
+			if (/^Promise(Like)?$/.test(type.getSymbol()?.getName() ?? ""))
+				[type = type] = checker.getTypeArguments(
+					type as TS.TypeReference,
+				);
+			if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+				report(
+					"blocked",
+					"express-guard",
+					child,
+					`${name} returns \`${short(child.expression.getText())}\`, whose type is any. v4 lets a caller in for true, or a result that says allowed; v5 for whatever is truthy, and an object that refuses is truthy.`,
+					"Return a boolean, and give the code it comes from that type: decide(ok: boolean): boolean. Where a value may be missing, compare it: return details.isStaff === true.",
+				);
+			return true;
 		});
 	}
 
@@ -1708,6 +1751,7 @@ export class ClassRules {
 
 		const base = classes.baseOf(node);
 		if (base && this.hasV4(base)) this.extending(node, base, report);
+		this.unreadBase(node, report);
 
 		p.walk(node, (child) => {
 			if (
@@ -1829,6 +1873,48 @@ export class ClassRules {
 			]
 				.filter(Boolean)
 				.join(" "),
+		);
+	}
+
+	/** An `extends` upgrade cannot follow may bring guards, routes and injected fields, and v5 would drop them without a word. */
+	private unreadBase(node: Class, report: Report): void {
+		const { p, classes } = this;
+		const found = classes.unreadBase(node);
+		if (!found) return;
+		const isServed = classes.controllers.has(node);
+		const isAround =
+			classes.guards.has(node) || classes.interceptors.has(node);
+		// What a package's class does for a service, it still does in v5.
+		if (found.isPackage && !isServed && !isAround) return;
+		const name = p.name(node);
+		const base = short(found.base.getText());
+		report(
+			"blocked",
+			"unknown-code",
+			found.base,
+			`${name} extends \`${base}\`${found.owner === node ? "" : ` through ${p.name(found.owner)}`}, ${found.isPackage ? "a class of another package" : "which upgrade cannot follow to a class"}. ${isServed ? "v4 applies the guards and interceptors of a base class to these routes, and serves the routes it has" : "v4 fills the fields it injects"}; v5 does neither.`,
+			[
+				isServed
+					? `Look in \`${base}\`, and in what that extends, for @RequireAuthentication(), @RequireRoles(), @UseGuards() and @UseInterceptors(), on the class and on methods ${name} overrides, and for routes. Write each on ${name} itself: without them these routes are open to callers v4 refuses.`
+					: `Look in \`${base}\`, and in what that extends, for @inject() and for checks that use such a field, and write them in ${name}.`,
+				found.isPackage
+					? "Then take `extends` away."
+					: "Then take `extends` away, or name the class: extends StaffPages.",
+			].join(" "),
+		);
+	}
+
+	/** A v5 Authenticator is not rewritten: what v4 injects into a class above it would be missing. */
+	authenticatorBase(node: Class, report: Report): void {
+		const { p, classes } = this;
+		const bad = classes.bases(node).find((one) => this.hasOwnV4(one));
+		if (!bad) return this.unreadBase(node, report);
+		report(
+			"blocked",
+			"auth-provider",
+			node,
+			`${p.name(node)} extends ${p.name(bad)}, which has v4 decorators: v5 does not fill the fields v4 injects there.`,
+			`Write what ${p.name(node)} uses of ${p.name(bad)} in ${p.name(node)} itself, with inject() of "@expressots/core/next", and take \`extends\` away.`,
 		);
 	}
 

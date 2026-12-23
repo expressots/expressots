@@ -30,6 +30,13 @@ export function whyAuth(
 		: `${it} can end a request without passing it on, as far as upgrade can read ${it === "It" ? "it" : "them"}, and so may keep callers out`;
 }
 
+/** Where v5 refuses a request that no guard is about. */
+export const REFUSE_FIRST =
+	'in the middleware of the route itself, @GET("/", { middleware: [refuse] }): it runs before the guards, for anonymous callers too, and @controller() takes none, so name it on each route. const refuse: Middleware = (request, ctx, next) => isRefused(request) ? new Response(null, { status: 404 }) : next(), with Middleware of "@expressots/micro"';
+/** What a check of the path in `createApp()` has to know. */
+export const ANY_CASE =
+	"If middleware of createApp() looks at the path, compare it in lower case and without a / at the end: v5 matches routes in any case, so /api/ORDERS/ reaches /api/orders. A parameter may come percent-encoded there, as %31 for 1; ctx.params of a route's own middleware has it decoded.";
+
 /**
  * Names that suggest authentication. It is better to warn once too often, so
  * they count anywhere in a name: `expressjwt`, `requireLogin`. `author`,

@@ -21,6 +21,8 @@ import {
 	slug,
 	whyAuth,
 	withoutNames,
+	ANY_CASE,
+	REFUSE_FIRST,
 } from "./express";
 import { join } from "./paths";
 import { type Project, UNKNOWN } from "./project";
@@ -1089,7 +1091,7 @@ export class AppRules {
 				"express-middleware",
 				node,
 				`${what}: ${list(open)}. ${whyAuth(open)}, and v5 does not run it: the routes that move would be open to anyone.`,
-				`Before they move, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.${open.some(({ isGate }) => isGate) ? " What it refuses besides callers nobody knows, refuse in (request, ctx, next) middleware of createApp() before you deploy." : ""}`,
+				`Before they move, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.${open.some(({ isGate }) => isGate) ? ` What it refuses besides callers nobody knows, refuse before you deploy ${REFUSE_FIRST}. ${ANY_CASE}` : ""}`,
 			);
 		const missing = left.filter(
 			({ v5, isAuth, name }) => !v5 && !isAuth && !ERRORS.has(name),

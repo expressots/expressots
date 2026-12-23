@@ -219,6 +219,7 @@ Some answers change that no finding names, in every project:
 - The message of an `AppError` is in `detail`, and `title` has the name of the status,
   also where an exception filter of v4 had the message in `title`.
 - A redirect written as a `Response` has no body. Express sent a line of text.
+- No answer has an `ETag`, so `If-None-Match` gets the whole answer again, not 304.
 
 While a module stays on v4, `src/app.ts` exports both halves: `App` with v4's
 modules, and `app = createApp([…])` with the moved ones. `src/main.ts` serves both on
@@ -282,12 +283,20 @@ More that v5 would do without a word is named:
   suspended caller return `undefined`; no roles would still sign them in.
 - `auth-provider` also names a `getUser()` that throws or answers itself, with the open
   routes: v4 refused that caller there too, and v5 asks nobody on a route with
-  `public: true`.
+  `public: true`. What must be refused on such a route goes in its own
+  `middleware: [refuse]`, which runs before the guards. In the middleware of
+  `createApp()`, compare a path in lower case: v5 matches `/api/ORDERS/` too.
 - A controller that extends a class with guards has them in v4. The finding lists them
-  and the routes; write them on the controller before you take `extends` away.
+  and the routes; write them on the controller before you take `extends` away. A base
+  class `upgrade` cannot follow, as in `extends Guarded(Base)`, or one of another
+  package, blocks and says what to look for in it.
+- A v4 name in a helper blocks the modules that use it, as does `lock(MyController)`
+  where `lock()` calls `RequireRoles()`. So does a guard that returns `any`: v5 lets in
+  for whatever is truthy, also for an object that says no.
 - `env-order` names each line that reads `process.env` while its file is loaded, as
   `const IS_STRICT = process.env.STRICT !== "no"`. v4 ran it before `loadEnvSync()`,
-  v5 after, so it now sees `.env`.
+  v5 after, so it now sees `.env`. `process["env"]` and an import of `node:process`
+  under any name count too.
 
 A module is ready only if the whole project, changed in memory, has no new type
 error; otherwise `type-error` gives the v4 line and TypeScript's message.

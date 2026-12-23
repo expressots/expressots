@@ -26,7 +26,7 @@ import {
 	type UpgradeReport,
 } from "./findings";
 import { reaches, readsOnLoad } from "./env-order";
-import { whyAuth } from "./express";
+import { whyAuth, ANY_CASE, REFUSE_FIRST } from "./express";
 import { LoadOrder } from "./load-order";
 import { dirname, join, relative } from "./paths";
 import { ADAPTER, ProjectFiles } from "./project-files";
@@ -237,6 +237,7 @@ class Upgrade {
 			authProvider: reading.authProvider,
 			authenticators: this.authenticators(),
 			hasCookies: reading.parsed.cookies,
+			inferred: this.inferred(app),
 		};
 		for (const slice of this.slices) this.close(slice, facts);
 		this.placeOrphans(facts);
@@ -285,6 +286,11 @@ class Upgrade {
 		// Once the routes of every module are known.
 		for (const slice of this.slices)
 			this.authenticator(slice, rules, facts);
+		if (this.authenticatorClass)
+			rules.authenticatorBase(
+				this.authenticatorClass,
+				this.reporter("*"),
+			);
 		// One on a route has a finding of its own, which says what to do.
 		const { known } = reading.mistyped;
 		const names = reading.mistyped.names.filter(
@@ -300,6 +306,29 @@ class Upgrade {
 		this.served = this.servedRoutes();
 		this.unlistedControllers();
 		this.bodies(app);
+	}
+
+	/** Whether v4 validates a body by the class its type names. */
+	private inferred(app: Class): string {
+		const { p } = this;
+		const { ts } = p;
+		let call: TS.CallExpression | undefined;
+		p.walk(app, (node) => {
+			if (
+				ts.isCallExpression(node) &&
+				ts.isPropertyAccessExpression(node.expression) &&
+				node.expression.name.text === "addValidation"
+			)
+				call ??= node;
+		});
+		const options = call && p.literal(call.arguments[0]);
+		const isOff =
+			!call ||
+			(options as { autoDetection?: unknown } | undefined)
+				?.autoDetection === false;
+		if (isOff || !p.options.emitDecoratorMetadata)
+			return `v4 does not apply them here, since the decorator names no class and ${isOff ? "configureServices() has no this.Middleware.addValidation() that goes by types" : "emitDecoratorMetadata is off in tsconfig.json"}: a schema will refuse bodies v4 takes.`;
+		return "v4 applies them where the build emits the types: tsc does, with emitDecoratorMetadata, and tsx does not. Where it does not, a schema will refuse bodies v4 takes.";
 	}
 
 	/** v5 reads a route's body without being told; v4 has to be. */
@@ -641,7 +670,7 @@ class Upgrade {
 				(guarded
 					? ""
 					: "If these are meant for everyone, take the middleware off their path in v4 first. Else: ") +
-				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp().',
+				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp(). Let it inject no v4 class with constructor parameters: until that class moves this is a type error, so write a copy without them, marked @provideSingleton() of v5.',
 		);
 		this.findings[this.findings.length - 1].about = who;
 	}
@@ -1049,6 +1078,8 @@ class Upgrade {
 			return true;
 		});
 		const fixes: Array<string> = [];
+		const caller = method && this.castCaller(method, position);
+		if (caller) fixes.push(caller);
 		for (const parameter of method?.parameters ?? []) {
 			const [decorator] = p.v4(
 				parameter,
@@ -1068,19 +1099,13 @@ class Upgrade {
 					ts.isTypeReferenceNode(parameter.type) &&
 					p.origin(parameter.type.typeName);
 				if (!type || declared) continue;
-				const details = checker
-					.getTypeAtLocation(parameter)
-					.getProperty("details");
-				const account =
-					details &&
-					checker.typeToString(
-						checker.getTypeOfSymbolAtLocation(details, parameter),
-					);
-				const isShort =
-					account !== undefined &&
-					!/^(any|unknown)$|^.{60}/.test(account);
 				fixes.push(
-					`v5's caller is no ${short(type)}: it has details, roles and isInRole(). Declare it @principal() ${name}: Principal<${isShort ? account : "Account"}>, with Principal of "@expressots/core"${isShort ? "" : " and Account the type of its details"}.`,
+					this.callerFix(
+						type,
+						checker.getTypeAtLocation(parameter),
+						parameter,
+						(principal) => `@principal() ${name}: ${principal}`,
+					),
 				);
 			} else if (args.length === 0)
 				fixes.push(
@@ -1096,6 +1121,60 @@ class Upgrade {
 		return fixes.length > 0
 			? [...new Set(fixes)].join(" ")
 			: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.";
+	}
+
+	/** `context.principal as AppPrincipal`, or a variable of that type, in a guard. */
+	private castCaller(
+		method: TS.MethodDeclaration,
+		position: number,
+	): string | undefined {
+		const { p } = this;
+		const { ts, checker } = p;
+		let found: string | undefined;
+		p.walk(method, (node) => {
+			if (node.pos > position || position >= node.end) return false;
+			const [value, type] = ts.isAsExpression(node)
+				? [node.expression, node.type]
+				: ts.isVariableDeclaration(node)
+					? [node.initializer, node.type]
+					: [];
+			if (
+				value &&
+				type &&
+				/(^|\.)principal$/.test(p.unwrap(value).getText()) &&
+				!(ts.isTypeReferenceNode(type) && p.origin(type.typeName))
+			)
+				found = this.callerFix(
+					type.getText(),
+					checker.getTypeFromTypeNode(type),
+					node,
+					(principal) =>
+						ts.isAsExpression(node)
+							? `${value.getText()} as ${principal}`
+							: `${(node as TS.VariableDeclaration).name.getText()}: ${principal}`,
+				);
+			return true;
+		});
+		return found;
+	}
+
+	/** What a caller is declared as, where v5 gives no class of the project. */
+	private callerFix(
+		text: string,
+		type: TS.Type,
+		at: TS.Node,
+		write: (principal: string) => string,
+	): string {
+		const { checker } = this.p;
+		const details = type.getProperty("details");
+		const account =
+			details &&
+			checker.typeToString(
+				checker.getTypeOfSymbolAtLocation(details, at),
+			);
+		const isShort =
+			account !== undefined && !/^(any|unknown)$|^.{60}/.test(account);
+		return `v5's caller is no ${short(text)}: it has details, roles and isInRole(). Declare it ${write(`Principal<${isShort ? account : "Account"}>`)}, with Principal of "@expressots/core"${isShort ? "" : " and Account the type of its details"}.`;
 	}
 
 	/** An error that is no module's: which code to change depends on whose line it is. */
@@ -1559,7 +1638,7 @@ class Upgrade {
 			"auth-provider",
 			refusal.node,
 			`${p.name(authProvider)}.getUser() ${refusal.how}: \`${short(refusal.node.getText(), 100)}\`. v4 calls it on every route, so it refuses that caller on open ones too. v5 does not call authenticate() on a route with public: true, so the caller gets into ${shownRoutes(open)}.`,
-			'In authenticate(), return undefined for that caller. If they must stay out of the open routes too, refuse them in middleware of createApp(), which runs on every route: (request, ctx, next) => { if (isRefused(request)) return new Response(null, { status: 401, headers: { "www-authenticate": "Bearer", "cache-control": "no-store" } }); return next(); }.',
+			`In authenticate(), return undefined for that caller. If they must stay out of the open routes too, refuse them there, in the middleware of each: { public: true, middleware: [refuse] }, with const refuse: Middleware = (request, ctx, next) => isRefused(request) ? new Response(null, { status: 401, headers: { "www-authenticate": "Bearer", "cache-control": "no-store" } }) : next(), and Middleware of "@expressots/micro". For every route at once, name it in the middleware of createApp(), and leave the path out of what it asks. ${ANY_CASE}`,
 		);
 	}
 
@@ -1759,6 +1838,12 @@ class Upgrade {
 				? this.slices.filter((slice) => !stays(slice))
 				: [];
 		const report = this.reporter("*");
+		// requireAuth() stands in for the middleware there: not open to anyone.
+		const behindAuth = new Set(
+			openings
+				.filter(({ isAuth }) => isAuth)
+				.flatMap((opening) => this.behind(opening, moving)),
+		);
 		const signsIn = new Set(
 			openings
 				.filter(({ isAuth, isGate }) => isAuth && !isGate)
@@ -1769,7 +1854,11 @@ class Upgrade {
 		for (const opening of openings) {
 			const { isAuth, isGate, node, shown, path } = opening;
 			const routes = this.behind(opening, moving);
-			const open = routes.filter(({ isOpen }) => isOpen);
+			const open = routes.filter(
+				(route) =>
+					route.isOpen &&
+					(isAuth || !isClosed || !behindAuth.has(route)),
+			);
 			const guarded = routes.filter(({ isOpen }) => !isOpen);
 			if (!isAuth) {
 				if (routes.length === 0) continue;
@@ -1784,11 +1873,11 @@ class Upgrade {
 							? "Every route that moves loses it."
 							: `These routes lose it: ${shownRoutes(routes)}.`,
 						open.length > 0 &&
-							`Open to anyone in v5${this.authenticates ? ", with public: true" : ""}: ${path !== undefined && guarded.length === 0 ? "all of them" : shownRoutes(open)}.`,
+							`Open to anyone in v5${this.authenticates ? ", with public: true" : ""}: ${path !== undefined && open.length === routes.length ? "all of them" : shownRoutes(open)}.`,
 					]
 						.filter(Boolean)
 						.join(" "),
-					"If it refused anyone, do that in a guard of these routes before you deploy.",
+					`If it refused anyone, or changed what a handler reads, as a header it deletes or a tenant it sets, do that before you deploy ${REFUSE_FIRST}. v5 hands the handler the request as the client sent it.`,
 				);
 				continue;
 			}
@@ -1820,7 +1909,7 @@ class Upgrade {
 				]
 					.filter(Boolean)
 					.join(" "),
-				`${isGate ? "What it refuses besides, refuse in (request, ctx, next) middleware of createApp(), which runs on every route. " : ""}Check that your Authenticator knows the callers this middleware let through, and no others. Write public: true on a route that is for everyone, as a sign-in.`,
+				`${isGate ? `What it refuses besides, refuse ${REFUSE_FIRST}. ${ANY_CASE} ` : ""}Check that your Authenticator knows the callers this middleware let through, and no others. Write public: true on a route that is for everyone, as a sign-in.`,
 			);
 		}
 		const closed = this.closedBy(moving);

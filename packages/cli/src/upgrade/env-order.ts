@@ -18,12 +18,61 @@ export function readsOnLoad(
 	const { ts } = p;
 	const found = new Map<string, TS.Node>();
 
+	/** `process`, `globalThis.process`, `import node from "node:process"`, and a const of one. */
+	const isProcess = (one: TS.Expression, deep = 0): boolean => {
+		const node = p.unwrap(one);
+		if (/^((globalThis|global)\.)?process$/.test(node.getText()))
+			return true;
+		// `ns.default` of `import * as ns`
+		if (ts.isPropertyAccessExpression(node))
+			return node.name.text === "default" && isProcess(node.expression);
+		if (ts.isCallExpression(node))
+			return /^require\(["'](node:)?process["']\)$/.test(node.getText());
+		if (!ts.isIdentifier(node) || deep > 9) return false;
+		const from = p.checker.getSymbolAtLocation(node)?.declarations?.[0];
+		if (!from) return false;
+		if (ts.isVariableDeclaration(from))
+			return !!from.initializer && isProcess(from.initializer, deep + 1);
+		return (
+			(ts.isImportClause(from) ||
+				ts.isNamespaceImport(from) ||
+				(ts.isImportSpecifier(from) &&
+					(from.propertyName ?? from.name).text === "default") ||
+				ts.isImportEqualsDeclaration(from)) &&
+			isOfProcess(from)
+		);
+	};
+	/** Whether an import is of Node's own module. */
+	const isOfProcess = (from: TS.Node): boolean => {
+		let at = from;
+		while (!ts.isImportDeclaration(at) && !ts.isImportEqualsDeclaration(at))
+			at = at.parent;
+		const module = ts.isImportDeclaration(at)
+			? at.moduleSpecifier
+			: ts.isExternalModuleReference(at.moduleReference)
+				? at.moduleReference.expression
+				: undefined;
+		return /^["'](node:)?process["']$/.test(module?.getText() ?? "");
+	};
 	const isEnv = (node: TS.Node): boolean => {
 		if (ts.isPropertyAccessExpression(node))
+			return node.name.text === "env" && isProcess(node.expression);
+		if (ts.isElementAccessExpression(node))
 			return (
-				node.name.text === "env" &&
-				/^(globalThis\.)?process$/.test(node.expression.getText())
+				isProcess(node.expression) &&
+				(!ts.isStringLiteralLike(node.argumentExpression) ||
+					node.argumentExpression.text === "env")
 			);
+		// const { env } = process
+		if (ts.isBindingElement(node)) {
+			const { parent } = node.parent;
+			return (
+				(node.propertyName ?? node.name).getText() === "env" &&
+				ts.isVariableDeclaration(parent) &&
+				!!parent.initializer &&
+				isProcess(parent.initializer)
+			);
+		}
 		// import { env } from "node:process"
 		if (!ts.isIdentifier(node) || ts.isImportSpecifier(node.parent))
 			return false;
@@ -32,9 +81,7 @@ export function readsOnLoad(
 			from !== undefined &&
 			ts.isImportSpecifier(from) &&
 			(from.propertyName ?? from.name).text === "env" &&
-			/^["'](node:)?process["']$/.test(
-				from.parent.parent.parent.moduleSpecifier.getText(),
-			)
+			isOfProcess(from)
 		);
 	};
 	/** `process.env.X = "1"` sets it. */
