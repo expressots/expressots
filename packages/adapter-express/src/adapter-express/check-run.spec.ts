@@ -134,35 +134,35 @@ describe("a check run of an application that would start", () => {
 });
 
 describe("a check run of an application with a development warning", () => {
-  const unchecked = healthy
-    .replace("controller, Get }", "controller, Get, Post, validatedBody }")
-    .replace(
-      '@Get("/again")',
-      '@Post("/") create(@validatedBody() body: object) { return body; }\n  @Get("/again")',
-    );
-
   it("passes, and reports the warning it prints as data too", () => {
+    const unchecked = healthy
+      .replace("controller, Get }", "controller, Get, Post, validatedBody }")
+      .replace(
+        '@Get("/again")',
+        '@Post("/") create(@validatedBody() body: object) { return body; }\n  @Get("/again")',
+      );
     const run = start(unchecked, check);
+    if (!run.results) {
+      throw new Error(
+        `The check run left no result. Status: ${run.status}\nstdout:\n${run.stdout}\nstderr:\n${run.stderr}`,
+      );
+    }
 
     expect(run.status).toBe(0);
-    expect(run.results).toMatchObject({ ok: true, routes: 3 });
-    const { warnings } = run.results as { warnings: Array<Record<string, string>> };
-    expect(warnings).toEqual([
-      {
-        code: "EXP3001",
-        summary: expect.stringContaining("HelloController.create does not validate"),
-        why: expect.any(String),
-        fix: expect.stringContaining("name the schema in the decorator"),
-      },
-    ]);
+    expect(run.results).toMatchObject({
+      ok: true,
+      routes: 3,
+      warnings: [
+        {
+          code: "EXP3001",
+          summary: expect.stringContaining("HelloController.create does not validate"),
+          why: expect.any(String),
+          fix: expect.stringContaining("name the schema in the decorator"),
+        },
+      ],
+    });
+    const { warnings } = run.results as { warnings: Array<{ summary: string }> };
     expect(run.stdout + run.stderr).toContain(warnings[0].summary);
-  }, 90_000);
-
-  it("reports none when they are switched off", () => {
-    const run = start(unchecked, { ...check, EXPRESSOTS_DEV_WARNINGS: "off" });
-
-    expect(run.status).toBe(0);
-    expect(run.results).not.toHaveProperty("warnings");
   }, 90_000);
 });
 

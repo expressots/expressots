@@ -130,6 +130,20 @@ describe("reportCheckResult", () => {
     });
   });
 
+  it("adds none when development warnings are switched off", () => {
+    const file = path.join(dir, "result.json");
+    process.env.EXPRESSOTS_CHECK_RESULT = file;
+    process.env.EXPRESSOTS_DEV_WARNINGS = "off";
+
+    devWarning("EXP3001", () => ({ summary: "A.b is unchecked." }));
+    reportCheckResult({ ok: true, routes: 1 });
+
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toEqual({
+      ok: true,
+      routes: 1,
+    });
+  });
+
   it("keeps the first outcome when a failure is caught twice", () => {
     const file = path.join(dir, "result.json");
     process.env.EXPRESSOTS_CHECK_RESULT = file;
