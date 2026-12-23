@@ -93,7 +93,7 @@ Read the settings from the runtime: `import { env } from "cloudflare:workers"`, 
 - **Accounts:** `profile.id` is `"<provider>:<subject>"`. Two providers can report the same email for different people.
 - **Redirects** go only to paths of `origin`. The callback URL comes from `origin`, never from the request's `Host`.
 - **Secrets** have no default. One that is missing stops the start.
-- **Errors** and logs never repeat what a provider sent. An answer over 1 MiB, or later than ten seconds, is refused.
+- **Errors** and logs never repeat what a provider sent, nor the callback's query. What your `onSignIn` throws is logged whole, so keep `request.url`, which holds the code, out of its errors. An answer over 1 MiB, or later than ten seconds, is refused.
 
 ## Know before you use it
 
