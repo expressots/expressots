@@ -38,7 +38,8 @@ describe("src/api.ts", () => {
 
 /** The body of the first answer; fails with what the service printed. */
 async function answer(url: string, output: () => string): Promise<unknown> {
-    for (const end = Date.now() + 20_000; Date.now() < end;) {
+    const end = Date.now() + 20_000;
+    while (Date.now() < end) {
         try {
             return await (await fetch(url)).json();
         } catch {
