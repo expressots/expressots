@@ -23,10 +23,11 @@ import {
   CLIENT_ID,
   CLIENT_SECRET,
   FakeProvider,
+  SETUP_TIME_LIMIT,
   base64Url,
   makeKey,
-  sharedRsaKey,
   signJwt,
+  type SigningKey,
 } from "./fake-provider";
 
 const ORIGIN = "https://app.test";
@@ -393,15 +394,22 @@ describe("3. ID tokens", () => {
   const refuse = async (): Promise<string> =>
     expectRefusal(await browser.signIn("/api/auth/corp"), 502, "EXP2008");
 
+  let rsaKey: SigningKey;
+  let weakKey: SigningKey;
+  beforeAll(async () => {
+    rsaKey = await makeKey("rsa", "RS256");
+    weakKey = await makeKey("weak", "RS256", 1024);
+  }, SETUP_TIME_LIMIT);
+
   it("accepts RS256 and ES256", async () => {
-    for (const key of [await sharedRsaKey(), await makeKey("ec", "ES256")]) {
+    for (const key of [rsaKey, await makeKey("ec", "ES256")]) {
       await provider.useKey(key);
       expect((await browser.signIn("/api/auth/corp")).status).toBe(303);
     }
   });
 
   it.each(["RS256", "ES256"])("refuses an altered %s token", async (alg) => {
-    if (alg === "RS256") await provider.useKey(await sharedRsaKey());
+    if (alg === "RS256") await provider.useKey(rsaKey);
     provider.idToken = async (claims) => {
       const [head, , signature] = (await signJwt(claims, provider.key)).split(".");
       return `${head}.${base64Url(JSON.stringify({ ...claims, sub: "admin" }))}.${signature}`;
@@ -440,12 +448,12 @@ describe("3. ID tokens", () => {
   });
 
   it("refuses a key shorter than 2048 bits", async () => {
-    await provider.useKey(await makeKey("weak", "RS256", 1024));
+    await provider.useKey(weakKey);
     expect(await refuse()).toContain("shorter than 2048 bits");
   });
 
   it("refuses alg none, and HS256 signed with the public key", async () => {
-    await provider.useKey(await sharedRsaKey());
+    await provider.useKey(rsaKey);
     provider.idToken = async (claims) =>
       `${base64Url('{"alg":"none"}')}.${base64Url(JSON.stringify(claims))}.`;
     await refuse();

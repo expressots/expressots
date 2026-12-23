@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { createAuth, oidc, type Profile } from "@expressots/auth";
 import { createApp, createModule, defineController, requireAuth } from "@expressots/core/next";
 import { serve } from "@expressots/micro/node";
-import { Browser, CLIENT_ID, CLIENT_SECRET, FakeProvider } from "./fake-provider";
+import { Browser, CLIENT_ID, CLIENT_SECRET, FakeProvider, SETUP_TIME_LIMIT } from "./fake-provider";
 
 const Me = defineController("/me", {
   name: "Me",
@@ -43,7 +43,7 @@ beforeAll(async () => {
     authenticate: auth.authenticator,
     guards: [requireAuth()],
   });
-});
+}, SETUP_TIME_LIMIT);
 
 afterAll(() => {
   for (const server of servers) {
