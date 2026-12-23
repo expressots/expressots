@@ -386,6 +386,309 @@ describe("a name the generated file imports", () => {
 	);
 });
 
+describe("a name that begins with its schematic's, or ends with it", () => {
+	const names = (schematic: string): Array<string> => [
+		`${schematic}-x`,
+		`x-${schematic}`,
+	];
+	const one = Object.keys(FOLDERS);
+
+	it("nonopinionated: only the end is what scaffoldSchematics gives", async () => {
+		setup("nonopinionated");
+		const suffixes = fileSuffixes(FOLDERS);
+		for (const schematic of one)
+			for (const name of names(schematic))
+				await g(`${schematic} ${name} --event Paid`);
+		const grouped = ["controller", "usecase", "dto", "module"];
+		expect(files()).toEqual(
+			one
+				.flatMap((schematic) =>
+					names(schematic).map(
+						(name) =>
+							`${grouped.includes(schematic) ? `${name}/` : ""}${name}.${suffixes[schematic]}.ts`,
+					),
+				)
+				.sort(),
+		);
+	});
+
+	it.each(["opinionated", "v5"] as const)(
+		"%s: the file keeps the name",
+		async (layout) => {
+			setup(layout);
+			const root = layout === "v5" ? "" : "useCases/";
+			for (const [schematic, file] of [
+				["provider", "providers/provider-x.provider.ts"],
+				["entity", "entities/entity-x.entity.ts"],
+				["guard", "guards/guard-x.guard.ts"],
+				["interceptor", "interceptors/interceptor-x.interceptor.ts"],
+				["event", "events/event-x.event.ts"],
+				["handler", "events/handler-x.handler.ts"],
+				["controller", `${root}controller/x/x.controller.ts`],
+				["usecase", `${root}usecase/x/x.usecase.ts`],
+				["dto", `${root}dto/x/x.dto.ts`],
+				["module", `${root}module/x/x.module.ts`],
+			]) {
+				await g(`${schematic} ${schematic}-x --event EventX`);
+				expect(files()).toContain(file);
+			}
+		},
+	);
+});
+
+describe("the route in the opinionated layout", () => {
+	const route = (file: string): string | undefined =>
+		/^@controller\("([^"]*)"\)/m.exec(read(`src/useCases/${file}`))?.[1];
+
+	it.each(["service", "controller"])(
+		"g %s: is the feature's, and the second resource's name is added",
+		async (schematic) => {
+			setup("opinionated");
+			await g(`${schematic} user/create`);
+			await g(`${schematic} user/findAll`);
+			await g(`${schematic} order-list`);
+			expect(route("user/create.controller.ts")).toBe("/user");
+			expect(route("user/find-all.controller.ts")).toBe("/user/find-all");
+			expect(route("order/list/list.controller.ts")).toBe("/order/list");
+			expect(printed.filter((line) => /the route/.test(line))).toEqual([
+				"src/useCases/user/create.controller.ts has the route /user: this one is /user/find-all",
+			]);
+		},
+	);
+
+	it("says so when no folder makes it another", async () => {
+		setup("opinionated");
+		fs.writeFileSync("src/a.ts", `@controller("/user/")\nclass A {}\n`);
+		await g("controller user");
+		expect(route("user/user.controller.ts")).toBe("/user");
+		expect(printed).toContain(
+			"src/a.ts has the route /user too: change one of them",
+		);
+	});
+
+	it("stays when its own file is written again", async () => {
+		setup("opinionated");
+		for (const name of ["create", "list", "create", "list"])
+			await g(`service user/${name}`);
+		expect(route("user/create.controller.ts")).toBe("/user");
+		expect(route("user/list.controller.ts")).toBe("/user/list");
+	});
+});
+
+describe("a v4 route is taken by the same method on the same path", () => {
+	const routes = (): Record<string, string> =>
+		Object.fromEntries(
+			files().flatMap((file) =>
+				[
+					...read(`src/${file}`).matchAll(
+						/^@controller\("([^"]*)"/gm,
+					),
+				].map((match) => [
+					path.basename(file, ".controller.ts"),
+					match[1],
+				]),
+			),
+		);
+	const said = (): Array<string> =>
+		printed.filter((line) => /the route/.test(line));
+	const own = (body: string, head = `@controller("/user")`): void =>
+		fs.writeFileSync(
+			"src/own.ts",
+			`import { controller, All, Delete, Get, Get as Read, Head, Http, Method, Post, Put, Version } from "@expressots/adapter-express";
+import * as http from "@expressots/adapter-express";
+import { postConstruct } from "@expressots/core";
+import { Cached, GetUser } from "./decorators";
+${head}
+class Own {
+	${body}
+}
+`,
+		);
+
+	it.each(["service", "controller"])(
+		"opinionated: g %s: each method of a feature keeps the route",
+		async (schematic) => {
+			setup("opinionated");
+			for (const command of [
+				"user/create post",
+				"user/list get",
+				"user/replace put",
+				"user/change patch",
+				"user/remove delete",
+			])
+				await g(`${schematic} ${command}`);
+			expect(Object.values(routes())).toEqual(Array(5).fill("/user"));
+			expect(said()).toEqual([]);
+			await g(`${schematic} user/find get`);
+			await g(`${schematic} user/erase delete`);
+			expect(routes()).toMatchObject({
+				find: "/user/find",
+				erase: "/user/erase",
+			});
+			expect(said()).toEqual([
+				"src/useCases/user/list.controller.ts has the route /user: this one is /user/find",
+				"src/useCases/user/remove.controller.ts has the route /user: this one is /user/erase",
+			]);
+		},
+	);
+
+	it("nonopinionated: another method shares the route, and the same does not", async () => {
+		setup("nonopinionated");
+		own("@Post() add() {}", `@controller("list")`);
+		await g("service order/list get");
+		expect(routes().list).toBe("/list");
+		await g("service bill/list post");
+		expect(read("src/bill/list.controller.ts")).toContain(
+			`@controller("/bill/list")`,
+		);
+		expect(said()).toEqual([
+			"src/own.ts has the route /list: this one is /bill/list",
+		]);
+	});
+
+	it.each([
+		["another path", `@Get("/me") me() {}`, "get", false],
+		["a path left out", "@Get() all() {}", "get", true],
+		[
+			"another case",
+			`@Get("/") all() {}`,
+			"get",
+			true,
+			`@controller("/USER/")`,
+		],
+		["another name", `@Read("/") all() {}`, "get", true],
+		["a namespace", `@http.Get("/") all() {}`, "post", false],
+		["a comment", `/* @Post("/") */ @Get("/") all() {}`, "post", false],
+		["HEAD, for a GET", `@Head("/") head() {}`, "get", false],
+		["All", `@All("/") any() {}`, "put", true],
+		["All of another path", `@All("/:id") any() {}`, "put", false],
+		["All of an id", `@All("/:id") any() {}`, "delete", true],
+		["another parameter", `@Delete("/:userId") drop() {}`, "delete", true],
+		["a pattern", `@Delete("/:id(\\\\d+)") drop() {}`, "delete", true],
+		["a DELETE without an id", `@Delete("/") drop() {}`, "delete", false],
+		[
+			"what the path has of the prefix",
+			`@Get("/user") all() {}`,
+			"get",
+			true,
+			`@controller("/")`,
+		],
+		[
+			"one more decorator",
+			`@Http(201) @Cached(5) @Get("/") all() {}`,
+			"post",
+			false,
+		],
+		[
+			"a method that is no route",
+			`@postConstruct() init() {} @Get("/") all() {}`,
+			"post",
+			false,
+		],
+		// What cannot be read takes the whole prefix.
+		["a computed path", "@Get(PATH) all() {}", "post", true],
+		["a template", "@Get(`/${PATH}`) all() {}", "post", true],
+		["a wildcard", `@Get("/*all") all() {}`, "post", true],
+		[
+			"an unknown decorator",
+			`@Get("/") all() {} @GetUser() me() {}`,
+			"post",
+			true,
+		],
+		["@Method", `@Method("get", "/") all() {}`, "post", true],
+		[
+			"@Version",
+			`@Get("/") all() {}`,
+			"post",
+			true,
+			`@controller("/user") @Version(1)`,
+		],
+		["no route yet", "", "post", true],
+	] as const)("%s", async (...[, body, method, isTaken, head]) => {
+		setup("opinionated");
+		own(body, head);
+		await g(`service user/new ${method}`);
+		expect(routes().new).toBe(isTaken ? "/user/new" : "/user");
+	});
+
+	it("a base class may have routes, and v3's has none", async () => {
+		setup("opinionated");
+		const extending = (base: string): void =>
+			fs.writeFileSync(
+				"src/own.ts",
+				`import { controller, Get } from "@expressots/adapter-express";
+@controller("/user")
+class Own extends ${base} {
+	@Get("/") all() {}
+}
+`,
+			);
+		extending("BaseController");
+		await g("controller user/add post");
+		expect(routes().add).toBe("/user");
+		fs.rmSync("src/useCases", { recursive: true });
+		extending("Crud");
+		await g("controller user/add post");
+		expect(routes().add).toBe("/user/add");
+	});
+});
+
+describe("a route a v5 project answers already (EXP1009)", () => {
+	const USERS = `@controller("/users")
+export class Users {
+	@GET("/")
+	list() {}
+	@GET("/:userId/orders")
+	orders() {}
+	@DELETE("/:userId")
+	remove() {}
+	// @POST("/")
+}
+`;
+
+	it.each([
+		["service users", "GET /users", "service app/users"],
+		["controller users", "GET /users", "controller app/users"],
+		[
+			"service users delete",
+			"DELETE /users/:id",
+			"service app/users delete",
+		],
+	])(
+		"g %s is refused for %s, and g %s works",
+		async (command, name, instead) => {
+			setup("v5");
+			fs.writeFileSync("src/own.ts", USERS);
+			await expect(g(command)).rejects.toThrow("exit 1");
+			expect(printed).toContain(
+				`${name} is already in src/own.ts. Nothing was written. Take another name or folder: expressots g ${instead}`,
+			);
+			expect(files()).toEqual(["own.ts"]);
+			await g(instead);
+			expect(files()).toContain("app/users.controller.ts");
+		},
+	);
+
+	it("is refused for the other spelling of a feature too", async () => {
+		setup("v5");
+		await g("service order-list");
+		await expect(g("service order/list")).rejects.toThrow("exit 1");
+		expect(printed.join()).toContain(
+			"GET /order/list is already in src/order/list/list.controller.ts",
+		);
+	});
+
+	it("takes another method, and its own file again", async () => {
+		setup("v5");
+		fs.writeFileSync("src/own.ts", USERS);
+		await g("service users post");
+		await g("service users post");
+		expect(read("src/users/users.controller.ts")).toContain(
+			`@controller("/users")`,
+		);
+	});
+});
+
 describe("the route without a layout", () => {
 	it("is the short one, and the folder goes in front of the second", async () => {
 		setup("nonopinionated");
@@ -495,7 +798,7 @@ describe("a taken name with no folder to put in front", () => {
 		fs.writeFileSync("src/app.module.ts", "export const AppModule = 1;\n");
 		fs.writeFileSync("src/own.ts", "export class HealthController {}\n");
 		await expect(g("service health")).rejects.toThrow("exit 1");
-		expect(printed.join()).toContain("expressots g service api/health");
+		expect(printed.join()).toContain("expressots g service admin/health");
 	});
 
 	it("opinionated: a second module of a feature is refused, and the first is joined", async () => {

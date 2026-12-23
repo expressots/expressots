@@ -1,37 +1,24 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateGitLabCI(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"gitlab",
-		options.strategy,
-		options,
-		generateGitLabContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, ".gitlab-ci.yml"),
+		() => generateGitLabContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("GitLab CI", result.source);
-
-	const filePath = path.join(outputDir, ".gitlab-ci.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created .gitlab-ci.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateGitLabContentEmbedded(options: GeneratorOptions): string {
+function generateGitLabContent(options: GeneratorOptions): string {
 	const {
 		nodeVersion,
 		packageManager,
