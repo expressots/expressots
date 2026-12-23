@@ -94,6 +94,9 @@ In a v5 preview project the document comes from the application itself
   writing the document again replaces the file.
 - Response bodies are not declared in v5, so they are not described.
 - A schema that holds a secret from the environment stops the command.
+- While some modules are still on v4, the document has the v5 routes only. The
+  command says so on stderr, also when `--fail-on-drift` passes or fails; its exit
+  status and the document stay the same.
 - `--src`, `--global-prefix` and `--api-version` are for v4 projects, and refused.
 
 ### Moving a v4 project to the v5 API
@@ -159,6 +162,14 @@ same `createApp()`, and the last run takes `App` and the fallback away. Until th
 `mixed-state` and `v4-test` say what differs: a test of a moved route starts `app`,
 not `App`, and `check` and `inspect` read only the v5 half, which they say
 (`notCovered` in the JSON).
+
+Express middleware that looks like authentication, by its name or package
+(`passport`, `express-jwt`, `requireLogin`), blocks with a warning: v5 does not run
+it, so the routes that move would be open to anyone. Write an `Authenticator` first.
+`createApp()` then gets `guards: [requireAuth()]`, and the routes the middleware
+covered are not marked `public`. `--without <name>` still accepts the loss, and
+`middleware-dropped` names the routes that are open, or closed by `requireAuth()`.
+A name that does not tell, such as `gate`, gets no warning: read what you accept.
 
 A module is ready only if the whole project, changed in memory, has no new type
 error; otherwise `type-error` gives the v4 line and TypeScript's message.

@@ -215,6 +215,33 @@ describe("module by module", () => {
 		expect(JSON.stringify(routes)).not.toContain("/api/orders");
 	});
 
+	it("says in openapi, on stderr, what the document misses", () => {
+		const line = /Not covered: the routes and providers of App, .*v4/;
+		const file = path.join(root, "openapi.json");
+		const written = expressots(root, "openapi");
+		expect(written.status).toBe(0);
+		expect(written.stdout).toContain("Wrote openapi.json");
+		expect(written.stdout).not.toContain("Not covered");
+		expect(written.stderr).toMatch(line);
+		const document = fs.readFileSync(file, "utf8");
+		expect(document).toContain("/api/users/{id}");
+		expect(document).not.toMatch(/orders|Not covered/);
+
+		const drift = () =>
+			expressots(root, "openapi", "--fail-on-drift", "openapi.json");
+		const passes = drift();
+		expect(passes.status).toBe(0);
+		expect(passes.stdout).toContain("matches the application");
+		expect(passes.stderr).toMatch(line);
+
+		fs.writeFileSync(file, document.replace("/api/health", "/api/old"));
+		const fails = drift();
+		expect(fails.status).toBe(1);
+		expect(fails.stderr).toMatch(/does not match[^]*Not covered/);
+		expect(fails.stderr).toMatch(line);
+		fs.rmSync(file);
+	});
+
 	it("stops both halves on a signal, v5 first", async () => {
 		const { status, output } = await stopped(root);
 		if (process.platform === "win32") return;
