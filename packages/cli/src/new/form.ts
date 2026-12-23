@@ -949,6 +949,13 @@ const projectForm = async (
 			writePnpmAllowBuildsConfig(answer.name);
 		}
 
+		// Before the install too: a lockfile names the project, and a failed
+		// install must not leave the template's name.
+		changePackageName({
+			directory: answer.name,
+			name: projectName,
+		});
+
 		if (SKIP_INSTALL_FOR_TESTING) {
 			progressBar.update(90, {
 				doing: "Skipping install (testing mode)",
@@ -970,11 +977,6 @@ const projectForm = async (
 		if (!SKIP_INSTALL_FOR_TESTING) {
 			progressBar.update(90, { doing: "Finalizing" });
 		}
-
-		changePackageName({
-			directory: answer.name,
-			name: projectName,
-		});
 
 		progressBar.update(100);
 		progressBar.stop();
