@@ -80,6 +80,21 @@ describe("dev --container", () => {
 		expect(commands()).toEqual([]);
 	});
 
+	it("fails and starts nothing when docker-setup.js fails", () => {
+		fs.writeFileSync(path.join(project, "package.docker.json"), "{}");
+		fs.writeFileSync(
+			path.join(project, "docker-setup.js"),
+			"process.exit(7);",
+		);
+		programs.add("docker");
+
+		const { status, output } = dev("-c");
+
+		expect(status).toBe(1);
+		expect(output).toContain("npm run docker:setup");
+		expect(commands()).toEqual([]);
+	});
+
 	it("names the commands of this CLI to see the logs and to stop", () => {
 		programs.add("docker");
 

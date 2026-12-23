@@ -800,10 +800,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 					},
 				);
 				if (setupResult.error) throw setupResult.error;
-				if (
-					typeof setupResult.status === "number" &&
-					setupResult.status !== 0
-				) {
+				if (setupResult.status !== 0) {
 					throw new Error(`exited with code ${setupResult.status}`);
 				}
 				console.log();
@@ -814,6 +811,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 				console.log(
 					chalk.gray("   Run manually: npm run docker:setup"),
 				);
+				process.exitCode = 1;
 				return;
 			}
 		}
