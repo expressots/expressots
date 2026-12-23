@@ -16,7 +16,7 @@
   "packageManager": "pnpm@10.14.0",
   "scripts": {
     "build": "turbo run build",
-    "test": "turbo run test",
+    "test": "node --test scripts/release/steps.test.mjs && turbo run test",
     "lint": "turbo run lint",
     "format": "turbo run format",
     "changeset": "changeset",
