@@ -13,7 +13,7 @@ import {
   type RouteDeclaration,
 } from "@expressots/core/next";
 import type { Provider, ProviderUser } from "./providers.js";
-import { SCHEME, SignIn } from "./sign-in.js";
+import { SCHEME, SignIn, noteEnvironment } from "./sign-in.js";
 
 /**
  * Who signed in: the session's `principal.details`, unless `onSignIn`
@@ -174,21 +174,16 @@ export function createAuth<T = Profile>(options: AuthOptions<T>): Auth<T> {
     scope: "application",
     deps: { signIn: SIGN_IN },
     routes: (route) => {
+      const open = { public: true, middleware: [noteEnvironment] };
       const routes: Record<string, RouteDeclaration<{ signIn: typeof SIGN_IN }>> = {
-        logout: route.POST("/logout", { public: true }, (input, { signIn }) =>
-          signIn.signOut(input),
-        ),
+        logout: route.POST("/logout", open, (input, { signIn }) => signIn.signOut(input)),
       };
       // A route each, so describe(), inspect and Studio list the providers.
       for (const { id } of options.providers) {
-        routes[id] = route.GET(`/${id}`, { public: true }, (input, { signIn }) =>
-          signIn.start(id, input),
-        );
+        routes[id] = route.GET(`/${id}`, open, (input, { signIn }) => signIn.start(id, input));
         // No id has a slash, so this name is never another provider's.
-        routes[`${id}/callback`] = route.GET(
-          `/${id}/callback`,
-          { public: true },
-          (input, { signIn }) => signIn.finish(id, input),
+        routes[`${id}/callback`] = route.GET(`/${id}/callback`, open, (input, { signIn }) =>
+          signIn.finish(id, input),
         );
       }
       return routes;

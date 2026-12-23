@@ -73,3 +73,34 @@ it("does not follow a redirect with the client secret", async () => {
     quiet.mockRestore();
   }
 });
+
+it("logs a failed sign-in as createApp()'s environment says, through serve()", async () => {
+  const printed: Array<Array<unknown>> = [];
+  const quiet = jest
+    .spyOn(console, "error")
+    .mockImplementation((...values) => void printed.push(values));
+  const before = process.env.NODE_ENV;
+  delete process.env.NODE_ENV;
+  try {
+    let app: ReturnType<typeof createApp>;
+    const own = await listen({ handler: (request, env, ctx) => app.handler(request, env, ctx) });
+    const auth = createAuth({
+      origin: own,
+      secret: "0123456789abcdef0123456789abcdef",
+      providers: [
+        oidc({
+          id: "corp",
+          issuer: "http://127.0.0.1:1",
+          clientId: CLIENT_ID,
+          clientSecret: CLIENT_SECRET,
+        }),
+      ],
+    });
+    app = createApp([auth.module], { environment: "production" });
+    expect((await fetch(`${own}/auth/corp`)).status).toBe(502);
+    expect(printed).toEqual([[expect.stringMatching(/^\{.*"A sign-in failed".*\}$/)]]);
+  } finally {
+    process.env.NODE_ENV = before;
+    quiet.mockRestore();
+  }
+});
