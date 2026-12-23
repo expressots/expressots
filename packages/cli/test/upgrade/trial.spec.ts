@@ -258,3 +258,48 @@ const mark = (_req: any, _res: any, next: any) => next();
 		"right above `class`: @UseInterceptors(Tag). Write @RequireAuthentication() on Home.over(). Without them these routes are open to callers v4 refuses. Move inherited() into Home, with every decorator.",
 	);
 });
+
+it("does not ask to copy the authenticator's own class again", () => {
+	const TOKENS = '{ read(one: unknown) { return String(one ?? ""); } }';
+	const shop = (own: string, listed: string) =>
+		run(
+			project({
+				"src/tokens.ts": `import { provide } from "@expressots/core";
+@provide(Tokens) export class Tokens ${TOKENS}
+`,
+				"src/provider.ts": `import { inject, type Principal, provide } from "@expressots/core";
+import { Tokens } from "./tokens";
+void Tokens;
+@provide(OwnTokens) export class OwnTokens ${TOKENS}
+@provide(Prov) export class Prov { @inject(${own}) tokens: ${own}; async getUser(req: any): Promise<Principal> { const id = this.tokens.read(req.user); return { details: { id }, isAuthenticated: async () => id !== "", isInRole: async () => false, isResourceOwner: async () => false }; } }
+`,
+				"src/home.ts": `import { controller, Get } from "@expressots/adapter-express";
+import { CreateModule, inject } from "@expressots/core";
+import { OwnTokens } from "./provider";
+import { Tokens } from "./tokens";
+@controller("/home") class Home { @inject(Tokens) tokens: Tokens; @Get("/") a() { return { a: this.tokens.read(1) }; } }
+export const HomeModule = CreateModule([${listed}]);
+`,
+				"src/stays.ts": `import { controller, Get, response } from "@expressots/adapter-express";
+import { CreateModule } from "@expressots/core";
+@controller("/stays") class Stays { @Get("/") a(@response() res: any) { res.json(1); } }
+export const StaysModule = CreateModule([Stays]);
+`,
+				"src/app.ts": appWith("[HomeModule, StaysModule]", {
+					before: 'import { HomeModule } from "./home";\nimport { StaysModule } from "./stays";\nimport { Prov } from "./provider";',
+					configure:
+						"setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, Prov);",
+				}),
+			}),
+		)
+			.findings.filter(({ rule }) => rule === "shared-class")
+			.map(({ fix }) => fix);
+	expect(shop("Tokens", "Home")).toEqual([
+		expect.stringContaining("List it in no module"),
+	]);
+	// Followed, but listed as other classes are; then taken out again.
+	expect(shop("OwnTokens", "Home, OwnTokens")).toEqual([
+		"Take OwnTokens out of the list of HomeModule: v4 finds a class marked @provide() by its import. Then run upgrade again.",
+	]);
+	expect(shop("OwnTokens", "Home")).toEqual([]);
+});
