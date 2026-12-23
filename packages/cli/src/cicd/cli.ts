@@ -10,12 +10,7 @@ import { printError } from "../utils/cli-ui";
 type CommandModuleArgs = Record<string, never>;
 
 export type CIPlatform =
-	| "github"
-	| "gitlab"
-	| "circleci"
-	| "jenkins"
-	| "bitbucket"
-	| "azure";
+	"github" | "gitlab" | "circleci" | "jenkins" | "bitbucket" | "azure";
 export type CIStrategy = "basic" | "comprehensive" | "security-focused";
 
 const cicdCommand = (): CommandModule<CommandModuleArgs, any> => {
@@ -115,6 +110,13 @@ const cicdCommand = (): CommandModule<CommandModuleArgs, any> => {
 				alias: "o",
 			});
 
+			yargs.option("force", {
+				describe:
+					"Write files that exist again, and lose the changes in them",
+				type: "boolean",
+				default: false,
+			});
+
 			return yargs;
 		},
 		handler: async (argv) => {
@@ -130,6 +132,7 @@ const cicdCommand = (): CommandModule<CommandModuleArgs, any> => {
 				branch,
 				nodeVersion,
 				outputDir,
+				force,
 			} = argv;
 
 			const options = {
@@ -143,6 +146,7 @@ const cicdCommand = (): CommandModule<CommandModuleArgs, any> => {
 				branch,
 				nodeVersion,
 				outputDir,
+				force,
 			};
 
 			switch (action) {

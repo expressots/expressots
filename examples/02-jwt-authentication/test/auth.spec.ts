@@ -130,9 +130,35 @@ describe("Authentication", () => {
         },
     );
 
+    it("registers an address once, and answers 409 when it is taken", async () => {
+        // Sent together: the second must not replace the account of the first.
+        const answers = await Promise.all([
+            post("register", "new@expressots.dev", "first"),
+            post("register", "new@expressots.dev", "second"),
+        ]);
+        const refused = answers.find(({ status }) => status === 409);
+
+        expect(answers.map(({ status }) => status).sort()).toEqual([201, 409]);
+        expect(refused?.body).toMatchObject({
+            title: "Conflict",
+            detail: "Email already registered",
+        });
+        const logins = await Promise.all([
+            login("new@expressots.dev", "first"),
+            login("new@expressots.dev", "second"),
+        ]);
+        expect(logins.map(({ status }) => status)).toEqual(
+            answers.map(({ status }) => (status === 201 ? 200 : 401)),
+        );
+    });
+
     function login(email: string, password: string) {
+        return post("login", email, password);
+    }
+
+    function post(route: string, email: string, password: string) {
         return testApp.request
-            .post("/api/auth/login")
+            .post(`/api/auth/${route}`)
             .send({ email, password })
             .execute();
     }

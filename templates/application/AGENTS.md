@@ -71,6 +71,7 @@ a `Fix:` line above it.
 | EXP4004 | A route declares a guard and authorization is not set up               | Call `setupAuthorizationForExpress()` in `configureServices()`           |
 | EXP4005 | CORS allows credentials for any origin                                 | List the allowed origins in `cors.origin`                                |
 | EXP4009 | Two decorators register one class, e.g. `@provide` and `@controller`   | Remove the one it names: `@controller()` alone is enough                 |
+| EXP4010 | `security` in `applyPreset()` overrides drops the preset's rate limit  | Add `rateLimit: { windowMs: 60_000, max: 100 }`, or `false` if meant     |
 
 Three mistakes to avoid:
 

@@ -9,13 +9,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { StandIns } from "../support/stand-ins";
 
-jest.mock("../../src/templates", () => ({
-	// No network: the generators fall back to their own checklist.
-	getTemplateManager: () => ({
-		fetchMigrationTemplate: () => Promise.reject(new Error("offline")),
-	}),
-}));
-
 import {
 	generateHerokuToFly,
 	generateHerokuToRailway,

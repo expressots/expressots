@@ -67,6 +67,29 @@ interface Failure {
 	dependencyChain?: Array<string>;
 	why?: string;
 	fix?: string;
+	half?: "v4" | "v5" | "both";
+}
+
+/**
+ * Which half of a project on both versions an error of the app file is in:
+ * that of the first ExpressoTS code on the way to it. Without any, as for a
+ * syntax error, both halves load what failed.
+ */
+export function halfOf(error: unknown): "v4" | "v5" | "both" {
+	const stack = error instanceof Error ? (error.stack ?? "") : "";
+	for (const line of stack.split("\n")) {
+		const [, name, inside] =
+			/[\\/](core|adapter-express|micro)[\\/]lib[\\/](.*)/.exec(line) ??
+			[];
+		if (!name) continue;
+		// The error's own class, which both halves throw.
+		if (/^(cjs|esm)[\\/]diagnostics[\\/]/.test(inside)) continue;
+		return name === "micro" ||
+			(name === "core" && /^(cjs|esm)[\\/]next[\\/]/.test(inside))
+			? "v5"
+			: "v4";
+	}
+	return "both";
 }
 
 /** An error as `check` reports it: a FrameworkError keeps its details. */
@@ -310,7 +333,10 @@ async function main(): Promise<number> {
 			};
 		}
 	} catch (error) {
-		result = { ok: false, error: describeFailure(error) };
+		result = {
+			ok: false,
+			error: { ...describeFailure(error), half: halfOf(error) },
+		};
 	}
 
 	return report(result);
