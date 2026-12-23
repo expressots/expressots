@@ -114,7 +114,10 @@ export function finishOnSignal(
     };
     release();
     const releasing = setInterval(release, 50);
-    if ([...sockets].some((socket) => !socket.destroyed)) {
+    const busy = (): boolean => [...sockets].some((socket) => !socket.destroyed);
+    // Bun destroys the idle ones a moment later; Node just did.
+    if (busy()) await new Promise((resolve) => setImmediate(resolve));
+    if (busy()) {
       log(environment, "info", `${signal}: finishing the requests in progress, for ${timeout} ms.`);
     }
     const drained = await within(done, timeout);

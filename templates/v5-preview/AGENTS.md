@@ -61,6 +61,6 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 | EXP2008 | 502: the sign-in provider failed                                       | Do what `detail` says: usually the client secret or the callback URL                        |
 | EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`                                                     |
 | EXP4003 | 503: `bootstrap()` failed                                              | Fix the logged error and restart                                                            |
-| EXP4006 | Wrong option: `serve()`, `maxBodySize`, `cookie()`, or a middleware    | Do what the message's `Fix` says                                                            |
+| EXP4006 | An option or a value that cannot be used; 500 during a request         | Do what the message's `Fix` says                                                            |
 | EXP4007 | A test asked a v5 test application for what it does not have           | Follow its `Fix:` line: usually `mockProviders`                                             |
 | EXP4008 | An environment variable is missing or wrong                            | Set the variables it names in `.env` or the platform, as `src/env.ts` asks                  |

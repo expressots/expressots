@@ -119,6 +119,16 @@ afterEach(() => {
   console.error = realError;
 });
 
+/** All that was logged: text and an error on Node in a test, a line of JSON on Workers. */
+const logText = (): string =>
+  logged
+    .map((entry) =>
+      entry instanceof Error
+        ? `${entry.stack} ${String(entry.cause)} ${JSON.stringify(entry)}`
+        : String(entry),
+    )
+    .join("\n");
+
 /** A refusal: a problem document no cache keeps, no session, no secret. */
 async function expectRefusal(response: Response, status: number, code: string): Promise<string> {
   const text = await response.text();
@@ -700,15 +710,73 @@ describe("8. what a provider sent is never repeated", () => {
     const text = JSON.stringify(
       await expectRefusal(await browser.signIn("/api/auth/corp"), 502, "EXP2008"),
     );
-    const log = logged
-      .map((entry) =>
-        entry instanceof Error
-          ? `${entry.stack} ${String(entry.cause)} ${JSON.stringify(entry)}`
-          : String(entry),
-      )
-      .join("\n");
+    const log = logText();
     expect(log).toContain("Sign-in with corp failed");
     for (const leak of leaks) expect(text + log).not.toContain(leak);
+  });
+
+  /** Sign in with NODE_ENV "production"; a Worker without `process` is production as it is. */
+  async function loggedInProduction(url: string): Promise<{ status: number; line: string }> {
+    const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
+      ?.env;
+    const before = env?.NODE_ENV;
+    if (env) env.NODE_ENV = "production";
+    try {
+      const { status } = await browser.request(url);
+      expect(logged).toEqual([expect.stringMatching(/^\{.*\}$/)]);
+      return { status, line: logged[0] as string };
+    } finally {
+      if (env && before !== undefined) env.NODE_ENV = before;
+      else if (env) delete env.NODE_ENV;
+    }
+  }
+
+  /** All that is secret in one sign-in: its query, its cookies, and the client's own. */
+  function secretsOf(url: string): Array<string> {
+    const { search, searchParams } = new URL(url);
+    const cookies = pendingOf(browser).map((name) => browser.cookies.get(name)!);
+    expect(cookies).toHaveLength(1);
+    const { nonce, verifier } = JSON.parse(
+      atob(cookies[0].split(".")[0].replace(/-/g, "+").replace(/_/g, "/")),
+    ) as Record<string, string>;
+    const values = [searchParams.get("code")!, searchParams.get("state")!, nonce, verifier];
+    expect(values.every((value) => value.length > 3)).toBe(true);
+    return [...values, ...cookies, search, SECRET, ...leaks];
+  }
+
+  it("logs one line of JSON in production, with nothing of the sign-in in it", async () => {
+    const url = await browser.toCallback("/api/auth/corp");
+    const secrets = secretsOf(url);
+    provider.answers["/token"] = () =>
+      Response.json({ error: leaks[1], access_token: leaks[0] }, { status: 400 });
+    const { status, line } = await loggedInProduction(url);
+    expect(status).toBe(502);
+    expect(JSON.parse(line)).toMatchObject({
+      level: "error",
+      message: "A sign-in failed",
+      error: { message: expect.stringContaining("Sign-in with corp failed") },
+    });
+    for (const secret of secrets) expect(line).not.toContain(secret);
+  });
+
+  it("logs what onSignIn throws whole, with its cause", async () => {
+    class Accounts {
+      handle(): never {
+        throw new Error("No users", { cause: new Error("connect ECONNREFUSED") });
+      }
+    }
+    app = appWith({ onSignIn: singleton(Accounts) });
+    const url = await browser.toCallback("/api/auth/corp");
+    const secrets = secretsOf(url);
+    const { status, line } = await loggedInProduction(url);
+    expect(status).toBe(500);
+    expect(JSON.parse(line).error).toMatchObject({
+      name: "Error",
+      message: "No users",
+      stack: expect.stringContaining("No users"),
+      cause: { message: "connect ECONNREFUSED" },
+    });
+    for (const secret of secrets) expect(line).not.toContain(secret);
   });
 
   it("GitHub's API fails or changes", async () => {
@@ -888,10 +956,8 @@ describe("provider answers", () => {
       throw new TypeError(`Bearer ${ACCESS_TOKEN}`, { cause });
     };
     await expectRefusal(await browser.signIn("/api/auth/github"), 502, "EXP2008");
-    const errors = logged.filter((entry): entry is Error => entry instanceof Error);
-    expect(errors[1].cause).toBe("TypeError ECONNRESET");
-    for (const error of errors)
-      expect(`${error.stack} ${String(error.cause)}`).not.toContain(ACCESS_TOKEN);
+    expect(logText()).toContain("TypeError ECONNRESET");
+    expect(logText()).not.toContain(ACCESS_TOKEN);
   });
 
   it("L2: does not send the token over http, for a provider of the application's own", async () => {
@@ -1103,7 +1169,7 @@ describe("onSignIn", () => {
     }
     app = appWith({ onSignIn: singleton(Big) });
     await expectRefusal(await browser.signIn("/api/auth/corp"), 500, "EXP2002");
-    expect(String(logged[1])).toContain("Return less in details");
+    expect(logText()).toContain("Return less in details");
   });
 });
 

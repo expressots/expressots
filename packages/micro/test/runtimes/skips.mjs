@@ -11,14 +11,10 @@ export const SKIPS = {
       "Bun's fetch() accepts the light request and sends its method, headers and body, so there is no error to explain; the test's route then calls itself without end.",
     "leave the same words from the application's own code as they are":
       "The test expects V8's words for reading a property of undefined; JavaScriptCore has its own.",
-    "does not wait for a connection that has sent nothing, and says nothing when idle":
-      "Bun closes idle sockets a moment after closeIdleConnections(), Node at once, so an idle server still prints that it finishes requests. It does stop at once, with status 0.",
     "adds headers to a value, and leaves a WebSocket handshake as it is":
       "WebSocketPair exists on Cloudflare Workers only.",
   },
   deno: {
-    "say what to do instead when the request goes to fetch() as it is":
-      "Deno's fetch() refuses the light request, as Node's does, in words src/node/light.ts does not know, so the error does not name the fix.",
     "behave as the real ones do: append after an empty value":
       'Deno drops an empty first value when its Headers are iterated: "" then "b" gives "b", where the Fetch standard and Deno\'s own get() give ", b".',
     "hold the same after any sequence of calls, wherever the response becomes a real one":

@@ -76,8 +76,8 @@ export function adapterHooks(request: Request): AdapterRequest | undefined {
 /**
  * The address of the client that sent a request, as `ctx.clientAddress` has
  * it, where there is only the request: in a v5 handler, guard, interceptor or
- * authenticator. `undefined` for a request `serve()` or `toNodeHandler()`
- * did not make, such as a copy or one a test builds.
+ * authenticator. Under `createTestApp(app)` it is 127.0.0.1. `undefined` for a
+ * request none of them made, such as a copy, or one passed to `app.handler()`.
  *
  * @example
  * ```typescript
