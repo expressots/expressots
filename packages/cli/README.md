@@ -84,7 +84,7 @@ fails the check; a well-formed wrong value passes.
 `check` also reads the source files for controllers (`@controller()` and
 `defineController()`) that no module of the application lists, also in a file
 nobody imports: their routes answer 404. It names each with its file and the fix,
-under `warnings` with `--json`. The check still passes, since the project may hold
+with the code `EXP4002`, and under `warnings` with `--json`. The check still passes, since the project may hold
 another application. Test files and controllers still on v4 are left out.
 
 ### Names of generated classes

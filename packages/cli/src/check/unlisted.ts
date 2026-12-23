@@ -31,6 +31,8 @@ export interface SourceController {
 
 /** What `check` reports without failing. */
 export interface CheckWarning {
+	/** As in the list of framework errors, where the warning has one. */
+	code?: "EXP4002";
 	summary: string;
 	why: string;
 	fix: string;
@@ -239,6 +241,7 @@ export function unlistedWarning(
 	const names = controllers.map((one) => one.name).join(", ");
 	const isOne = controllers.length === 1;
 	return {
+		code: "EXP4002",
 		summary: `${names} ${isOne ? "is" : "are"} in no module of this application, so ${isOne ? "its" : "their"} routes answer 404.`,
 		why: "A warning, not a failure: the project may hold another application that lists what this one does not.",
 		fix: `Add ${isOne ? names : "each"} to a createModule([...]), and that module to createApp([...]).`,

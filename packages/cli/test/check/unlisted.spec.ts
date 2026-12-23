@@ -162,6 +162,7 @@ describe("unlistedWarning", () => {
 		expect(unlistedWarning([])).toBeUndefined();
 		const controllers = [{ name: "Report", file: "src/r.ts", line: 3 }];
 		expect(unlistedWarning(controllers)).toEqual({
+			code: "EXP4002",
 			summary:
 				"Report is in no module of this application, so its routes answer 404.",
 			why: expect.stringContaining("not a failure"),
