@@ -22,6 +22,8 @@ const SUITES = [
   "test/behaviour-node.spec.ts",
   "src/node/node.spec.ts",
   "src/node/light-headers.spec.ts",
+  "src/node/light-url.spec.ts",
+  "src/node/request-headers.spec.ts",
   "src/node/standard.spec.ts",
   "src/node/fallback.spec.ts",
   "src/node/shutdown.spec.ts",

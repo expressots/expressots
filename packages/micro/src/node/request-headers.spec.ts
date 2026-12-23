@@ -42,6 +42,7 @@ const RECORDS: Array<Record_> = [
   { "x-line": "a\r\nb: c", authorization: "Bearer x" },
   { "x-end": "a\r\n", authorization: "Bearer x" },
   { "x-wide": "日本" },
+  { "x-tabbed": "\ta\t", "x-only": " \t ", "x-nbsp": "\u00a0a\u00a0", constructor: "x" },
   { ":method": "GET", authorization: "Bearer x" },
 ];
 const NAMES = [
@@ -56,7 +57,18 @@ const NAMES = [
     "x-nul",
     "x-line",
   ],
-  ...["x-end", "x-wide", "none", "constructor", "toString", "__proto__", "hasOwnProperty"],
+  ...[
+    "x-end",
+    "x-wide",
+    "x-tabbed",
+    "x-only",
+    "x-nbsp",
+    "none",
+    "constructor",
+    "toString",
+    "__proto__",
+    "hasOwnProperty",
+  ],
   ...["", " ", "a b", "a:b", ":method", "é", "a\n", "K", undefined, null, 1, {}, Symbol.iterator],
 ];
 

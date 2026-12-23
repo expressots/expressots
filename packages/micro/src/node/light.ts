@@ -29,7 +29,6 @@ import {
   headersOf,
   NAME,
   realHeaders as realRequestHeaders,
-  VALUE,
   type Method,
 } from "./light-headers.js";
 
@@ -374,6 +373,13 @@ forward(LightResponse.prototype, FetchResponse.prototype, (self) =>
   realResponse(self as LightResponse),
 );
 Object.defineProperty(LightResponse.prototype, Symbol.toStringTag, { value: "Response" });
+
+/**
+ * A value that is sent as it is: printable ASCII, no space at either end. A
+ * line break never matches. Text beyond ASCII would go out as UTF-8 when
+ * Node sends the head and a string body together, and not as Latin-1.
+ */
+const VALUE = /^(?:[!-~](?:[\t -~]*[!-~])?)?$/;
 
 /**
  * Names whose values are left to the real object: `append` joins cookies

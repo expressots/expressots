@@ -12,18 +12,14 @@ const REAL = Symbol("real");
 /** A header name: an HTTP token. */
 export const NAME = /^[\w!#$%&'*+.^`|~-]+$/;
 
-/**
- * A value that is given or sent as it is: printable ASCII, no space at either
- * end. A line break never matches. Text beyond ASCII would go out as UTF-8 when
- * Node sends the head and a string body together, and not as Latin-1.
- */
-export const VALUE = /^(?:[!-~](?:[\t -~]*[!-~])?)?$/;
-
 /** A method called with whatever arguments came, wrong ones too, so the errors are its own. */
 export type Method = (...args: Iterable<unknown> & Array<unknown>) => never;
 
-/** What `Headers` refuses in a value, or trims from its ends. */
+/** What `Headers` refuses in a value, unless it trims it from an end. */
 const REFUSED = /[\0\r\n\u0100-\uffff]/;
+
+/** The rest of what `Headers` trims, once {@link REFUSED} finds nothing. */
+const isSpace = (code: number): boolean => code === 32 || code === 9;
 
 /** Copy Node's parsed headers: a repeated header Node joins stays joined. */
 function copy(record: IncomingMessage["headers"]): Headers {
@@ -55,7 +51,13 @@ class LightRequestHeaders {
       const value = this[RECORD][name.toLowerCase()];
       if (value === undefined) return null;
       // Not a string: several cookies, or "constructor", which every object has.
-      if (typeof value === "string" && VALUE.test(value)) return value;
+      if (
+        typeof value === "string" &&
+        !isSpace(value.charCodeAt(0)) &&
+        !isSpace(value.charCodeAt(value.length - 1))
+      ) {
+        return value;
+      }
     }
     return (realHeaders(this).get as Method)(...arguments);
   }

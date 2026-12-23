@@ -12,12 +12,15 @@ const HREF = Symbol("href");
 const TARGET = Symbol("target");
 
 /**
- * An origin-form target the parser leaves alone: no segment starts with a
- * dot, encoded or not, so none is a dot segment, and every character is one
- * it neither encodes nor rewrites. `%` stays as it is, malformed or not. A
- * `?` with nothing after it is left to the parser, whose `search` is then "".
+ * What an origin-form target is left to the parser for: a character it
+ * encodes or rewrites, in the path or in the query, a segment that starts
+ * with a dot, encoded or not, as a dot segment does, and a `?` with nothing
+ * after it, whose `search` is "". `%` stays as it is, malformed or not.
  */
-const PLAIN = /^(?:\/(?!\.|%2e)[\w!$%&'()*+,.:;=@~-]*)+(?:\?[\w!$%&()*+,./:;=?@~-]+)?$/i;
+const FOR_PARSER = /[^\w!$%&()*+,./:;=?@~-]|\/(?:\.|%2e)|\?$/i;
+
+/** The parser is as fast for a longer target. */
+const LONGEST = 256;
 
 /** Hosts kept as known, per scheme. All are forgotten when there are more. */
 const MOST_HOSTS = 100;
@@ -94,7 +97,9 @@ export function urlReader(): (req: IncomingMessage) => URL {
     const host = req.headers.host ?? "localhost";
     const href = `${scheme}://${host}${target}`;
     const hosts = known[scheme];
-    if (hosts.has(host) && PLAIN.test(target)) return new LightUrl(href, target) as unknown as URL;
+    if (target.length <= LONGEST && hosts.has(host) && !FOR_PARSER.test(target)) {
+      return new LightUrl(href, target) as unknown as URL;
+    }
     const url = new URL(href);
     if (url.host === host) {
       if (hosts.size >= MOST_HOSTS) hosts.clear();

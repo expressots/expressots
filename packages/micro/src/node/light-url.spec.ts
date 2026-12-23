@@ -208,6 +208,17 @@ describe("a request's URL on Node", () => {
     }
   });
 
+  it("leaves a long target to the parser, which is as fast there", () => {
+    const read = urlReader();
+    read(request("/a", "a.test"));
+    for (const length of [255, 256, 257, 16_000]) {
+      const target = "/".padEnd(length, "a");
+      const url = read(request(target, "a.test"));
+      expect(isLight(url)).toBe(length <= 256);
+      expect(url.href).toBe(`http://a.test${target}`);
+    }
+  });
+
   it("goes on when more hosts come than it keeps", () => {
     const read = urlReader();
     for (let time = 0; time < 2; time++) {
