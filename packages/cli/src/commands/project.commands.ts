@@ -1,16 +1,18 @@
 import { spawn } from "child_process";
-import { promises as fs, readFileSync, existsSync, mkdirSync } from "fs";
+import {
+	promises as fs,
+	readFileSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	realpathSync,
+} from "fs";
 import os from "os";
 import path, { join } from "path";
 import chalk from "chalk";
 import { CommandModule } from "yargs";
 import { printError, printInfo, printSuccess } from "../utils/cli-ui";
-import {
-	runDockerCompose,
-	spawnDockerCompose,
-	warnOfOldModules,
-} from "../dev/compose";
-import { setUpLocalPackages } from "../dev/local-packages";
+import { runDockerCompose, spawnDockerCompose } from "../dev/compose";
 import Compiler from "../utils/compiler";
 import {
 	detectPackageManagerOrDefault,
@@ -650,6 +652,10 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 	const cwd = process.cwd();
 	const composeDevFile = join(cwd, "docker-compose.development.yml");
 	const dockerfileDevFile = join(cwd, "Dockerfile.development");
+	const dockerSetupFile = join(cwd, "docker-setup.js");
+	const dockerDepsDir = join(cwd, ".docker-deps");
+	const packageDockerJson = join(cwd, "package.docker.json");
+	const localPackages = hasLocalPackages(cwd);
 
 	// Check if Docker is running
 	if (!isDockerRunning()) {
@@ -783,8 +789,53 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 		console.log(chalk.gray("   (Bootstrap analysis skipped)"));
 	}
 
-	// Step 2: Copy the local packages that the image is built with
-	if (!setUpLocalPackages(cwd, options.build)) return;
+	// Step 2: Before the first build and every --build, run the docker-setup.js
+	// of a project with local packages, so that no image has an old copy. It
+	// makes package.docker.json and .docker-deps.
+	if (localPackages && existsSync(dockerSetupFile)) {
+		const needsSetup =
+			options.build ||
+			!existsSync(packageDockerJson) ||
+			!existsSync(dockerDepsDir) ||
+			isDirEmpty(dockerDepsDir);
+
+		if (needsSetup && !isInFolder(dockerSetupFile, cwd)) {
+			console.log(
+				chalk.yellow(
+					"⚠️  docker-setup.js leads out of the project, so it was not run. Run it yourself if you trust it: node docker-setup.js",
+				),
+			);
+		} else if (needsSetup) {
+			console.log(chalk.yellow("📦 Setting up local dependencies..."));
+			try {
+				const setupResult = safeSpawnSync(
+					process.execPath,
+					["docker-setup.js"],
+					{
+						cwd,
+						stdio: "inherit",
+						encoding: "utf-8",
+					},
+				);
+				if (setupResult.error) throw setupResult.error;
+				if (setupResult.status !== 0) {
+					throw new Error(`exited with code ${setupResult.status}`);
+				}
+				console.log();
+			} catch (error) {
+				console.log(
+					chalk.red("❌ Failed to setup local dependencies."),
+				);
+				console.log(
+					chalk.gray(
+						"   Fix the cause above, or see it again with: node docker-setup.js. If an older CLI wrote the script, delete it and run: expressots containerize docker development. Delete the script if your Dockerfile.development needs neither package.docker.json nor .docker-deps.",
+					),
+				);
+				process.exitCode = 1;
+				return;
+			}
+		}
+	}
 
 	// Step 3: Start the containers
 	console.log(chalk.yellow(`📄 Using docker-compose.development.yml`));
@@ -793,7 +844,6 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 
 	if (options.build) {
 		console.log(chalk.yellow("🔨 Rebuilding containers..."));
-		warnOfOldModules(composeDevFile);
 		args.push("--build");
 	}
 
@@ -845,6 +895,37 @@ function isDockerRunning(): boolean {
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	return !result.error && result.status === 0;
+}
+
+/** Whether a package of the project is a file or a folder of this machine. */
+function hasLocalPackages(cwd: string): boolean {
+	try {
+		const { dependencies, devDependencies } = JSON.parse(
+			readFileSync(join(cwd, "package.json"), "utf-8"),
+		);
+		return Object.values({ ...dependencies, ...devDependencies }).some(
+			(version) => /^(file|link):/.test(String(version)),
+		);
+	} catch {
+		return false;
+	}
+}
+
+/** Whether a file is in a folder, also after its links are followed. */
+function isInFolder(file: string, folder: string): boolean {
+	return realpathSync(file).startsWith(realpathSync(folder) + path.sep);
+}
+
+/**
+ * Check if directory is empty
+ */
+function isDirEmpty(dir: string): boolean {
+	try {
+		const files = readdirSync(dir);
+		return files.length === 0;
+	} catch {
+		return true;
+	}
 }
 
 /**

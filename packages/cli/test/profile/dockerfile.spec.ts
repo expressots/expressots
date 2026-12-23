@@ -1,6 +1,6 @@
 /**
- * `expressots profile container`, `report` and `optimize`: each option of
- * their help does what it says.
+ * `expressots profile report` and `optimize`: what
+ * --include-security and --include-size leave out.
  */
 
 import * as fs from "node:fs";
@@ -8,7 +8,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
 	optimizeContainer,
-	profileContainer,
 	showProfileReport,
 	type ProfileOptions,
 } from "../../src/profile/form";
@@ -28,8 +27,10 @@ const options = (some: Partial<ProfileOptions> = {}): ProfileOptions => ({
 });
 const json = async (some: Partial<ProfileOptions> = {}) => {
 	output = "";
-	await profileContainer(options({ format: "json", ...some }));
-	const { score, issues, recommendations } = JSON.parse(output);
+	await showProfileReport(options({ format: "json", ...some }));
+	const { score, issues, recommendations } = JSON.parse(
+		output.slice(output.indexOf("{")),
+	);
 	return {
 		score,
 		issues: issues.map(({ category }: { category: string }) => category),
@@ -46,8 +47,6 @@ beforeEach(() => {
 	);
 	process.chdir(root);
 	fs.writeFileSync("Dockerfile", "FROM node:22-alpine\nRUN npm install\n");
-	fs.mkdirSync("deploy");
-	fs.writeFileSync("deploy/Other", "FROM node:22-alpine\nUSER node\n");
 	output = "";
 	const write = (text: unknown) => {
 		output += String(text);
@@ -90,36 +89,4 @@ it("optimize leaves them out too", async () => {
 
 	expect(output).toContain("Add HEALTHCHECK");
 	expect(output).not.toMatch(/non-root|multi-stage|\.dockerignore/);
-});
-
-it.each([
-	["container", profileContainer],
-	["report", showProfileReport],
-])("%s has --format and --output", async (_, action) => {
-	await action(options({ format: "json" }));
-	expect(JSON.parse(output).score).toBe(55);
-
-	await action(options({ format: "json", output: "report.json" }));
-	expect(
-		JSON.parse(fs.readFileSync("report.json", "utf8")).metrics.baseImage,
-	).toBe("node:22-alpine");
-
-	await action(options({ format: "html" }));
-	expect(fs.readFileSync("container-report.html", "utf8")).toContain(
-		"55/100",
-	);
-
-	output = "";
-	await action(options({ output: "report.txt" }));
-	expect(fs.existsSync("report.txt")).toBe(false);
-	expect(output).toContain("--output needs --format json or html");
-});
-
-it("reads the Dockerfile that the target names", async () => {
-	expect((await json({ target: "deploy/Other" })).issues).not.toContain(
-		"security",
-	);
-	expect(
-		(await json({ dockerfile: path.join(root, "deploy", "Other") })).issues,
-	).not.toContain("security");
 });

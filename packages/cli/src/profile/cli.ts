@@ -23,12 +23,12 @@ const profileCommand = (): CommandModule<CommandModuleArgs, any> => {
 			});
 
 			yargs.positional("target", {
-				describe: "Image name for image, or the path of a Dockerfile",
+				describe: "Image name, for the action image",
 				type: "string",
 			});
 
 			yargs.option("dockerfile", {
-				describe: "Path to Dockerfile, where no target names it",
+				describe: "Path to Dockerfile",
 				type: "string",
 				alias: "f",
 				default: "Dockerfile",
@@ -36,40 +36,39 @@ const profileCommand = (): CommandModule<CommandModuleArgs, any> => {
 
 			yargs.option("format", {
 				choices: ["text", "json", "html"] as const,
-				describe: "Output format of container and report",
+				describe: "Output format of report",
 				type: "string",
 				default: "text",
 			});
 
 			yargs.option("severity", {
 				choices: ["low", "medium", "high", "critical"] as const,
-				describe: "Minimum severity to report",
+				describe: "Minimum severity shown by container and report",
 				type: "string",
 				default: "low",
 			});
 
 			yargs.option("auto-fix", {
-				describe:
-					"Apply safe optimizations to the Dockerfile (optimize)",
+				describe: "Automatically apply safe optimizations (optimize)",
 				type: "boolean",
 				default: false,
 			});
 
 			yargs.option("output", {
-				describe: "Output file of container and report",
+				describe: "Output file of report, with --format json or html",
 				type: "string",
 				alias: "o",
 			});
 
 			yargs.option("include-security", {
 				describe:
-					"Include security: weaknesses of an image, users of a Dockerfile",
+					"Include security issues, and the trivy scan of an image",
 				type: "boolean",
 				default: true,
 			});
 
 			yargs.option("include-size", {
-				describe: "Include size: of an image, and what adds to it",
+				describe: "Include size issues, and the size of an image",
 				type: "boolean",
 				default: true,
 			});

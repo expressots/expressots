@@ -1,4 +1,3 @@
-import { existsSync, readFileSync } from "fs";
 import { constants } from "os";
 import chalk from "chalk";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
@@ -41,26 +40,6 @@ function findCompose(
 	throw new Error(
 		"Neither `docker compose` nor `docker-compose` runs here. Install Docker Compose: https://docs.docker.com/compose/install/",
 	);
-}
-
-/**
- * Say that a rebuild does not show where a compose file has node_modules in a
- * volume of its own, as `containerize` wrote it: Compose hands the volume of
- * the old container, with the old packages, to the new one.
- */
-export function warnOfOldModules(composeFile: string): void {
-	if (
-		existsSync(composeFile) &&
-		/^\s*-\s*["']?\/app\/node_modules["']?\s*$/m.test(
-			readFileSync(composeFile, "utf-8"),
-		)
-	) {
-		console.log(
-			chalk.yellow(
-				'⚠️  The container keeps its old node_modules after a rebuild. Remove the line "- /app/node_modules" from the compose file: only src is mounted, so nothing needs it.',
-			),
-		);
-	}
 }
 
 /**

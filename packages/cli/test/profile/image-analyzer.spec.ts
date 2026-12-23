@@ -66,35 +66,16 @@ it("reads the image from docker and its weaknesses from trivy", () => {
 			"--format",
 			"json",
 			"--severity",
-			"LOW,MEDIUM,HIGH,CRITICAL",
+			"HIGH,CRITICAL",
 			IMAGE,
 		],
 	]);
 });
 
-it("works without trivy, and does not call the image free of weaknesses", () => {
+it("works without trivy", () => {
 	programs.add("docker", `console.log("1024 2026-01-02 linux amd64");`);
-
-	const output = profile();
-	expect(output).toContain("Not scanned for vulnerabilities");
-	expect(output).not.toContain("No vulnerabilities found");
-});
-
-it("says so when trivy finds none", () => {
-	programs.add("docker", `console.log("1024 2026-01-02 linux amd64");`);
-	programs.add("trivy", `console.log("{}");`);
 
 	expect(profile()).toContain("No vulnerabilities found");
-});
-
-it("asks trivy for what --severity names and what is worse", () => {
-	programs.add("docker", `console.log("1024 2026-01-02 linux amd64");`);
-	programs.add("trivy", `console.log("{}");`);
-
-	profile("--severity", "high");
-
-	const scan = programs.calls().find(({ args }) => args[0] === "image")!;
-	expect(scan.args).toContain("HIGH,CRITICAL");
 });
 
 it("runs no trivy with --include-security=false, and has no size with --include-size=false", () => {

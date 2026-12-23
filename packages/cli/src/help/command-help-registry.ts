@@ -82,7 +82,7 @@ const SPECS: CommandHelpSpec[] = [
 					o("--hours", "Running hours/month", "default: 720"),
 					o(
 						"--format",
-						"Format of container and report",
+						"Output format",
 						"text, json, markdown · default: text",
 					),
 					o("-o, --output", "Write output to a file"),
@@ -230,9 +230,7 @@ const SPECS: CommandHelpSpec[] = [
 			},
 			{
 				title: "Arguments",
-				entries: [
-					o("target", "Image name, or the path of a Dockerfile"),
-				],
+				entries: [o("target", "Image name, for the action image")],
 			},
 			{
 				title: "Options",
@@ -244,12 +242,12 @@ const SPECS: CommandHelpSpec[] = [
 					),
 					o(
 						"--format",
-						"Output format",
+						"Output format of report",
 						"text, json, html · default: text",
 					),
 					o(
 						"--severity",
-						"Minimum severity, also of an image's vulnerabilities",
+						"Minimum severity shown by container and report",
 						"low, medium, high, critical · default: low",
 					),
 					o(
@@ -257,15 +255,18 @@ const SPECS: CommandHelpSpec[] = [
 						"Apply safe optimizations (optimize)",
 						"default: false",
 					),
-					o("-o, --output", "File for --format json or html"),
+					o(
+						"-o, --output",
+						"File of report, for --format json or html",
+					),
 					o(
 						"--include-security",
-						"Security issues, and trivy's scan of an image",
+						"Security issues, and the trivy scan of an image",
 						"default: true",
 					),
 					o(
 						"--include-size",
-						"Size, and what adds to it",
+						"Size issues, and the size of an image",
 						"default: true",
 					),
 				],

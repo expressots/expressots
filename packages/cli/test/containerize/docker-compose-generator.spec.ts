@@ -97,6 +97,8 @@ describe("generateDockerCompose", () => {
 		);
 		expect(compose).toContain("dockerfile: Dockerfile.development");
 		expect(compose).toContain("./src:/app/src");
+		// Compose would keep the old packages in it after a rebuild
+		expect(compose).not.toContain("/app/node_modules");
 		expect(compose).toContain("9229:9229");
 		expect(compose).toContain("NODE_ENV=development");
 	});

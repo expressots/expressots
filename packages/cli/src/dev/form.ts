@@ -2,12 +2,7 @@ import fs from "fs";
 import path from "path";
 import chalk from "chalk";
 import { execSync } from "child_process";
-import {
-	runDockerCompose,
-	spawnDockerCompose,
-	warnOfOldModules,
-} from "./compose";
-import { setUpLocalPackages } from "./local-packages";
+import { runDockerCompose, spawnDockerCompose } from "./compose";
 
 export interface DevOptions {
 	container: boolean;
@@ -49,14 +44,11 @@ export async function startDevContainer(options: DevOptions): Promise<void> {
 
 	console.log(chalk.yellow(`📄 Using ${options.composeFile}`));
 
-	if (!setUpLocalPackages(cwd, options.build)) return;
-
 	// Build arguments
 	const args: string[] = ["-f", composeFile];
 
 	if (options.build) {
 		console.log(chalk.yellow("🔨 Building containers..."));
-		warnOfOldModules(composeFile);
 		runDockerCompose([...args, "build"], { cwd });
 	}
 

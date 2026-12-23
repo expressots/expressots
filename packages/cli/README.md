@@ -159,22 +159,19 @@ lacks, replaces no file, and lists what it created and kept; `container-dev`
 exits with 1 and names the command that creates them.
 
 In a project with local packages (`file:` or `link:`), `dev -c` runs its
-`docker-setup.js` before the first build and with every `-b`, as
-`container-dev start -c` does. The script makes `package.docker.json` and
-`.docker-deps`, from tarballs and from folders: of a folder it packs everything,
-also what git ignores, but `node_modules` and `.env` files. No script runs that is a
-link out of the project's folder.
+`docker-setup.js` before the first build and with every `-b`. The script makes
+`package.docker.json` and `.docker-deps`, from tarballs and from folders: of a folder
+it packs everything, also what git ignores, but `node_modules` and `.env` files. `dev`
+runs no script that is a link out of the project's folder.
 
 ### Checking a Dockerfile or an image
 
-`expressots profile container` (or `report`) scores a Dockerfile, `optimize` suggests
-changes, and `image <name>` reads a built image, with the vulnerabilities `trivy`
-finds when it is installed.
-
-- `--include-security=false` and `--include-size=false` leave those findings out, and
-  out of the score; for an image, the scan and the size.
-- `--severity` is the least severe finding shown, for an image too.
-- `--format json|html` and `--output <file>` are for `container` and `report`.
+`expressots profile container` scores a Dockerfile (`-f`), `report` gives the same as
+`--format json|html` too, to `--output <file>`, `optimize` suggests changes, and
+`image <name>` reads a built image. `--include-security=false` and
+`--include-size=false` leave those findings out, and out of the score; for an image,
+the `trivy` scan and the size. `--severity` is the least severe finding that
+`container` and `report` show.
 
 ### OpenAPI
 

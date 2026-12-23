@@ -1,5 +1,5 @@
 ---
-"@expressots/cli": patch
+"@expressots/cli": minor
 ---
 
 `expressots cicd init|generate` and `expressots migrate init|generate` keep the files that exist, as `containerize` does. Until now they replaced them: a `.github/workflows/ci.yml`, a `Jenkinsfile` or an edited `migrate.js` was lost.
