@@ -25,7 +25,7 @@ Each project maps to one guide or feature doc. Clone the repo, open the folder, 
 
 ## Requirements
 
-- Node.js `>= 20.18.0`
+- Node.js `>= 20.19.0`; 16-oauth-sign-in needs `^20.19.0 || >=22.9.0`
 - npm (or pnpm/yarn)
 - Optional: Docker for Postgres, Redis, and compose-based examples
 
