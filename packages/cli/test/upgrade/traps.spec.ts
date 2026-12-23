@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { UpgradeResult } from "../../src/upgrade/findings";
 import { Project } from "../../src/upgrade/project";
-import { roleRules } from "../../src/upgrade/roles";
+import { authRules, roleRules } from "../../src/upgrade/roles";
 import {
 	appWith,
 	FIXTURES,
@@ -31,6 +31,7 @@ const CALLERS: Record<string, Record<string, string>> = {
 	member: { "x-user": "ann" },
 	admin: { "x-user": "admin" },
 	"suspended admin": { "x-user": "eve" },
+	"locked member": { "x-user": "sue" },
 	"session only": { "x-session": "s1" },
 };
 /** What each path parameter is tried with. */
@@ -141,7 +142,7 @@ describe("every trap", () => {
 		);
 		expect([...refused].sort()).toEqual(
 			[
-				"agreed desk lounge orders pages reports same secret staff together twin typed vault",
+				"account agreed desk lounge orders pages reports same secret staff together twin typed vault",
 			].flatMap((names) => names.split(" ")),
 		);
 	});
@@ -153,6 +154,25 @@ describe("every trap", () => {
 			unnamed(asked, v4, after, { ...written.json, findings: [] }),
 		).not.toEqual([]);
 	});
+
+	/** A route may be named for another reason too, which would hide that its own is not. */
+	it.each([["locked member", "/api/account", 401, 200, "isAuthenticated()"]])(
+		"lets the %s into %s (%i, now %i) and says %s",
+		(caller, path, was, now, why) => {
+			const n = asked.findIndex(
+				(one) => one.caller === caller && one.path === path,
+			);
+			expect([v4[n].status, after[n].status]).toEqual([was, now]);
+			const route = `${asked[n].method} ${path}`;
+			expect(
+				written.json.findings.filter(
+					({ message }) =>
+						message.includes(why) &&
+						new RegExp(`${route}(?![\\w/])`).test(message),
+				),
+			).toHaveLength(1);
+		},
+	);
 
 	it("keeps on v4 what would answer another way, and nothing else", () => {
 		expect(written.status).toBe(1);
@@ -332,6 +352,47 @@ ${[...plain, ...more].map((code) => `	{ isInRole: ${code} },`).join("\n")}
 `,
 	});
 	const { found, rules } = roleRules(Project.open(root));
+	expect(found).toBe(plain.length + more.length);
+	expect(rules.map(({ code }) => code)).toEqual(more);
+});
+
+it("knows a look at who the caller is from a rule", () => {
+	const plain = [
+		"async () => true",
+		"async () => { return false; }",
+		"async () => Boolean(user.id)",
+		"async () => !!user.details",
+		'async () => user.id !== ""',
+		"() => Promise.resolve(user !== undefined)",
+		"known",
+	];
+	const more = [
+		"async () => Boolean(user.id) && !user.isSuspended",
+		"async () => user.isSuspended",
+		"async () => user.suspendedAt === null",
+		"async () => Boolean(user.activatedAt)",
+		"async () => Boolean(user.account)",
+		"async () => account !== undefined",
+		"async () => !user.id",
+		"async () => { if (user.isSuspended) return false; return true; }",
+		"async () => check(user)",
+	];
+	const root = project({
+		"src/app.ts": appWith("[]"),
+		"src/callers.ts": `class User {
+	id = ""; details = {}; isSuspended = false; suspendedAt: Date | null = null; activatedAt?: Date;
+	get account() { return this.isSuspended ? undefined : this.details; }
+}
+const user = new User();
+const account = user.isSuspended ? undefined : user;
+const check = (one: User) => !one.isSuspended;
+async function known() { return Boolean(user.id); }
+export const all = [
+${[...plain, ...more].map((code) => `	{ isAuthenticated: ${code} },`).join("\n")}
+];
+`,
+	});
+	const { found, rules } = authRules(Project.open(root));
 	expect(found).toBe(plain.length + more.length);
 	expect(rules.map(({ code }) => code)).toEqual(more);
 });

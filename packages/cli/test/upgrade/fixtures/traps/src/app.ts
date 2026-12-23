@@ -2,6 +2,7 @@ import { AppExpress, setupAuthorizationForExpress } from "@expressots/adapter-ex
 import { AppContainer } from "@expressots/core";
 import { HeaderAuthProvider } from "./header-auth.provider";
 import { deskKey, lounge, stamp, vault, workspace } from "./middleware";
+import { AccountModule } from "./traps/account";
 import { AgreedModule } from "./traps/agreed";
 import { DeskModule, LoungeModule } from "./traps/two-ways";
 import { OrderModule } from "./traps/orders";
@@ -19,6 +20,7 @@ import { VaultModule } from "./traps/vault";
 
 export class App extends AppExpress {
     private readonly container: AppContainer = this.configContainer([
+        AccountModule,
         AgreedModule,
         DeskModule,
         LoungeModule,

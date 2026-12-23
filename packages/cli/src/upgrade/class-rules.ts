@@ -36,6 +36,8 @@ export interface Route {
 	/** The controller, and the method it calls: `UserController.find`. */
 	owner: Class;
 	handler: string;
+	/** Whether `@RequireAuthentication()` asks `isAuthenticated()` there. */
+	asksCaller?: boolean;
 	/** Whether `@RequireRoles()`, or a guard that asks `isInRole()`, decides who gets in. */
 	asksRole?: boolean;
 	/** Whether it says `status: 204`, which its v4 code did not: see {@link ClassRules.keepsEmpty}. */
@@ -220,6 +222,7 @@ export class ClassRules {
 					handler,
 					saysEmpty: this.keepsEmpty(member, method),
 					isOpen: !this.chain.needsCaller(guards),
+					asksCaller: guards.some(({ kind }) => kind === "auth"),
 					asksRole:
 						/\bisInRole\b/.test(member.getText()) ||
 						guards.some(

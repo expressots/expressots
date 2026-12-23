@@ -31,7 +31,7 @@ import { ADAPTER, ProjectFiles } from "./project-files";
 import { oldMicro, Project, V4_MODULE } from "./project";
 import { type NewError, newErrors } from "./proof";
 import { Rewrite } from "./rewrite";
-import { roleRules } from "./roles";
+import { authRules, type PrincipalRules, roleRules } from "./roles";
 import { UpgradeError } from "./upgrade-error";
 import type { Listed } from "./mixed";
 import type { WritePlan } from "./write";
@@ -596,7 +596,7 @@ class Upgrade {
 		const who = guarded
 			? `The guards of ${p.name(guarded)}`
 			: `The routes of ${slice.name} that only a middleware kept closed (${opened.join(", ")})`;
-		const roles = this.roleRule([slice]);
+		const asked = this.principalRules([slice]);
 		report(
 			"blocked",
 			"auth-provider",
@@ -607,8 +607,8 @@ class Upgrade {
 			(v4
 				? `${who} need an authenticator, and ${p.name(v4)}.getUser() reads Express's request. It is never rewritten: a caller v4 treats as anonymous must not become a signed-in one.`
 				: `${who} need an authenticator, and the application names none.`) +
-				(roles ? ` ${roles.message}` : ""),
-			(roles ? `${roles.fix} ` : "") +
+				asked.map(({ message }) => ` ${message}`).join(""),
+			asked.map(({ fix }) => `${fix} `).join("") +
 				(guarded
 					? ""
 					: "If these are meant for everyone, take the middleware off their path in v4 first. Else: ") +
@@ -1323,33 +1323,61 @@ class Upgrade {
 	}
 
 	/**
-	 * What v4's `isInRole()` asks besides the list of roles, where a route
-	 * that moves depends on it. v5 compares the roles alone.
+	 * What v4's `isAuthenticated()` and `isInRole()` ask besides who the
+	 * caller is and the list of roles, where a route that moves depends on
+	 * it. v5 calls neither.
 	 */
-	private roleRule(
+	private principalRules(
 		moving: ReadonlyArray<Slice>,
-	): { node: TS.Node; message: string; fix: string } | undefined {
+	): Array<{ node: TS.Node; message: string; fix: string }> {
 		const { p } = this;
 		const { authProvider } = this.reading;
-		const routes = moving
-			.flatMap(({ routes }) => routes)
-			.filter(({ asksRole }) => asksRole);
-		if (!authProvider || routes.length === 0) return undefined;
-		const { found, rules } = roleRules(p);
-		if (found > 0 && rules.length === 0) return undefined;
-		const [rule, ...more] = rules;
-		const others = more
-			.map(({ node }) => ` and the one at ${this.at(node)}`)
-			.join("");
-		return {
-			node: rule?.node ?? authProvider,
-			message: `${
-				rule
-					? `v4's guards ask isInRole(), which is more than a look in the list of roles: \`${short(rule.code, 160)}\`${others}.`
-					: `v4's guards ask isInRole() of what ${p.name(authProvider)}.getUser() returns, and upgrade does not find its code.`
-			} v5 never calls it: requireRoles() compares the roles your Authenticator returns. It decides who gets into ${shownRoutes(routes)}.`,
-			fix: "Put the same rule in authenticate(): return only the roles isInRole() says yes to, so none for a caller it always refuses, as a suspended one.",
+		if (!authProvider) return [];
+		const routes = moving.flatMap(({ routes }) => routes);
+		const said = (
+			name: string,
+			plain: string,
+			{ found, rules }: PrincipalRules,
+			decided: ReadonlyArray<Route>,
+			v5: string,
+			fix: string,
+		) => {
+			if (decided.length === 0 || (found > 0 && rules.length === 0))
+				return [];
+			const [rule, ...more] = rules;
+			const others = more
+				.map(({ node }) => ` and the one at ${this.at(node)}`)
+				.join("");
+			return [
+				{
+					node: rule?.node ?? authProvider,
+					message: `${
+						rule
+							? `v4's guards ask ${name}(), which is more than ${plain}: \`${short(rule.code, 160)}\`${others}.`
+							: `v4's guards ask ${name}() of what ${p.name(authProvider)}.getUser() returns, and upgrade does not find its code.`
+					} v5 never calls it: ${v5} It decides who gets into ${shownRoutes(decided)}.`,
+					fix,
+				},
+			];
 		};
+		return [
+			...said(
+				"isAuthenticated",
+				"a look at who the caller is",
+				authRules(p),
+				routes.filter(({ asksCaller }) => asksCaller),
+				"requireAuth() lets in every caller your Authenticator returns.",
+				"Ask the same in authenticate(), and return undefined for a caller isAuthenticated() refuses. One returned with no roles is still signed in.",
+			),
+			...said(
+				"isInRole",
+				"a look in the list of roles",
+				roleRules(p),
+				routes.filter(({ asksRole }) => asksRole),
+				"requireRoles() compares the roles your Authenticator returns.",
+				"Put the same rule in authenticate(): return only the roles isInRole() says yes to. A caller with none is still signed in, so for one who must not get in at all, as a suspended one, return undefined.",
+			),
+		];
 	}
 
 	// ── Files next to the sources ──────────────────────────────────────
@@ -1636,15 +1664,10 @@ class Upgrade {
 				`v4 signs callers in with ${[...signsIn].join(", ")}, each on routes of its own. v5 has one Authenticator, so a caller of any kind it knows gets in where v4 asked for another: ${shownRoutes(closed)}.`,
 				"If they are one kind of caller, nothing to do. Else return a role for each kind from authenticate(), and put requireRoles() on the routes that are for one.",
 			);
-		const roles = this.authenticatorClass && this.roleRule(moving);
-		if (roles)
-			report(
-				"changed",
-				"auth-provider",
-				roles.node,
-				roles.message,
-				roles.fix,
-			);
+		for (const { node, message, fix } of this.authenticatorClass
+			? this.principalRules(moving)
+			: [])
+			report("changed", "auth-provider", node, message, fix);
 	}
 
 	/** What a project on both versions has to know. Once it is, only what still holds. */
