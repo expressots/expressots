@@ -8,6 +8,14 @@
     "test": {
       "dependsOn": ["^build", "build"]
     },
+    "@expressots/cli#test": {
+      "dependsOn": [
+        "^build",
+        "build",
+        "@expressots/core#build",
+        "@expressots/adapter-express#build"
+      ]
+    },
     "lint": {},
     "format": {}
   }
