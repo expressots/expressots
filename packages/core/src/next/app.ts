@@ -726,6 +726,8 @@ export function createApp<Env = unknown>(
       // Guards first: authenticate once, then each guard in order; the first
       // refusal answers, before the schemas say anything about the route.
       // No promise is made where the authenticator and the guards answer at once.
+      // Only `true` lets a caller through. What is no boolean is awaited, so
+      // that a promise of another realm or library counts for what it gives.
       const afterGuards = (
         ctx: RouteContext<Env>,
         input: RouteInput,
@@ -734,14 +736,14 @@ export function createApp<Env = unknown>(
       ): unknown => {
         for (let index = from; index < guards.length; index++) {
           const verdict = guards[index].check(context);
-          if (verdict instanceof Promise) {
-            return verdict.then((allowed) =>
-              allowed
-                ? afterGuards(ctx, input, context, index + 1)
-                : refusal(context, ctx.url.pathname, scheme),
-            );
-          }
-          if (!verdict) return refusal(context, ctx.url.pathname, scheme);
+          if (verdict === true) continue;
+          return verdict
+            ? Promise.resolve(verdict).then((allowed) =>
+                allowed === true
+                  ? afterGuards(ctx, input, context, index + 1)
+                  : refusal(context, ctx.url.pathname, scheme),
+              )
+            : refusal(context, ctx.url.pathname, scheme);
         }
         return checked(ctx, input);
       };

@@ -124,9 +124,9 @@ export const frameworkErrorCodes = {
     preview: true,
   },
   EXP3001: {
-    title: "Body type is unknown at runtime",
+    title: "Parameter is not validated",
     summary:
-      "Validation is on, but the build did not record the type of a handler's body, so the type's rules are not applied.",
+      "A validated decorator such as @validatedBody() names no schema and nothing else says what to check, or validation is on and the build did not record the type of a handler's body. The value is accepted unchecked.",
   },
   EXP3002: {
     title: "Validation package is not available",

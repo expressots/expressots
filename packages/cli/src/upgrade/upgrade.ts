@@ -25,13 +25,20 @@ import {
 	RULES_PAGE,
 	type UpgradeReport,
 } from "./findings";
+import { reaches, readsOnLoad } from "./env-order";
+import { whyAuth, ANY_CASE, REFUSE_FIRST } from "./express";
 import { LoadOrder } from "./load-order";
 import { dirname, join, relative } from "./paths";
 import { ADAPTER, ProjectFiles } from "./project-files";
 import { oldMicro, Project, V4_MODULE } from "./project";
 import { type NewError, newErrors } from "./proof";
 import { Rewrite } from "./rewrite";
-import { roleRules } from "./roles";
+import {
+	authRules,
+	type PrincipalRules,
+	refusesItself,
+	roleRules,
+} from "./roles";
 import { UpgradeError } from "./upgrade-error";
 import type { Listed } from "./mixed";
 import type { WritePlan } from "./write";
@@ -105,6 +112,7 @@ class Upgrade {
 	private readonly appClasses = new Set<Class>();
 	private readonly ownFiles: ProjectFiles;
 	private loadOrder?: LoadOrder;
+	private isCompared = false;
 	/** The routes of the modules on v5 already, by what `createApp()` compares. */
 	private served: ReadonlyMap<string, string> = new Map();
 
@@ -199,7 +207,19 @@ class Upgrade {
 					);
 			});
 		}
-		return started && found.includes(started) ? started : found[0];
+		if (started && found.includes(started)) return started;
+		// `class App extends BaseApp`, where that one extends AppExpress.
+		const base = found.find(
+			(one) => started && this.classes.bases(started).includes(one),
+		);
+		if (started && base) {
+			const [name, above] = [started, base].map((one) => p.name(one));
+			throw new UpgradeError(
+				`${this.at(started)} starts ${name}, which extends ${above}, and only ${above} extends AppExpress. upgrade reads the application from one class.`,
+				`Move the hooks and fields of ${above} into ${name}, those that ran by super first, and write class ${name} extends AppExpress. Then run upgrade again.`,
+			);
+		}
+		return found[0];
 	}
 
 	private read(app: Class): void {
@@ -216,6 +236,8 @@ class Upgrade {
 			prefix: reading.prefix,
 			authProvider: reading.authProvider,
 			authenticators: this.authenticators(),
+			hasCookies: reading.parsed.cookies,
+			inferred: this.inferred(app),
 		};
 		for (const slice of this.slices) this.close(slice, facts);
 		this.placeOrphans(facts);
@@ -260,8 +282,15 @@ class Upgrade {
 				files.add(file);
 				rules.checkAround(file, this.reporter(slice.name, slice));
 			}
-			this.authenticator(slice, rules, facts);
 		}
+		// Once the routes of every module are known.
+		for (const slice of this.slices)
+			this.authenticator(slice, rules, facts);
+		if (this.authenticatorClass)
+			rules.authenticatorBase(
+				this.authenticatorClass,
+				this.reporter("*"),
+			);
 		// One on a route has a finding of its own, which says what to do.
 		const { known } = reading.mistyped;
 		const names = reading.mistyped.names.filter(
@@ -277,6 +306,29 @@ class Upgrade {
 		this.served = this.servedRoutes();
 		this.unlistedControllers();
 		this.bodies(app);
+	}
+
+	/** Whether v4 validates a body by the class its type names. */
+	private inferred(app: Class): string {
+		const { p } = this;
+		const { ts } = p;
+		let call: TS.CallExpression | undefined;
+		p.walk(app, (node) => {
+			if (
+				ts.isCallExpression(node) &&
+				ts.isPropertyAccessExpression(node.expression) &&
+				node.expression.name.text === "addValidation"
+			)
+				call ??= node;
+		});
+		const options = call && p.literal(call.arguments[0]);
+		const isOff =
+			!call ||
+			(options as { autoDetection?: unknown } | undefined)
+				?.autoDetection === false;
+		if (isOff || !p.options.emitDecoratorMetadata)
+			return `v4 does not apply them here, since the decorator names no class and ${isOff ? "configureServices() has no this.Middleware.addValidation() that goes by types" : "emitDecoratorMetadata is off in tsconfig.json"}: a schema will refuse bodies v4 takes.`;
+		return "v4 applies them where the build emits the types: tsc does, with emitDecoratorMetadata, and tsx does not. Where it does not, a schema will refuse bodies v4 takes.";
 	}
 
 	/** v5 reads a route's body without being told; v4 has to be. */
@@ -596,7 +648,13 @@ class Upgrade {
 		const who = guarded
 			? `The guards of ${p.name(guarded)}`
 			: `The routes of ${slice.name} that only a middleware kept closed (${opened.join(", ")})`;
-		const roles = this.roleRule([slice]);
+		// The same for every module, so that the report says it once.
+		const asked =
+			this.principalRules([slice]).length > 0
+				? this.principalRules(
+						this.slices.filter(({ selected }) => selected),
+					)
+				: [];
 		report(
 			"blocked",
 			"auth-provider",
@@ -607,13 +665,14 @@ class Upgrade {
 			(v4
 				? `${who} need an authenticator, and ${p.name(v4)}.getUser() reads Express's request. It is never rewritten: a caller v4 treats as anonymous must not become a signed-in one.`
 				: `${who} need an authenticator, and the application names none.`) +
-				(roles ? ` ${roles.message}` : ""),
-			(roles ? `${roles.fix} ` : "") +
+				asked.map(({ message }) => ` ${message}`).join(""),
+			asked.map(({ fix }) => `${fix} `).join("") +
 				(guarded
 					? ""
 					: "If these are meant for everyone, take the middleware off their path in v4 first. Else: ") +
-				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp().',
+				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp(). Let it inject no v4 class with constructor parameters: until that class moves this is a type error, so write a copy without them, marked @provideSingleton() of v5.',
 		);
+		this.findings[this.findings.length - 1].about = who;
 	}
 
 	// ── Settling ───────────────────────────────────────────────────────
@@ -682,7 +741,11 @@ class Upgrade {
 				}
 				if (!stays(slice) && this.sharesWithApp(slice)) changed = true;
 			}
-			if (!changed && this.swaps()) changed = true;
+			// Also of modules something else blocks: it would only come later.
+			if (!changed && !this.isCompared) {
+				this.isCompared = changed = true;
+				this.swaps(this.slices.filter(({ selected }) => selected));
+			}
 		}
 	}
 
@@ -1000,10 +1063,118 @@ class Upgrade {
 				? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
 				: slice === "*"
 					? this.applicationFix(error)
-					: /\bundefined\b/.test(error.message)
-						? 'A query value, a header or a cookie may be missing, and its type now says so. Give it a value in the v4 code, as in @query("page") page = "1", or handle undefined.'
-						: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.",
+					: this.handlerFix(error),
 		);
+	}
+
+	/** What to change in a handler whose parameters v5 types another way. */
+	private handlerFix({ file, position }: NewError): string {
+		const { p } = this;
+		const { ts } = p;
+		let method: TS.MethodDeclaration | undefined;
+		p.walk(file, (node) => {
+			if (node.pos > position || position >= node.end) return false;
+			if (ts.isMethodDeclaration(node)) method = node;
+			return true;
+		});
+		const fixes: Array<string> = [];
+		const caller = method && this.castCaller(method, position);
+		if (caller) fixes.push(caller);
+		for (const parameter of method?.parameters ?? []) {
+			const [decorator] = p.v4(
+				parameter,
+				"principal",
+				"query",
+				"headers",
+				"cookies",
+			);
+			if (!decorator) continue;
+			const { origin, args } = decorator;
+			const name = parameter.name.getText();
+			const type = parameter.type?.getText();
+			const { checker } = p;
+			if (origin.name === "principal") {
+				const declared =
+					parameter.type &&
+					ts.isTypeReferenceNode(parameter.type) &&
+					p.origin(parameter.type.typeName);
+				if (!type || declared) continue;
+				fixes.push(
+					this.callerFix(
+						type,
+						checker.getTypeAtLocation(parameter),
+						parameter,
+						(principal) => `@principal() ${name}: ${principal}`,
+					),
+				);
+			} else if (args.length === 0)
+				fixes.push(
+					origin.name === "cookies"
+						? `Take each cookie by name: @cookies("sid") sid?: string.`
+						: `Nothing checks that every value of ${name} is ${short(type ?? "text")}. Give it a schema: @${origin.name === "query" ? "validatedQuery" : "validatedHeaders"}(schema).`,
+				);
+			else if (!parameter.initializer && !parameter.questionToken)
+				fixes.push(
+					`A query value, a header or a cookie may be missing, and its type now says so. Give ${name} a value in the v4 code, as in @query("page") page = "1", or declare it ${name}?: string and handle undefined.`,
+				);
+		}
+		return fixes.length > 0
+			? [...new Set(fixes)].join(" ")
+			: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.";
+	}
+
+	/** `context.principal as AppPrincipal`, or a variable of that type, in a guard. */
+	private castCaller(
+		method: TS.MethodDeclaration,
+		position: number,
+	): string | undefined {
+		const { p } = this;
+		const { ts, checker } = p;
+		let found: string | undefined;
+		p.walk(method, (node) => {
+			if (node.pos > position || position >= node.end) return false;
+			const [value, type] = ts.isAsExpression(node)
+				? [node.expression, node.type]
+				: ts.isVariableDeclaration(node)
+					? [node.initializer, node.type]
+					: [];
+			if (
+				value &&
+				type &&
+				/(^|\.)principal$/.test(p.unwrap(value).getText()) &&
+				!(ts.isTypeReferenceNode(type) && p.origin(type.typeName))
+			)
+				found = this.callerFix(
+					type.getText(),
+					checker.getTypeFromTypeNode(type),
+					node,
+					(principal) =>
+						ts.isAsExpression(node)
+							? `${value.getText()} as ${principal}`
+							: `${(node as TS.VariableDeclaration).name.getText()}: ${principal}`,
+				);
+			return true;
+		});
+		return found;
+	}
+
+	/** What a caller is declared as, where v5 gives no class of the project. */
+	private callerFix(
+		text: string,
+		type: TS.Type,
+		at: TS.Node,
+		write: (principal: string) => string,
+	): string {
+		const { checker } = this.p;
+		const details = type.getProperty("details");
+		const account =
+			details &&
+			checker.typeToString(
+				checker.getTypeOfSymbolAtLocation(details, at),
+			);
+		const isShort =
+			account !== undefined && !/^(any|unknown)$|^.{60}/.test(account);
+		return `v5's caller is no ${short(text)}: it has details, roles and isInRole(). Declare it ${write(`Principal<${isShort ? account : "Account"}>`)}, with Principal of "@expressots/core"${isShort ? "" : " and Account the type of its details"}.`;
 	}
 
 	/** An error that is no module's: which code to change depends on whose line it is. */
@@ -1097,6 +1268,30 @@ class Upgrade {
 		const provider = this.reading?.authProvider;
 		if (!this.slices.some(stays) || shared.length === 0 || !provider)
 			return false;
+		// A copy made for the authenticator, listed as other classes are.
+		const own = shared.filter(
+			(node) =>
+				slice.listed.has(node) &&
+				!this.slices.some(({ classes }) =>
+					[...classes].some(
+						(one) =>
+							!this.appClasses.has(one) &&
+							this.classes.related(one).includes(node),
+					),
+				),
+		);
+		if (own.length > 0) {
+			const names = listed(own.map((node) => p.name(node)));
+			const isOne = own.length === 1;
+			this.reporter(slice.name, slice)(
+				"blocked",
+				"shared-class",
+				own[0],
+				`${slice.name} lists ${names}, and only ${p.name(provider)}, v4's authenticator, uses ${isOne ? "it" : "them"}. ${isOne ? "It stays" : "They stay"} on v4 with ${p.name(provider)}, and the module cannot take ${isOne ? "it" : "them"} along.`,
+				`Take ${names} out of the list of ${slice.name}: v4 finds a class marked @provide() by its import.`,
+			);
+			return true;
+		}
 		const names = listed(shared.map((node) => p.name(node)));
 		const users = [...this.appClasses].filter(
 			(node) =>
@@ -1109,7 +1304,7 @@ class Upgrade {
 			"shared-class",
 			shared[0],
 			`${slice.name} shares ${names} with ${p.name(provider)}, v4's authenticator, which stays as long as a module does. Each version would make its own.`,
-			`Write ${names} once more under ${isOne ? "another name" : "other names"}, with @provide() of that name, and use the ${isOne ? "copy" : "copies"} in ${listed((users.length > 0 ? users : [provider]).map((node) => p.name(node)))}. Not if ${names} ${isOne ? "keeps" : "keep"} data both versions must see, such as revoked tokens: then clear every other finding, and all modules move at once.`,
+			`Write ${names} once more under ${isOne ? "another name" : "other names"}, with @provide() of that name, and use the ${isOne ? "copy" : "copies"} in ${listed((users.length > 0 ? users : [provider]).map((node) => p.name(node)))}. List ${isOne ? "it" : "them"} in no module: v4 finds ${isOne ? "it by its import" : "them by their imports"}. Not if ${names} ${isOne ? "keeps" : "keep"} data both versions must see, such as revoked tokens: then clear every other finding, and all modules move at once.`,
 		);
 		return true;
 	}
@@ -1160,9 +1355,8 @@ class Upgrade {
 	 * last, v5 the one listed first; where that is another one, a guarded
 	 * route could hide behind a public one, or the other way round.
 	 */
-	private swaps(): boolean {
+	private swaps(moving: ReadonlyArray<Slice>): void {
 		const { p } = this;
-		const moving = this.slices.filter((slice) => !stays(slice));
 		// As `createApp()` has them: by the lists.
 		const routes = moving.flatMap((slice) =>
 			[...slice.listed].flatMap((owner) =>
@@ -1276,7 +1470,6 @@ class Upgrade {
 				);
 			});
 		for (const report of found) report();
-		return found.length > 0;
 	}
 
 	/** What the modules on v5 already serve, as far as decorators say it. */
@@ -1323,33 +1516,61 @@ class Upgrade {
 	}
 
 	/**
-	 * What v4's `isInRole()` asks besides the list of roles, where a route
-	 * that moves depends on it. v5 compares the roles alone.
+	 * What v4's `isAuthenticated()` and `isInRole()` ask besides who the
+	 * caller is and the list of roles, where a route that moves depends on
+	 * it. v5 calls neither.
 	 */
-	private roleRule(
+	private principalRules(
 		moving: ReadonlyArray<Slice>,
-	): { node: TS.Node; message: string; fix: string } | undefined {
+	): Array<{ node: TS.Node; message: string; fix: string }> {
 		const { p } = this;
 		const { authProvider } = this.reading;
-		const routes = moving
-			.flatMap(({ routes }) => routes)
-			.filter(({ asksRole }) => asksRole);
-		if (!authProvider || routes.length === 0) return undefined;
-		const { found, rules } = roleRules(p);
-		if (found > 0 && rules.length === 0) return undefined;
-		const [rule, ...more] = rules;
-		const others = more
-			.map(({ node }) => ` and the one at ${this.at(node)}`)
-			.join("");
-		return {
-			node: rule?.node ?? authProvider,
-			message: `${
-				rule
-					? `v4's guards ask isInRole(), which is more than a look in the list of roles: \`${short(rule.code, 160)}\`${others}.`
-					: `v4's guards ask isInRole() of what ${p.name(authProvider)}.getUser() returns, and upgrade does not find its code.`
-			} v5 never calls it: requireRoles() compares the roles your Authenticator returns. It decides who gets into ${shownRoutes(routes)}.`,
-			fix: "Put the same rule in authenticate(): return only the roles isInRole() says yes to, so none for a caller it always refuses, as a suspended one.",
+		if (!authProvider) return [];
+		const routes = moving.flatMap(({ routes }) => routes);
+		const said = (
+			name: string,
+			plain: string,
+			{ found, rules }: PrincipalRules,
+			decided: ReadonlyArray<Route>,
+			v5: string,
+			fix: string,
+		) => {
+			if (decided.length === 0 || (found > 0 && rules.length === 0))
+				return [];
+			const [rule, ...more] = rules;
+			const others = more
+				.map(({ node }) => ` and the one at ${this.at(node)}`)
+				.join("");
+			return [
+				{
+					node: rule?.node ?? authProvider,
+					message: `${
+						rule
+							? `v4's guards ask ${name}(), which is more than ${plain}: \`${short(rule.code, 160)}\`${others}.`
+							: `v4's guards ask ${name}() of what ${p.name(authProvider)}.getUser() returns, and upgrade does not find its code.`
+					} v5 never calls it: ${v5} It decides who gets into ${shownRoutes(decided)}.`,
+					fix,
+				},
+			];
 		};
+		return [
+			...said(
+				"isAuthenticated",
+				"a look at who the caller is",
+				authRules(p),
+				routes.filter(({ asksCaller }) => asksCaller),
+				"requireAuth() lets in every caller your Authenticator returns.",
+				"Ask the same in authenticate(), and return undefined for a caller isAuthenticated() refuses. One returned with no roles is still signed in.",
+			),
+			...said(
+				"isInRole",
+				"a look in the list of roles",
+				roleRules(p),
+				routes.filter(({ asksRole }) => asksRole),
+				"requireRoles() compares the roles your Authenticator returns.",
+				"Put the same rule in authenticate(): return only the roles isInRole() says yes to. A caller with none is still signed in, so for one who must not get in at all, as a suspended one, return undefined.",
+			),
+		];
 	}
 
 	// ── Files next to the sources ──────────────────────────────────────
@@ -1361,6 +1582,8 @@ class Upgrade {
 			!this.isWhole && (this.edits.size > 0 || !!this.reading.v5);
 		if (isMixed && this.slices.length > 0) this.mixedState(app);
 		this.openings();
+		this.envOrder();
+		this.refusedEverywhere();
 		this.tests(app, isMixed);
 		const agents = join(p.root, "AGENTS.md");
 		if (existsSync(agents)) {
@@ -1387,6 +1610,57 @@ class Upgrade {
 				`${p.name(authProvider)} is v4's authenticator. Nothing uses it in v5, and it stays as it is.${this.authenticatorClass ? "" : " No route has a guard, so the application starts without one."}`,
 				`${this.authenticatorClass ? "" : "Before the first route that needs a caller, write a class that implements Authenticator and give it to createApp() as authenticate. "}Delete the class after the upgrade, with what only it used, and keep the types others import from its file. Then run upgrade --write once more: it takes what only v4 needed out of package.json and tsconfig.json.`,
 			);
+	}
+
+	/** v5 does not ask the `Authenticator` on a public route, and v4's `getUser()` could refuse a caller there. */
+	private refusedEverywhere(): void {
+		const { p, classes } = this;
+		const { authProvider, openings } = this.reading;
+		const getUser = authProvider && classes.method(authProvider, "getUser");
+		const refusal = getUser && refusesItself(p, getUser);
+		if (!refusal) return;
+		const moving = this.slices.filter((slice) => !stays(slice));
+		const shown =
+			moving.length > 0
+				? moving
+				: this.slices.filter(({ selected }) => selected);
+		const closed = new Set(
+			openings
+				.filter(({ isAuth }) => isAuth)
+				.flatMap((opening) => this.behind(opening, shown)),
+		);
+		const open = shown
+			.flatMap(({ routes }) => routes)
+			.filter((route) => route.isOpen && !closed.has(route));
+		if (open.length === 0) return;
+		this.reporter("*")(
+			"changed",
+			"auth-provider",
+			refusal.node,
+			`${p.name(authProvider)}.getUser() ${refusal.how}: \`${short(refusal.node.getText(), 100)}\`. v4 calls it on every route, so it refuses that caller on open ones too. v5 does not call authenticate() on a route with public: true, so the caller gets into ${shownRoutes(open)}.`,
+			`In authenticate(), return undefined for that caller. If they must stay out of the open routes too, refuse them there, in the middleware of each: { public: true, middleware: [refuse] }, with const refuse: Middleware = (request, ctx, next) => isRefused(request) ? new Response(null, { status: 401, headers: { "www-authenticate": "Bearer", "cache-control": "no-store" } }) : next(), and Middleware of "@expressots/micro". For every route at once, name it in the middleware of createApp(), and leave the path out of what it asks. ${ANY_CASE}`,
+		);
+	}
+
+	/** What finds other variables, once `main.ts` loads `.env` before the application. */
+	private envOrder(): void {
+		const { p } = this;
+		const { start } = this.reading;
+		if (!start?.env || this.slices.length === 0) return;
+		this.loadOrder ??= new LoadOrder(p);
+		const routes = this.slices.flatMap(({ routes }) => routes);
+		for (const node of readsOnLoad(p, this.loadOrder.files, start.env)) {
+			const reached = routes.filter(
+				({ runs }) => runs && reaches(p, runs, node),
+			);
+			this.reporter(undefined)(
+				"changed",
+				"env-order",
+				node,
+				`This reads process.env while its file is loaded. v4 loads the files before loadEnvSync(), so it saw the shell's variables alone; v5 loads .env first, and it will see those of .env too.${reached.length > 0 ? ` The code of these routes, or a guard of theirs, uses it: ${shownRoutes(reached)}.` : ""}`,
+				"Look up what .env says for it. If v4's value is the right one, above all where it keeps callers out, take the variable out of .env or write the value in the code.",
+			);
+		}
 	}
 
 	/** Tests start one of the two, and what they set for it may come too late. */
@@ -1564,15 +1838,27 @@ class Upgrade {
 				? this.slices.filter((slice) => !stays(slice))
 				: [];
 		const report = this.reporter("*");
+		// requireAuth() stands in for the middleware there: not open to anyone.
+		const behindAuth = new Set(
+			openings
+				.filter(({ isAuth }) => isAuth)
+				.flatMap((opening) => this.behind(opening, moving)),
+		);
 		const signsIn = new Set(
-			openings.filter(({ isAuth }) => isAuth).map(({ name }) => name),
+			openings
+				.filter(({ isAuth, isGate }) => isAuth && !isGate)
+				.map(({ name }) => name),
 		);
 		if (authProvider && signsIn.size > 0)
 			signsIn.add(this.p.name(authProvider));
 		for (const opening of openings) {
-			const { isAuth, node, shown, path } = opening;
+			const { isAuth, isGate, node, shown, path } = opening;
 			const routes = this.behind(opening, moving);
-			const open = routes.filter(({ isOpen }) => isOpen);
+			const open = routes.filter(
+				(route) =>
+					route.isOpen &&
+					(isAuth || !isClosed || !behindAuth.has(route)),
+			);
 			const guarded = routes.filter(({ isOpen }) => !isOpen);
 			if (!isAuth) {
 				if (routes.length === 0) continue;
@@ -1587,15 +1873,15 @@ class Upgrade {
 							? "Every route that moves loses it."
 							: `These routes lose it: ${shownRoutes(routes)}.`,
 						open.length > 0 &&
-							`Open to anyone in v5${this.authenticates ? ", with public: true" : ""}: ${path !== undefined && guarded.length === 0 ? "all of them" : shownRoutes(open)}.`,
+							`Open to anyone in v5${this.authenticates ? ", with public: true" : ""}: ${path !== undefined && open.length === routes.length ? "all of them" : shownRoutes(open)}.`,
 					]
 						.filter(Boolean)
 						.join(" "),
-					"If it refused anyone, do that in a guard of these routes before you deploy.",
+					`If it refused anyone, or changed what a handler reads, as a header it deletes or a tenant it sets, do that before you deploy ${REFUSE_FIRST}. v5 hands the handler the request as the client sent it.`,
 				);
 				continue;
 			}
-			const lost = `This goes: ${shown}. It looks like authentication, and v5 does not run it.`;
+			const lost = `This goes: ${shown}. ${isGate ? whyAuth([opening]) : "It looks like authentication"}, and v5 does not run it.`;
 			const own =
 				guarded.length > 0 &&
 				`These keep the guards they have, and lose what else it checked: ${shownRoutes(guarded)}.`;
@@ -1623,11 +1909,13 @@ class Upgrade {
 				]
 					.filter(Boolean)
 					.join(" "),
-				"Check that your Authenticator knows the callers this middleware let through, and no others. Write public: true on a route that is for everyone, as a sign-in.",
+				`${isGate ? `What it refuses besides, refuse ${REFUSE_FIRST}. ${ANY_CASE} ` : ""}Check that your Authenticator knows the callers this middleware let through, and no others. Write public: true on a route that is for everyone, as a sign-in.`,
 			);
 		}
 		const closed = this.closedBy(moving);
-		const [first] = openings.filter(({ isAuth }) => isAuth);
+		const [first] = openings.filter(
+			({ isAuth, isGate }) => isAuth && !isGate,
+		);
 		if (isClosed && signsIn.size > 1 && closed.length > 0)
 			report(
 				"changed",
@@ -1636,15 +1924,10 @@ class Upgrade {
 				`v4 signs callers in with ${[...signsIn].join(", ")}, each on routes of its own. v5 has one Authenticator, so a caller of any kind it knows gets in where v4 asked for another: ${shownRoutes(closed)}.`,
 				"If they are one kind of caller, nothing to do. Else return a role for each kind from authenticate(), and put requireRoles() on the routes that are for one.",
 			);
-		const roles = this.authenticatorClass && this.roleRule(moving);
-		if (roles)
-			report(
-				"changed",
-				"auth-provider",
-				roles.node,
-				roles.message,
-				roles.fix,
-			);
+		for (const { node, message, fix } of this.authenticatorClass
+			? this.principalRules(moving)
+			: [])
+			report("changed", "auth-provider", node, message, fix);
 	}
 
 	/** What a project on both versions has to know. Once it is, only what still holds. */
@@ -1837,7 +2120,12 @@ class Upgrade {
 
 	/** Facts of the result that ask for nothing. */
 	private notes(): Array<string> {
-		const { keeps } = this;
+		const keeps = [...this.keeps];
+		// Nobody can tell before: the rewrite needs what the rules make sure of.
+		if (this.slices.some(({ selected, blocked }) => selected && blocked))
+			keeps.unshift(
+				"More may follow for a blocked module: a type-error, since it is rewritten and compiled only once nothing else blocks it, and what is said of the routes that move.",
+			);
 		if (this.edits.size === 0) return keeps;
 		const empty = this.slices
 			.filter((slice) => !stays(slice))

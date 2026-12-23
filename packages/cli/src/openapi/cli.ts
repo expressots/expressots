@@ -12,8 +12,8 @@
 import chalk from "chalk";
 import type { Argv, CommandModule } from "yargs";
 import ora from "ora";
-import { existsSync } from "fs";
-import { resolve } from "path";
+import { existsSync, readdirSync } from "fs";
+import { join, resolve } from "path";
 import { BUNDLE_VERSION } from "../cli";
 import Compiler from "../utils/compiler";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
@@ -37,6 +37,21 @@ function isStudioInstalled(): boolean {
 	try {
 		return existsSync(
 			resolve(process.cwd(), "node_modules/@expressots/studio"),
+		);
+	} catch {
+		return false;
+	}
+}
+
+/** Whether the folder, or one in it, holds a file the scanner reads. */
+function hasSource(folder: string): boolean {
+	try {
+		return readdirSync(folder, { withFileTypes: true }).some((entry) =>
+			entry.isDirectory()
+				? entry.name !== "node_modules" &&
+					hasSource(join(folder, entry.name))
+				: /\.[jt]s$/.test(entry.name) &&
+					!/\.(spec|test|d)\.ts$/.test(entry.name),
 		);
 	} catch {
 		return false;
@@ -124,6 +139,16 @@ function runEmit(options: OpenApiYargsOptions): Promise<void> {
 }
 
 async function openApiHandler(options: OpenApiYargsOptions): Promise<void> {
+	// Before Studio is installed: without an application the scanner would
+	// write a document with no routes, and a drift check could pass.
+	const src = options.src ?? "./src";
+	if (!hasSource(resolve(process.cwd(), src))) {
+		console.error(
+			`${chalk.red(`No document written: there is no application here, ${src} ${existsSync(src) ? "has no source file" : "does not exist"}.`)}\n  Fix: run expressots openapi in the folder of your application, or name its source folder with --src <folder>.`,
+		);
+		process.exit(1);
+	}
+
 	if (!isStudioInstalled()) {
 		console.log(
 			chalk.yellow(

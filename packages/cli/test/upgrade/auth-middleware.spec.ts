@@ -6,7 +6,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { looksLikeAuth } from "../../src/upgrade/express";
+import { answersItself } from "../../src/upgrade/answers-itself";
 import type { Finding } from "../../src/upgrade/findings";
+import { Project } from "../../src/upgrade/project";
 import { appWith, project, removeProjects, run } from "./project";
 import { answers, build, cli, committed } from "./running";
 
@@ -139,6 +141,131 @@ it.each([
 	expect(finding.fix).toContain("guards: [requireAuth()]");
 	expect(finding.fix).toContain(`--without ${name}.`);
 	expect(finding.fix).not.toContain("proxy");
+});
+
+/** The body of (req, res, next), and whether some way through it does not call next(). */
+const BODIES: Array<[string, boolean]> = [
+	["next();", false],
+	["console.log(req.url); return next();", false],
+	['res.on("finish", () => console.log(1)); next();', false],
+	["req.user ? next() : next();", false],
+	["if (req.user) req.seen = true; next();", false],
+	["if (req.user) next(); else next();", false],
+	["try { req.a = 1; next(); } catch { next(); }", false],
+	["try { if (req.a) return; } finally { next(); }", false],
+	["setTimeout(next, 1);", false],
+	["load(req, () => next());", false],
+	["load(req).then(() => next()).catch(next);", false],
+	["pass(req, res, next);", false],
+	["for (const one of req.all) req.b = one; next();", false],
+	["switch (req.a) { case 1: next(); break; default: next(); }", false],
+	["", true],
+	["res.end();", true],
+	["if (req.user) next();", true],
+	["if (!req.user) return res.sendStatus(404); next();", true],
+	["if (!req.user) return next(new Error()); next();", true],
+	["if (!req.user) throw new Error(); next();", true],
+	['return req.user ? next() : res.redirect("/");', true],
+	["req.user && next();", true],
+	["load(req, (error) => { if (error) return res.end(); next(); });", true],
+	["try { check(req); next(); } catch (error) { next(error); }", true],
+	["stop(req, res, next);", true],
+	["for (const one of req.all) if (one.bad) return res.end(); next();", true],
+	["switch (req.a) { case 1: next(); break; }", true],
+	["const go = () => next();", true],
+];
+/** What is declared, what is added, and whether that can answer itself. */
+const FORMS: Array<[string, string, string, boolean]> = [
+	[
+		"a const",
+		"const one = (req: any, res: any, next: any) => res.end();",
+		"one",
+		true,
+	],
+	[
+		"a function that makes it",
+		"const make = (n: number) => (req: any, res: any, next: any) => { next(); };",
+		"make(1)",
+		false,
+	],
+	[
+		"one that answers",
+		"function make() { return (req: any, res: any, next: any) => { res.end(); }; }",
+		"make()",
+		true,
+	],
+	[
+		"a class",
+		"class Gate { use(req: any, res: any, next: any) { if (req.a) next(); } }",
+		"new Gate()",
+		true,
+	],
+	[
+		"a class that passes",
+		"class Mark { use(req: any, res: any, next: any) { next(); } }",
+		"Mark",
+		false,
+	],
+	[
+		"an endpoint",
+		"const health = (req: any, res: any) => res.json({ ok: true });",
+		"health",
+		true,
+	],
+	["a package's", "", "plain()", false],
+	[
+		"one a package wraps",
+		"const one = (req: any, res: any, next: any) => res.end();",
+		"plain(one)",
+		true,
+	],
+	[
+		"an error handler",
+		"const failed = (error: any, req: any, res: any, next: any) => res.end();",
+		"failed",
+		false,
+	],
+];
+
+it("reads whether middleware can answer a request itself", () => {
+	const root = project({
+		"src/app.ts": appWith("[]"),
+		"src/packages.d.ts":
+			'declare module "plain" { const plain: any; export default plain; }\n',
+		"src/all.ts": `import plain from "plain";
+const load = (req: any, then?: any): any => undefined;
+const check = load;
+const pass = (_a: any, _b: any, go: any) => go();
+const stop = (_a: any, res: any, _go: any) => res.end();
+export const all = [
+${BODIES.map(([code]) => `	(req: any, res: any, next: any) => { ${code} },`).join("\n")}
+];
+void [load, check, pass, stop, plain];
+${FORMS.map(([, declared, given], n) => `namespace N${n} { ${declared} export const all = [${given}]; }`).join("\n")}
+`,
+	});
+	const p = Project.open(root);
+	const found: Array<boolean> = [];
+	p.walk(
+		p.files.find((one) => p.path(one) === "src/all.ts")!,
+		(node) => {
+			if (
+				p.ts.isVariableDeclaration(node) &&
+				node.name.getText() === "all" &&
+				p.ts.isArrayLiteralExpression(node.initializer!)
+			)
+				found.push(
+					...node.initializer.elements.map((one) =>
+						answersItself(p, one),
+					),
+				);
+		},
+	);
+	const expected = [
+		...BODIES,
+		...FORMS.map(([name, , , is]) => [name, is] as const),
+	];
+	expect(expected.map(([name], n) => [name, found[n]])).toEqual(expected);
 });
 
 it("keeps the usual advice for others, and tells them apart in one call", () => {

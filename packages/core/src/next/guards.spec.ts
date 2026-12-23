@@ -378,6 +378,80 @@ describe("v5 guards and the principal", () => {
   });
 });
 
+describe("a guard's verdict", () => {
+  // As a check typed `any` gives it: the compiler refuses these otherwise.
+  const giving = (verdict: () => unknown): Guard => ({
+    name: "giving",
+    check: verdict as Guard["check"],
+  });
+  /** A promise of another library or realm: not an instance of this `Promise`. */
+  const thenable = (value: unknown): unknown => ({
+    then: (resolve: (value: unknown) => void) => resolve(value),
+  });
+  const places: Array<[string, (guard: Guard) => ReadonlyArray<Guard>]> = [
+    ["alone", (guard) => [guard]],
+    ["first in a list", (guard) => [guard, requireAuth()]],
+    ["last in a list", (guard) => [requireAuth(), guard]],
+    ["in combineGuards()", (guard) => [combineGuards(requireAuth(), guard)]],
+    ["in anyGuards()", (guard) => [anyGuards(requireRoles("nobody"), guard)]],
+  ];
+  const statusOf = async (
+    guards: ReadonlyArray<Guard>,
+    token?: string,
+  ): Promise<number> => {
+    let ran = false;
+    const Things = defineController("/things", {
+      name: "Things",
+      routes: (route) => ({
+        list: route.GET("/", { guards }, () => {
+          ran = true;
+          return "ok";
+        }),
+      }),
+    });
+    const app = createApp(createModule([Things], { name: "Root" }), {
+      authenticate: TokenAuth,
+    });
+    const { status } = await call(app, "/things", as(token));
+    expect(ran).toBe(status === 200);
+    return status;
+  };
+
+  describe.each(places)("%s", (_place, listOf) => {
+    it.each<[string, () => unknown]>([
+      ["false", () => false],
+      ["a promise of false", async () => false],
+      ["undefined", () => undefined],
+      ["{ allowed: false }", () => ({ allowed: false })],
+      ["{ allowed: true }", () => ({ allowed: true })],
+      ["1", () => 1],
+      ['"yes"', () => "yes"],
+      ["a promise of an object", async () => ({ allowed: false })],
+      ["a promise of 1", async () => 1],
+      ["a thenable of false", () => thenable(false)],
+      ["a thenable of an object", () => thenable({ allowed: false })],
+    ])("refuses %s", async (_name, verdict) => {
+      const guards = listOf(giving(verdict));
+      expect(await statusOf(guards, "token-ada")).toBe(403);
+      expect(await statusOf(guards)).toBe(401);
+    });
+
+    it.each<[string, () => unknown]>([
+      ["true", () => true],
+      ["a promise of true", async () => true],
+      ["a thenable of true", () => thenable(true)],
+    ])("lets %s through", async (_name, verdict) => {
+      expect(await statusOf(listOf(giving(verdict)), "token-ada")).toBe(200);
+    });
+  });
+
+  it("refuses an object from the application's guards, and leaves a public route open", async () => {
+    const app = appOf({ guards: [giving(() => ({ allowed: false }))] });
+    expect((await call(app, "/users/open", as("token-ada"))).status).toBe(403);
+    expect((await call(app, "/users/health")).status).toBe(200);
+  });
+});
+
 describe("v5 interceptors", () => {
   it("run around the handler in order, see the route and the principal, and can change the result", async () => {
     const order: Array<string> = [];

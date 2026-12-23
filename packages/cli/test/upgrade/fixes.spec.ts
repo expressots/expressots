@@ -203,7 +203,7 @@ const limiter = limits({ windowMs, limit: 1000 });
 		// The two findings about one class say one thing.
 		const shared = found(findings, "shared-class");
 		expect(shared.fix).toBe(
-			"Write Tokens once more under another name, with @provide() of that name, and use the copy in HeaderAuth. Not if Tokens keeps data both versions must see, such as revoked tokens: then clear every other finding, and all modules move at once. Then run upgrade again.",
+			"Write Tokens once more under another name, with @provide() of that name, and use the copy in HeaderAuth. List it in no module: v4 finds it by its import. Not if Tokens keeps data both versions must see, such as revoked tokens: then clear every other finding, and all modules move at once. Then run upgrade again.",
 		);
 		expect(found(findings, "auth-provider").fix).toContain(
 			"Do what the shared-class finding of AuthModule says",
@@ -352,7 +352,7 @@ describe("express-response", () => {
 		[
 			"a status and a header",
 			`res.status(201).set({ "X-Id": "7" }).json({ a: 1 });`,
-			`return new Response(JSON.stringify({ a: 1 }), { status: 201, headers: { "x-id": "7", "content-type": "application/json" } })`,
+			`return Response.json({ a: 1 }, { status: 201, headers: { "x-id": "7" } })`,
 		],
 		[
 			"a file",

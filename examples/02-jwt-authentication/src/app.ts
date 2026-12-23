@@ -31,10 +31,7 @@ export class App extends AppExpress {
 
         setupAuthorizationForExpress(
             this.container.Container,
-            {
-                enablePreloading: true,
-                enableCaching: true,
-            },
+            {},
             this.Middleware,
             JwtAuthProvider,
         );

@@ -4,6 +4,7 @@ import { ExceptionFilterRegistry } from "./exception-filter-registry.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import type {
   ExceptionContext,
+  ExceptionFilterMetadata,
   IExceptionFilter,
   IHttpContext,
 } from "./exception-filter.interface.js";
@@ -30,6 +31,62 @@ export type ExceptionFallback = (
   res: Response,
   next: NextFunction,
 ) => void;
+
+/** A filter class, as `@UseFilters()` takes it. */
+type FilterConstructor = new (...args: Array<unknown>) => IExceptionFilter;
+
+/** The rank of a filter that catches everything: after every named type. */
+const CATCHES_ALL = Number.MAX_SAFE_INTEGER;
+
+/**
+ * How closely the types a filter's `@Catch()` names fit an error: 0 for
+ * the error's own class, 1 for its parent, and so on. `Error`, which is
+ * what `@Catch()` with nothing named records, fits everything and comes
+ * last, and so does a class with no `@Catch()`. A class that extends a
+ * filter and has no `@Catch()` of its own catches what its parent names.
+ *
+ * It is the comparison `ExceptionFilterRegistry.getFilters()` makes for
+ * filters found globally: both follow the error's class up its parents.
+ *
+ * @returns The rank, or `undefined` when the filter does not name the error.
+ */
+function fitOf(filter: FilterConstructor, error: unknown): number | undefined {
+  const types = (
+    Reflect.getMetadata(
+      EXCEPTION_FILTER_METADATA_KEY.exceptionFilter,
+      filter,
+    ) as ExceptionFilterMetadata | undefined
+  )?.exceptionTypes as Array<unknown> | undefined;
+  if (!types) return CATCHES_ALL;
+
+  let distance = 0;
+  let type: unknown = (error as { constructor?: unknown } | null | undefined)
+    ?.constructor;
+  while (typeof type === "function" && type !== Error) {
+    if (types.includes(type)) return distance;
+    type = Object.getPrototypeOf(type);
+    distance++;
+  }
+  return types.includes(Error) ? CATCHES_ALL : undefined;
+}
+
+/**
+ * The filters of one place (a method, or a controller) that fit an error,
+ * the closest fit first. Filters that fit equally keep their order.
+ */
+function filtersThatFit(
+  filters: Array<FilterConstructor> | undefined,
+  error: unknown,
+): Array<FilterConstructor> {
+  if (!filters?.length) return [];
+  return filters
+    .map((filter) => ({ filter, fit: fitOf(filter, error) }))
+    .filter((one): one is { filter: FilterConstructor; fit: number } => {
+      return one.fit !== undefined;
+    })
+    .sort((a, b) => a.fit - b.fit)
+    .map(({ filter }) => filter);
+}
 
 /**
  * Type for Express handler with ExpressoTS metadata attached
@@ -200,7 +257,7 @@ export class ExceptionHandlerMiddleware {
     }
 
     // Get route-specific filters (method-level, then controller-level)
-    const routeFilters = this.getRouteFilters(req);
+    const routeFilters = this.getRouteFilters(req, error);
 
     // Get exception-type filters from registry
     let exceptionFilters: Array<IExceptionFilter> = [];
@@ -221,10 +278,14 @@ export class ExceptionHandlerMiddleware {
   };
 
   /**
-   * Get route-specific exception filters
-   * Extracts method-level filters (highest priority) and controller-level filters
+   * Get the route's exception filters that fit the error: those of the
+   * method (highest priority), then those of the controller. A filter
+   * whose `@Catch()` does not name the error is left out.
    */
-  private getRouteFilters(req: Request): Array<IExceptionFilter> {
+  private getRouteFilters(
+    req: Request,
+    exception: Error,
+  ): Array<IExceptionFilter> {
     const filters: Array<IExceptionFilter> = [];
 
     if (!this.container) {
@@ -276,68 +337,60 @@ export class ExceptionHandlerMiddleware {
       if (controllerConstructor) {
         // Get method-level filters (highest priority)
         // Method filters are stored on the controller constructor with the method name as key
-        const methodFilters = Reflect.getMetadata(
-          EXCEPTION_FILTER_METADATA_KEY.methodExceptionFilters,
-          controllerConstructor,
-          methodName,
-        ) as
-          Array<new (...args: Array<unknown>) => IExceptionFilter> | undefined;
+        const methodFilters = filtersThatFit(
+          Reflect.getMetadata(
+            EXCEPTION_FILTER_METADATA_KEY.methodExceptionFilters,
+            controllerConstructor,
+            methodName,
+          ),
+          exception,
+        );
 
-        if (methodFilters && methodFilters.length > 0) {
-          methodFilters.forEach(
-            (
-              FilterClass: new (...args: Array<unknown>) => IExceptionFilter,
-            ) => {
-              try {
-                const filterInstance = this.instantiateFilter(FilterClass);
-                if (filterInstance) {
-                  filters.push(filterInstance);
-                }
-              } catch (error) {
-                // Could not instantiate filter
-                if (this.logger) {
-                  this.logger.warn(
-                    `Failed to instantiate method-level filter ${FilterClass.name}: ${error}`,
-                    "exception-handler",
-                  );
-                }
-              }
-            },
-          );
+        for (const FilterClass of methodFilters) {
+          try {
+            const filterInstance = this.instantiateFilter(FilterClass);
+            if (filterInstance) {
+              filters.push(filterInstance);
+            }
+          } catch (error) {
+            // Could not instantiate filter
+            if (this.logger) {
+              this.logger.warn(
+                `Failed to instantiate method-level filter ${FilterClass.name}: ${error}`,
+                "exception-handler",
+              );
+            }
+          }
         }
 
         // Get controller-level filters (added after method-level filters)
         // Controller filters are stored directly on the controller constructor
-        const controllerFilters = Reflect.getMetadata(
-          EXCEPTION_FILTER_METADATA_KEY.controllerExceptionFilters,
-          controllerConstructor,
-        ) as
-          Array<new (...args: Array<unknown>) => IExceptionFilter> | undefined;
+        const controllerFilters = filtersThatFit(
+          Reflect.getMetadata(
+            EXCEPTION_FILTER_METADATA_KEY.controllerExceptionFilters,
+            controllerConstructor,
+          ),
+          exception,
+        );
 
-        if (controllerFilters && controllerFilters.length > 0) {
-          controllerFilters.forEach(
-            (
-              FilterClass: new (...args: Array<unknown>) => IExceptionFilter,
-            ) => {
-              try {
-                const filterInstance = this.instantiateFilter(FilterClass);
-                if (filterInstance) {
-                  // Only add if not already added (avoid duplicates)
-                  if (!filters.some((f) => f.constructor === FilterClass)) {
-                    filters.push(filterInstance);
-                  }
-                }
-              } catch (error) {
-                // Could not instantiate filter
-                if (this.logger) {
-                  this.logger.warn(
-                    `Failed to instantiate controller-level filter ${FilterClass.name}: ${error}`,
-                    "exception-handler",
-                  );
-                }
+        for (const FilterClass of controllerFilters) {
+          try {
+            const filterInstance = this.instantiateFilter(FilterClass);
+            if (filterInstance) {
+              // Only add if not already added (avoid duplicates)
+              if (!filters.some((f) => f.constructor === FilterClass)) {
+                filters.push(filterInstance);
               }
-            },
-          );
+            }
+          } catch (error) {
+            // Could not instantiate filter
+            if (this.logger) {
+              this.logger.warn(
+                `Failed to instantiate controller-level filter ${FilterClass.name}: ${error}`,
+                "exception-handler",
+              );
+            }
+          }
         }
       }
     } catch (error) {
@@ -357,7 +410,7 @@ export class ExceptionHandlerMiddleware {
    * Instantiate an exception filter, trying container first, then direct instantiation
    */
   private instantiateFilter(
-    FilterClass: new (...args: Array<unknown>) => IExceptionFilter,
+    FilterClass: FilterConstructor,
   ): IExceptionFilter | null {
     try {
       if (this.container!.isBound(FilterClass)) {

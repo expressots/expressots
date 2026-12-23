@@ -99,9 +99,10 @@ export async function generateHerokuToRailway(
 		programs: ["railway"],
 		install: ["npm i -g @railway/cli"],
 		create: CREATE_SERVICE,
-		set: "['variables', 'set', pair]",
+		// The folder may be linked to another service of the project.
+		set: "['variables', 'set', pair, '--service', HEROKU_APP]",
 		status: "['status']",
-		deploy: "['up']",
+		deploy: "['up', '--service', HEROKU_APP]",
 	});
 }
 
@@ -132,7 +133,7 @@ If using Heroku Postgres:
 heroku config --app your-app
 
 # Set Railway variables via CLI; the quotes keep $ and spaces as they are
-railway variables set 'KEY=value'
+railway variables set 'KEY=value' --service your-app
 
 # Or use Railway dashboard
 # https://railway.app/project/[project-id]/settings
@@ -186,10 +187,10 @@ node migrate.js
 
 ## Deployment
 
-- [ ] Deploy: \`railway up\`
+- [ ] Deploy: \`railway up --service your-app\`
 - [ ] Verify deployment in Railway dashboard
 - [ ] Test application endpoints
-- [ ] Monitor logs: \`railway logs\`
+- [ ] Monitor logs: \`railway logs --service your-app\`
 
 ## DNS & Domain
 

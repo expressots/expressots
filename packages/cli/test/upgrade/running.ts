@@ -149,7 +149,10 @@ export async function answers(
 	const { result } = await running(root, async (port) => {
 		const found: Array<Answer> = [];
 		for (const { path: at, ...sent } of requests) {
-			const response = await fetch(`http://127.0.0.1:${port}${at}`, sent);
+			const response = await fetch(`http://127.0.0.1:${port}${at}`, {
+				redirect: "manual",
+				...sent,
+			});
 			const text = await response.text();
 			const type = response.headers.get("content-type")?.split(";")[0];
 			found.push({

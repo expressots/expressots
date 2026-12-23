@@ -86,7 +86,7 @@ The `ExceptionFilterRegistry` initializes filters during application startup:
 // 1. Scan Reflect metadata for @Catch decorators
 const filterMetadata = Reflect.getMetadata(
   EXCEPTION_FILTER_METADATA_KEY.exceptionFilter,
-  Reflect
+  Reflect,
 );
 
 // 2. Instantiate filters from DI container or manually
@@ -96,7 +96,7 @@ filterMetadata.forEach(({ exceptionTypes, filter }) => {
     : new filter();
 
   // 3. Register filters for each exception type
-  exceptionTypes.forEach(type => {
+  exceptionTypes.forEach((type) => {
     registry.registerFilter(type, filterInstance);
   });
 });
@@ -109,7 +109,7 @@ The registry uses inheritance-aware matching:
 ```typescript
 getFilters(exception: Error): IExceptionFilter[] {
   const filters: IExceptionFilter[] = [];
-  
+
   // Walk up prototype chain
   let currentType = exception.constructor;
   while (currentType) {
@@ -118,31 +118,33 @@ getFilters(exception: Error): IExceptionFilter[] {
     }
     currentType = Object.getPrototypeOf(currentType);
   }
-  
+
   // Add global catch-all filters (Error base class)
   if (this.filters.has(Error)) {
     filters.push(...this.filters.get(Error));
   }
-  
+
   return filters;
 }
 ```
 
 **Matching Priority:**
+
 1. Exact type match (highest priority)
 2. Parent type match (inheritance)
 3. Global catch-all (Error base class)
 
 **Example:**
+
 ```typescript
 class DatabaseError extends AppError {}
 class ConnectionError extends DatabaseError {}
 
 @Catch(DatabaseError)
-class DatabaseErrorFilter extends BaseExceptionFilter { }
+class DatabaseErrorFilter extends BaseExceptionFilter {}
 
 @Catch(Error)
-class GlobalErrorFilter extends BaseExceptionFilter { }
+class GlobalErrorFilter extends BaseExceptionFilter {}
 
 // ConnectionError thrown:
 // 1. DatabaseErrorFilter (parent type match)
@@ -182,27 +184,32 @@ ExceptionHandlerMiddleware.handle()
 
 ### Filter Execution Order
 
+Only filters whose `@Catch()` names the error, or a parent of its class, take
+part. Within each step the closest type goes first.
+
 1. **Method-level filters** (from `@UseFilters()` on method)
 2. **Controller-level filters** (from `@UseFilters()` on controller)
 3. **Exception-type filters** (from `@Catch()` decorator)
 
 **Example:**
+
 ```typescript
 @UseFilters(ControllerFilter)
 @controller("/users")
 export class UserController {
   @Get("/:id")
-  @UseFilters(MethodFilter)  // Executes first
+  @UseFilters(MethodFilter) // Executes first
   getUser() {
     throw new AppError("Error");
   }
 }
 
 @Catch(AppError)
-class AppErrorFilter extends BaseExceptionFilter {}  // Executes last
+class AppErrorFilter extends BaseExceptionFilter {} // Executes last
 ```
 
 **Execution Order:**
+
 1. `MethodFilter`
 2. `ControllerFilter`
 3. `AppErrorFilter`
@@ -220,11 +227,11 @@ async executeFilters(
     if (context.response.headersSent) {
       break;
     }
-    
+
     // Execute filter (supports async)
     await filter.catch(error, context);
   }
-  
+
   // Fallback if no filter handled the error
   if (!context.response.headersSent) {
     this.defaultHandler(error, context);
@@ -247,7 +254,7 @@ let methodName = req.__expressotsMethod;
 if (!controllerConstructor) {
   const route = req.route;
   const stack = route.stack;
-  
+
   // Traverse stack to find handler with metadata
   for (let i = stack.length - 1; i >= 0; i--) {
     const handler = stack[i].handle as ExpressoTSHandler;
@@ -269,7 +276,7 @@ const context: ExceptionContext = {
   route: req.route?.path,
   method: req.method,
   httpContext: req.httpContext,
-  showStackTrace: this.showStackTrace
+  showStackTrace: this.showStackTrace,
 };
 ```
 
@@ -299,9 +306,9 @@ Reflect.defineMetadata(
   EXCEPTION_FILTER_METADATA_KEY.exceptionFilter,
   {
     exceptionTypes: [AppError],
-    filter: AppErrorFilter
+    filter: AppErrorFilter,
   },
-  Reflect  // Global registry
+  Reflect, // Global registry
 );
 ```
 
@@ -315,7 +322,7 @@ registry.initialize();
 // Scans Reflect metadata
 const filterMetadata = Reflect.getMetadata(
   EXCEPTION_FILTER_METADATA_KEY.exceptionFilter,
-  Reflect
+  Reflect,
 );
 
 // Instantiates and registers filters
@@ -323,8 +330,8 @@ filterMetadata.forEach(({ exceptionTypes, filter }) => {
   const instance = container.isBound(filter)
     ? container.get(filter)
     : new filter();
-  
-  exceptionTypes.forEach(type => {
+
+  exceptionTypes.forEach((type) => {
     registry.registerFilter(type, instance);
   });
 });
@@ -337,12 +344,14 @@ filterMetadata.forEach(({ exceptionTypes, filter }) => {
 **Decision:** Use decorator-based exception filters instead of try-catch blocks.
 
 **Rationale:**
+
 - Separation of concerns (error handling separate from business logic)
 - Reusable error handling logic
 - Type-safe error handling
 - Consistent error responses
 
 **Alternatives Considered:**
+
 - Try-catch blocks (too verbose, mixed concerns)
 - Global error handler only (not flexible enough)
 - Middleware-based (less type-safe)
@@ -352,16 +361,18 @@ filterMetadata.forEach(({ exceptionTypes, filter }) => {
 **Decision:** Exception filters match based on exception type inheritance.
 
 **Rationale:**
+
 - Handles custom error hierarchies
 - Reduces filter duplication
 - Follows OOP principles
 
 **Example:**
+
 ```typescript
 class DatabaseError extends AppError {}
 class ConnectionError extends DatabaseError {}
 
-@Catch(DatabaseError)  // Handles DatabaseError and ConnectionError
+@Catch(DatabaseError) // Handles DatabaseError and ConnectionError
 class DatabaseErrorFilter extends BaseExceptionFilter {}
 ```
 
@@ -370,6 +381,7 @@ class DatabaseErrorFilter extends BaseExceptionFilter {}
 **Decision:** Execute filters in order: method → controller → global.
 
 **Rationale:**
+
 - Most specific filters execute first
 - Allows method-level overrides
 - Predictable behavior
@@ -379,20 +391,22 @@ class DatabaseErrorFilter extends BaseExceptionFilter {}
 **Decision:** Use RFC 7807 Problem Details format for error responses.
 
 **Rationale:**
+
 - Standard format for HTTP APIs
 - Machine-readable error details
 - Consistent error structure
 
 **Implementation:**
+
 ```typescript
 interface ProblemDetails {
-  type?: string;              // Problem type URI
-  title: string;              // Human-readable title
-  status: number;             // HTTP status code
-  detail?: string | object;   // Detailed information
-  instance?: string;          // URI reference
-  timestamp?: string;         // Error timestamp
-  errorCode?: string;         // Application error code
+  type?: string; // Problem type URI
+  title: string; // Human-readable title
+  status: number; // HTTP status code
+  detail?: string | object; // Detailed information
+  instance?: string; // URI reference
+  timestamp?: string; // Error timestamp
+  errorCode?: string; // Application error code
   validationErrors?: ValidationError[];
 }
 ```
@@ -402,6 +416,7 @@ interface ProblemDetails {
 **Decision:** Use auto-discovery with optional manual registration.
 
 **Rationale:**
+
 - Reduces boilerplate
 - Filters discovered automatically
 - Still allows programmatic registration
@@ -417,7 +432,7 @@ export class CustomError extends AppError {
   constructor(message: string, customData: unknown) {
     super(message, StatusCode.BadRequest, "CustomService", {
       errorCode: "CUSTOM_ERROR",
-      details: { customData }
+      details: { customData },
     });
   }
 }
@@ -482,4 +497,3 @@ interface CustomExceptionContext extends ExceptionContext {
 - [BaseExceptionFilter](../base-exception-filter.ts) - Base filter class
 - [AppError](../app-error.ts) - Error class
 - [Exception Filter Decorators](../exception-filter-decorators.ts) - Decorators
-

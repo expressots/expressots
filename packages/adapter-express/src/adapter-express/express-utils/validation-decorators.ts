@@ -34,6 +34,15 @@ export interface ValidationSchemaMetadata {
 }
 
 /**
+ * A parameter whose validated decorator names no schema, as in
+ * `@validatedBody()` or `@validatedQuery("page", { group: "list" })`.
+ */
+export type SchemalessParameter = Pick<
+  ValidationSchemaMetadata,
+  "index" | "source" | "paramName" | "options"
+>;
+
+/**
  * Schema type - can be a class constructor, Zod schema, or any other schema type
  */
 export type SchemaType = (new (...args: Array<unknown>) => unknown) | object;
@@ -205,6 +214,20 @@ function createValidatedParamDecorator(
           controller,
           propertyKey as string,
         );
+      } else {
+        // Kept only so that the start can say the value is not validated.
+        const parameter: SchemalessParameter = {
+          index: parameterIndex,
+          source,
+          paramName,
+          options,
+        };
+        Reflect.defineMetadata(
+          METADATA_KEY.validatedWithoutSchema,
+          [...getSchemalessParameters(controller, methodName), parameter],
+          controller,
+          methodName,
+        );
       }
     };
   };
@@ -213,24 +236,25 @@ function createValidatedParamDecorator(
 /**
  * Enhanced body decorator with validation support
  *
+ * Name the schema. With none, `@validatedBody()` is checked only when
+ * `this.Middleware.addValidation()` is on, the build emits decorator
+ * metadata and the parameter's type is a class-validator class; otherwise
+ * the value passes unchecked and development says so at the start (EXP3001).
+ *
  * @example
  * ```typescript
- * // Without validation (backward compatible)
- * @Post("/users")
- * createUser(@body() user: CreateUserDTO) {}
- *
  * // With class-validator schema
  * @Post("/users")
- * createUser(@body(CreateUserDTO) user: CreateUserDTO) {}
+ * createUser(@validatedBody(CreateUserDTO) user: CreateUserDTO) {}
  *
  * // With Zod schema
  * const UserSchema = z.object({ email: z.string().email() });
  * @Post("/users")
- * createUser(@body(UserSchema) user: z.infer<typeof UserSchema>) {}
+ * createUser(@validatedBody(UserSchema) user: z.infer<typeof UserSchema>) {}
  *
  * // With validation options
  * @Post("/users")
- * createUser(@body({ group: "create", partial: false }) user: CreateUserDTO) {}
+ * createUser(@validatedBody(CreateUserDTO, { group: "create" }) user: CreateUserDTO) {}
  * ```
  */
 export const validatedBody = createValidatedParamDecorator("body", PARAMETER_TYPE.BODY);
@@ -251,7 +275,7 @@ export const validatedBody = createValidatedParamDecorator("body", PARAMETER_TYP
  *
  * // Extract all query params with validation
  * @Get("/search")
- * search(@query(SearchQueryDTO) query: SearchQueryDTO) {}
+ * search(@validatedQuery(SearchQueryDTO) query: SearchQueryDTO) {}
  * ```
  */
 export const validatedQuery = createValidatedParamDecorator("query", PARAMETER_TYPE.QUERY);
@@ -272,7 +296,7 @@ export const validatedQuery = createValidatedParamDecorator("query", PARAMETER_T
  *
  * // Extract all route params with validation
  * @Get("/:userId/posts/:postId")
- * getPost(@param(RouteParamsDTO) params: RouteParamsDTO) {}
+ * getPost(@validatedParam(RouteParamsDTO) params: RouteParamsDTO) {}
  * ```
  */
 export const validatedParam = createValidatedParamDecorator("params", PARAMETER_TYPE.PARAMS);
@@ -288,7 +312,7 @@ export const validatedParam = createValidatedParamDecorator("params", PARAMETER_
  *
  * // Extract all headers with validation
  * @Get("/")
- * handle(@headers(RequiredHeadersDTO) headers: RequiredHeadersDTO) {}
+ * handle(@validatedHeaders(RequiredHeadersDTO) headers: RequiredHeadersDTO) {}
  * ```
  */
 export const validatedHeaders = createValidatedParamDecorator("headers", PARAMETER_TYPE.HEADERS);
@@ -304,6 +328,19 @@ export function getValidationMetadata(
   methodName: string,
 ): Array<ValidationSchemaMetadata> {
   return Reflect.getOwnMetadata(METADATA_KEY.validationSchema, target, methodName) || [];
+}
+
+/**
+ * Get the parameters of a method whose validated decorator names no
+ * schema. A handler inherited from a parent controller has its parent's.
+ * @param target - Controller constructor
+ * @param methodName - Method name
+ */
+export function getSchemalessParameters(
+  target: object,
+  methodName: string,
+): Array<SchemalessParameter> {
+  return Reflect.getMetadata(METADATA_KEY.validatedWithoutSchema, target, methodName) || [];
 }
 
 /**

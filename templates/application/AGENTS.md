@@ -61,7 +61,7 @@ a `Fix:` line above it.
 | EXP2002 | A handler threw an error that nothing caught                           | Fix the error named in the response's `detail`                           |
 | EXP2003 | No route matches the request's method and path                         | Check the path, the method and the global prefix                         |
 | EXP2004 | The request's `Content-Type` is not one the route accepts              | Send a type named in the response's `detail`                             |
-| EXP3001 | Validation is on, but the class of `@body()` is unknown at runtime     | Use `@validatedBody(Dto)`                                                |
+| EXP3001 | A value is not checked: `@validatedBody()` or `@body()` has no schema  | Use `@validatedBody(Dto)`                                                |
 | EXP3002 | Validation is on, but class-validator or class-transformer is missing  | Install both packages                                                    |
 | EXP3003 | A value in the request broke a rule of its schema                      | Read `errors` in the response                                            |
 | EXP3004 | No registered adapter can apply the schema in `@validatedBody(schema)` | Use a class-validator class, a zod or yup schema, or register an adapter |

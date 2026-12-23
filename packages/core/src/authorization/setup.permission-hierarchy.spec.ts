@@ -59,7 +59,7 @@ describe("setupAuthorization() with permissionHierarchy", () => {
 
   it("says nothing when it is not set", () => {
     start();
-    start({ enableCaching: true });
+    start({});
 
     expect(logged).toEqual([]);
   });

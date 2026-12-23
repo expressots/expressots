@@ -1,17 +1,36 @@
-// Development warnings raised on the request path.
+// Development warnings about a handler, raised at the start when all that
+// is needed is known there, and on the request path otherwise.
 //
 // Each reports a case where the request is served and the framework did
 // less than the handler's source says. They print once, outside
 // production, through `devWarning` in `@expressots/core`.
 
 import type { Request } from "express";
-import { devWarning } from "@expressots/core";
+import { detectSchemaType, devWarning, devWarningsEnabled } from "@expressots/core";
 import { PARAMETER_TYPE } from "./constants.js";
 import type { NewableFunction, ParameterMetadata } from "./interfaces.js";
 import { getControllerParameterMetadata } from "./utils.js";
+import {
+  getSchemalessParameters,
+  getValidationMetadata,
+  type SchemalessParameter,
+} from "./validation-decorators.js";
+import type { ValidationService } from "./validation-service.js";
 
 /** Handlers already looked at by {@link warnIfBodyTypeUnknown}, by class. */
 const checkedHandlers = new WeakMap<object, Set<string>>();
+
+/** Record a handler as looked at. `false` when it already was. */
+function firstLook(controller: NewableFunction, methodName: string): boolean {
+  let methods = checkedHandlers.get(controller);
+  if (!methods) {
+    methods = new Set();
+    checkedHandlers.set(controller, methods);
+  }
+  if (methods.has(methodName)) return false;
+  methods.add(methodName);
+  return true;
+}
 
 /** Whether a handler takes the request body as a parameter. */
 function takesBody(parameters: Array<ParameterMetadata> | undefined): boolean {
@@ -85,13 +104,7 @@ export function warnIfBodyNotParsed(
  * @param methodName - The handler's method name.
  */
 export function warnIfBodyTypeUnknown(controller: NewableFunction, methodName: string): void {
-  let methods = checkedHandlers.get(controller);
-  if (!methods) {
-    methods = new Set();
-    checkedHandlers.set(controller, methods);
-  }
-  if (methods.has(methodName)) return;
-  methods.add(methodName);
+  if (!firstLook(controller, methodName)) return;
 
   if (!takesBody(getControllerParameterMetadata(controller)?.[methodName])) return;
   // With metadata, a type that carries no rules (an interface, `any`) shows
@@ -107,4 +120,138 @@ export function warnIfBodyTypeUnknown(controller: NewableFunction, methodName: s
       fix: "name the schema in the decorator, @validatedBody(YourDto), which does not depend on emitted metadata, or run a build that emits it.",
     },
   }));
+}
+
+/** Types a build records for a parameter that has no class of its own. */
+const NO_CLASS: ReadonlySet<unknown> = new Set([Object, String, Number, Boolean, Array, Date]);
+
+const decoratorNames = {
+  body: "@validatedBody",
+  query: "@validatedQuery",
+  params: "@validatedParam",
+  headers: "@validatedHeaders",
+} as const;
+
+/** The decorator as it is written, or with `schema` put in its place. */
+function decoratorCall(parameter: SchemalessParameter, schema?: string): string {
+  const { paramName } = parameter;
+  const keys = Object.keys(parameter.options ?? {});
+  const written = [
+    paramName === undefined ? undefined : JSON.stringify(paramName),
+    schema,
+    // After a name and a schema the decorator takes no options.
+    keys.length > 0 && !(schema && paramName)
+      ? `{ ${keys.map((key) => `${key}: …`).join(", ")} }`
+      : undefined,
+  ];
+  return `${decoratorNames[parameter.source]}(${written.filter(Boolean).join(", ")})`;
+}
+
+/**
+ * Warn when a validated decorator names no schema and nothing else says
+ * what to check, so the value reaches the handler unvalidated although
+ * the decorator's name says otherwise.
+ *
+ * Everything it needs is known when the route is registered: call it
+ * there. It prints once per handler, and in production it returns before
+ * it looks at anything.
+ *
+ * The conditions are those of `ValidationService.validateParameters()`:
+ * a parameter's type is read only when the service reads types and no
+ * parameter of the handler names a schema, and its rules are applied to
+ * the whole body.
+ *
+ * @param controller - The controller class.
+ * @param methodName - The handler's method name.
+ * @param service - The application's validation service.
+ */
+export function warnIfNotValidated(
+  controller: NewableFunction,
+  methodName: string,
+  service: ValidationService | undefined,
+): void {
+  if (!devWarningsEnabled()) return;
+
+  const named = getValidationMetadata(controller, methodName);
+  const types = Reflect.getMetadata("design:paramtypes", controller.prototype, methodName) as
+    Array<unknown> | undefined;
+
+  const unchecked = getSchemalessParameters(controller, methodName)
+    .filter(({ index }) => !named.some((other) => other.index === index))
+    .sort((a, b) => a.index - b.index)
+    .flatMap((parameter) => {
+      const type = types?.[parameter.index] as { name?: string } | undefined;
+      const className = type && !NO_CLASS.has(type) ? type.name : undefined;
+      const hasRules = detectSchemaType(type) === "class-validator";
+
+      let why: string;
+      if (!service?.readsTypes()) {
+        why =
+          "nothing reads the type of the parameter: this.Middleware.addValidation() is not on, or it has autoDetection: false.";
+      } else if (named.length > 0) {
+        why = "another parameter of the handler names a schema, and then no type is read.";
+      } else if (!types) {
+        why =
+          "this build emitted no decorator metadata (design:paramtypes), so the parameter's type is unknown. tsx and esbuild never emit it.";
+      } else if (!hasRules) {
+        why = className
+          ? `its type, ${className}, declares no class-validator rules.`
+          : "its type is not a class at runtime, as an interface is not, so it has no rules.";
+      } else if (parameter.source !== "body" || parameter.paramName !== undefined) {
+        why = `the rules of a type, here ${className}, are applied to the whole body and to nothing else.`;
+      } else {
+        return [];
+      }
+      if (
+        named.length === 0 &&
+        (parameter.source === "body" || parameter.source === "query") &&
+        service?.getSmartDetector().isEnabled()
+      ) {
+        why += " Smart detection looks only at fields whose names it knows.";
+      }
+      return [{ parameter, why, className, hasRules }];
+    });
+  if (unchecked.length === 0) return;
+
+  // One warning per handler: the request path has nothing to add on its body.
+  if (unchecked.some(({ parameter }) => parameter.source === "body")) {
+    firstLook(controller, methodName);
+  }
+
+  const handler = `${controller.name}.${methodName}`;
+  devWarning(
+    "EXP3001",
+    () => {
+      const list = unchecked.map(
+        ({ parameter }) => `${decoratorCall(parameter)} (parameter ${parameter.index + 1})`,
+      );
+      const reasons = [...new Set(unchecked.map(({ why }) => why))];
+      const calls = unchecked.map(({ parameter, className, hasRules }) =>
+        decoratorCall(parameter, hasRules && className ? className : "YourSchema"),
+      );
+      const withoutRules = unchecked.filter(({ hasRules }) => !hasRules);
+      const plain = [...new Set(withoutRules.flatMap(({ className }) => className ?? []))];
+      // A single named value has no class to be checked against.
+      const kinds = withoutRules.every(({ parameter }) => parameter.paramName !== undefined)
+        ? "a zod or yup schema"
+        : "a zod or yup schema, or a class with class-validator rules";
+      const yourSchema =
+        withoutRules.length > 0
+          ? `, where YourSchema is ${kinds}${plain.length > 0 ? ` (${plain.join(", ")} has none)` : ""}`
+          : "";
+      return {
+        summary: `${handler} does not validate ${list.join(" and ")}: no schema is named.`,
+        details: {
+          why:
+            reasons.length === 1
+              ? reasons[0]
+              : unchecked
+                  .map(({ parameter, why }) => `${decoratorCall(parameter)}: ${why}`)
+                  .join(" "),
+          fix: `name the schema in the decorator: ${calls.join(" and ")}${yourSchema}.`,
+        },
+      };
+    },
+    handler,
+  );
 }

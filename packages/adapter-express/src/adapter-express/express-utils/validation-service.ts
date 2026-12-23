@@ -147,6 +147,14 @@ export class ValidationService {
     return this.config.autoDetection !== false || this.smartDetector.isEnabled();
   }
 
+  /**
+   * Whether the type of a handler's parameter is read to find its rules:
+   * `addValidation()` is on, and not with `autoDetection: false`.
+   */
+  readsTypes(): boolean {
+    return this.enabled && this.config.autoDetection !== false;
+  }
+
   isEnabled(): boolean {
     return this.enabled;
   }

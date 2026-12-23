@@ -19,7 +19,10 @@ import {
 	looksLikeAuth,
 	named,
 	slug,
+	whyAuth,
 	withoutNames,
+	ANY_CASE,
+	REFUSE_FIRST,
 } from "./express";
 import { join } from "./paths";
 import { type Project, UNKNOWN } from "./project";
@@ -80,7 +83,7 @@ const DIFFERS: Readonly<Record<string, string>> = {
 const ERRORS: ReadonlyMap<string, string> = new Map([
 	[
 		"exception-filters",
-		"Throw new AppError(message, status) where a filter chose the answer: v5 answers every error as a problem document. Then take enableExceptionFilters out of setErrorHandler(), and delete the filters.",
+		"Throw new AppError(message, status) where a filter chose the answer: v5 answers every error as a problem document, with the message in `detail` and the name of the status in `title`. Then take enableExceptionFilters out of setErrorHandler(), and delete the filters.",
 	],
 	[
 		"error-handler",
@@ -102,6 +105,8 @@ interface Loss {
 	byHand?: string;
 	/** It looks like authentication: without it, routes are open. */
 	isAuth?: boolean;
+	/** That is only because it can end a request without passing it on. */
+	isGate?: boolean;
 	/** The path it was on, if not on every one. */
 	path?: string;
 	/** A function, added by hand: only its code says what it does. */
@@ -150,7 +155,7 @@ export interface AppReading {
 	/** The largest body v4 reads, in bytes. Nothing where it is not told to read any. */
 	bodyLimit?: number;
 	/** Which bodies v4 is told to read. */
-	parsed: { json: boolean; forms: boolean };
+	parsed: { json: boolean; forms: boolean; cookies: boolean };
 	start?: Start;
 	/** The modules on v5 already, in a project that is on both. */
 	v5?: V5Half;
@@ -169,6 +174,8 @@ export interface Opening {
 	path?: string;
 	/** It looks like authentication: no route it was on may say `public`. */
 	isAuth: boolean;
+	/** That is only because it can end a request without passing it on. */
+	isGate?: boolean;
 }
 
 export class AppRules {
@@ -177,7 +184,7 @@ export class AppRules {
 	private readonly reading: AppReading = {
 		prefix: "",
 		middleware: new Map(),
-		parsed: { json: false, forms: false },
+		parsed: { json: false, forms: false, cookies: false },
 		openings: [],
 		mistyped: { names: [], known: [] },
 	};
@@ -840,6 +847,7 @@ export class AppRules {
 							path,
 							isAdded: true,
 							isAuth: one.isAuth || (isAuth && !one.byHand),
+							isGate: one.isGate && !isAuth,
 						}),
 					),
 				);
@@ -862,6 +870,8 @@ export class AppRules {
 		this.reading.parsed = {
 			json: json !== false,
 			forms: urlencoded !== false,
+			// The options of another file may turn it on.
+			cookies: Boolean(cookies) || value === UNKNOWN,
 		};
 		const limits = [json, urlencoded]
 			.filter((one) => one !== false)
@@ -952,16 +962,19 @@ export class AppRules {
 			});
 		}
 		if (config.csrf) losses.push({ name: "csrf", shown: "CSRF" });
-		if (config.custom)
+		if (config.custom) {
+			const custom = handlersIn(
+				this.p,
+				this.property(written, "custom"),
+			).filter((one) => one.isAuth);
 			losses.push({
 				name: "custom",
 				shown: "security({ custom })",
 				isAdded: true,
-				isAuth: handlersIn(
-					this.p,
-					this.property(written, "custom"),
-				).some((one) => one.isAuth),
+				isAuth: custom.length > 0,
+				isGate: custom.every((one) => one.isGate),
 			});
+		}
 		return losses;
 	}
 
@@ -1060,12 +1073,13 @@ export class AppRules {
 					({ isAuth, isAdded, byHand, path }) =>
 						isAuth || (isAdded && (!byHand || path !== undefined)),
 				)
-				.map(({ name, shown, path, isAuth }) => ({
+				.map(({ name, shown, path, isAuth, isGate }) => ({
 					node,
 					name,
 					shown,
 					path,
 					isAuth: isAuth === true,
+					isGate: isGate === true,
 				})),
 		);
 		const left = losses.filter((loss) => !accepted.includes(loss));
@@ -1076,8 +1090,8 @@ export class AppRules {
 				"blocked",
 				"express-middleware",
 				node,
-				`${what}: ${list(open)}. That looks like authentication, and v5 does not run it: the routes that move would be open to anyone.`,
-				`Before they move, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.`,
+				`${what}: ${list(open)}. ${whyAuth(open)}, and v5 does not run it: the routes that move would be open to anyone.`,
+				`Before they move, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.${open.some(({ isGate }) => isGate) ? ` What it refuses besides callers nobody knows, refuse before you deploy ${REFUSE_FIRST}. ${ANY_CASE}` : ""}`,
 			);
 		const missing = left.filter(
 			({ v5, isAuth, name }) => !v5 && !isAuth && !ERRORS.has(name),
