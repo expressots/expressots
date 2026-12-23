@@ -236,13 +236,12 @@ describe("with addValidation()", () => {
         /^@validatedQuery\(\): .* @validatedHeaders\(\): /,
       ),
       "UserController.part": expect.stringContaining("its type is not a class at runtime"),
-      "UserController.page": `the rules of a type, here CreateUserDto, are applied to the whole body and to nothing else.${smart}`,
       "UserController.beside":
         "another parameter of the handler names a schema, and then no type is read.",
       "UntypedController.create": expect.stringContaining("emitted no decorator metadata"),
       "InheritedController.create": expect.stringContaining("emitted no decorator metadata"),
     });
-    expect(reasons).toHaveLength(9);
+    expect(reasons).toHaveLength(8);
   });
 
   it("does not repeat it on the first request", () => {

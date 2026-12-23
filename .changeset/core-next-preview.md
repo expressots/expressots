@@ -2,7 +2,7 @@
 "@expressots/core": minor
 ---
 
-A preview of the v5 API in `@expressots/core/next`: the data core, the container and `createApp`, the first step of 4.6.0 (RFC #1044, design approved on 14 December).
+A preview of the v5 API in `@expressots/core/next`: the data core, the container and `createApp`.
 
 - **An application is data, written with v4's names.** Controllers, routes, modules and providers are plain, frozen records. `@controller`, `@GET` / `@POST` / `@PUT` / `@PATCH` / `@DELETE`, and `@provide()` / `@provideSingleton()` / `@provideTransient()` record them; `createModule([...])` and `combineModules()` group them; `defineController()` builds a controller as data. The decorators work in both modes, standard and `experimentalDecorators`, and need no `reflect-metadata`. In both, the compiler checks a handler against its route's schemas. Names follow one rule: what you call is camelCase, types are PascalCase with no `I` prefix, and HTTP methods are spelled as HTTP spells them (`delete` cannot name a function).
 - **A route's handler receives one object**, `{ body, params, query, headers, cookies, request, env }`, with the names of v4's parameter decorators (standard decorators have none). Headers and cookies are read only when a handler asks. Each part is checked against the route's schema (any Standard Schema library, such as zod) before the handler runs; a failure answers 400 with v4's validation problem document, each error naming the part it is `in`. A value is sent as JSON with the route's `status`, a `Response` as it is, and `undefined` as 204.

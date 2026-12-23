@@ -40,7 +40,6 @@ describe("Middleware.security() security method", () => {
       expect(middlewareResolver).toHaveBeenCalledWith("helmet", {});
       expect(middlewareResolver).toHaveBeenCalledWith("cors", {
         origin: true,
-        credentials: true,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
       });

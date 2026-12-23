@@ -9,6 +9,8 @@
 
 import "reflect-metadata";
 import { METADATA_KEY, PARAMETER_TYPE } from "./constants.js";
+import { getControllerParameterMetadata } from "./utils.js";
+import type { NewableFunction, ParameterMetadata } from "./interfaces.js";
 import type { ValidationOptions } from "@expressots/core";
 
 /**
@@ -17,8 +19,12 @@ import type { ValidationOptions } from "@expressots/core";
 export interface ValidationSchemaMetadata {
   /** Parameter index */
   index: number;
-  /** Parameter source (body, query, params, headers) */
-  source: "body" | "query" | "params" | "headers";
+  /**
+   * Where the value is read from. `"argument"` is a value that no part of
+   * the request holds, such as the caller of `@principal()`: what the
+   * handler is given is validated.
+   */
+  source: "body" | "query" | "params" | "headers" | "cookies" | "argument";
   /** Schema to validate against */
   schema?: unknown;
   /** Validation options */
@@ -31,6 +37,42 @@ export interface ValidationSchemaMetadata {
    * is extracted from the source and validated, instead of the whole object.
    */
   paramName?: string;
+  /** Written by `@Validate()`, which leaves the source to the parameter's own decorator. */
+  byParameter?: boolean;
+}
+
+/** What a parameter decorator reads, as validation names it. */
+const PARAMETER_SOURCES: Partial<Record<PARAMETER_TYPE, ValidationSchemaMetadata["source"]>> = {
+  [PARAMETER_TYPE.BODY]: "body",
+  [PARAMETER_TYPE.QUERY]: "query",
+  [PARAMETER_TYPE.PARAMS]: "params",
+  [PARAMETER_TYPE.HEADERS]: "headers",
+  [PARAMETER_TYPE.COOKIES]: "cookies",
+  [PARAMETER_TYPE.PRINCIPAL]: "argument",
+};
+
+/**
+ * Where the value of a parameter comes from, for a schema that does not
+ * say it: one its type names, or `@Validate()`.
+ *
+ * A parameter with no decorator stands for the body. `undefined` for the
+ * request, the response and `next`, which are nobody's input.
+ *
+ * @param parameters - The handler's parameters, as the router reads them.
+ * @param index - The parameter's position.
+ */
+export function sourceOfParameter(
+  parameters: Array<ParameterMetadata> | undefined,
+  index: number,
+): Pick<ValidationSchemaMetadata, "source" | "paramName"> | undefined {
+  const parameter = parameters?.find((one) => one.index === index);
+  if (!parameter) return { source: "body" };
+  const source = PARAMETER_SOURCES[parameter.type];
+  if (!source) return undefined;
+  // `@body("name")` gives the handler the whole body, whatever it names.
+  return source === "body" || parameter.injectRoot
+    ? { source }
+    : { source, paramName: parameter.parameterName };
 }
 
 /**
@@ -318,7 +360,9 @@ export const validatedParam = createValidatedParamDecorator("params", PARAMETER_
 export const validatedHeaders = createValidatedParamDecorator("headers", PARAMETER_TYPE.HEADERS);
 
 /**
- * Get validation schema metadata for a method
+ * Get validation schema metadata for a method. A handler inherited from a
+ * parent controller has its parent's, as its route and its parameters are.
+ * A class that names schemas for the method itself has its own.
  * @param target - Controller constructor
  * @param methodName - Method name
  * @returns Array of validation metadata
@@ -327,7 +371,18 @@ export function getValidationMetadata(
   target: object,
   methodName: string,
 ): Array<ValidationSchemaMetadata> {
-  return Reflect.getOwnMetadata(METADATA_KEY.validationSchema, target, methodName) || [];
+  const found: Array<ValidationSchemaMetadata> =
+    Reflect.getMetadata(METADATA_KEY.validationSchema, target, methodName) || [];
+  if (!found.some(({ byParameter }) => byParameter)) return found;
+
+  // Read here and not in `@Validate()`: the decorator that says where the
+  // value comes from may run after it.
+  const parameters = getControllerParameterMetadata(target as NewableFunction)?.[methodName];
+  return found.map((metadata) =>
+    metadata.byParameter
+      ? { ...metadata, ...sourceOfParameter(parameters, metadata.index) }
+      : metadata,
+  );
 }
 
 /**
@@ -356,7 +411,8 @@ export function hasValidationMetadata(target: object, methodName: string): boole
 
 /**
  * @Validate decorator - marks a parameter for auto-validation
- * Can be used with any parameter decorator
+ * Can be used with any parameter decorator: the schema is applied to what
+ * that decorator reads, and to the body where there is none.
  *
  * @example
  * ```typescript
@@ -380,7 +436,8 @@ export function Validate<T = unknown>(
 
     const validationMetadata: ValidationSchemaMetadata = {
       index: parameterIndex,
-      source: "body", // Default, can be overridden by combining with @body/@query/etc
+      source: "body",
+      byParameter: true,
       schema,
       options,
     };

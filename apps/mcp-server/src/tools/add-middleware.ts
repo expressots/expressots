@@ -3,7 +3,7 @@
  * Generates middleware for authentication, CORS, rate limiting, etc.
  */
 
-import type { AddMiddlewareOptions, GeneratedCode } from '../types/index.js';
+import type { AddMiddlewareOptions, GeneratedCode } from "../types/index.js";
 
 /** Convert string to PascalCase */
 function toPascalCase(str: string): string {
@@ -15,8 +15,8 @@ function toPascalCase(str: string): string {
 /** Convert string to kebab-case */
 function toKebabCase(str: string): string {
   return str
-    .replace(/([a-z])([A-Z])/g, '$1-$2')
-    .replace(/[_\s]+/g, '-')
+    .replace(/([a-z])([A-Z])/g, "$1-$2")
+    .replace(/[_\s]+/g, "-")
     .toLowerCase();
 }
 
@@ -25,18 +25,18 @@ export function addMiddleware(options: AddMiddlewareOptions): GeneratedCode {
   const { type, route, options: middlewareOptions, name } = options;
 
   switch (type) {
-    case 'auth':
+    case "auth":
       return generateAuthMiddleware(name, route, middlewareOptions);
-    case 'cors':
+    case "cors":
       return generateCorsMiddleware(name, middlewareOptions);
-    case 'rate-limit':
+    case "rate-limit":
       return generateRateLimitMiddleware(name, route, middlewareOptions);
-    case 'logging':
+    case "logging":
       return generateLoggingMiddleware(name);
-    case 'validation':
+    case "validation":
       return generateValidationMiddleware(name);
-    case 'custom':
-      return generateCustomMiddleware(name || 'custom');
+    case "custom":
+      return generateCustomMiddleware(name || "custom");
     default:
       return {
         files: [],
@@ -46,13 +46,13 @@ export function addMiddleware(options: AddMiddlewareOptions): GeneratedCode {
 }
 
 function generateAuthMiddleware(
-  name: string = 'auth',
+  name: string = "auth",
   _route?: string,
-  options?: Record<string, unknown>
+  options?: Record<string, unknown>,
 ): GeneratedCode {
   const namePascal = toPascalCase(name);
   const nameKebab = toKebabCase(name);
-  const strategy = options?.strategy || 'jwt';
+  const strategy = options?.strategy || "jwt";
 
   const content = `import { Request, Response, NextFunction } from 'express';
 import { provide } from 'inversify-binding-decorators';
@@ -173,7 +173,7 @@ export class ${namePascal}Middleware {
       {
         path: `src/middleware/${nameKebab}.middleware.ts`,
         content,
-        action: 'create',
+        action: "create",
       },
     ],
     summary: `Generated ${namePascal}Middleware with ${strategy} strategy`,
@@ -181,14 +181,14 @@ export class ${namePascal}Middleware {
 }
 
 function generateCorsMiddleware(
-  name: string = 'cors',
-  options?: Record<string, unknown>
+  name: string = "cors",
+  options?: Record<string, unknown>,
 ): GeneratedCode {
   const namePascal = toPascalCase(name);
   const nameKebab = toKebabCase(name);
-  const origin = options?.origin || '*';
-  const methods = options?.methods || ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
-  const headers = options?.headers || ['Content-Type', 'Authorization'];
+  const origin = options?.origin || "*";
+  const methods = options?.methods || ["GET", "POST", "PUT", "DELETE", "PATCH"];
+  const headers = options?.headers || ["Content-Type", "Authorization"];
 
   const content = `import { Request, Response, NextFunction } from 'express';
 import { provide } from 'inversify-binding-decorators';
@@ -208,7 +208,8 @@ export class ${namePascal}Middleware {
     origin: ${JSON.stringify(origin)},
     methods: ${JSON.stringify(methods)},
     allowedHeaders: ${JSON.stringify(headers)},
-    credentials: true,
+    // Only for origins you list, never together with '*' or true
+    credentials: ${origin !== "*" && origin !== true},
     maxAge: 86400, // 24 hours
   };
 
@@ -269,7 +270,7 @@ export class ${namePascal}Middleware {
       {
         path: `src/middleware/${nameKebab}.middleware.ts`,
         content,
-        action: 'create',
+        action: "create",
       },
     ],
     summary: `Generated ${namePascal}Middleware with configurable CORS`,
@@ -277,9 +278,9 @@ export class ${namePascal}Middleware {
 }
 
 function generateRateLimitMiddleware(
-  name: string = 'rate-limit',
+  name: string = "rate-limit",
   route?: string,
-  options?: Record<string, unknown>
+  options?: Record<string, unknown>,
 ): GeneratedCode {
   const namePascal = toPascalCase(name);
   const nameKebab = toKebabCase(name);
@@ -391,14 +392,14 @@ export class ${namePascal}Middleware {
       {
         path: `src/middleware/${nameKebab}.middleware.ts`,
         content,
-        action: 'create',
+        action: "create",
       },
     ],
-    summary: `Generated ${namePascal}Middleware: ${maxRequests} requests per ${windowMs}ms${route ? ` for ${route}` : ''}`,
+    summary: `Generated ${namePascal}Middleware: ${maxRequests} requests per ${windowMs}ms${route ? ` for ${route}` : ""}`,
   };
 }
 
-function generateLoggingMiddleware(name: string = 'logging'): GeneratedCode {
+function generateLoggingMiddleware(name: string = "logging"): GeneratedCode {
   const namePascal = toPascalCase(name);
   const nameKebab = toKebabCase(name);
 
@@ -479,14 +480,16 @@ export class ${namePascal}Middleware {
       {
         path: `src/middleware/${nameKebab}.middleware.ts`,
         content,
-        action: 'create',
+        action: "create",
       },
     ],
     summary: `Generated ${namePascal}Middleware with structured logging`,
   };
 }
 
-function generateValidationMiddleware(name: string = 'validation'): GeneratedCode {
+function generateValidationMiddleware(
+  name: string = "validation",
+): GeneratedCode {
   const namePascal = toPascalCase(name);
   const nameKebab = toKebabCase(name);
 
@@ -553,7 +556,7 @@ export class ${namePascal}Middleware {
       {
         path: `src/middleware/${nameKebab}.middleware.ts`,
         content,
-        action: 'create',
+        action: "create",
       },
     ],
     summary: `Generated ${namePascal}Middleware with class-validator support`,
@@ -605,7 +608,7 @@ export class ${namePascal}Middleware {
       {
         path: `src/middleware/${nameKebab}.middleware.ts`,
         content,
-        action: 'create',
+        action: "create",
       },
     ],
     summary: `Generated ${namePascal}Middleware (custom template)`,

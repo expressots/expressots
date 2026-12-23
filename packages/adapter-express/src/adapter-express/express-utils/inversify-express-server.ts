@@ -18,6 +18,7 @@ import {
   InterceptorExecutor,
   InterceptorRegistry,
   INTERCEPTOR_METADATA_KEY,
+  FrameworkError,
   Logger,
   PROBLEM_JSON,
   errorTypeUri,
@@ -497,6 +498,7 @@ export class InversifyExpressServer {
     });
 
     const controllers = getControllersFromContainer(this._container, this._forceControllers);
+    const guardedRoutes: Array<string> = [];
 
     controllers.forEach((controller: BaseController) => {
       const controllerMetadata = getControllerMetadata(controller.constructor);
@@ -550,6 +552,16 @@ export class InversifyExpressServer {
           const routePath = joinRoutePaths(versionPrefix, controllerMetadata.path, metadata.path);
           const fullPath = joinRoutePaths(this._routingConfig.rootPath, routePath);
 
+          const controllerClass = controller.constructor as NewableFunction;
+          if (
+            getControllerGuards(controllerClass).length > 0 ||
+            getMethodGuards(controllerClass, metadata.key).length > 0
+          ) {
+            guardedRoutes.push(
+              `${metadata.method.toUpperCase()} ${fullPath} (${controllerClass.name}.${metadata.key})`,
+            );
+          }
+
           // Register route for suggestions system (synchronous approach)
           try {
             const module = getRouteRegistryModule();
@@ -572,7 +584,67 @@ export class InversifyExpressServer {
       }
     });
 
+    this.refuseUnguardedRoutes(guardedRoutes);
+
     this._app.use(this._routingConfig.rootPath, this._router);
+  }
+
+  /**
+   * Stop the start when routes declare guards that could not run.
+   *
+   * @param guardedRoutes - Every route that declares a guard.
+   * @throws FrameworkError EXP4004 when the guard system is not set up.
+   * @private
+   */
+  private refuseUnguardedRoutes(guardedRoutes: Array<string>): void {
+    if (guardedRoutes.length === 0) return;
+
+    const { problem, isSetUp } = this.resolveGuardMiddleware();
+    if (!problem) return;
+
+    throw new FrameworkError(
+      guardedRoutes.length === 1
+        ? `The route ${guardedRoutes[0]} declares a guard, and authorization is not set up.`
+        : `${guardedRoutes.length} routes declare guards, and authorization is not set up: ${guardedRoutes.join(", ")}.`,
+      "EXP4004",
+      {
+        why: `${problem}, so the guards could not run.`,
+        fix: isSetUp
+          ? "correct what the error in brackets names. If it is IScopeExtractor, bind your own before you call setupAuthorizationForExpress(), which then keeps it."
+          : "import setupAuthorizationForExpress from @expressots/adapter-express and call it in configureServices(): setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, YourAuthProvider), where this.container is what configContainer() returned and YourAuthProvider is the class that tells who the caller is.",
+      },
+    );
+  }
+
+  /**
+   * The middleware that runs a route's guards, or the reason there is none.
+   * @private
+   */
+  private resolveGuardMiddleware(): {
+    execute?: RequestHandler;
+    problem?: string;
+    /** Everything is bound, and creating it failed. */
+    isSetUp?: boolean;
+  } {
+    const missing = [GuardExecutor, GuardContextFactory, GuardMiddleware].filter(
+      (service) => !this._container.isBound(service),
+    );
+    if (missing.length > 0) {
+      return {
+        problem: `${missing.map(({ name }) => name).join(", ")} not bound in the container`,
+      };
+    }
+    try {
+      return {
+        execute: this._container.get<{ execute: RequestHandler }>(GuardMiddleware).execute,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        problem: `the guard system could not be created (${message.split("\n")[0]})`,
+        isSetUp: true,
+      };
+    }
   }
 
   /**
@@ -981,12 +1053,9 @@ export class InversifyExpressServer {
         const handler = handlers[index++];
 
         try {
-          // Execute the handler
-          // Express middleware handlers can:
-          // 1. Call next() synchronously
-          // 2. Call next() asynchronously
-          // 3. Return a Promise
-          // 4. Return nothing (void)
+          // Only next() continues the chain, as in Express. A handler whose
+          // promise resolves without it has answered the request, or will:
+          // going on would run the route it refused.
           const result = handler(req, res, (err?: unknown) => {
             if (err) {
               reject(err);
@@ -996,10 +1065,7 @@ export class InversifyExpressServer {
             }
           });
 
-          // If handler returns a Promise, wait for it
-          // Note: Even if handler returns a Promise, it should still call next()
-          // But we handle the Promise in case it doesn't
-          // Check if result exists and is a Promise-like object (thenable)
+          // A rejected promise is an error like a thrown one.
           if (result !== undefined && result !== null) {
             const resultObj = result as unknown as { then?: unknown };
             if (
@@ -1008,18 +1074,9 @@ export class InversifyExpressServer {
               "then" in resultObj &&
               typeof resultObj.then === "function"
             ) {
-              (result as unknown as Promise<unknown>)
-                .then(() => {
-                  // If Promise resolves and next wasn't called, proceed
-                  if (index <= handlers.length) {
-                    runNext();
-                  }
-                })
-                .catch(reject);
+              (result as unknown as Promise<unknown>).then(undefined, reject);
             }
           }
-          // If handler doesn't return a Promise and doesn't call next(),
-          // we rely on the handler to call next() itself
         } catch (error) {
           reject(error);
         }
@@ -1070,26 +1127,11 @@ export class InversifyExpressServer {
     const methodGuards = controllerConstructor ? getMethodGuards(controllerConstructor, key) : [];
     const allGuards = [...controllerGuards, ...methodGuards];
 
-    // Create guard middleware if guards exist
-    let guardMiddleware: RequestHandler | null = null;
-    if (allGuards.length > 0) {
-      try {
-        // Check if guard system is initialized (use class identifiers, not strings)
-        if (
-          this._container.isBound(GuardExecutor) &&
-          this._container.isBound(GuardContextFactory) &&
-          this._container.isBound(GuardMiddleware)
-        ) {
-          const guardMiddlewareInstance = this._container.get<{ execute: RequestHandler }>(
-            GuardMiddleware,
-          );
-          guardMiddleware = guardMiddlewareInstance.execute;
-        }
-      } catch (error) {
-        // Guard system not initialized, continue without guards
-        console.error("[Guard System] Failed to initialize:", error);
-      }
-    }
+    // Without it the start is refused (EXP4004). A handler made any other
+    // way answers 500: a guarded route never runs without its guards.
+    const guardMiddleware =
+      allGuards.length > 0 ? this.resolveGuardMiddleware().execute : undefined;
+    let missingGuardsLogged = false;
 
     // @Consumes() metadata declared on the route handler, resolved once at
     // route-build time. Requests carrying a body with a non-matching
@@ -1153,8 +1195,30 @@ export class InversifyExpressServer {
           setRouteInfo(req, routeInfo);
         }
 
+        if (allGuards.length > 0 && !guardMiddleware) {
+          if (!missingGuardsLogged) {
+            missingGuardsLogged = true;
+            const message = `${facts.stepName} declares guards, and authorization is not set up: its requests are answered with 500. Call setupAuthorizationForExpress() in configureServices(). Code: EXP4004`;
+            const logger = this.resolveLogger();
+            if (logger) logger.error(message, "adapter-express");
+            else console.error(message);
+          }
+          res
+            .status(500)
+            .type(PROBLEM_JSON)
+            .json({
+              type: errorTypeUri("internal-server-error"),
+              title: "Internal Server Error",
+              status: 500,
+              detail: "This route cannot be served: its authorization is not set up.",
+              instance: req.path,
+              errorCode: "EXP4004",
+            });
+          return;
+        }
+
         // Execute guard middleware if guards exist
-        if (guardMiddleware && allGuards.length > 0) {
+        if (guardMiddleware) {
           // Express 5 typings expect the handler to return `void`. We cannot
           // `return` the call because the express handler signature is
           // `(req, res, next) => void | Promise<void>` in v5; chaining the

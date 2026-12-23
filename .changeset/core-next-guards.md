@@ -2,7 +2,7 @@
 "@expressots/core": minor
 ---
 
-The v5 preview in `@expressots/core/next` gains guards and the principal, interceptors and events (4.6.0, step 2; design approved on 14 December).
+The v5 preview in `@expressots/core/next` has guards and the principal, interceptors and events.
 
 - **Authentication:** `createApp(AppModule, { authenticate: JwtAuth })` names a provider that says who is calling, once per request and only on guarded routes. A public route never pays for it.
 - **Guards in a route's options:** `{ guards: [requireRoles("admin")] }`. The handler's `principal` is typed by the route's guards (`Principal<T>`); a handler that reads it on a route with no guard does not compile. Built in: `requireAuth`, `requireRoles`, `combineGuards` (all of them, as in v4), `anyGuards`, and `defineRoles(["admin", "editor"] as const)` so a misspelled role does not compile. A guard class can `inject()`.

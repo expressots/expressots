@@ -159,7 +159,7 @@ function decoratorCall(parameter: SchemalessParameter, schema?: string): string 
  * The conditions are those of `ValidationService.validateParameters()`:
  * a parameter's type is read only when the service reads types and no
  * parameter of the handler names a schema, and its rules are applied to
- * the whole body.
+ * what the parameter reads, for `@validatedBody("name")` the whole body.
  *
  * @param controller - The controller class.
  * @param methodName - The handler's method name.
@@ -197,8 +197,8 @@ export function warnIfNotValidated(
         why = className
           ? `its type, ${className}, declares no class-validator rules.`
           : "its type is not a class at runtime, as an interface is not, so it has no rules.";
-      } else if (parameter.source !== "body" || parameter.paramName !== undefined) {
-        why = `the rules of a type, here ${className}, are applied to the whole body and to nothing else.`;
+      } else if (parameter.source === "body" && parameter.paramName !== undefined) {
+        why = `the rules of a type, here ${className}, are applied to the whole body and not to a part of it.`;
       } else {
         return [];
       }
