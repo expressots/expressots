@@ -35,6 +35,7 @@ import { EventEmitter } from "./events.js";
 import type { Interceptor, InterceptorInput } from "./interceptors.js";
 import type { JsonSchema, SchemaConverter } from "./json-schema.js";
 import type { Bootstrap, Shutdown } from "./lifecycle.js";
+import { checkNames } from "./option-names.js";
 import { problem } from "./problem.js";
 import type {
   ControllerRecord,
@@ -176,6 +177,32 @@ const PARTS = Symbol.for("expressots.next.parts");
 
 /** What a route can check, in the order `describe()` lists it. */
 const PART_NAMES = ["body", "params", "query", "headers"] as const;
+
+/** Every option of a route, for {@link checkNames}. */
+const ROUTE_NAMES = [
+  "body",
+  "params",
+  "query",
+  "headers",
+  "status",
+  "middleware",
+  "maxBodySize",
+  "guards",
+  "interceptors",
+  "public",
+] as const;
+
+/** Every option of `createApp()`. */
+const APP_NAMES = [
+  "prefix",
+  "middleware",
+  "environment",
+  "maxBodySize",
+  "overrides",
+  "authenticate",
+  "guards",
+  "interceptors",
+] as const;
 
 /** A request's headers as a plain object, names in lower case. */
 function headersOf(request: Request): Record<string, string> {
@@ -338,6 +365,7 @@ export function createApp<Env = unknown>(
   root: ModuleRecord | ReadonlyArray<ModuleRecord>,
   options: CreateAppOptions = {},
 ): App<Env> {
+  checkNames(options, APP_NAMES, "createApp()");
   // Modules in the order their providers are listed: imports first, each once.
   const modules = new Set<ModuleRecord>();
   const visiting = new Set<ModuleRecord>();
@@ -428,6 +456,7 @@ export function createApp<Env = unknown>(
   provideClasses(options, "createApp");
   for (const entry of controllers) {
     provideClasses(entry, entry.name);
+    entry.check?.();
     for (const route of entry.routes) provideClasses(route.options, entry.name);
   }
   // The emitter every application has, and the data-style listeners' dependencies.
@@ -513,6 +542,12 @@ export function createApp<Env = unknown>(
   const routes = controllers.flatMap((entry) =>
     entry.routes.map((route) => {
       const { options: own } = route;
+      const path = joinPath(
+        options.prefix ?? "",
+        `${entry.prefix}/${route.path}`,
+      );
+      const handler = `${entry.name}.${route.name}`;
+      checkNames(own, ROUTE_NAMES, `${route.method} ${path} (${handler})`);
       // A guard that comes twice runs once: the same class, or the same
       // built-in guard, as when a route repeats the application's requireAuth()
       // to type its principal.
@@ -528,8 +563,8 @@ export function createApp<Env = unknown>(
       return {
         entry,
         route,
-        path: joinPath(options.prefix ?? "", `${entry.prefix}/${route.path}`),
-        handler: `${entry.name}.${route.name}`,
+        path,
+        handler,
         guards: [...guards.values()],
         interceptors: [
           ...(options.interceptors ?? []),
