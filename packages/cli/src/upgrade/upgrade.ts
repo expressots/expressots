@@ -2,8 +2,8 @@
  * The readiness report: group a v4 project's classes into slices (a module
  * with everything it injects), check each, and let a slice wait where one
  * that stays on v4 shares a class with it or serves a route it would hide.
- * What is left is rewritten in memory, and is ready once that compiles. Once
- * every module is, the application and the project's own files move too.
+ * What is left is rewritten in memory, with the application, and is ready once
+ * that compiles. While modules stay on v4 the project is on both versions.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -31,6 +31,7 @@ import { Project, V4_MODULE } from "./project";
 import { type NewError, newErrors } from "./proof";
 import { Rewrite } from "./rewrite";
 import { UpgradeError } from "./upgrade-error";
+import type { Listed } from "./mixed";
 import type { WritePlan } from "./write";
 
 export interface UpgradeOptions {
@@ -73,8 +74,6 @@ class Upgrade {
 	private readonly slices: Array<Slice> = [];
 	/** Something in the application itself blocks every module. */
 	private appBlocked = false;
-	/** What `configContainer()` is given. */
-	private container?: TS.Expression;
 	/** `combineModules()` calls, and the modules in each. */
 	private readonly combined = new Map<TS.CallExpression, Array<Slice>>();
 	/** The types written on lists of modules, and the modules in each. */
@@ -94,6 +93,10 @@ class Upgrade {
 	private authenticates = false;
 	/** Everything moves, the application with it. */
 	private isWhole = false;
+	/** The modules each entry of a list brings, for `createApp([…])`. */
+	private readonly lists = new Map<TS.Node, Array<Slice>>();
+	/** What v4's class needs as long as it is there: its authenticator, and what that injects. */
+	private readonly appClasses = new Set<Class>();
 	private readonly ownFiles: ProjectFiles;
 
 	constructor(
@@ -183,7 +186,6 @@ class Upgrade {
 			this.options.without,
 			this.reporter("*"),
 		).check());
-		this.container = reading.modules;
 		if (reading.modules) this.modules(reading.modules);
 
 		const facts: AppFacts = {
@@ -199,8 +201,17 @@ class Upgrade {
 		const rules = (this.rules = new ClassRules(p, classes, facts));
 		this.authenticates =
 			facts.authProvider !== undefined || facts.authenticators.length > 0;
+		// An application that is there denies by default if it has guards.
+		if (reading.v5)
+			this.authenticates =
+				reading.v5.options?.properties.some(
+					(one) => one.name?.getText() === "guards",
+				) ?? false;
 		if (facts.authenticators.length === 1)
 			[this.authenticatorClass] = facts.authenticators;
+		if (facts.authProvider)
+			for (const node of this.reached(facts.authProvider))
+				this.appClasses.add(node);
 		const checked = new Set<Class>();
 		const check = (slice: Slice, node: Class): void => {
 			if (checked.has(node)) return;
@@ -279,7 +290,13 @@ class Upgrade {
 	// ── Modules ────────────────────────────────────────────────────────
 
 	/** The modules given to `configContainer()`, through names, arrays and `combineModules()`. */
-	private modules(node: TS.Expression, name?: string): Array<Slice> {
+	private modules(node: TS.Expression): Array<Slice> {
+		const found = this.modulesOf(node);
+		this.lists.set(node, found);
+		return found;
+	}
+
+	private modulesOf(node: TS.Expression): Array<Slice> {
 		const { p } = this;
 		const { ts } = p;
 		const target = p.unwrap(node);
@@ -293,7 +310,9 @@ class Upgrade {
 			return found;
 		}
 		const named =
-			ts.isIdentifier(target) && target !== value ? target.text : name;
+			ts.isIdentifier(target) && target !== value
+				? target.text
+				: undefined;
 		const call = p.v4Call(value);
 		if (call === "combineModules") {
 			const found = (value as TS.CallExpression).arguments.flatMap(
@@ -394,15 +413,22 @@ class Upgrade {
 
 	/** Everything that has to move with what a slice lists. */
 	private close(slice: Slice, facts: AppFacts): void {
-		const { classes } = this;
-		const waiting = [...slice.listed];
-		for (let node = waiting.pop(); node; node = waiting.pop()) {
-			// v4's authenticator is never rewritten: it stays behind.
-			if (slice.classes.has(node) || node === facts.authProvider)
-				continue;
-			slice.classes.add(node);
-			waiting.push(...classes.related(node));
+		// v4's authenticator is never rewritten: it stays behind.
+		for (const node of this.reached(...slice.listed))
+			if (node !== facts.authProvider) slice.classes.add(node);
+	}
+
+	/** Classes, and everything they need. */
+	private reached(...from: Array<Class>): Set<Class> {
+		const found = new Set<Class>();
+		const { authProvider } = this.reading;
+		for (let node = from.pop(); node; node = from.pop()) {
+			if (found.has(node)) continue;
+			found.add(node);
+			if (node !== authProvider || found.size === 1)
+				from.push(...this.classes.related(node));
 		}
+		return found;
 	}
 
 	/**
@@ -590,6 +616,7 @@ class Upgrade {
 					if (this.shares(slice, other) || this.hides(slice, other))
 						changed = true;
 				}
+				if (!stays(slice) && this.sharesWithApp(slice)) changed = true;
 			}
 		}
 	}
@@ -603,7 +630,9 @@ class Upgrade {
 		for (;;) {
 			this.settle();
 			const moving = this.slices.filter((slice) => !stays(slice));
-			if (moving.length === 0 || this.appBlocked) return;
+			// The last module may have gone by hand, and left v4's class.
+			const isLast = this.slices.length === 0 && this.reading?.v5;
+			if ((moving.length === 0 && !isLast) || this.appBlocked) return;
 			const isWhole = moving.length === this.slices.length;
 			const all = (slices: ReadonlyArray<Slice>): boolean =>
 				slices.length > 0 && !slices.some(stays);
@@ -621,13 +650,14 @@ class Upgrade {
 				})),
 				{
 					app,
-					...(isWhole && {
-						application: {
-							reading: this.reading,
-							authenticator: this.authenticatorClass,
-							authenticates: this.authenticates,
-						},
-					}),
+					application: {
+						reading: this.reading,
+						authenticator: this.authenticatorClass,
+						authenticates: this.authenticates,
+						stays: !isWhole,
+						entries: this.listed(),
+						moving: new Set(moving.map(({ node }) => node)),
+					},
 					authProvider: this.reading.authProvider,
 					report: this.reporter("*"),
 					authenticates: this.authenticates,
@@ -636,16 +666,14 @@ class Upgrade {
 					),
 					combined: keysWhere(this.combined, all),
 					listTypes: keysWhere(this.listTypes, all),
+					staying: this.stayingCode(),
 				},
 				this.rules,
 			);
 			const edits = rewrite.run();
 			if (this.appBlocked || moving.some(stays)) continue;
-			const errors = isWhole
-				? this.proveWhole(edits, rewrite.created)
-				: newErrors(this.p, this.beside(edits)).filter(
-						(error) => !this.isAppCode(app, error),
-					);
+			if (!isWhole && !this.canAuthenticate(moving)) return;
+			const errors = this.proveProject(edits, rewrite.created, isWhole);
 			if (errors.length === 0) {
 				if (this.appBlocked) continue;
 				this.edits = edits;
@@ -655,17 +683,81 @@ class Upgrade {
 				return;
 			}
 			this.fileEdits.clear();
-			this.blame(errors, moving, edits, isWhole ? app : undefined);
+			this.blame(errors, moving, edits, app);
 		}
 	}
 
+	/** `lists`, with what the rewrite reports a module by. */
+	private listed(): Map<TS.Node, Array<Listed>> {
+		return new Map(
+			[...this.lists].map(([entry, slices]) => [
+				entry,
+				slices.map((slice) => ({
+					node: slice.node,
+					report: this.reporter(slice.name, slice),
+				})),
+			]),
+		);
+	}
+
+	/** Whether v5's half can make the authenticator, while v4 keeps the rest. */
+	private canAuthenticate(moving: ReadonlyArray<Slice>): boolean {
+		const node = this.authenticatorClass;
+		if (!node) return true;
+		const left = [...this.reached(node)].filter(
+			(one) =>
+				one !== this.reading.authProvider &&
+				this.classes.all.includes(one) &&
+				!moving.some(({ classes }) => classes.has(one)),
+		);
+		if (left.length === 0) return true;
+		const names = left.map((one) => this.p.name(one)).join(", ");
+		this.reporter("*")(
+			"blocked",
+			"auth-provider",
+			node,
+			`${this.p.name(node)} needs ${names}, still on v4, so the v5 application cannot make it.`,
+			`Clear the findings of ${this.staying()} first, so that every module moves at once. Or give the authenticator a class of its own, marked @provideSingleton() of "@expressots/core/next".`,
+		);
+		return false;
+	}
+
+	/** What names v4 for the modules it keeps: their `CreateModule()`, and lists that have one. */
+	private stayingCode(): Array<TS.Node> {
+		const some = (slices: ReadonlyArray<Slice>): boolean =>
+			slices.some(stays);
+		return [
+			...this.slices
+				.filter(stays)
+				.map(({ node }) =>
+					this.p.ts.isVariableDeclaration(node.parent)
+						? node.parent
+						: node,
+				),
+			...keysWhere(this.listTypes, some),
+			...keysWhere(this.combined, some).map(
+				({ expression }) => expression,
+			),
+		];
+	}
+
+	/** The modules v4 keeps, by name. */
+	private staying(): string {
+		return this.slices
+			.filter(stays)
+			.map(({ name }) => name)
+			.join(", ");
+	}
+
 	/**
-	 * The whole application, with the project's own files. v4's decorator
-	 * settings go if nothing needs them and the code compiles without them.
+	 * The application, with the project's own files. Once all of it is v5's,
+	 * v4's decorator settings go if nothing needs them and the code compiles
+	 * without them.
 	 */
-	private proveWhole(
+	private proveProject(
 		edits: ReadonlyMap<TS.SourceFile, FileEdits>,
 		created: ReadonlyMap<string, string>,
+		isWhole: boolean,
 	): Array<NewError> {
 		const { p, ownFiles } = this;
 		if (!ownFiles.config(this.fileEdits)) {
@@ -691,8 +783,11 @@ class Upgrade {
 		const moved = new Set(
 			this.slices.flatMap(({ classes }) => [...classes]),
 		);
-		const foreign = this.foreignDecorator((node) => moved.has(node));
-		const standard = foreign ? undefined : ownFiles.standardDecorators();
+		const foreign = isWhole
+			? this.foreignDecorator((node) => moved.has(node))
+			: undefined;
+		const standard =
+			foreign || !isWhole ? undefined : ownFiles.standardDecorators();
 		const texts = new Map(created);
 		for (const [file, edit] of all) texts.set(file.fileName, edit.apply());
 		if (standard && errors(standard.options).length === 0)
@@ -703,7 +798,7 @@ class Upgrade {
 			if (foreign && p.options.experimentalDecorators)
 				this.legacyFinding(foreign);
 		}
-		ownFiles.manifest(texts, this.fileEdits);
+		ownFiles.manifest(texts, this.fileEdits, !isWhole);
 		return [];
 	}
 
@@ -728,53 +823,22 @@ class Upgrade {
 			this.fileEdits.set(standard.file, standard.edits);
 	}
 
-	/**
-	 * The edits, with the modules taken out of `configContainer()`: v4's
-	 * application takes no v5 module, and what becomes of it is not written
-	 * yet. The list is still compiled where it is.
-	 */
-	private beside(
-		edits: ReadonlyMap<TS.SourceFile, FileEdits>,
-	): Map<TS.SourceFile, FileEdits> {
-		const node = this.container!;
-		const file = node.getSourceFile();
-		const checked = new Map(edits);
-		const copy = edits.get(file)?.copy() ?? this.p.edit(file);
-		copy.insert(node.getStart(), "[", node.getStart(), true);
-		copy.insert(node.end, "].slice(1) as never");
-		return checked.set(file, copy);
-	}
-
-	/**
-	 * The application class outside its list of modules: it is rewritten as
-	 * a whole later, and `setupInterceptorsForExpress()` in it takes only
-	 * v4's classes until then.
-	 */
-	private isAppCode(app: Class, { file, position }: NewError): boolean {
-		const within = (node: TS.Node): boolean =>
-			node.getSourceFile() === file &&
-			node.getStart() <= position &&
-			position < node.end;
-		return within(app) && !within(this.container!);
-	}
-
 	/** Give each error to the modules it comes from. */
 	private blame(
 		errors: ReadonlyArray<NewError>,
 		moving: ReadonlyArray<Slice>,
 		edits: ReadonlyMap<TS.SourceFile, FileEdits>,
-		app?: Class,
+		app: Class,
 	): void {
 		const main = this.reading.start?.file;
 		const shown = new Map<Slice, number>();
 		for (const error of errors) {
 			const { file, position } = error;
 			if (
-				app &&
-				(file === main ||
-					(file === app.getSourceFile() &&
-						app.getStart() <= position &&
-						position < app.end))
+				file === main ||
+				(file === app.getSourceFile() &&
+					app.getStart() <= position &&
+					position <= app.end)
 			) {
 				this.typeError("*", error, false);
 				continue;
@@ -862,6 +926,27 @@ class Upgrade {
 					.join(" ")}.`;
 	}
 
+	/** v4's class stays with the modules that do, and its authenticator with it. */
+	private sharesWithApp(slice: Slice): boolean {
+		const left = this.slices.filter(stays);
+		const shared = [...slice.classes].find((node) =>
+			this.appClasses.has(node),
+		);
+		const provider = this.reading?.authProvider;
+		if (left.length === 0 || !shared || !provider) return false;
+		this.reporter(slice.name, slice)(
+			"blocked",
+			"shared-class",
+			shared,
+			`${slice.name} shares ${this.p.name(shared)} with ${this.p.name(provider)}, v4's authenticator, which stays as long as ${this.staying()} does. Each version would make its own.`,
+			this.together(
+				slice,
+				left.find(({ blocked }) => blocked) ?? left[0],
+			),
+		);
+		return true;
+	}
+
 	private shares(slice: Slice, other: Slice): boolean {
 		const shared = [...slice.classes].filter((node) =>
 			other.classes.has(node),
@@ -881,17 +966,22 @@ class Upgrade {
 	private hides(slice: Slice, other: Slice): boolean {
 		let found = false;
 		for (const route of slice.routes) {
-			const hidden = other.routes.find(
+			const both = other.routes.filter(
 				(one) =>
-					one.method === route.method && covers(route.path, one.path),
+					sameMethod(route.method, one.method) &&
+					overlaps(route.path, one.path),
 			);
+			const hidden =
+				both.find((one) => covers(route.path, one.path)) ?? both[0];
 			if (!hidden) continue;
 			found = true;
 			this.reporter(slice.name, slice)(
 				"blocked",
 				"shadowed-route",
 				route.node,
-				`${route.method} ${route.path} would also catch ${hidden.method} ${hidden.path} of ${other.name}, still on v4: v5 answers first.`,
+				covers(route.path, hidden.path)
+					? `${route.method} ${route.path} would also catch ${hidden.method} ${hidden.path} of ${other.name}, still on v4: v5 answers first.`
+					: `${hidden.method} ${hidden.path} of ${other.name}, still on v4, catches some of the requests of ${route.method} ${route.path} if v4 imports it first. v5 would always answer them.`,
 				this.together(slice, other),
 			);
 		}
@@ -903,6 +993,9 @@ class Upgrade {
 	private projectFiles(app: Class): void {
 		const { p } = this;
 		const { ts } = p;
+		const isMixed =
+			!this.isWhole && (this.edits.size > 0 || !!this.reading.v5);
+		if (isMixed && this.slices.length > 0) this.mixedState(app);
 		for (const file of p.files) {
 			let call: TS.Node | undefined;
 			p.walk(file, (node) => {
@@ -913,8 +1006,12 @@ class Upgrade {
 					"changed",
 					"v4-test",
 					call,
-					`This test starts the v4 application with createTestApp(${p.name(app)}). When the application moves it gets the value \`app\`, and its assertions stay.`,
-					"Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).",
+					isMixed
+						? `This test starts v4's half alone with createTestApp(${p.name(app)}), where the routes of the modules on v5 answer 404.`
+						: `This test starts the v4 application with createTestApp(${p.name(app)}). When the application moves it gets the value \`app\`, and its assertions stay.`,
+					isMixed
+						? "Give the tests of those routes the value `app` of the same file: createTestApp(app). The last run of upgrade does it for the rest."
+						: "Run it after the upgrade: an assertion on an answer this report says will differ needs the new one, and providers are replaced with createTestApp(app, { mockProviders }).",
 				);
 		}
 		const agents = join(p.root, "AGENTS.md");
@@ -942,6 +1039,30 @@ class Upgrade {
 				`${p.name(authProvider)} is v4's authenticator. Nothing uses it in v5, and it stays as it is.${this.authenticatorClass ? "" : " No route has a guard, so the application starts without one."}`,
 				`${this.authenticatorClass ? "" : "Before the first route that needs a caller, write a class that implements Authenticator and give it to createApp() as authenticate. "}Delete the class after the upgrade, keeping the types others import from its file. Then run upgrade --write once more: it takes what only v4 needed out of package.json and tsconfig.json.`,
 			);
+	}
+
+	/** What a project on both versions has to know. Once it is, only what still holds. */
+	private mixedState(app: Class): void {
+		const name = this.p.name(app);
+		const { middleware, v5 } = this.reading;
+		this.reporter("*")(
+			"changed",
+			"mixed-state",
+			app,
+			[
+				`${name} keeps ${this.staying()} on v4, behind the v5 application: one port, and serve() stops both.`,
+				`expressots check, inspect and openapi, and Studio, cover the v5 routes, not those of ${name}.`,
+				!v5 && "v4's start banner goes.",
+				"OPTIONS on a path of a v5 route names the methods v5 has there.",
+				middleware.has("cors") &&
+					"cors() answers the browser's preflight for v4's routes too, with the options it has in createApp().",
+				middleware.size > 0 &&
+					"What this report says of middleware is about the routes that move; v4's keep theirs.",
+			]
+				.filter(Boolean)
+				.join(" "),
+			"Run upgrade --write again as modules become ready. The last run takes the v4 half away.",
+		);
 	}
 
 	/** A decorator that needs TypeScript's legacy settings: another library's, or v4's on a class that stays. */
@@ -1022,11 +1143,7 @@ class Upgrade {
 		);
 		const names = new Set(["*", ...chosen.map(({ name }) => name)]);
 		const findings = this.findings
-			.filter(({ module }) =>
-				module === undefined
-					? this.options.modules.length === 0
-					: names.has(module),
-			)
+			.filter(({ module }) => module === undefined || names.has(module))
 			.sort(
 				(a, b) =>
 					a.level.localeCompare(b.level) ||
@@ -1034,8 +1151,6 @@ class Upgrade {
 					a.line - b.line ||
 					a.rule.localeCompare(b.rule),
 			);
-		const isSubset =
-			chosen.length < this.slices.length && this.slices.length > 0;
 		const changed = [...this.edits, ...this.fileEdits]
 			.map(([file, edits]) => ({
 				path: p.path(file),
@@ -1050,10 +1165,16 @@ class Upgrade {
 			path: relative(p.root, file),
 			text,
 		}));
+		// What concerns no module, or all of them, holds back every file.
+		const isHeld = this.findings.some(
+			({ level, module }) =>
+				level === "blocked" && (module === undefined || module === "*"),
+		);
 		const plan =
-			ok && !isSubset && changed.length > 0
+			!isHeld && changed.length > 0
 				? this.writePlan(changed, created)
 				: undefined;
+		const notes = this.notes();
 		return {
 			json: {
 				version: 1,
@@ -1062,6 +1183,7 @@ class Upgrade {
 				modules,
 				findings,
 				...(findings.length > 0 && { docs: RULES_PAGE }),
+				...(notes.length > 0 && { notes }),
 				changes: [
 					...changed.map(({ path, hunks }) => ({
 						file: path,
@@ -1107,6 +1229,21 @@ class Upgrade {
 		};
 	}
 
+	/** Facts of the result that ask for nothing. */
+	private notes(): Array<string> {
+		if (this.edits.size === 0) return [];
+		const empty = this.slices
+			.filter((slice) => !stays(slice))
+			.flatMap(({ routes }) => routes)
+			.filter(({ saysEmpty }) => saysEmpty)
+			.map(({ method, path }) => `${method} ${path}`);
+		return empty.length === 0
+			? []
+			: [
+					`v4 answered 204 on these and dropped what the handler returns, so they say status: 204. Delete it to send the value: ${empty.join(", ")}.`,
+				];
+	}
+
 	/** Sources first: package.json and the settings are last to say "v5". */
 	private writePlan(
 		changed: ReadonlyArray<{ path: string; text: string }>,
@@ -1135,16 +1272,32 @@ class Upgrade {
 				...created.map(({ path, text }) => ({ path, after: text })),
 				...files,
 			],
-			...(this.isWhole && {
-				v4Entry: { sourceRoot: p.sourceRoot, entryPoint: p.entryPoint },
+			...(this.edits.size > 0 && {
+				v4: {
+					sourceRoot: p.sourceRoot,
+					entryPoint: p.entryPoint,
+					stays: !this.isWhole,
+				},
+				wasMixed: this.reading.v5 !== undefined,
 			}),
 			app: join(p.sourceRoot, "app.ts"),
 			// One an earlier run wrote, where this one only cleans up.
-			env:
-				created[0]?.path ??
-				(this.isWhole ? undefined : join(p.sourceRoot, "env.ts")),
-			needsMicro: this.isWhole,
+			env: created[0]?.path ?? this.envFile(),
+			needsMicro: this.edits.size > 0,
 		};
+	}
+
+	/** The file an earlier run wrote, which `main.ts` imports first. */
+	private envFile(): string | undefined {
+		return ["env.ts", "load-env.ts"]
+			.map((name) => join(this.p.sourceRoot, name))
+			.find((path) =>
+				this.p.files.some(
+					(file) =>
+						this.p.path(file) === path &&
+						file.text.includes("loadEnvSync"),
+				),
+			);
 	}
 
 	private command(): string {
@@ -1155,6 +1308,15 @@ class Upgrade {
 			...(without ? [`--without ${without}`] : []),
 		].join(" ");
 	}
+}
+
+/** Whether a request of one method could be a route's of another. */
+function sameMethod(method: string, other: string): boolean {
+	return (
+		method === other ||
+		other === "ALL" ||
+		(method === "GET" && other === "HEAD")
+	);
 }
 
 /** A slice that stays on v4. */
@@ -1187,4 +1349,25 @@ export function covers(path: string, other: string): boolean {
 		if (!new RegExp(`^${pattern}$`).test(against)) return false;
 	}
 	return parts.length === others.length;
+}
+
+/** Whether one request could have both paths. A pattern of Express's own is taken as any text. */
+export function overlaps(path: string, other: string): boolean {
+	const read = (one: string): Array<string> =>
+		joinPath(one).toLowerCase().split("/").filter(Boolean);
+	const isRest = (part: string): boolean => /[*(){}[\]?+!\\]/.test(part);
+	const [parts, others] = [read(path), read(other)];
+	for (let index = 0; ; index++) {
+		const [part, against] = [parts[index], others[index]];
+		if (
+			(part !== undefined && isRest(part)) ||
+			(against !== undefined && isRest(against))
+		)
+			return true;
+		if (part === undefined || against === undefined)
+			return part === against;
+		if (part === against || (part.includes(":") && against.includes(":")))
+			continue;
+		if (!covers(part, against) && !covers(against, part)) return false;
+	}
 }

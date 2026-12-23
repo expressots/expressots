@@ -2,9 +2,8 @@
  * What the modules that can move become in v5: injection, providers,
  * modules, events and life cycle here, controllers in `routes.ts`, guard and
  * interceptor classes in `guards.ts`. Each rewrite makes text edits; none is
- * written, and `proof.ts` checks them together. Once every module moves, the
- * application does too, in `application.ts`; until then
- * {@link Rewrite.unfinished} names its file.
+ * written, and `proof.ts` checks them together. The application follows in
+ * `application.ts`: whole, or beside v4's class while modules stay there.
  */
 
 import type TS from "typescript";
@@ -32,8 +31,8 @@ export interface Moving {
 export interface Around {
 	/** The class that extends `AppExpress`. */
 	app: Class;
-	/** What the application becomes, once every module moves. */
-	application?: Application;
+	/** What the application becomes. */
+	application: Application;
 	/** v4's authenticator, which is not rewritten and which v5 cannot make. */
 	authProvider?: Class;
 	/** For what concerns every module. */
@@ -46,6 +45,8 @@ export interface Around {
 	combined: ReadonlyArray<TS.CallExpression>;
 	/** `Array<ContainerModule>` on a list whose modules all move. */
 	listTypes: ReadonlyArray<TS.TypeNode>;
+	/** Code beside the classes that stays v4's: its modules, and lists that keep one. */
+	staying: ReadonlyArray<TS.Node>;
 }
 
 const V5 = "@expressots/core/next";
@@ -96,7 +97,7 @@ export interface FilePlan {
 export class Rewrite {
 	private readonly plans = new Map<TS.SourceFile, FilePlan>();
 	private readonly moving = new Set<Class>();
-	/** Files of the modules that `edits` does not bring to v5 all the way. */
+	/** Files that hold code of both versions once `edits` is applied. */
 	readonly unfinished = new Set<TS.SourceFile>();
 	/** New files, by name, and edits of files that only name the application. */
 	created: ReadonlyMap<string, string> = new Map();
@@ -110,7 +111,7 @@ export class Rewrite {
 		private readonly p: Project,
 		private readonly classes: Classes,
 		private readonly modules: ReadonlyArray<Moving>,
-		private readonly around: Around,
+		readonly around: Around,
 		rules: ClassRules,
 	) {
 		this.routes = new Routes(p, classes, rules, around.authenticates, this);
@@ -134,24 +135,28 @@ export class Rewrite {
 			}
 		}
 		for (const call of this.around.combined) this.combine(call);
-		const { application } = this.around;
-		if (application) {
-			const app = new ApplicationRewrite(
-				this.p,
-				this.around.app,
-				application,
-				this,
-			);
-			app.run();
-			this.created = app.created;
-			this.renamed = app.renamed;
-		}
+		// A file may have no more than a list, whose type changes.
+		for (const type of this.around.listTypes) this.plan(type);
+		const app = new ApplicationRewrite(
+			this.p,
+			this.around.app,
+			this.around.application,
+			this,
+		);
+		app.run();
+		this.created = app.created;
+		this.renamed = app.renamed;
 		for (const [file, plan] of this.plans) this.imports(file, plan);
 		const edits = new Map<TS.SourceFile, FileEdits>();
 		for (const [file, plan] of this.plans)
 			if (!plan.edits.isEmpty) edits.set(file, plan.edits);
 		for (const [file, edit] of this.renamed) edits.set(file, edit);
 		return edits;
+	}
+
+	/** Whether a class is v5's after this. */
+	moves(node: Class): boolean {
+		return this.moving.has(node);
 	}
 
 	/** What a file becomes so far, if anything. */
@@ -887,8 +892,9 @@ export class Rewrite {
 		const references = this.references(file);
 		// Code beside the classes moves with them, unless the file also has
 		// a class that stays.
+		const { stays } = around.application;
 		const staying =
-			around.app.getSourceFile() === file && !around.application
+			around.app.getSourceFile() === file && stays
 				? around.app
 				: this.classes.all.find(
 						(node) =>
@@ -896,7 +902,12 @@ export class Rewrite {
 							node.getSourceFile() === file &&
 							!this.moving.has(node),
 					);
+		const left = around.staying.filter(
+			(one) => one.getSourceFile() === file,
+		);
 		const moves = (node: TS.Node): boolean => {
+			if (left.some(({ pos, end }) => pos <= node.pos && node.end <= end))
+				return false;
 			if (!staying) return true;
 			for (let at = node; at; at = at.parent)
 				if (p.ts.isClassDeclaration(at) && this.moving.has(at))
@@ -926,18 +937,15 @@ export class Rewrite {
 				if (PLAIN.has(name)) continue;
 				this.unfinished.add(file);
 				if (this.isRefused || !moves(node)) continue;
-				// A type of v4's in v5 code is seen when it is compiled. A value
-				// would run.
-				if (this.isType(node)) {
-					if (around.application)
-						plan.report(
-							"blocked",
-							"unknown-code",
-							node,
-							`${name} is a type of v4's, which has no v5 form upgrade knows.`,
-							"Take it out, or write the type the code needs in its place.",
-						);
-				} else
+				if (this.isType(node))
+					plan.report(
+						"blocked",
+						"unknown-code",
+						node,
+						`${name} is a type of v4's, which has no v5 form upgrade knows.`,
+						"Take it out, or write the type the code needs in its place.",
+					);
+				else
 					plan.report(
 						"blocked",
 						"unknown-code",
@@ -954,29 +962,31 @@ export class Rewrite {
 
 		// An import stays while one use of it does.
 		const used = new Set<TS.Node>();
-		const left = new Set<TS.Node>();
+		const kept = new Set<TS.Node>();
 		for (const { node, through } of references) {
 			used.add(through);
 			if (!gone.has(node) || plan.reused.has(through.name.text))
-				left.add(through);
+				kept.add(through);
 		}
-		const kept = [...left].find((node) =>
+		const both = [...kept].find((node) =>
 			plan.needs.has((node as TS.ImportSpecifier).name.text),
 		) as TS.ImportSpecifier | undefined;
-		if (kept) {
+		if (both) {
 			const name = staying ? p.name(staying) : "Other code";
 			const why =
-				staying && !around.reached.has(staying)
+				staying &&
+				staying !== around.app &&
+				!around.reached.has(staying)
 					? `no module lists or injects ${name}, so it is left alone`
 					: `${name} in it stays on v4`;
 			plan.report(
 				"blocked",
 				"shared-class",
 				references.find(
-					({ node, through }) => through === kept && !gone.has(node),
-				)?.node ?? kept,
-				`${p.path(file)} needs \`${kept.name.text}\` of both versions: ${why}, and the rest moves.`,
-				`Move ${staying ? name : "what does not belong to the module"} to a file of its own${why.startsWith("no") ? ", or delete it if nothing uses it" : ""}.`,
+					({ node, through }) => through === both && !gone.has(node),
+				)?.node ?? both,
+				`${p.path(file)} needs \`${both.name.text}\` of both versions: ${why}, and the rest moves.`,
+				`Move ${staying === around.app ? "the classes and lists beside it" : staying ? name : "what does not belong to the module"} to a file of its own${why.startsWith("no") ? ", or delete it if nothing uses it" : ""}.`,
 			);
 			return;
 		}
@@ -985,11 +995,10 @@ export class Rewrite {
 		// application: it would keep v4's packages for nothing.
 		this.writeImports(file, plan, (node) =>
 			used.has(node)
-				? !left.has(node)
+				? !kept.has(node)
 				: swept.has(node) ||
 					(p.ts.isImportSpecifier(node) &&
-						(around.application !== undefined ||
-							plan.needs.has(node.name.text)) &&
+						(!stays || plan.needs.has(node.name.text)) &&
 						p.origin(node.name)?.api === "v4"),
 		);
 	}

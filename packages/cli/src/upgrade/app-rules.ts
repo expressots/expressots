@@ -8,7 +8,11 @@ import type TS from "typescript";
 import type { Report } from "./class-rules";
 import { short } from "./class-rules";
 import type { Class } from "./classes";
-import { MIDDLEWARE_PRESETS, SECURITY_PRESETS } from "./names";
+import {
+	MIDDLEWARE_ENTRY,
+	MIDDLEWARE_PRESETS,
+	SECURITY_PRESETS,
+} from "./names";
 import { byHand, handlersIn, named, slug, withoutNames } from "./express";
 import { join } from "./paths";
 import { type Project, UNKNOWN } from "./project";
@@ -85,6 +89,18 @@ export interface Start {
 	port?: TS.Expression;
 	/** `loadEnvSync(…);` */
 	env?: TS.ExpressionStatement;
+	/** An earlier run's `serve(app, { fallback })`, in the place of `bootstrap(App)`. */
+	serving?: {
+		call: TS.CallExpression;
+		fallback: TS.ObjectLiteralElementLike;
+	};
+}
+
+/** `export const app = createApp([…], { … })`, which an earlier run wrote beside the class. */
+export interface V5Half {
+	call: TS.CallExpression;
+	modules: TS.ArrayLiteralExpression;
+	options?: TS.ObjectLiteralExpression;
 }
 
 export interface AppReading {
@@ -101,6 +117,8 @@ export interface AppReading {
 	/** Which bodies v4 is told to read. */
 	parsed: { json: boolean; forms: boolean };
 	start?: Start;
+	/** The modules on v5 already, in a project that is on both. */
+	v5?: V5Half;
 }
 
 export class AppRules {
@@ -125,6 +143,7 @@ export class AppRules {
 	check(): AppReading {
 		const { ts } = this.p;
 		this.place();
+		const isKnown = this.v5Half();
 		for (const member of this.app.members) {
 			if (ts.isPropertyDeclaration(member)) {
 				if (this.container(member.initializer)) continue;
@@ -153,6 +172,7 @@ export class AppRules {
 				`upgrade cannot find the modules of ${this.p.name(this.app)}.`,
 				"List them in this.configContainer([UserModule, …]).",
 			);
+		if (this.reading.v5) this.sameOptions(this.reading.v5);
 		this.report(
 			"changed",
 			"error-shape",
@@ -164,7 +184,7 @@ export class AppRules {
 				? "Let clients read `status`, and `errorCode` where there is one."
 				: "To make most of the change in v4 first, call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices().",
 		);
-		this.main();
+		if (isKnown) this.main();
 		if (this.dropped.length > 0) {
 			const shown = [...new Set(this.dropped.map((one) => one.shown))];
 			const adding = byHand(this.dropped);
@@ -204,6 +224,88 @@ export class AppRules {
 				app,
 				`${p.name(app)} is not in ${path}, where expressots check looks for a v5 application.`,
 				`Move the class to ${path}.`,
+			);
+	}
+
+	/** The application an earlier run made, for the modules that moved. False where it is not as one does. */
+	private v5Half(): boolean {
+		const { p, app } = this;
+		const { ts } = p;
+		const found: Array<TS.CallExpression> = [];
+		for (const file of p.files)
+			if (p.isSource(file))
+				p.walk(file, (node) => {
+					if (!ts.isCallExpression(node)) return;
+					const origin = p.origin(node.expression);
+					if (origin?.api === "v5" && origin.name === "createApp")
+						found.push(node);
+				});
+		if (found.length === 0) return true;
+		const [call] = found;
+		const declared = call.parent;
+		const modules = call.arguments[0] && p.valueOf(call.arguments[0]);
+		const options = call.arguments[1] && p.valueOf(call.arguments[1]);
+		const isHere = (node: TS.Node | undefined): boolean =>
+			node?.getSourceFile() === app.getSourceFile();
+		if (
+			found.length > 1 ||
+			!isHere(call) ||
+			!ts.isVariableDeclaration(declared) ||
+			declared.name.getText() !== "app" ||
+			!modules ||
+			!isHere(modules) ||
+			!ts.isArrayLiteralExpression(modules) ||
+			(options &&
+				!(isHere(options) && ts.isObjectLiteralExpression(options)))
+		) {
+			this.report(
+				"blocked",
+				"unknown-code",
+				found[1] ?? call,
+				"upgrade adds the modules that move to the project's one v5 application, and does not know this one.",
+				`Write it in ${p.path(app.getSourceFile())} as export const app = createApp([UserModule, …], { … }), with the list and the options written out, and no other.`,
+			);
+			return false;
+		}
+		this.reading.v5 = {
+			call,
+			modules,
+			...(options && { options: options as TS.ObjectLiteralExpression }),
+		};
+		return true;
+	}
+
+	/**
+	 * The modules that move now join an application that is there already:
+	 * it must serve the same prefix, and run what replaces v4's middleware.
+	 */
+	private sameOptions({ call, options }: V5Half): void {
+		const { p, reading } = this;
+		const path = (prefix: unknown): string =>
+			`/${String(prefix ?? "")}`
+				.replace(/\/{2,}/g, "/")
+				.replace(/(.)\/$/, "$1");
+		const own = this.property(options, "prefix");
+		if (path(own && p.literal(own)) !== path(reading.prefix))
+			this.report(
+				"blocked",
+				"unknown-code",
+				own ?? call,
+				`createApp() has the prefix ${own?.getText() ?? '""'}, and ${p.name(this.app)} has "${reading.prefix}". The modules that move would answer at other paths.`,
+				"Give both the same, written out.",
+			);
+		const written = this.property(options, "middleware")?.getText() ?? "";
+		const missing = [...reading.middleware].filter(
+			([, text]) =>
+				!written.includes(text.slice(0, text.indexOf("(") + 1)),
+		);
+		if (missing.length > 0)
+			this.report(
+				"blocked",
+				"express-middleware",
+				call,
+				`${p.name(this.app)} applies ${missing.map(([name]) => name).join(" and ")}, and createApp() has nothing in its place, so the routes that move would answer without it.`,
+				`Add ${missing.map(([, text]) => text).join(", ")} of ${MIDDLEWARE_ENTRY} to middleware in createApp(). To go without, run upgrade again with --without ${missing.map(([name]) => name).join(",")}.`,
 			);
 	}
 
@@ -843,6 +945,11 @@ export class AppRules {
 			);
 			return;
 		}
+		const serving = this.reading.v5 && this.serving(file);
+		if (serving) {
+			this.reading.start = { file, call: serving.call, serving };
+			return;
+		}
 		let call: TS.CallExpression | undefined;
 		p.walk(file, (node) => {
 			if (p.v4Call(node) === "bootstrap")
@@ -927,6 +1034,30 @@ export class AppRules {
 				"Move it to bootstrap() of a @provideSingleton() class that implements IBootstrap, or to a file of its own that app.ts imports first. loadEnvSync() may stay, once, with its options written out.",
 			);
 		}
+	}
+
+	/** `serve(app, { …, fallback: … })` of `@expressots/micro/node`. */
+	private serving(file: TS.SourceFile): Start["serving"] {
+		const { p } = this;
+		const { ts } = p;
+		let found: Start["serving"];
+		p.walk(file, (node) => {
+			if (!ts.isCallExpression(node)) return;
+			const origin = p.origin(node.expression);
+			const options = node.arguments[1];
+			if (
+				origin?.name !== "serve" ||
+				!origin.module.startsWith("@expressots/micro") ||
+				!options ||
+				!ts.isObjectLiteralExpression(options)
+			)
+				return;
+			const fallback = options.properties.find(
+				(one) => one.name?.getText() === "fallback",
+			);
+			if (fallback) found = { call: node, fallback };
+		});
+		return found;
 	}
 
 	/** Whether a value names another, which it would not find in another file. */

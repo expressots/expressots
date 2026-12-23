@@ -34,21 +34,30 @@ function refused(root: string, ...args: Array<string>) {
 }
 
 describe("before anything is written", () => {
-	it("refuses while a module is blocked, with the findings and status 1", () => {
-		const root = committed({}, "shop");
-		const { status, json } = refused(root);
+	it("refuses while the application is blocked, with the findings and status 1", () => {
+		const { status, json } = refused(committed({}, "preset"));
 		expect(status).toBe(1);
 		expect(json).toMatchObject({ ok: false, mode: "write", written: [] });
-		expect(json.modules.map(({ status }) => status)).toContain("ready");
 	});
 
-	it("refuses some of the modules", () => {
-		const { status, json } = refused(
-			committed({}, "shop"),
-			"WelcomeModule",
+	it("moves only the modules it is given", () => {
+		const root = committed({}, "shop");
+		const { status, json } = cli(root, "WelcomeModule", "--write");
+		expect(status).toBe(0);
+		expect(json.modules).toMatchObject([
+			{ name: "WelcomeModule", status: "written" },
+		]);
+		expect(git(root, "status", "--porcelain")).toBe(
+			[
+				" M expressots.config.ts",
+				" M src/app.ts",
+				" M src/main.ts",
+				" M src/welcome/welcome.controller.ts",
+				" M src/welcome/welcome.module.ts",
+				"?? src/env.ts",
+				"",
+			].join("\n"),
 		);
-		expect(status).toBe(1);
-		expect(json).toMatchObject({ mode: "write", written: [], next: [] });
 	});
 
 	it("refuses without git", () => {
@@ -219,13 +228,50 @@ export const app = createApp([createModule([Home])]);
 `,
 				},
 			],
-			v4Entry: { sourceRoot: "src", entryPoint: "main" },
+			v4: { sourceRoot: "src", entryPoint: "main", stays: false },
 			app,
 			env: "src/env.ts",
 			needsMicro: true,
 		}),
 	).rejects.toThrow(
 		/does not pass expressots check: EXP1\d+: .*Every file is as it was/s,
+	);
+	expect(tree(root)).toEqual(before);
+});
+
+it("puts every file back when only v4's half does not pass check", async () => {
+	const root = committed(files());
+	const before = tree(root);
+	const read = (file: string) =>
+		fs.readFileSync(path.join(root, file), "utf8");
+	await expect(
+		write({
+			root,
+			files: [
+				{
+					path: "src/home.ts",
+					before: read("src/home.ts"),
+					after: `import { controller, Get } from "@expressots/adapter-express";
+import { inject } from "@expressots/core";
+export class Gone {}
+@controller("/") export class Home { @inject(Gone) gone: Gone; @Get("/") a() { return { a: 1 }; } }
+`,
+				},
+				{
+					path: "src/app.ts",
+					before: read("src/app.ts"),
+					after: `${read("src/app.ts")}
+import { createApp } from "@expressots/core/next";
+export const app = createApp([]);
+`,
+				},
+			],
+			v4: { sourceRoot: "src", entryPoint: "main", stays: true },
+			app: "src/app.ts",
+			needsMicro: true,
+		}),
+	).rejects.toThrow(
+		/does not pass expressots check: EXP1001.*Every file is as it was/s,
 	);
 	expect(tree(root)).toEqual(before);
 });

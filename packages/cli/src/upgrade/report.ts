@@ -10,10 +10,11 @@ export function formatReport({
 	hasFormat,
 }: UpgradeReport): Array<string> {
 	const { modules, findings } = json;
+	const isMixed = findings.some(({ rule }) => rule === "mixed-state");
 	const v4 = modules.filter(({ status }) => status !== "v5");
 	const ready = v4.filter(({ status }) => status === "ready").length;
 	const { written } = json;
-	const lines = [headline(v4.length, ready, json), ""];
+	const lines = [headline(v4.length, ready, isMixed, json), ""];
 	const width = Math.max(0, ...modules.map(({ name }) => name.length));
 	const own = (name: string): number =>
 		findings.filter(
@@ -45,6 +46,7 @@ export function formatReport({
 		);
 	}
 	for (const finding of findings) lines.push("", ...formatFinding(finding));
+	for (const note of json.notes ?? []) lines.push("", note);
 	// Once written, `git diff` shows it.
 	if (diffs.length > 0 && !written?.length) {
 		lines.push("", "What the ready modules become. It compiles:");
@@ -56,24 +58,26 @@ export function formatReport({
 	if (left.length > 0)
 		lines.push(
 			"",
-			"Still part v4, by the application class or a type of v4's:",
+			"Of both versions, while v4 keeps the application class or a type:",
 			...left.map((file) => `  ${file}`),
 		);
 	lines.push("");
 	const [next] = json.next;
-	if (written?.length)
+	if (written?.length) {
+		const steps = [
+			...json.next.filter((step) => step.startsWith("npm")),
+			...(hasFormat ? ["npm run format"] : []),
+			"your tests",
+		];
+		const again = json.next.find((step) => !step.startsWith("npm"));
 		lines.push(
-			`Next: ${next}${hasFormat ? ", npm run format" : ""}, and your tests. git diff shows every change.`,
+			`Next: ${steps.join(", ")}. git diff shows every change.${again ? ` Then commit, fix what is blocked, and run ${again}` : ""}`,
 		);
-	else if (json.next.length > 0)
+	} else if (next)
 		lines.push(
-			json.ok
-				? `Next: ${next}`
+			json.ok || (ready > 0 && next.endsWith("--write"))
+				? `Next: ${next}${json.ok ? "" : ", which moves what is ready. Then fix what is blocked, and run it again."}`
 				: `Next: fix what is blocked, then ${next}`,
-		);
-	else if (ready > 0)
-		lines.push(
-			"Nothing is in the way of these. --write moves all modules at once: run it without naming any.",
 		);
 	// Once, and not on each finding: the rule is all that differs.
 	if (json.docs) lines.push(`About each rule: ${json.docs}`);
@@ -83,17 +87,20 @@ export function formatReport({
 function headline(
 	v4: number,
 	ready: number,
+	isMixed: boolean,
 	{ mode, written, changes }: UpgradeReport["json"],
 ): string {
 	if (written?.length)
-		return `Upgraded to v5: ${count(written.length, "file")} written. It compiles and passes expressots check.`;
+		return isMixed
+			? `On v4 and v5: ${count(written.length, "file")} written. It compiles, and both halves pass expressots check.`
+			: `Upgraded to v5: ${count(written.length, "file")} written. It compiles and passes expressots check.`;
 	if (v4 === 0)
 		return changes.length > 0
 			? "Every module is on v5 already. What only v4 needed can go."
 			: "Every module is on v5 already. Nothing to do.";
 	const can = `${ready} of ${count(v4, "module")} can move to v5`;
 	return mode === "write"
-		? `Nothing was changed: ${can}, and --write needs all of them.`
+		? `Nothing was changed: ${can}${ready > 0 ? ", and a finding below holds back every file" : ""}.`
 		: `Dry run. ${can}; nothing was changed.`;
 }
 

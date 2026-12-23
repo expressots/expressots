@@ -23,9 +23,11 @@ export type Report = (
 
 export interface Route {
 	method: string;
-	/** With the application's prefix. */
+	/** With the application's prefix, and the version `@Version()` puts in it. */
 	path: string;
 	node: TS.Node;
+	/** Whether it says `status: 204`, which its v4 code did not: see {@link ClassRules.keepsEmpty}. */
+	saysEmpty?: boolean;
 }
 
 /** One read of a parameter: `context.route.params` is `route`, then `params`. */
@@ -157,6 +159,7 @@ export class ClassRules {
 					`${handler} serves ${served.length} routes, and v4 gives the status of @Http() to one of them.`,
 					"Write one method for each route.",
 				);
+			routes.push(...this.otherRoutes(node, member, prefix));
 			if (served.length === 0) continue;
 			this.wrapped(node, member, handler, report);
 			this.refusal(node, member, told, report);
@@ -184,8 +187,18 @@ export class ClassRules {
 				const method = ROUTE_DECORATORS[route.origin.name];
 				const own = this.routePath(route, handler, report);
 				this.routeMiddleware(route, joinPath(prefix, own), report);
-				const path = joinPath(this.app.prefix, prefix, own);
-				routes.push({ method, path, node: route.node });
+				const path = joinPath(
+					this.app.prefix,
+					this.version(node, member),
+					prefix,
+					own,
+				);
+				routes.push({
+					method,
+					path,
+					node: route.node,
+					saysEmpty: this.keepsEmpty(member, method),
+				});
 				this.answer(member, method, path, handler, decorators, report);
 				this.parameters(node, member, method, path, handler, report);
 			}
@@ -193,6 +206,51 @@ export class ClassRules {
 		for (const target of [node, ...node.members])
 			this.listsAt(target, report);
 		return routes;
+	}
+
+	/** What `@Version()` puts before a route's path. */
+	private version(node: Class, member: TS.MethodDeclaration): string {
+		const [version] = [member, node].flatMap((target) =>
+			this.p.v4(target, "Version"),
+		);
+		if (!version) return "";
+		const value = this.p.literal(version.args[0]);
+		// One that is not written out is any segment.
+		return typeof value === "number" || typeof value === "string"
+			? `v${value}`.replace(/^vv/, "v")
+			: ":version";
+	}
+
+	private text(node: TS.Expression | undefined): string | undefined {
+		const value = this.p.literal(node);
+		return typeof value === "string" ? value : undefined;
+	}
+
+	/**
+	 * Routes with no v5 form. Their module stays on v4, and v5 must not
+	 * answer before them.
+	 */
+	private otherRoutes(
+		owner: Class,
+		member: TS.MethodDeclaration,
+		prefix: string,
+	): Array<Route> {
+		return this.p
+			.v4(member, "All", "Head", "Method")
+			.map(({ node, origin, args }) => {
+				const isNamed = origin.name === "Method";
+				const method = isNamed ? this.text(args[0]) : origin.name;
+				return {
+					method: (method ?? "all").toUpperCase(),
+					path: joinPath(
+						this.app.prefix,
+						this.version(owner, member),
+						prefix,
+						this.text(args[isNamed ? 1 : 0]) ?? "*path",
+					),
+					node,
+				};
+			});
 	}
 
 	/** A route's path, when it is written out and v5 reads it the same way. */
@@ -210,7 +268,8 @@ export class ClassRules {
 				`The path of ${owner} is not a string written in the code, so upgrade cannot compare its routes.`,
 				`Write the path out, as in @${decorator.origin.name}("/users").`,
 			);
-			return "";
+			// It could be any.
+			return "*path";
 		}
 		const segments = path.split("/").filter(Boolean);
 		const plain = segments.every((segment, index) =>
@@ -302,7 +361,7 @@ export class ClassRules {
 					"blocked",
 					"empty-get",
 					member,
-					`${route} can return \`${gives.undefined ? "undefined" : "null"}\`. v4 answers 404, v5 ${gives.undefined || staysEmpty(status) ? "204" : "200 with `null`"}.`,
+					`${route} can return \`${gives.undefined ? "undefined" : "null"}\`. v4 answers 404, v5 ${gives.undefined || status === 204 ? "204" : "200 with `null`"}.`,
 					`In ${handler}, throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
 				);
 			else if (gives.unknown)
@@ -313,18 +372,49 @@ export class ClassRules {
 					`${route} returns \`any\`, so upgrade cannot tell whether it can be empty. For \`undefined\`, v4 answers 404 and v5 204.`,
 					`Declare the return type of ${handler}, and throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
 				);
-			if (gives.undefined || gives.null) return;
 		}
-		// Any other status is written in the v5 route, where it holds for a
-		// string and for nothing as it does for a value.
-		if (wasEmpty && !staysEmpty(status) && (gives.value || gives.unknown))
-			report(
-				"changed",
-				"status-default",
-				member,
-				`${route} answered 204 and dropped the returned value. It will answer 200 with it.`,
-				`To keep 204, return nothing from ${handler}.`,
-			);
+	}
+
+	/**
+	 * Whether a route needs `status: 204` to keep v4's empty answer: a PUT,
+	 * PATCH or DELETE with no `@Http()`, where v4 dropped what the handler
+	 * returned. `void` may hide data, so it is no proof that there is none.
+	 */
+	keepsEmpty(member: TS.MethodDeclaration, method: string): boolean {
+		return (
+			this.p.v4(member, "Http").length === 0 &&
+			isDropped(method, undefined) &&
+			!this.returnsNothing(member)
+		);
+	}
+
+	private returnsNothing(member: TS.MethodDeclaration): boolean {
+		const { ts, checker } = this.p;
+		if (!member.body || member.asteriskToken) return false;
+		const isNothing = (type: TS.Type): boolean => {
+			if (type.isUnion()) return type.types.every(isNothing);
+			const name = type.getSymbol()?.getName();
+			const [inner] =
+				name === "Promise"
+					? checker.getTypeArguments(type as TS.TypeReference)
+					: [];
+			return inner
+				? isNothing(inner)
+				: (type.flags &
+						(ts.TypeFlags.Undefined | ts.TypeFlags.Never)) !==
+						0;
+		};
+		let found = true;
+		this.p.walk(member.body, (node) => {
+			if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+			if (
+				ts.isReturnStatement(node) &&
+				node.expression &&
+				!isNothing(checker.getTypeAtLocation(node.expression))
+			)
+				found = false;
+		});
+		return found;
 	}
 
 	status(node: TS.Expression | undefined): number | undefined {
@@ -1765,17 +1855,6 @@ export function isDropped(method: string, status: number | undefined): boolean {
 		status === 204 ||
 		(status === undefined && method !== "POST" && method !== "GET")
 	);
-}
-
-/**
- * Whether the v5 route says 204 too, and so drops what is returned as v4
- * did: where the code asks for it with `@Http(204)`, whatever type the
- * handler declares, since `void` may hide data. A PUT, PATCH or DELETE
- * with no `@Http()` answers with the value instead, and `status-default`
- * says so.
- */
-export function staysEmpty(status: number | undefined): boolean {
-	return status === 204;
 }
 
 /** One line of code, short enough for a message. */

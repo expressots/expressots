@@ -4,6 +4,7 @@
  */
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import * as fs from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
@@ -105,11 +106,11 @@ export interface Answer {
 	body: unknown;
 }
 
-/** Start `main.ts` as built, send the requests in order, and stop it. */
-export async function answers(
+/** Start `main.ts` as built, and stop it with SIGTERM once `use` is done. */
+async function running<T>(
 	root: string,
-	requests: ReadonlyArray<Sent>,
-): Promise<Array<Answer>> {
+	use: (port: number) => Promise<T>,
+): Promise<{ result: T; status: number | null; output: string }> {
 	const port = await freePort();
 	const server = spawn(process.execPath, ["dist/src/main.js"], {
 		cwd: root,
@@ -122,11 +123,30 @@ export async function answers(
 			NODE_PATH: path.join(root, "node_modules"),
 		},
 	});
+	const ended = once(server, "close");
 	let output = "";
 	server.stdout.on("data", (text) => (output += text));
 	server.stderr.on("data", (text) => (output += text));
+	let result: T;
 	try {
 		await listening(server, port, () => output);
+		result = await use(port);
+	} finally {
+		server.kill();
+	}
+	const [status] = await ended;
+	return { result, status, output };
+}
+
+/** What the application says and exits with when it is told to stop. */
+export const stopped = (root: string) => running(root, async () => undefined);
+
+/** Send the requests in order to the application as built. */
+export async function answers(
+	root: string,
+	requests: ReadonlyArray<Sent>,
+): Promise<Array<Answer>> {
+	const { result } = await running(root, async (port) => {
 		const found: Array<Answer> = [];
 		for (const { path: at, ...sent } of requests) {
 			const response = await fetch(`http://127.0.0.1:${port}${at}`, sent);
@@ -140,9 +160,8 @@ export async function answers(
 			});
 		}
 		return found;
-	} finally {
-		server.kill();
-	}
+	});
+	return result;
 }
 
 async function listening(
