@@ -68,7 +68,7 @@ a `Fix:` line above it.
 | EXP3003 | A value in the request broke a rule of its schema                      | Read `errors` in the response                                            |
 | EXP3004 | No registered adapter can apply the schema in `@validatedBody(schema)` | Use a class-validator class, a zod or yup schema, or register an adapter |
 | EXP4001 | Another process is listening on the application's port                 | Stop it, or start on another port with `PORT=<n>`                        |
-| EXP4002 | A `@controller` class is loaded and no module lists it                 | Add it to a module given to `configContainer()`                          |
+| EXP4002 | A `@controller` class is in no module; in v5 a warning from `check`    | Add it to a module given to `configContainer()`, or `createApp()` in v5  |
 
 Three mistakes to avoid:
 
