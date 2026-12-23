@@ -242,14 +242,20 @@ export function toNodeHandler<TEnv = unknown>(
     }
     const head = req.method === "HEAD";
     const request = new NodeRequest(req, res, url, adapter);
-    fetch(request as unknown as Request, env)
-      .then((response) => {
-        const handover = request[HANDOVER];
-        return handover
-          ? unlessAnswered(handover, () => writeLight(response, res, head))
-          : writeLight(response, res, head);
-      })
-      .catch((error) => failUnlessAnswered(request[HANDOVER], error, req, res, environment));
+    const failed = (error: unknown): void =>
+      failUnlessAnswered(request[HANDOVER], error, req, res, environment);
+    // One promise for the answer, and another only where writing it takes one.
+    fetch(request as unknown as Request, env).then((response) => {
+      const handover = request[HANDOVER];
+      if (handover) {
+        return unlessAnswered(handover, () => writeLight(response, res, head)).catch(failed);
+      }
+      try {
+        return writeLight(response, res, head)?.catch(failed);
+      } catch (error) {
+        return failed(error);
+      }
+    }, failed);
   };
 }
 

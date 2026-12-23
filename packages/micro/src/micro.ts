@@ -256,6 +256,18 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
     : respond(json, status, { "content-type": "application/json" }, hooks);
 }
 
+const afterAwait = async (value: unknown, hooks?: AdapterRequest): Promise<Response> =>
+  toResponse(await value, hooks);
+
+/**
+ * The response to what a handler returned, with no promise where the value is
+ * there already. What has a `then` is awaited, whoever made it.
+ */
+const answerTo = (value: unknown, hooks?: AdapterRequest): Response | Promise<Response> =>
+  typeof (value as { then?: unknown } | null | undefined)?.then === "function"
+    ? afterAwait(value, hooks)
+    : toResponse(value, hooks);
+
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
 function fieldsOf<T>(source: {
   forEach(visit: (value: T, key: string) => void): void;
@@ -584,7 +596,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const chain = async (
       middleware: Array<Middleware<TEnv>>,
       index: number,
-      last: () => Promise<Response>,
+      last: () => Response | Promise<Response>,
     ): Promise<Response> => {
       // An error is answered where it is thrown, so the middleware around it
       // gets the response to it from next(), as it gets any other.
@@ -602,7 +614,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     // The layers this request can reach, in stack order: every middleware
     // layer, and only the routes for its method whose paths can match.
     const reachable = index.candidates(method, pathname);
-    const dispatch = async (from: number): Promise<Response> => {
+    const dispatch = (from: number): Response | Promise<Response> => {
       for (let position = from; position < reachable.length; position++) {
         const layer = stack[reachable[position]];
         if (!layer.handler) {
@@ -615,10 +627,8 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         // Before the route's own middleware, which may read the body too.
         ctx.maxBodySize = layer.handler.maxBodySize ?? ctx.maxBodySize;
         return layer.middleware.length === 0
-          ? toResponse(await layer.handler(request, ctx), hooks)
-          : chain(layer.middleware, 0, async () =>
-              toResponse(await layer.handler(request, ctx), hooks),
-            );
+          ? answerTo(layer.handler(request, ctx), hooks)
+          : chain(layer.middleware, 0, () => answerTo(layer.handler(request, ctx), hooks));
       }
       return (
         (method === "OPTIONS" && allowed(pathname)) ||
@@ -629,7 +639,8 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
 
     let response: Response;
     try {
-      response = await dispatch(0);
+      const answered = dispatch(0);
+      response = answered instanceof Promise ? await answered : answered;
     } catch (error) {
       response = await answerError(error, request, ctx, hooks);
     }

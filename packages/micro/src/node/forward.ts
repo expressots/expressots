@@ -34,7 +34,7 @@ export function forward(
         },
         set:
           descriptor.set &&
-          function (this: object, value: unknown) {
+          function (this: object, value: unknown): void {
             (toReal(this) as Record<PropertyKey, unknown>)[name as string] = value;
           },
       });
