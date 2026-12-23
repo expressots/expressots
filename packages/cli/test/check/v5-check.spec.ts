@@ -331,6 +331,66 @@ export const app = createApp(createModule([Users]), { prefix: "/api" });
 		expect(result.status).toBe(0);
 	});
 
+	it("runs no provider's bootstrap(), and its help says so", () => {
+		const file = path.join(dir, "src", "app.ts");
+		fs.writeFileSync(
+			file,
+			fs
+				.readFileSync(file, "utf8")
+				.replace(
+					"export class Repo {",
+					`export class Repo {\n    bootstrap(): void { throw new Error("wrong password"); }`,
+				),
+		);
+		expect(run("check").status).toBe(0);
+		expect(run("check", "--help").stdout).toContain(
+			"Not covered: no provider's bootstrap() runs",
+		);
+	});
+
+	it("warns of a controller in a file nobody imports, and passes", () => {
+		expect(JSON.parse(run("check", "--json").stdout)).not.toHaveProperty(
+			"warnings",
+		);
+		fs.writeFileSync(
+			path.join(dir, "src", "report.controller.ts"),
+			`import { GET, controller } from "@expressots/core/next";
+
+@controller("/reports")
+export class ReportController {
+    @GET("/") list(): number { return 1; }
+}
+`,
+		);
+		const json = run("check", "--json");
+		expect(json.status).toBe(0);
+		const outcome = JSON.parse(json.stdout);
+		expect(outcome).toMatchObject({
+			ok: true,
+			controllers: 1,
+			warnings: [
+				{
+					fix: expect.stringContaining("Add ReportController to"),
+					controllers: [
+						{
+							name: "ReportController",
+							file: "src/report.controller.ts",
+						},
+					],
+				},
+			],
+		});
+		expect(outcome).not.toHaveProperty("listed");
+
+		const text = run("check");
+		expect(text.status).toBe(0);
+		expect(text.stdout).toContain("Check passed");
+		expect(text.stdout).toContain(
+			"Warning: ReportController is in no module of this application",
+		);
+		expect(text.stdout).toContain("src/report.controller.ts:");
+	});
+
 	it("fails with EXP1001 and its chain when nothing provides a dependency", () => {
 		const source = fs.readFileSync(path.join(dir, "src", "app.ts"), "utf8");
 		fs.writeFileSync(

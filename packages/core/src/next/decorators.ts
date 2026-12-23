@@ -13,6 +13,7 @@
 import type {
   ControllerRecord,
   Input,
+  KnownRouteOptions,
   Method,
   RouteOptions,
   RouteRecord,
@@ -25,6 +26,7 @@ import {
   provideAliases,
   provideScopes,
 } from "./registry.js";
+import { checkNames } from "./option-names.js";
 import type { GuardInput } from "./auth.js";
 import type { InterceptorInput } from "./interceptors.js";
 import type { Class, Token } from "./tokens.js";
@@ -88,6 +90,9 @@ export interface ControllerOptions {
   interceptors?: ReadonlyArray<InterceptorInput>;
 }
 
+/** Every option of {@link controller}, for {@link checkNames}. */
+const CONTROLLER_NAMES = ["scope", "guards", "interceptors"] as const;
+
 /**
  * Mark a class as a controller: its routes are the methods with a route
  * decorator, served under `prefix`.
@@ -123,6 +128,12 @@ export function controller(prefix: string, options: ControllerOptions = {}) {
       guards: Object.freeze([...(options.guards ?? [])]),
       interceptors: Object.freeze([...(options.interceptors ?? [])]),
       source,
+      check: () =>
+        checkNames(
+          options,
+          CONTROLLER_NAMES,
+          `@controller() on ${target.name}`,
+        ),
     });
     if (options.scope === undefined) inferredScope.add(record);
     controllerRecords.set(target, record);
@@ -148,7 +159,7 @@ export interface RouteDecorator<O extends RouteOptions> {
 }
 
 function route(method: Method) {
-  return <const O extends RouteOptions = Record<never, never>>(
+  return <const O extends KnownRouteOptions<O> = Record<never, never>>(
     path: string,
     options?: O,
   ): RouteDecorator<O> =>

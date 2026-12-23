@@ -13,6 +13,7 @@ import { tmpdir } from "os";
 import { dirname, join, resolve as resolvePath } from "path";
 import { stopProcessTree } from "../utils/process-tree";
 import { safeSpawn } from "../utils/safe-spawn";
+import type { CheckWarning, ListedControllers } from "./unlisted";
 
 /** What stopped a check run, as the framework reports it. */
 export interface CheckFailure {
@@ -40,6 +41,10 @@ export interface CheckOutcome {
 	durationMs?: number;
 	/** v5: says so where the project still has routes on v4. */
 	notCovered?: string;
+	/** v5: what is worth a look and does not fail the check. */
+	warnings?: Array<CheckWarning>;
+	/** v5: what the loader tells `check`, which does not print it. */
+	listed?: ListedControllers;
 	/** v5, for `inspect` and `openapi`: the application's describe(). */
 	description?: unknown;
 	error?: CheckFailure;

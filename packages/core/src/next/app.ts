@@ -23,7 +23,7 @@ import {
 import { FrameworkError } from "../diagnostics/framework-error.js";
 import {
   isBuiltInGuard,
-  principalOf,
+  CallerPrincipal,
   type Authenticator,
   type Guard,
   type GuardContext,
@@ -31,10 +31,11 @@ import {
   type Principal,
 } from "./auth.js";
 import { Container, scopeOf } from "./container.js";
-import { EventEmitter, listenersOf } from "./events.js";
+import { EventEmitter } from "./events.js";
 import type { Interceptor, InterceptorInput } from "./interceptors.js";
 import type { JsonSchema, SchemaConverter } from "./json-schema.js";
 import type { Bootstrap, Shutdown } from "./lifecycle.js";
+import { checkNames } from "./option-names.js";
 import { problem } from "./problem.js";
 import type {
   ControllerRecord,
@@ -50,6 +51,7 @@ import type {
 import {
   combineModules,
   inferredScope,
+  listenerRecords,
   providerRecord,
   provideScopes,
 } from "./registry.js";
@@ -176,6 +178,32 @@ const PARTS = Symbol.for("expressots.next.parts");
 /** What a route can check, in the order `describe()` lists it. */
 const PART_NAMES = ["body", "params", "query", "headers"] as const;
 
+/** Every option of a route, for {@link checkNames}. */
+const ROUTE_NAMES = [
+  "body",
+  "params",
+  "query",
+  "headers",
+  "status",
+  "middleware",
+  "maxBodySize",
+  "guards",
+  "interceptors",
+  "public",
+] as const;
+
+/** Every option of `createApp()`. */
+const APP_NAMES = [
+  "prefix",
+  "middleware",
+  "environment",
+  "maxBodySize",
+  "overrides",
+  "authenticate",
+  "guards",
+  "interceptors",
+] as const;
+
 /** A request's headers as a plain object, names in lower case. */
 function headersOf(request: Request): Record<string, string> {
   const out = Object.create(null) as Record<string, string>;
@@ -188,8 +216,7 @@ function headersOf(request: Request): Record<string, string> {
 /** The `Cookie` header as an object: the first value of a name wins. */
 function cookiesOf(header: string | null): Record<string, string> {
   const out = Object.create(null) as Record<string, string>;
-  if (!header) return out;
-  for (const pair of header.split(";")) {
+  for (const pair of header?.split(";") ?? []) {
     const eq = pair.indexOf("=");
     if (eq < 0) continue;
     const name = pair.slice(0, eq).trim();
@@ -338,6 +365,7 @@ export function createApp<Env = unknown>(
   root: ModuleRecord | ReadonlyArray<ModuleRecord>,
   options: CreateAppOptions = {},
 ): App<Env> {
+  checkNames(options, APP_NAMES, "createApp()");
   // Modules in the order their providers are listed: imports first, each once.
   const modules = new Set<ModuleRecord>();
   const visiting = new Set<ModuleRecord>();
@@ -428,6 +456,7 @@ export function createApp<Env = unknown>(
   provideClasses(options, "createApp");
   for (const entry of controllers) {
     provideClasses(entry, entry.name);
+    entry.check?.();
     for (const route of entry.routes) provideClasses(route.options, entry.name);
   }
   // The emitter every application has, and the data-style listeners' dependencies.
@@ -456,7 +485,7 @@ export function createApp<Env = unknown>(
     const frame = new Map();
     container.get(entry.provider.token, frame);
     if (inferred && frame.size === 1) {
-      container.replace(entry.provider);
+      container.records.set(entry.provider.token, entry.provider);
       providers.get(entry.provider.token)!.record = entry.provider;
     } else perRequest.add(entry);
   }
@@ -478,7 +507,7 @@ export function createApp<Env = unknown>(
   };
   for (const { record } of providers.values()) {
     if (!("useClass" in record)) continue;
-    for (const listener of listenersOf(record.useClass)) {
+    for (const listener of listenerRecords.get(record.useClass) ?? []) {
       const { name } = record.useClass;
       if (record.scope !== "application")
         throw new FrameworkError(
@@ -513,6 +542,12 @@ export function createApp<Env = unknown>(
   const routes = controllers.flatMap((entry) =>
     entry.routes.map((route) => {
       const { options: own } = route;
+      const path = joinPath(
+        options.prefix ?? "",
+        `${entry.prefix}/${route.path}`,
+      );
+      const handler = `${entry.name}.${route.name}`;
+      checkNames(own, ROUTE_NAMES, `${route.method} ${path} (${handler})`);
       // A guard that comes twice runs once: the same class, or the same
       // built-in guard, as when a route repeats the application's requireAuth()
       // to type its principal.
@@ -528,8 +563,8 @@ export function createApp<Env = unknown>(
       return {
         entry,
         route,
-        path: joinPath(options.prefix ?? "", `${entry.prefix}/${route.path}`),
-        handler: `${entry.name}.${route.name}`,
+        path,
+        handler,
         guards: [...guards.values()],
         interceptors: [
           ...(options.interceptors ?? []),
@@ -674,18 +709,18 @@ export function createApp<Env = unknown>(
         const errors: Array<FieldError> = [];
         const pending: Array<Promise<void>> = [];
         const finish = (): unknown =>
-          errors.length > 0
-            ? validationResponse(errors, ctx.url.pathname)
-            : run(input);
-        const afterParts = (): unknown =>
-          pending.length > 0 ? Promise.all(pending).then(finish) : finish();
+          pending.length > 0
+            ? Promise.all(pending.splice(0)).then(finish)
+            : errors.length > 0
+              ? validationResponse(errors, ctx.url.pathname)
+              : run(input);
         for (const part of parts)
           check(route.options[part]!, input, part, errors, pending);
-        if (!readsBody) return afterParts();
+        if (!readsBody) return finish();
         return ctx.body().then((value) => {
           input.body = value;
           if (body) check(body, input, "body", errors, pending);
-          return afterParts();
+          return finish();
         });
       };
       // Guards first: authenticate once, then each guard in order; the first
@@ -717,7 +752,7 @@ export function createApp<Env = unknown>(
       ): unknown => {
         if (identity instanceof Promise)
           return identity.then((found) => identify(ctx, input, found));
-        const principal = identity ? principalOf(identity) : undefined;
+        const principal = identity ? new CallerPrincipal(identity) : undefined;
         input.principal = principal;
         const context = {
           request: input.request,
@@ -742,9 +777,7 @@ export function createApp<Env = unknown>(
         // Deferred listeners outlive the response: on Workers through waitUntil.
         return Promise.resolve(answer).then((result) => {
           if (emitter.pending.size > 0)
-            ctx.waitUntil(
-              Promise.allSettled([...emitter.pending]).then(() => undefined),
-            );
+            ctx.waitUntil(Promise.allSettled([...emitter.pending]));
           return result;
         });
       };
@@ -877,9 +910,7 @@ export function createApp<Env = unknown>(
         module: owner,
       })),
     edges: [...container.edges.values()],
-    ...(options.authenticate
-      ? { authenticator: options.authenticate.name }
-      : {}),
+    ...(options.authenticate && { authenticator: options.authenticate.name }),
     listeners: [...listenerList],
     middleware: (options.middleware ?? []).map(
       (entry) => entry.name || "(anonymous)",

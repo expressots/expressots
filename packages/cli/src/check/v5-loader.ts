@@ -27,11 +27,15 @@ import {
 /** The fields of an app's `describe()` this file reads. */
 interface Described {
 	modules: Array<{
-		controllers: Array<unknown>;
+		controllers: Array<string>;
 		providers: Array<unknown>;
 		imports: Array<unknown>;
 	}>;
-	routes: Array<{ controller: string; public: boolean }>;
+	routes: Array<{
+		controller: string;
+		public: boolean;
+		source?: { file: string };
+	}>;
 	providers: Array<unknown>;
 }
 
@@ -151,6 +155,18 @@ export function notCovered(
 	return `Not covered: the routes and providers of ${name || v4[0]}, which are still on v4. This is the v5 half alone.`;
 }
 
+/** The controllers with a route, each once: two may share a name. */
+function controllerFiles(
+	routes: Described["routes"],
+): Array<{ name: string; file: string }> {
+	const found = new Map<string, { name: string; file: string }>();
+	for (const { controller: name, source } of routes) {
+		const file = source?.file ?? "";
+		found.set(`${name}\n${file}`, { name, file });
+	}
+	return [...found.values()];
+}
+
 /** Write the outcome where the CLI reads it, and give the exit status. */
 function report(result: Record<string, unknown>): number {
 	const resultFile = process.env.EXPRESSOTS_CHECK_RESULT;
@@ -224,6 +240,7 @@ async function main(): Promise<number> {
 			if (!("routes" in description))
 				return report({ ok: false, error: description });
 			const rest = notCovered(exported);
+			const files = controllerFiles(description.routes);
 			result = {
 				ok: true,
 				// A module that only combines others (createApp([...]) makes
@@ -234,16 +251,23 @@ async function main(): Promise<number> {
 						m.providers.length > 0 ||
 						m.imports.length === 0,
 				).length,
-				controllers: new Set(
-					description.routes.map((route) => route.controller),
-				).size,
+				controllers: files.length,
 				routes: description.routes.length,
 				public: description.routes.filter((route) => route.public)
 					.length,
 				providers: description.providers.length,
 				durationMs: Math.round(performance.now() - started),
 				...(rest && { notCovered: rest }),
-				...(mode !== "check" && { description }),
+				...(mode === "check"
+					? {
+							listed: {
+								names: description.modules.flatMap(
+									(m) => m.controllers,
+								),
+								files,
+							},
+						}
+					: { description }),
 			};
 		}
 	} catch (error) {

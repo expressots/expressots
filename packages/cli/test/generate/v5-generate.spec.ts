@@ -178,6 +178,82 @@ describe("g service in a v5 project", () => {
 	});
 });
 
+describe("a class name the project has already", () => {
+	it("gets the feature in front, in every file of the service", async () => {
+		await generate("service", "user-create", "post");
+		await generate("service", "invoice-create", "post");
+
+		// The first keeps the short name.
+		expect(read("src/user/create/create.controller.ts")).toContain(
+			"class CreateController",
+		);
+		const base = "src/invoice/create/create";
+		expect(read(`${base}.controller.ts`)).toContain(
+			`@controller("/invoice/create")\nexport class InvoiceCreateController {\n    private readonly invoiceCreate = inject(InvoiceCreateUseCase);`,
+		);
+		expect(read(`${base}.usecase.ts`)).toContain(
+			"class InvoiceCreateUseCase",
+		);
+		expect(read(`${base}.dto.ts`)).toContain("InvoiceCreateRequestSchema");
+		expect(read("src/invoice/invoice.module.ts")).toBe(
+			`import { createModule } from "@expressots/core/next";\nimport { InvoiceCreateController } from "./create/create.controller";\n\nexport const InvoiceModule = createModule([InvoiceCreateController]);\n`,
+		);
+	});
+
+	it.each([
+		[
+			"controller",
+			"user-create",
+			"invoice-create",
+			"InvoiceCreateController",
+		],
+		[
+			"controller",
+			"user/create",
+			"invoice/create/",
+			"InvoiceCreateController",
+		],
+		["usecase", "user/create", "invoice/create", "InvoiceCreateUseCase"],
+		["dto", "user-create", "invoice-create", "InvoiceCreateRequestSchema"],
+		["provider", "mail/client", "sms/client", "SmsClientProvider"],
+		["guard", "user/owner", "invoice/owner", "invoiceOwnerGuard"],
+		["controller", "a/x/create", "b/x/create", "XCreateController"],
+	])("g %s: %s, then %s", async (schematic, first, second, name) => {
+		const source = (): string =>
+			fs
+				.readdirSync("src", { recursive: true, encoding: "utf8" })
+				.filter((file) => file.endsWith(`.${schematic}.ts`))
+				.map((file) => read(path.join("src", file)))
+				.join("\n");
+		await generate(schematic, first);
+		expect(source()).not.toContain(name);
+		await generate(schematic, second);
+		expect(source()).toMatch(new RegExp(`(class|const) ${name}\\b`));
+	});
+
+	it("goes further up while the name is still taken", async () => {
+		await generate("controller", "create");
+		await generate("controller", "a/x/create");
+		await generate("controller", "b/x/create");
+		expect(read("src/b/x/create.controller.ts")).toContain(
+			"class BXCreateController",
+		);
+	});
+
+	it("does not count a test, nor a name with no feature to put in front", async () => {
+		fs.writeFileSync("src/a.spec.ts", "class CreateController {}");
+		await generate("controller", "user-create");
+		expect(read("src/user/create/create.controller.ts")).toContain(
+			"class CreateController",
+		);
+		fs.writeFileSync("src/a.ts", "class OrderController {}");
+		await generate("controller", "order");
+		expect(read("src/order/order.controller.ts")).toContain(
+			"class OrderController",
+		);
+	});
+});
+
 describe("single-file schematics in a v5 project", () => {
 	it("writes each in v5 code", async () => {
 		await generate("service", "order", "get");
@@ -247,6 +323,7 @@ describe("what g writes compiles", () => {
 		for (const method of ["get", "put", "patch", "delete"]) {
 			await generate("service", `order-${method}`, method);
 		}
+		await generate("service", "invoice-create", "post");
 		await generate("service", "billing/invoice", "get");
 		await generate("controller", "billing/status");
 		await generate("usecase", "billing/archive");

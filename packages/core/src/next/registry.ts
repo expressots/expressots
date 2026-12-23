@@ -38,9 +38,7 @@ export const provideAliases = new Map<Token, Class>();
 export function providedRecord(token: Token): ProviderRecord | undefined {
   const cls =
     provideAliases.get(token) ??
-    (typeof token === "function" && provideScopes.has(token)
-      ? (token as Class)
-      : undefined);
+    (provideScopes.has(token) ? (token as Class) : undefined);
   return cls && providerRecord({ provide: token, useClass: cls });
 }
 
@@ -89,10 +87,11 @@ export interface ModuleOptions {
 export function moduleNameOf(source: SourceLocation | undefined): string {
   if (!source) return "module";
   const stem = source.file.replace(/^.*[\\/]|\.[cm]?[jt]sx?$/gs, "");
-  const match = /^(.+)\.module$/.exec(stem);
-  if (!match) return stem || "module";
-  const words = match[1].split(/[-_.]/).filter(Boolean);
-  return `${words.map((word) => word[0].toUpperCase() + word.slice(1)).join("")}Module`;
+  return /.\.module$/.test(stem)
+    ? stem.replace(/(?:^|[-_.])[-_.]*(.)/g, (_, first: string) =>
+        first.toUpperCase(),
+      )
+    : stem || "module";
 }
 
 /**
