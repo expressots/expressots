@@ -92,6 +92,13 @@ const migrateCommand = (): CommandModule<CommandModuleArgs, any> => {
 				default: "./migration",
 			});
 
+			yargs.option("force", {
+				describe:
+					"Write files that exist again, and lose the changes in them",
+				type: "boolean",
+				default: false,
+			});
+
 			return yargs;
 		},
 		handler: async (argv) => {
@@ -103,6 +110,7 @@ const migrateCommand = (): CommandModule<CommandModuleArgs, any> => {
 				includeSecrets,
 				dryRun,
 				outputDir,
+				force,
 			} = argv;
 
 			const options = {
@@ -112,6 +120,7 @@ const migrateCommand = (): CommandModule<CommandModuleArgs, any> => {
 				includeSecrets,
 				dryRun,
 				outputDir,
+				force,
 			};
 
 			switch (action) {

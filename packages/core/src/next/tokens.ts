@@ -44,9 +44,9 @@ export function token<T>(name: string): TypedToken<T> {
   return Object.freeze({ name, [TOKEN]: true as const });
 }
 
-/** The name a token goes by in messages and in the data API. */
-export function nameOf(token: Token): string {
-  return token.name || "(anonymous)";
+/** The name a token, a guard or any other part goes by in messages and in the data API. */
+export function nameOf(part: object): string {
+  return (part as { name?: string }).name || "(anonymous)";
 }
 
 /**

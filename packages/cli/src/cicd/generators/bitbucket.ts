@@ -1,37 +1,24 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateBitbucketPipelines(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"bitbucket",
-		options.strategy,
-		options,
-		generateBitbucketContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, "bitbucket-pipelines.yml"),
+		() => generateBitbucketContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("Bitbucket", result.source);
-
-	const filePath = path.join(outputDir, "bitbucket-pipelines.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created bitbucket-pipelines.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateBitbucketContentEmbedded(options: GeneratorOptions): string {
+function generateBitbucketContent(options: GeneratorOptions): string {
 	const {
 		nodeVersion,
 		packageManager,

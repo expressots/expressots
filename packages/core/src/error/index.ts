@@ -12,6 +12,7 @@ export {
   problemInstance,
   problemFromError,
   sendProblem,
+  setRefusalHeaders,
   statusOfError,
   statusTitle,
   type ProblemOptions,

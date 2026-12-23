@@ -4,7 +4,11 @@
  *
  *   pnpm release                 full flow: report -> version -> publish
  *   pnpm release:report          production-readiness report only
+ *   pnpm release --publish-only  finish a release that stopped half way
  *   flags: --report-only --skip-smoke --skip-templates --yes
+ *
+ * Stages 6 to 8 skip what is done already. steps.mjs decides that;
+ * steps.test.mjs tests it (first part of `pnpm test`).
  *
  * Stages:
  *   1. Preflight     git/tooling sanity
@@ -14,11 +18,12 @@
  *                    hit /api/health — tests what users actually download
  *   5. Version       conventional-commit scan -> suggested bump -> changeset;
  *                    also re-pins @expressots/* in templates/ and examples/
- *   6. Publish       changeset publish (topological order) + tags
+ *   6. Publish       changeset publish (topological order) + tags, then wait
+ *                    until npm serves the file of every package
  *   7. Templates     sync templates/ -> expressots/templates and tag vX.Y.Z
  *                    (the CLI scaffolds via degit expressots/templates#v<cli version>,
  *                    so a published CLI is broken until its matching tag exists)
- *   8. GitHub        tag vX.Y.Z, git push --follow-tags, gh release create
+ *   8. GitHub        tag vX.Y.Z, push the commit and tags, gh release create
  *                    with generated notes (changesets only tags per-package)
  */
 import { execSync, spawn } from "node:child_process";
@@ -27,6 +32,20 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import {
+  RESUME,
+  hasRelease,
+  linkTarballs,
+  planResume,
+  previousVersion as versionBefore,
+  pushTags,
+  releaseCommand,
+  syncTemplates,
+  tagByHand,
+  templatesByHand,
+  templatesReleaseCommand,
+  waitForTarballs,
+} from "./steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const args = process.argv.slice(2);
@@ -35,12 +54,9 @@ const SKIP_SMOKE = args.includes("--skip-smoke");
 const SKIP_TEMPLATES = args.includes("--skip-templates");
 const YES = args.includes("--yes");
 /**
- * Publish the version already committed on disk, without bumping again.
- *
- * The pipeline always runs the version stage, so re-running it after
- * declining the publish prompt bumps a second time (4.2.1 -> 4.2.2) rather
- * than resuming. This flag skips stage 5 and runs publish/templates/GitHub
- * against whatever is already committed.
+ * Finish the release whose version is already committed, without bumping
+ * again: plain `pnpm release` always bumps (4.2.1 -> 4.2.2). Does only what is
+ * missing, and refuses when there is nothing to resume.
  */
 const PUBLISH_ONLY = args.includes("--publish-only");
 
@@ -83,6 +99,12 @@ function check(stage, name, cmd, { cwd = ROOT, failStatus = "fail" } = {}) {
   }
 }
 
+/** Print an error from steps.mjs with its fix. */
+function explain(err) {
+  console.log(c.red(`  ${err.message}`));
+  if (err.fix) console.log(c.yellow(err.fix.replace(/^/gm, "  Fix: ")));
+}
+
 function header(title) {
   console.log(`\n${c.bold(c.cyan(`━━ ${title} `.padEnd(60, "━")))}`);
 }
@@ -93,6 +115,18 @@ function workspacePackages() {
     .filter((p) => fs.existsSync(path.join(ROOT, p, "package.json")));
   return dirs.map((dir) => ({ dir, pkg: JSON.parse(fs.readFileSync(path.join(ROOT, dir, "package.json"), "utf8")) }));
 }
+
+const publicPackages = () => workspacePackages().filter(({ pkg }) => !pkg.private).map(({ pkg }) => pkg);
+
+/** The changesets `fixed` group: the packages that carry the release version. */
+const fixedGroup = () => JSON.parse(fs.readFileSync(path.join(ROOT, ".changeset/config.json"), "utf8")).fixed[0];
+
+function lockedNames() {
+  const group = new Set(fixedGroup());
+  return publicPackages().map(({ name }) => name).filter((name) => group.has(name));
+}
+
+const pendingChangesets = () => fs.readdirSync(path.join(ROOT, ".changeset")).filter((f) => f.endsWith(".md") && f !== "README.md");
 
 // ---------------------------------------------------------------- stage 1
 function preflight() {
@@ -207,15 +241,10 @@ async function smokeTest(tarballs) {
     filter: (src) => !src.includes("node_modules") && !src.includes(`${path.sep}dist`),
   });
 
-  // point every @expressots/* dependency at the freshly packed tarballs
+  // point every @expressots/* package at the freshly packed tarballs
   const pkgPath = path.join(app, "package.json");
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-  for (const section of ["dependencies", "devDependencies"]) {
-    for (const name of Object.keys(pkg[section] ?? {})) {
-      if (tarballs[name]) pkg[section][name] = `file:${tarballs[name]}`;
-    }
-  }
-  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+  fs.writeFileSync(pkgPath, JSON.stringify(linkTarballs(pkg, tarballs), null, 2));
 
   try {
     execSync("npm install --no-audit --no-fund --loglevel=error", { cwd: app, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
@@ -365,12 +394,11 @@ async function versionStage(currentVersion) {
   const requestedVersion = bumpVersion(currentVersion, type);
   summary ||= `Release v${requestedVersion}`;
 
-  const preexisting = fs.readdirSync(path.join(ROOT, ".changeset")).filter((f) => f.endsWith(".md") && f !== "README.md");
+  const preexisting = pendingChangesets();
   if (preexisting.length) record("version", "pre-existing changesets folded into this release", "warn", preexisting.join(", "));
 
-  const fixedGroup = JSON.parse(fs.readFileSync(path.join(ROOT, ".changeset/config.json"), "utf8")).fixed[0];
   const publishableNames = new Set(workspacePackages().filter(({ pkg }) => !pkg.private).map(({ pkg }) => pkg.name));
-  const frontmatter = fixedGroup.filter((n) => publishableNames.has(n)).map((n) => `"${n}": ${type}`).join("\n");
+  const frontmatter = fixedGroup().filter((n) => publishableNames.has(n)).map((n) => `"${n}": ${type}`).join("\n");
   fs.writeFileSync(path.join(ROOT, `.changeset/release-${requestedVersion}.md`), `---\n${frontmatter}\n---\n\n${summary}\n`);
 
   // execSync directly: sh() trims the captured output, but inherited stdio
@@ -433,10 +461,7 @@ async function versionStage(currentVersion) {
  * is worth failing on rather than guessing past.
  */
 function readPublishedVersion() {
-  const fixedGroup = JSON.parse(
-    fs.readFileSync(path.join(ROOT, ".changeset/config.json"), "utf8"),
-  ).fixed[0];
-  const inGroup = new Set(fixedGroup);
+  const inGroup = new Set(fixedGroup());
 
   const versions = new Map();
   for (const { pkg } of workspacePackages()) {
@@ -462,35 +487,61 @@ function readPublishedVersion() {
 }
 
 // ---------------------------------------------------------------- stage 6
-async function publishStage(newVersion) {
+/** `unpublished`: the packages npm does not have. All done when empty. */
+async function publishStage(newVersion, unpublished) {
   header("Stage 6 · Publish to npm");
 
-  try { sh("npm whoami"); }
-  catch {
-    record("publish", "npm authenticated", "fail", "run `npm login`, then publish with: pnpm changeset publish");
-    return false;
+  if (unpublished.length) {
+    try { sh("npm whoami"); }
+    catch {
+      record("publish", "npm authenticated", "fail", `run \`npm login\`, then: ${RESUME}`);
+      return false;
+    }
   }
 
   if (!YES) {
+    const what = unpublished.length ? `Publish v${newVersion} to npm (${unpublished.length} package(s)), then sync templates, tag and release` : `Sync templates, tag and release v${newVersion}`;
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const answer = (await rl.question(`  Publish v${newVersion} to npm and sync expressots/templates? [y/N] `)).trim().toLowerCase();
+    const answer = (await rl.question(`  ${what}? [y/N] `)).trim().toLowerCase();
     rl.close();
     if (answer !== "y") {
-      console.log(c.yellow(`  Skipped. Publish later with: pnpm changeset publish && git push --follow-tags`));
       console.log(
         c.yellow(
-          `  Resume this release later with: pnpm release --publish-only\n` +
-            `  (that publishes v${newVersion}, tags it, and syncs the matching\n` +
-            `   expressots/templates tag, which the v${newVersion} CLI needs to scaffold.\n` +
-            `   Re-running plain 'pnpm release' would bump again instead of resuming.)`,
+          `  Stopped. Resume later with: ${RESUME}\n` +
+            `  (plain 'pnpm release' would bump again instead of resuming.)`,
         ),
       );
       return false;
     }
   }
-  execSync("pnpm changeset publish", { cwd: ROOT, stdio: "inherit" });
-  record("publish", `published v${newVersion}`, "pass");
-  return true;
+
+  if (unpublished.length) {
+    try {
+      execSync("pnpm changeset publish", { cwd: ROOT, stdio: "inherit" });
+      record("publish", `published v${newVersion}`, "pass");
+    } catch {
+      record("publish", `published v${newVersion}`, "fail", "see the output of changeset publish above");
+      console.log(c.yellow(`  Publish the rest and finish with: ${RESUME}`));
+      return false;
+    }
+  } else record("publish", "every package is on npm already", "skip");
+
+  // Nobody can use the templates tag before npm serves the packages.
+  const start = Date.now();
+  try {
+    await waitForTarballs({
+      packages: publicPackages(),
+      registry: sh("npm config get registry"),
+      fetch,
+      log: (line) => console.log(c.dim(`  … ${line}`)),
+    });
+    record("publish", "npm serves the file of every package", "pass", "", (Date.now() - start) / 1000);
+    return true;
+  } catch (err) {
+    record("publish", "npm serves the file of every package", "fail", "", (Date.now() - start) / 1000);
+    explain(err);
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------- stage 7
@@ -505,134 +556,87 @@ function templatesSyncStage(newVersion) {
   header("Stage 7 · Sync templates -> expressots/templates");
   if (SKIP_TEMPLATES) { record("templates", "sync + tag", "skip", "--skip-templates"); return true; }
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-templates-"));
-  const repo = path.join(tmp, "templates");
   const start = Date.now();
   try {
-    sh(`git clone --depth 1 ${TEMPLATES_REPO} ${JSON.stringify(repo)}`);
-    for (const entry of fs.readdirSync(repo)) {
-      if (entry !== ".git") fs.rmSync(path.join(repo, entry), { recursive: true, force: true });
-    }
-    fs.cpSync(path.join(ROOT, "templates"), repo, {
-      recursive: true,
-      filter: (src) => !src.includes("node_modules"),
-    });
-
-    const dirty = sh("git status --porcelain", { cwd: repo });
-    if (dirty) {
-      sh("git add -A", { cwd: repo });
-      sh(`git commit -m "chore(release): sync from expressots/expressots v${newVersion}"`, { cwd: repo });
-    }
-    // Annotated tag: `push --follow-tags` only pushes annotated tags — a
-    // lightweight tag here silently never reaches the remote and breaks
-    // `ex new` for the freshly published CLI (degit MISSING_REF).
-    sh(`git tag -a v${newVersion} -m "ExpressoTS templates ${newVersion}"`, { cwd: repo });
-    sh("git push origin HEAD --follow-tags", { cwd: repo });
-    record("templates", `synced and tagged v${newVersion}`, "pass", dirty ? "content updated" : "no content changes, tag only", (Date.now() - start) / 1000);
-
-    // Warn-only: the tag above is what the CLI needs; the Release is cosmetic.
-    try {
-      sh(
-        `gh release create v${newVersion} --repo expressots/templates` +
-          ` --title ${JSON.stringify(`ExpressoTS Templates ${newVersion}`)} --generate-notes`,
-      );
-      record("templates", `GitHub release ExpressoTS Templates ${newVersion}`, "pass");
-    } catch (err) {
-      record("templates", `GitHub release ExpressoTS Templates ${newVersion}`, "warn", String(err.message).split("\n")[0]);
-      console.log(c.yellow(`  Create manually: gh release create v${newVersion} --repo expressots/templates --title "ExpressoTS Templates ${newVersion}" --generate-notes`));
-    }
-    return true;
+    const detail = syncTemplates({ version: newVersion, templatesRepo: TEMPLATES_REPO, templatesDir: path.join(ROOT, "templates"), run: sh });
+    record("templates", `synced and tagged v${newVersion}`, "pass", detail, (Date.now() - start) / 1000);
   } catch (err) {
-    record("templates", `synced and tagged v${newVersion}`, "fail", String(err.message).split("\n")[0]);
-    console.log(c.red(`  Templates sync failed — 'ex new' is broken for v${newVersion} until the tag exists.`));
-    console.log(c.yellow(`  Recover manually: clone ${TEMPLATES_REPO}, replace its content with the monorepo's templates/,`));
-    console.log(c.yellow(`  then: git add -A && git commit -m "chore(release): sync v${newVersion}" && git tag v${newVersion} && git push origin HEAD --follow-tags`));
+    record("templates", `synced and tagged v${newVersion}`, "fail");
+    explain(err);
+    console.log(c.red(`  'ex new' is broken for v${newVersion} until the tag exists.`));
+    if (!err.fix) {
+      console.log(c.yellow(`  Resume with: ${RESUME}`));
+      console.log(c.yellow(`  Or by hand: clone ${TEMPLATES_REPO}, replace its content with the monorepo's templates/,`));
+      console.log(c.yellow(`  then: ${templatesByHand(newVersion)}`));
+    }
     return false;
   }
+
+  // Warn-only: the tag above is what the CLI needs; the Release is cosmetic.
+  const name = `GitHub release ExpressoTS Templates ${newVersion}`;
+  try {
+    if (hasRelease({ version: newVersion, run: sh, repo: "expressots/templates" })) record("templates", name, "pass", "exists already");
+    else {
+      sh(templatesReleaseCommand(newVersion));
+      record("templates", name, "pass");
+    }
+  } catch (err) {
+    record("templates", name, "warn", String(err.message).split("\n")[0]);
+    console.log(c.yellow(`  Create manually: ${templatesReleaseCommand(newVersion)}`));
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- stage 8
 /**
- * changesets only creates per-package git tags (@expressots/core@X.Y.Z);
- * the repo's Releases page tracks unified vX.Y.Z tags. This stage tags the
- * release commit, pushes everything, and publishes a GitHub Release with
- * generated notes so "Latest" always reflects the newest version.
+ * changesets only creates per-package git tags (@expressots/core@X.Y.Z), and
+ * loses them when it is stopped; the repo's Releases page tracks unified
+ * vX.Y.Z tags. This stage creates the missing ones on the release commit,
+ * pushes everything, and publishes a GitHub Release with generated notes so
+ * "Latest" always reflects the newest version.
  */
 function githubReleaseStage(newVersion, previousVersion) {
   header("Stage 8 · GitHub release");
   const start = Date.now();
+  let tagged = false;
   try {
-    // Annotated: --follow-tags does not push lightweight tags.
-    sh(`git tag -a v${newVersion} -m "ExpressoTS ${newVersion}"`);
-    sh("git push --follow-tags");
-    sh(
-      `gh release create v${newVersion} --title ${JSON.stringify(`ExpressoTS ${newVersion}`)}` +
-        ` --generate-notes --notes-start-tag v${previousVersion}`,
-    );
-    record("github", `pushed and released v${newVersion}`, "pass", "", (Date.now() - start) / 1000);
+    const pushed = pushTags({ version: newVersion, lockedNames: lockedNames(), run: sh });
+    tagged = true;
+    record("github", `tagged v${newVersion}`, "pass", pushed.length ? `pushed ${pushed.join(", ")}` : "the tags exist already", (Date.now() - start) / 1000);
+    const exists = hasRelease({ version: newVersion, run: sh });
+    if (!exists) sh(releaseCommand(newVersion, previousVersion));
+    record("github", `released v${newVersion}`, "pass", exists ? "exists already" : "");
     return true;
   } catch (err) {
-    record("github", `pushed and released v${newVersion}`, "fail", String(err.message).split("\n")[0]);
-    console.log(c.yellow(`  Recover manually: git tag v${newVersion} && git push --follow-tags`));
-    console.log(c.yellow(`  then: gh release create v${newVersion} --title "ExpressoTS ${newVersion}" --generate-notes --notes-start-tag v${previousVersion}`));
+    record("github", `${tagged ? "released" : "tagged"} v${newVersion}`, "fail");
+    explain(err);
+    if (!err.fix) {
+      console.log(c.yellow(`  Resume with: ${RESUME}`));
+      console.log(c.yellow(`  Or by hand: ${tagged ? "" : `${tagByHand(newVersion)} && `}${releaseCommand(newVersion, previousVersion)}`));
+    }
     return false;
   }
 }
 
-/**
- * The version this release follows, for the GitHub release notes range.
- * In --publish-only mode `currentVersion` is the version being released, so
- * the predecessor has to come from the tags rather than from package.json.
- */
-function previousReleasedVersion(version) {
+/** What --publish-only has to do. Ends the script when that is nothing. */
+async function resumePlan(version) {
+  header("Resume");
   try {
-    const tag = sh("git describe --tags --abbrev=0 --match 'v*'").replace(/^v/, "");
-    if (tag && tag !== version) return tag;
-  } catch {
-    // no tags yet
-  }
-  return version;
-}
-
-/**
- * Refuse to publish-only from a state that is not actually mid-release.
- * Each of these would otherwise produce a half-broken release rather than an
- * error: an un-bumped tree, a version already tagged, or one already on npm.
- */
-function assertResumable(version) {
-  const pending = fs
-    .readdirSync(path.join(ROOT, ".changeset"))
-    .filter((f) => f.endsWith(".md") && f !== "README.md");
-  if (pending.length) {
-    console.log(
-      c.red(
-        `\n  --publish-only: ${pending.length} changeset(s) are still pending ` +
-          `(${pending.join(", ")}).\n  A version bump is owed — run without --publish-only.`,
-      ),
-    );
+    const plan = await planResume({
+      version,
+      packages: publicPackages(),
+      lockedNames: lockedNames(),
+      pendingChangesets: pendingChangesets(),
+      registry: sh("npm config get registry"),
+      templatesRepo: SKIP_TEMPLATES ? undefined : TEMPLATES_REPO,
+      run: sh,
+      fetch,
+    });
+    for (const { name, done } of plan.steps) console.log(done ? `  ${c.green("✔ done   ")} ${name}` : `  ${c.yellow("… missing")} ${name}`);
+    return plan;
+  } catch (err) {
+    explain(err);
     process.exit(1);
-  }
-
-  const tags = sh("git tag -l").split("\n");
-  if (tags.includes(`v${version}`)) {
-    console.log(
-      c.red(
-        `\n  --publish-only: v${version} is already tagged, so this release has already run.`,
-      ),
-    );
-    process.exit(1);
-  }
-
-  try {
-    const published = sh(`npm view @expressots/core@${version} version`).trim();
-    if (published === version) {
-      console.log(
-        c.red(`\n  --publish-only: @expressots/core@${version} is already on npm.`),
-      );
-      process.exit(1);
-    }
-  } catch {
-    // not published yet, which is what we want
   }
 }
 
@@ -641,12 +645,19 @@ const currentVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "packages/core
 console.log(c.bold(`ExpressoTS release pipeline — current version v${currentVersion}${REPORT_ONLY ? " (report only)" : ""}`));
 
 const okPreflight = preflight();
-const okVerify = verify();
-const packDir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-pack-"));
-const { ok: okPack, tarballs } = packChecks(packDir);
-const okSmoke = await smokeTest(tarballs);
+// Before the stages that take minutes: they are for nothing when it refuses.
+const plan = PUBLISH_ONLY ? await resumePlan(currentVersion) : undefined;
 
-const ready = writeReport(currentVersion) && okPreflight && okVerify && okPack && okSmoke;
+let okPackages = true;
+if (plan && !plan.unpublished.length) record("verify", "build, tests, package checks and smoke test", "skip", "every package is on npm already");
+else {
+  const okVerify = verify();
+  const packDir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-pack-"));
+  const { ok: okPack, tarballs } = packChecks(packDir);
+  okPackages = (await smokeTest(tarballs)) && okVerify && okPack;
+}
+
+const ready = writeReport(currentVersion) && okPreflight && okPackages;
 
 if (REPORT_ONLY) process.exit(ready ? 0 : 1);
 if (!ready) {
@@ -659,8 +670,7 @@ let previousVersion = currentVersion;
 
 if (PUBLISH_ONLY) {
   newVersion = currentVersion;
-  previousVersion = previousReleasedVersion(currentVersion);
-  assertResumable(newVersion);
+  previousVersion = versionBefore({ version: newVersion, run: sh });
   header("Stage 5 · Version bump");
   record("version", `skipped — publishing the committed v${newVersion}`, "skip", "--publish-only");
 } else {
@@ -668,10 +678,10 @@ if (PUBLISH_ONLY) {
   if (!newVersion) { console.log(c.yellow("Aborted at version stage.")); process.exit(1); }
 }
 
-const published = await publishStage(newVersion);
-if (published) {
-  const synced = templatesSyncStage(newVersion);
-  const released = githubReleaseStage(newVersion, previousVersion);
-  console.log(c.bold(`\n  Done. v${newVersion} is published, pushed, and released.`));
-  process.exit(synced && released ? 0 : 1);
-}
+const unpublished = plan?.unpublished ?? publicPackages().map(({ name }) => name);
+if (!(await publishStage(newVersion, unpublished))) process.exit(1);
+const synced = templatesSyncStage(newVersion);
+const released = githubReleaseStage(newVersion, previousVersion);
+if (synced && released) console.log(c.bold(`\n  Done. v${newVersion} is published, pushed, and released.`));
+else console.log(c.red(c.bold(`\n  v${newVersion} is published, but not finished. After the fix above: ${RESUME}`)));
+process.exit(synced && released ? 0 : 1);

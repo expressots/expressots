@@ -4,7 +4,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEMPLATES="$ROOT/../templates"
-PREVIEW="4.0.0"
+# The release the starters pin. scripts/release updates their package.json.
+VERSION="$(node -p 'require(process.argv[1]).dependencies["@expressots/core"]' "$TEMPLATES/application/package.json")"
 
 copy_application_base() {
   local dir="$1"
@@ -36,14 +37,14 @@ copy_application_base() {
         "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" --fix"
     },
     "dependencies": {
-        "@expressots/adapter-express": "${PREVIEW}",
-        "@expressots/core": "${PREVIEW}",
-        "@expressots/shared": "${PREVIEW}",
+        "@expressots/adapter-express": "${VERSION}",
+        "@expressots/core": "${VERSION}",
+        "@expressots/shared": "${VERSION}",
         "express": "5.2.1"
     },
     "devDependencies": {
         "@eslint/js": "9.39.2",
-        "@expressots/cli": "${PREVIEW}",
+        "@expressots/cli": "${VERSION}",
         "@types/express": "5.0.6",
         "@types/jest": "30.0.0",
         "@types/node": "25.0.3",
@@ -90,12 +91,12 @@ copy_micro_base() {
         "test": "jest --runInBand"
     },
     "dependencies": {
-        "@expressots/adapter-express": "${PREVIEW}",
-        "@expressots/core": "${PREVIEW}",
-        "@expressots/shared": "${PREVIEW}"
+        "@expressots/adapter-express": "${VERSION}",
+        "@expressots/core": "${VERSION}",
+        "@expressots/shared": "${VERSION}"
     },
     "devDependencies": {
-        "@expressots/cli": "${PREVIEW}",
+        "@expressots/cli": "${VERSION}",
         "@types/jest": "30.0.0",
         "@types/node": "25.0.3",
         "jest": "30.0.0",
@@ -110,7 +111,7 @@ EOF
 write_main() {
   local dir="$1"
   mkdir -p "$dir/src"
-  cp "$TEMPLATES/application/src/main.ts" "$dir/src/main.ts"
+  cp "$TEMPLATES/application/src/env.ts" "$TEMPLATES/application/src/main.ts" "$dir/src/"
 }
 
 write_env_example() {

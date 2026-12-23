@@ -219,25 +219,24 @@ class MyAppErrorFilter extends BaseExceptionFilter {} // Executes third
 ### Filter Execution Logic
 
 ```typescript
-async executeFilters(
-  filters: IExceptionFilter[],
-  error: Error,
-  context: ExceptionContext
-): Promise<void> {
-  for (const filter of filters) {
-    // Check if response already sent
-    if (context.response.headersSent) {
-      break;
-    }
+async executeFilters(error, context, next): Promise<void> {
+  // context.next() leaves the error to the next filter. With another error
+  // it goes on with that one, and the filters that fit it are asked.
+  context.next = (passed) => {
+    if (passed) exception = passed;
+  };
 
-    // Execute filter (supports async)
-    await filter.catch(error, context);
+  for (const { filter, type } of this.findFilters(request, exception)) {
+    // A route's filter is found globally as well: ask it once
+    if (asked.has(type)) continue;
+
+    // Execute filter (supports async), stop when it has answered
+    await filter.catch(exception, context);
+    if (context.response.headersSent) return;
   }
 
   // Fallback if no filter handled the error
-  if (!context.response.headersSent) {
-    this.defaultHandler(error, context);
-  }
+  this.defaultHandler(exception, context, next);
 }
 ```
 
