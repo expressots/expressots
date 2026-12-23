@@ -67,16 +67,15 @@ loadEnvSync();
 
 async function main() {
   const v4 = new App();
-  const fallback = await v4.getRequestListener();
-  const stop = () => app.stop().finally(() => v4.stop());
-
-  await serve({ ...app, stop }, { port: process.env.PORT ?? 3000, fallback });
+  await serve(app, { port: process.env.PORT ?? 3000, fallback: await v4.getRequestListener() });
 }
 void main();
 ```
 
 - It runs all that `bootstrap(App)` runs except reading `.env` files (`loadEnvSync()` does that), and rejects with the same errors, before `serve()` opens a port. `postServerInitialization()` runs before the server exists: `getHttpServer()` throws there, so attach WebSockets to the server `serve()` returns.
-- `serve()` handles the signals. It knows only the v5 half, so without the `stop` line no v4 `shutdown()` or `serverShutdown()` runs. `v4.stop()` gives those hooks no `signal`.
+- `serve()` handles the signals and stops both halves, v5 first, then v4's `shutdown()` and `serverShutdown()`: on a signal, when its server is closed, and when it fails to start. After a signal the exit status is 1 if either half failed to stop; a v4 provider whose `shutdown()` fails is only logged, as with `bootstrap()`. To try again after a `serve()` that failed, make a `new App()`.
+- `serve()`'s `shutdown.timeout` covers both halves together. Within it, v4 still gives its providers, then `serverShutdown()`, 5 seconds each, and goes on without a word when that is over.
+- Give `serve()` the listener itself: it cannot stop what is behind a function around it. With `toNodeHandler()` or your own server, call `v4.stop()` yourself. Calling it as well does no harm: the hooks run once.
 - Studio is `serve()`'s too, so `setStudio()` has no effect here.
 - The application starts once: a second call returns the same listener, and a later `listen()` opens a port for the application that is already started.
 

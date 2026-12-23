@@ -38,7 +38,7 @@ const later = () => new Promise((resolve) => setTimeout(resolve, 50));
 @provideSingleton(LegacyDatabase)
 class LegacyDatabase {
   bootstrap() { ran.push("v4 bootstrap"); }
-  async shutdown() { await later(); ran.push("v4 shutdown"); }
+  async shutdown(signal) { await later(); ran.push("v4 shutdown " + signal); }
 }
 
 @controller("/orders")
@@ -48,6 +48,7 @@ class OrderController {
   @Post("/") create(@body() order: unknown) { return { half: "v4", order }; }
   @Get("/secret") @RequireAuthentication() secret() { return { secret: true }; }
   @Get("/missing") missing() { throw new AppError("Order 7 not found", 404); }
+  @Get("/slow") async slow() { ran.push("slow"); await later(); await later(); ran.push("v4 answered"); return {}; }
   @Get("/broken") broken() { throw new Error("the v4 half broke"); }
 }
 
@@ -61,16 +62,22 @@ class App extends AppExpress {
     HANDLER
   }
   async postServerInitialization() { ran.push("postServerInitialization"); }
-  async serverShutdown() {
+  async serverShutdown(signal) {
     await later();
-    ran.push("serverShutdown");
+    ran.push("serverShutdown " + signal);
     fs.writeFileSync("stopped.json", JSON.stringify(ran));
   }
 }
 `;
 
-/** Both halves, started and stopped as the README's main.ts does it. */
-const mixed = (handler: string): string => `
+/** Both halves, started as the README's main.ts does it, or as it did it before. */
+const START = "await serve(app, { port: 0, fallback: await v4.getRequestListener() })";
+const START_WITH_STOP_LINE = `await (async () => {
+    const fallback = await v4.getRequestListener();
+    const stop = () => app.stop().finally(() => v4.stop());
+    return serve({ ...app, stop }, { port: 0, fallback });
+  })()`;
+const mixed = (handler: string, start = START, v5Shutdown = ""): string => `
 import {
   controller as v5Controller, createApp, createModule, GET, inject as v5Inject,
   provideSingleton as v5Singleton,
@@ -80,23 +87,21 @@ ${v4Half.replace("HANDLER", handler)}
 @v5Singleton()
 class Database {
   bootstrap() { ran.push("v5 bootstrap"); }
-  async shutdown() { await later(); ran.push("v5 shutdown"); }
+  async shutdown() { await later(); ran.push("v5 shutdown"); ${v5Shutdown} }
 }
 
 @v5Controller("/users")
 class UserController {
   database = v5Inject(Database);
   @GET("/") list() { return { half: "v5" }; }
+  @GET("/slow") async slow() { ran.push("slow"); await later(); ran.push("v5 answered"); return {}; }
 }
 
 const app = createApp([createModule([UserController])], { prefix: "/api" });
 
 async function main() {
   const v4 = new App();
-  const fallback = await v4.getRequestListener();
-  const stop = () => app.stop().finally(() => v4.stop());
-
-  const server = await serve({ ...app, stop }, { port: 0, fallback });
+  const server = ${start};
 
   const base = "http://127.0.0.1:" + server.address().port;
   const ask = async (path, init) => {
@@ -125,6 +130,10 @@ async function main() {
     sigterm: process.listenerCount("SIGTERM"),
     sighup: process.listenerCount("SIGHUP"),
   }));
+  // A request in progress in each half when the signal comes.
+  void ask("/api/users/slow");
+  void ask("/api/orders/slow");
+  while (ran.filter((step) => step === "slow").length < 2) await later();
   // Windows has no SIGTERM: process.kill() ends the process there at once,
   // so the handler is called as the signal would call it.
   if (process.platform === "win32") process.emit("SIGTERM", "SIGTERM");
@@ -209,15 +218,48 @@ describe.each([
     expect(run.stdout).not.toContain("Port:");
   });
 
-  it("runs both halves' shutdown hooks on SIGTERM, v5's first, and exits with 0", () => {
+  it("on SIGTERM answers both halves' requests, runs their hooks, v5's first, and exits with 0", () => {
     expect(run.collected["stopped.json"]).toEqual([
       ...results.started,
+      "slow",
+      "slow",
+      "v5 answered",
+      "v4 answered",
       "v5 shutdown",
-      "v4 shutdown",
-      "serverShutdown",
+      "v4 shutdown SIGTERM",
+      "serverShutdown SIGTERM",
     ]);
     expect(run.status).toBe(0);
   });
+});
+
+describe("other ways the two halves stop", () => {
+  const stopped = (source: string): { hooks: Array<string>; run: ApplicationResult } => {
+    const run = runApplication({
+      files: { "main.cjs": compileApplication(source, ts.ModuleKind.CommonJS) },
+      command: ["main.cjs"],
+      installed,
+      env: { NO_COLOR: "1" },
+      collect: ["stopped.json"],
+    });
+    const ran = (run.collected["stopped.json"] ?? []) as Array<string>;
+    return { run, hooks: ran.filter((step) => /shutdown/i.test(step)) };
+  };
+
+  it("runs v4's hooks once when main.ts still stops v4 itself", () => {
+    const { run, hooks } = stopped(mixed("", START_WITH_STOP_LINE));
+    // That line passes no signal on.
+    expect(hooks).toEqual(["v5 shutdown", "v4 shutdown undefined", "serverShutdown undefined"]);
+    expect(run.stdout.match(/did not stop/g)).toBeNull();
+    expect(run.status).toBe(0);
+  }, 90_000);
+
+  it("runs v4's hooks when v5's fail, and exits with 1", () => {
+    const { run, hooks } = stopped(mixed("", START, `throw new Error("v5 is stuck");`));
+    expect(hooks).toEqual(["v5 shutdown", "v4 shutdown SIGTERM", "serverShutdown SIGTERM"]);
+    expect(run.stderr).toContain("v5 is stuck");
+    expect(run.status).toBe(1);
+  }, 90_000);
 });
 
 describe("the v4 half on its own", () => {
@@ -278,7 +320,7 @@ describe("the v4 half on its own", () => {
     });
 
     expect(run.status).toBe(0);
-    expect(run.stdout).toContain("Check passed: 1 controller, 5 routes");
+    expect(run.stdout).toContain("Check passed: 1 controller, 6 routes");
     expect(run.results).toBeUndefined();
   }, 90_000);
 });

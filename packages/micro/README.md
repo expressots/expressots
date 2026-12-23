@@ -276,7 +276,9 @@ await serve(app, { port: 3000, fallback: legacy });
 - If the fallback throws, or returns a promise that rejects, before it has answered, the request is answered with 500 as for a handler.
 - Studio records the requests this application's routes answer, not those handed over.
 
-`toNodeHandler(app, { fallback })` takes it too, as it does `trustProxy`. WebSocket upgrades are not requests: attach them to the server `serve()` returns.
+A v4 application is given as `fallback: await v4.getRequestListener()` ([`@expressots/adapter-express`](https://www.npmjs.com/package/@expressots/adapter-express)). `serve()` stops it after this application, within the same `shutdown.timeout`, on a signal, when the server closes, or when it cannot start. Any other listener is yours to stop.
+
+`toNodeHandler(app, { fallback })` takes it too, as it does `trustProxy`, and stops nothing. WebSocket upgrades are not requests: attach them to the server `serve()` returns.
 
 Handlers on Node get a light request, which builds a full Fetch `Request` only when code needs one, and a value a handler returns is written without building a `Response`. Middleware can read and change that response's headers with `get`, `has`, `set`, `append`, `delete` and `getSetCookie` and it still is not built; iterating over them, `clone()` or reading the body builds it. That makes a request two to three times cheaper than building both. `instanceof Request` holds, and so that `new Request(request)` works, the adapter replaces `globalThis.Request` once with a subclass that accepts the light request, as Hono's Node server does. One difference remains: Node's `fetch()` does not take the light request as it is. Pass `request.clone()`, or `new Request(url, request)` to send it to another URL; in development the error says so. `serve(app, { lightweight: false })` builds a full `Request` for every request and changes no global.
 

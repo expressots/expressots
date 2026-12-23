@@ -15,7 +15,8 @@ import { log } from "../log.js";
 export interface ShutdownOptions {
   /**
    * How long requests in progress may take to finish, in milliseconds; what
-   * is left is cut off. The application's `stop()` then has as long again.
+   * is left is cut off. The application's `stop()`, and what stops the
+   * `fallback` after it, then have as long again, together.
    * Defaults to 10 000. Keep twice this below what the platform waits before
    * it kills the process: 30 seconds on Kubernetes, 10 for `docker stop`.
    */
@@ -30,7 +31,11 @@ type Finish = (signal: string) => Promise<boolean>;
 
 /** The servers of this process: one pair of signal handlers serves them all. */
 const serving = new Set<Finish>();
-let stopping = false;
+/** The signal being handled. */
+let stopping: NodeJS.Signals | undefined;
+
+/** The signal the servers are stopping on, if one is why. */
+export const stoppingOn = (): NodeJS.Signals | undefined => stopping;
 
 /** Handle the signals, or leave them to Node again, which ends the process. */
 function listen(on: boolean): void {
@@ -41,9 +46,9 @@ function onSignal(signal: NodeJS.Signals): void {
   // npm and the shell may both pass on one Ctrl+C: once is enough, and the
   // timeout bounds the wait.
   if (stopping) return;
-  stopping = true;
+  stopping = signal;
   void Promise.all([...serving].map((finish) => finish(signal))).then((clean) => {
-    stopping = false;
+    stopping = undefined;
     listen(false);
     // With nothing wrong, the exit code the application may have set stands.
     process.exit(clean.every(Boolean) ? undefined : 1);
@@ -76,6 +81,7 @@ export function checkShutdown(options: false | ShutdownOptions | undefined): voi
  *   Called once the server has closed or its time is up, and may have been
  *   called already.
  * @param environment - The application's, for what this logs.
+ * @param slow - Names what `stop` is waiting for, when it takes too long.
  */
 export function finishOnSignal(
   server: Server,
@@ -83,6 +89,7 @@ export function finishOnSignal(
   settled: () => Promise<void>,
   stop: () => Promise<boolean>,
   environment: string | undefined,
+  slow: () => string,
 ): void {
   // Node counts a connection that has sent nothing yet, as browsers open
   // ahead of need, as one with a request, and would wait for it.
@@ -123,7 +130,7 @@ export function finishOnSignal(
     }
     const stopped = await within(stop(), timeout);
     if (stopped === undefined) {
-      log(environment, "error", `The application's stop() took longer than ${timeout} ms.`);
+      log(environment, "error", `${slow()} took longer than ${timeout} ms.`);
     }
     return drained === true && stopped === true;
   };

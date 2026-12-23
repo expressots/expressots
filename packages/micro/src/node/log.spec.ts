@@ -137,6 +137,69 @@ describe("serve() in production", () => {
     expect(code).toBe(1);
   });
 
+  // The application, and a v4 application behind it as serve() knows one, with
+  // the environment named by the application only. One stream, to keep the
+  // order; the process raises the signal itself, as Windows has none to send.
+  it.each([
+    ["both halves stop", "", ["v5", "v4", "The server stopped"], 0],
+    [
+      "the application fails to stop",
+      "v5 = fail;",
+      ["The application did not stop cleanly", "v4", "The server stopped"],
+      1,
+    ],
+    [
+      "the fallback fails to stop",
+      "v4 = fail;",
+      ["v5", "The fallback did not stop cleanly", "The server stopped"],
+      1,
+    ],
+    [
+      "the fallback takes too long",
+      "v4 = hang; options.shutdown = { timeout: 500 };",
+      ["v5", "Stopping the fallback took longer than 500 ms."],
+      1,
+    ],
+    [
+      "the application takes all the time",
+      "v5 = hang; options.shutdown = { timeout: 500 };",
+      ["The fallback was not stopped: the application's stop() took longer than 500 ms."],
+      1,
+    ],
+    ["start() fails", "start = fail;", ["v4", "The server did not start"], 1],
+    [
+      "start() fails, and then the fallback",
+      "start = v4 = fail;",
+      ["The fallback did not stop cleanly", "The server did not start"],
+      1,
+    ],
+    ["the port is none", "options.port = 'abc';", ["v5", "v4", "The server did not start"], 1],
+    ["the port is taken", "taken = true;", ["v5", "v4", "The server did not start"], 1],
+  ])("logs each thing once, in order, when %s", async (_, change, expected, status) => {
+    const { code, out } = await run(
+      `console.error = console.warn = console.info = console.log;
+      const later = () => new Promise((resolve) => setTimeout(resolve, 20));
+      const say = (message) => async () => { await later(); console.log(JSON.stringify({ message })); };
+      const fail = async () => { await later(); throw new Error("two\\nlines"); };
+      const hang = () => new Promise(() => setInterval(() => {}, 1000));
+      let v5 = say("v5"), v4 = say("v4"), start = () => {}, taken = false;
+      const options = { port: 0, hostname: "127.0.0.1", studio: false };
+      ${change}
+      options.fallback = Object.assign((_, res) => res.end(), { [Symbol.for("expressots.micro.stop")]: v4 });
+      const { handler } = micro({ environment: "production" });
+      const holder = require("node:net").createServer().listen(0, "127.0.0.1", () => {
+        if (taken) options.port = holder.address().port;
+        serve({ handler, start, stop: v5 }, options).then(() => process.emit("SIGTERM", "SIGTERM"));
+      });`,
+      { NODE_ENV: "development" },
+    ).ended;
+    const messages = linesOf(out).map(({ message }) => String(message));
+    const started = !expected.includes("The server did not start");
+    if (started) expect(messages.shift()).toMatch(/^Listening on /);
+    expect(messages).toEqual(expected);
+    expect(code).toBe(status);
+  });
+
   it("leaves a process with handlers of its own alone", async () => {
     const own = await run(
       `process.on("unhandledRejection", (e) => console.log("own " + e.message)); serve(micro(), { port: 70000 });`,
