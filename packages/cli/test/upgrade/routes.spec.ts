@@ -44,6 +44,7 @@ export class One {
 
     @PATCH("/:id/:on", {
         params: z.object({ id: z.string(), on: z.string().transform((value) => value === "true" || value === "1") }),
+        status: 204,
     })
     turn({
         params: { id, id: again, on },
@@ -277,7 +278,7 @@ export class One {
     @GET("/told", { status: 202 })
     told() { return "later"; }
 
-    @PUT("/dropped")
+    @PUT("/dropped", { status: 204 })
     dropped() { return { a: 1 }; }
 
     @DELETE("/gone", { status: 204 })

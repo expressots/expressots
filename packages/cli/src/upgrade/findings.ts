@@ -28,13 +28,13 @@ export type Rule =
 	| "guard-status"
 	| "legacy-decorators"
 	| "middleware-dropped"
+	| "mixed-state"
 	| "no-v5-form"
 	| "param-type"
 	| "request-scope"
 	| "shadowed-route"
 	| "shared-class"
 	| "shutdown-signal"
-	| "status-default"
 	| "string-html"
 	| "string-token"
 	| "type-error"
@@ -66,11 +66,7 @@ export interface ModuleReport {
 	name: string;
 	status: ModuleStatus;
 	files: Array<string>;
-	/**
-	 * Of a ready module, the files `changes` does not finish while another
-	 * module stays: they hold the application class, or still name a type of
-	 * v4's.
-	 */
+	/** Of a ready module, the files that hold code of both versions after it. */
 	unfinished?: Array<string>;
 }
 
@@ -92,6 +88,8 @@ export interface UpgradeResult {
 	findings: Array<Finding>;
 	/** Where each rule is explained, with `<rule>` to fill in. Only with findings. */
 	docs?: string;
+	/** What the result is, where nothing has to be done. */
+	notes?: Array<string>;
 	/** What the ready modules become, and the project's own files with them. Proved to compile. Empty once written. */
 	changes: Array<FileChange>;
 	/** With `--write`: the files written. None if anything was in the way. */
@@ -107,6 +105,6 @@ export interface UpgradeReport {
 	diffs: Array<Array<string>>;
 	/** Whether the project has a `format` script to run after. */
 	hasFormat: boolean;
-	/** What `--write` writes, when every module is ready. */
+	/** What `--write` writes, when a module is ready. */
 	plan?: WritePlan;
 }

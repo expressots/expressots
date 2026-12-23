@@ -89,6 +89,7 @@ export const ThreeModule = CreateModule([Three]);
 		expect(rules(findings)).toEqual([
 			"blocked type-error",
 			"blocked shared-class",
+			"changed mixed-state",
 		]);
 		expect(modules.map(({ status }) => status)).toEqual([
 			"blocked",
@@ -96,9 +97,11 @@ export const ThreeModule = CreateModule([Three]);
 			"ready",
 		]);
 		// No file is half done: one of a blocked module is not there at all.
-		expect(changes.map(({ file }) => file)).toEqual([
-			"src/three.module.ts",
-		]);
+		expect(
+			changes
+				.map(({ file }) => file)
+				.filter((file) => /module/.test(file)),
+		).toEqual(["src/three.module.ts"]);
 	});
 
 	it("writes nothing", () => expect(contents(root)).toEqual(before));
@@ -288,10 +291,21 @@ export const MODULES = [combineModules(...PAIR), ThreeModule];
 			new: "const PAIR: Array<ModuleRecord> = [OneModule, TwoModule];",
 		},
 	]);
-	// Half of a list of v4's modules cannot be v5's.
-	expect(rules(run(root, { modules: ["OneModule"] }).findings)).toEqual([
-		"blocked type-error",
-	]);
+	// One that moves alone leaves the lists it is in, and the rest stay.
+	const one = run(root, { modules: ["OneModule"] });
+	expect(rules(one.findings)).toEqual(["changed mixed-state"]);
+	const edited = (name: string) =>
+		one.changes
+			.find(({ file }) => file === name)
+			?.edits.map((edit) => edit.new);
+	expect(edited("src/modules.ts")).toContain(
+		"const PAIR: Array<ContainerModule> = [TwoModule];",
+	);
+	expect(edited("src/app.ts")).toEqual(
+		expect.arrayContaining([
+			expect.stringContaining("createApp([OneModule], {"),
+		]),
+	);
 });
 
 it("keeps CRLF, tabs and single quotes", () => {

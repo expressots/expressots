@@ -37,9 +37,14 @@ export class ProjectFiles {
 
 	/**
 	 * Add `@expressots/micro` at core's version, and take out what nothing
-	 * imports any more. `texts` is what files become, by name.
+	 * imports any more, unless v4 stays: its adapter needs Express's types.
+	 * `texts` is what files become, by name.
 	 */
-	manifest(texts: ReadonlyMap<string, string>, edited: Edited): void {
+	manifest(
+		texts: ReadonlyMap<string, string>,
+		edited: Edited,
+		v4Stays = false,
+	): void {
 		const { p } = this;
 		const file = this.json("package.json");
 		if (!file) return;
@@ -47,7 +52,7 @@ export class ProjectFiles {
 		const all = this.dependencies(file);
 		const used = this.stillUsed(texts);
 		const isGone = ({ name }: { name: string }): boolean =>
-			name in V4_PACKAGES && !used.has(name);
+			!v4Stays && name in V4_PACKAGES && !used.has(name);
 		const core = all.find(({ name }) => name === "@expressots/core");
 		const adds =
 			core && !all.some(({ name }) => name === "@expressots/micro")

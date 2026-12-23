@@ -93,6 +93,11 @@ export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 				.replace(/^Check failed/, "No document written"),
 		);
 	const app = outcome.description as DescribedApp;
+	// On stderr, whatever the outcome: a document that misses v4's routes
+	// looks complete.
+	const sayNotCovered = (): void => {
+		if (outcome.notCovered) console.error(chalk.yellow(outcome.notCovered));
+	};
 
 	const document = buildV5Document(app, {
 		title: options.title ?? "ExpressoTS API",
@@ -100,19 +105,23 @@ export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 	});
 	if (committed) {
 		const changes = diffV5Documents(committed, document);
-		if (changes.length > 0)
-			return failed(
+		if (changes.length > 0) {
+			const status = failed(
 				[
 					`${drift} does not match the application:`,
 					...changes.map((line) => `  ${line}`),
 					`  Fix: run expressots openapi --out ${drift} and commit it, or undo the change to the API.`,
 				].join("\n"),
 			);
+			sayNotCovered();
+			return status;
+		}
 		console.log(
 			chalk.green(
 				`\u2714 ${drift} matches the application: ${countRoutes(document)}. Nothing was written.`,
 			),
 		);
+		sayNotCovered();
 		return 0;
 	}
 
@@ -122,6 +131,7 @@ export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 	console.log(
 		chalk.green(`\u2714 Wrote ${options.out}: ${countRoutes(document)}.`),
 	);
+	sayNotCovered();
 	const incomplete = listIncomplete(document);
 	if (incomplete.length > 0)
 		console.error(

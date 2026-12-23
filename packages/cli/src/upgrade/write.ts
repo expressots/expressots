@@ -37,8 +37,15 @@ export interface FileWrite {
 export interface WritePlan {
 	root: string;
 	files: ReadonlyArray<FileWrite>;
-	/** The entry point `check` runs while the project is v4; none once it is v5. */
-	v4Entry?: { sourceRoot: string; entryPoint: string };
+	/** The entry point, which `check` runs while the project has v4 code. None once it is v5. */
+	v4?: {
+		sourceRoot: string;
+		entryPoint: string;
+		/** Whether v4 keeps some modules, behind the v5 application. */
+		stays: boolean;
+	};
+	/** Whether the project is on both versions already. */
+	wasMixed?: boolean;
 	/** The file that exports the v5 application. */
 	app: string;
 	/** The new file that loads `.env`. */
@@ -62,7 +69,11 @@ export async function write(plan: WritePlan): Promise<void> {
 		plan.files.filter(({ before }) => before !== undefined),
 	);
 	if (plan.needsMicro) hasMicro(root);
-	const before = await check(plan, plan.v4Entry !== undefined);
+	const before = await checks(
+		plan,
+		plan.v4 !== undefined,
+		!plan.v4 || plan.wasMixed === true,
+	);
 	if (!before.ok)
 		throw new UpgradeError(
 			`expressots check fails before the upgrade: ${failure(before)} ${NOTHING}`,
@@ -81,7 +92,8 @@ export async function write(plan: WritePlan): Promise<void> {
 	for (const signal of signals) process.on(signal, stop);
 	try {
 		files.write();
-		const after = await check(plan, false);
+		// A check run of main.ts ends in v4's half, before serve().
+		const after = await checks(plan, plan.v4?.stays === true, true);
 		if (after.ok) return;
 		const { message, fix } = restored(files.restore());
 		throw new UpgradeError(
@@ -314,9 +326,19 @@ function hasMicro(root: string): void {
 
 // ── expressots check ───────────────────────────────────────────────────
 
+/** `expressots check` of each half the project has now, up to the first that fails. */
+async function checks(
+	plan: WritePlan,
+	hasV4: boolean,
+	hasV5: boolean,
+): Promise<CheckOutcome> {
+	const v5 = hasV5 ? await check(plan, false) : undefined;
+	return hasV4 && v5?.ok !== false ? check(plan, true) : v5!;
+}
+
 /** `expressots check`, on the project as it is now. It opens no port. */
 function check(plan: WritePlan, isV4: boolean): Promise<CheckOutcome> {
-	const { root, v4Entry, app, env } = plan;
+	const { root, v4, app, env } = plan;
 	const runtime = resolveRuntime(undefined);
 	const v5 = buildV5LoadCommand(runtime, `./${app}`, "check", root);
 	let { args } = v5;
@@ -326,11 +348,7 @@ function check(plan: WritePlan, isV4: boolean): Promise<CheckOutcome> {
 				`The installed @expressots/core has no check runs. ${NOTHING}`,
 				"Update @expressots/core and @expressots/adapter-express to 4.6 or later.",
 			);
-		args = buildCheckCommand(
-			runtime,
-			v4Entry!.sourceRoot,
-			v4Entry!.entryPoint,
-		).args;
+		args = buildCheckCommand(runtime, v4!.sourceRoot, v4!.entryPoint).args;
 	} else if (env && existsSync(join(root, env)))
 		// v5's check does not run main.ts, which loads .env first.
 		args = [

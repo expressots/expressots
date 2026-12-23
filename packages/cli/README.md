@@ -97,14 +97,17 @@ In a v5 preview project the document comes from the application itself
   writing the document again replaces the file.
 - Response bodies are not declared in v5, so they are not described.
 - A schema that holds a secret from the environment stops the command.
+- While some modules are still on v4, the document has the v5 routes only. The
+  command says so on stderr, also when `--fail-on-drift` passes or fails; its exit
+  status and the document stay the same.
 - `--src`, `--global-prefix` and `--api-version` are for v4 projects, and refused.
 
 ### Moving a v4 project to the v5 API
 
 `expressots upgrade` moves a v4 project to `@expressots/core/next`. Alone, it
 shows what each module becomes, as a diff, and what blocks the rest: it writes no
-file and runs none of the project's code. With `--write` it changes the files,
-once every module is ready. It needs `@expressots/core` 4.6 or later.
+file and runs none of the project's code. With `--write` it moves the modules that
+are ready; the others stay on v4. It needs `@expressots/core` 4.6 or later.
 
 ```bash
 expressots upgrade                        # what would change, for every module
@@ -141,7 +144,9 @@ What the code becomes:
   later: `id: number` becomes `z.coerce.number()`, so `/abc` answers 400. A query
   value is optional in its schema and in its type, so a handler that does not
   allow for a missing one is blocked until it does.
-- `@POST` writes out v4's 201. `param-type`, `status-default`, `string-html` and
+- `@POST` writes out v4's 201. A PUT, PATCH or DELETE with no `@Http()` gets
+  `status: 204` if it returns a value, which v4 dropped; `notes` names those routes,
+  and deleting the setting sends the value. `param-type`, `string-html` and
   `guard-status` name each answer that will differ.
 - A guard class moves if it reads only the caller and the path. One that reads the
   caller refuses an anonymous one first, with 401. An interceptor class moves if it
@@ -152,26 +157,44 @@ What the code becomes:
   imports any more, `tsconfig.json` its legacy decorator settings if nothing needs
   them, and `expressots.config.ts` gets `preview: "v5"`. Comments and order stay.
 
+While a module stays on v4, `src/app.ts` exports both halves: `App` with v4's
+modules, and `app = createApp([…])` with the moved ones. `src/main.ts` serves both on
+one port, `serve(app, { port, fallback: await v4.getRequestListener() })`, and v5
+answers first. Fix a finding and run `upgrade --write` again: the module joins the
+same `createApp()`, and the last run takes `App` and the fallback away. Until then,
+`mixed-state` and `v4-test` say what differs: a test of a moved route starts `app`,
+not `App`, and `check` and `inspect` read only the v5 half, which they say
+(`notCovered` in the JSON).
+
+Express middleware that looks like authentication, by its name or package
+(`passport`, `express-jwt`, `requireLogin`), blocks with a warning: v5 does not run
+it, so the routes that move would be open to anyone. Write an `Authenticator` first.
+`createApp()` then gets `guards: [requireAuth()]`, and the routes the middleware
+covered are not marked `public`. `--without <name>` still accepts the loss, and
+`middleware-dropped` names the routes that are open, or closed by `requireAuth()`.
+A name that does not tell, such as `gate`, gets no warning: read what you accept.
+
 A module is ready only if the whole project, changed in memory, has no new type
 error; otherwise `type-error` gives the v4 line and TypeScript's message.
 
 `--write` asks for every file it changes to be committed in git, and for
-`expressots check` to pass. It then writes, and runs `check` on the result. If that
-fails, or anything stops it, every file goes back byte for byte. It never installs:
+`expressots check` to pass. It then writes, and runs `check` on the result, on both
+halves if some of it stays on v4. If that fails, or anything stops it, every file goes back byte for byte. It never installs:
 run `npm install` after it, and your tests.
 
 In the JSON, `changes` lists each file's `edits` as whole lines: `line` is the
 v4 line, `old` what goes (empty where lines are only added before it), `new`
 what comes. A file with `created` is new. While a module stays on v4, `unfinished`
-lists the files `changes` leaves part v4: do not apply those on their own. After
-`--write`, `written` lists the files.
+lists the files that hold code of both versions. After `--write`, `written` lists
+the files.
 
 Install the project's packages first: `unresolved-import` blocks every module
 while an import leads nowhere, because `upgrade` reads types to find problems.
 
 Exit status: `0` nothing is left to do by hand, `1` something is blocked, `2`
 the command could not run, as with uncommitted changes or a failing `check`.
-Whenever it is not `0`, no file has changed.
+With `1`, `--write` may still have moved the modules that were ready: `written`
+lists the files. With `2`, no file has changed.
 
 ## Documentation
 
