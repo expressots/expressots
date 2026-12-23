@@ -44,6 +44,8 @@ export interface Route {
 	saysEmpty?: boolean;
 	/** Whether none of its guards asks for a caller. */
 	isOpen?: boolean;
+	/** What runs for it: the method, and the classes of its guards. */
+	runs?: ReadonlyArray<TS.Node>;
 }
 
 /** One read of a parameter: `context.route.params` is `route`, then `params`. */
@@ -222,6 +224,10 @@ export class ClassRules {
 					handler,
 					saysEmpty: this.keepsEmpty(member, method),
 					isOpen: !this.chain.needsCaller(guards),
+					runs: [
+						member,
+						...guards.flatMap((guard) => guard.class ?? []),
+					],
 					asksCaller: guards.some(({ kind }) => kind === "auth"),
 					asksRole:
 						/\bisInRole\b/.test(member.getText()) ||

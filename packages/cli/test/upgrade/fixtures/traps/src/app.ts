@@ -6,6 +6,7 @@ import { AccountModule } from "./traps/account";
 import { AgreedModule } from "./traps/agreed";
 import { DashboardModule } from "./traps/dashboard";
 import { DeskModule, LoungeModule } from "./traps/two-ways";
+import { DoorModule } from "./traps/door";
 import { OrderModule } from "./traps/orders";
 import { PageModule } from "./traps/pages";
 import { TurnoverModule } from "./traps/turnover";
@@ -25,6 +26,7 @@ export class App extends AppExpress {
         AgreedModule,
         DashboardModule,
         DeskModule,
+        DoorModule,
         LoungeModule,
         OrderModule,
         PageModule,

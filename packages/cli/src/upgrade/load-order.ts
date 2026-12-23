@@ -42,6 +42,14 @@ export class LoadOrder {
 			: undefined;
 	}
 
+	/** The files the entry point loads, or may. */
+	get files(): ReadonlySet<TS.SourceFile> {
+		return new Set([
+			...this.orders.flatMap((order) => [...order.keys()]),
+			...this.late,
+		]);
+	}
+
 	private load(
 		entry: TS.SourceFile,
 		metadata: boolean,

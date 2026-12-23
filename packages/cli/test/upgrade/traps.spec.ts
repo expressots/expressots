@@ -41,6 +41,7 @@ const WITHOUT = "workspace,desk-key,lounge,vault,stamp";
 const TRAPS = path.join(FIXTURES, "traps/src/traps");
 const PACKAGE = {
 	"package.json": `{ "name": "traps", "private": true, "dependencies": { "zod": "^4.0.0" } }\n`,
+	".env": "DOOR=open\n",
 };
 
 interface Asked {
@@ -77,6 +78,17 @@ function requests(): Array<Asked> {
 	return [...asked.values()];
 }
 
+/** Whether a finding names the route of a request. */
+function names(message: string, { method, path }: Asked): boolean {
+	return (message.match(/\b[A-Z]+ \/api[\w/:.-]*\w/g) ?? []).some((route) => {
+		const [of, pattern] = route.split(" ");
+		return (
+			of === method &&
+			new RegExp(`^${pattern.replace(/:\w+/g, "[^/]+")}$`).test(path)
+		);
+	});
+}
+
 /** The differences no finding names. */
 function unnamed(
 	asked: ReadonlyArray<Asked>,
@@ -84,21 +96,12 @@ function unnamed(
 	after: ReadonlyArray<Answer>,
 	{ findings }: UpgradeResult,
 ): Array<string> {
-	const matches = (route: string, { method, path }: Asked): boolean => {
-		const [of, pattern] = route.split(" ");
-		return (
-			of === method &&
-			new RegExp(`^${pattern.replace(/:\w+/g, "[^/]+")}$`).test(path)
-		);
-	};
 	return asked.flatMap((one, n) => {
 		const [{ status: v4 }, { status: v5 }] = [before[n], after[n]];
 		if (v4 === v5) return [];
 		const isNamed = findings.some(
 			({ message, file, rule }) =>
-				(message.match(/\b[A-Z]+ \/api[\w/:.-]*\w/g) ?? []).some(
-					(route) => matches(route, one),
-				) ||
+				names(message, one) ||
 				// 403 became 401, for the anonymous: still nobody gets in.
 				(v5 >= 400 &&
 					rule === "guard-status" &&
@@ -142,7 +145,7 @@ describe("every trap", () => {
 		);
 		expect([...refused].sort()).toEqual(
 			[
-				"account agreed dashboard desk lounge orders pages reports same secret staff together twin typed vault",
+				"account agreed dashboard desk door lounge orders pages reports same secret staff together twin typed vault",
 			].flatMap((names) => names.split(" ")),
 		);
 	});
@@ -156,19 +159,20 @@ describe("every trap", () => {
 	});
 
 	/** A route may be named for another reason too, which would hide that its own is not. */
-	it.each([["locked member", "/api/account", 401, 200, "isAuthenticated()"]])(
+	it.each([
+		["locked member", "/api/account", 401, 200, "isAuthenticated()"],
+		["member", "/api/door/1", 403, 200, "process.env"],
+	])(
 		"lets the %s into %s (%i, now %i) and says %s",
 		(caller, path, was, now, why) => {
 			const n = asked.findIndex(
 				(one) => one.caller === caller && one.path === path,
 			);
 			expect([v4[n].status, after[n].status]).toEqual([was, now]);
-			const route = `${asked[n].method} ${path}`;
 			expect(
 				written.json.findings.filter(
 					({ message }) =>
-						message.includes(why) &&
-						new RegExp(`${route}(?![\\w/])`).test(message),
+						message.includes(why) && names(message, asked[n]),
 				),
 			).toHaveLength(1);
 		},

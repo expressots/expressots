@@ -25,6 +25,7 @@ import {
 	RULES_PAGE,
 	type UpgradeReport,
 } from "./findings";
+import { reaches, readsOnLoad } from "./env-order";
 import { LoadOrder } from "./load-order";
 import { dirname, join, relative } from "./paths";
 import { ADAPTER, ProjectFiles } from "./project-files";
@@ -1389,6 +1390,7 @@ class Upgrade {
 			!this.isWhole && (this.edits.size > 0 || !!this.reading.v5);
 		if (isMixed && this.slices.length > 0) this.mixedState(app);
 		this.openings();
+		this.envOrder();
 		this.tests(app, isMixed);
 		const agents = join(p.root, "AGENTS.md");
 		if (existsSync(agents)) {
@@ -1415,6 +1417,27 @@ class Upgrade {
 				`${p.name(authProvider)} is v4's authenticator. Nothing uses it in v5, and it stays as it is.${this.authenticatorClass ? "" : " No route has a guard, so the application starts without one."}`,
 				`${this.authenticatorClass ? "" : "Before the first route that needs a caller, write a class that implements Authenticator and give it to createApp() as authenticate. "}Delete the class after the upgrade, with what only it used, and keep the types others import from its file. Then run upgrade --write once more: it takes what only v4 needed out of package.json and tsconfig.json.`,
 			);
+	}
+
+	/** What finds other variables, once `main.ts` loads `.env` before the application. */
+	private envOrder(): void {
+		const { p } = this;
+		const { start } = this.reading;
+		if (!start?.env || this.slices.length === 0) return;
+		this.loadOrder ??= new LoadOrder(p);
+		const routes = this.slices.flatMap(({ routes }) => routes);
+		for (const node of readsOnLoad(p, this.loadOrder.files, start.env)) {
+			const reached = routes.filter(
+				({ runs }) => runs && reaches(p, runs, node),
+			);
+			this.reporter(undefined)(
+				"changed",
+				"env-order",
+				node,
+				`This reads process.env while its file is loaded. v4 loads the files before loadEnvSync(), so it saw the shell's variables alone; v5 loads .env first, and it will see those of .env too.${reached.length > 0 ? ` The code of these routes, or a guard of theirs, uses it: ${shownRoutes(reached)}.` : ""}`,
+				"Look up what .env says for it. If v4's value is the right one, above all where it keeps callers out, take the variable out of .env or write the value in the code.",
+			);
+		}
 	}
 
 	/** Tests start one of the two, and what they set for it may come too late. */

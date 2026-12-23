@@ -568,3 +568,32 @@ it("refuses a name --without cannot mean, and lists those it can", () => {
 	// One of upgrade's own, for what the project no longer has.
 	expect(() => run(["audit", "session"])).not.toThrow();
 });
+
+it("names each line that reads process.env while v4 loads its file", () => {
+	const { findings } = run(
+		project({
+			"src/config.ts": `import { env } from "node:process";
+export const { A } = process.env;
+export const b = env.B;
+export class Config { c = process.env.C; static d = process.env["D"]; }
+export const e = new Config();
+const read = (name: string) => process.env[name];
+export const f = read("F");
+export const later = () => process.env.G;
+process.env.H = "1";
+export const i = ((one) => one)(process.env.I);
+`,
+			"src/idle.ts": "export const j = process.env.J;\n",
+			"src/app.ts": appWith("[CreateModule([])]", {
+				before: 'import { b } from "./config";\nexport { b };',
+			}),
+		}),
+	);
+	expect(
+		findings
+			.filter(({ rule }) => rule === "env-order")
+			.map(({ level, file, line }) => `${level} ${file}:${line}`),
+	).toEqual(
+		[2, 3, 4, 5, 7, 10].map((line) => `changed src/config.ts:${line}`),
+	);
+});

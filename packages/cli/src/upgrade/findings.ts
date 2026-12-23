@@ -19,6 +19,7 @@ export type Rule =
 	| "class-schema"
 	| "controller-state"
 	| "empty-get"
+	| "env-order"
 	| "error-shape"
 	| "event-options"
 	| "express-guard"
