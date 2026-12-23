@@ -142,7 +142,7 @@ describe("every trap", () => {
 		);
 		expect([...refused].sort()).toEqual(
 			[
-				"account agreed desk lounge orders pages reports same secret staff together twin typed vault",
+				"account agreed dashboard desk lounge orders pages reports same secret staff together twin typed vault",
 			].flatMap((names) => names.split(" ")),
 		);
 	});
@@ -177,6 +177,7 @@ describe("every trap", () => {
 	it("keeps on v4 what would answer another way, and nothing else", () => {
 		expect(written.status).toBe(1);
 		expect(blocked()).toEqual([
+			"DashboardModule",
 			"PageModule",
 			"ReportModule",
 			"SameModule",
@@ -238,6 +239,32 @@ describe("every trap", () => {
 			"traps/secret.ts",
 			"        return { name };",
 			`        if (name === "secret") throw Object.assign(new Error("Not for you"), { statusCode: 451 });\n        return { name };`,
+		);
+		// What the finding says to write, where it says to write it.
+		const dashboard = written.json.findings.find(
+			({ message, rule }) =>
+				rule === "unknown-code" &&
+				message.startsWith("DashboardController extends Pages"),
+		)!;
+		expect(dashboard.message).toContain(
+			"on GET /api/dashboard, GET /api/dashboard/audit",
+		);
+		const [, onClass] = /right above `class`: (.*?)\. /.exec(
+			dashboard.fix,
+		)!;
+		const [, onAudit] =
+			/Write (\S+) on DashboardController\.audit\(\)/.exec(
+				dashboard.fix,
+			)!;
+		edit(
+			"traps/dashboard.ts",
+			"export class DashboardController extends Pages {",
+			`${onClass}\nexport class DashboardController {`,
+		);
+		edit(
+			"traps/dashboard.ts",
+			"    override audit()",
+			`    ${onAudit}\n    audit()`,
 		);
 		git(root, "add", "-A");
 		git(root, "commit", "-qm", "fixes");

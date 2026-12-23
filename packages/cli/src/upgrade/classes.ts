@@ -151,6 +151,18 @@ export class Classes {
 		return base && this.p.classOf(base);
 	}
 
+	/** Every class of the project above it, the nearest first. */
+	bases(node: Class): Array<Class> {
+		const found: Array<Class> = [];
+		for (
+			let base = this.baseOf(node);
+			base && base !== node && !found.includes(base);
+			base = this.baseOf(base)
+		)
+			found.push(base);
+		return found;
+	}
+
 	extended(node: Class): TS.Expression | undefined {
 		return node.heritageClauses?.find(
 			(clause) => clause.token === this.p.ts.SyntaxKind.ExtendsKeyword,

@@ -4,6 +4,7 @@ import { HeaderAuthProvider } from "./header-auth.provider";
 import { deskKey, lounge, stamp, vault, workspace } from "./middleware";
 import { AccountModule } from "./traps/account";
 import { AgreedModule } from "./traps/agreed";
+import { DashboardModule } from "./traps/dashboard";
 import { DeskModule, LoungeModule } from "./traps/two-ways";
 import { OrderModule } from "./traps/orders";
 import { PageModule } from "./traps/pages";
@@ -22,6 +23,7 @@ export class App extends AppExpress {
     private readonly container: AppContainer = this.configContainer([
         AccountModule,
         AgreedModule,
+        DashboardModule,
         DeskModule,
         LoungeModule,
         OrderModule,
