@@ -101,13 +101,15 @@ type UnknownNames<O> = O extends unknown
  * written: {@link RouteOptions}, and nothing else. A misspelled name in a
  * literal is reported where it stands ("Did you mean to write 'guards'?").
  * The compiler does not look for that in options kept in a const, so they
- * are asked for a property they do not have, whose type is the name.
+ * are asked for a property they do not have, whose type is the name. The
+ * options that are right keep their types, so the handler is no second error.
  */
-export type KnownRouteOptions<O> = RouteOptions & {
-  [
-    K in "unknown option" as [UnknownNames<O>] extends [never] ? never : K
-  ]: UnknownNames<O>;
-};
+export type KnownRouteOptions<O> = RouteOptions &
+  Pick<O, keyof O & keyof RouteOptions> & {
+    [
+      K in "unknown option" as [UnknownNames<O>] extends [never] ? never : K
+    ]: UnknownNames<O>;
+  };
 
 /** The caller's details a guard declares: `T` of `Guard<T>`, given as a value or a class. */
 type DetailsOf<G> =

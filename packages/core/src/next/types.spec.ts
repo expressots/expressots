@@ -132,6 +132,17 @@ export class Misspelled {
   @POST("/spread", { ...{ status: 200 }, maxBody: 1 })
   spread(): void {}
 
+  // One error, at the name: the handler keeps the types of what is right.
+  @POST("/typed", {
+    body: Body,
+    guards: [requireAuth<Account>()],
+    // @ts-expect-error `maxBody` for `maxBodySize`
+    maxBody: 1,
+  })
+  typed(input: { body: { name: string }; principal: Principal<Account> }) {
+    return [input.body.name, input.principal.details.name];
+  }
+
   // @ts-expect-error the const holds `guard`
   @PATCH("/held", held)
   held(): void {}
