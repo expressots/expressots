@@ -255,8 +255,9 @@ What the code becomes:
 
 Some answers change that no finding names, in every project:
 
-- A body that is broken JSON answers 400, also where v4 answered 500: without
-  `problemJson: true`.
+- A body that is broken JSON answers 400 with a problem document. v4 answered 500
+  where `setErrorHandler()` is called without `problemJson: true`, and 400 with an HTML
+  page where it is not called.
 - The `content-type` of a JSON answer has no `charset=utf-8`. JSON is always UTF-8.
 - Once no module is on v4, `OPTIONS` that is no preflight, as one without an `Origin`,
   answers 200 with `Allow`, where v4 with CORS answered 204. A preflight still gets 204.
@@ -302,7 +303,10 @@ in the project answers 401 or 403. So does a function of the project that can en
 a request without passing it on: with a 404 or a redirect, whether or not it calls
 `next()` as well, or with an error that a function it calls throws and nothing catches.
 It may keep callers out, and `upgrade` cannot tell. What it cannot read, such as
-`handlers[0]`, counts too. That holds back ordinary middleware too: a
+`handlers[0]`, counts too, and so does the middleware of a package it does not know, as
+`doorman()`: only those that ask nobody who they are do not count, such as `compression`,
+`morgan`, `helmet`, `cors`, `cookie-parser`, `body-parser`, `multer` and
+`express-rate-limit`. If one refuses nobody, take its call away in v4 first. That holds back ordinary middleware too: a
 health answer, a maintenance page, a redirect to HTTPS, a cache, a rate limit or CORS
 written by hand, and a `try` that hands its error to `next(error)`. A function that
 calls `next()` on every way through and sends nothing itself, as a logger or one that
@@ -335,11 +339,14 @@ More that v5 would do without a word is named:
   class `upgrade` cannot follow, as in `extends Guarded(Base)`, or one of another
   package, blocks and says what to look for in it.
 - A v4 name in a helper blocks the modules that use it, as does `lock(MyController)`
-  where `lock()` calls `RequireRoles()`. So does a guard that returns `any`: v5 lets in
-  for whatever is truthy, also for an object that says no.
+  where `lock()` calls `RequireRoles()`; where the call names no class, as in
+  `all.forEach(lock)`, it blocks every module. So does a guard that returns `any`: v5 lets in
+  for `true` alone, and v4 also did for `1` or a `GuardResult` that allows. Return
+  `details.isStaff === true`.
 - `env-order` names each line that reads `process.env` while its file is loaded, as
   `const IS_STRICT = process.env.STRICT !== "no"`. v4 ran it before `loadEnvSync()`,
-  v5 after, so it now sees `.env`. `process["env"]` and an import of `node:process`
+  v5 after, so it now sees `.env`. A project whose `main.ts` imports `./env` first, as the
+  starters do, has v5's order already; below the import of `app.ts` it blocks. `process["env"]` and an import of `node:process`
   under any name count too.
 
 A module is ready only if the whole project, changed in memory, has no new type

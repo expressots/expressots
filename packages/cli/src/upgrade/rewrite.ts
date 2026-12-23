@@ -8,6 +8,7 @@
 
 import type TS from "typescript";
 import { type Application, ApplicationRewrite } from "./application";
+import { unnamedTargets } from "./by-hand";
 import type { ClassRules, Report } from "./class-rules";
 import { type Class, type Classes, PROVIDE, type Token } from "./classes";
 import { type Comment, FileEdits } from "./edits";
@@ -162,8 +163,10 @@ export class Rewrite {
 		this.created = app.created;
 		this.renamed = app.renamed;
 		for (const [file, plan] of this.plans) this.imports(file, plan);
-		if (!this.isRefused)
+		if (!this.isRefused) {
 			for (const module of this.modules) this.helpers(module);
+			this.byHand();
+		}
 		const edits = new Map<TS.SourceFile, FileEdits>();
 		for (const [file, plan] of this.plans)
 			if (!plan.edits.isEmpty) edits.set(file, plan.edits);
@@ -1098,6 +1101,22 @@ export class Rewrite {
 				p.walk(statement, visit);
 	}
 
+	/** A guard given to a class that no statement names may be for any that moves. */
+	private byHand(): void {
+		const { p, around } = this;
+		for (const name of unnamedTargets(p, this.classes.all, [
+			around.app,
+			around.authProvider,
+		]))
+			around.report(
+				"blocked",
+				"unknown-code",
+				name,
+				`\`${name.text}\` puts a guard or an interceptor of v4 on a class, and upgrade cannot see on which. v5 does not see it, so the class would lose it.`,
+				"Write the decorator on the class or the method it is for, and take this call away.",
+			);
+	}
+
 	/** Code outside of classes that names one that moves: `lock(StaffController)`, in whatever file. */
 	private givers(): Map<TS.Node, Array<Class>> {
 		if (this.given) return this.given;
@@ -1158,7 +1177,7 @@ export class Rewrite {
 			/^(Require|UseGuards|combineGuards)/.test(origin.name)
 				? "It may keep callers out. Write the decorator on the class or the method it is for, and take this call away."
 				: origin.name === "GuardResult"
-					? "Return true or false in its place: v5 takes whatever is truthy as a yes, also a GuardResult that denies."
+					? "Return true or false in its place: v5 lets a caller in for true alone, so it refuses everyone for a GuardResult, also one that allows."
 					: "Use it where v4's own examples do, as a decorator or in its list, or take it out.",
 		);
 	}

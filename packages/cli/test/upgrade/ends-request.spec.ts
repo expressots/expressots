@@ -12,6 +12,7 @@ jest.setTimeout(120_000);
 afterAll(removeProjects);
 
 const HELPERS = `import plain, { verify } from "plain";
+import express from "express";
 type Req = any; type Res = any; type Next = any;
 export class AppError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 export function check(req: Req): any { if (!req.headers["x-t"]) throw new AppError("No such page", 404); }
@@ -57,8 +58,8 @@ export const closed = plain.Router();
 closed.use("/a", (req: Req, res: Res, next: Next) => { check(req); next(); });
 export const chained = plain.Router();
 chained.route("/a").get((req: Req, res: Res) => res.json({}));
-export const open = plain.Router();
-open.use(plain.json(), (req: Req, res: Res, next: Next) => next());
+export const open = express.Router();
+open.use(express.json(), (req: Req, res: Res, next: Next) => next());
 export const debug = plain("app");
 export const table: any = { check };
 export const handlers = [(req: Req, res: Res, next: Next) => next()];
@@ -177,12 +178,15 @@ const GIVEN: Array<[string, boolean]> = [
 	["handlers", false],
 	["req.a && handlers", false],
 	["req.a ? handlers : undefined", false],
-	// What a package gives is not read.
-	["plain", false],
-	["plain.tools.one", false],
-	["plain.tools.one()", false],
-	["debug", false],
-	['require("plain")', false],
+	// What a package gives is not read, and counts where nobody knows it.
+	["plain", true],
+	["plain.tools.one", true],
+	["plain.tools.one()", true],
+	["debug", true],
+	['require("plain")', true],
+	["express.static('public')", false],
+	['require("compression")()', false],
+	['require("@scope/plain/one")', true],
 ];
 
 it("reads whether middleware can end a request", () => {
@@ -194,9 +198,10 @@ it("reads whether middleware can end a request", () => {
 	const root = project({
 		"src/app.ts": appWith("[]"),
 		"src/packages.d.ts":
-			'declare module "plain" { const plain: any; export default plain; export function verify(one: any): any; }\n',
+			'declare module "plain" { const plain: any; export default plain; export function verify(one: any): any; }\ndeclare module "express" { const express: any; export default express; }\n',
 		"src/helpers.ts": HELPERS,
 		"src/all.ts": `import plain, { verify } from "plain";
+import express from "express";
 import { ${[...new Set(names)].join(", ")}, service, store, log, unknown, base } from "./helpers";
 declare const req: any;
 export const all = [

@@ -261,6 +261,7 @@ describe("main.ts", () => {
 		});
 		expect(text("src/main.ts"))
 			.toBe(`import "./env"; // loads .env before app.ts builds the application
+
 import { serve } from "@expressots/micro/node";
 import { app } from "./app";
 const PORT = 8080;

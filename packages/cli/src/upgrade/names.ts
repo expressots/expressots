@@ -32,6 +32,32 @@ export const BY_HAND_PACKAGES: Readonly<Record<string, string>> = {
 	"pino-http": "request-log",
 };
 
+/**
+ * Packages whose Express middleware asks nobody who they are: losing it lets
+ * no caller in. Code of any other package is not read, and may refuse. A name
+ * goes here only if that holds with every option of the package.
+ */
+export const OPEN_PACKAGES: ReadonlySet<string> = new Set([
+	...Object.keys(BY_HAND_PACKAGES),
+	// Express itself: express.json(), express.static(), express.Router()
+	..."express body-parser cookie-parser compression".split(" "),
+	..."multer express-fileupload connect-busboy express-formidable".split(" "),
+	..."serve-static serve-favicon serve-index method-override".split(" "),
+	..."connect-history-api-fallback swagger-ui-express".split(" "),
+	// Headers and what a request carries
+	..."hsts nocache hpp x-powered-by helmet-csp referrer-policy".split(" "),
+	..."express-mongo-sanitize express-xss-sanitizer xss-clean".split(" "),
+	..."express-useragent request-ip response-time connect-timeout".split(" "),
+	..."express-request-id express-correlation-id cls-rtracer".split(" "),
+	..."express-http-context connect-flash express-ejs-layouts".split(" "),
+	..."i18n i18next-http-middleware express-async-handler".split(" "),
+	// Logs, metrics and limits
+	..."express-winston express-pino-logger express-prom-bundle".split(" "),
+	..."express-status-monitor @sentry/node express-slow-down".split(" "),
+	// A CSRF token and a schema say nothing of who calls.
+	..."csurf csrf-csrf csrf-sync lusca express-validator celebrate".split(" "),
+]);
+
 export const ROUTE_DECORATORS: Readonly<Record<string, string>> = {
 	Get: "GET",
 	Post: "POST",

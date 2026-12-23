@@ -522,9 +522,10 @@ export class ApplicationRewrite {
 				"",
 			].join(newline),
 		);
+		// The empty line keeps it first where an editor sorts the imports.
 		edits.insert(
 			file.statements[0].getStart(),
-			`import ${quote}./${name}${rewrite.suffix(file)}${quote}${semicolon} // loads .env before app.ts builds the application${newline}`,
+			`import ${quote}./${name}${rewrite.suffix(file)}${quote}${semicolon} // loads .env before app.ts builds the application${newline}${newline}`,
 			env.getStart(),
 			true,
 		);

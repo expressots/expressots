@@ -1445,7 +1445,7 @@ export class ClassRules {
 		});
 	}
 
-	/** v4 lets in for `true` and for a result that says `allowed`, v5 for anything truthy: an object that refuses, too. */
+	/** v4 lets in for whatever is truthy and for a `GuardResult` that allows, v5 for `true` alone. Behind an `any`, nobody sees which it is. */
 	private verdicts(
 		method: TS.MethodDeclaration,
 		name: string,
@@ -1456,7 +1456,8 @@ export class ClassRules {
 		p.walk(method.body!, (child) => {
 			if (ts.isFunctionLike(child) || ts.isClassLike(child)) return false;
 			if (!ts.isReturnStatement(child) || !child.expression) return true;
-			let type = checker.getTypeAtLocation(child.expression);
+			// `details.isStaff as boolean` is still what the field holds.
+			let type = checker.getTypeAtLocation(p.unwrap(child.expression));
 			if (/^Promise(Like)?$/.test(type.getSymbol()?.getName() ?? ""))
 				[type = type] = checker.getTypeArguments(
 					type as TS.TypeReference,
@@ -1466,8 +1467,8 @@ export class ClassRules {
 					"blocked",
 					"express-guard",
 					child,
-					`${name} returns \`${short(child.expression.getText())}\`, whose type is any. v4 lets a caller in for true, or a result that says allowed; v5 for whatever is truthy, and an object that refuses is truthy.`,
-					"Return a boolean, and give the code it comes from that type: decide(ok: boolean): boolean. Where a value may be missing, compare it: return details.isStaff === true.",
+					`${name} returns \`${short(child.expression.getText())}\`, whose type is any. v5 lets a caller in for true alone, and refuses all others. v4 also let in for 1, "yes" or another truthy value, and for a GuardResult that allows.`,
+					"Return true or false. Compare a field with the value that lets in: return details.isStaff === true, or === 1 where it holds that. Give a helper the type, and no GuardResult: decide(ok: boolean): boolean.",
 				);
 			return true;
 		});

@@ -200,7 +200,8 @@ ${HOME.replace(from, to)}`,
 	);
 	expect(moved).toMatchObject({
 		level: "changed",
-		message: "These go: `limiter` on /sign-in.",
+		message:
+			"This goes: `limiter` on /sign-in. No route that moves was behind it.",
 		fix: expect.stringContaining("put rateLimit()"),
 	});
 });
@@ -524,6 +525,8 @@ const stamp = tag;`,
 		{ "src/home.ts": HOME.replace('"/"', '"/home"') },
 		{ without: ["tag", "stamp"] },
 	).filter(({ rule }) => rule === "middleware-dropped");
+	// One for each, and not a second that sums them up.
+	expect(findings).toHaveLength(2);
 	expect(findings.map(({ message }) => message)).toEqual(
 		expect.arrayContaining([
 			expect.stringMatching(
@@ -544,6 +547,7 @@ it("says that v5 has no permissionHierarchy", () => {
 			configure: `setupAuthorizationForExpress(this.container.Container, ${options}, ${M}, Provider);`,
 		}).filter(({ message }) => message.includes("permissionHierarchy"));
 	expect(setup("{ permissionHierarchy: {} }")).toEqual([]);
+	expect(setup("undefined")).toEqual([]);
 	expect(setup('{ permissionHierarchy: { admin: ["editor"] } }')).toEqual([
 		expect.objectContaining({
 			level: "changed",
@@ -551,6 +555,18 @@ it("says that v5 has no permissionHierarchy", () => {
 			fix: expect.stringContaining("isInRole()"),
 		}),
 	]);
+});
+
+it("takes undefined for no options of setupAuthorizationForExpress()", () => {
+	const found = (options: string) =>
+		app({
+			before: `import { provide } from "@expressots/core";
+@provide(Provider) export class Provider { async getUser(): Promise<any> { return undefined; } }
+const settings = { other: 1 };`,
+			configure: `setupAuthorizationForExpress(this.container.Container, ${options}, ${M}, Provider);`,
+		}).filter(({ message }) => message.includes("does not know"));
+	expect(found("undefined")).toEqual([]);
+	expect(found("settings as never")).toHaveLength(1);
 });
 
 it("refuses a name --without cannot mean, and lists those it can", () => {

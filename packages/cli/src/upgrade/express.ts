@@ -5,6 +5,7 @@
 
 import type TS from "typescript";
 import { answersItself } from "./answers-itself";
+import { ownOf, packageOf } from "./callees";
 import { BY_HAND_PACKAGES, V5_BY_HAND } from "./names";
 import type { Project } from "./project";
 
@@ -16,14 +17,19 @@ export interface Handler {
 	isAuth?: boolean;
 	/** That is only because it can end a request without passing it on. */
 	isGate?: boolean;
+	/** The package it is of, whose code nobody read. */
+	unread?: string;
 }
 
 /** Why a middleware may keep callers out: `isAuth` alone, or with `isGate`. */
 export function whyAuth(
-	handlers: ReadonlyArray<{ isAuth?: boolean; isGate?: boolean }>,
+	handlers: ReadonlyArray<Pick<Handler, "isAuth" | "isGate" | "unread">>,
 ): string {
 	const all = handlers.filter(({ isAuth }) => isAuth);
 	const gates = all.filter(({ isGate }) => isGate).length;
+	const unread = [...new Set(all.flatMap(({ unread }) => unread ?? []))];
+	if (unread.length > 0 && all.every((one) => one.unread))
+		return `upgrade does not read the code of a package, and does not know ${unread.join(" and ")}: it may keep callers out`;
 	const it = all.length > 1 ? "They" : "It";
 	return gates === 0
 		? "That looks like authentication"
@@ -76,12 +82,20 @@ export function handlersIn(
 	}
 	if (ts.isArrayLiteralExpression(node))
 		return node.elements.flatMap((element) => handlersIn(p, element));
-	const byHand = BY_HAND_PACKAGES[packageOf(p, node) ?? ""];
+	const made = p.valueOf(node);
+	const from = packageOf(p, node);
+	const byHand = ts.isCallExpression(made)
+		? BY_HAND_PACKAGES[from ?? ""]
+		: undefined;
 	// A rate limit for the login is a rate limit.
 	const looks =
 		!byHand &&
 		(namesOf(p, node).some(looksLikeAuth) || refusesCallers(p, node));
 	const isGate = !byHand && !looks && answersItself(p, node);
+	const unread =
+		isGate && !ownOf(p, ts.isCallExpression(made) ? made.expression : made)
+			? from
+			: undefined;
 	if (ts.isCallExpression(node) || ts.isNewExpression(node))
 		node = node.expression;
 	const name = ts.isPropertyAccessExpression(node)
@@ -89,7 +103,7 @@ export function handlersIn(
 		: ts.isIdentifier(node)
 			? node.text
 			: unnamed.name;
-	return [{ name, byHand, isAuth: looks || isGate, isGate }];
+	return [{ name, byHand, isAuth: looks || isGate, isGate, unread }];
 }
 
 /**
@@ -163,13 +177,6 @@ function refusesCallers(
 		follow(handler, deep);
 	if (visit(handler)) p.walk(handler, visit);
 	return refuses;
-}
-
-/** The package whose function makes a handler: `rateLimit({ … })`, or a const of it. */
-function packageOf(p: Project, handler: TS.Expression): string | undefined {
-	const { ts } = p;
-	const made = p.valueOf(handler);
-	return ts.isCallExpression(made) ? moduleOf(p, made) : undefined;
 }
 
 /** The module a name, or what is called, was imported from. */
