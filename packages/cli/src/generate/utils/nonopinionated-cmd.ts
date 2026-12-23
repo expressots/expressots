@@ -157,7 +157,14 @@ export async function nonOpinionatedProcess(
 				await generateController(
 					f.outputPath,
 					className,
-					freeRoute(project, f, word, word),
+					freeRoute(
+						project,
+						f,
+						word,
+						word,
+						method,
+						schematic === "service",
+					),
 					method,
 					f.file,
 					f.schematic,

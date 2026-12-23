@@ -8,8 +8,9 @@ import fs from "node:fs";
 import * as nodePath from "node:path";
 import { globSync } from "glob";
 import { printError, printSuccess, printWarning } from "../../utils/cli-ui";
-import { claimFile, type FileOutput } from "./command-utils";
+import { claimFile, getHttpMethod, type FileOutput } from "./command-utils";
 import { anyCaseToKebabCase, anyCaseToPascalCase } from "./string-utils";
+import { typeScriptOf, v4Controllers } from "./v4-routes";
 
 /**
  * A line that is only a comment: the examples in generated files name
@@ -23,39 +24,47 @@ export type Project = {
 	declared: Map<string, Array<string>>;
 	/** The classes other files can import. */
 	exported: Map<string, Array<string>>;
-	/** The routes of `@controller()`, without slashes at the ends. */
-	routes: Map<string, Array<string>>;
-	/** What v5's routes answer, as in `GET /user/:`. */
+	/** The files with a `@controller()`. */
+	controllers: Array<string>;
+	/**
+	 * What the routes answer: v5's as `GET /user/:`, v4's as `Get /user/:`,
+	 * once `readV4Routes()` has read them.
+	 */
 	answers: Map<string, Array<string>>;
+	/** The prefixes of the v4 controllers that cannot be read. */
+	prefixes: Map<string, Array<string>>;
 };
-
-const routeKey = (route: string): string =>
-	route.replace(/^\/+|\/+$/g, "").toLowerCase();
 
 /** As v5 compares two routes: a parameter's name does not matter. */
 const answerKey = (method: string, path: string): string =>
 	`${method} /${path
 		.split("/")
 		.filter(Boolean)
-		.map((part) => (part.startsWith(":") ? ":" : part))
+		.map((part) => part.replace(/:.+/, ":"))
 		.join("/")}`;
+
+/** Express does not look at the case. */
+const v4Key = (method: string, path: string): string =>
+	answerKey(method, path.toLowerCase());
+
+const add = (
+	to: Map<string, Array<string>>,
+	key: string,
+	file: string,
+): void => {
+	const files = to.get(key);
+	if (!files) to.set(key, [file]);
+	else if (!files.includes(file)) files.push(file);
+};
 
 /** Read the project's sources, once for a command. */
 export function readProject(sourceRoot: string): Project {
 	const project: Project = {
 		declared: new Map(),
 		exported: new Map(),
-		routes: new Map(),
+		controllers: [],
 		answers: new Map(),
-	};
-	const add = (
-		to: Map<string, Array<string>>,
-		key: string,
-		file: string,
-	): void => {
-		const files = to.get(key);
-		if (!files) to.set(key, [file]);
-		else if (!files.includes(file)) files.push(file);
+		prefixes: new Map(),
 	};
 	for (const file of globSync(`${sourceRoot}/**/*.ts`, {
 		ignore: ["**/node_modules/**", "**/*.{spec,test,d}.ts"],
@@ -70,10 +79,8 @@ export function readProject(sourceRoot: string): Project {
 			/\bexport\s+(?:abstract\s+)?class\s+([\w$]+)/g,
 		))
 			add(project.exported, name, file);
-		for (const [, route] of source.matchAll(
-			/@controller\(\s*["'`]([^"'`]*)["'`]/g,
-		))
-			add(project.routes, routeKey(route), file);
+		if (/@(?:[\w$]+\.)?controller\(/.test(source))
+			project.controllers.push(file);
 		let prefix = "";
 		for (const [, what, path = ""] of source.matchAll(
 			/@(controller|GET|POST|PUT|PATCH|DELETE)\((?:\s*["'`]([^"'`]*)["'`])?/g,
@@ -88,6 +95,25 @@ export function readProject(sourceRoot: string): Project {
 		}
 	}
 	return project;
+}
+
+/** Read what v4's controllers answer. Only a new controller needs it. */
+function readV4Routes(project: Project): void {
+	if (project.controllers.length === 0) return;
+	const ts = typeScriptOf(process.cwd());
+	for (const file of project.controllers) {
+		const source = fs.readFileSync(file, "utf8");
+		const controllers = ts
+			? v4Controllers(ts, source)
+			: [...source.matchAll(/@controller\(\s*["'`]([^"'`]*)["'`]/g)].map(
+					([, prefix]) => ({ prefix, routes: undefined }),
+				);
+		for (const { prefix, routes } of controllers) {
+			if (!routes) add(project.prefixes, v4Key("", prefix), file);
+			for (const { method, path } of routes ?? [])
+				add(project.answers, v4Key(method, path), file);
+		}
+	}
 }
 
 /** The first of the files that this command does not write again. */
@@ -175,7 +201,7 @@ function otherTargets(
 	const parts = target.split("/").filter(Boolean);
 	const folders = parts.slice(0, -1);
 	const last = anyCaseToKebabCase(parts[parts.length - 1]);
-	const fronts = ["app", "api", "admin", "app2", "app3"];
+	const fronts = ["app", "admin", "api", "app2", "app3"];
 	if (keepsName(schematic)) {
 		return [...[...folders].reverse(), ...fronts].map((front) =>
 			[...folders, `${anyCaseToKebabCase(front)}-${last}`].join("/"),
@@ -267,22 +293,36 @@ export function v5Answer(
 }
 
 /**
- * v4's route: the short one, unless another controller has it. Then the
- * folders go in front of the resource's name: `/invoice/create`. The class
- * name has no part in it.
+ * v4's route: the short one, unless another controller answers the same
+ * method there, or cannot be read. Then the folders go in front of the
+ * resource's name: `/invoice/create`. The class name has no part in it.
  *
  * @param short - `create` for `invoice/create` without a layout, `invoice`
  * in the opinionated one
  * @param name - The resource's own name in a route
+ * @param method - What the new controller answers
+ * @param isService - Whether it is a service's: a delete takes an id
  */
 export function freeRoute(
 	project: Project,
 	out: FileOutput,
 	short: string,
 	name: string,
+	method: string,
+	isService: boolean,
 ): string {
+	readV4Routes(project);
+	const verb = getHttpMethod(method);
+	const end = isService && verb === "Delete" ? "/:id" : "";
 	const owner = (route: string): string | undefined =>
-		other(project.routes.get(routeKey(route)), [out.outputPath]);
+		other(
+			[
+				...(project.answers.get(v4Key(verb, route + end)) ?? []),
+				...(project.answers.get(v4Key("All", route + end)) ?? []),
+				...(project.prefixes.get(v4Key("", route)) ?? []),
+			],
+			[out.outputPath],
+		);
 	const first = owner(short);
 	if (!first) return short;
 	const folders = out.path.split("/").filter(Boolean);

@@ -159,13 +159,16 @@ export async function opinionatedProcess(
 	);
 	const [f, u, d] = plan.files;
 	const className = plan.names[0].name;
-	// `/user` for `user/create`, and `/user/create` when that is taken.
+	// `/user` for `user/create`, and `/user/create` when another controller
+	// answers this method there.
 	const route = (): string =>
 		freeRoute(
 			project,
 			f,
 			f.path.replace(/\/$/, ""),
 			anyCaseToKebabCase(f.fileName),
+			method,
+			isService,
 		);
 	switch (schematic) {
 		case "service": {
