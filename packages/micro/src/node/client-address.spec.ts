@@ -102,12 +102,27 @@ describe("trustProxy as a list", () => {
     expect(read(list, socket, header)).toBe(expected);
   });
 
-  it("reads 16 KB of header in a blink, also when all of it is trusted", () => {
-    const header = "10.0.0.2,".repeat(1800) + "10.0.0.3";
-    const started = performance.now();
-    expect(read(list, "10.0.0.1", header)).toBe("10.0.0.2");
-    expect(read(1, "10.0.0.1", "9".repeat(16_000))).toBe("10.0.0.1");
-    expect(performance.now() - started).toBeLessThan(200);
+  it.each<[string, TrustProxy, (size: number) => string, string]>([
+    ["all of it trusted", list, (size) => "10.0.0.2,".repeat(size / 9), "10.0.0.2"],
+    ["one endless entry", 1, (size) => "9".repeat(size), "10.0.0.1"],
+  ])("takes time in proportion to the header's length: %s", (_, trustProxy, make, expected) => {
+    // The same number of characters, in one header and in four: 1 for a
+    // reader that is linear, 4 for one that is quadratic, on any machine.
+    const [whole, quarter] = [make(16_200), make(4_050)].map((text) => `${text}10.0.0.3`);
+    const time = (header: string, times: number): number => {
+      const started = performance.now();
+      for (let i = 0; i < times; i++) read(trustProxy, "10.0.0.1", header);
+      return performance.now() - started;
+    };
+    expect(read(trustProxy, "10.0.0.1", whole)).toBe(expected);
+    // The best of many short runs, in turn: a busy machine slows some, not all.
+    // It may need more of them; a quadratic reader stays near 4 however many.
+    let [one, four] = [Infinity, Infinity];
+    for (let round = 0; round < 15 || (round < 60 && one / four >= 2); round++) {
+      one = Math.min(one, time(whole, 1));
+      four = Math.min(four, time(quarter, 4));
+    }
+    expect(one / four).toBeLessThan(2);
   });
 });
 
