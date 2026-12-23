@@ -281,7 +281,16 @@ describe("the Node adapter", () => {
       },
     };
     try {
-      await expect(serve(app, { port, hostname: "127.0.0.1" })).rejects.toThrow(/EADDRINUSE/);
+      // Word for word as core's FrameworkError writes it, with its `details`.
+      const requestedBy = `serve({ port: ${port} })`;
+      const fix =
+        "Stop that process, or start on another port: PORT=<n>, where the application passes it to serve(app, { port }).";
+      await expect(serve(app, { port, hostname: "127.0.0.1" })).rejects.toMatchObject({
+        name: "FrameworkError",
+        code: "EXP4001",
+        message: `Port ${port} on 127.0.0.1 is in use by another process.\n  Requested by: ${requestedBy}\n  Fix: ${fix}\n  Code: EXP4001`,
+        details: { requestedBy, fix },
+      });
       expect(stopped).toBe(true);
     } finally {
       await new Promise((resolve) => taken.close(resolve));

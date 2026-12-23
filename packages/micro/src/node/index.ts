@@ -28,6 +28,7 @@ import {
   sentWith,
   type LightResponse,
 } from "./light.js";
+import { listenError } from "./port-in-use.js";
 import { checkShutdown, finishOnSignal, stoppingOn, type ShutdownOptions } from "./shutdown.js";
 import { endQuietly } from "./start-failure.js";
 import { onlyRoutes, startStudio, type StudioOptions } from "./studio.js";
@@ -371,6 +372,7 @@ function standardHandler<TEnv>(
  *
  * In production it logs one line of JSON when it listens, when it has
  * stopped, and when it cannot start.
+ * @throws FrameworkError EXP4001 when another process has the port.
  * @returns The listening server, once it listens.
  * @public API
  */
@@ -472,11 +474,12 @@ async function listen<TEnv>(
       },
     ));
   server.once("close", () => void settled().then(stop));
+  const port = Number(options.port ?? 3000);
   return new Promise<Server>((resolve, reject) => {
     server.once("error", (error) => {
       void stop().then(() => reject(error));
     });
-    server.listen(Number(options.port ?? 3000), options.hostname, () => {
+    server.listen(port, options.hostname, () => {
       server.removeAllListeners("error");
       if (options.shutdown !== false) {
         finishOnSignal(server, options.shutdown ?? {}, settled, stop, environment, () => slow);
@@ -495,6 +498,6 @@ async function listen<TEnv>(
     });
   }).catch(async (error) => {
     await stop(); // listen() throws, and emits nothing, for a port that is none
-    throw error;
+    throw listenError(error, port, options.hostname);
   });
 }

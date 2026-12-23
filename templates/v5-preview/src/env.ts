@@ -6,6 +6,10 @@ import { z } from "zod";
 export const env = defineEnv(
     z.object({
         PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+        // The demo's Bearer tokens (src/auth/token.authenticator.ts), at
+        // least 32 random bytes each: openssl rand -hex 32
+        ADMIN_TOKEN: z.string().min(32),
+        MEMBER_TOKEN: z.string().min(32),
     }),
 );
 

@@ -1,16 +1,18 @@
 /**
  * The application itself: the class that extends `AppExpress` becomes
  * `createApp()`, `main.ts` starts it with `serve()`, and every file that
- * names the class names the value instead. Only when every module moves.
+ * names the class names the value instead. While v4 keeps some modules, the
+ * class stays beside the value, and `serve()` gives v4 what no v5 route takes.
  */
 
 import { existsSync } from "node:fs";
 import type TS from "typescript";
-import type { AppReading, Start } from "./app-rules";
+import type { AppReading, Start, V5Half } from "./app-rules";
 import { joinPath } from "./class-rules";
 import type { Class } from "./classes";
 import type { FileEdits } from "./edits";
 import { MIDDLEWARE_ENTRY } from "./names";
+import { type Listed, ModuleLists } from "./mixed";
 import { dirname, join } from "./paths";
 import type { Project } from "./project";
 import type { FilePlan, Rewrite } from "./rewrite";
@@ -22,10 +24,17 @@ export interface Application {
 	authenticator?: Class;
 	/** Whether the application knows its callers, in v4 or in v5. */
 	authenticates: boolean;
+	/** v4 keeps some of the modules, so its class stays beside `createApp()`. */
+	stays: boolean;
+	/** The modules each entry of a list brings. */
+	entries: ReadonlyMap<TS.Node, ReadonlyArray<Listed>>;
+	/** The modules that move, by the call that makes each. */
+	moving: ReadonlySet<TS.Node>;
 }
 
 const LINE_WIDTH = 80;
 const MIB = 1024 * 1024;
+const DEFAULT_PORT = "Number(process.env.PORT ?? 3000)";
 const SERVE_ENTRY = "@expressots/micro/node";
 
 export class ApplicationRewrite {
@@ -42,29 +51,24 @@ export class ApplicationRewrite {
 	) {}
 
 	run(): void {
-		this.class();
-		this.main(this.application.reading.start!);
-		for (const file of this.p.files) this.rename(file);
+		const { reading, stays } = this.application;
+		if (stays || reading.v5) this.beside();
+		else this.class();
+		const start = reading.start!;
+		if (start.serving) {
+			if (!stays) this.alone(start.file, start.serving);
+		} else this.main(start);
+		if (!stays) for (const file of this.p.files) this.rename(file);
 	}
 
 	// ── app.ts ─────────────────────────────────────────────────────────
 
 	private class(): void {
-		const { p, app, rewrite } = this;
-		const { ts } = p;
-		const { reading, authenticator, authenticates } = this.application;
+		const { app, rewrite } = this;
+		const { reading } = this.application;
 		const plan = rewrite.plan(app);
 		const { edits } = plan;
-		const file = app.getSourceFile();
-		if (this.declares(file, "app"))
-			return plan.report(
-				"blocked",
-				"unknown-code",
-				app,
-				`${p.path(file)} has a name \`app\` of its own, and the application takes it in v5.`,
-				"Give the other one another name.",
-			);
-
+		if (this.isTaken(plan)) return;
 		const node = reading.modules!;
 		// What the list names stays in use; what a rewrite replaces does not.
 		this.reuse(node, plan);
@@ -74,6 +78,187 @@ export class ApplicationRewrite {
 			edits.indent(start),
 			edits.newline,
 		);
+		const end = edits.semicolon;
+		const text = this.call(
+			rewrite.v5(plan, "createApp"),
+			modules,
+			this.options(plan),
+			edits,
+		);
+		plan.removed.push([app.getStart(), app.end]);
+		edits.replace(
+			app.getStart(),
+			app.end,
+			text +
+				end +
+				(this.isDefault
+					? `${edits.newline}${edits.newline}export default app${end}`
+					: ""),
+		);
+	}
+
+	private get isDefault(): boolean {
+		return Boolean(
+			this.app.modifiers?.some(
+				({ kind }) => kind === this.p.ts.SyntaxKind.DefaultKeyword,
+			),
+		);
+	}
+
+	/** Whether the file has a name `app` already, which is reported. */
+	private isTaken(plan: FilePlan): boolean {
+		const { p, app } = this;
+		const file = app.getSourceFile();
+		if (!this.declares(file, "app")) return false;
+		plan.report(
+			"blocked",
+			"unknown-code",
+			app,
+			`${p.path(file)} has a name \`app\` of its own, and the application takes it in v5.`,
+			"Give the other one another name.",
+		);
+		return true;
+	}
+
+	/**
+	 * Both halves in one file. The modules that move leave v4's class for
+	 * the application beside it, which an earlier run may have made. Once
+	 * none is left, the class goes.
+	 */
+	private beside(): void {
+		const { p, app, application, rewrite } = this;
+		const { reading, stays, entries, moving } = application;
+		const plan = rewrite.plan(app);
+		const { edits } = plan;
+		if (!reading.v5 && this.isTaken(plan)) return;
+		const lists = new ModuleLists(
+			p,
+			rewrite,
+			app,
+			entries,
+			moving,
+			(node, to) => this.reuse(node, to),
+		);
+		const modules = lists.take(reading.modules!, stays);
+		if (stays) lists.forget((node) => rewrite.moves(node));
+		if (reading.v5) this.join(reading.v5, modules, plan);
+		else {
+			const { newline } = edits;
+			const list = [
+				"[",
+				...modules.map(
+					(one) => `${indented(one, edits.unit, newline)},`,
+				),
+				"]",
+			].join(newline);
+			edits.insert(
+				app.end,
+				`${newline}${newline}${this.call(
+					rewrite.v5(plan, "createApp"),
+					list,
+					this.options(plan),
+					edits,
+				)}${edits.semicolon}`,
+			);
+		}
+		if (stays) return;
+		// The class goes with its lines, and one empty line by it.
+		const start = app.getStart();
+		const from = edits.lineStart(start);
+		const to = edits.lineEnd(app.end);
+		const after = edits.lineEnd(to);
+		const range: [number, number] =
+			edits.isBlank(from, start) && edits.isBlank(app.end, to)
+				? [from, edits.isBlank(to, after) ? after : to]
+				: [start, app.end];
+		plan.removed.push(range);
+		edits.replace(...range, "", { above: start });
+		if (this.isDefault) {
+			const statement = reading.v5!.call.parent.parent.parent;
+			edits.insert(
+				statement.end,
+				`${edits.newline}${edits.newline}export default app${edits.semicolon}`,
+			);
+		}
+	}
+
+	/** More modules for the application that is there, and what their guards need. */
+	private join(
+		{ call, modules: list, options }: V5Half,
+		modules: ReadonlyArray<string>,
+		plan: FilePlan,
+	): void {
+		const { authenticator } = this.application;
+		const { rewrite, app } = this;
+		const { edits } = plan;
+		const { newline, unit } = edits;
+		const { elements } = list;
+		const last = elements[elements.length - 1];
+		const isOneLine = !list.getText().includes("\n");
+		const all = [...elements.map((one) => one.getText()), ...modules];
+		const line = `[${all.join(", ")}]`;
+		const start = list.getStart();
+		const width = start - edits.lineStart(start) + line.length + 3;
+		if (modules.length === 0) {
+			// Only the last of v4's own goes.
+		} else if (isOneLine && !/\n/.test(line) && width <= LINE_WIDTH)
+			edits.insert(
+				last?.end ?? start + 1,
+				modules.map((one) => (last ? ", " : "") + one).join(""),
+			);
+		else if (isOneLine) {
+			const indent = edits.indent(start);
+			edits.replace(
+				start,
+				list.end,
+				[
+					"[",
+					...all.map(
+						(one) => `${indented(one, indent + unit, newline)},`,
+					),
+					`${indent}]`,
+				].join(newline),
+			);
+		} else {
+			const indent = edits.indent(last.getStart());
+			edits.insert(
+				last.end,
+				modules
+					.map(
+						(one) => `,${newline}${indented(one, indent, newline)}`,
+					)
+					.join(""),
+			);
+		}
+		if (
+			!authenticator ||
+			options?.properties.some(
+				(one) => one.name?.getText() === "authenticate",
+			)
+		)
+			return;
+		const name = rewrite.imported(authenticator, app.getSourceFile(), plan);
+		plan.reused.add(name);
+		const entry = name === "authenticate" ? name : `authenticate: ${name}`;
+		const [first] = options?.properties ?? [];
+		if (!options) edits.insert(call.arguments[0].end, `, { ${entry} }`);
+		else if (!first)
+			edits.replace(options.getStart(), options.end, `{ ${entry} }`);
+		else {
+			const at = first.getStart();
+			const isAlone = edits.isBlank(edits.lineStart(at), at);
+			edits.insert(
+				at,
+				`${entry},${isAlone ? newline + edits.indent(at) : " "}`,
+			);
+		}
+	}
+
+	/** What `createApp()` takes besides the modules. */
+	private options(plan: FilePlan): Array<[string, string]> {
+		const { app, rewrite } = this;
+		const { reading, authenticator, authenticates } = this.application;
+		const { edits } = plan;
 		const options: Array<[string, string]> = [];
 		const prefix = joinPath(reading.prefix);
 		if (prefix !== "/") {
@@ -87,7 +272,11 @@ export class ApplicationRewrite {
 			]);
 		}
 		if (authenticator) {
-			const name = rewrite.imported(authenticator, file, plan);
+			const name = rewrite.imported(
+				authenticator,
+				app.getSourceFile(),
+				plan,
+			);
 			plan.reused.add(name);
 			options.push(["authenticate", name]);
 		}
@@ -111,21 +300,7 @@ export class ApplicationRewrite {
 		// v5 reads bodies without being told, up to 1 MiB.
 		if (reading.bodyLimit !== undefined && reading.bodyLimit !== MIB)
 			options.push(["maxBodySize", bytes(reading.bodyLimit)]);
-
-		const isDefault = app.modifiers?.some(
-			({ kind }) => kind === ts.SyntaxKind.DefaultKeyword,
-		);
-		const end = edits.semicolon;
-		plan.removed.push([app.getStart(), app.end]);
-		edits.replace(
-			app.getStart(),
-			app.end,
-			this.call(rewrite.v5(plan, "createApp"), modules, options, edits) +
-				end +
-				(isDefault
-					? `${edits.newline}${edits.newline}export default app${end}`
-					: ""),
-		);
+		return options;
 	}
 
 	/** `export const app = createApp([…], { … })`, on as many lines as it needs. */
@@ -216,7 +391,40 @@ export class ApplicationRewrite {
 		const above = statement.getStart();
 		const serve = rewrite.fromPackage(plan, SERVE_ENTRY, "serve");
 		const head = `${serve}(${this.nameIn(file)}, { port: `;
-		if (port) {
+		if (this.application.stays) {
+			const text = port?.getText() ?? DEFAULT_PORT;
+			for (const node of [call.arguments[0], port])
+				if (node) this.reuse(node, plan);
+			const app = this.importApp(file, plan);
+			const main = this.unused(file, "main", "start", "startBoth");
+			const v4 = this.unused(file, "v4", "v4App", "v4Half");
+			const options = [
+				`port: ${text}`,
+				`fallback: await ${v4}.getRequestListener()`,
+			];
+			const { unit } = edits;
+			const line = `${unit}await ${serve}(${app}, { ${options.join(", ")} })`;
+			edits.insert(
+				above,
+				[
+					`async function ${main}(): Promise<void> {`,
+					`${unit}const ${v4} = new ${call.arguments[0].getText()}()${semicolon}`,
+					...(line.length < LINE_WIDTH && !line.includes("\n")
+						? [line + semicolon]
+						: [
+								`${unit}await ${serve}(${app}, {`,
+								...options.map(
+									(one) => `${unit}${unit}${one},`,
+								),
+								`${unit}})${semicolon}`,
+							]),
+					"}",
+					"",
+					"",
+				].join(newline),
+			);
+			edits.replace(call.getStart(), call.end, `${main}()`, { above });
+		} else if (port) {
 			// The port keeps its place, so an error in it is still found there.
 			this.reuse(port, plan);
 			edits.replace(call.getStart(), port.getStart(), head, {
@@ -230,7 +438,7 @@ export class ApplicationRewrite {
 			edits.replace(
 				call.getStart(),
 				call.end,
-				`${head}Number(process.env.PORT ?? 3000) })`,
+				`${head}${DEFAULT_PORT} })`,
 				{ above, from: call.getStart() },
 			);
 		if (!env) return;
@@ -277,11 +485,176 @@ export class ApplicationRewrite {
 		);
 	}
 
+	/** `main.ts` of an earlier run, once v4 has no module left: `serve()` alone. */
+	private alone(
+		file: TS.SourceFile,
+		{ call, fallback }: NonNullable<Start["serving"]>,
+	): void {
+		const { p, rewrite } = this;
+		const { ts } = p;
+		const plan = rewrite.plan(call);
+		const { edits } = plan;
+		const drop = (start: number, end: number): void => {
+			plan.removed.push([start, end]);
+			edits.replace(start, end, "");
+		};
+		const options = call.arguments[1] as TS.ObjectLiteralExpression;
+		const { properties } = options;
+		const index = properties.indexOf(fallback);
+		const next = properties[index + 1];
+		const before = properties[index - 1];
+		drop(
+			next || !before ? fallback.getStart() : before.end,
+			next ? next.getStart() : fallback.end,
+		);
+		// `const v4 = new App()`, if only the fallback used it.
+		let v4: TS.VariableStatement | undefined;
+		p.walk(file, (node) => {
+			if (
+				ts.isVariableStatement(node) &&
+				node.declarationList.declarations.length === 1
+			) {
+				const [{ name, initializer }] =
+					node.declarationList.declarations;
+				if (
+					initializer &&
+					ts.isNewExpression(initializer) &&
+					p.classOf(initializer.expression) === this.app &&
+					this.uses(file, name).every(
+						(use) =>
+							fallback.pos <= use.pos && use.end <= fallback.end,
+					)
+				)
+					v4 = node;
+			}
+		});
+		if (!v4) return;
+		// The function an earlier run wrote goes with it.
+		const wrapper = v4.parent.parent;
+		const calls =
+			ts.isFunctionDeclaration(wrapper) && wrapper.name
+				? this.uses(file, wrapper.name)
+				: [];
+		const [started] = calls;
+		const statement =
+			ts.isFunctionDeclaration(wrapper) &&
+			wrapper.body?.statements.length === 2
+				? wrapper.body.statements[1]
+				: undefined;
+		if (
+			calls.length === 1 &&
+			ts.isCallExpression(started.parent) &&
+			statement &&
+			ts.isExpressionStatement(statement) &&
+			p.unwrap(statement.expression) === call
+		) {
+			this.reuse(call, plan);
+			const text = `${call.expression.getText()}(${call.arguments[0].getText()}, ${edits
+				.take(options.getStart(), options.end)
+				.replace(/\s+/g, " ")
+				.replace(/,? \}$/, " }")})`;
+			const isPlain = !/\/[/*]/.test(options.getText());
+			if (isPlain) {
+				drop(...this.lines(wrapper, edits));
+				edits.replace(
+					started.parent.getStart(),
+					started.parent.end,
+					text,
+				);
+				return;
+			}
+			drop(
+				next || !before ? fallback.getStart() : before.end,
+				next ? next.getStart() : fallback.end,
+			);
+		}
+		drop(...this.lines(v4, edits));
+	}
+
+	/** A statement's range with its lines, and one empty line after it. */
+	private lines(node: TS.Node, edits: FileEdits): [number, number] {
+		const start = node.getStart();
+		const from = edits.lineStart(start);
+		const to = edits.lineEnd(node.end);
+		if (!edits.isBlank(from, start) || !edits.isBlank(node.end, to))
+			return [start, node.end];
+		const after = edits.lineEnd(to);
+		return [from, edits.isBlank(to, after) ? after : to];
+	}
+
+	/** Where else a file uses a name it declares. */
+	private uses(file: TS.SourceFile, name: TS.Node): Array<TS.Identifier> {
+		const { ts, checker } = this.p;
+		const symbol = checker.getSymbolAtLocation(name);
+		const found: Array<TS.Identifier> = [];
+		this.p.walk(file, (node) => {
+			if (
+				ts.isIdentifier(node) &&
+				node !== name &&
+				checker.getSymbolAtLocation(node) === symbol
+			)
+				found.push(node);
+		});
+		return found;
+	}
+
 	// ── Names ──────────────────────────────────────────────────────────
 
 	/** What a file calls the application: `app`, or `application` where `app` is taken. */
 	private nameIn(file: TS.SourceFile): string {
 		if (file === this.app.getSourceFile()) return "app";
+		return (
+			this.importOf(file, (name) => this.isV5App(name))?.name.text ??
+			this.unused(file, "app", "application", "v5App")
+		);
+	}
+
+	/** Whether a name is `app` of an earlier run. */
+	private isV5App(name: TS.Identifier): boolean {
+		const { v5 } = this.application.reading;
+		return (
+			v5 !== undefined && this.p.declarationOf(name) === v5.call.parent
+		);
+	}
+
+	/** The import of a file that `test` finds, by its local name. */
+	private importOf(
+		file: TS.SourceFile,
+		test: (name: TS.Identifier) => boolean,
+	): TS.ImportSpecifier | undefined {
+		const { ts } = this.p;
+		for (const statement of file.statements) {
+			const named =
+				ts.isImportDeclaration(statement) &&
+				statement.importClause?.namedBindings;
+			const found =
+				named &&
+				ts.isNamedImports(named) &&
+				named.elements.find(({ name }) => test(name));
+			if (found) return found;
+		}
+		return undefined;
+	}
+
+	/** Import `app` beside `App`. */
+	private importApp(file: TS.SourceFile, plan: FilePlan): string {
+		const { app, p } = this;
+		if (file === app.getSourceFile()) return "app";
+		const local = this.nameIn(file);
+		if (this.importOf(file, (name) => this.isV5App(name))) return local;
+		const text = local === "app" ? local : `app as ${local}`;
+		const beside = this.importOf(file, (name) => p.classOf(name) === app);
+		if (beside) plan.edits.insert(beside.end, `, ${text}`);
+		else
+			plan.classes.set(text, {
+				from: app.getSourceFile(),
+				isDefault: false,
+			});
+		return local;
+	}
+
+	/** The first of some names a file does not use. */
+	private unused(file: TS.SourceFile, ...from: Array<string>): string {
 		const { ts } = this.p;
 		const names = new Set<string>();
 		this.p.walk(file, (node) => {
@@ -294,7 +667,7 @@ export class ApplicationRewrite {
 			)
 				names.add(node.text);
 		});
-		return ["app", "application", "v5App"].find((one) => !names.has(one))!;
+		return from.find((one) => !names.has(one)) ?? `${from[0]}2`;
 	}
 
 	/** `App` becomes `app`, where a file imports the class by its name. */
@@ -303,12 +676,23 @@ export class ApplicationRewrite {
 		const { ts, checker } = p;
 		if (!app.name || !file.text.includes(app.name.text)) return;
 		const symbol = checker.getSymbolAtLocation(app.name);
-		const known = rewrite.planned(file);
-		const edits = known?.edits ?? p.edit(file);
+		const plan = rewrite.planned(file);
+		const edits = plan?.edits ?? p.edit(file);
 		let local: string | undefined;
+		const hasApp = this.importOf(file, (name) => this.isV5App(name));
 		p.walk(file, (node) => {
 			if (!ts.isIdentifier(node) || edits.covers(node.getStart())) return;
 			const { parent } = node;
+			// Imported by an earlier run, or by hand: once is enough.
+			if (
+				hasApp &&
+				ts.isImportSpecifier(parent) &&
+				p.classOf(parent.name) === app
+			) {
+				if (parent.name === node && !plan?.removed.length)
+					this.withoutImport(parent, edits);
+				return;
+			}
 			const isShorthand =
 				ts.isShorthandPropertyAssignment(parent) &&
 				parent.name === node;
@@ -352,7 +736,24 @@ export class ApplicationRewrite {
 								: "app",
 			);
 		});
-		if (!known && !edits.isEmpty) this.renamed.set(file, edits);
+		if (!plan && !edits.isEmpty) this.renamed.set(file, edits);
+	}
+
+	private withoutImport(name: TS.ImportSpecifier, edits: FileEdits): void {
+		const { elements } = name.parent;
+		const index = elements.indexOf(name);
+		const next = elements[index + 1];
+		const before = elements[index - 1];
+		if (next) edits.replace(name.getStart(), next.getStart(), "");
+		else if (before) edits.replace(before.end, name.end, "");
+		else {
+			const declaration = name.parent.parent.parent;
+			edits.replace(
+				declaration.getStart(),
+				edits.lineEnd(declaration.end),
+				"",
+			);
+		}
 	}
 }
 
@@ -365,6 +766,14 @@ function outdented(text: string, indent: string, newline: string): string {
 				? line.slice(indent.length)
 				: line,
 		)
+		.join(newline);
+}
+
+/** Every line of a text at an indentation. */
+function indented(text: string, indent: string, newline: string): string {
+	return text
+		.split(newline)
+		.map((line) => (line ? indent + line : line))
 		.join(newline);
 }
 

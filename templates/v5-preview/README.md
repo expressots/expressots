@@ -5,7 +5,7 @@ An application written with the v5 API, which ExpressoTS 4.6 ships as a preview 
 - one object for the handler, typed by the route's schemas;
 - deny-by-default guards with a typed principal;
 - standard decorators, with no `reflect-metadata`;
-- the same code on Node and on Workers;
+- the same code on Node and on [Cloudflare Workers](#on-cloudflare-workers);
 - ExpressoTS Studio, drawn from the application's own data.
 
 > **Preview.** Until 5.0 the v5 API can change between minor releases. The versions here are pinned exactly.
@@ -31,7 +31,7 @@ The demo authenticator accepts two Bearer tokens from `.env`:
 printf 'PORT=3000\nADMIN_TOKEN=%s\nMEMBER_TOKEN=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env
 ```
 
-The application refuses to start while a token is missing or shorter than 32 bytes. In production, set both in the environment, and never commit them.
+The application refuses to start while a token is missing or shorter than 32 bytes (`src/env.ts`). In production, set both in the environment, and never commit them.
 
 ## Try it
 
@@ -81,16 +81,51 @@ Open http://localhost:3333 while `npm run dev` runs:
 
 ## Scripts
 
-| Script                           | What it does                                                                   |
-| -------------------------------- | ------------------------------------------------------------------------------ |
-| `npm run dev`                    | Runs `src/main.ts` with reload                                                 |
-| `npm run build` / `npm run prod` | Compiles to `dist/` and runs it with `NODE_ENV=production`: no Studio agent    |
-| `npm test`                       | Runs the tests                                                                 |
-| `npm run studio`                 | Starts the Studio UI                                                           |
-| `npm run check`                  | Loads the app without starting it; reports wiring mistakes with their EXP code |
-| `npm run inspect`                | Lists routes, guards, public routes, providers and modules                     |
+| Script                           | What it does                                                                                                             |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `npm run dev`                    | Runs `src/main.ts` with reload                                                                                           |
+| `npm run build` / `npm run prod` | Compiles to `dist/` and runs it with `NODE_ENV=production`: no Studio agent                                              |
+| `npm test`                       | Runs the tests                                                                                                           |
+| `npm run studio`                 | Starts the Studio UI                                                                                                     |
+| `npm run check`                  | Loads the app without starting it; reports wiring mistakes with their EXP code. In CI, set the variables of `src/env.ts` |
+| `npm run inspect`                | Lists routes, guards, public routes, providers and modules                                                               |
 
 Started another way, such as `node dist/main.js`, the application needs `NODE_ENV=production` in its environment. Without it, it runs as in development: the Studio agent starts and records request bodies.
+
+## On Cloudflare Workers
+
+`src/` runs on Workers as it is, with no `nodejs_compat`; `src/main.ts` is the one file a Worker does not load. Add two files beside `package.json`:
+
+```ts
+// worker.ts
+import { env } from "cloudflare:workers";
+
+// src/env.ts reads process.env, which a Worker has only with nodejs_compat.
+(globalThis as { process?: object }).process ??= { env };
+// Imported after that line, not at the top, where it would run first.
+const { app } = await import("./src/app");
+
+export default { fetch: app.handler };
+```
+
+```toml
+# wrangler.toml
+name = "my-app"
+main = "worker.ts"
+compatibility_date = "2026-07-29"
+```
+
+Then run it with the same tokens. `.dev.vars` is wrangler's `.env`; never commit it.
+
+```sh
+cp .env .dev.vars
+npx wrangler dev     # http://localhost:8787/api
+```
+
+To deploy, set both tokens with `npx wrangler secret put ADMIN_TOKEN` and `npx wrangler secret put MEMBER_TOKEN`, then run `npx wrangler deploy`. A Worker with a missing or short token does not start (EXP4008).
+
+- **Memory is not shared** between a Worker's instances, and does not last: keep the users and the audit trail in D1 or KV before you rely on them.
+- **`@expressots/micro/node`** (`serve()`, `rateLimit()`) is for Node: import nothing from it in what `src/app.ts` loads.
 
 ## Documentation
 

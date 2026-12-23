@@ -38,6 +38,8 @@ export interface CheckOutcome {
 	modules?: number;
 	public?: number;
 	durationMs?: number;
+	/** v5: says so where the project still has routes on v4. */
+	notCovered?: string;
 	/** v5, for `inspect` and `openapi`: the application's describe(). */
 	description?: unknown;
 	error?: CheckFailure;

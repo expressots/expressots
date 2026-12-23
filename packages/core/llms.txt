@@ -49,9 +49,10 @@ await bootstrap(App); // App extends AppExpress
   Schema cannot say.
 - `npx expressots upgrade --json` (4.6+): what blocks each module from moving to
   the v5 API (`@expressots/core/next`), each finding with its fix, and in
-  `changes` what the ready ones become. Writes nothing. Once `ok` is true and git
-  is clean, `npx expressots upgrade --write` changes the files, all or none, then
-  run `npm install` and the tests. Status 2: it could not run; `fix` says why.
+  `changes` what the ready ones become. Writes nothing. With git clean,
+  `npx expressots upgrade --write` moves the ready ones; the rest stay on v4, served
+  on the same port. Then run `npm install` and the tests, fix a finding, run it
+  again. Status 2: it could not run; `fix` says why.
 - `EXPRESSOTS_LOG=json`: one JSON object per log line in any environment, with
   the framework code as a `code` field.
 
@@ -73,7 +74,7 @@ a `Fix:` line above it. Development warnings are off in production and with
 | EXP3002 | Validation is on, but class-validator or class-transformer could not be loaded. A request for a class that declares rules is answered with 500, because the rules cannot be applied | Install both packages |
 | EXP3003 | A value in the request broke a rule of its schema | Read `errors` in the response: each entry names the field and the rule |
 | EXP3004 | A decorator such as `@validatedBody(schema)` names a schema that no registered adapter can apply. class-validator classes, zod schemas and yup schemas work out of the box | Register an adapter for the library: `this.Middleware.addValidation({ adapters: [YourAdapter] })` |
-| EXP4001 | Another process is listening on the application's port. In development the framework stops it and takes the port; anywhere else the start fails | Stop the process named in the message, or start on another port with `PORT=<n>` |
+| EXP4001 | Another process is listening on the application's port. In development the framework stops it and takes the port; anywhere else, and always with `serve()` (v5), the start fails | Stop the process named in the message, or start on another port with `PORT=<n>` |
 | EXP4002 | A class decorated with `@controller` is loaded and no module given to `configContainer()` lists it, so the start is refused. An application serves the controllers its modules list | Add it to a module: `CreateModule([XController])`, and give that module to `configContainer()` |
 
 ## Error responses (4.4+)

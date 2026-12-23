@@ -218,14 +218,21 @@ describe("single-file schematics in a v5 project", () => {
 		);
 	});
 
-	it.each(["middleware", "config"])(
-		"refuses %s and writes nothing",
-		async (schematic) => {
+	it.each([
+		["middleware", "a route's own { middleware }"],
+		["config", "defineEnv() schema in src/env.ts"],
+	])(
+		"refuses %s, says what to use, and writes nothing",
+		async (schematic, instead) => {
+			const printed = jest
+				.spyOn(process.stderr, "write")
+				.mockReturnValue(true);
 			const exit = jest.spyOn(process, "exit").mockImplementation((() => {
 				throw new Error("exit");
 			}) as never);
 			await expect(generate(schematic, "thing")).rejects.toThrow("exit");
 			expect(exit).toHaveBeenCalledWith(1);
+			expect(printed.mock.calls.join(" ")).toContain(instead);
 			expect(fs.readdirSync("src").sort()).toEqual([
 				"app.module.ts",
 				"app.ts",

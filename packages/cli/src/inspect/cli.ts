@@ -110,9 +110,14 @@ async function inspectV5(options: InspectCommandOptions): Promise<number> {
 			);
 		return 1;
 	}
+	const { notCovered } = outcome;
 	if (options.json) {
-		process.stdout.write(`${JSON.stringify(outcome.description)}\n`);
+		const description = outcome.description as V5Description;
+		process.stdout.write(
+			`${JSON.stringify(notCovered ? { notCovered, ...description } : description)}\n`,
+		);
 	} else {
+		if (notCovered) console.log(`${chalk.yellow(notCovered)}\n`);
 		for (const line of formatV5Report(
 			outcome.description as V5Description,
 		)) {

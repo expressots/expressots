@@ -232,7 +232,7 @@ import { serve } from "@expressots/micro/node";
 await serve(app, { port: 3000 });
 ```
 
-An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened. In production `serve()` [logs](#logs) that, and its start and stop, so print your own "Listening on" in development only.
+An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened. A port another process has stops the start with `EXP4001`. In production `serve()` [logs](#logs) that, and its start and stop, so print your own "Listening on" in development only.
 
 On SIGTERM and SIGINT, `serve()` stops accepting requests, finishes those in progress and their `waitUntil()` work for up to 10 seconds, runs `stop()`, for up to as long again, and ends the process: with status 0, or 1 when something was cut off or failed. `serve(app, { shutdown: { timeout: 20_000 } })` changes the time; keep twice the timeout below what your platform waits before it kills the process (30 seconds on Kubernetes, 10 for `docker stop`). `serve(app, { shutdown: false })` leaves signals to you. Windows has no SIGTERM: there only Ctrl+C runs this.
 

@@ -28,6 +28,8 @@ export interface DescribedApp {
 		validates: Array<string>;
 		guards: Array<string>;
 		schemas?: Partial<Record<Part, Json>>;
+		/** The route's own limit, in bytes; the application's is not listed. */
+		maxBodySize?: number;
 	}>;
 }
 type Route = DescribedApp["routes"][number];
@@ -107,6 +109,10 @@ const RESPONSES: Record<string, Json> = {
 				schema: { type: "string" },
 			},
 		},
+	),
+	PayloadTooLarge: answer(
+		"The body is larger than this route accepts.",
+		"Problem",
 	),
 };
 
@@ -202,6 +208,35 @@ function operationIds(routes: Array<Route>): Map<Route, string> {
 	return ids;
 }
 
+/** Whether a field holds a file, or a list of them, as `z.file()` describes it. */
+function isFile(field: unknown, components: Components, depth = 0): boolean {
+	if (!isObject(field) || depth > 8) return false;
+	const at = components.resolve(field);
+	// Several media types, or a file that may be null, are an `anyOf`.
+	const choices = [at.anyOf, at.oneOf].flat();
+	return (
+		at.format === "binary" ||
+		[...choices, at.type === "array" && at.items].some((item) =>
+			isFile(item, components, depth + 1),
+		)
+	);
+}
+
+/** Whether a body has a file among its fields. JSON cannot carry one: a form does. */
+function hasFile(body: unknown, components: Components, depth = 0): boolean {
+	if (!isObject(body) || depth > 8) return false;
+	const at = components.resolve(body);
+	return (
+		(isObject(at.properties) &&
+			Object.values(at.properties).some((field) =>
+				isFile(field, components),
+			)) ||
+		[at.allOf, at.anyOf, at.oneOf]
+			.flat()
+			.some((member) => hasFile(member, components, depth + 1))
+	);
+}
+
 function operation(
 	route: Route,
 	id: string,
@@ -267,7 +302,11 @@ function operation(
 		...(schemas.body && {
 			requestBody: {
 				...(!route.schemas?.body?.["x-optional"] && { required: true }),
-				content: { "application/json": { schema: schemas.body } },
+				content: {
+					[hasFile(schemas.body, components)
+						? "multipart/form-data"
+						: "application/json"]: { schema: schemas.body },
+				},
 			},
 		}),
 		responses: {
@@ -287,6 +326,9 @@ function operation(
 			...(guarded && {
 				401: { $ref: "#/components/responses/Unauthorized" },
 				403: { $ref: "#/components/responses/Forbidden" },
+			}),
+			...(route.maxBodySize !== undefined && {
+				413: { $ref: "#/components/responses/PayloadTooLarge" },
 			}),
 		},
 		// `[]` is OpenAPI's word for "open to anyone". A guarded route has
