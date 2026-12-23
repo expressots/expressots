@@ -11,6 +11,8 @@ const here = (path: string): string => fileURLToPath(new URL(path, import.meta.u
 //   src/worker.ts, the same Worker built on @expressots/micro;
 // - test/next.spec.ts, the v5 API from @expressots/core/next, which runs on
 //   micro and has to run wherever micro does;
+// - test/next-env.spec.ts, its defineEnv() with a Worker's bindings, which only
+//   workerd can import;
 // - packages/auth/test/flow.spec.ts, the sign-in flow of @expressots/auth,
 //   the file Jest runs on Node, against that built package;
 // - test/testing.spec.ts, createTestApp() with a v5 application. The testing

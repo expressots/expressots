@@ -70,9 +70,17 @@ export interface RouteContext<TEnv = unknown> {
    * The request body, read once and parsed by its `Content-Type`: JSON, a
    * form (an object, a repeated field becoming an array), text, or bytes
    * (`Uint8Array`). `undefined` when there is no body. A malformed JSON body
-   * is answered with 400, and one over {@link MicroOptions.maxBodySize} with 413.
+   * is answered with 400, and one over {@link maxBodySize} with 413.
    */
   body<T = unknown>(): Promise<T>;
+  /**
+   * The largest body `body()` reads for this request, in bytes, `0` for any:
+   * {@link MicroOptions.maxBodySize} until a middleware or the handler sets
+   * another, before it calls `body()`. A body already read is held to a
+   * smaller limit set since, and one already refused stays refused. NaN or
+   * another value that is no whole number of bytes answers 500, body unread.
+   */
+  maxBodySize: number;
   /** Values a middleware leaves for the handlers after it. */
   state: Record<string, unknown>;
   /**
@@ -159,7 +167,8 @@ export interface MicroOptions {
   /**
    * The largest body `ctx.body()` reads, in bytes; a larger one is answered
    * with 413. Defaults to 1 MiB. `0` reads any size, which on Workers lets one
-   * request use up the isolate's 128 MB.
+   * request use up the isolate's 128 MB. Anything else that is not a whole
+   * number of bytes, such as NaN, stops the start (EXP4006).
    */
   maxBodySize?: number;
 }
@@ -199,31 +208,39 @@ type Layer<TEnv> =
       method: Method;
       compiled: CompiledPath;
       middleware: Array<Middleware<TEnv>>;
-      handler: Handler<TEnv>;
+      /** `createApp()` leaves a route's own body limit on its handler. */
+      handler: Handler<TEnv> & { maxBodySize?: number };
     };
+
+/**
+ * A response with a body made here: the adapter's own object, given its
+ * hooks, which it writes without building a Fetch `Response`.
+ * @internal
+ */
+export function respond(
+  body: string | null,
+  status: number,
+  headers: Record<string, string>,
+  hooks: AdapterRequest | undefined,
+): Response {
+  return hooks ? hooks[RESPOND](body, status, headers) : new Response(body, { status, headers });
+}
 
 /**
  * Turn what a handler returned into the response. `status` is the route's
  * own, where it declares one: it holds for everything but a `Response`,
  * which has its own. Without one it is 200, or 204 for `undefined`. A status
- * that has no body (204, 205, 304) drops the value. With an adapter's hooks,
- * a plain value becomes the adapter's own response object, which it writes
- * without building a Fetch `Response`.
+ * that has no body (204, 205, 304) drops the value.
  * @internal
  */
 export function toResponse(value: unknown, hooks?: AdapterRequest, status?: number): Response {
   if (value instanceof Response) return value;
   status ??= value === undefined ? 204 : 200;
-  if (value === undefined || status === 204 || status === 205 || status === 304) {
-    return hooks ? hooks[RESPOND](null, status, {}) : new Response(null, { status });
-  }
-  if (typeof value === "string") {
-    // Text, not HTML: a string made from what a caller sent cannot run a script.
-    const headers = { "content-type": "text/plain; charset=utf-8" };
-    return hooks
-      ? hooks[RESPOND](value, status, headers)
-      : new Response(value, { status, headers });
-  }
+  if (value === undefined || status === 204 || status === 205 || status === 304)
+    return respond(null, status, {}, hooks);
+  // Text, not HTML: a string made from what a caller sent cannot run a script.
+  if (typeof value === "string")
+    return respond(value, status, { "content-type": "text/plain; charset=utf-8" }, hooks);
   if (
     value instanceof ReadableStream ||
     value instanceof Blob ||
@@ -232,13 +249,11 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
   ) {
     return new Response(value as BodyInit, { status });
   }
-  if (hooks) {
-    // undefined for a function or a symbol: Response.json() then throws as it always has.
-    const json = JSON.stringify(value);
-    if (json !== undefined)
-      return hooks[RESPOND](json, status, { "content-type": "application/json" });
-  }
-  return Response.json(value, { status });
+  const json = JSON.stringify(value);
+  // undefined for a function or a symbol: Response.json() then throws as it always has.
+  return json === undefined
+    ? Response.json(value)
+    : respond(json, status, { "content-type": "application/json" }, hooks);
 }
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
@@ -262,6 +277,40 @@ function tooLarge(limit: number): HttpError {
   return new HttpError(413, `The request body is larger than ${limit} bytes.`, {
     details: { limit },
   });
+}
+
+const REQUEST = /* @__PURE__ */ Symbol("request");
+const BODY_SIZE = /* @__PURE__ */ Symbol("bodySize");
+
+/**
+ * Refuse a body limit that is not a whole number of bytes, `least` or more:
+ * NaN, which an unset variable gives, would otherwise compare as no limit.
+ * Reads as core's `FrameworkError`, as `optionError()` does.
+ * @internal
+ */
+export function checkLimit(limit: number, least: 0 | 1, requestedBy: string): void {
+  if (Number.isInteger(limit) && limit >= least) return;
+  const fix = `Use a whole number of bytes${least ? " above 0" : ", or 0 for no limit"}.`;
+  throw Object.assign(
+    new Error(
+      `maxBodySize is ${limit}.\n  Requested by: ${requestedBy}\n  Fix: ${fix}\n  Code: EXP4006`,
+    ),
+    { name: "FrameworkError", code: "EXP4006", details: { requestedBy, fix } },
+  );
+}
+
+/** The part of a request's `ctx` that its body is held to. */
+interface BodyLimit {
+  maxBodySize: number;
+  [BODY_SIZE]: number;
+}
+
+/** Leave a body's size on `ctx`, and refuse one over the limit `ctx` has now (0 for none). */
+function checkSize(ctx: BodyLimit, size: number): void {
+  const limit = ctx.maxBodySize;
+  checkLimit(limit, 0, "ctx.maxBodySize");
+  ctx[BODY_SIZE] = size;
+  if (limit > 0 && size > limit) throw tooLarge(limit);
 }
 
 /** Read a body stream, stopping at `limit` bytes (0 for none) as it streams. */
@@ -292,15 +341,16 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
 const utf8 = new TextDecoder();
 
 /**
- * Read and parse a body. One over `limit` bytes (0 for none) is refused
- * from its declared length before a byte is read, and counted as it
- * arrives when it declares none.
+ * Read and parse a body. One over the limit `ctx` has now is refused from
+ * its declared length before a byte is read, and counted as it arrives when
+ * it declares none.
  */
 async function readBody(
   request: Request,
-  limit: number,
+  ctx: BodyLimit,
   hooks: AdapterRequest | undefined,
 ): Promise<unknown> {
+  const limit = ctx.maxBodySize;
   const direct = hooks?.[READ_BODY]();
   if (direct === null) return undefined;
   let contentType: string;
@@ -313,7 +363,7 @@ async function readBody(
     contentType = request.headers.get("content-type") ?? "";
     declared = Number(request.headers.get("content-length"));
   }
-  if (limit > 0 && declared > limit) throw tooLarge(limit);
+  checkSize(ctx, declared);
   const type =
     contentType === "application/json"
       ? contentType
@@ -324,14 +374,16 @@ async function readBody(
   const textual = json || form || type.startsWith("text/");
   let text: string;
 
-  if (direct && textual) {
-    // An adapter decodes text from its own buffers, with no copy.
+  if (direct && textual && declared >= 0) {
+    // An adapter decodes text from its own buffers, with no copy. Its server
+    // ends the body at the declared length; without one, bytes are counted.
     text = await direct.text(limit, tooLarge);
     if (text === "") return undefined;
   } else {
     const bytes = direct
       ? await direct.read(limit, tooLarge)
       : await readBytes(request.body as ReadableStream<Uint8Array>, limit);
+    ctx[BODY_SIZE] = bytes.byteLength;
     if (bytes.byteLength === 0) return undefined;
     if (type === "multipart/form-data") {
       const headers = { "content-type": contentType };
@@ -352,8 +404,6 @@ async function readBody(
   return form ? fieldsOf(new URLSearchParams(text)) : text;
 }
 
-const REQUEST = /* @__PURE__ */ Symbol("request");
-
 /**
  * Create a micro application.
  *
@@ -373,6 +423,9 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
   const { environment } = options;
   const production = environmentOf(environment) === "production";
 
+  const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
+  checkLimit(maxBodySize, 0, "createApp() or micro()");
+
   /**
    * What handlers get as `ctx`. A class, so that
    * `clientAddress` and the environment are getters every request shares:
@@ -382,6 +435,8 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     readonly [REQUEST]: Request;
     params: Record<string, string> = {};
     state: Record<string, unknown> = {};
+    maxBodySize = maxBodySize;
+    [BODY_SIZE] = 0;
     constructor(
       request: Request,
       public url: URL,
@@ -400,7 +455,6 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     }
   }
 
-  const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
   const stack: Array<Layer<TEnv>> = [];
   const index = new RouteIndex();
   let errorHandler: ErrorHandler<TEnv> | undefined;
@@ -467,7 +521,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         error = thrown;
       }
     }
-    const respond = (failure: unknown): Response => {
+    const answerWith = (failure: unknown): Response => {
       const problem = problemFromError(failure, {
         instance: ctx.url.pathname,
         exposeUnexpected: !production,
@@ -480,10 +534,10 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       return response;
     };
     try {
-      return respond(error);
+      return answerWith(error);
     } catch {
       // Reading the error threw, or its details are not JSON.
-      return respond(undefined);
+      return answerWith(undefined);
     }
   };
 
@@ -493,7 +547,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const pathname = url.pathname;
     const method = request.method.toUpperCase();
     let body: Promise<unknown> | undefined;
-    const ctx = new Context(
+    const ctx: Context = new Context(
       request,
       url,
       url.search === "" ? {} : fieldsOf(url.searchParams),
@@ -506,7 +560,14 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
           );
         }
       },
-      <T>() => (body ??= readBody(request, maxBodySize, hooks)) as Promise<T>,
+      <T>() =>
+        (body = body
+          ? body.then((value) => {
+              // Read under a middleware's limit, perhaps: this one may be smaller.
+              checkSize(ctx, ctx[BODY_SIZE]);
+              return value;
+            })
+          : readBody(request, ctx, hooks)) as Promise<T>,
     );
 
     const chain = async (
@@ -540,6 +601,8 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         const params = matchPath(layer.compiled, pathname);
         if (!params) continue;
         ctx.params = params;
+        // Before the route's own middleware, which may read the body too.
+        ctx.maxBodySize = layer.handler.maxBodySize ?? ctx.maxBodySize;
         const answer = async (): Promise<Response> =>
           toResponse(await layer.handler(request, ctx), hooks);
         return layer.middleware.length === 0 ? answer() : chain(layer.middleware, 0, answer);

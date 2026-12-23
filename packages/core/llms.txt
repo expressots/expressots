@@ -108,6 +108,17 @@ variable counts as missing. The schema must be synchronous. On Workers pass the
 bindings second: `defineEnv(schema, env)`, with `env` from `cloudflare:workers`.
 To inject it: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`.
 
+## v5 preview: uploads and cookies
+
+`@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })` replaces the application's
+body limit (1 MiB) for one route, larger or smaller; over it is 413. A multipart
+field is a `File` in `body`. `cookie(name, value, { maxAge })` from
+`@expressots/core/next` returns one `Set-Cookie` header's text, `HttpOnly`,
+`Secure`, `SameSite=Lax`, `maxAge` in seconds: `return Response.json(data, {
+headers: [["set-cookie", cookie("a", "1")], ["set-cookie", cookie("b", "2")]] })`.
+Remove one with `cookie("a", "", { maxAge: 0 })`. It is neither signed nor
+encrypted: for a session use `@expressots/auth`, or send only a random id.
+
 ## v5 preview: rate limit
 
 `import { rateLimit } from "@expressots/micro/node"`, on sign-in routes only:
