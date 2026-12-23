@@ -306,7 +306,8 @@ More that v5 would do without a word is named:
   class `upgrade` cannot follow, as in `extends Guarded(Base)`, or one of another
   package, blocks and says what to look for in it.
 - A v4 name in a helper blocks the modules that use it, as does `lock(MyController)`
-  where `lock()` calls `RequireRoles()`. So does a guard that returns `any`: v5 lets in
+  where `lock()` calls `RequireRoles()`; where the call names no class, as in
+  `all.forEach(lock)`, it blocks every module. So does a guard that returns `any`: v5 lets in
   for `true` alone, and v4 also did for `1` or a `GuardResult` that allows. Return
   `details.isStaff === true`.
 - `env-order` names each line that reads `process.env` while its file is loaded, as

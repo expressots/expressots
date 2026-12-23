@@ -229,6 +229,83 @@ RequireRoles("admin")(Afar);
 	);
 });
 
+describe("a guard put on a class that the call does not name", () => {
+	const HOME = route("Home");
+	const found = (code: string, others: Record<string, string> = {}) =>
+		run(
+			modules(
+				{
+					Home: `import { lock, Locks } from "./helpers";\n${HOME}\n${code}`,
+					Other: route("Other"),
+				},
+				{ "src/helpers.ts": HELPERS, ...others },
+				"",
+				others["src/late.ts"] ? 'import "./late";\n' : "",
+			),
+		);
+
+	it.each([
+		["a list", "const all = [Home]; all.forEach(lock);"],
+		["a loop", "const all = [Home]; for (const one of all) lock(one);"],
+		["a variable", "let it: any; it = Home; lock(it);"],
+		["another name", "const It = Home; lock(It);"],
+		[
+			"a function",
+			"function all() { return [Home]; } all().forEach(lock);",
+		],
+		["an object", "const all = { Home }; Object.values(all).map(lock);"],
+		["a result", "const all = [Home]; const done = all.map(lock);"],
+		["a static field", "class Setup { static done = lock(Home); }"],
+		["a static block", "class Setup { static { Locks.shut(Home); } }"],
+		[
+			"a function that runs later",
+			"const all = [Home]; const start = () => all.forEach(lock); start();",
+		],
+		[
+			"the guard itself",
+			'const all = [Home]; all.forEach((one) => core.RequireRoles("admin")(one));',
+		],
+	])("blocks every module for %s", (_name, code) => {
+		const { findings, modules: all } = found(code);
+		expect(
+			findings.filter(({ level }) => level === "blocked"),
+		).toContainEqual(
+			expect.objectContaining({
+				module: "*",
+				rule: "unknown-code",
+				message: expect.stringContaining(
+					"puts a guard or an interceptor of v4 on a class, and upgrade cannot see on which",
+				),
+			}),
+		);
+		expect(all.map(({ status }) => status)).toEqual(["blocked", "blocked"]);
+	});
+
+	it("blocks for a list of another file", () => {
+		const { findings } = found("export const all = [Home];", {
+			"src/late.ts": `import { lock } from "./helpers";
+import { all } from "./home";
+all.forEach(lock);
+`,
+		});
+		expect(findings.find(({ module }) => module === "*")).toMatchObject({
+			level: "blocked",
+			file: "src/late.ts",
+			line: 3,
+		});
+	});
+
+	it("leaves alone a helper nobody calls, and a decorator made of one", () => {
+		const { findings } = found("", {
+			"src/late.ts": `import { RequireRoles } from "@expressots/core";
+export const Admin = RequireRoles("admin");
+export const forStaff = () => (target: any) => { Admin(target); };
+`,
+		});
+		expect(findings.filter(({ level }) => level === "blocked")).toEqual([]);
+	});
+});
+
 it("leaves alone what only a class that stays uses", () => {
 	const { findings, modules: found } = run(
 		modules({
