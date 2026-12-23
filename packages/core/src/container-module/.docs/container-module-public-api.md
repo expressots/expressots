@@ -85,13 +85,9 @@ const module = CreateModule([UserController], (bind) => {
 });
 
 // With scope AND bindings
-const module = CreateModule(
-  [UserController],
-  Scope.Singleton,
-  (bind) => {
-    bind<ILogger>("ILogger").to(ConsoleLogger);
-  }
-);
+const module = CreateModule([UserController], Scope.Singleton, (bind) => {
+  bind<ILogger>("ILogger").to(ConsoleLogger);
+});
 ```
 
 ### `createModule(callback)`
@@ -146,7 +142,7 @@ Decorator to set binding scope for a class.
 
 ```typescript
 @scope(Scope.Singleton)
-export class CacheService { }
+export class CacheService {}
 ```
 
 ---
@@ -171,14 +167,14 @@ const authModule = CreateModule([AuthController], (bind) => {
 const appModule = combineModules(userModule, authModule);
 ```
 
-### 🔐 Scenario: Custom Scope
+### 🔐 Scenario: Service for Several Tenants
 
 ```typescript
-// Tenant-scoped service
+// One instance; the tenant's id is an argument of each call
 const tenantModule = createModule((bind) => {
   bind<IPermissionService>("IPermissionService")
     .to(PermissionService)
-    .inScope("tenant");
+    .inSingletonScope();
 });
 ```
 
@@ -220,10 +216,7 @@ const module = CreateModule([UserController], (bind) => {
 ### Pattern 3: Singleton Controllers
 
 ```typescript
-const module = CreateModule(
-  [UserController],
-  Scope.Singleton
-);
+const module = CreateModule([UserController], Scope.Singleton);
 ```
 
 ### Pattern 4: Module Composition
@@ -232,7 +225,7 @@ const module = CreateModule(
 const featureModules = [
   CreateModule([UserController]),
   CreateModule([ProductController]),
-  CreateModule([OrderController])
+  CreateModule([OrderController]),
 ];
 
 const appModule = combineModules(...featureModules);
@@ -265,9 +258,11 @@ const module = CreateModule([UserController], Scope.Transient);
 
 ```typescript
 const module = createModule((bind) => {
-  bind<IService>("IService").to(Service).inScope("tenant");
+  bind<IService>("IService").to(Service).inScope("reports");
 });
 ```
+
+One instance for the application, as with `inSingletonScope()`: the name gives none for each tenant or user. The start warns about it (EXP4013).
 
 ---
 
@@ -309,4 +304,3 @@ const module = createModule((bind) => {
 
 - [AppContainer](../application/.docs/app-container-public-api.md) - Using modules with container
 - [Architecture Guide](./architecture.md) - Internal implementation details
-

@@ -108,9 +108,11 @@ export interface GuardContext {
   route: RouteMetadata;
 
   /**
-   * Get scoped service from container
+   * Get a service from the container. Its registration decides how long the
+   * instance lives and who shares it.
    * @param identifier - Service identifier
-   * @param scopeName - Optional scope name (e.g., "tenant")
+   * @param scopeName - Not used: it selects no instance, such as one for the
+   *   current tenant. Pass the tenant's id to the service's method.
    */
   getScoped<T>(
     identifier: interfaces.ServiceIdentifier<T>,

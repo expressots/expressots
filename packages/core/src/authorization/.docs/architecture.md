@@ -13,7 +13,7 @@ The authorization system provides a flexible, extensible guard-based authorizati
 - **Guard Discovery**: Auto-discovery via `@Guard()` decorator
 - **Priority Execution**: Guards execute in priority order
 - **Caching**: Request-scoped caching of guard results
-- **Multi-Tenancy**: Built-in support for tenant-scoped permissions
+- **Multi-Tenancy**: The tenant's id is on the guard's context, to pass to your services
 
 ---
 
@@ -203,13 +203,15 @@ guard.cacheKey = (context) => `user:${context.principal.details.id}`;
 
 - Extracted from request (header, param, etc.)
 - Available via `context.getTenantId()`
-- Services can be tenant-scoped
+- One instance of a service serves all tenants, so pass it the id
 
-### Tenant-Scoped Services
+### Services and Tenants
 
 ```typescript
-// PermissionService is tenant-scoped
-container.bind("IPermissionService").to(PermissionService).inScope("tenant");
+container.bind("IPermissionService").to(MyPermissionService).inSingletonScope();
+
+// In a guard
+permissions.hasPermission(userId, "users:write", context.getTenantId());
 ```
 
 ---

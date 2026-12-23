@@ -41,7 +41,7 @@ export interface ProviderOptions {
    * - `"Request"` - One instance per HTTP request
    *
    * **Custom Scopes:**
-   * - Any string (e.g., `"tenant"`, `"transaction"`)
+   * - Any string: one instance for the application, like `"Singleton"` (EXP4013)
    */
   scope?: "Singleton" | "Transient" | "Request" | string;
 
@@ -141,7 +141,7 @@ function storeProviderMetadata(
  *
  * @example
  * ```typescript
- * provide(ServiceIdentifier)
+ * @provide(ServiceIdentifier)
  * class MyService {}
  * ```
  *
@@ -189,7 +189,7 @@ export const provide = (identifier: any) => {
  *
  * @example
  * ```typescript
- * provideSingleton(ServiceIdentifier)
+ * @provideSingleton(ServiceIdentifier)
  * class MyService {}
  * ```
  *
@@ -246,7 +246,7 @@ export const provideSingleton = (
  *
  * @example
  * ```typescript
- * provideTransient(ServiceIdentifier)
+ * @provideTransient(ServiceIdentifier)
  * class MyService {}
  * ```
  *
@@ -290,35 +290,35 @@ export const provideTransient = (
 };
 
 /**
- * Provides a custom scope binding for the given identifier.
+ * Registers a class with a custom scope: one instance for the whole
+ * application, shared by all requests and all users.
  *
  * @layer public
  * @audience application-developers
  * @concept dependency-injection
  * @difficulty intermediate
  *
- * @summary Quick Start
- * Register a service with a custom scope (e.g., tenant, transaction).
+ * The scope is a name, and there is one instance for each name. There is none
+ * for each value: `"tenant"` does not give every tenant an instance. The start
+ * names every class registered this way (EXP4013).
  *
- * @example
+ * @deprecated Use {@link provideSingleton}, which is the same without the
+ * warning, and pass what differs between requests as an argument:
+ *
  * ```typescript
- * // Tenant-scoped service
- * provideInScope(TenantServiceIdentifier, "tenant")
- * class TenantConfigService {}
+ * @provideSingleton(TenantSettings)
+ * class TenantSettings {
+ *   constructor(@inject(SettingsStore) private readonly store: SettingsStore) {}
  *
- * // Transaction-scoped service
- * provideInScope(TransactionServiceIdentifier, "transaction")
- * class TransactionContext {}
+ *   find(tenantId: string) {
+ *     return this.store.findByTenant(tenantId);
+ *   }
+ * }
  * ```
  *
- * **Custom Scope Behavior:**
- * - Instances shared within the same scope context
- * - Different instances for different scope values
- * - Useful for multi-tenant or transaction-scoped services
- *
  * @param identifier - The identifier (e.g., symbol, string, class) for the dependency being registered.
- * @param scopeName - The name of the custom scope (e.g., "tenant", "transaction").
- *                    Must not conflict with built-in scope names: "Singleton", "Request", "Transient".
+ * @param scopeName - The name of the custom scope. Must not be a built-in
+ *                    scope name: "Singleton", "Request", "Transient".
  * @param source - Optional provider source type (default: "user")
  * @returns A class decorator
  *
@@ -326,33 +326,13 @@ export const provideTransient = (
  * @audience framework-developers
  *
  * **Internal Behavior**
- * - Validates scope name (cannot be built-in scope)
+ * - Throws an error if scopeName is "Singleton", "Request" or "Transient"
  * - Uses `fluentProvide().inScope(scopeName)`
  * - Stores metadata with custom scope name
- *
- * **Scope Validation**
- * - Throws error if scopeName is "Singleton", "Request", or "Transient"
- * - Use corresponding decorator instead (provideSingleton, provide, provideTransient)
+ * - `ScopeRegistry` keeps the instance until `clearScope(scopeName)`
  *
  * @see {@link provide} for request scope
  * @see {@link provideSingleton} for singleton scope
- *
- * @layer advanced
- * @audience power-users
- *
- * **Advanced Usage**
- *
- * Multi-tenant services:
- * ```typescript
- * provideInScope(IPermissionService, "tenant")
- * class PermissionService { }
- * ```
- *
- * Transaction-scoped services:
- * ```typescript
- * provideInScope(ITransactionContext, "transaction")
- * class TransactionContext { }
- * ```
  *
  * @public API
  */
