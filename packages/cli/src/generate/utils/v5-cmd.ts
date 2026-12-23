@@ -23,6 +23,7 @@ import {
 	relativeImport,
 	type WiringResult,
 } from "../../utils/v5-wiring";
+import { freeName } from "./free-name";
 import {
 	FileOutput,
 	getFileNameWithoutExtension,
@@ -102,56 +103,14 @@ const DECLARES: Record<string, Array<string>> = {
 	guard: ["Guard"],
 };
 
-/** The classes, types and constants the project declares, tests left out. */
-function declaredNames(sourceRoot: string, writes: Array<string>): Set<string> {
-	const names = new Set<string>();
-	const own = new Set(writes.map((file) => nodePath.resolve(file)));
-	for (const file of globSync(`${sourceRoot}/**/*.ts`, {
-		ignore: ["**/node_modules/**", "**/*.{spec,test,d}.ts"],
-		posix: true,
-	})) {
-		// A file written again does not stand in its own way.
-		if (own.has(nodePath.resolve(file))) continue;
-		for (const [, name] of fs
-			.readFileSync(file, "utf8")
-			.matchAll(/\b(?:class|const|interface|type)\s+([\w$]+)/g))
-			names.add(name);
-	}
-	return names;
-}
-
-/**
- * The name for the classes of `invoice/create`: `Create`, from the last word
- * as in v4, unless the project has a class of that name already, as
- * `user/create` gives. Then the folders go in front: `InvoiceCreate`.
- */
-function freeName(
-	schematic: string,
-	out: FileOutput,
-	sourceRoot: string,
-	writes: Array<string>,
-): string {
-	const last = anyCaseToPascalCase(out.className);
-	const declares = DECLARES[schematic];
-	if (!declares) return last;
-	const taken = declaredNames(sourceRoot, writes);
-	const isTaken = (name: string): boolean =>
-		declares.some((suffix) =>
-			taken.has(
+/** The names a schematic's files declare for a name; none, and it stays. */
+const declaredBy =
+	(schematic: string) =>
+	(name: string): Array<string> =>
+		(DECLARES[schematic] ?? []).map(
+			(suffix) =>
 				`${schematic === "guard" ? anyCaseToCamelCase(name) : name}${suffix}`,
-			),
 		);
-	const folders = routeOf(out.path, out.file).split("/").slice(0, -1);
-	let name = last;
-	while (isTaken(name) && folders.length > 0)
-		name = `${anyCaseToPascalCase(folders.pop() as string)}${name}`;
-	if (name !== last)
-		printSuccess(
-			`${last} is taken in this project: the name is ${name}`,
-			schematic,
-		);
-	return name;
-}
 
 /** The HTTP decorator and what the route takes, by method. */
 export function routeShape(method: string | undefined) {
@@ -320,11 +279,13 @@ async function generateService(
 	const u = await prepare("usecase", target, method, config);
 	const d = await prepare("dto", target, method, config);
 	const fileName = getFileNameWithoutExtension(c.file);
-	const className = freeName("service", c, config.sourceRoot, [
-		c.outputPath,
-		u.outputPath,
-		d.outputPath,
-	]);
+	const className = freeName(
+		"service",
+		c,
+		config.sourceRoot,
+		[c.outputPath, u.outputPath, d.outputPath],
+		declaredBy("service"),
+	);
 	const data = {
 		...shape,
 		method: shape.decorator,
@@ -415,7 +376,13 @@ export async function v5Process(
 	}
 
 	const f = await prepare(schematic, target, method, config);
-	const name = freeName(schematic, f, config.sourceRoot, [f.outputPath]);
+	const name = freeName(
+		schematic,
+		f,
+		config.sourceRoot,
+		[f.outputPath],
+		declaredBy(schematic),
+	);
 	const write = (template: string, data: Record<string, string | boolean>) =>
 		writeTemplate({
 			outputPath: f.outputPath,

@@ -12,6 +12,7 @@ import {
 	unvalidatedBodyHint,
 	validatorFlags,
 } from "./validator";
+import { freeName } from "./free-name";
 import {
 	FileOutput,
 	getFileNameWithoutExtension,
@@ -29,6 +30,42 @@ type V4Options = {
 };
 
 /**
+ * What a schematic declares for a name. `suffix` is the schematic, or what
+ * `scaffoldSchematics` calls it. Events and configs are left out: others
+ * refer to them by the name that was asked for.
+ */
+function declaredBy(
+	schematic: string,
+	suffix: string,
+	name: string,
+): Array<string> {
+	const end = anyCaseToPascalCase(suffix);
+	switch (schematic) {
+		case "usecase":
+			return [`${name}${suffix === "usecase" ? "UseCase" : end}`];
+		case "dto":
+			return [
+				`${name}Request${end}Schema`,
+				`${name}Request${end}`,
+				`I${name}Request${end}`,
+				`I${name}Response${end}`,
+			];
+		case "interceptor":
+		case "handler":
+		case "guard":
+			return [`${name}${anyCaseToPascalCase(schematic)}`];
+		case "controller":
+		case "provider":
+		case "entity":
+		case "middleware":
+		case "module":
+			return [`${name}${end}`];
+		default:
+			return [];
+	}
+}
+
+/**
  * Process the non-opinionated command
  * @param schematic - The schematic
  * @param target - The target
@@ -43,23 +80,46 @@ export async function nonOpinionatedProcess(
 	expressoConfig: ExpressoConfig,
 	v4Options: V4Options = {},
 ): Promise<string> {
-	let f: FileOutput = await validateAndPrepareFile({
+	const prepare = (part: string): Promise<FileOutput> =>
+		validateAndPrepareFile({
+			schematic: part,
+			target,
+			method,
+			expressoConfig,
+		});
+	let f: FileOutput = await prepare(schematic);
+	// The files of a service share one name, so all are known before the
+	// first is written.
+	const [controller, usecase, dto, module] =
+		schematic === "service"
+			? [
+					await prepare("controller"),
+					await prepare("usecase"),
+					await prepare("dto"),
+					await prepare("module"),
+				]
+			: [f, f, f, f];
+	const className = freeName(
 		schematic,
-		target,
-		method,
-		expressoConfig,
-	});
+		f,
+		expressoConfig.sourceRoot,
+		[f, controller, usecase, dto, module].map((one) => one.outputPath),
+		(name) =>
+			schematic === "service"
+				? [
+						...declaredBy("controller", controller.schematic, name),
+						...declaredBy("usecase", usecase.schematic, name),
+						...declaredBy("dto", dto.schematic, name),
+						...declaredBy("module", module.schematic, name),
+					]
+				: declaredBy(schematic, f.schematic, name),
+	);
 	switch (schematic) {
 		case "service":
-			f = await validateAndPrepareFile({
-				schematic: "controller",
-				target,
-				method,
-				expressoConfig,
-			});
+			f = controller;
 			await generateController(
 				f.outputPath,
-				f.className,
+				className,
 				f.path,
 				method,
 				f.file,
@@ -67,15 +127,10 @@ export async function nonOpinionatedProcess(
 			);
 			await printGenerateSuccess(f.schematic, f.file);
 
-			f = await validateAndPrepareFile({
-				schematic: "usecase",
-				target,
-				method,
-				expressoConfig,
-			});
+			f = usecase;
 			await generateUseCase(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.fileName,
@@ -84,30 +139,20 @@ export async function nonOpinionatedProcess(
 			);
 			await printGenerateSuccess(f.schematic, f.file);
 
-			f = await validateAndPrepareFile({
-				schematic: "dto",
-				target,
-				method,
-				expressoConfig,
-			});
+			f = dto;
 			await generateDTO(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.schematic,
 			);
 			await printGenerateSuccess(f.schematic, f.file);
 
-			f = await validateAndPrepareFile({
-				schematic: "module",
-				target,
-				method,
-				expressoConfig,
-			});
+			f = module;
 			await generateModule(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.schematic,
@@ -117,7 +162,7 @@ export async function nonOpinionatedProcess(
 		case "usecase":
 			await generateUseCase(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.fileName,
@@ -128,7 +173,7 @@ export async function nonOpinionatedProcess(
 		case "controller":
 			await generateController(
 				f.outputPath,
-				f.className,
+				className,
 				f.path,
 				method,
 				f.file,
@@ -139,7 +184,7 @@ export async function nonOpinionatedProcess(
 		case "dto":
 			await generateDTO(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.schematic,
@@ -149,7 +194,7 @@ export async function nonOpinionatedProcess(
 		case "provider":
 			await generateProvider(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.schematic,
@@ -159,7 +204,7 @@ export async function nonOpinionatedProcess(
 		case "entity":
 			await generateEntity(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.schematic,
@@ -169,7 +214,7 @@ export async function nonOpinionatedProcess(
 		case "middleware":
 			await generateMiddleware(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.schematic,
@@ -179,7 +224,7 @@ export async function nonOpinionatedProcess(
 		case "module":
 			await generateModule(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.schematic,
@@ -190,30 +235,30 @@ export async function nonOpinionatedProcess(
 		case "interceptor":
 			await generateInterceptor(
 				f.outputPath,
-				f.className,
+				className,
 				v4Options.priority ?? 10,
 			);
 			await printGenerateSuccess("interceptor", f.file);
 			break;
 		case "event":
-			await generateEvent(f.outputPath, f.className);
+			await generateEvent(f.outputPath, className);
 			await printGenerateSuccess("event", f.file);
 			break;
 		case "handler":
 			await generateHandler(
 				f.outputPath,
-				f.className,
+				className,
 				v4Options.event ?? "MyEvent",
 				v4Options.priority ?? 10,
 			);
 			await printGenerateSuccess("handler", f.file);
 			break;
 		case "guard":
-			await generateGuard(f.outputPath, f.className);
+			await generateGuard(f.outputPath, className);
 			await printGenerateSuccess("guard", f.file);
 			break;
 		case "config":
-			await generateConfig(f.outputPath, f.className, f.moduleName);
+			await generateConfig(f.outputPath, className, f.moduleName);
 			await printGenerateSuccess("config", f.file);
 			break;
 	}
