@@ -199,7 +199,6 @@ export async function withV4Half(
 					entryPoint,
 					showOutput: false,
 					withRoutes,
-					tsx: localTsx(root),
 				})
 			: undefined,
 	]);
@@ -277,17 +276,18 @@ const DEFAULT_TIMEOUT_SECONDS = 60;
 
 /**
  * The program and arguments that start the application once, with no
- * watcher: `tsx` for Node, as `dev` uses, or Bun.
+ * watcher: the project's `tsx` for Node, or Bun.
  */
 export function buildCheckCommand(
 	runtime: "node" | "bun",
 	sourceRoot: string,
 	entryPoint: string,
+	cwd: string = process.cwd(),
 ): { command: string; args: Array<string> } {
 	const entry = `./${sourceRoot}/${entryPoint}.ts`;
 	return runtime === "bun"
 		? { command: "bun", args: [entry] }
-		: { command: "tsx", args: [entry] };
+		: { command: localTsx(cwd), args: [entry] };
 }
 
 /** The lines shown to a person for an outcome that did not pass. */
@@ -323,10 +323,9 @@ async function checkV4(
 		entryPoint: string;
 		showOutput: boolean;
 		withRoutes?: boolean;
-		tsx?: string;
 	},
 ): Promise<CheckOutcome> {
-	const { root, sourceRoot, entryPoint, tsx, ...rest } = project;
+	const { root, sourceRoot, entryPoint, ...rest } = project;
 	if (!supportsCheckRuns(root)) {
 		return {
 			ok: false,
@@ -345,10 +344,11 @@ async function checkV4(
 		runtime,
 		sourceRoot,
 		entryPoint,
+		root,
 	);
 
 	return runCheck({
-		command: runtime === "node" && tsx ? tsx : command,
+		command,
 		args,
 		cwd: root,
 		timeoutMs: (options.timeout ?? DEFAULT_TIMEOUT_SECONDS) * 1000,
