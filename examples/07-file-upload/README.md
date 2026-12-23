@@ -22,7 +22,7 @@ curl -s -X POST http://localhost:3000/api/upload/avatar \
   -F 'avatar=@./path/to/image.png'
 ```
 
-Uploaded files are stored in the `uploads/` directory.
+Uploaded files are stored in the `uploads/` directory. A request without a file answers 400.
 
 ## Tests
 
@@ -30,4 +30,4 @@ Uploaded files are stored in the `uploads/` directory.
 npm test
 ```
 
-Tests verify the health endpoint and that the upload route is registered.
+Tests verify the health endpoint and the answer to a request without a file.
