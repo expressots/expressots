@@ -17,6 +17,7 @@ import {
   createTestApp,
   CreateModule,
   EXCEPTION_FILTER_METADATA_KEY,
+  getRouteRegistry,
   GuardResult,
   injectable,
   Logger,
@@ -746,6 +747,15 @@ describe.each(everyHandler)("a value Express reads as go on, with %s", (_name, e
   it("goes on when a handler passes it", async () => {
     const baseUrl = await start(errors);
     expect((await send(baseUrl, "/values/passed-on-inside")).status).toBe(404);
+  });
+});
+
+describe("the routes a 404 suggests from", () => {
+  it("are kept once, however often an application starts in the process", async () => {
+    await start();
+    const routes = getRouteRegistry().getAll().length;
+    await start();
+    expect(getRouteRegistry().getAll()).toHaveLength(routes);
   });
 });
 

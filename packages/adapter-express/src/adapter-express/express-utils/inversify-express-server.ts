@@ -568,7 +568,9 @@ export class InversifyExpressServer {
             const module = getRouteRegistryModule();
             if (module && module.getRouteRegistry) {
               const registry = module.getRouteRegistry();
-              registry.register(metadata.method, routePath, fullPath);
+              // In upper case, as the registry keeps it: it tells by that
+              // whether it has the route, when an application starts again.
+              registry.register(metadata.method.toUpperCase(), routePath, fullPath);
             }
           } catch {
             // Route registry not available, skip registration (non-critical)
