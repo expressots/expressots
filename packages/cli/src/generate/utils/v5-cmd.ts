@@ -10,7 +10,6 @@
 import { ExpressoConfig } from "@expressots/shared";
 import fs from "node:fs";
 import * as nodePath from "node:path";
-import { globSync } from "glob";
 import {
 	printError,
 	printGenerateSuccess,
@@ -23,12 +22,13 @@ import {
 	relativeImport,
 	type WiringResult,
 } from "../../utils/v5-wiring";
-import { freeName } from "./free-name";
+import { eventClass } from "./event-class";
+import { freeName, keepsName, planFiles, readProject } from "./free-name";
 import {
 	FileOutput,
 	getFileNameWithoutExtension,
 	getNameWithScaffoldPattern,
-	validateAndPrepareFile,
+	resolveFile,
 	writeTemplate,
 } from "./command-utils";
 import {
@@ -36,6 +36,7 @@ import {
 	anyCaseToKebabCase,
 	anyCaseToPascalCase,
 } from "./string-utils";
+import { handlerOptions } from "./v4-names";
 
 type V5Options = {
 	event?: string;
@@ -101,9 +102,11 @@ const DECLARES: Record<string, Array<string>> = {
 	interceptor: ["Interceptor"],
 	handler: ["Handler"],
 	guard: ["Guard"],
+	event: [""],
+	module: ["Module"],
 };
 
-/** The names a schematic's files declare for a name; none, and it stays. */
+/** The names a schematic's files declare for a name. */
 const declaredBy =
 	(schematic: string) =>
 	(name: string): Array<string> =>
@@ -153,7 +156,7 @@ async function prepare(
 		config.scaffoldSchematics?.[
 			schematic as keyof NonNullable<ExpressoConfig["scaffoldSchematics"]>
 		];
-	const out = await validateAndPrepareFile({
+	const out = await resolveFile({
 		schematic,
 		target,
 		method,
@@ -245,28 +248,11 @@ function wireIntoModule(
 
 /** The `*.module.ts` in a folder, if there is exactly one. */
 function moduleIn(dir: string): string | undefined {
+	if (!fs.existsSync(dir)) return undefined;
 	const modules = fs.readdirSync(dir).filter((f) => f.endsWith(".module.ts"));
 	return modules.length === 1
 		? nodePath.posix.join(dir, modules[0])
 		: undefined;
-}
-
-/**
- * Find the file that declares an event class, so the handler can import
- * it: `<kebab-name>.event.ts` anywhere under `sourceRoot`.
- */
-function findEventFile(
-	eventName: string,
-	sourceRoot: string,
-	fallbackFolder: string,
-): string {
-	const file = `${anyCaseToKebabCase(eventName)}.event.ts`;
-	const found = globSync(`${sourceRoot}/**/${file}`, {
-		ignore: "**/node_modules/**",
-		posix: true,
-	});
-	if (found.length === 1) return found[0];
-	return nodePath.posix.join(fallbackFolder, file);
 }
 
 async function generateService(
@@ -275,17 +261,54 @@ async function generateService(
 	config: ExpressoConfig,
 ): Promise<void> {
 	const shape = routeShape(method);
-	const c = await prepare("service", target, method, config);
-	const u = await prepare("usecase", target, method, config);
-	const d = await prepare("dto", target, method, config);
-	const fileName = getFileNameWithoutExtension(c.file);
-	const className = freeName(
+	const project = readProject(config.sourceRoot);
+	const plan = await planFiles(
 		"service",
-		c,
+		target,
+		[method],
+		async (path) => {
+			const files = await Promise.all(
+				["service", "usecase", "dto"].map((part) =>
+					prepare(part, path, method, config),
+				),
+			);
+			const [first] = files;
+			const names = [
+				freeName(project, {
+					out: first,
+					writes: files.map((one) => one.outputPath),
+					declares: declaredBy("service"),
+				}),
+			];
+			// The module: the feature's own, created on first use.
+			// A feature folder that has one module already keeps it.
+			const moduleFile =
+				(await getNameWithScaffoldPattern(first.moduleName)) ??
+				first.moduleName;
+			const folder = moduleFolder(
+				first.outputPath,
+				moduleFile,
+				config.sourceRoot,
+			);
+			const modulePath =
+				moduleIn(folder) ??
+				nodePath.posix.join(folder, `${moduleFile}.module.ts`);
+			if (!fs.existsSync(modulePath))
+				names.push(
+					freeName(project, {
+						out: { className: first.moduleName, path: "" },
+						writes: [modulePath],
+						declares: declaredBy("module"),
+					}),
+				);
+			return { files, names, modulePath };
+		},
 		config.sourceRoot,
-		[c.outputPath, u.outputPath, d.outputPath],
-		declaredBy("service"),
 	);
+	const { modulePath } = plan;
+	const [c, u, d] = plan.files;
+	const fileName = getFileNameWithoutExtension(c.file);
+	const className = plan.names[0].name;
 	const data = {
 		...shape,
 		method: shape.decorator,
@@ -315,14 +338,6 @@ async function generateService(
 	await printGenerateSuccess("usecase", u.outputPath);
 	await printGenerateSuccess("dto", d.outputPath);
 
-	// The module: the feature's own, created on first use.
-	// A feature folder that has one module already keeps it.
-	const moduleFile =
-		(await getNameWithScaffoldPattern(c.moduleName)) ?? c.moduleName;
-	const folder = moduleFolder(c.outputPath, moduleFile, config.sourceRoot);
-	const modulePath =
-		moduleIn(folder) ??
-		nodePath.posix.join(folder, `${moduleFile}.module.ts`);
 	const moduleName = `${anyCaseToPascalCase(c.moduleName)}Module`;
 	const controllerName = `${className}Controller`;
 
@@ -375,14 +390,40 @@ export async function v5Process(
 		return target;
 	}
 
-	const f = await prepare(schematic, target, method, config);
-	const name = freeName(
+	const project = readProject(config.sourceRoot);
+	const event =
+		schematic === "handler"
+			? await eventClass(project, options.event, true, (path) =>
+					prepare("event", path, method, config),
+				)
+			: undefined;
+	const plan = await planFiles(
 		schematic,
-		f,
+		target,
+		[method, ...handlerOptions(schematic, options)],
+		async (path) => {
+			const file = await prepare(schematic, path, method, config);
+			const named = freeName(project, {
+				// Others refer to an event and a module by the name given.
+				out:
+					schematic === "module"
+						? {
+								className: file.moduleName || file.className,
+								path: "",
+							}
+						: keepsName(schematic)
+							? { className: file.className, path: "" }
+							: file,
+				writes: [file.outputPath],
+				declares: declaredBy(schematic),
+				imports: event ? ["EventHandler", event.name] : [],
+			});
+			return { files: [file], names: [named] };
+		},
 		config.sourceRoot,
-		[f.outputPath],
-		declaredBy(schematic),
 	);
+	const [f] = plan.files;
+	const { name } = plan.names[0];
 	const write = (template: string, data: Record<string, string | boolean>) =>
 		writeTemplate({
 			outputPath: f.outputPath,
@@ -411,7 +452,7 @@ export async function v5Process(
 			break;
 		case "module":
 			write("module.tpl", {
-				moduleName: anyCaseToPascalCase(f.moduleName || name),
+				moduleName: name,
 			});
 			break;
 		case "interceptor":
@@ -420,27 +461,14 @@ export async function v5Process(
 		case "event":
 			write("event.tpl", { className: name });
 			break;
-		case "handler": {
-			const eventName = anyCaseToPascalCase(options.event ?? "MyEvent");
-			const eventFile = findEventFile(
-				eventName,
-				config.sourceRoot,
-				nodePath.posix.join(config.sourceRoot, V5_FOLDERS.event),
-			);
+		case "handler":
 			write("handler.tpl", {
 				className: name,
-				eventName,
-				eventPath: relativeImport(f.outputPath, eventFile),
+				eventName: event!.name,
+				eventPath: relativeImport(f.outputPath, event!.file),
 				priority: String(options.priority ?? 10),
 			});
-			if (!fs.existsSync(eventFile)) {
-				printWarning(
-					`${eventFile} does not exist yet: expressots g ev ${anyCaseToKebabCase(eventName)}`,
-					"handler",
-				);
-			}
 			break;
-		}
 		case "guard":
 			write("guard.tpl", {
 				guardName: `${anyCaseToCamelCase(name)}Guard`,
@@ -462,7 +490,7 @@ export async function v5Process(
 	}
 	if (schematic === "module") {
 		printByHand(nodePath.posix.join(config.sourceRoot, "app.ts"), [
-			`createApp([..., ${anyCaseToPascalCase(f.moduleName || name)}Module], ...)`,
+			`createApp([..., ${name}Module], ...)`,
 		]);
 	}
 

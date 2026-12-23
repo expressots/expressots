@@ -18,13 +18,28 @@ import {
 	getFileNameWithoutExtension,
 	getHttpMethod,
 	getNameWithScaffoldPattern,
+	checkPathStyle,
 	PathStyle,
-	validateAndPrepareFile,
+	resolveFile,
+	schematicFolder,
 	writeTemplate,
 } from "./command-utils";
-import { freeName } from "./free-name";
+import { eventClass } from "./event-class";
+import {
+	keepsName,
+	freeName,
+	type Named,
+	planFiles,
+	readProject,
+} from "./free-name";
+import { alsoDeclares, handlerOptions, importedBy } from "./v4-names";
 import { addControllerToModule } from "../../utils/add-controller-to-module";
 import { addModuleToContainerByPath } from "../../utils/add-module-to-container";
+import {
+	generatePathAlias,
+	updateTsconfigPaths,
+} from "../../utils/update-tsconfig-paths";
+import { relativeImport } from "../../utils/v5-wiring";
 import { ExpressoConfig } from "@expressots/shared";
 
 /**
@@ -42,10 +57,7 @@ const dtoNames = (name: string): Array<string> => [
 	`I${name}ResponseDTO`,
 ];
 
-/**
- * What a schematic declares for a name. Modules, events and configs are left
- * out: others refer to them by the name that was asked for.
- */
+/** What a schematic declares for a name. */
 const DECLARES: Record<string, (name: string) => Array<string>> = {
 	service: (name) => [
 		`${name}Controller`,
@@ -61,6 +73,7 @@ const DECLARES: Record<string, (name: string) => Array<string>> = {
 	interceptor: (name) => [`${name}Interceptor`],
 	handler: (name) => [`${name}Handler`],
 	guard: (name) => [`${name}Guard`],
+	module: (name) => [`${name}Module`],
 };
 
 /**
@@ -69,7 +82,6 @@ const DECLARES: Record<string, (name: string) => Array<string>> = {
  * @param target - Target path
  * @param method - HTTP method
  * @param expressoConfig - Expresso configuration [expressots.config.ts]
- * @param pathStyle - Path command style [sugar, nested, single]
  * @param v4Options - Additional options for v4.0 schematics
  * @returns
  */
@@ -78,35 +90,74 @@ export async function opinionatedProcess(
 	target: string,
 	method: string,
 	expressoConfig: ExpressoConfig,
-	pathStyle: string,
 	v4Options: V4Options = {},
 ): Promise<string> {
-	const f: FileOutput = await validateAndPrepareFile({
-		schematic,
-		target,
-		method,
-		expressoConfig,
-	});
-	const prepare = (part: string): Promise<FileOutput> =>
-		validateAndPrepareFile({
+	const { sourceRoot, scaffoldSchematics } = expressoConfig;
+	const resolve = (part: string, path: string): Promise<FileOutput> =>
+		resolveFile({
 			schematic: part,
-			target,
+			target: path,
 			method,
 			expressoConfig,
 		});
+	const project = readProject(sourceRoot);
+	const event =
+		schematic === "handler"
+			? await eventClass(project, v4Options.event, false, (path) =>
+					resolve("event", path),
+				)
+			: undefined;
+	const isService = schematic === "service";
 	// The files of a service share one name, so all are known before the
 	// first is written.
-	const [u, d] =
-		schematic === "service"
-			? [await prepare("usecase"), await prepare("dto")]
-			: [f, f];
-	const className = freeName(
+	const plan = await planFiles(
 		schematic,
-		f,
-		expressoConfig.sourceRoot,
-		[f, u, d].map((one) => one.outputPath),
-		DECLARES[schematic] ?? (() => []),
+		target,
+		[method, ...handlerOptions(schematic, v4Options)],
+		async (path) => {
+			const files = await Promise.all(
+				(isService
+					? ["service", "usecase", "dto", "module"]
+					: [schematic]
+				).map((part) => resolve(part, path)),
+			);
+			const writes = files.map((one) => one.outputPath);
+			const [first] = files;
+			const names = [
+				freeName(project, {
+					// A module is named after the feature, not after its file.
+					out:
+						schematic === "module"
+							? { className: first.moduleName, path: "" }
+							: keepsName(schematic)
+								? { className: first.className, path: "" }
+								: first,
+					writes,
+					declares:
+						DECLARES[schematic] ??
+						((name) =>
+							alsoDeclares(schematic, first.moduleName, name)),
+					imports: importedBy(schematic, event?.name),
+				}),
+			];
+			if (!isService) return { files, names, module: undefined };
+			const module = await serviceModule(files[3], checkPathStyle(path));
+			// A module the feature has already keeps its name.
+			if (!fs.existsSync(module.outputPath)) {
+				module.named = freeName(project, {
+					out: module,
+					writes: [module.outputPath],
+					declares: (name) => [`${name}Module`],
+					imports: importedBy("module"),
+				});
+				names.push(module.named);
+			}
+			return { files, names, module };
+		},
+		sourceRoot,
 	);
+	const [f, u, d] = plan.files;
+	const className = plan.names[0].name;
 	switch (schematic) {
 		case "service": {
 			await generateControllerService(
@@ -128,39 +179,13 @@ export async function opinionatedProcess(
 
 			await generateDTO(d.outputPath, className, d.moduleName, d.path);
 
-			const m = await prepare("module");
-
-			let moduleFile = m.file;
-			if (pathStyle === PathStyle.Sugar) {
-				moduleFile = await generateModuleServiceSugarPath(
-					f.outputPath,
-					className,
-					m.moduleName,
-					m.path,
-					m.folderToScaffold,
-				);
-			} else if (pathStyle === PathStyle.Nested) {
-				moduleFile = await generateModuleServiceNestedPath(
-					f.outputPath,
-					className,
-					m.path,
-					m.folderToScaffold,
-				);
-			} else if (pathStyle === PathStyle.Single) {
-				moduleFile = await generateModuleServiceSinglePath(
-					f.outputPath,
-					className,
-					m.moduleName,
-					m.path,
-					m.file,
-					m.folderToScaffold,
-				);
-			}
+			const module = plan.module!;
+			await writeServiceModule(module, f.outputPath, className);
 
 			await printGenerateSuccess("controller", f.file);
 			await printGenerateSuccess("usecase", f.file);
 			await printGenerateSuccess("dto", f.file);
-			await printGenerateSuccess("module", moduleFile);
+			await printGenerateSuccess("module", module.file);
 			break;
 		}
 		case "usecase":
@@ -210,7 +235,7 @@ export async function opinionatedProcess(
 			await printGenerateSuccess(schematic, f.file);
 			break;
 		case "module":
-			await generateModule(f.outputPath, className, f.moduleName, f.path);
+			await generateModule(f.outputPath, className, className, f.path);
 			await printGenerateSuccess(schematic, f.file);
 			break;
 		// NEW v4.0 schematics
@@ -230,7 +255,13 @@ export async function opinionatedProcess(
 			await generateHandler(
 				f.outputPath,
 				className,
-				v4Options.event ?? "MyEvent",
+				event!.name,
+				await eventImport(
+					f.outputPath,
+					event!.file,
+					sourceRoot,
+					schematicFolder("event", scaffoldSchematics) ?? "events",
+				),
 				v4Options.priority ?? 10,
 			);
 			await printGenerateSuccess("handler", f.file);
@@ -533,211 +564,103 @@ async function generateMiddleware(
 	});
 }
 
+/** The module a service is listed in: one for each feature. */
+type ServiceModule = {
+	file: string;
+	outputPath: string;
+	folderToScaffold: string;
+	/** The feature, and the folders that can go in front of it. */
+	className: string;
+	path: string;
+	/** The name, for a module that does not exist yet. */
+	named?: Named;
+};
+
 /**
- * Generate a module for service scaffolding with sugar path
- * @param outputPath - The output path
- * @param className - The class name
- * @param moduleName - The module name
- * @param path - The path
+ * Where the module of a service goes.
+ * - `user-create` (sugar): `user/user.module.ts`, for all of the feature
+ * - `user/create` (nested): `user.module.ts`, beside the feature's folder
+ * - `user` (single): `user/user.module.ts`, beside the controller
+ * @param m - The file of a module on its own, for the same path
+ * @param pathStyle - Path command style [sugar, nested, single]
  */
-async function generateModuleServiceSugarPath(
-	outputPathController: string,
-	className: string,
-	moduleName: string,
-	path: string,
-	folderToScaffold: string,
-): Promise<string> {
-	// The module file is named after the feature (first word), e.g. `user`, and
-	// lives at the feature root (`useCases/user/user.module.ts`), grouping all of
-	// the feature's use-cases. `moduleName` already carries the feature word.
-	const newModuleFile = await getNameWithScaffoldPattern(moduleName);
-	const newModulePath = nodePath
-		.join(folderToScaffold, path, "..")
-		.normalize();
-	const newModuleName = `${newModuleFile}.module.ts`;
-	const newModuleOutputPath = `${newModulePath}/${newModuleName}`.replace(
-		/\\/g,
-		"/",
-	);
-
-	const controllerToModule = nodePath
-		.relative(newModuleOutputPath, outputPathController)
-		.normalize()
-		.replace(/\.ts$/, "")
-		.replace(/\\/g, "/")
-		.replace(/\.\./g, ".");
-
-	const controllerFullPath = nodePath
-		.join(folderToScaffold, path, "..", newModuleName)
-		.normalize();
-
-	if (fs.existsSync(newModuleOutputPath)) {
-		await addControllerToModule(
-			controllerFullPath,
-			`${className}Controller`,
-			controllerToModule,
-		);
-		return newModuleName;
-	}
-
-	writeTemplate({
-		outputPath: newModuleOutputPath,
-		template: {
-			path: "../templates/opinionated/module-service.tpl",
-			data: {
-				className,
-				moduleName: anyCaseToPascalCase(moduleName),
-				path: controllerToModule,
-			},
-		},
-	});
-
-	// Extract folder name from folderToScaffold (e.g., "src/useCases" -> "useCases")
-	const folderName = nodePath.basename(folderToScaffold);
-	await addModuleToContainerByPath(
-		`${anyCaseToPascalCase(moduleName)}Module`,
-		newModuleOutputPath,
+async function serviceModule(
+	m: FileOutput,
+	pathStyle: PathStyle,
+): Promise<ServiceModule> {
+	const { path, folderToScaffold, moduleName } = m;
+	const isNested = pathStyle === PathStyle.Nested;
+	const isSingle = pathStyle === PathStyle.Single;
+	const className = isNested ? nodePath.basename(path, "/") : moduleName;
+	const name = isNested
+		? className
+		: isSingle
+			? await extractFirstWord(m.file)
+			: await getNameWithScaffoldPattern(moduleName);
+	const file = `${name}.module.ts`;
+	const folder = nodePath.join(folderToScaffold, path, isSingle ? "" : "..");
+	return {
+		file,
+		outputPath: nodePath.join(folder, file).replace(/\\/g, "/"),
 		folderToScaffold,
-		folderName,
-	);
-
-	return newModuleName;
+		className,
+		path: isNested ? path : "",
+	};
 }
 
-/**
- * Generate a module for service scaffolding with single path
- * @param outputPath - The output path
- * @param className - The class name
- * @param moduleName - The module name
- * @param path - The path
- */
-async function generateModuleServiceSinglePath(
-	outputPathController: string,
+/** List a service's controller in its module, which is created on first use. */
+async function writeServiceModule(
+	module: ServiceModule,
+	controllerFile: string,
 	className: string,
-	moduleName: string,
-	path: string,
-	file: string,
-	folderToScaffold: string,
-): Promise<string> {
-	const newModuleFile = await extractFirstWord(file);
-	const newModulePath = nodePath.join(folderToScaffold, path).normalize();
-	const newModuleName = `${newModuleFile}.module.ts`;
-	const newModuleOutputPath = `${newModulePath}/${newModuleName}`.replace(
-		/\\/g,
-		"/",
-	);
-
-	const controllerToModule = nodePath
-		.relative(newModuleOutputPath, outputPathController)
-		.normalize()
-		.replace(/\.ts$/, "")
-		.replace(/\\/g, "/")
-		.replace(/\.\./g, ".");
-
-	const controllerFullPath = nodePath
-		.join(folderToScaffold, path, "..", newModuleName)
-		.normalize();
-
-	if (fs.existsSync(newModuleOutputPath)) {
+): Promise<void> {
+	const { outputPath, folderToScaffold, named } = module;
+	const controllerPath = relativeImport(outputPath, controllerFile);
+	if (!named) {
 		await addControllerToModule(
-			controllerFullPath,
+			outputPath,
 			`${className}Controller`,
-			controllerToModule,
+			controllerPath,
 		);
-		return newModuleName;
+		return;
 	}
 
 	writeTemplate({
-		outputPath: newModuleOutputPath,
+		outputPath,
 		template: {
 			path: "../templates/opinionated/module-service.tpl",
 			data: {
 				className,
-				moduleName: anyCaseToPascalCase(moduleName),
-				path: controllerToModule,
+				moduleName: named.name,
+				path: controllerPath,
 			},
 		},
 	});
 
-	// Extract folder name from folderToScaffold (e.g., "src/useCases" -> "useCases")
-	const folderName = nodePath.basename(folderToScaffold);
 	await addModuleToContainerByPath(
-		`${anyCaseToPascalCase(moduleName)}Module`,
-		newModuleOutputPath,
+		`${named.name}Module`,
+		outputPath,
 		folderToScaffold,
-		folderName,
+		// The folder's name, `useCases` for `src/useCases`.
+		nodePath.basename(folderToScaffold),
 	);
-
-	return newModuleName;
 }
 
-/**
- * Generate a module for service scaffolding with nested path
- * @param outputPathController
- * @param className
- * @param path
- * @param folderToScaffold
- * @returns
- */
-async function generateModuleServiceNestedPath(
-	outputPathController: string,
-	className: string,
-	path: string,
-	folderToScaffold: string,
+/** How a handler imports its event: by the alias of the events' folder. */
+async function eventImport(
+	handlerFile: string,
+	eventFile: string,
+	sourceRoot: string,
+	folder: string,
 ): Promise<string> {
-	const moduleFileName = nodePath.basename(path, "/");
-	const newModulePath = nodePath
-		.join(folderToScaffold, path, "..")
-		.normalize();
-
-	const newModuleName = `${moduleFileName}.module.ts`;
-	const newModuleOutputPath = `${newModulePath}/${newModuleName}`.replace(
-		/\\/g,
-		"/",
+	const inFolder = nodePath.posix.relative(
+		nodePath.posix.join(sourceRoot, folder),
+		eventFile,
 	);
-
-	const controllerToModule = nodePath
-		.relative(newModuleOutputPath, outputPathController)
-		.normalize()
-		.replace(/\.ts$/, "")
-		.replace(/\\/g, "/")
-		.replace(/\.\./g, ".");
-
-	const controllerFullPath = nodePath
-		.join(folderToScaffold, path, "..", newModuleName)
-		.normalize();
-
-	if (fs.existsSync(newModuleOutputPath)) {
-		await addControllerToModule(
-			controllerFullPath,
-			`${className}Controller`,
-			controllerToModule,
-		);
-		return newModuleName;
-	}
-
-	writeTemplate({
-		outputPath: newModuleOutputPath,
-		template: {
-			path: "../templates/opinionated/module-service.tpl",
-			data: {
-				className,
-				moduleName: anyCaseToPascalCase(moduleFileName),
-				path: controllerToModule,
-			},
-		},
-	});
-
-	// Extract folder name from folderToScaffold (e.g., "src/useCases" -> "useCases")
-	const folderName = nodePath.basename(folderToScaffold);
-	await addModuleToContainerByPath(
-		`${anyCaseToPascalCase(moduleFileName)}Module`,
-		newModuleOutputPath,
-		folderToScaffold,
-		folderName,
-	);
-
-	return newModuleName;
+	if (inFolder.startsWith(".."))
+		return relativeImport(handlerFile, eventFile);
+	await updateTsconfigPaths(folder, sourceRoot);
+	return `${generatePathAlias(folder)}/${inFolder.replace(/\.ts$/, "")}`;
 }
 
 /**
@@ -813,6 +736,7 @@ async function generateHandler(
 	outputPath: string,
 	className: string,
 	eventName: string,
+	eventPath: string,
 	priority: number,
 ): Promise<void> {
 	writeTemplate({
@@ -821,8 +745,8 @@ async function generateHandler(
 			path: "../templates/opinionated/handler.tpl",
 			data: {
 				className: anyCaseToPascalCase(className),
-				eventName: anyCaseToPascalCase(eventName),
-				eventPath: `@events/${anyCaseToKebabCase(eventName)}.event`,
+				eventName,
+				eventPath,
 				priority: priority.toString(),
 			},
 		},
