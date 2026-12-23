@@ -136,7 +136,7 @@ return new Response(null, {
 });
 ```
 
-- **It does not sign or encrypt:** whoever has the cookie can read and change it. For a session use `@expressots/auth`, or put only a random id in the cookie (`crypto.randomUUID()`), keep the rest on the server and look it up in your `Authenticator`.
+- **It does not sign or encrypt:** whoever has the cookie can read and change it. For a session, put only a random id in the cookie (`crypto.randomUUID()`), keep the rest on the server and look it up in your `Authenticator`.
 - **What a browser would drop in silence is an error here** (EXP4006, with the fix and never the value): a name that is no token, more than 4096 bytes, `sameSite: "none"` or `partitioned` without `secure`, a broken `__Host-` or `__Secure-` rule.
 - **`Secure` on `http://localhost`:** Chrome and Firefox accept it there; Safari may not, and none does on another plain-HTTP address. Develop over HTTPS, or make it a variable that is on unless set: `COOKIE_SECURE: z.stringbool().default(true)` in `defineEnv()`, `COOKIE_SECURE=false` in your own `.env`, and `cookie(name, value, { secure: env.COOKIE_SECURE })`. Nothing turns it off by itself.
 

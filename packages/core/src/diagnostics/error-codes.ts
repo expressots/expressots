@@ -78,7 +78,7 @@ export const frameworkErrorCodes = {
   EXP1011: {
     title: "Sign-in is not configured",
     summary:
-      "createAuth() from @expressots/auth is missing a secret or was given a setting it cannot use, so the application does not start.",
+      "The sign-in is missing a secret or was given a setting it cannot use, so the application does not start.",
     preview: true,
   },
   EXP2001: {
