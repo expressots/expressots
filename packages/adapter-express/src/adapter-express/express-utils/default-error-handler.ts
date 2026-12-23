@@ -13,6 +13,8 @@ import {
   problemFromError,
   problemInstance,
   sendProblem,
+  setRefusalHeaders,
+  statusOfError,
   type Logger,
 } from "@expressots/core";
 
@@ -36,8 +38,8 @@ function inProduction(req: Request): boolean {
  * logged through the framework's logger, so it reaches the log in the
  * log's own format.
  *
- * In production it does nothing and Express answers as before. That
- * default changes in 5.0.0.
+ * In production Express answers as before, with the headers of a refusal
+ * added to a 401 and a 403. That default changes in 5.0.0.
  *
  * @param logger - Where an unexpected error is logged.
  * @param options - What differs between the two kinds of application:
@@ -55,6 +57,7 @@ export function createDefaultErrorHandler(
 
   return (error: unknown, req: Request, res: Response, next: NextFunction): void => {
     if (res.headersSent || inProduction(req)) {
+      setRefusalHeaders(res, statusOfError(error));
       next(error);
       return;
     }
