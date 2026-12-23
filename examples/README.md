@@ -37,13 +37,13 @@ See **[CATALOG.md](./CATALOG.md)** for the full list of 16 examples mapped to do
 
 16 needs `@expressots/auth`, which is not on npm yet: [its README](./16-oauth-sign-in/README.md#run-it) says how to run it from a checkout.
 
-**Version pin:** `@expressots/*@4.0.0`
+The `package.json` of each example pins the `@expressots/*` release it runs on, and every release updates it.
 
 ## Quick start
 
 ```bash
-git clone https://github.com/expressots/examples.git
-cd examples/01-starter-api
+git clone https://github.com/expressots/expressots.git
+cd expressots/examples/01-starter-api
 npm install
 cp .env.example .env
 npm run dev

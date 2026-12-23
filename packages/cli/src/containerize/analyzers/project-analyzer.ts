@@ -9,6 +9,8 @@ import {
 
 export interface ProjectAnalysis {
 	nodeVersion: string;
+	/** Whether `engines.node` allows every later version too, or is not there. */
+	allowsNewerNode?: boolean;
 	packageManager: "npm" | "pnpm" | "yarn" | "bun";
 	dependencies: string[];
 	devDependencies: string[];
@@ -67,6 +69,9 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 	// valid Docker tag, so we extract the major version. Falls back to the
 	// CLI host's major version when `engines.node` is absent.
 	const nodeVersion = resolveNodeMajor(packageJson.engines?.node);
+	const allowsNewerNode = /^\s*(>=?\s*v?[\d.]+|\*)?\s*$/.test(
+		packageJson.engines?.node ?? "",
+	);
 
 	// Detect package manager and related toolchain metadata
 	const packageManager = detectPackageManager(cwd);
@@ -147,6 +152,7 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 
 	return {
 		nodeVersion,
+		allowsNewerNode,
 		packageManager,
 		dependencies,
 		devDependencies,

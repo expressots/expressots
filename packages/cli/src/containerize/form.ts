@@ -23,7 +23,8 @@ import {
 	type CIPlatform,
 	type CIStrategy,
 } from "./generators/ci-generator";
-import type { WrittenFile } from "./generators/write-file";
+import { getPresetConfig } from "./presets/preset-registry";
+import { printOutcome, type WrittenFile } from "../utils/write-file";
 import { shouldCopyEnvFiles } from "./analyzers/bootstrap-analyzer";
 
 type ContainerizeOptions = {
@@ -107,9 +108,9 @@ export const containerizeProject = async (
 				...addDockerScripts(analysis.packageManager, options.force),
 			);
 		}
-		printOutcome(files);
+		printOutcome(files, "Container configuration", "containerize");
 		if (files.some(({ result }) => result !== "kept")) {
-			printNextSteps(files, analysis);
+			printNextSteps(files, options.preset, analysis);
 		}
 		stdout.write("\n");
 	} catch (error) {
@@ -121,56 +122,9 @@ export const containerizeProject = async (
 	}
 };
 
-/** Say what was written and what was kept, and how to write that again. */
-function printOutcome(files: Array<WrittenFile>): void {
-	const names = (result: WrittenFile["result"]): string =>
-		files
-			.filter((file) => file.result === result)
-			.map(({ name }) => name)
-			.join(", ");
-	const [created, replaced, kept] = [
-		names("created"),
-		names("replaced"),
-		names("kept"),
-	];
-
-	stdout.write("\n");
-	printSuccess(
-		created || replaced
-			? "Container configuration written"
-			: "Nothing to write: every file exists",
-		"containerize",
-	);
-
-	printSection("📋 Summary");
-	if (created) printBullet(`Created: ${created}`);
-	if (replaced) printBullet(`Replaced: ${replaced}`);
-	if (!kept) return;
-
-	printBullet(`Kept as they were: ${kept}`);
-	for (const old of files.filter(({ result }) => result === "kept")) {
-		const partners = files
-			.filter(
-				(file) =>
-					file.result === "created" &&
-					(file.uses?.includes(old.name) ||
-						old.uses?.includes(file.name)),
-			)
-			.map(({ name }) => name);
-		if (partners.length === 0) continue;
-		printWarning(
-			`${old.name} was kept and may not fit the new ${partners.join(", ")}: compare the ports, stages and file names in them.`,
-			"containerize",
-		);
-	}
-	printWarning(
-		"Files were kept. To write them again, and lose the changes in them, add --force.",
-		"containerize",
-	);
-}
-
 function printNextSteps(
 	files: Array<WrittenFile>,
+	preset: string,
 	analysis?: ProjectAnalysis,
 ): void {
 	const names = files.map(({ name }) => name);
@@ -188,9 +142,14 @@ function printNextSteps(
 			`Run setup: ${chalk.cyan("node docker-setup.js")}, which copies local dependencies to .docker-deps/ for the build`,
 		);
 	}
-	printBullet(
-		`Build: ${chalk.cyan(`docker build ${dockerfile === "Dockerfile" ? "" : `-f ${dockerfile} `}-t myapp .`)}`,
-	);
+	const file = dockerfile === "Dockerfile" ? "" : `-f ${dockerfile} `;
+	const { platforms } = getPresetConfig(preset);
+	printBullet(`Build: ${chalk.cyan(`docker build ${file}-t myapp .`)}`);
+	if (platforms) {
+		printBullet(
+			`Build for each platform: ${chalk.cyan(`docker buildx build --platform ${platforms} ${file}-t registry/myapp --push .`)}`,
+		);
+	}
 	if (compose) {
 		printBullet(
 			`Run: ${chalk.cyan(`docker compose ${compose === "docker-compose.yml" ? "" : `-f ${compose} `}up`)}`,

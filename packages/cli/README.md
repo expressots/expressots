@@ -131,10 +131,26 @@ project it prints the v5 API alone, and names the file that has v4's.
 are missing and leaves those that exist as they are, whatever is in them: Docker,
 Compose, Kubernetes and the pipelines of `--include-ci`. It lists both, and exits
 with 0 also when there was nothing to write. `--force` writes all of them again, and
-your changes in them are lost.
+your changes in them are lost. `expressots cicd` and `expressots migrate`, with
+`init` or `generate`, treat their files in the same way.
+
+`--preset` changes the image of production and staging:
+
+| Preset         | What the image has                                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `standard`     | Two stages, a user without rights, a health check                                                                      |
+| `minimal`      | Node without npm, and dependencies without type declarations and source maps                                           |
+| `secure`       | No npm, and files the app cannot change; Compose and Kubernetes let it write to `/tmp` alone and take its capabilities |
+| `fast-startup` | The dependencies compiled already. It needs Node 22: a project whose `engines.node` allows it (`>=20`) gets that image |
+| `multi-arch`   | ARM64 and x86_64, with the `docker buildx` command it prints; the GitHub pipeline builds both                          |
+| `dev`          | One Debian stage with the build tools                                                                                  |
 
 - With `--env development` it writes the development files alone. The production
   `Dockerfile` comes with them for `kubernetes` and `--include-ci`, which use it.
+- With `--env staging` it writes `Dockerfile.staging`, which its Compose file and the
+  pipelines build.
+- `--include-security-scans=false`, or `--ci-strategy basic`, leaves the scans out of
+  the pipelines.
 - When a file is kept and one that belongs to it is new, such as a compose file and
   its Dockerfile, it says that they may not fit. It merges nothing.
 - A project with local packages (`file:`) gets `docker:setup` in its `package.json`,
@@ -153,8 +169,19 @@ lacks, replaces no file, and lists what it created and kept; `container-dev`
 exits with 1 and names the command that creates them.
 
 In a project with local packages (`file:` or `link:`), `dev -c` runs its
-`docker-setup.js` before the first build, which makes `package.docker.json` and
-`.docker-deps`. It runs no script that is a link out of the project's folder.
+`docker-setup.js` before the first build and with every `-b`. The script makes
+`package.docker.json` and `.docker-deps`, from tarballs and from folders: of a folder
+it packs everything, also what git ignores, but `node_modules` and `.env` files. `dev`
+runs no script that is a link out of the project's folder.
+
+### Checking a Dockerfile or an image
+
+`expressots profile container` scores a Dockerfile (`-f`), `report` gives the same as
+`--format json|html` too, to `--output <file>`, `optimize` suggests changes, and
+`image <name>` reads a built image. `--include-security=false` and
+`--include-size=false` leave those findings out, and out of the score; for an image,
+the `trivy` scan and the size. `--severity` is the least severe finding that
+`container` and `report` show.
 
 ### OpenAPI
 

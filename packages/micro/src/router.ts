@@ -21,10 +21,6 @@ export interface CompiledPath {
 const PARAM = /:([A-Za-z_$][\w$]*)/g;
 const NAME = /^[A-Za-z_$][\w$]*$/;
 
-function escape(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /**
  * Join a prefix and a path into one path with a leading slash and no
  * trailing one (the root stays `/`).
@@ -62,21 +58,18 @@ export function compilePath(path: string): CompiledPath {
       return;
     }
 
-    let pattern = "";
-    let last = 0;
-    for (const match of segment.matchAll(PARAM)) {
-      const start = match.index ?? 0;
-      pattern += escape(segment.slice(last, start)) + "([^/]+?)";
-      keys.push(match[1]);
-      last = start + match[0].length;
-    }
-    const rest = segment.slice(last);
-    if (rest.includes(":")) {
+    // Text and parameter names by turns, from text to text.
+    const parts = segment.split(PARAM);
+    if (parts.at(-1)!.includes(":")) {
       throw new Error(
         `Route "${path}": "${segment}" has a ":" that does not start a parameter name.`,
       );
     }
-    source += "/" + pattern + escape(rest);
+    source += "/";
+    parts.forEach((part, at) => {
+      if (at % 2) keys.push(part);
+      source += at % 2 ? "([^/]+?)" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    });
   });
 
   return { path, keys, regex: new RegExp(`^${source}/?$`, "i") };
@@ -124,19 +117,18 @@ export interface RouteSuggestion {
   reason: string;
 }
 
+/** The edits between two texts, counted in one row that each letter of `a` rewrites. */
 function levenshtein(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
+  const row = [...Array(b.length + 1).keys()];
+  for (const letter of a) {
+    let diagonal = row[0]++;
     for (let j = 1; j <= b.length; j++) {
-      current[j] =
-        a[i - 1] === b[j - 1]
-          ? previous[j - 1]
-          : 1 + Math.min(previous[j], current[j - 1], previous[j - 1]);
+      const above = row[j];
+      row[j] = letter === b[j - 1] ? diagonal : 1 + Math.min(diagonal, above, row[j - 1]);
+      diagonal = above;
     }
-    previous = current;
   }
-  return previous[b.length];
+  return row[b.length];
 }
 
 /** A path with its parameters and ids replaced, so `/users/7` and `/users/:id` compare equal. */
@@ -159,41 +151,37 @@ export function suggestRoutes(
 ): Array<RouteSuggestion> {
   const requested = normalize(pathname);
   const found: Array<RouteSuggestion> = [];
-  const seen = new Set<string>();
-  const suggest = (path: string, own: string, similarity: number, reason: string): void => {
-    found.push({ method: own, path, similarity, reason });
-  };
-
-  for (const { method: own, path } of routes) {
-    const candidate = normalize(path);
-    const longest = Math.max(requested.length, candidate.length);
-    const similarity = longest === 0 ? 1 : 1 - levenshtein(requested, candidate) / longest;
-    if (similarity < 0.3) continue;
-    seen.add(`${own} ${path}`);
-    suggest(
-      path,
-      own,
-      Math.round(similarity * 100),
-      candidate === requested && own !== method
-        ? `Route exists but method is ${own} (you used ${method})`
-        : similarity >= 0.8
-          ? "Very similar route"
-          : similarity >= 0.6
-            ? "Similar route"
-            : path.startsWith(pathname)
-              ? "Route starts with this path"
-              : "Possible match",
-    );
-  }
-
-  found.sort((a, b) => b.similarity - a.similarity);
-
+  // Too different to be close, but below the path that was asked for: these come last.
+  const below: Array<RouteSuggestion> = [];
   const prefix = pathname.replace(/\/$/, "") || "/";
   for (const { method: own, path } of routes) {
-    if (!seen.has(`${own} ${path}`) && path.startsWith(prefix))
-      suggest(path, own, 50, "Route starts with this path");
+    const candidate = normalize(path);
+    // Never a division by 0: a normalized path has at least its "/".
+    const similarity =
+      1 - levenshtein(requested, candidate) / Math.max(requested.length, candidate.length);
+    const startsWith = "Route starts with this path";
+    if (similarity >= 0.3) {
+      found.push({
+        method: own,
+        path,
+        similarity: Math.round(similarity * 100),
+        reason:
+          candidate === requested && own !== method
+            ? `Route exists but method is ${own} (you used ${method})`
+            : similarity >= 0.8
+              ? "Very similar route"
+              : similarity >= 0.6
+                ? "Similar route"
+                : path.startsWith(pathname)
+                  ? startsWith
+                  : "Possible match",
+      });
+    } else if (path.startsWith(prefix)) {
+      below.push({ method: own, path, similarity: 50, reason: startsWith });
+    }
   }
-  return found.slice(0, 3);
+  found.sort((a, b) => b.similarity - a.similarity);
+  return [...found, ...below].slice(0, 3);
 }
 
 /** The methods a route can have; HEAD is answered by GET routes. */

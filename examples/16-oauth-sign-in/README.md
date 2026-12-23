@@ -1,6 +1,6 @@
 # 16 - OAuth sign-in
 
-Sign in with Google and GitHub on the ExpressoTS **v5 preview**, with [`@expressots/auth`](../../packages/auth/README.md). That package is **not on npm yet**, so `npm install` in this folder fails: run it from a checkout, as below.
+Sign in with Google and GitHub on the ExpressoTS **v5 preview**, with [`@expressots/auth`](../../packages/auth/README.md). That package is **not on npm yet**: `package.json` asks for `workspace:*`, the one in this checkout, and `npm install` in this folder stops there. Run the example as below.
 
 ## Run it
 

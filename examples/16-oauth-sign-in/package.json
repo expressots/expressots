@@ -16,7 +16,7 @@
         "test": "jest"
     },
     "dependencies": {
-        "@expressots/auth": "4.5.2",
+        "@expressots/auth": "workspace:*",
         "@expressots/core": "4.6.0",
         "@expressots/micro": "4.6.0"
     },

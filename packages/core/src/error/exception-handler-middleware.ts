@@ -9,6 +9,8 @@ import type {
   IHttpContext,
 } from "./exception-filter.interface.js";
 import { AppError, StatusCode } from "./index.js";
+import { GlobalExceptionFilter } from "./filters/global-exception.filter.js";
+import { setRefusalHeaders, statusOfError } from "./problem.js";
 import { EXCEPTION_FILTER_METADATA_KEY } from "./exception-filter-constants.js";
 import {
   getErrorHints,
@@ -34,6 +36,34 @@ export type ExceptionFallback = (
 
 /** A filter class, as `@UseFilters()` takes it. */
 type FilterConstructor = new (...args: Array<unknown>) => IExceptionFilter;
+
+/** A filter to ask, and the class it is known by. */
+interface FoundFilter {
+  filter: IExceptionFilter;
+  type?: unknown;
+}
+
+/**
+ * Whether middleware refused the request with a message for the client, as
+ * the body parser does with broken JSON: a 4xx error marked `expose`. The
+ * status alone is not enough: the error of an HTTP client carries the one
+ * another server answered with.
+ */
+function isRefusedRequest(error: unknown): boolean {
+  return (
+    (error as { expose?: unknown } | null | undefined)?.expose === true &&
+    statusOfError(error) < 500
+  );
+}
+
+/** `String(value)`, for a value that may refuse to become one. */
+function textOf(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return `a thrown ${typeof value}`;
+  }
+}
 
 /** The rank of a filter that catches everything: after every named type. */
 const CATCHES_ALL = Number.MAX_SAFE_INTEGER;
@@ -159,7 +189,7 @@ export class ExceptionHandlerMiddleware {
     if (!(req as any).__expressotsFlowError) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (req as any).__expressotsFlowError =
-        error instanceof Error ? error : new Error(String(error));
+        error instanceof Error ? error : new Error(textOf(error));
     }
 
     // Build exception context
@@ -256,37 +286,28 @@ export class ExceptionHandlerMiddleware {
       }
     }
 
-    // Get route-specific filters (method-level, then controller-level)
-    const routeFilters = this.getRouteFilters(req, error);
-
-    // Get exception-type filters from registry
-    let exceptionFilters: Array<IExceptionFilter> = [];
-    if (this.registry) {
-      exceptionFilters = this.registry.getFilters(error);
-    }
-
-    // Combine filters (route-specific first, then exception-type)
-    const allFilters = [...routeFilters, ...exceptionFilters];
-
-    if (allFilters.length > 0) {
-      // Execute filters
-      await this.executeFilters(allFilters, error, context);
-    } else {
-      // Fallback to default handler
-      this.defaultHandler(error, context);
-    }
+    await this.executeFilters(error, context, next);
   };
+
+  /**
+   * The filters that fit an error, in the order they are asked: the
+   * route's, then those the registry found.
+   */
+  private findFilters(req: Request, error: Error): Array<FoundFilter> {
+    const found = this.getRouteFilters(req, error);
+    for (const filter of this.registry?.getFilters(error) ?? []) {
+      found.push({ filter, type: this.registry?.classOf?.(filter) });
+    }
+    return found;
+  }
 
   /**
    * Get the route's exception filters that fit the error: those of the
    * method (highest priority), then those of the controller. A filter
    * whose `@Catch()` does not name the error is left out.
    */
-  private getRouteFilters(
-    req: Request,
-    exception: Error,
-  ): Array<IExceptionFilter> {
-    const filters: Array<IExceptionFilter> = [];
+  private getRouteFilters(req: Request, exception: Error): Array<FoundFilter> {
+    const filters: Array<FoundFilter> = [];
 
     if (!this.container) {
       return filters;
@@ -350,7 +371,7 @@ export class ExceptionHandlerMiddleware {
           try {
             const filterInstance = this.instantiateFilter(FilterClass);
             if (filterInstance) {
-              filters.push(filterInstance);
+              filters.push({ filter: filterInstance, type: FilterClass });
             }
           } catch (error) {
             // Could not instantiate filter
@@ -377,10 +398,7 @@ export class ExceptionHandlerMiddleware {
           try {
             const filterInstance = this.instantiateFilter(FilterClass);
             if (filterInstance) {
-              // Only add if not already added (avoid duplicates)
-              if (!filters.some((f) => f.constructor === FilterClass)) {
-                filters.push(filterInstance);
-              }
+              filters.push({ filter: filterInstance, type: FilterClass });
             }
           } catch (error) {
             // Could not instantiate filter
@@ -457,14 +475,50 @@ export class ExceptionHandlerMiddleware {
   }
 
   /**
-   * Execute exception filters in order
+   * Ask the filters in order, each once, until one has answered.
+   *
+   * `context.next()` leaves the error to the next filter, as sending
+   * nothing does. Given another error, it goes on with that one: the
+   * filters that fit it are asked, less those already asked.
    */
   private async executeFilters(
-    filters: Array<IExceptionFilter>,
-    exception: Error,
+    error: Error,
     context: ExceptionContext,
+    next: NextFunction,
   ): Promise<void> {
-    for (const filter of filters) {
+    const { request, response } = context;
+    let exception = error;
+
+    // Express's own `next(error)` would answer the request here and now,
+    // while the next filter is asked, and the two answers end in a closed
+    // connection. It is right for one case only: half an answer is out,
+    // and Express has to end it.
+    context.next = ((passed?: Error) => {
+      if (response.writableEnded) return;
+      if (response.headersSent) next(passed);
+      else if (passed) exception = passed;
+    }) as NextFunction;
+
+    const asked = new Set<unknown>();
+    let filters = this.findFilters(request, exception);
+    for (let i = 0; i < filters.length; i++) {
+      const { filter, type } = filters[i];
+      if (asked.has(filter) || (type && asked.has(type))) continue;
+      asked.add(filter);
+      if (type) asked.add(type);
+
+      // With problem documents on, a request that middleware refused keeps
+      // its status. The framework's catch-all filter answers 500 to all.
+      if (
+        this.fallback &&
+        filter.constructor === GlobalExceptionFilter &&
+        isRefusedRequest(exception)
+      ) {
+        this.fallback(exception, request, response, next);
+        return;
+      }
+
+      const current = exception;
       try {
         await filter.catch(exception, context);
         // If filter handled the exception (response sent), stop processing
@@ -475,25 +529,34 @@ export class ExceptionHandlerMiddleware {
         // Log filter error but continue to next filter
         if (this.logger) {
           this.logger.error(
-            `Exception filter ${filter.constructor.name} threw an error: ${filterError}`,
+            `Exception filter ${filter.constructor.name} threw an error: ${textOf(filterError)}`,
             "exception-handler",
           );
         } else {
           console.error(`Exception filter error:`, filterError);
         }
       }
+
+      if (exception !== current) {
+        filters = this.findFilters(request, exception);
+        i = -1;
+      }
     }
 
     // If no filter handled it, use default
     if (!context.response.headersSent) {
-      this.defaultHandler(exception, context);
+      this.defaultHandler(exception, context, next);
     }
   }
 
   /**
    * Default error handler (fallback)
    */
-  private defaultHandler(exception: Error, context: ExceptionContext): void {
+  private defaultHandler(
+    exception: Error,
+    context: ExceptionContext,
+    next: NextFunction,
+  ): void {
     if (context.response.headersSent) {
       return;
     }
@@ -540,7 +603,7 @@ export class ExceptionHandlerMiddleware {
     }
 
     if (this.fallback) {
-      this.fallback(exception, context.request, context.response, context.next);
+      this.fallback(exception, context.request, context.response, next);
       return;
     }
 
@@ -555,6 +618,7 @@ export class ExceptionHandlerMiddleware {
         responseBody.stack = exception.stack;
       }
 
+      setRefusalHeaders(context.response, exception.statusCode);
       context.response.status(exception.statusCode).json(responseBody);
     } else {
       const responseBody: Record<string, unknown> = {
@@ -563,7 +627,7 @@ export class ExceptionHandlerMiddleware {
       };
 
       // Include stack trace if showStackTrace is enabled
-      if (this.showStackTrace && exception.stack) {
+      if (this.showStackTrace && exception?.stack) {
         responseBody.stack = exception.stack;
       }
 

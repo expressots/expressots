@@ -43,12 +43,18 @@ curl -s http://localhost:3000/api/users
 ## Tests
 
 ```bash
-# Skips integration tests without DATABASE_URL
+# Needs the generated client, and no database: builds the application, and
+# skips the integration test without DATABASE_URL
+npx prisma generate
 npm test
 
 # Against the migrated database above
 DATABASE_URL="$(grep '^DATABASE_URL=' .env | cut -d= -f2-)" npm run test:integration
 ```
+
+## The provider
+
+`PrismaProvider` holds the client in a field, `client`, and does not extend `PrismaClient`: the container creates a class only when its base class is `@injectable()` too, and the generated client is not. A repository calls `this.prisma.client.user`.
 
 ## Prisma commands
 

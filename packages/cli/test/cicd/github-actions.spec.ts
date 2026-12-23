@@ -11,22 +11,6 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-jest.mock("../../src/cicd/generators/template-loader", () => {
-	const actual = jest.requireActual(
-		"../../src/cicd/generators/template-loader",
-	);
-	return {
-		...actual,
-		loadCICDTemplate: async (
-			_platform: string,
-			_strategy: string,
-			options: unknown,
-			fallback: (opts: unknown) => string,
-		) => ({ content: fallback(options), source: "embedded" }),
-		logTemplateSource: jest.fn(),
-	};
-});
-
 import { generateGitHubActions } from "../../src/cicd/generators/github-actions";
 
 let tmpDir: string;

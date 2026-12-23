@@ -35,6 +35,9 @@ export class App extends AppExpress {
             this.Middleware,
             JwtAuthProvider,
         );
+
+        // A refusal is answered as application/problem+json (RFC 9457).
+        this.Middleware.setErrorHandler({ problemJson: true });
     }
 
     async postServerInitialization(): Promise<void> {}

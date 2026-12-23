@@ -789,10 +789,12 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 		console.log(chalk.gray("   (Bootstrap analysis skipped)"));
 	}
 
-	// Step 2: Before the first build, run the docker-setup.js of a project with
-	// local packages. It makes package.docker.json and .docker-deps.
+	// Step 2: Before the first build and every --build, run the docker-setup.js
+	// of a project with local packages, so that no image has an old copy. It
+	// makes package.docker.json and .docker-deps.
 	if (localPackages && existsSync(dockerSetupFile)) {
 		const needsSetup =
+			options.build ||
 			!existsSync(packageDockerJson) ||
 			!existsSync(dockerDepsDir) ||
 			isDirEmpty(dockerDepsDir);
@@ -826,7 +828,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 				);
 				console.log(
 					chalk.gray(
-						"   Fix the cause above, or see it again with: node docker-setup.js. Delete the script if your Dockerfile.development needs neither package.docker.json nor .docker-deps.",
+						"   Fix the cause above, or see it again with: node docker-setup.js. If an older CLI wrote the script, delete it and run: expressots containerize docker development. Delete the script if your Dockerfile.development needs neither package.docker.json nor .docker-deps.",
 					),
 				);
 				process.exitCode = 1;

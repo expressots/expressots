@@ -54,6 +54,14 @@ export interface Metrics {
 	hasNonRootUser?: boolean;
 }
 
+/** Whether --include-security and --include-size leave a category in. */
+function isIncluded(category: string, options: ProfileOptions): boolean {
+	return !(
+		(!options.includeSecurity && /^security$/i.test(category)) ||
+		(!options.includeSize && /^size$/i.test(category))
+	);
+}
+
 /**
  * Profile a Dockerfile for issues and recommendations
  */
@@ -98,14 +106,18 @@ export async function profileImage(options: ProfileOptions): Promise<void> {
 	console.log(chalk.yellow(`🐳 Analyzing image: ${options.target}...\n`));
 
 	try {
-		const analysis = await analyzeImage(options.target);
+		const analysis = await analyzeImage(
+			options.target,
+			options.includeSecurity,
+		);
 
 		console.log(chalk.bold("Image Analysis:"));
-		console.log(`  Size: ${analysis.size}`);
+		if (options.includeSize) console.log(`  Size: ${analysis.size}`);
 		console.log(`  Layers: ${analysis.layers}`);
 		console.log(`  Created: ${analysis.created}`);
 		console.log(`  OS/Arch: ${analysis.os}/${analysis.architecture}`);
 
+		if (!options.includeSecurity) return;
 		if (analysis.vulnerabilities && analysis.vulnerabilities.length > 0) {
 			console.log(chalk.bold("\nVulnerabilities:"));
 			for (const vuln of analysis.vulnerabilities) {
@@ -149,7 +161,9 @@ export async function optimizeContainer(
 	}
 
 	const analysis = await analyzeDockerfile(dockerfilePath);
-	const optimizations = generateOptimizations(analysis);
+	const optimizations = generateOptimizations(analysis).filter(
+		({ category }) => isIncluded(category, options),
+	);
 
 	if (optimizations.length === 0) {
 		console.log(
@@ -237,8 +251,8 @@ function generateProfileResult(
 	analysis: DockerfileAnalysis,
 	options: ProfileOptions,
 ): ProfileResult {
-	const issues: Issue[] = [];
-	const recommendations: Recommendation[] = [];
+	let issues: Issue[] = [];
+	let recommendations: Recommendation[] = [];
 
 	// Check for security issues
 	if (!analysis.hasNonRootUser) {
@@ -332,6 +346,12 @@ function generateProfileResult(
 			fix: "Clean up downloaded files in the same RUN layer",
 		});
 	}
+
+	// What is left out does not count in the score
+	issues = issues.filter(({ category }) => isIncluded(category, options));
+	recommendations = recommendations.filter(({ category }) =>
+		isIncluded(category, options),
+	);
 
 	// Calculate score
 	let score = 100;

@@ -36,12 +36,15 @@ interface Bound {
  * @public API
  */
 export class EventEmitter {
+  declare private readonly environment?: string;
   private readonly listeners = new Map<EventClass, Array<Bound>>();
   /** Deferred runs not finished yet, handed to the runtime's `waitUntil` after a response. */
   readonly pending = new Set<Promise<void>>();
 
   /** @param environment - The application's, for what a failure logs. `createApp()` gives it. */
-  constructor(private readonly environment?: string) {}
+  constructor(environment?: string) {
+    this.environment = environment;
+  }
 
   /** @internal Subscribe a listener; `createApp()` does it at start. */
   subscribe(event: EventClass, listener: Bound): void {
