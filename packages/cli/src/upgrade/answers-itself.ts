@@ -1,14 +1,21 @@
 /**
- * Whether Express middleware of the project can end a request itself: with a
- * 404, a redirect, an error, or by never calling `next()`. Such a function may
- * keep callers out, whatever status it says it with. One that calls `next()`
- * on every way through, as a logger does, keeps nobody out.
+ * Whether Express middleware of the project can end a request without passing
+ * it on: with a 404, a redirect, an error, in itself or in what it calls, or by
+ * never calling `next()`. Such a function may keep callers out, whatever status
+ * it says it with. One that hands every request to `next()`, as a logger does,
+ * keeps nobody out.
  */
 
 import type TS from "typescript";
+import { isFromPackage, ownOf, returnsOf } from "./callees";
 import type { Project } from "./project";
+import { sendsIn } from "./sends";
+import { throwsIn } from "./throws";
 
-/** Whether some way through a handler does not call `next()`. What a package made is not read. */
+/** Lists of handlers, made from others. */
+const LISTS = /^(bind|concat|filter|flat|reverse|slice)$/;
+
+/** Whether some way through a handler ends the request. What a package made is not read, and what cannot be read counts. */
 export function answersItself(
 	p: Project,
 	handler: TS.Expression,
@@ -24,16 +31,39 @@ export function answersItself(
 	if (ts.isConditionalExpression(node))
 		return again(node.whenTrue) || again(node.whenFalse);
 	if (ts.isArrayLiteralExpression(node)) return node.elements.some(again);
+	if (ts.isSpreadElement(node)) return again(node.expression);
+	if (ts.isBinaryExpression(node))
+		return (
+			(node.operatorToken.kind !==
+				ts.SyntaxKind.AmpersandAmpersandToken &&
+				again(node.left)) ||
+			again(node.right)
+		);
+	// `isOn ? gate : undefined`
+	if (/^(undefined|null|false)$/.test(node.getText())) return false;
 	const isMade = ts.isCallExpression(node) || ts.isNewExpression(node);
 	const declared = ownOf(p, isMade ? node.expression : node);
-	// `asyncHandler(load)` of a package runs what it is given.
-	if (!declared)
+	if (!declared) {
+		const callee = isMade ? p.unwrap(node.expression) : node;
+		if (
+			isMade &&
+			ts.isPropertyAccessExpression(callee) &&
+			LISTS.test(callee.name.text)
+		)
+			return [callee.expression, ...(node.arguments ?? [])].some(
+				(one) =>
+					(one === callee.expression || isHandler(p, one)) &&
+					again(one),
+			);
+		if (!isFromPackage(p, node)) return true;
+		// `asyncHandler(load)` of a package runs what it is given.
 		return (
 			isMade &&
 			(node.arguments ?? []).some(
 				(arg) => isHandler(p, arg) && again(arg),
 			)
 		);
+	}
 	if (seen.has(declared)) return false;
 	all.add(declared);
 	if (ts.isClassLike(declared)) {
@@ -45,24 +75,19 @@ export function answersItself(
 	}
 	if (!isMade) {
 		if (ts.isVariableDeclaration(declared) || isField(p, declared))
-			return declared.initializer ? again(declared.initializer) : true;
+			return (
+				!declared.initializer ||
+				again(declared.initializer) ||
+				givenTo(p, declared).some(again)
+			);
 		if (ts.isExportAssignment(declared)) return again(declared.expression);
 		return !ts.isFunctionLike(declared) || !alwaysNext(p, declared, all);
 	}
 	// A function that makes the middleware: `tenant({ … })`.
 	const factory = p.madeBy(declared);
 	if (!ts.isFunctionLike(factory)) return true;
-	const { body, parameters } = factory as TS.FunctionLikeDeclaration;
-	if (!body) return true;
-	const made: Array<TS.Expression> = [];
-	if (!ts.isBlock(body)) made.push(body as TS.Expression);
-	else
-		p.walk(body, (one) => {
-			if (ts.isFunctionLike(one)) return false;
-			if (ts.isReturnStatement(one) && one.expression)
-				made.push(one.expression);
-			return true;
-		});
+	const { parameters } = factory as TS.FunctionLikeDeclaration;
+	const made = returnsOf(p, factory);
 	return (
 		made.length === 0 ||
 		made.some((one) => {
@@ -83,14 +108,41 @@ function isField(
 	return p.ts.isPropertyDeclaration(node) || p.ts.isPropertyAssignment(node);
 }
 
-/** Where the project declares a name, and not a package or its types. */
-function ownOf(p: Project, name: TS.Expression): TS.Declaration | undefined {
-	const declared = p.declarationOf(name);
-	return declared &&
-		p.files.includes(declared.getSourceFile()) &&
-		!declared.getSourceFile().isDeclarationFile
-		? declared
-		: undefined;
+/** What the project gives to the router in a variable: `router.use(gate)`. */
+function givenTo(p: Project, held: TS.Declaration): Array<TS.Expression> {
+	const { ts, checker } = p;
+	const { initializer } = held as TS.VariableDeclaration;
+	const made = initializer && p.unwrap(initializer);
+	if (!made || !(ts.isCallExpression(made) || ts.isNewExpression(made)))
+		return [];
+	const given: Array<TS.Expression> = [];
+	for (const file of p.files)
+		if (!file.isDeclarationFile)
+			p.walk(file, (node) => {
+				if (ts.isCallExpression(node) && isOn(p, node.expression, held))
+					given.push(
+						...node.arguments.filter((arg) => {
+							const type = checker.getTypeAtLocation(arg);
+							return (
+								ts.isArrayLiteralExpression(arg) ||
+								(type.flags & ts.TypeFlags.Any) !== 0 ||
+								type.getCallSignatures().length > 0
+							);
+						}),
+					);
+				return true;
+			});
+	return given;
+}
+
+/** `router.use`, `router.route("/a").get` */
+function isOn(p: Project, node: TS.Expression, held: TS.Declaration): boolean {
+	const { ts } = p;
+	if (!ts.isPropertyAccessExpression(node)) return false;
+	const on = p.unwrap(node.expression);
+	return ts.isCallExpression(on)
+		? isOn(p, on.expression, held)
+		: p.declarationOf(on) === held;
 }
 
 /** Whether a value looks like `(req, res, next) => …`. */
@@ -101,7 +153,7 @@ function isHandler(p: Project, node: TS.Expression): boolean {
 		.some(({ parameters }) => parameters.length === 3);
 }
 
-/** Whether every way through a function calls the `next` it is given at `at`. */
+/** Whether a function calls the `next` it is given at `at` on every way through, and sends nothing itself. */
 function alwaysNext(
 	p: Project,
 	made: TS.SignatureDeclaration,
@@ -117,6 +169,12 @@ function alwaysNext(
 	const next = checker.getSymbolAtLocation(name);
 	const isNext = (node: TS.Node): boolean =>
 		ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === next;
+
+	const [req, res] = at === 2 ? parameters.map((one) => one.name) : [];
+	/** Whether code names `next`. What it does with it is read by `calls`. */
+	const hasNext = (node: TS.Node): boolean =>
+		isNext(node) ||
+		(ts.forEachChild(node, (one) => hasNext(one) || undefined) ?? false);
 
 	/** Whether evaluating this calls `next()` for certain. */
 	const calls = (node: TS.Node | undefined): boolean => {
@@ -141,6 +199,13 @@ function alwaysNext(
 			// next(error) refuses.
 			if (isNext(callee))
 				return args.length === 0 || args[0].getText() === "undefined";
+			// `(async () => { …; next(); })()`
+			const here = p.unwrap(callee);
+			if (ts.isArrowFunction(here) || ts.isFunctionExpression(here)) {
+				const isPassed = passes(here.body);
+				isLater ||= isPassed;
+				if (isPassed) return true;
+			}
 			const method = ts.isPropertyAccessExpression(callee)
 				? callee.name.text
 				: undefined;
@@ -154,9 +219,21 @@ function alwaysNext(
 	/** `audit(req, res, next)`, `load(req, () => next())`, `setTimeout(next, 10)`. */
 	const handsOn = (call: TS.CallExpression, arg: TS.Expression): boolean => {
 		const value = p.unwrap(arg);
-		if (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
-			return passes(value.body);
+		if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) {
+			const isPassed = passes(value.body);
+			isLater ||= isPassed;
+			return isPassed;
+		}
 		if (!isNext(value)) return false;
+		const known = handed.get(call);
+		if (known !== undefined) return known;
+		const isPassed = passesNext(call, arg);
+		handed.set(call, isPassed);
+		isLater ||= isPassed;
+		return isPassed;
+	};
+	const handed = new Map<TS.Node, boolean>();
+	const passesNext = (call: TS.CallExpression, arg: TS.Expression) => {
 		const declared = ownOf(p, call.expression);
 		if (!declared) return true;
 		const other = p.madeBy(declared);
@@ -174,6 +251,36 @@ function alwaysNext(
 
 	/** Whether some way out of what is read here has not called it. */
 	let isLeft = false;
+	/** Whether the response is sent, or the connection closed, on some way. */
+	let isSent = false;
+	/** Whether something else calls `next()`, which may be after what follows. */
+	let isLater = false;
+	/** Whether a `catch` is around what is read here. */
+	let isCaught = false;
+	/** Reads what code does besides calling `next()`: an error leaves, and so does an answer. */
+	const look = (node: TS.Node | undefined, called: boolean): void => {
+		if (!node) return;
+		isSent ||= sendsIn(p, node, { req, res, within: made });
+		if (isLeft || isCaught || (called && !isLater)) return;
+		isLeft = !!throwsIn(p, node, {
+			within: made,
+			isRead: (one) =>
+				(ts.isFunctionLike(one) && hasNext(one)) ||
+				(ts.isCallExpression(one) &&
+					!/\.(catch|then)$/.test(one.expression.getText()) &&
+					one.arguments.some(
+						(arg) => isNext(p.unwrap(arg)) && handsOn(one, arg),
+					)),
+			// It is over in `.catch(() => undefined)`, unless next() was to come before.
+			ends: (handler, tried) => {
+				const value = p.unwrap(handler);
+				return hasNext(value)
+					? ts.isFunctionLike(value) &&
+							passes((value as TS.ArrowFunction).body)
+					: !hasNext(tried);
+			},
+		});
+	};
 	/** Reads a statement. Gives whether `next()` was called once it is done, or nothing if it never gets past it. */
 	const after = (
 		node: TS.Statement | undefined,
@@ -182,10 +289,14 @@ function alwaysNext(
 		if (!node) return called;
 		if (ts.isBlock(node)) return through(node.statements, called);
 		if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) {
-			if (!called && !calls(node.expression)) isLeft = true;
+			look(node.expression, called);
+			const isThrown = ts.isThrowStatement(node);
+			if (!called && !(isThrown ? isCaught : calls(node.expression)))
+				isLeft = true;
 			return undefined;
 		}
 		if (ts.isIfStatement(node)) {
+			look(node.expression, called);
 			const before = called || calls(node.expression);
 			return joined(
 				after(node.thenStatement, before),
@@ -195,7 +306,10 @@ function alwaysNext(
 		if (ts.isTryStatement(node)) {
 			// With `finally { next(); }` no way out goes without.
 			const wasLeft = isLeft;
+			const wasCaught = isCaught;
+			isCaught ||= !!node.catchClause;
 			const tried = after(node.tryBlock, called);
+			isCaught = wasCaught;
 			const caught =
 				node.catchClause && after(node.catchClause.block, called);
 			const last = node.catchClause ? joined(tried, caught) : tried;
@@ -207,6 +321,7 @@ function alwaysNext(
 				: done || last;
 		}
 		if (ts.isSwitchStatement(node)) {
+			look(node.expression, called);
 			const before = called || calls(node.expression);
 			const { clauses } = node.caseBlock;
 			let end: boolean | undefined = clauses.some(ts.isDefaultClause)
@@ -222,6 +337,9 @@ function alwaysNext(
 			return end;
 		}
 		if (ts.isIterationStatement(node, false)) {
+			ts.forEachChild(node, (part) => {
+				if (part !== node.statement) look(part, called);
+			});
 			// It may run no time at all.
 			after(node.statement, called);
 			return called;
@@ -229,6 +347,7 @@ function alwaysNext(
 		if (ts.isLabeledStatement(node)) return after(node.statement, called);
 		if (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node))
 			return called;
+		look(node, called);
 		return called || calls(node);
 	};
 	const joined = (
@@ -254,13 +373,15 @@ function alwaysNext(
 	};
 	/** Whether every way through a body calls it. */
 	const passes = (code: TS.Node): boolean => {
-		if (!ts.isBlock(code)) return calls(code);
-		const outer = isLeft;
-		isLeft = false;
-		const end = through(code.statements, false);
+		const outer = { isLeft, isCaught };
+		isLeft = isCaught = false;
+		if (!ts.isBlock(code)) look(code, false);
+		const end = ts.isBlock(code)
+			? through(code.statements, false)
+			: calls(code);
 		const isDone = !isLeft && end !== false;
-		isLeft = outer;
+		({ isLeft, isCaught } = outer);
 		return isDone;
 	};
-	return passes(body);
+	return passes(body) && !isSent;
 }

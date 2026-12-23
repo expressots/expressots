@@ -14,7 +14,7 @@ export interface Handler {
 	byHand?: string;
 	/** Its name, its package or its code suggests that it keeps callers out. */
 	isAuth?: boolean;
-	/** That is only because it can end a request without calling `next()`. */
+	/** That is only because it can end a request without passing it on. */
 	isGate?: boolean;
 }
 
@@ -27,7 +27,7 @@ export function whyAuth(
 	const it = all.length > 1 ? "They" : "It";
 	return gates === 0
 		? "That looks like authentication"
-		: `${it} can answer a request without calling next(), as far as upgrade can read ${it === "It" ? "it" : "them"}, and so may keep callers out`;
+		: `${it} can end a request without passing it on, as far as upgrade can read ${it === "It" ? "it" : "them"}, and so may keep callers out`;
 }
 
 /**

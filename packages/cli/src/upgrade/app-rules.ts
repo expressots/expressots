@@ -103,7 +103,7 @@ interface Loss {
 	byHand?: string;
 	/** It looks like authentication: without it, routes are open. */
 	isAuth?: boolean;
-	/** That is only because it can end a request without calling `next()`. */
+	/** That is only because it can end a request without passing it on. */
 	isGate?: boolean;
 	/** The path it was on, if not on every one. */
 	path?: string;
@@ -172,7 +172,7 @@ export interface Opening {
 	path?: string;
 	/** It looks like authentication: no route it was on may say `public`. */
 	isAuth: boolean;
-	/** That is only because it can end a request without calling `next()`. */
+	/** That is only because it can end a request without passing it on. */
 	isGate?: boolean;
 }
 

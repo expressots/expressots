@@ -235,13 +235,15 @@ it("answers from both", async () => {
 
 Express middleware that looks like authentication blocks with a warning: by its
 name or package (`passport`, `express-jwt`, `requireLogin`), or because its code
-in the project answers 401 or 403. So does a function of the project that can answer
-a request without calling `next()`, with a 404 or a redirect for example: it may keep
-callers out, and `upgrade` cannot tell. That holds back ordinary middleware too: a
+in the project answers 401 or 403. So does a function of the project that can end
+a request without passing it on: with a 404 or a redirect, whether or not it calls
+`next()` as well, or with an error that a function it calls throws and nothing catches.
+It may keep callers out, and `upgrade` cannot tell. What it cannot read, such as
+`handlers[0]`, counts too. That holds back ordinary middleware too: a
 health answer, a maintenance page, a redirect to HTTPS, a cache, a rate limit or CORS
 written by hand, and a `try` that hands its error to `next(error)`. A function that
-calls `next()` on every way through, as a logger or one that sets a header, does not
-count. v5 does not run any of them, so the routes that move would be open to anyone. Write an `Authenticator` first. `createApp()` then gets
+calls `next()` on every way through and sends nothing itself, as a logger or one that
+sets a header, does not count. v5 does not run any of them, so the routes that move would be open to anyone. Write an `Authenticator` first. `createApp()` then gets
 `guards: [requireAuth()]`, and the routes the middleware covered are not marked
 `public`. `--without <name>` accepts the loss, and `middleware-dropped` lists every
 route that loses it. Without an `Authenticator` those routes stay on v4

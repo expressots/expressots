@@ -7,6 +7,7 @@
 
 import type TS from "typescript";
 import type { Project } from "./project";
+import { throwsIn, type Thrown } from "./throws";
 
 export interface PrincipalRule {
 	node: TS.Node;
@@ -239,67 +240,25 @@ function isLookup(p: Project, node: TS.Node): boolean {
 export function refusesItself(
 	p: Project,
 	getUser: TS.MethodDeclaration,
-): { node: TS.Node; how: string } | undefined {
+): Thrown | undefined {
 	const { ts, checker } = p;
-	const seen = new Set<TS.Node>();
-	let found: { node: TS.Node; how: string } | undefined;
 	// `res`, and `next`, which can take an error.
 	const through = getUser.parameters
 		.slice(1)
 		.map(({ name }) => checker.getSymbolAtLocation(name));
-	const read = (body: TS.Node): void => {
-		const visit = (node: TS.Node): void => {
-			if (found || ts.isTypeNode(node)) return;
-			if (ts.isThrowStatement(node)) {
-				found = { node, how: "throws" };
-				return;
-			}
-			// What a `catch` handles goes no further.
-			if (ts.isTryStatement(node) && node.catchClause) {
-				visit(node.catchClause);
-				if (node.finallyBlock) visit(node.finallyBlock);
-				return;
-			}
-			if (ts.isIdentifier(node)) {
-				const symbol = checker.getSymbolAtLocation(node);
-				if (symbol && through.includes(symbol))
-					found = {
-						node: node.parent,
-						how: "has Express's response",
-					};
-			}
-			if (ts.isCallExpression(node)) {
-				const { expression } = node;
-				// `load(id).catch(() => undefined)`
-				if (
-					ts.isPropertyAccessExpression(expression) &&
-					expression.name.text === "catch"
-				)
-					return node.arguments.forEach(visit);
-				const declared = p.declarationOf(expression);
-				const own =
-					declared && p.files.includes(declared.getSourceFile());
-				const name = ts.isPropertyAccessExpression(expression)
-					? expression.name.text
-					: expression.getText();
-				// `jwt.verify(token, key)` throws at a token that is not valid.
-				if (!own && /verify/i.test(name)) {
-					found = { node, how: "throws where this does" };
-					return;
-				}
-				if (own && !seen.has(declared)) {
-					seen.add(declared);
-					const made = p.madeBy(declared);
-					if (ts.isFunctionLike(made)) {
-						const { body } = made as TS.FunctionLikeDeclaration;
-						if (body) read(body);
-					}
-				}
-			}
-			ts.forEachChild(node, visit);
-		};
-		visit(body);
-	};
-	if (getUser.body) read(getUser.body);
-	return found;
+	return (
+		getUser.body &&
+		throwsIn(p, getUser.body, {
+			also: (node) => {
+				const symbol =
+					ts.isIdentifier(node) && checker.getSymbolAtLocation(node);
+				return symbol && through.includes(symbol)
+					? {
+							node: node.parent,
+							how: "has Express's response",
+						}
+					: undefined;
+			},
+		})
+	);
 }

@@ -350,14 +350,14 @@ it("says which middleware it means without --without", () => {
 	);
 	for (const { message } of lost)
 		expect(
-			/looks like authentication|without calling next\(\)/.exec(
+			/looks like authentication|without passing it on/.exec(
 				message,
 			)?.[0],
 		).toBe(
 			message.includes("stamp")
 				? undefined
 				: /hidden|moved|unpaid/.test(message)
-					? "without calling next()"
+					? "without passing it on"
 					: "looks like authentication",
 		);
 });
