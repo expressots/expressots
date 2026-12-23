@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { UpgradeResult } from "../../src/upgrade/findings";
 import { Project } from "../../src/upgrade/project";
-import { authRules, roleRules } from "../../src/upgrade/roles";
+import { authRules, refusesItself, roleRules } from "../../src/upgrade/roles";
 import {
 	appWith,
 	FIXTURES,
@@ -32,6 +32,7 @@ const CALLERS: Record<string, Record<string, string>> = {
 	admin: { "x-user": "admin" },
 	"suspended admin": { "x-user": "eve" },
 	"locked member": { "x-user": "sue" },
+	banned: { "x-user": "mallory" },
 	"session only": { "x-session": "s1" },
 };
 /** What each path parameter is tried with. */
@@ -145,7 +146,7 @@ describe("every trap", () => {
 		);
 		expect([...refused].sort()).toEqual(
 			[
-				"account agreed dashboard desk door lounge orders pages reports same secret staff together twin typed vault",
+				"account agreed dashboard desk door lounge orders pages reports same secret staff stamped together twin typed vault",
 			].flatMap((names) => names.split(" ")),
 		);
 	});
@@ -161,6 +162,7 @@ describe("every trap", () => {
 	/** A route may be named for another reason too, which would hide that its own is not. */
 	it.each([
 		["locked member", "/api/account", 401, 200, "isAuthenticated()"],
+		["banned", "/api/stamped", 401, 200, "getUser() throws"],
 		["member", "/api/door/1", 403, 200, "process.env"],
 	])(
 		"lets the %s into %s (%i, now %i) and says %s",
@@ -426,6 +428,47 @@ ${[...plain, ...more].map((code) => `	{ isAuthenticated: ${code} },`).join("\n")
 	const { found, rules } = authRules(Project.open(root));
 	expect(found).toBe(plain.length + more.length);
 	expect(rules.map(({ code }) => code)).toEqual(more);
+});
+
+it("knows where getUser() refuses a caller itself", () => {
+	const cases: Array<[string, string | undefined]> = [
+		["return load(req);", undefined],
+		["try { return check(req); } catch { return undefined; }", undefined],
+		["return find(req).catch(() => undefined);", undefined],
+		["throw new Error();", "throws"],
+		["return check(req);", "throws"],
+		["return this.callers.check(req);", "throws"],
+		["try { return load(req); } catch (error) { throw error; }", "throws"],
+		["res.sendStatus(401); return load(req);", "has Express's response"],
+		["next(new Error()); return load(req);", "has Express's response"],
+		["return verify(req);", "throws where this does"],
+	];
+	const root = project({
+		"src/app.ts": appWith("[]"),
+		"src/packages.d.ts":
+			'declare module "tokens" { export function verify(one: any): any; }',
+		"src/callers.ts": `import { verify } from "tokens";
+const load = (req: any) => req.user;
+const find = async (req: any) => check(req);
+const check = (req: any) => { if (!req.user) throw new Error(); return req.user; };
+class Callers { check(req: any) { if (!req.user) throw new Error(); return req.user; } }
+export class All {
+	callers = new Callers();
+${cases.map(([code], n) => `	async get${n}(req: any, res: any, next: any) { ${code} }`).join("\n")}
+}
+`,
+	});
+	const p = Project.open(root);
+	const file = p.files.find((one) => p.path(one) === "src/callers.ts")!;
+	const found = file.statements
+		.flatMap((one) =>
+			p.ts.isClassDeclaration(one) ? [...one.members] : [],
+		)
+		.filter(p.ts.isMethodDeclaration)
+		.filter(({ name }) => name.getText().startsWith("get"));
+	expect(found.map((one) => refusesItself(p, one)?.how)).toEqual(
+		cases.map(([, how]) => how),
+	);
 });
 
 it("goes by the files v4 loads, whatever way they are imported", () => {

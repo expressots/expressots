@@ -32,7 +32,12 @@ import { ADAPTER, ProjectFiles } from "./project-files";
 import { oldMicro, Project, V4_MODULE } from "./project";
 import { type NewError, newErrors } from "./proof";
 import { Rewrite } from "./rewrite";
-import { authRules, type PrincipalRules, roleRules } from "./roles";
+import {
+	authRules,
+	type PrincipalRules,
+	refusesItself,
+	roleRules,
+} from "./roles";
 import { UpgradeError } from "./upgrade-error";
 import type { Listed } from "./mixed";
 import type { WritePlan } from "./write";
@@ -1391,6 +1396,7 @@ class Upgrade {
 		if (isMixed && this.slices.length > 0) this.mixedState(app);
 		this.openings();
 		this.envOrder();
+		this.refusedEverywhere();
 		this.tests(app, isMixed);
 		const agents = join(p.root, "AGENTS.md");
 		if (existsSync(agents)) {
@@ -1417,6 +1423,36 @@ class Upgrade {
 				`${p.name(authProvider)} is v4's authenticator. Nothing uses it in v5, and it stays as it is.${this.authenticatorClass ? "" : " No route has a guard, so the application starts without one."}`,
 				`${this.authenticatorClass ? "" : "Before the first route that needs a caller, write a class that implements Authenticator and give it to createApp() as authenticate. "}Delete the class after the upgrade, with what only it used, and keep the types others import from its file. Then run upgrade --write once more: it takes what only v4 needed out of package.json and tsconfig.json.`,
 			);
+	}
+
+	/** v5 does not ask the `Authenticator` on a public route, and v4's `getUser()` could refuse a caller there. */
+	private refusedEverywhere(): void {
+		const { p, classes } = this;
+		const { authProvider, openings } = this.reading;
+		const getUser = authProvider && classes.method(authProvider, "getUser");
+		const refusal = getUser && refusesItself(p, getUser);
+		if (!refusal) return;
+		const moving = this.slices.filter((slice) => !stays(slice));
+		const shown =
+			moving.length > 0
+				? moving
+				: this.slices.filter(({ selected }) => selected);
+		const closed = new Set(
+			openings
+				.filter(({ isAuth }) => isAuth)
+				.flatMap((opening) => this.behind(opening, shown)),
+		);
+		const open = shown
+			.flatMap(({ routes }) => routes)
+			.filter((route) => route.isOpen && !closed.has(route));
+		if (open.length === 0) return;
+		this.reporter("*")(
+			"changed",
+			"auth-provider",
+			refusal.node,
+			`${p.name(authProvider)}.getUser() ${refusal.how}: \`${short(refusal.node.getText(), 100)}\`. v4 calls it on every route, so it refuses that caller on open ones too. v5 does not call authenticate() on a route with public: true, so the caller gets into ${shownRoutes(open)}.`,
+			'In authenticate(), return undefined for that caller. If they must stay out of the open routes too, refuse them in middleware of createApp(), which runs on every route: (request, ctx, next) => { if (isRefused(request)) throw new AppError("Unauthorized", 401); return next(); }.',
+		);
 	}
 
 	/** What finds other variables, once `main.ts` loads `.env` before the application. */

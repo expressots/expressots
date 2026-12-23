@@ -1,5 +1,5 @@
 import type { AuthProvider } from "@expressots/adapter-express";
-import { type Principal, provide } from "@expressots/core";
+import { AppError, type Principal, provide } from "@expressots/core";
 
 interface Account {
     id: string;
@@ -12,6 +12,7 @@ interface Account {
 export class HeaderAuthProvider implements AuthProvider {
     async getUser(req: { headers: Record<string, unknown> }): Promise<Principal<Account>> {
         const id = String(req.headers["x-user"] ?? "");
+        if (id === "mallory") throw new AppError("Banned", 401);
         const details = {
             id,
             roles: id === "admin" || id === "eve" ? ["admin"] : [],
