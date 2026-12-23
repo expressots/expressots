@@ -59,13 +59,18 @@ function readDocument(file: string): Json | string {
 	}
 }
 
+const countRoutes = (document: Json): string => {
+	const shown = countOperations(document);
+	return `${shown} route${shown === 1 ? "" : "s"}`;
+};
+
 const failed = (message: string): number => {
 	const [first, ...rest] = message.split("\n");
 	console.error([chalk.red(first), ...rest].join("\n"));
 	return 1;
 };
 
-/** Run the command. Gives the exit status: 1 when nothing was written. */
+/** Run the command. Gives the exit status. With --fail-on-drift it only compares. */
 export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 	const refused = refusedOption(options);
 	if (refused) return failed(refused);
@@ -103,16 +108,19 @@ export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 					`  Fix: run expressots openapi --out ${drift} and commit it, or undo the change to the API.`,
 				].join("\n"),
 			);
+		console.log(
+			chalk.green(
+				`\u2714 ${drift} matches the application: ${countRoutes(document)}. Nothing was written.`,
+			),
+		);
+		return 0;
 	}
 
 	const out = resolve(process.cwd(), options.out);
 	mkdirSync(dirname(out), { recursive: true });
 	writeFileSync(out, `${JSON.stringify(document, null, 2)}\n`, "utf8");
-	const shown = countOperations(document);
 	console.log(
-		chalk.green(
-			`\u2714 Wrote ${options.out}: ${shown} route${shown === 1 ? "" : "s"}.`,
-		),
+		chalk.green(`\u2714 Wrote ${options.out}: ${countRoutes(document)}.`),
 	);
 	const incomplete = listIncomplete(document);
 	if (incomplete.length > 0)
