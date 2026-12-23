@@ -26,11 +26,24 @@ describe.each(["core", "micro", "auth"])("lib/esm of %s", (name) => {
   const esm = join(root, "lib/esm");
   const files = filesIn(esm, /\.m?js$/);
 
+  // Parsing is what takes the time, so each built file is parsed once, by the
+  // first test that asks. One that does not parse fails every test that reads it.
+  const parsed = new Map<string, { text: string; comments: Array<string> }>();
+  const built = (file: string): { text: string; comments: Array<string> } => {
+    let result = parsed.get(file);
+    if (!result) {
+      const text = readFileSync(join(esm, file), "utf8");
+      result = { text, comments: commentsOf(text, file) };
+      parsed.set(file, result);
+    }
+    return result;
+  };
+
   it("has no comments but the marks", () => {
     expect(files.length).toBeGreaterThan(0);
     const left = files.flatMap((file) =>
-      commentsOf(readFileSync(join(esm, file), "utf8"), file)
-        .filter((comment) => !isKept(comment))
+      built(file)
+        .comments.filter((comment) => !isKept(comment))
         .map((comment) => `${file}: ${comment}`),
     );
     expect(left).toEqual([]);
@@ -42,12 +55,9 @@ describe.each(["core", "micro", "auth"])("lib/esm of %s", (name) => {
       const source = join(root, "src", file.replace(/\.m?js$/, ".ts"));
       expect(existsSync(source) ? "" : `${source} is gone: build ${name} again`).toBe("");
       const before = readFileSync(source, "utf8");
-      const after = readFileSync(join(esm, file), "utf8");
-      const marks = (text: string, fileName: string): Array<string> => [
-        file,
-        ...commentsOf(text, fileName).filter(isKept),
-      ];
-      expect(marks(after, file)).toEqual(marks(before, source));
+      const { text: after, comments } = built(file);
+      const marks = (all: Array<string>): Array<string> => [file, ...all.filter(isKept)];
+      expect(marks(comments)).toEqual(marks(commentsOf(before, source)));
       expect([file, pureMarks(after)]).toEqual([file, pureMarks(before)]);
       pure += pureMarks(after);
     }
