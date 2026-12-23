@@ -182,21 +182,15 @@ export function findControllers(
 	);
 }
 
-/** One spelling for a file, from a stack frame or from the disk. */
+/** One spelling for a file, from `describe()` or from the disk. */
 function fileKey(cwd: string, file: string): string {
 	let path = file;
 	try {
-		// An ES module's frame is a URL.
+		// From an ES module's frame, a URL: a space in it is %20.
 		path = decodeURIComponent(file);
 	} catch {
 		// A name with a bare % in it: as it is.
 	}
-	// A frame without a function's name comes with its "at" (Bun, and Node
-	// for an ES module).
-	path = path
-		.replace(/^\s*at (async )?/, "")
-		.replace(/^file:\/\//, "")
-		.replace(/^\/([A-Za-z]:)/, "$1");
 	return (isAbsolute(path) ? path : resolve(cwd, path)).replace(/\\/g, "/");
 }
 

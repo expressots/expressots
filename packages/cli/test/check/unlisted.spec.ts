@@ -112,11 +112,11 @@ describe("unlistedControllers", () => {
 	});
 
 	it.each([
+		"src/a/create.ts",
 		`${cwd}/src/a/create.ts`,
-		// Bun, and Node in an ES module.
-		`    at ${cwd}/src/a/create.ts`,
-		`    at file://${cwd}/src/a/create.ts`,
-	])("reads the file of a stack frame: %s", (file) => {
+		// An ES module's: part of a URL.
+		`${cwd}/src/%61/create.ts`,
+	])("reads the file describe() gives: %s", (file) => {
 		const listed = {
 			names: ["CreateController"],
 			files: [{ name: "CreateController", file }],

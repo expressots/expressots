@@ -86,7 +86,7 @@ export interface ModuleOptions {
 /** `src/users/user.module.ts` gives `UserModule`; another file, its own name. */
 export function moduleNameOf(source: SourceLocation | undefined): string {
   if (!source) return "module";
-  const stem = source.file.replace(/^.*[\\/]|\.[cm]?[jt]sx?$/gs, "");
+  const stem = source.file.replace(/^.*\/|\.[cm]?[jt]sx?$/gs, "");
   return /.\.module$/.test(stem)
     ? stem.replace(/(?:^|[-_.])[-_.]*(.)/g, (_, first: string) =>
         first.toUpperCase(),
@@ -153,30 +153,34 @@ export function combineModules(
   });
 }
 
-const OWN_FRAME = /[\\/]core[\\/](?:src|lib[\\/](?:cjs|esm))[\\/]next[\\/]/;
-const FRAME = /\(?((?:file:\/\/)?(?:[A-Za-z]:)?[^():]+):(\d+):\d+\)?\s*$/;
+// Both read a line whose slashes are "/". This package's own frames, never a
+// test file that sits beside them.
+const OWN_FRAME = /\/core\/(?:src|lib\/\w+)\/next\/(?!.*\.spec\.)/;
+// `at name (file:1:2)`, or `at file:1:2` for a call outside any function. The
+// file is a path, with a drive letter on Windows, or a URL. Nothing of
+// `node:internal/...` matches.
+const FRAME =
+  /at (?:.+? \((?=.*\)$)|async )?(?:.*:\/\/(?:\/(?=\w:))?)?((?:\w:)?[^:]+):(\d+):/;
+
+/** On Windows a file URL has "/", and a path and `cwd()` have "\". */
+const withSlashes = (text: string): string => text.replace(/\\/g, "/");
 
 /**
  * The file and line that called into this package, from a stack trace
- * taken once, when a class or record is defined. `undefined` where no
- * stack is kept.
+ * taken once, when a class or record is defined. The file is relative to the
+ * working directory when it is inside, and has "/" on every system.
+ * `undefined` where no stack is kept.
  */
 export function callerLocation(): SourceLocation | undefined {
-  for (const line of new Error().stack?.split("\n").slice(1) ?? []) {
-    // This package's own frames, never a test file that sits beside them.
-    if (
-      (OWN_FRAME.test(line) && !/\.spec\.ts:/.test(line)) ||
-      line.includes("node:internal")
-    )
-      continue;
-    const match = FRAME.exec(line);
-    if (!match) continue;
-    let file = match[1].replace(/^file:\/\//, "");
-    const cwd = (
-      globalThis as { process?: { cwd?: () => string } }
-    ).process?.cwd?.();
-    if (cwd && file.startsWith(cwd)) file = file.slice(cwd.length + 1);
-    return { file, line: Number(match[2]) };
+  const { process } = globalThis as { process?: { cwd?: () => string } };
+  const cwd = withSlashes(`${process?.cwd?.()}/`);
+  for (const line of withSlashes(`${new Error().stack}`).split("\n")) {
+    const [, file, at] = (!OWN_FRAME.test(line) && FRAME.exec(line)) || [];
+    if (file)
+      return {
+        file: file.startsWith(cwd) ? file.slice(cwd.length) : file,
+        line: +at,
+      };
   }
   return undefined;
 }
