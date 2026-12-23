@@ -45,7 +45,7 @@ export function safeCorsOptions<T>(options: T): T {
       "EXP4005",
       {
         why: "the origin setting accepts every origin, and credentials: true may only be used with origins you trust.",
-        fix: 'list the allowed origins: cors: { origin: ["https://app.example.com"], credentials: true }. If the API needs no cookies from other sites, remove credentials: true instead.',
+        fix: 'list the allowed origins: cors: { origin: ["https://app.example.com"], credentials: true }. If the API needs no cookies from other sites, remove credentials: true instead. In the overrides of a preset, security replaces the preset\'s: add rateLimit: { windowMs: 60_000, max: 100 } to keep a rate limit.',
       },
     );
   }

@@ -32,9 +32,13 @@ function outputOf(command: string, args: string[]): string {
 }
 
 /**
- * Analyze a Docker image for size, layers, and vulnerabilities
+ * Analyze a Docker image for size, layers, and, unless `scan` is false,
+ * vulnerabilities
  */
-export async function analyzeImage(imageName: string): Promise<ImageAnalysis> {
+export async function analyzeImage(
+	imageName: string,
+	scan = true,
+): Promise<ImageAnalysis> {
 	// Get image inspect data
 	let size = "Unknown";
 	let layers = 0;
@@ -72,6 +76,8 @@ export async function analyzeImage(imageName: string): Promise<ImageAnalysis> {
 
 	// Try to scan for vulnerabilities using Trivy if available
 	const vulnerabilities: Vulnerability[] = [];
+	const image = { size, layers, created, os, architecture, vulnerabilities };
+	if (!scan) return image;
 
 	try {
 		// Check if Trivy is available
@@ -110,14 +116,7 @@ export async function analyzeImage(imageName: string): Promise<ImageAnalysis> {
 		// Trivy not available or scan failed, skip vulnerability scanning
 	}
 
-	return {
-		size,
-		layers,
-		created,
-		os,
-		architecture,
-		vulnerabilities,
-	};
+	return image;
 }
 
 /**

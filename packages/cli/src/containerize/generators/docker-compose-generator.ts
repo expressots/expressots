@@ -1,17 +1,13 @@
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
-import {
-	loadDockerTemplate,
-	logTemplateSource,
-	buildDockerVars,
-	type DockerTemplateVars,
-} from "./template-loader";
+import { getPresetConfig, type PresetConfig } from "../presets/preset-registry";
+import { dockerfileOf } from "./dockerfile-generator";
 import {
 	shouldCopyEnvFiles,
 	getEnvFileForEnvironment,
 	type BootstrapConfig,
 } from "../analyzers/bootstrap-analyzer";
 import { printSection } from "../../utils/cli-ui";
-import { writeProjectFile, type WrittenFile } from "./write-file";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 type GeneratorOptions = {
 	environment: string;
@@ -31,6 +27,7 @@ export async function generateDockerCompose(
 		options.environment === "all"
 			? ["development", "production"]
 			: [options.environment];
+	const preset = getPresetConfig(options.preset);
 	const files: Array<WrittenFile> = [];
 
 	for (const env of environments) {
@@ -38,29 +35,11 @@ export async function generateDockerCompose(
 			env === "production"
 				? "docker-compose.yml"
 				: `docker-compose.${env}.yml`;
-		const templateType =
-			env === "production" ? "compose" : "compose-development";
-		// Derive PM-aware vars from the project analysis so any
-		// command/lockfile placeholders in the compose templates match
-		// the detected package manager instead of assuming npm.
-		const vars: DockerTemplateVars = buildDockerVars(
-			analysis,
-			"dist/src/main.js",
-		);
 
 		files.push(
 			await writeProjectFile(
 				filename,
-				async () => {
-					// Try remote template, fall back to embedded
-					const result = await loadDockerTemplate(
-						templateType,
-						vars,
-						() => generateDockerComposeContent(env, analysis),
-					);
-					logTemplateSource(`docker-compose.${env}`, result.source);
-					return result.content;
-				},
+				() => generateDockerComposeContent(env, preset, analysis),
 				{ force: options.force, uses: [dockerfileOf(env)] },
 			),
 		);
@@ -68,15 +47,9 @@ export async function generateDockerCompose(
 	return files;
 }
 
-/** The Dockerfile that the compose file of an environment builds. */
-function dockerfileOf(environment: string): string {
-	return environment === "development"
-		? "Dockerfile.development"
-		: "Dockerfile";
-}
-
 function generateDockerComposeContent(
 	environment: string,
+	preset: PresetConfig,
 	analysis?: ProjectAnalysis,
 ): string {
 	const port = analysis?.port || 3000;
@@ -93,6 +66,7 @@ function generateDockerComposeContent(
 		hasDatabase,
 		hasRedis,
 		bootstrapConfig,
+		preset.locked,
 	);
 	services.push(appService);
 
@@ -131,6 +105,7 @@ function generateAppService(
 	hasDatabase: boolean,
 	hasRedis: boolean,
 	bootstrapConfig?: BootstrapConfig,
+	locked?: boolean,
 ): string {
 	const isDev = environment === "development";
 
@@ -190,8 +165,7 @@ function generateAppService(
 	// Volumes (for dev with hot reload)
 	if (isDev) {
 		service += `\n    volumes:
-      - ./src:/app/src
-      - /app/node_modules`;
+      - ./src:/app/src`;
 		// Mount env file for hot reload if using env files
 		if (useEnvFile && envFileExists) {
 			service += `\n      - ./${envFile}:/app/${envFile}:ro`;
@@ -211,6 +185,18 @@ function generateAppService(
 	// Restart policy
 	if (!isDev) {
 		service += `\n    restart: unless-stopped`;
+	}
+
+	if (locked && !isDev) {
+		service += `
+    # The app can write to /tmp alone, and gain no rights
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true`;
 	}
 
 	return service;
