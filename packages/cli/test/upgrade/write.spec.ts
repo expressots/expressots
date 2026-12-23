@@ -5,7 +5,7 @@ import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Files, write } from "../../src/upgrade/write";
-import { CLI, removeProjects, rules } from "./project";
+import { appWith, CLI, removeProjects, rules } from "./project";
 import { build, cli, committed, git, tree } from "./running";
 
 jest.setTimeout(120_000);
@@ -292,6 +292,41 @@ it("puts every file back when it is stopped during the check", async () => {
 	if (process.platform === "win32") return;
 	expect(status).toBe(130);
 	expect(tree(root)).toEqual(before);
+});
+
+it("takes v4's class away once its list is empty, though v4 no longer starts", () => {
+	const root = committed({
+		"expressots.config.ts": `const config = { sourceRoot: "src", entryPoint: "main", preview: "v5" };
+export default config;
+`,
+		"src/done.ts": `import { controller, createModule, GET } from "@expressots/core/next";
+@controller("/done") export class Done { @GET("/") a() { return { a: 1 }; } }
+export const DoneModule = createModule([Done]);
+`,
+		"src/app.ts": `${appWith("[]", {
+			before: `import { createApp } from "@expressots/core/next";
+import { DoneModule } from "./done";`,
+		})}
+export const app = createApp([DoneModule], { prefix: "/api" });
+`,
+		"src/main.ts": `import { serve } from "@expressots/micro/node";
+import { App, app } from "./app";
+
+async function main(): Promise<void> {
+    const v4 = new App();
+    await serve(app, { port: 3000, fallback: await v4.getRequestListener() });
+}
+
+void main();
+`,
+	});
+	const { status, json } = cli(root, "--write");
+	expect(json.error).toBeUndefined();
+	expect(status).toBe(0);
+	expect(json.written).toContain("src/app.ts");
+	expect(
+		fs.readFileSync(path.join(root, "src/app.ts"), "utf8"),
+	).not.toContain("AppExpress");
 });
 
 it("checks the v5 application with the .env that main.ts loads", () => {

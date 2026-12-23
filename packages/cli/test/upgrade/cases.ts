@@ -52,6 +52,9 @@ export function checkCases(
 
 	const dirOf = (index: number): string => `src/case-${index}`;
 	const moduleOf = (index: number): string => `Case${index}Module`;
+	/** One application serves every case, so each has paths of its own. */
+	const placed = (index: number, code: string): string =>
+		code.replace(/(@(?:http\.)?controller\(\s*["'])/g, `$1/c${index}`);
 
 	let root: string;
 	let result: UpgradeResult;
@@ -126,7 +129,7 @@ export function checkCases(
 			),
 		};
 		CASES.forEach((one, n) => {
-			files[`${dirOf(n)}/code.ts`] = one.before;
+			files[`${dirOf(n)}/code.ts`] = placed(n, one.before);
 			files[`${dirOf(n)}/parts.ts`] = PARTS;
 			files[`${dirOf(n)}/mail.ts`] = MAIL;
 			files[`${dirOf(n)}/module.ts`] = (
@@ -138,7 +141,7 @@ export const MODULE = CreateModule([${one.list}]);
 `
 			).replace("MODULE", moduleOf(n));
 			for (const [name, text] of Object.entries(one.files ?? {}))
-				files[`${dirOf(n)}/${name}`] = text;
+				files[`${dirOf(n)}/${name}`] = placed(n, text);
 		});
 		root = project(files);
 		before = contents(root);
@@ -160,9 +163,9 @@ export const MODULE = CreateModule([${one.list}]);
 	it.each(CASES.map((one, n) => [one.name, n, one] as const))(
 		"%s",
 		(_name, n, one) => {
-			expect(text(`${dirOf(n)}/code.ts`)).toBe(one.after);
+			expect(text(`${dirOf(n)}/code.ts`)).toBe(placed(n, one.after));
 			for (const [name, after] of Object.entries(one.filesAfter ?? {}))
-				expect(text(`${dirOf(n)}/${name}`)).toBe(after);
+				expect(text(`${dirOf(n)}/${name}`)).toBe(placed(n, after));
 			expect(text(`${dirOf(n)}/module.ts`)).toBe(
 				(
 					one.module?.[1] ??

@@ -7,7 +7,7 @@ import type TS from "typescript";
 import { Chain } from "./chain";
 import type { Class, Classes, Token } from "./classes";
 import { keeps } from "./classes";
-import { handlersIn, keptOnRoute } from "./express";
+import { handlersIn, keptOnRoute, slug } from "./express";
 import type { Level, Rule } from "./findings";
 import { HANDLED, NO_V5_FORM, PLAIN, ROUTE_DECORATORS } from "./names";
 import { type Decorator, type Project, UNKNOWN } from "./project";
@@ -26,6 +26,11 @@ export interface Route {
 	/** With the application's prefix, and the version `@Version()` puts in it. */
 	path: string;
 	node: TS.Node;
+	/** The controller, and the method it calls: `UserController.find`. */
+	owner: Class;
+	handler: string;
+	/** Whether `@RequireRoles()`, or a guard that asks `isInRole()`, decides who gets in. */
+	asksRole?: boolean;
 	/** Whether it says `status: 204`, which its v4 code did not: see {@link ClassRules.keepsEmpty}. */
 	saysEmpty?: boolean;
 	/** Whether none of its guards asks for a caller. */
@@ -78,6 +83,8 @@ export function joinPath(...parts: Array<string>): string {
 /** The rules, and the readings of a route that its rewrite shares with them. */
 export class ClassRules {
 	private readonly chain: Chain;
+	/** What the Express middleware on routes and controllers is called. */
+	readonly onRoutes = new Set<string>();
 
 	constructor(
 		private readonly p: Project,
@@ -185,6 +192,9 @@ export class ClassRules {
 					"To take several, check the query with a schema of your own: @validatedQuery(z.object({ … })).",
 				);
 			}
+			const guards = [node, member].flatMap((target) =>
+				this.chain.guards(target),
+			);
 			for (const route of served) {
 				const method = ROUTE_DECORATORS[route.origin.name];
 				const own = this.routePath(route, handler, report);
@@ -199,12 +209,19 @@ export class ClassRules {
 					method,
 					path,
 					node: route.node,
+					owner: node,
+					handler,
 					saysEmpty: this.keepsEmpty(member, method),
-					isOpen: !this.chain.needsCaller(
-						[node, member].flatMap((target) =>
-							this.chain.guards(target),
+					isOpen: !this.chain.needsCaller(guards),
+					asksRole:
+						/\bisInRole\b/.test(member.getText()) ||
+						guards.some(
+							(guard) =>
+								guard.kind === "roles" ||
+								/\bisInRole\b/.test(
+									guard.class?.getText() ?? "",
+								),
 						),
-					),
 				});
 				this.answer(member, method, path, handler, decorators, report);
 				this.parameters(node, member, method, path, handler, report);
@@ -256,6 +273,8 @@ export class ClassRules {
 						this.text(args[isNamed ? 1 : 0]) ?? "*path",
 					),
 					node,
+					owner,
+					handler: `${this.p.name(owner)}.${member.name.getText()}`,
 				};
 			});
 	}
@@ -308,9 +327,9 @@ export class ClassRules {
 			some.map((one) => `\`${short(one.getText())}\``).join(", ");
 		const kept = keptOnRoute(this.p, args, path, name === "controller");
 		const others = kept?.others ?? args;
-		const isAuth = args
-			.flatMap((arg) => handlersIn(this.p, arg))
-			.some((one) => one.isAuth);
+		const handlers = args.flatMap((arg) => handlersIn(this.p, arg));
+		for (const one of handlers) this.onRoutes.add(slug(one.name));
+		const isAuth = handlers.some((one) => one.isAuth);
 		report(
 			"blocked",
 			"express-middleware",
@@ -1618,7 +1637,8 @@ export class ClassRules {
 	/**
 	 * A decorator of the project that stands for one of v4's, as in
 	 * `const Admin = () => RequireRoles("admin")`. Not seeing it would drop
-	 * a guard, so it blocks.
+	 * a guard, so it blocks. So does any other around a method v5 calls with
+	 * other arguments: a check of `args[0]` in it would never match again.
 	 */
 	private wrappers(node: Class, report: Report): void {
 		const { p } = this;
@@ -1642,6 +1662,14 @@ export class ClassRules {
 						`${shown} is a decorator of the project that uses v4's own, so it may hide a guard.`,
 						"Write the ExpressoTS decorators it stands for in its place.",
 					);
+				else if (own && this.isAround(node, target))
+					report(
+						"blocked",
+						"unknown-code",
+						decorator,
+						`${shown} is a decorator of the project. v4 gave the method its parameters one by one and v5 gives it one object, so a check the decorator makes on its arguments would stop working without an error.`,
+						"Move what it checks into the method, or into a class with canActivate() named in @UseGuards(), and take the decorator away.",
+					);
 				else if (!own && this.classes.controllers.has(node))
 					report(
 						"blocked",
@@ -1651,6 +1679,21 @@ export class ClassRules {
 						"Write the ExpressoTS decorators it stands for in its place, or put it on the service the handler calls.",
 					);
 			}
+	}
+
+	/** Whether a decorator here can wrap a route, or what a guard or an interceptor runs. */
+	private isAround(node: Class, target: TS.Node): boolean {
+		const { classes, p } = this;
+		return (
+			(target === node && classes.controllers.has(node)) ||
+			p.v4(target, ...Object.keys(ROUTE_DECORATORS)).length > 0 ||
+			(classes.guards.has(node) &&
+				(target === node ||
+					target === classes.method(node, "canActivate"))) ||
+			(classes.interceptors.has(node) &&
+				(target === node ||
+					target === classes.method(node, "intercept")))
+		);
 	}
 
 	/** Whether a project's function or constant uses v4, through the ones it calls. */

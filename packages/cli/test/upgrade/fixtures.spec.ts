@@ -110,6 +110,8 @@ export class HeaderAuthenticator implements Authenticator {
 			["blocked", "string-token", "*"],
 			["blocked", "auth-provider", "AdminModule"],
 			["changed", "guard-status", "AdminModule"],
+			// permissionHierarchy
+			["changed", "auth-provider", "*"],
 		]);
 		expect(findings[2]).toMatchObject({
 			file: "src/header-auth.provider.ts",
@@ -148,6 +150,7 @@ it("rewrites routes, guards and interceptors whole", () => {
 		"body-parsing src/app.ts:15",
 		"auth-provider src/header-auth.provider.ts:8",
 		"legacy-decorators src/header-auth.provider.ts:8",
+		"auth-provider src/header-auth.provider.ts:15", // isInRole()
 		"param-type src/user.controller.ts:30",
 		"param-type src/user.controller.ts:36",
 		"param-type src/user.controller.ts:58",

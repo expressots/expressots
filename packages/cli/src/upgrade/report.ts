@@ -88,12 +88,14 @@ function headline(
 	v4: number,
 	ready: number,
 	isMixed: boolean,
-	{ mode, written, changes }: UpgradeReport["json"],
+	{ mode, written, changes, ok }: UpgradeReport["json"],
 ): string {
 	if (written?.length)
 		return isMixed
 			? `On v4 and v5: ${count(written.length, "file")} written. It compiles, and both halves pass expressots check.`
 			: `Upgraded to v5: ${count(written.length, "file")} written. It compiles and passes expressots check.`;
+	if (v4 === 0 && !ok)
+		return "Nothing was changed: no module of v4 was found, and a finding below says what is in the way.";
 	if (v4 === 0)
 		return changes.length > 0
 			? "Every module is on v5 already. What only v4 needed can go."

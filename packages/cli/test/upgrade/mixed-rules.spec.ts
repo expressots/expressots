@@ -1,5 +1,7 @@
 /** What holds a module back, or says more, while others stay on v4. */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import {
 	appWith,
 	fixture,
@@ -206,6 +208,35 @@ void v4.getRequestListener().then((fallback) => serve(app, { fallback, trustProx
 		expect(changes.map(({ file }) => file)).not.toContain("src/main.ts");
 	});
 
+	it("must not have a route of a module that moves", () => {
+		const root = both(', { prefix: "/api" }');
+		const at = path.join(root, "src/done.ts");
+		const text = fs.readFileSync(at, "utf8");
+		const serve = (route: string) =>
+			fs.writeFileSync(at, text.replace('@GET("/")', route));
+		const shadowed = () =>
+			run(root).findings.filter(({ rule }) => rule === "shadowed-route");
+		fs.writeFileSync(
+			path.join(root, "src/moves.ts"),
+			pair(one('@Get("/:id")'), "")["src/moves.ts"].replace(
+				"/users",
+				"/done",
+			),
+		);
+		// v5 has the literal path first, and keeps it.
+		serve('@GET("/latest")');
+		expect(shadowed()).toEqual([]);
+		serve('@GET("/:key")');
+		expect(shadowed()).toEqual([
+			expect.objectContaining({
+				level: "blocked",
+				module: "MovesModule",
+				message:
+					"GET /api/done/:id (Moves.a) answers the same requests as GET /api/done/:key (Done.a), on v5 already, and createApp() refuses to start with both (EXP1009).",
+			}),
+		]);
+	});
+
 	it("must have the same prefix", () => {
 		const { findings, changes } = run(both(""));
 		expect(changes).toEqual([]);
@@ -332,6 +363,16 @@ export const app = createApp([DoneModule], { prefix: "/api" });
 				...files,
 			}),
 		);
+	const MAIN = `import { serve } from "@expressots/micro/node";
+import App, { app } from "./app";
+
+async function main(): Promise<void> {
+    const v4 = new App();
+    await serve(app, { port: 3000, fallback: await v4.getRequestListener() });
+}
+
+void main();
+`;
 	const text = ({ changes }: ReturnType<typeof run>, name: string) =>
 		changes
 			.find(({ file }) => file === name)
@@ -369,19 +410,51 @@ export const both = () => [createTestApp(Shop), createTestApp(app)];
 		expect(text(result, "src/app.ts")).toContain("export default app;");
 	});
 
+	it.each([
+		[
+			"in app.ts",
+			`const modules: Array<ContainerModule> = [];
+const first: ContainerModule = modules[0];
+void first;`,
+			"unknown-code",
+		],
+		[
+			"in a file beside it",
+			"const modules: Array<any> = [];",
+			"type-error",
+		],
+	])("ends where what is left does not compile, %s", (_n, list, rule) => {
+		const { ok, changes, findings } = last(
+			{
+				"src/app.ts": `${appWith("modules", {
+					before: `import { type ContainerModule } from "@expressots/core";
+import { createApp } from "@expressots/core/next";
+import { DoneModule } from "./done";
+${list}`,
+				}).replace("export class", "export default class")}
+export const app = createApp([DoneModule], { prefix: "/api" });
+`,
+				"src/moves.ts": "export {};\n",
+				"src/health.ts": `import App from "./app";
+export const listener = (one: App) => one.getRequestListener();
+`,
+				"src/main.ts": MAIN,
+			},
+			"[]",
+		);
+		expect(ok).toBe(false);
+		expect(changes).toEqual([]);
+		const blocked = findings.filter(({ level }) => level === "blocked");
+		expect(new Set(blocked.map(({ module }) => module))).toEqual(
+			new Set(["*"]),
+		);
+		expect(blocked.map((finding) => finding.rule)).toContain(rule);
+	});
+
 	it("may be deleted by hand: the empty class goes, and serve() stands alone", () => {
 		const result = last(
 			{
-				"src/main.ts": `import { serve } from "@expressots/micro/node";
-import App, { app } from "./app";
-
-async function main(): Promise<void> {
-    const v4 = new App();
-    await serve(app, { port: 3000, fallback: await v4.getRequestListener() });
-}
-
-void main();
-`,
+				"src/main.ts": MAIN,
 				"src/moves.ts": "export const MovesModule = undefined;\n",
 			},
 			"[]",

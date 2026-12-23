@@ -11,7 +11,7 @@ export interface Handler {
 	name: string;
 	/** What it is in `V5_BY_HAND`, if v5 has it. */
 	byHand?: string;
-	/** Its name or its package suggests that it keeps callers out. */
+	/** Its name, its package or its code suggests that it keeps callers out. */
 	isAuth?: boolean;
 }
 
@@ -56,7 +56,9 @@ export function handlersIn(
 		return node.elements.flatMap((element) => handlersIn(p, element));
 	const byHand = BY_HAND_PACKAGES[packageOf(p, node) ?? ""];
 	// A rate limit for the login is a rate limit.
-	const isAuth = !byHand && namesOf(p, node).some(looksLikeAuth);
+	const isAuth =
+		!byHand &&
+		(namesOf(p, node).some(looksLikeAuth) || refusesCallers(p, node));
 	if (ts.isCallExpression(node) || ts.isNewExpression(node))
 		node = node.expression;
 	const name = ts.isPropertyAccessExpression(node)
@@ -88,6 +90,56 @@ function namesOf(p: Project, handler: TS.Expression): Array<string> {
 		names.push(moduleOf(p, node) ?? "");
 	}
 	return names;
+}
+
+/** What code says that answers 401 or 403: `StatusCode.Forbidden`, `UnauthorizedError`. */
+const REFUSES = /un_?authori[sz]ed|unauthenticated|forbidden/i;
+/** How many calls deep a middleware's code is read: `refuse(res)`, and what that calls. */
+const CALLS_DEEP = 2;
+
+/** Whether a function of the project answers 401 or 403, whatever it is called. */
+function refusesCallers(
+	p: Project,
+	handler: TS.Node,
+	deep = CALLS_DEEP,
+	seen = new Set<TS.Node>(),
+): boolean {
+	const { ts, checker } = p;
+	let refuses = false;
+	const follow = (named: TS.Expression, left: number): void => {
+		const declared = p.declarationOf(named);
+		if (
+			left < 0 ||
+			!declared ||
+			seen.has(declared) ||
+			ts.isSourceFile(declared) ||
+			!p.files.includes(declared.getSourceFile())
+		)
+			return;
+		seen.add(declared);
+		refuses = refusesCallers(p, declared, left, seen);
+	};
+	const visit = (node: TS.Node): boolean => {
+		if (refuses || ts.isTypeNode(node)) return false;
+		if (ts.isNumericLiteral(node))
+			refuses = node.text === "401" || node.text === "403";
+		else if (ts.isIdentifier(node)) {
+			const value = p.literal(node);
+			refuses = REFUSES.test(node.text) || value === 401 || value === 403;
+		} else if (ts.isPropertyAccessExpression(node)) {
+			const value = checker.getConstantValue(node);
+			refuses = value === 401 || value === 403;
+		} else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+			follow(node.expression, deep - 1);
+			for (const arg of node.arguments ?? [])
+				if (!refuses && ts.isIdentifier(arg)) follow(arg, deep - 1);
+		}
+		return !refuses;
+	};
+	if (ts.isIdentifier(handler) || ts.isPropertyAccessExpression(handler))
+		follow(handler, deep);
+	if (visit(handler)) p.walk(handler, visit);
+	return refuses;
 }
 
 /** The package whose function makes a handler: `rateLimit({ … })`, or a const of it. */

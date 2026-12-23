@@ -25,11 +25,13 @@ import {
 	RULES_PAGE,
 	type UpgradeReport,
 } from "./findings";
+import { LoadOrder } from "./load-order";
 import { join, relative } from "./paths";
 import { ProjectFiles } from "./project-files";
 import { Project, V4_MODULE } from "./project";
 import { type NewError, newErrors } from "./proof";
 import { Rewrite } from "./rewrite";
+import { roleRules } from "./roles";
 import { UpgradeError } from "./upgrade-error";
 import type { Listed } from "./mixed";
 import type { WritePlan } from "./write";
@@ -98,6 +100,9 @@ class Upgrade {
 	/** What v4's class needs as long as it is there: its authenticator, and what that injects. */
 	private readonly appClasses = new Set<Class>();
 	private readonly ownFiles: ProjectFiles;
+	private loadOrder?: LoadOrder;
+	/** The routes of the modules on v5 already, by what `createApp()` compares. */
+	private served: ReadonlyMap<string, string> = new Map();
 
 	constructor(
 		private readonly p: Project,
@@ -114,6 +119,12 @@ class Upgrade {
 			throw new UpgradeError(
 				`${this.at(core)} imports "${core.text}", and its types are not there, so upgrade cannot read this project.`,
 				"Install the project's packages (npm install). If the package is linked from a checkout, build it there. Then run upgrade again.",
+			);
+		const wrong = this.p.syntaxError();
+		if (wrong)
+			throw new UpgradeError(
+				`${wrong.file}:${wrong.line} is not valid TypeScript, so upgrade cannot read this project. ${wrong.message}`,
+				"Correct it, so that the project compiles. Then run upgrade again.",
 			);
 		const done = this.v5Modules();
 		const app = this.appClass();
@@ -238,6 +249,19 @@ class Upgrade {
 			}
 			this.authenticator(slice, rules, facts);
 		}
+		// One on a route has a finding of its own, which says what to do.
+		const { known } = reading.mistyped;
+		const names = reading.mistyped.names.filter(
+			(name) => !rules.onRoutes.has(name),
+		);
+		if (names.length > 0)
+			throw new UpgradeError(
+				`--without names ${names.join(", ")}, and this application has no middleware of that name.`,
+				known.length > 0
+					? `Name what it has: ${known.join(", ")}.`
+					: "It has none that would be lost. Take --without away.",
+			);
+		this.served = this.servedRoutes();
 		this.unlistedControllers();
 		this.bodies(app);
 	}
@@ -529,8 +553,19 @@ class Upgrade {
 		const guarded = [...slice.classes].find((node) =>
 			rules.needsAuthenticator(node),
 		);
-		if (facts.authenticators.length === 1) return;
 		const report = this.reporter(slice.name, slice);
+		if (facts.authenticators.length === 1) {
+			const opened = this.isClosed ? [] : this.opened([slice]);
+			if (opened.length > 0)
+				report(
+					"blocked",
+					"auth-provider",
+					this.reading.v5!.call,
+					`Only a middleware v5 does not run keeps callers out of ${opened.join(", ")}, and createApp() has no guard that would.`,
+					"Give createApp() authenticate and guards: [requireAuth()]. Then only a route with public: true is open. If a route is meant for everyone, take the middleware off its path in v4 first.",
+				);
+			return;
+		}
 		if (facts.authenticators.length > 1)
 			return report(
 				"blocked",
@@ -540,24 +575,31 @@ class Upgrade {
 				"Keep one.",
 			);
 		const v4 = facts.authProvider;
-		// createApp() gets requireAuth() then, and these do not say `public`.
-		const isBehind =
-			v4 !== undefined &&
-			this.reading.openings.some(
-				(opening) => this.behind(opening, [slice]).length > 0,
-			);
-		if (!guarded && !isBehind) return;
+		// Without an authenticator nothing can stand in for that middleware:
+		// the routes would be open to anyone, so they wait.
+		const opened =
+			this.reading.v5 && this.isClosed ? [] : this.opened([slice]);
+		if (!guarded && opened.length === 0) return;
 		const who = guarded
 			? `The guards of ${p.name(guarded)}`
-			: `The routes of ${slice.name} that only a middleware kept closed`;
+			: `The routes of ${slice.name} that only a middleware kept closed (${opened.join(", ")})`;
+		const roles = this.roleRule([slice]);
 		report(
 			"blocked",
 			"auth-provider",
-			(v4 && classes.method(v4, "getUser")) ?? v4 ?? guarded!,
-			v4
+			(v4 && classes.method(v4, "getUser")) ??
+				v4 ??
+				guarded ??
+				this.reading.openings[0].node,
+			(v4
 				? `${who} need an authenticator, and ${p.name(v4)}.getUser() reads Express's request. It is never rewritten: a caller v4 treats as anonymous must not become a signed-in one.`
-				: `${who} need an authenticator, and the application names none.`,
-			'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp().',
+				: `${who} need an authenticator, and the application names none.`) +
+				(roles ? ` ${roles.message}` : ""),
+			(roles ? `${roles.fix} ` : "") +
+				(guarded
+					? ""
+					: "If these are meant for everyone, take the middleware off their path in v4 first. Else: ") +
+				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp().',
 		);
 	}
 
@@ -627,6 +669,7 @@ class Upgrade {
 				}
 				if (!stays(slice) && this.sharesWithApp(slice)) changed = true;
 			}
+			if (!changed && this.swaps()) changed = true;
 		}
 	}
 
@@ -671,11 +714,13 @@ class Upgrade {
 					report: this.reporter("*"),
 					authenticates: this.authenticates,
 					closed: new Set(
-						this.reading.openings.flatMap((opening) =>
-							this.behind(opening, moving).map(
-								({ node }) => node,
+						this.reading.openings
+							.filter(({ isAuth }) => isAuth)
+							.flatMap((opening) =>
+								this.behind(opening, moving).map(
+									({ node }) => node,
+								),
 							),
-						),
 					),
 					reached: new Set(
 						this.slices.flatMap((slice) => [...slice.classes]),
@@ -700,6 +745,11 @@ class Upgrade {
 			}
 			this.fileEdits.clear();
 			this.blame(errors, moving, edits, app);
+			// Whatever the reason, a round that blocked nothing would only
+			// come again: what is wrong is the application's then.
+			if (!this.appBlocked && !moving.some(stays))
+				for (const error of errors.slice(0, SHOWN_ERRORS))
+					this.typeError("*", error, true);
 		}
 	}
 
@@ -887,7 +937,7 @@ class Upgrade {
 			"blocked",
 			"type-error",
 			{ file: this.p.path(error.file), line: line + 1 },
-			`${isBeside && slice !== "*" ? `With ${slice.name} rewritten, this no longer compiles` : "Rewritten, this does not compile"}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
+			`${!isBeside ? "Rewritten, this does not compile" : slice === "*" ? "With the application rewritten, this no longer compiles" : `With ${slice.name} rewritten, this no longer compiles`}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
 			error.code === 2554 && /\bnew\b/.test(error.line)
 				? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
 				: /\bundefined\b/.test(error.message)
@@ -1004,6 +1054,203 @@ class Upgrade {
 		return found;
 	}
 
+	/**
+	 * Routes that move and share requests. v4 asks the controller it loaded
+	 * last, v5 the one listed first; where that is another one, a guarded
+	 * route could hide behind a public one, or the other way round.
+	 */
+	private swaps(): boolean {
+		const { p } = this;
+		const moving = this.slices.filter((slice) => !stays(slice));
+		// As `createApp()` has them: by the lists.
+		const routes = moving.flatMap((slice) =>
+			[...slice.listed].flatMap((owner) =>
+				slice.routes
+					.filter((route) => route.owner === owner)
+					.map((route) => ({ route, slice })),
+			),
+		);
+		const say = ({ method, path, handler }: Route): string =>
+			`${method} ${path} (${handler})`;
+		const found: Array<() => void> = [];
+		/** The modules, or controllers, one of which has to come first. */
+		const before = new Map<unknown, Set<unknown>>();
+		const swapped: Array<{
+			slice: Slice;
+			other: Slice;
+			now: Route;
+			then: Route;
+		}> = [];
+		routes.forEach(({ route, slice }, index) => {
+			const taken = this.served.get(answering(route));
+			if (taken !== undefined)
+				found.push(() =>
+					this.reporter(slice.name, slice)(
+						"blocked",
+						"shadowed-route",
+						route.node,
+						`${say(route)} answers the same requests as ${taken}, on v5 already, and createApp() refuses to start with both (EXP1009).`,
+						"v5 answers them already, so this one is never reached: delete it, or give it another path.",
+					),
+				);
+			for (const next of routes.slice(index + 1)) {
+				const other = next.route;
+				if (
+					route.method !== other.method ||
+					!overlaps(route.path, other.path)
+				)
+					continue;
+				const isOne = route.owner === other.owner;
+				const isLater = isOne
+					? false
+					: (this.loadOrder ??= new LoadOrder(p)).isFirst(
+							other.owner,
+							route.owner,
+						);
+				if (answering(route) === answering(other)) {
+					const [wins, never] = isLater
+						? [other, route]
+						: [route, other];
+					found.push(() =>
+						this.reporter(slice.name, slice)(
+							"blocked",
+							"shadowed-route",
+							never.node,
+							`${say(route)} and ${say(other)} answer the same requests, and createApp() refuses to start with both (EXP1009).${isLater === undefined ? "" : ` v4 gives them all to ${wins.handler}.`}`,
+							isLater === undefined
+								? "See which of them answers in v4. Delete the other, or give it another path."
+								: `Delete ${never.handler}, which v4 never reaches, or give it another path.`,
+						),
+					);
+				} else if (isLater === undefined)
+					found.push(() =>
+						this.reporter(slice.name, slice)(
+							"blocked",
+							"shadowed-route",
+							route.node,
+							`${say(route)} and ${say(other)} share requests. v5 gives them to ${route.handler}, listed first; v4 to the one whose file is loaded last, and upgrade cannot tell which that is.`,
+							"Put both methods in one controller, the one that answers in v4 first: v4 and v5 both take the first there. Or give one another path.",
+						),
+					);
+				else {
+					const [first, second] =
+						slice === next.slice
+							? [other.owner, route.owner]
+							: [next.slice, slice];
+					const pair = isLater ? [first, second] : [second, first];
+					if (!isOne)
+						before.set(
+							pair[0],
+							(before.get(pair[0]) ?? new Set()).add(pair[1]),
+						);
+					if (isLater)
+						swapped.push({
+							slice,
+							other: next.slice,
+							now: route,
+							then: other,
+						});
+				}
+			}
+		});
+		for (const { slice, other, now, then } of swapped)
+			found.push(() => {
+				const [winner, loser] = [then, now].map(({ owner }) =>
+					p.name(owner),
+				);
+				const isBoth =
+					slice !== other && before.get(slice)?.has(other) === true;
+				this.reporter(slice.name, slice)(
+					"blocked",
+					"shadowed-route",
+					now.node,
+					`${say(now)} and ${say(then)}${slice === other ? "" : ` of ${other.name}`} share requests. v4 gives them to ${then.handler}, whose controller it loads last; v5 would give them to ${now.handler}, listed first.`,
+					`${
+						slice === other
+							? `List ${winner} before ${loser} in ${slice.name}`
+							: isBoth
+								? `List both controllers in one module, ${winner} before ${loser}`
+								: `List ${other.name} before ${slice.name} in configContainer()`
+					}, and leave the imports as they are: v4 goes by those, so its answers stay, and v5 goes by the list. Or give one route another path.`,
+				);
+			});
+		for (const report of found) report();
+		return found.length > 0;
+	}
+
+	/** What the modules on v5 already serve, as far as decorators say it. */
+	private servedRoutes(): Map<string, string> {
+		const { p } = this;
+		const { ts } = p;
+		const { v5, prefix } = this.reading;
+		const found = new Map<string, string>();
+		const visit = (node: TS.Expression): void => {
+			const value = p.valueOf(
+				ts.isSpreadElement(node) ? node.expression : node,
+			);
+			if (ts.isArrayLiteralExpression(value))
+				return value.elements.forEach(visit);
+			if (ts.isCallExpression(value))
+				return value.arguments.forEach(visit);
+			const owner = p.classOf(value);
+			if (!owner) return;
+			const own = (target: TS.Node) =>
+				p
+					.decorators(target)
+					.filter(({ origin }) => origin.api === "v5");
+			const [controller] = own(owner).filter(
+				({ origin }) => origin.name === "controller",
+			);
+			const base = controller && p.literal(controller.args[0]);
+			if (typeof base !== "string") return;
+			for (const member of owner.members)
+				for (const { origin, args } of own(member)) {
+					const path = p.literal(args[0]);
+					if (typeof path !== "string") continue;
+					const route = {
+						method: origin.name,
+						path: joinPath(prefix, base, path),
+					};
+					found.set(
+						answering(route),
+						`${route.method} ${route.path} (${p.name(owner)}.${member.name?.getText()})`,
+					);
+				}
+		};
+		if (v5) visit(v5.modules);
+		return found;
+	}
+
+	/**
+	 * What v4's `isInRole()` asks besides the list of roles, where a route
+	 * that moves depends on it. v5 compares the roles alone.
+	 */
+	private roleRule(
+		moving: ReadonlyArray<Slice>,
+	): { node: TS.Node; message: string; fix: string } | undefined {
+		const { p } = this;
+		const { authProvider } = this.reading;
+		const routes = moving
+			.flatMap(({ routes }) => routes)
+			.filter(({ asksRole }) => asksRole);
+		if (!authProvider || routes.length === 0) return undefined;
+		const { found, rules } = roleRules(p);
+		if (found > 0 && rules.length === 0) return undefined;
+		const [rule, ...more] = rules;
+		const others = more
+			.map(({ node }) => ` and the one at ${this.at(node)}`)
+			.join("");
+		return {
+			node: rule?.node ?? authProvider,
+			message: `${
+				rule
+					? `v4's guards ask isInRole(), which is more than a look in the list of roles: \`${short(rule.code, 160)}\`${others}.`
+					: `v4's guards ask isInRole() of what ${p.name(authProvider)}.getUser() returns, and upgrade does not find its code.`
+			} v5 never calls it: requireRoles() compares the roles your Authenticator returns. It decides who gets into ${shownRoutes(routes)}.`,
+			fix: "Put the same rule in authenticate(): return only the roles isInRole() says yes to, so none for a caller it always refuses, as a suspended one.",
+		};
+	}
+
 	// ── Files next to the sources ──────────────────────────────────────
 
 	private projectFiles(app: Class): void {
@@ -1058,7 +1305,41 @@ class Upgrade {
 			);
 	}
 
-	/** The routes that move and that nothing but this middleware kept closed. */
+	/** Whether the v5 application asks for a caller where a route says nothing. */
+	private get isClosed(): boolean {
+		const { v5 } = this.reading;
+		const guards = v5?.options?.properties.find(
+			(one) => one.name?.getText() === "guards",
+		);
+		return v5
+			? /\brequire(Auth|Roles)\b/.test(guards?.getText() ?? "")
+			: this.authenticates;
+	}
+
+	/** The routes nothing but a middleware that looks like authentication kept closed. */
+	private opened(moving: ReadonlyArray<Slice>): Array<string> {
+		const routes = this.reading.openings
+			.filter(({ isAuth }) => isAuth)
+			.flatMap((opening) => this.behind(opening, moving))
+			.filter(({ isOpen }) => isOpen);
+		return [...new Set(routes)].map(
+			({ method, path }) => `${method} ${path}`,
+		);
+	}
+
+	/** The routes that move and ask for a caller in v5: by a guard, or in the place of a middleware. */
+	private closedBy(moving: ReadonlyArray<Slice>): Array<Route> {
+		const behind = new Set(
+			this.reading.openings
+				.filter(({ isAuth }) => isAuth)
+				.flatMap((opening) => this.behind(opening, moving)),
+		);
+		return moving
+			.flatMap(({ routes }) => routes)
+			.filter((route) => !route.isOpen || behind.has(route));
+	}
+
+	/** The routes that move and that this middleware ran before. */
 	private behind(
 		{ path }: Opening,
 		moving: ReadonlyArray<Slice>,
@@ -1069,52 +1350,106 @@ class Upgrade {
 			.flatMap(({ routes }) => routes)
 			.filter(
 				(route) =>
-					route.isOpen &&
-					(!at ||
-						overlaps(at, route.path) ||
-						overlaps(joinPath(at, "*rest"), route.path)),
+					!at ||
+					overlaps(at, route.path) ||
+					overlaps(joinPath(at, "*rest"), route.path),
 			);
 	}
 
-	/** What `--without` accepted and looks like authentication: said again once it is gone. */
+	/**
+	 * What `--without` accepted losing, said again with every route it ran
+	 * before. Routes that only a middleware like authentication kept closed
+	 * do not get here without something in its place: see `authenticator()`.
+	 */
 	private openings(): void {
-		const { openings, v5 } = this.reading;
-		const guards = v5?.options?.properties.find(
-			(one) => one.name?.getText() === "guards",
-		);
-		const isClosed = v5
-			? /\brequire(Auth|Roles)\b/.test(guards?.getText() ?? "")
-			: this.authenticates;
+		const { openings, authProvider } = this.reading;
+		const { isClosed } = this;
 		const moving =
 			this.edits.size > 0
 				? this.slices.filter((slice) => !stays(slice))
 				: [];
+		const report = this.reporter("*");
+		const signsIn = new Set(
+			openings.filter(({ isAuth }) => isAuth).map(({ name }) => name),
+		);
+		if (authProvider && signsIn.size > 0)
+			signsIn.add(this.p.name(authProvider));
 		for (const opening of openings) {
-			const routes = [
-				...new Set(
-					this.behind(opening, moving).map(
-						({ method, path }) => `${method} ${path}`,
-					),
-				),
-			].join(", ");
-			const lost = `This goes: ${opening.shown}. It looks like authentication, and v5 does not run it.`;
-			if (isClosed)
-				this.reporter("*")(
+			const { isAuth, node, shown, path } = opening;
+			const routes = this.behind(opening, moving);
+			const open = routes.filter(({ isOpen }) => isOpen);
+			const guarded = routes.filter(({ isOpen }) => !isOpen);
+			if (!isAuth) {
+				if (routes.length === 0) continue;
+				// Without a path every route loses it: only what is open is worth a list.
+				report(
 					"changed",
 					"middleware-dropped",
-					opening.node,
-					`${lost} requireAuth() of createApp() refuses anonymous callers in its place${routes && `, on these routes too: ${routes}`}.`,
-					"Check that your Authenticator knows the callers this middleware let through. Write public: true on a route that is for everyone, as a sign-in.",
+					node,
+					[
+						`This goes: ${shown}. v5 does not run it, and upgrade does not see whether it kept callers out.`,
+						path === undefined
+							? "Every route that moves loses it."
+							: `These routes lose it: ${shownRoutes(routes)}.`,
+						open.length > 0 &&
+							`Open to anyone in v5${this.authenticates ? ", with public: true" : ""}: ${path !== undefined && guarded.length === 0 ? "all of them" : shownRoutes(open)}.`,
+					]
+						.filter(Boolean)
+						.join(" "),
+					"If it refused anyone, do that in a guard of these routes before you deploy.",
 				);
-			else
-				this.reporter("*")(
+				continue;
+			}
+			const lost = `This goes: ${shown}. It looks like authentication, and v5 does not run it.`;
+			const own =
+				guarded.length > 0 &&
+				`These keep the guards they have, and lose what else it checked: ${shownRoutes(guarded)}.`;
+			if (!isClosed) {
+				report(
 					"changed",
 					"middleware-dropped",
-					opening.node,
-					`${lost} ${routes ? `Open to anyone in v5: ${routes}` : "Every route on v5 without a guard of its own is open to anyone"}.`,
+					node,
+					[
+						lost,
+						own ||
+							"Every route on v5 without a guard of its own is open to anyone.",
+					].join(" "),
 					'Close them before you deploy: write a class that implements Authenticator, and give createApp() authenticate and guards: [requireAuth()], all of "@expressots/core/next". Then only a route with public: true is open.',
 				);
+				continue;
+			}
+			report(
+				"changed",
+				"middleware-dropped",
+				node,
+				[
+					`${lost} requireAuth() of createApp() refuses anonymous callers in its place${open.length > 0 ? `, on these routes too: ${shownRoutes(open)}` : ""}.`,
+					own,
+				]
+					.filter(Boolean)
+					.join(" "),
+				"Check that your Authenticator knows the callers this middleware let through, and no others. Write public: true on a route that is for everyone, as a sign-in.",
+			);
 		}
+		const closed = this.closedBy(moving);
+		const [first] = openings.filter(({ isAuth }) => isAuth);
+		if (isClosed && signsIn.size > 1 && closed.length > 0)
+			report(
+				"changed",
+				"middleware-dropped",
+				first.node,
+				`v4 signs callers in with ${[...signsIn].join(", ")}, each on routes of its own. v5 has one Authenticator, so a caller of any kind it knows gets in where v4 asked for another: ${shownRoutes(closed)}.`,
+				"If they are one kind of caller, nothing to do. Else return a role for each kind from authenticate(), and put requireRoles() on the routes that are for one.",
+			);
+		const roles = this.authenticatorClass && this.roleRule(moving);
+		if (roles)
+			report(
+				"changed",
+				"auth-provider",
+				roles.node,
+				roles.message,
+				roles.fix,
+			);
 	}
 
 	/** What a project on both versions has to know. Once it is, only what still holds. */
@@ -1353,6 +1688,7 @@ class Upgrade {
 					sourceRoot: p.sourceRoot,
 					entryPoint: p.entryPoint,
 					stays: !this.isWhole,
+					isEmpty: this.slices.length === 0,
 				},
 				wasMixed: this.reading.v5 !== undefined,
 			}),
@@ -1384,6 +1720,17 @@ class Upgrade {
 			...(without ? [`--without ${without}`] : []),
 		].join(" ");
 	}
+}
+
+/** What `createApp()` compares: two routes with the same are EXP1009. */
+function answering({ method, path }: { method: string; path: string }): string {
+	return `${method} ${path.replace(/:[^/]+/g, ":")}`;
+}
+
+function shownRoutes(routes: ReadonlyArray<Route>): string {
+	return [
+		...new Set(routes.map(({ method, path }) => `${method} ${path}`)),
+	].join(", ");
 }
 
 /** Whether a request of one method could be a route's of another. */
