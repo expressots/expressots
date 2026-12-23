@@ -289,11 +289,7 @@ export function refusesItself(
 				}
 				if (own && !seen.has(declared)) {
 					seen.add(declared);
-					const made =
-						ts.isVariableDeclaration(declared) &&
-						declared.initializer
-							? p.unwrap(declared.initializer)
-							: declared;
+					const made = p.madeBy(declared);
 					if (ts.isFunctionLike(made)) {
 						const { body } = made as TS.FunctionLikeDeclaration;
 						if (body) read(body);

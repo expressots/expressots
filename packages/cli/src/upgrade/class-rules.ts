@@ -1125,12 +1125,14 @@ export class ClassRules {
 			"blocked",
 			"no-v5-form",
 			node,
-			`${owner} reads \`${name}\` of the principal. v5's principal has \`details\`, \`roles\` and \`isInRole()\`.`,
+			`${owner} ${name ? `reads \`${name}\` of` : "hands on"} the principal${name ? "" : " as a whole"}. v5's principal has \`details\`, \`roles\` and \`isInRole()\`.`,
 			name === "isAuthenticated"
 				? "Use @RequireAuthentication(), and take the call away."
 				: name === "isResourceOwner"
 					? "Compare the ids in the service, after loading the record."
-					: "Read it from principal.details.",
+					: name
+						? "Read it from principal.details."
+						: "Hand on principal.details, or the parts that are needed.",
 		);
 	}
 

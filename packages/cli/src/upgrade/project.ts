@@ -354,6 +354,17 @@ export class Project {
 		return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
 	}
 
+	/** The function or class a declaration gives a name to: `const load = () => …`, `export default () => …`. */
+	madeBy(declared: TS.Declaration): TS.Node {
+		const { ts } = this;
+		const value = ts.isVariableDeclaration(declared)
+			? declared.initializer
+			: ts.isExportAssignment(declared)
+				? declared.expression
+				: undefined;
+		return value ? this.unwrap(value) : declared;
+	}
+
 	/** The project's class a name stands for. */
 	classOf(node: TS.Expression): TS.ClassDeclaration | undefined {
 		if (

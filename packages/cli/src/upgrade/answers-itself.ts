@@ -46,13 +46,11 @@ export function answersItself(
 	if (!isMade) {
 		if (ts.isVariableDeclaration(declared) || isField(p, declared))
 			return declared.initializer ? again(declared.initializer) : true;
+		if (ts.isExportAssignment(declared)) return again(declared.expression);
 		return !ts.isFunctionLike(declared) || !alwaysNext(p, declared, all);
 	}
 	// A function that makes the middleware: `tenant({ … })`.
-	const factory =
-		ts.isVariableDeclaration(declared) && declared.initializer
-			? p.unwrap(declared.initializer)
-			: declared;
+	const factory = p.madeBy(declared);
 	if (!ts.isFunctionLike(factory)) return true;
 	const { body, parameters } = factory as TS.FunctionLikeDeclaration;
 	if (!body) return true;
@@ -161,10 +159,7 @@ function alwaysNext(
 		if (!isNext(value)) return false;
 		const declared = ownOf(p, call.expression);
 		if (!declared) return true;
-		const other =
-			ts.isVariableDeclaration(declared) && declared.initializer
-				? p.unwrap(declared.initializer)
-				: declared;
+		const other = p.madeBy(declared);
 		return (
 			ts.isFunctionLike(other) &&
 			!seen.has(other) &&

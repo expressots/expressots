@@ -108,9 +108,7 @@ export function readsOnLoad(
 		const declared = p.declarationOf(called);
 		if (!declared || !p.files.includes(declared.getSourceFile()))
 			return undefined;
-		return ts.isVariableDeclaration(declared) && declared.initializer
-			? p.unwrap(declared.initializer)
-			: declared;
+		return p.madeBy(declared);
 	};
 	/** Whether calling a function, or making a class, reads it. */
 	const runs = (made: TS.Node, seen: Set<TS.Node>): boolean => {

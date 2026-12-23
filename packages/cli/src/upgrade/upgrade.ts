@@ -1007,10 +1007,68 @@ class Upgrade {
 				? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
 				: slice === "*"
 					? this.applicationFix(error)
-					: /\bundefined\b/.test(error.message)
-						? 'A query value, a header or a cookie may be missing, and its type now says so. Give it a value in the v4 code, as in @query("page") page = "1", or handle undefined.'
-						: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.",
+					: this.handlerFix(error),
 		);
+	}
+
+	/** What to change in a handler whose parameters v5 types another way. */
+	private handlerFix({ file, position }: NewError): string {
+		const { p } = this;
+		const { ts } = p;
+		let method: TS.MethodDeclaration | undefined;
+		p.walk(file, (node) => {
+			if (node.pos > position || position >= node.end) return false;
+			if (ts.isMethodDeclaration(node)) method = node;
+			return true;
+		});
+		const fixes: Array<string> = [];
+		for (const parameter of method?.parameters ?? []) {
+			const [decorator] = p.v4(
+				parameter,
+				"principal",
+				"query",
+				"headers",
+				"cookies",
+			);
+			if (!decorator) continue;
+			const { origin, args } = decorator;
+			const name = parameter.name.getText();
+			const type = parameter.type?.getText();
+			const { checker } = p;
+			if (origin.name === "principal") {
+				const declared =
+					parameter.type &&
+					ts.isTypeReferenceNode(parameter.type) &&
+					p.origin(parameter.type.typeName);
+				if (!type || declared) continue;
+				const details = checker
+					.getTypeAtLocation(parameter)
+					.getProperty("details");
+				const account =
+					details &&
+					checker.typeToString(
+						checker.getTypeOfSymbolAtLocation(details, parameter),
+					);
+				const isShort =
+					account !== undefined &&
+					!/^(any|unknown)$|^.{60}/.test(account);
+				fixes.push(
+					`v5's caller is no ${short(type)}: it has details, roles and isInRole(). Declare it @principal() ${name}: Principal<${isShort ? account : "Account"}>, with Principal of "@expressots/core"${isShort ? "" : " and Account the type of its details"}.`,
+				);
+			} else if (args.length === 0)
+				fixes.push(
+					origin.name === "cookies"
+						? `Take each cookie by name: @cookies("sid") sid?: string.`
+						: `Nothing checks that every value of ${name} is ${short(type ?? "text")}. Give it a schema: @${origin.name === "query" ? "validatedQuery" : "validatedHeaders"}(schema).`,
+				);
+			else if (!parameter.initializer && !parameter.questionToken)
+				fixes.push(
+					`A query value, a header or a cookie may be missing, and its type now says so. Give ${name} a value in the v4 code, as in @query("page") page = "1", or declare it ${name}?: string and handle undefined.`,
+				);
+		}
+		return fixes.length > 0
+			? [...new Set(fixes)].join(" ")
+			: "Change the v4 code so that it also compiles as rewritten; most often a type is missing or too narrow.";
 	}
 
 	/** An error that is no module's: which code to change depends on whose line it is. */
@@ -1104,6 +1162,30 @@ class Upgrade {
 		const provider = this.reading?.authProvider;
 		if (!this.slices.some(stays) || shared.length === 0 || !provider)
 			return false;
+		// A copy made for the authenticator, listed as other classes are.
+		const own = shared.filter(
+			(node) =>
+				slice.listed.has(node) &&
+				!this.slices.some(({ classes }) =>
+					[...classes].some(
+						(one) =>
+							!this.appClasses.has(one) &&
+							this.classes.related(one).includes(node),
+					),
+				),
+		);
+		if (own.length > 0) {
+			const names = listed(own.map((node) => p.name(node)));
+			const isOne = own.length === 1;
+			this.reporter(slice.name, slice)(
+				"blocked",
+				"shared-class",
+				own[0],
+				`${slice.name} lists ${names}, and only ${p.name(provider)}, v4's authenticator, uses ${isOne ? "it" : "them"}. ${isOne ? "It stays" : "They stay"} on v4 with ${p.name(provider)}, and the module cannot take ${isOne ? "it" : "them"} along.`,
+				`Take ${names} out of the list of ${slice.name}: v4 finds a class marked @provide() by its import.`,
+			);
+			return true;
+		}
 		const names = listed(shared.map((node) => p.name(node)));
 		const users = [...this.appClasses].filter(
 			(node) =>
@@ -1116,7 +1198,7 @@ class Upgrade {
 			"shared-class",
 			shared[0],
 			`${slice.name} shares ${names} with ${p.name(provider)}, v4's authenticator, which stays as long as a module does. Each version would make its own.`,
-			`Write ${names} once more under ${isOne ? "another name" : "other names"}, with @provide() of that name, and use the ${isOne ? "copy" : "copies"} in ${listed((users.length > 0 ? users : [provider]).map((node) => p.name(node)))}. Not if ${names} ${isOne ? "keeps" : "keep"} data both versions must see, such as revoked tokens: then clear every other finding, and all modules move at once.`,
+			`Write ${names} once more under ${isOne ? "another name" : "other names"}, with @provide() of that name, and use the ${isOne ? "copy" : "copies"} in ${listed((users.length > 0 ? users : [provider]).map((node) => p.name(node)))}. List ${isOne ? "it" : "them"} in no module: v4 finds ${isOne ? "it by its import" : "them by their imports"}. Not if ${names} ${isOne ? "keeps" : "keep"} data both versions must see, such as revoked tokens: then clear every other finding, and all modules move at once.`,
 		);
 		return true;
 	}

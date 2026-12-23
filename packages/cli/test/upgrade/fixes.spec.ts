@@ -182,7 +182,7 @@ const limiter = limits({ windowMs, limit: 1000 });
 		// The two findings about one class say one thing.
 		const shared = found(findings, "shared-class");
 		expect(shared.fix).toBe(
-			"Write Tokens once more under another name, with @provide() of that name, and use the copy in HeaderAuth. Not if Tokens keeps data both versions must see, such as revoked tokens: then clear every other finding, and all modules move at once. Then run upgrade again.",
+			"Write Tokens once more under another name, with @provide() of that name, and use the copy in HeaderAuth. List it in no module: v4 finds it by its import. Not if Tokens keeps data both versions must see, such as revoked tokens: then clear every other finding, and all modules move at once. Then run upgrade again.",
 		);
 		expect(found(findings, "auth-provider").fix).toContain(
 			"Do what the shared-class finding of AuthModule says",
@@ -196,6 +196,28 @@ const limiter = limits({ windowMs, limit: 1000 });
 					`@provide(OwnTokens)\n${TOKENS.replace("Tokens", "OwnTokens")}@provide(HeaderAuth)`,
 				),
 		);
+
+		// Listed as other classes are, the copy is not asked to be copied again.
+		const LISTED = /CreateModule\(\[/;
+		const auth = read("src/auth.ts");
+		const header = 'import { OwnTokens } from "./header-auth";\n';
+		edit(
+			"src/auth.ts",
+			(text) => header + text.replace(LISTED, "$&OwnTokens, "),
+		);
+		const again = found(
+			cli(root, ...WITHOUT).json.findings,
+			"shared-class",
+		);
+		expect(again.fix).toBe(
+			"Take OwnTokens out of the list of AuthModule: v4 finds a class marked @provide() by its import. Then run upgrade again.",
+		);
+		edit("src/auth.ts", () => auth);
+		expect(
+			cli(root, ...WITHOUT).json.findings.filter(
+				({ rule }) => rule === "shared-class",
+			),
+		).toEqual([]);
 
 		const answered = found(findings, "express-response").fix;
 		const response = /return (new Response\(.*\} \})\)/.exec(answered)![1];

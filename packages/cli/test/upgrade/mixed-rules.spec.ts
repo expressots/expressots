@@ -18,7 +18,11 @@ const HEAD = `import { All, controller, Get, Head, Post, Put, Version, response 
 import { CreateModule, inject, provideSingleton } from "@expressots/core";
 `;
 /** `Moves` could move; `Stays` cannot, since it takes the response. */
-const pair = (moves: string, stays: string, on = "") => ({
+const pair = (
+	moves: string,
+	stays: string,
+	on = "",
+): Record<string, string> => ({
 	"src/app.ts": appWith("[MovesModule, StaysModule]", {
 		before: `import { MovesModule } from "./moves";\nimport { StaysModule } from "./stays";`,
 	}),
@@ -99,6 +103,31 @@ it("compares a route with the version v4 puts before it", () => {
 const USERS = `${HEAD}
 @provideSingleton(Users) export class Users { all() { return ["ada"]; } }
 `;
+
+it("takes a commented module out of the list as the user wrote it", () => {
+	const files = pair(one('@Get("/")'), one('@Get("/other")'));
+	files["src/clock.ts"] =
+		`import { provideSingleton } from "@expressots/core";
+@provideSingleton(Clock) export class Clock { now(): number { return 1; } }
+`;
+	files["src/app.ts"] = appWith(
+		`[
+        // shared
+        CreateModule([Clock]),
+        MovesModule, // first
+        StaysModule, // stays on v4
+    ]`,
+		{
+			before: `import { Clock } from "./clock";\nimport { MovesModule } from "./moves";\nimport { StaysModule } from "./stays";`,
+		},
+	);
+	const { changes } = run(project(files));
+	const text = JSON.stringify(
+		changes.find(({ file }) => file === "src/app.ts"),
+	);
+	expect(text).toContain("createModule([Clock])");
+	expect(text).toContain("MovesModule");
+});
 
 it("keeps what v4's authenticator injects on v4 with it", () => {
 	const root = fixture("mixed", {

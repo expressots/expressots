@@ -16,6 +16,11 @@ export interface Listed {
 	report: Report;
 }
 
+/** How far the comma after an entry reaches, past the comments before it. 0 where there is none. */
+function commaAfter(text: string): number {
+	return /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*,/.exec(text)?.[0].length ?? 0;
+}
+
 /** Take entries out of a list, each run of them as one edit. */
 function remove(
 	entries: ReadonlyArray<TS.Expression>,
@@ -29,11 +34,21 @@ function remove(
 		while (entries[index + 1] && isGone(entries[index + 1])) index++;
 		const next = entries[index + 1];
 		const before = entries[first - 1];
-		const start = next || !before ? startOf(entries[first]) : before.end;
-		const end = next ? startOf(next) : entries[index].end;
-		plan.edits.replace(start, end, "", {
-			above: entries[first].getStart(),
-		});
+		const from = startOf(entries[first]);
+		const { end: last } = entries[index];
+		// Before the comma of what stays, unless that takes a comment along:
+		// then the comma stays too, and the one after these goes.
+		const isTail =
+			!next &&
+			before !== undefined &&
+			plan.edits.comments(before.end, from).length === 0;
+		const start = isTail ? before.end : from;
+		const end = next
+			? startOf(next)
+			: isTail
+				? last
+				: last + commaAfter(plan.edits.file.text.slice(last));
+		plan.edits.replace(start, end, "");
 		plan.removed.push([start, end]);
 	}
 }
