@@ -112,6 +112,7 @@ class Upgrade {
 	private readonly appClasses = new Set<Class>();
 	private readonly ownFiles: ProjectFiles;
 	private loadOrder?: LoadOrder;
+	private isCompared = false;
 	/** The routes of the modules on v5 already, by what `createApp()` compares. */
 	private served: ReadonlyMap<string, string> = new Map();
 
@@ -206,7 +207,19 @@ class Upgrade {
 					);
 			});
 		}
-		return started && found.includes(started) ? started : found[0];
+		if (started && found.includes(started)) return started;
+		// `class App extends BaseApp`, where that one extends AppExpress.
+		const base = found.find(
+			(one) => started && this.classes.bases(started).includes(one),
+		);
+		if (started && base) {
+			const [name, above] = [started, base].map((one) => p.name(one));
+			throw new UpgradeError(
+				`${this.at(started)} starts ${name}, which extends ${above}, and only ${above} extends AppExpress. upgrade reads the application from one class.`,
+				`Move the hooks and fields of ${above} into ${name}, those that ran by super first, and write class ${name} extends AppExpress. Then run upgrade again.`,
+			);
+		}
+		return found[0];
 	}
 
 	private read(app: Class): void {
@@ -223,6 +236,7 @@ class Upgrade {
 			prefix: reading.prefix,
 			authProvider: reading.authProvider,
 			authenticators: this.authenticators(),
+			hasCookies: reading.parsed.cookies,
 		};
 		for (const slice of this.slices) this.close(slice, facts);
 		this.placeOrphans(facts);
@@ -267,8 +281,10 @@ class Upgrade {
 				files.add(file);
 				rules.checkAround(file, this.reporter(slice.name, slice));
 			}
-			this.authenticator(slice, rules, facts);
 		}
+		// Once the routes of every module are known.
+		for (const slice of this.slices)
+			this.authenticator(slice, rules, facts);
 		// One on a route has a finding of its own, which says what to do.
 		const { known } = reading.mistyped;
 		const names = reading.mistyped.names.filter(
@@ -603,7 +619,13 @@ class Upgrade {
 		const who = guarded
 			? `The guards of ${p.name(guarded)}`
 			: `The routes of ${slice.name} that only a middleware kept closed (${opened.join(", ")})`;
-		const asked = this.principalRules([slice]);
+		// The same for every module, so that the report says it once.
+		const asked =
+			this.principalRules([slice]).length > 0
+				? this.principalRules(
+						this.slices.filter(({ selected }) => selected),
+					)
+				: [];
 		report(
 			"blocked",
 			"auth-provider",
@@ -621,6 +643,7 @@ class Upgrade {
 					: "If these are meant for everyone, take the middleware off their path in v4 first. Else: ") +
 				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp().',
 		);
+		this.findings[this.findings.length - 1].about = who;
 	}
 
 	// ── Settling ───────────────────────────────────────────────────────
@@ -689,7 +712,11 @@ class Upgrade {
 				}
 				if (!stays(slice) && this.sharesWithApp(slice)) changed = true;
 			}
-			if (!changed && this.swaps()) changed = true;
+			// Also of modules something else blocks: it would only come later.
+			if (!changed && !this.isCompared) {
+				this.isCompared = changed = true;
+				this.swaps(this.slices.filter(({ selected }) => selected));
+			}
 		}
 	}
 
@@ -1249,9 +1276,8 @@ class Upgrade {
 	 * last, v5 the one listed first; where that is another one, a guarded
 	 * route could hide behind a public one, or the other way round.
 	 */
-	private swaps(): boolean {
+	private swaps(moving: ReadonlyArray<Slice>): void {
 		const { p } = this;
-		const moving = this.slices.filter((slice) => !stays(slice));
 		// As `createApp()` has them: by the lists.
 		const routes = moving.flatMap((slice) =>
 			[...slice.listed].flatMap((owner) =>
@@ -1365,7 +1391,6 @@ class Upgrade {
 				);
 			});
 		for (const report of found) report();
-		return found.length > 0;
 	}
 
 	/** What the modules on v5 already serve, as far as decorators say it. */
@@ -1534,7 +1559,7 @@ class Upgrade {
 			"auth-provider",
 			refusal.node,
 			`${p.name(authProvider)}.getUser() ${refusal.how}: \`${short(refusal.node.getText(), 100)}\`. v4 calls it on every route, so it refuses that caller on open ones too. v5 does not call authenticate() on a route with public: true, so the caller gets into ${shownRoutes(open)}.`,
-			'In authenticate(), return undefined for that caller. If they must stay out of the open routes too, refuse them in middleware of createApp(), which runs on every route: (request, ctx, next) => { if (isRefused(request)) throw new AppError("Unauthorized", 401); return next(); }.',
+			'In authenticate(), return undefined for that caller. If they must stay out of the open routes too, refuse them in middleware of createApp(), which runs on every route: (request, ctx, next) => { if (isRefused(request)) return new Response(null, { status: 401, headers: { "www-authenticate": "Bearer", "cache-control": "no-store" } }); return next(); }.',
 		);
 	}
 
@@ -2006,7 +2031,12 @@ class Upgrade {
 
 	/** Facts of the result that ask for nothing. */
 	private notes(): Array<string> {
-		const { keeps } = this;
+		const keeps = [...this.keeps];
+		// Nobody can tell before: the rewrite needs what the rules make sure of.
+		if (this.slices.some(({ selected, blocked }) => selected && blocked))
+			keeps.unshift(
+				"More may follow for a blocked module: a type-error, since it is rewritten and compiled only once nothing else blocks it, and what is said of the routes that move.",
+			);
 		if (this.edits.size === 0) return keeps;
 		const empty = this.slices
 			.filter((slice) => !stays(slice))

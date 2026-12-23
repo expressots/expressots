@@ -350,5 +350,5 @@ export function asResponse(
 		.filter((note): note is string => Boolean(note))
 		.map((note) => ` ${note[0].toUpperCase()}${note.slice(1)}.`)
 		.join("");
-	return `Return what it sends with its headers, which a value alone would lose: return ${isJson ? "Response.json" : "new Response"}(${body}${init})${imports.length > 0 ? `, with ${imports.join(" and ")}` : ""}.${said} Only v5 sends a Response as it is, so do this last, with upgrade --write right after it.`;
+	return `Return what it sends with its headers, which a value alone would lose: return ${isJson ? "Response.json" : "new Response"}(${body}${init})${imports.length > 0 ? `, with ${imports.join(" and ")}` : ""}.${said} Only v5 sends a Response as it is: run upgrade --write before you start the application again.`;
 }

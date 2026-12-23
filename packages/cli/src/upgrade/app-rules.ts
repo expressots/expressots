@@ -81,7 +81,7 @@ const DIFFERS: Readonly<Record<string, string>> = {
 const ERRORS: ReadonlyMap<string, string> = new Map([
 	[
 		"exception-filters",
-		"Throw new AppError(message, status) where a filter chose the answer: v5 answers every error as a problem document. Then take enableExceptionFilters out of setErrorHandler(), and delete the filters.",
+		"Throw new AppError(message, status) where a filter chose the answer: v5 answers every error as a problem document, with the message in `detail` and the name of the status in `title`. Then take enableExceptionFilters out of setErrorHandler(), and delete the filters.",
 	],
 	[
 		"error-handler",
@@ -153,7 +153,7 @@ export interface AppReading {
 	/** The largest body v4 reads, in bytes. Nothing where it is not told to read any. */
 	bodyLimit?: number;
 	/** Which bodies v4 is told to read. */
-	parsed: { json: boolean; forms: boolean };
+	parsed: { json: boolean; forms: boolean; cookies: boolean };
 	start?: Start;
 	/** The modules on v5 already, in a project that is on both. */
 	v5?: V5Half;
@@ -182,7 +182,7 @@ export class AppRules {
 	private readonly reading: AppReading = {
 		prefix: "",
 		middleware: new Map(),
-		parsed: { json: false, forms: false },
+		parsed: { json: false, forms: false, cookies: false },
 		openings: [],
 		mistyped: { names: [], known: [] },
 	};
@@ -868,6 +868,8 @@ export class AppRules {
 		this.reading.parsed = {
 			json: json !== false,
 			forms: urlencoded !== false,
+			// The options of another file may turn it on.
+			cookies: Boolean(cookies) || value === UNKNOWN,
 		};
 		const limits = [json, urlencoded]
 			.filter((one) => one !== false)

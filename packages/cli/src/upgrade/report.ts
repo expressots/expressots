@@ -172,15 +172,15 @@ function formatWaiting(
 function alike(findings: ReadonlyArray<Finding>): Array<Array<Finding>> {
 	const by = new Map<string, Array<Finding>>();
 	for (const finding of findings) {
-		const { rule, message, fix } = finding;
-		const key = JSON.stringify([rule, message, fix]);
+		const { rule, message, fix, about = "" } = finding;
+		const key = JSON.stringify([rule, message.slice(about.length), fix]);
 		by.set(key, [...(by.get(key) ?? []), finding]);
 	}
 	return [...by.values()];
 }
 
 function formatFinding(same: ReadonlyArray<Finding>): Array<string> {
-	const [{ level, rule, message, fix }] = same;
+	const [{ level, rule, message, fix, about = "" }] = same;
 	const places = [
 		...new Set(same.map(({ file, line }) => `${file}:${line}`)),
 	];
@@ -188,9 +188,20 @@ function formatFinding(same: ReadonlyArray<Finding>): Array<string> {
 		level === "blocked" ? chalk.red("BLOCKED") : chalk.yellow("CHANGED");
 	return [
 		`${label}  ${places.join(", ")}  ${rule}`,
-		`  ${message}`,
+		`  ${together(same.map((one) => one.about ?? ""))}${message.slice(about.length)}`,
 		`  Fix: ${fix}`,
 	];
+}
+
+const GUARDS = "The guards of ";
+
+/** "The guards of A", "The guards of B": "The guards of A, B". */
+function together(all: ReadonlyArray<string>): string {
+	const each = [...new Set(all)];
+	const isGuards = each.every((one) => one.startsWith(GUARDS));
+	return isGuards
+		? GUARDS + each.map((one) => one.slice(GUARDS.length)).join(", ")
+		: each.join("; ");
 }
 
 function coloured(line: string): string {

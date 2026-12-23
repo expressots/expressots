@@ -42,6 +42,8 @@ export class Classes {
 	readonly interceptors = new Set<Class>();
 	/** The handlers of each event class. */
 	readonly handlers = new Map<Class, Array<Class>>();
+	/** Classes others extend that v4 only asks to be `@injectable()`: the container makes none. */
+	readonly injectableBases = new Set<Class>();
 	private readonly handlerClasses = new Set<Class>();
 	/** `@provide(Token)` on another class: who is injected for the token. */
 	private readonly providers = new Map<Class, Class>();
@@ -49,18 +51,26 @@ export class Classes {
 
 	constructor(private readonly p: Project) {
 		const { ts } = p;
+		const found: Array<Class> = [];
 		for (const file of p.files) {
 			if (!p.isSource(file)) continue;
 			p.walk(file, (node) => {
-				if (ts.isClassDeclaration(node)) this.read(node);
+				if (ts.isClassDeclaration(node)) found.push(node);
 			});
 		}
+		for (const node of found) {
+			const base = this.baseOf(node);
+			const [only, more] = base ? p.v4(base) : [];
+			if (base && !more && only?.origin.name === "injectable")
+				this.injectableBases.add(base);
+		}
+		for (const node of found) this.read(node);
 	}
 
 	private read(node: Class): void {
 		const { p } = this;
 		const decorators = p.v4(node);
-		if (decorators.length === 0) return;
+		if (decorators.length === 0 || this.injectableBases.has(node)) return;
 		this.all.push(node);
 		for (const { origin, args } of decorators) {
 			if (origin.name === "controller") this.controllers.add(node);

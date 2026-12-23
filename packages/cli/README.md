@@ -191,13 +191,16 @@ What the code becomes:
   them, and `expressots.config.ts` gets `preview: "v5"`. Comments and order stay.
   `notes` says which file still uses a package that stays.
 
-Three answers change that no finding names, in every project:
+Some answers change that no finding names, in every project:
 
 - A body that is broken JSON answers 400, also where v4 answered 500: without
   `problemJson: true`.
 - The `content-type` of a JSON answer has no `charset=utf-8`. JSON is always UTF-8.
 - Once no module is on v4, `OPTIONS` that is no preflight, as one without an `Origin`,
   answers 200 with `Allow`, where v4 with CORS answered 204. A preflight still gets 204.
+- The message of an `AppError` is in `detail`, and `title` has the name of the status,
+  also where an exception filter of v4 had the message in `title`.
+- A redirect written as a `Response` has no body. Express sent a line of text.
 
 While a module stays on v4, `src/app.ts` exports both halves: `App` with v4's
 modules, and `app = createApp([…])` with the moved ones. `src/main.ts` serves both on
@@ -232,8 +235,13 @@ it("answers from both", async () => {
 
 Express middleware that looks like authentication blocks with a warning: by its
 name or package (`passport`, `express-jwt`, `requireLogin`), or because its code
-in the project answers 401 or 403. v5 does not run it, so the routes that move would
-be open to anyone. Write an `Authenticator` first. `createApp()` then gets
+in the project answers 401 or 403. So does a function of the project that can answer
+a request without calling `next()`, with a 404 or a redirect for example: it may keep
+callers out, and `upgrade` cannot tell. That holds back ordinary middleware too: a
+health answer, a maintenance page, a redirect to HTTPS, a cache, a rate limit or CORS
+written by hand, and a `try` that hands its error to `next(error)`. A function that
+calls `next()` on every way through, as a logger or one that sets a header, does not
+count. v5 does not run any of them, so the routes that move would be open to anyone. Write an `Authenticator` first. `createApp()` then gets
 `guards: [requireAuth()]`, and the routes the middleware covered are not marked
 `public`. `--without <name>` accepts the loss, and `middleware-dropped` lists every
 route that loses it. Without an `Authenticator` those routes stay on v4
@@ -244,13 +252,29 @@ one listed first. Where that is another one, `shadowed-route` blocks and names b
 List v4's winner first, as in `CreateModule([DraftController, PageController])`: v4
 does not go by the list, so its answers stay.
 
-Three more things v5 would do without a word are named: a decorator of your own
-on a route blocks, since the method gets one object instead of its parameters; an
-`isInRole()` that is more than a look in the list of roles, and `permissionHierarchy`,
-are in `auth-provider`, since v5 only compares the roles your `Authenticator` returns.
+More that v5 would do without a word is named:
+
+- A decorator of your own on a route blocks, since the method gets one object instead
+  of its parameters.
+- `auth-provider` quotes an `isAuthenticated()` that asks more than who the caller is,
+  and an `isInRole()` that is more than a look in the list of roles. v5 calls neither:
+  whom your `Authenticator` returns is signed in, with the roles it returns. For a
+  suspended caller return `undefined`; no roles would still sign them in.
+- `auth-provider` also names a `getUser()` that throws or answers itself, with the open
+  routes: v4 refused that caller there too, and v5 asks nobody on a route with
+  `public: true`.
+- A controller that extends a class with guards has them in v4. The finding lists them
+  and the routes; write them on the controller before you take `extends` away.
+- `env-order` names each line that reads `process.env` while its file is loaded, as
+  `const IS_STRICT = process.env.STRICT !== "no"`. v4 ran it before `loadEnvSync()`,
+  v5 after, so it now sees `.env`.
 
 A module is ready only if the whole project, changed in memory, has no new type
 error; otherwise `type-error` gives the v4 line and TypeScript's message.
+
+A blocked module gets every finding that can be known now. A `type-error` may follow
+once they are cleared, since only then is the module rewritten and compiled; `notes`
+says so.
 
 `--write` asks for every file it changes to be committed in git, and for
 `expressots check` to pass. It then writes, and runs `check` on the result, on both

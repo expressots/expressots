@@ -62,7 +62,13 @@ export interface AppFacts {
 	authProvider?: Class;
 	/** The project's `Authenticator` classes, written for v5. */
 	authenticators: ReadonlyArray<Class>;
+	/** Whether v4 is told to parse cookies: without that, `@cookies()` gives nothing. */
+	hasCookies: boolean;
 }
+
+/** v4 has class-validator convert by the type of the property. */
+const COERCED =
+	'class-validator turned text into the type the class says, as "4" into 4. A schema refuses it: where clients send that, write z.coerce.number().';
 
 const PARAMETERS = new Set(
 	(
@@ -344,6 +350,17 @@ export class ClassRules {
 				`The path "${path}" of ${owner} has a pattern. v5 paths have only :name and a last *name.`,
 				"Use :name in the path, and check the value with a schema: @validatedParam(z.object({ id: z.string().regex(/^\\d+$/) })).",
 			);
+		const twice = segments.find(
+			(one) => (one.match(/:\w+/g) ?? []).length > 1,
+		);
+		if (plain && twice)
+			report(
+				"changed",
+				"param-type",
+				decorator.node,
+				`"${twice}" of ${owner} has two parameters in one part of the path. v4 gives the first as much as it can, v5 as little: of "a.b.c", /:name.:ext took "a.b" and "c", and will take "a" and "b.c".`,
+				"If a value can hold the character between them, take the part as one parameter and split it in the handler.",
+			);
 		return path;
 	}
 
@@ -425,8 +442,20 @@ export class ClassRules {
 				`${route} returns a string. v4 sends it as text/html, v5 as text/plain.`,
 				`If it is HTML, return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) from ${handler}.`,
 			);
+		if (gives.bytes && !wasEmpty)
+			report(
+				"changed",
+				"string-html",
+				member,
+				`${route} returns a Buffer. v4 sends it as application/octet-stream, v5 with no content-type.`,
+				`Return new Response(data, { headers: { "content-type": "application/octet-stream" } }) from ${handler}, or the type it has.`,
+			);
 		// One that answers through Express returns nothing, and is not empty.
-		if (method === "GET" && !this.answersItself(member)) {
+		if (
+			method === "GET" &&
+			!this.answersItself(member) &&
+			!this.onlyThrows(member)
+		) {
 			if (gives.undefined || gives.null)
 				report(
 					"blocked",
@@ -444,6 +473,20 @@ export class ClassRules {
 					`Declare the return type of ${handler}, and throw new AppError("Not found", StatusCode.NotFound) when there is nothing to return.`,
 				);
 		}
+	}
+
+	/** Whether a handler never returns: every way through it throws. */
+	private onlyThrows(member: TS.MethodDeclaration): boolean {
+		const { ts } = this.p;
+		if (!member.body || member.flags & ts.NodeFlags.HasImplicitReturn)
+			return false;
+		let returns = false;
+		this.p.walk(member.body, (node) => {
+			if (ts.isFunctionLike(node)) return false;
+			if (ts.isReturnStatement(node)) returns = true;
+			return !returns;
+		});
+		return !returns;
 	}
 
 	/** Whether a handler has Express's response, by its decorator or, with none, by its place. */
@@ -511,6 +554,7 @@ export class ClassRules {
 		undefined: boolean;
 		null: boolean;
 		text: boolean;
+		bytes: boolean;
 		value: boolean;
 		unknown: boolean;
 	} {
@@ -519,6 +563,7 @@ export class ClassRules {
 			undefined: false,
 			null: false,
 			text: false,
+			bytes: false,
 			value: false,
 			unknown: false,
 		};
@@ -540,6 +585,11 @@ export class ClassRules {
 			else if (!(flags & ts.TypeFlags.Never)) {
 				gives.value = true;
 				if (flags & ts.TypeFlags.StringLike) gives.text = true;
+				if (
+					flags & ts.TypeFlags.Object &&
+					part.getProperty("BYTES_PER_ELEMENT")
+				)
+					gives.bytes = true;
 			}
 		};
 		visit(type);
@@ -658,7 +708,11 @@ export class ClassRules {
 					"express-response",
 					parameter,
 					`${handler} takes @request(), which is Express's. A v5 handler gets the parts it names.`,
-					"Take what it reads with @param(), @query(), @headers(), @cookies() or @validatedBody(schema).",
+					`Take what it reads with @param(), @query(), @headers(), ${this.app.hasCookies ? "@cookies() " : ""}or @validatedBody(schema).${
+						!this.app.hasCookies && /cookie/i.test(member.getText())
+							? ' For a cookie, v4 has no parser here: add this.Middleware.parse({ cookies: true }) to configureServices() and take @cookies("sid"), or read @headers("cookie").'
+							: ""
+					}`,
 				);
 			case "response":
 				return report(
@@ -817,7 +871,7 @@ export class ClassRules {
 				"class-schema",
 				parameter,
 				`${text} is a class, validated by class-validator, which is not a Standard Schema.`,
-				`Write it as a zod or valibot schema, as in const ${text}Schema = z.object({ … }).`,
+				`Write it as a zod or valibot schema, as in const ${text}Schema = z.object({ … }). ${COERCED}`,
 			);
 		const type = checker.getTypeAtLocation(schema);
 		if (type.flags & ts.TypeFlags.Any)
@@ -866,7 +920,7 @@ export class ClassRules {
 				"class-schema",
 				parameter,
 				`${typed} is validated by class-validator, which is not a Standard Schema.`,
-				`Write it as a zod or valibot schema, and name it: @validatedBody(${typed}Schema).`,
+				`Write it as a zod or valibot schema, and name it: @validatedBody(${typed}Schema). ${COERCED}`,
 			);
 		const schema = `${reference ? reference.text : "Body"}Schema`;
 		const shape = parameter.type && this.zodOf(parameter.type);
@@ -1801,7 +1855,9 @@ export class ClassRules {
 
 	private hasOwnV4(node: Class): boolean {
 		return [node, ...node.members].some(
-			(target) => this.p.v4(target).length > 0,
+			(target) =>
+				this.p.v4(target).length > 0 &&
+				!(target === node && this.classes.injectableBases.has(node)),
 		);
 	}
 
@@ -2039,6 +2095,12 @@ export class ClassRules {
 			const origin = p.origin(node);
 			if (origin?.api !== "v4" || seen.has(origin.name)) return true;
 			const { name } = origin;
+			// Of a base class: the rewrite takes it away.
+			if (
+				name === "injectable" &&
+				this.classes.injectableBases.has(owner as Class)
+			)
+				return true;
 			const shown =
 				ts.isCallExpression(node.parent) &&
 				ts.isDecorator(node.parent.parent)

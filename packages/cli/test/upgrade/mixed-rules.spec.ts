@@ -79,10 +79,11 @@ it.each<[string, string, string, string, boolean]>([
 	],
 ])("a route that %s", (_name, moves, stays, message, isBlocked) => {
 	const { findings, modules } = run(project(pair(moves, stays)));
-	const found = findings.find(({ rule }) => rule === "shadowed-route");
+	const found = findings.filter(({ rule }) => rule === "shadowed-route");
 	expect(modules[0].status).toBe(isBlocked ? "blocked" : "ready");
-	if (isBlocked) expect(found?.message).toContain(message);
-	else expect(found).toBeUndefined();
+	if (isBlocked)
+		expect(found.map((one) => one.message).join("\n")).toContain(message);
+	else expect(found).toEqual([]);
 });
 
 it("compares a route with the version v4 puts before it", () => {

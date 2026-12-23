@@ -223,7 +223,12 @@ it.each(CASES.map(([name, , expected], index) => [name, index, expected]))(
 	"%s",
 	(_name, index, expected) => {
 		const own = findings
-			.filter(({ file }) => file === `src/cases/case-${index}.ts`)
+			// What reads process.env as it loads is said of no module.
+			.filter(
+				({ file, rule }) =>
+					file === `src/cases/case-${index}.ts` &&
+					rule !== "env-order",
+			)
 			.sort((a, b) => a.line - b.line);
 		expect(rules(own).sort()).toEqual(
 			[...(expected as Array<string>)].sort(),

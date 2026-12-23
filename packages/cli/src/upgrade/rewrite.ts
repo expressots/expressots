@@ -141,6 +141,9 @@ export class Rewrite {
 				// An event or a base class moves along; nothing makes it.
 				if (module.listed.has(node) || this.classes.isMade(node))
 					this.class(node, module);
+				else if (this.classes.injectableBases.has(node))
+					for (const { node: at } of this.p.v4(node, "injectable"))
+						this.removeDecorator(at, node, this.plan(node));
 			}
 		}
 		for (const call of this.around.combined) this.combine(call);
