@@ -1,16 +1,14 @@
-import { randomBytes } from "node:crypto";
 import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 import { app } from "../src/app";
+import { env } from "../src/env";
 
-// New tokens for each run.
-const ADMIN = randomBytes(32).toString("hex");
-const MEMBER = randomBytes(32).toString("hex");
-const env = { ADMIN_TOKEN: ADMIN, MEMBER_TOKEN: MEMBER };
+// jest.config.ts makes new tokens for each run.
+const { ADMIN_TOKEN: ADMIN, MEMBER_TOKEN: MEMBER } = env;
 
 describe("the v5 preview application", () => {
     let test: TestAppResult;
     beforeAll(async () => {
-        test = await createTestApp(app, { env });
+        test = await createTestApp(app);
     });
     afterAll(() => test.cleanup());
 
@@ -43,13 +41,19 @@ describe("the v5 preview application", () => {
 
     it.each(["ADMIN_TOKEN", "MEMBER_TOKEN"])(
         "does not start when %s is empty or short",
-        async (name) => {
-            for (const bad of ["", "replace-me"]) {
-                await expect(
-                    createTestApp(app, { env: { ...env, [name]: bad } }),
-                ).rejects.toThrow(
-                    `Set ${name} to a random value of at least 32 bytes`,
-                );
+        (name) => {
+            const given = process.env[name];
+            try {
+                for (const bad of ["", "replace-me"]) {
+                    process.env[name] = bad;
+                    jest.isolateModules(() => {
+                        expect(() => require("../src/app")).toThrow(
+                            new RegExp(`${name} is .*EXP4008`, "s"),
+                        );
+                    });
+                }
+            } finally {
+                process.env[name] = given;
             }
         },
     );

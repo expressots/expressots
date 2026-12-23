@@ -1,4 +1,9 @@
+import { randomBytes } from "node:crypto";
 import type { JestConfigWithTsJest } from "ts-jest";
+
+// src/env.ts asks for these when a test imports the application.
+process.env.ADMIN_TOKEN ??= randomBytes(32).toString("hex");
+process.env.MEMBER_TOKEN ??= randomBytes(32).toString("hex");
 
 const config: JestConfigWithTsJest = {
     testEnvironment: "node",
