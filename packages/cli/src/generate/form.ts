@@ -1,5 +1,4 @@
 import Compiler from "../utils/compiler";
-import { checkPathStyle } from "./utils/command-utils";
 import { nonOpinionatedProcess } from "./utils/nonopinionated-cmd";
 import { opinionatedProcess } from "./utils/opinionated-cmd";
 import { v5Process } from "./utils/v5-cmd";
@@ -35,7 +34,6 @@ export const createTemplate = async ({
 	priority = 10,
 }: CreateTemplateProps) => {
 	const config = await Compiler.loadConfig();
-	const pathStyle = checkPathStyle(target);
 
 	let returnFile = "";
 	if (config.preview === "v5") {
@@ -49,7 +47,6 @@ export const createTemplate = async ({
 			target,
 			method,
 			config,
-			pathStyle,
 			{ event, priority },
 		);
 	} else {

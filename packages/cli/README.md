@@ -90,9 +90,15 @@ another application. Test files and controllers still on v4 are left out.
 ### Names of generated classes
 
 A class is named after the last word: `expressots g s user-create` writes
-`CreateController`. A name the project has already gets the feature in front:
-`g s invoice-create` then writes `InvoiceCreateController`, and says so. Existing
-classes and file names stay as they are. Events and configs keep the name you gave.
+`CreateController`. A name that the project has already, or that the file imports,
+gets the feature in front: `g s invoice-create` then writes
+`InvoiceCreateController`, and says so. Existing classes and file names stay as
+they are.
+
+With no folder left to put in front, nothing is written, and the message has a
+command that works: when `src/health.controller.ts` has `HealthController`,
+`g c health` is refused and names `g controller app/health`. Events and configs keep
+the name you gave, or are refused.
 
 ### Guidance for AI coding tools
 
