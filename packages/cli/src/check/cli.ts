@@ -39,7 +39,7 @@ export type V5LoadMode = "check" | "inspect" | "openapi";
 export const DEFAULT_V5_APP = "app";
 
 /** The folder of `expressots.config.ts`: `cwd` or one above it. */
-function projectRoot(cwd: string): string | undefined {
+export function projectRoot(cwd: string): string | undefined {
 	let root = cwd;
 	while (!existsSync(join(root, "expressots.config.ts"))) {
 		const parent = dirname(root);

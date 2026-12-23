@@ -87,6 +87,12 @@ nobody imports: their routes answer 404. It names each with its file and the fix
 under `warnings` with `--json`. The check still passes, since the project may hold
 another application. Test files and controllers still on v4 are left out.
 
+### Guidance for AI coding tools
+
+`expressots llms` prints the `llms.txt` of the installed `@expressots/core`
+(`--package` for another), to paste or to append to a rules file. In a v5 preview
+project it prints the v5 API alone, and names the file that has v4's.
+
 ### OpenAPI
 
 `expressots openapi` writes an OpenAPI 3.1 document to `openapi.json` (`--out`,
