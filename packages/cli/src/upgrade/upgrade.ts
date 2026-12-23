@@ -1236,12 +1236,15 @@ class Upgrade {
 		if (!authProvider || routes.length === 0) return undefined;
 		const { found, rules } = roleRules(p);
 		if (found > 0 && rules.length === 0) return undefined;
-		const [rule] = rules;
+		const [rule, ...more] = rules;
+		const others = more
+			.map(({ node }) => ` and the one at ${this.at(node)}`)
+			.join("");
 		return {
 			node: rule?.node ?? authProvider,
 			message: `${
 				rule
-					? `v4's guards ask isInRole(), which is more than a look in the list of roles: \`${short(rule.code, 160)}\`.`
+					? `v4's guards ask isInRole(), which is more than a look in the list of roles: \`${short(rule.code, 160)}\`${others}.`
 					: `v4's guards ask isInRole() of what ${p.name(authProvider)}.getUser() returns, and upgrade does not find its code.`
 			} v5 never calls it: requireRoles() compares the roles your Authenticator returns. It decides who gets into ${shownRoutes(routes)}.`,
 			fix: "Put the same rule in authenticate(): return only the roles isInRole() says yes to, so none for a caller it always refuses, as a suspended one.",
