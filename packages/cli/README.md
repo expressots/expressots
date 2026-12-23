@@ -90,9 +90,9 @@ another application. Test files and controllers still on v4 are left out.
 ### Names of generated classes
 
 A class is named after the last word: `expressots g s user-create` writes
-`CreateController`. In a v5 preview project, a name the project has already gets the
-feature in front: `g s invoice-create` then writes `InvoiceCreateController`, and
-says so. Existing classes, file names and routes stay as they are.
+`CreateController`. A name the project has already gets the feature in front:
+`g s invoice-create` then writes `InvoiceCreateController`, and says so. Existing
+classes and file names stay as they are. Events and configs keep the name you gave.
 
 ### Guidance for AI coding tools
 
