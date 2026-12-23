@@ -5,6 +5,7 @@
  * work that must not be lost belongs on a queue.
  */
 
+import { log } from "@expressots/micro";
 import { inject } from "./container.js";
 import type { ListenerRecord, ProviderRecord } from "./records.js";
 import { listenerRecords, provideScopes } from "./registry.js";
@@ -39,6 +40,9 @@ export class EventEmitter {
   /** Deferred runs not finished yet, handed to the runtime's `waitUntil` after a response. */
   readonly pending = new Set<Promise<void>>();
 
+  /** @param environment - The application's, for what a failure logs. `createApp()` gives it. */
+  constructor(private readonly environment?: string) {}
+
   /** @internal Subscribe a listener; `createApp()` does it at start. */
   subscribe(event: EventClass, listener: Bound): void {
     const list = this.listeners.get(event) ?? [];
@@ -60,9 +64,11 @@ export class EventEmitter {
         try {
           await listener.run(event);
         } catch (error) {
-          console.error(
-            `[expressots] The listener ${listener.name} failed on ${event.constructor.name}; the others still ran.`,
-            error,
+          log(
+            this.environment,
+            "error",
+            `The listener ${listener.name} failed on ${event.constructor.name}; the others still ran`,
+            { error },
           );
         }
       }

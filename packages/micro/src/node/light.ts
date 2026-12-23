@@ -29,6 +29,7 @@ import { handOver, lazyBody, type Fallback } from "./fallback.js";
 export interface Adapter {
   fallback: Fallback | undefined;
   addressOf: AddressReader;
+  environment: string | undefined;
 }
 
 /** The `Request` and `Response` of the runtime, as they were before any override. */
@@ -267,13 +268,17 @@ export class NodeRequest implements AdapterRequest {
     // When the stack has frames they must name undici, so the same words
     // from the app's own code are left as they are; some runs have none.
     const failed = error as { name?: unknown; message?: unknown; stack?: unknown } | null;
-    const stack = String(failed?.stack);
-    if (
-      failed?.name !== "TypeError" ||
-      !FOREIGN_REQUEST.test(String(failed.message)) ||
-      (stack.includes("\n    at ") && !stack.includes("undici"))
-    ) {
-      return error;
+    try {
+      const stack = String(failed?.stack);
+      if (
+        failed?.name !== "TypeError" ||
+        !FOREIGN_REQUEST.test(String(failed.message)) ||
+        (stack.includes("\n    at ") && !stack.includes("undici"))
+      ) {
+        return error;
+      }
+    } catch {
+      return error; // One that cannot be read is not Node's.
     }
     return new TypeError(
       "A request from @expressots/micro/node cannot be passed to fetch() as it is. " +
@@ -283,9 +288,11 @@ export class NodeRequest implements AdapterRequest {
   }
 
   [UNMATCHED](): Promise<Response> | undefined {
-    const { fallback } = this.#adapter;
+    const { fallback, environment } = this.#adapter;
     if (!fallback) return undefined;
-    return (this[HANDOVER] ??= handOver(this.#req, this.#res, fallback)?.then(sentWith));
+    return (this[HANDOVER] ??= handOver(this.#req, this.#res, fallback, environment)?.then(
+      sentWith,
+    ));
   }
 
   [CLIENT_ADDRESS](): string | undefined {

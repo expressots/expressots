@@ -8,15 +8,21 @@
  * wiring when it is called, so importing the app is the check; a wiring
  * mistake is the FrameworkError it throws, with its EXP code.
  *
- * Usage: v5-loader <app file> <check|inspect>
+ * Usage: v5-loader <app file> <check|inspect|openapi>
  *
  * Plain Node only: this file runs in the user's project, where the CLI's
  * own dependencies are not installed.
  */
 
 import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+	findSecret,
+	markComputedDefaults,
+	type DescribedRoute,
+} from "./v5-schemas";
 
 /** The fields of an app's `describe()` this file reads. */
 interface Described {
@@ -30,7 +36,7 @@ interface Described {
 }
 
 interface AppLike {
-	describe(): Described;
+	describe(options?: { schemas?: unknown }): Described;
 	handler: unknown;
 }
 
@@ -117,9 +123,61 @@ export function findApp(
 	);
 }
 
+/** Write the outcome where the CLI reads it, and give the exit status. */
+function report(result: Record<string, unknown>): number {
+	const resultFile = process.env.EXPRESSOTS_CHECK_RESULT;
+	const json = JSON.stringify(result);
+	if (resultFile) writeFileSync(resultFile, json);
+	else process.stdout.write(`${json}\n`);
+	return result.ok ? 0 : 1;
+}
+
+/**
+ * `jsonSchemaOf` of the `@expressots/core` the application uses: looked up
+ * from the app file, as its own imports are, then from the project folder.
+ * It keeps no state, so the CommonJS build serves an ESM application too.
+ * `undefined` when that core is too old to have it.
+ */
+export function projectConverter(file: string): unknown {
+	const load = createRequire(resolve(file));
+	const core = load(
+		load.resolve("@expressots/core/next", {
+			paths: [dirname(resolve(file)), process.cwd()],
+		}),
+	) as { jsonSchemaOf?: unknown };
+	return core.jsonSchemaOf;
+}
+
+/**
+ * `describe({ schemas: jsonSchemaOf })`, fit to publish: what `openapi` writes a
+ * document from. Described twice, a moment apart, to find the defaults a
+ * schema computes; a secret from the environment stops it.
+ */
+async function describeSchemas(
+	app: AppLike,
+	file: string,
+): Promise<Described | Failure> {
+	const schemas = projectConverter(file);
+	if (!schemas)
+		return loaderError(
+			"This project's @expressots/core cannot describe its schemas.\n  Fix: upgrade @expressots/core to the version of this CLI.",
+		);
+	const first = app.describe({ schemas });
+	await new Promise((done) => setTimeout(done, 10));
+	const second = app.describe({ schemas });
+	const routes = first.routes as Array<
+		Described["routes"][0] & DescribedRoute
+	>;
+	markComputedDefaults(routes, second.routes);
+	const found = findSecret(routes, process.env);
+	if (!found) return first;
+	return loaderError(
+		`${found.place} holds the value of ${found.variable}, and the document would publish it.\n  Fix: read ${found.variable} where it is used, not in the schema.`,
+	);
+}
+
 async function main(): Promise<number> {
 	const [file = "src/app.ts", mode = "check"] = process.argv.slice(2);
-	const resultFile = process.env.EXPRESSOTS_CHECK_RESULT;
 	const started = performance.now();
 	let result: Record<string, unknown>;
 
@@ -131,7 +189,12 @@ async function main(): Promise<number> {
 		if (!isApp(found)) {
 			result = { ok: false, error: found };
 		} else {
-			const description = found.describe();
+			const description =
+				mode === "openapi"
+					? await describeSchemas(found, file)
+					: found.describe();
+			if (!("routes" in description))
+				return report({ ok: false, error: description });
 			result = {
 				ok: true,
 				// A module that only combines others (createApp([...]) makes
@@ -150,17 +213,14 @@ async function main(): Promise<number> {
 					.length,
 				providers: description.providers.length,
 				durationMs: Math.round(performance.now() - started),
-				...(mode === "inspect" && { description }),
+				...(mode !== "check" && { description }),
 			};
 		}
 	} catch (error) {
 		result = { ok: false, error: describeFailure(error) };
 	}
 
-	const json = JSON.stringify(result);
-	if (resultFile) writeFileSync(resultFile, json);
-	else process.stdout.write(`${json}\n`);
-	return result.ok ? 0 : 1;
+	return report(result);
 }
 
 // Run only as a program, not when a test imports the helpers above.

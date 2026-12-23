@@ -31,6 +31,13 @@ export const EXPLAIN_ERROR = Symbol.for("expressots.micro.explainError");
 export const UNMATCHED = Symbol.for("expressots.micro.unmatched");
 
 /**
+ * The environment an application was given, `undefined` when it was given
+ * none: on its fetch handler, for the server around it, and on `ctx`, for
+ * middleware. What logs asks it, so one application logs in one format.
+ */
+export const ENVIRONMENT = Symbol.for("expressots.micro.environment");
+
+/**
  * The client's address. Read from the request itself, so a real `Request`
  * can carry it alone, and only when code asks for the address.
  */

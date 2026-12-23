@@ -25,6 +25,9 @@ interface CheckCommandOptions {
 	app?: string;
 }
 
+/** What the loader reports: counts, describe(), or describe() with schemas. */
+export type V5LoadMode = "check" | "inspect" | "openapi";
+
 /** Where a v5 project's application is created, unless --app says otherwise. */
 export const DEFAULT_V5_APP = "app";
 
@@ -52,7 +55,7 @@ function projectEnvFile(cwd: string): string | undefined {
 export function buildV5LoadCommand(
 	runtime: "node" | "bun",
 	appFile: string,
-	mode: "check" | "inspect",
+	mode: V5LoadMode,
 	cwd: string = process.cwd(),
 ): { command: string; args: Array<string> } {
 	const loader = join(__dirname, "v5-loader.js");
@@ -118,10 +121,10 @@ export function describeV5Pass(outcome: CheckOutcome): string {
 
 /**
  * Load a v5 application through the loader and read what it reports.
- * Shared by `check` and `inspect`.
+ * Shared by `check`, `inspect` and `openapi`.
  */
 export async function loadV5App(
-	mode: "check" | "inspect",
+	mode: V5LoadMode,
 	options: {
 		runtime?: string;
 		timeout?: number;

@@ -109,10 +109,8 @@ export function defineController<
   const record: ControllerRecord = Object.freeze({
     name,
     prefix,
-    ...(spec.guards?.length ? { guards: Object.freeze([...spec.guards]) } : {}),
-    ...(spec.interceptors?.length
-      ? { interceptors: Object.freeze([...spec.interceptors]) }
-      : {}),
+    guards: Object.freeze([...(spec.guards ?? [])]),
+    interceptors: Object.freeze([...(spec.interceptors ?? [])]),
     provider: Object.freeze({
       token: token(name),
       useFactory: () =>
@@ -120,7 +118,7 @@ export function defineController<
       scope: spec.scope ?? "application",
     }),
     routes: Object.freeze(routes),
-    ...(source ? { source } : {}),
+    source,
   });
   if (spec.scope === undefined) inferredScope.add(record);
   return record;

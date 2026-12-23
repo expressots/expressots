@@ -16,7 +16,8 @@ import {
   type ServerResponse,
 } from "node:http";
 import { Readable } from "node:stream";
-import { CLIENT_ADDRESS, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
+import { CLIENT_ADDRESS, ENVIRONMENT, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
+import { environmentOf, log, requestFields } from "../log.js";
 import type { FetchHandler } from "../micro.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
 import { handOver, lazyBody, type Fallback } from "./fallback.js";
@@ -28,6 +29,7 @@ import {
   type LightResponse,
 } from "./light.js";
 import { checkShutdown, finishOnSignal, type ShutdownOptions } from "./shutdown.js";
+import { endQuietly } from "./start-failure.js";
 import { onlyRoutes, startStudio, type StudioOptions } from "./studio.js";
 
 export { clientAddress } from "../adapter-hooks.js";
@@ -126,6 +128,11 @@ export interface ServeOptions<TEnv = unknown> extends NodeHandlerOptions<TEnv> {
   shutdown?: false | ShutdownOptions;
 }
 
+/** The environment the application was given, for what is logged about it. */
+function environmentGiven(handler: object): string | undefined {
+  return (handler as { [ENVIRONMENT]?: string })[ENVIRONMENT];
+}
+
 function urlOf(req: IncomingMessage): URL {
   const target = req.url ?? "/";
   // An origin-form target ("/path") is appended rather than resolved, so
@@ -209,7 +216,12 @@ export function toNodeHandler<TEnv = unknown>(
   if (options.lightweight === false) return standardHandler(fetch, options);
   installRequestShim();
   const { env, fallback } = options;
-  const adapter = { fallback, addressOf: addressReader(options.trustProxy, "toNodeHandler") };
+  const environment = environmentGiven(fetch);
+  const adapter = {
+    fallback,
+    environment,
+    addressOf: addressReader(options.trustProxy, "toNodeHandler", environment),
+  };
   return (req, res) => {
     let url: URL;
     try {
@@ -228,7 +240,7 @@ export function toNodeHandler<TEnv = unknown>(
           ? unlessAnswered(handover, () => writeLight(response, res, head))
           : writeLight(response, res, head);
       })
-      .catch((error) => failUnlessAnswered(request[HANDOVER], error, req, res));
+      .catch((error) => failUnlessAnswered(request[HANDOVER], error, req, res, environment));
   };
 }
 
@@ -265,13 +277,21 @@ function failUnlessAnswered(
   error: unknown,
   req: IncomingMessage,
   res: ServerResponse,
+  environment: string | undefined,
 ): void {
-  if (handover) void unlessAnswered(handover, () => fail(error, req, res));
-  else fail(error, req, res);
+  if (handover) void unlessAnswered(handover, () => fail(error, req, res, environment));
+  else fail(error, req, res, environment);
 }
 
-function fail(error: unknown, req: IncomingMessage, res: ServerResponse): void {
-  console.error("[micro] Could not answer %s %s", req.method, req.url, error);
+function fail(
+  error: unknown,
+  req: IncomingMessage,
+  res: ServerResponse,
+  environment: string | undefined,
+): void {
+  // The path alone, as the application has it: a query holds tokens.
+  const at = requestFields(req.method ?? "GET", urlOf(req).pathname);
+  log(environment, "error", `Could not answer ${at.method} ${at.path}`, { ...at, error });
   if (res.headersSent) {
     res.destroy();
   } else {
@@ -287,7 +307,8 @@ function standardHandler<TEnv>(
   fetch: FetchHandler<TEnv>,
   { env, fallback, trustProxy }: NodeHandlerOptions<TEnv>,
 ): RequestListener {
-  const addressOf = addressReader(trustProxy, "toNodeHandler");
+  const environment = environmentGiven(fetch);
+  const addressOf = addressReader(trustProxy, "toNodeHandler", environment);
   function readAddress(this: { [NODE_REQUEST]: IncomingMessage }): string | undefined {
     return addressOf(this[NODE_REQUEST]);
   }
@@ -310,7 +331,7 @@ function standardHandler<TEnv>(
     let handover: Promise<Response> | undefined;
     if (fallback) {
       Object.defineProperty(request, UNMATCHED, {
-        value: () => (handover ??= handOver(req, res, fallback)?.then(sentWith)),
+        value: () => (handover ??= handOver(req, res, fallback, environment)?.then(sentWith)),
       });
     }
     fetch(request, env)
@@ -318,7 +339,7 @@ function standardHandler<TEnv>(
         const write = (): Promise<void> => writeResponse(response, res, request.method === "HEAD");
         return handover ? unlessAnswered(handover, write) : write();
       })
-      .catch((error) => failUnlessAnswered(handover, error, req, res));
+      .catch((error) => failUnlessAnswered(handover, error, req, res, environment));
   };
 }
 
@@ -340,12 +361,33 @@ function standardHandler<TEnv>(
  * it do once it has answered the requests in progress. With `fallback`, an Express
  * application answers what no route matches, on the same port:
  * `serve(app, { port: 3000, fallback: express })`.
+ *
+ * In production it logs one line of JSON when it listens, when it has
+ * stopped, and when it cannot start.
  * @returns The listening server, once it listens.
  * @public API
  */
 export async function serve<TEnv = unknown>(
   app: Fetchable<TEnv>,
   options: ServeOptions<TEnv> = {},
+): Promise<Server> {
+  const environment = environmentGiven(typeof app === "function" ? app : app.handler);
+  try {
+    return await listen(app, options, environment);
+  } catch (error) {
+    // Elsewhere Node prints it, in colour, when nobody handles it.
+    if (environmentOf(environment) === "production") {
+      log(environment, "error", "The server did not start", { error });
+      endQuietly(error);
+    }
+    throw error;
+  }
+}
+
+async function listen<TEnv>(
+  app: Fetchable<TEnv>,
+  options: ServeOptions<TEnv>,
+  environment: string | undefined,
 ): Promise<Server> {
   type Listed = { routes: () => Array<{ method: string; path: string }> };
   const routes =
@@ -362,7 +404,7 @@ export async function serve<TEnv = unknown>(
       await lifecycle?.stop?.();
       return true;
     } catch (error) {
-      console.error("[micro] The application did not stop cleanly:", error);
+      log(environment, "error", "The application did not stop cleanly", { error });
       return false;
     }
   };
@@ -370,7 +412,7 @@ export async function serve<TEnv = unknown>(
     typeof app === "object" && typeof (app as { describe?: unknown }).describe === "function"
       ? (): unknown => (app as unknown as { describe: () => unknown }).describe()
       : undefined;
-  const studio = await startStudio(routes, options.studio, undefined, describe);
+  const studio = await startStudio(routes, options.studio, undefined, describe, environment);
   let handler = typeof app === "function" ? app : app.handler;
   if (studio) {
     // Studio reads a copy of the body before the handler runs, which would
@@ -384,7 +426,7 @@ export async function serve<TEnv = unknown>(
   const context = {
     waitUntil(promise: Promise<unknown>): void {
       const work = promise
-        .catch((error) => console.error("[micro] waitUntil promise failed", error))
+        .catch((error) => log(environment, "error", "A waitUntil() promise failed", { error }))
         .finally(() => pending.delete(work));
       pending.add(work);
     },
@@ -392,14 +434,20 @@ export async function serve<TEnv = unknown>(
   const settled = async (): Promise<void> => {
     while (pending.size > 0) await Promise.all(pending);
   };
-  const served: FetchHandler<TEnv> = (request, env) => handler(request, env, context);
+  const served: FetchHandler<TEnv> = Object.assign(
+    (request: Request, env?: TEnv) => handler(request, env, context),
+    { [ENVIRONMENT]: environment },
+  );
   const server = createServer(toNodeHandler(served, options));
   // Once, whichever comes first: the server closed, or a signal's time is up.
   let stopped: Promise<boolean> | undefined;
+  let listening = false;
+  const production = environmentOf(environment) === "production";
   const stop = (): Promise<boolean> =>
-    (stopped ??= Promise.all([stopApp(), studio?.stop().catch(() => undefined)]).then(
-      ([clean]) => clean,
-    ));
+    (stopped ??= Promise.all([stopApp(), studio?.stop().catch(() => undefined)]).then(([clean]) => {
+      if (production && listening) log(environment, "info", "The server stopped");
+      return clean;
+    }));
   server.once("close", () => void settled().then(stop));
   return new Promise((resolve, reject) => {
     server.once("error", (error) => {
@@ -408,10 +456,18 @@ export async function serve<TEnv = unknown>(
     server.listen(Number(options.port ?? 3000), options.hostname, () => {
       server.removeAllListeners("error");
       if (options.shutdown !== false) {
-        finishOnSignal(server, options.shutdown ?? {}, settled, stop);
+        finishOnSignal(server, options.shutdown ?? {}, settled, stop, environment);
       }
       const address = server.address();
       if (studio && address && typeof address === "object") studio.listening(address.port);
+      listening = true;
+      if (production && address && typeof address === "object") {
+        const { address: ip, port } = address;
+        const url = `http://${ip.includes(":") ? `[${ip}]` : ip}:${port}`;
+        const count = routes?.().length;
+        const fields = { address: ip, port, routes: count, environment: "production" };
+        log(environment, "info", `Listening on ${url}`, fields);
+      }
       resolve(server);
     });
   });

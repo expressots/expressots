@@ -5,6 +5,8 @@
  * scanner Studio uses), exposed headlessly through the Studio bin's
  * `emit-openapi` subcommand. This command is a thin, install-aware
  * delegate so users get one consistent CLI surface.
+ *
+ * A v5 preview project does not use the scanner: see `./v5`.
  */
 
 import chalk from "chalk";
@@ -13,7 +15,9 @@ import ora from "ora";
 import { existsSync } from "fs";
 import { resolve } from "path";
 import { BUNDLE_VERSION } from "../cli";
+import Compiler from "../utils/compiler";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
+import { openApiV5 } from "./v5";
 import {
 	detectPackageManagerOrDefault,
 	getAddPackageArgs,
@@ -21,7 +25,8 @@ import {
 
 interface OpenApiYargsOptions {
 	out: string;
-	src: string;
+	src?: string;
+	app?: string;
 	"api-version"?: string;
 	"global-prefix"?: string;
 	"fail-on-drift"?: string;
@@ -74,7 +79,7 @@ function runEmit(options: OpenApiYargsOptions): Promise<void> {
 			"--out",
 			options.out,
 			"--src",
-			options.src,
+			options.src ?? "./src",
 		];
 		if (options.title) args.push("--title", options.title);
 		if (options["api-version"])
@@ -156,8 +161,14 @@ export function openApiCommand(): CommandModule<object, OpenApiYargsOptions> {
 				})
 				.option("src", {
 					type: "string",
-					default: "./src",
+					// Not a default: a v5 project refuses the option.
+					defaultDescription: '"./src"',
 					description: "Source directory to scan",
+				})
+				.option("app", {
+					type: "string",
+					description:
+						"v5 preview projects: the file that exports the application (default: <sourceRoot>/app.ts)",
 				})
 				.option("api-version", {
 					type: "string",
@@ -179,6 +190,14 @@ export function openApiCommand(): CommandModule<object, OpenApiYargsOptions> {
 					description: "API title for info.title",
 				}) as unknown as Argv<OpenApiYargsOptions>,
 		handler: async (argv) => {
+			// A v5 project: the application's own describe(), not a scan.
+			// A config that does not load is left to the scanner, as before.
+			const config = await Compiler.loadConfigIfPresent().catch(
+				() => undefined,
+			);
+			if (config?.preview === "v5") {
+				process.exit(await openApiV5(argv));
+			}
 			await openApiHandler({
 				out: argv.out,
 				src: argv.src,
