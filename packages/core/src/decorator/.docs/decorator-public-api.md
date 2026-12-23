@@ -8,15 +8,15 @@
 import { provide, provideSingleton, provideTransient } from "@expressots/core";
 
 // Request-scoped (default)
-provide(IService);
+@provide(IService)
 export class MyService {}
 
 // Singleton-scoped
-provideSingleton(IService);
+@provideSingleton(IService)
 export class CacheService {}
 
 // Transient-scoped
-provideTransient(IService);
+@provideTransient(IService)
 export class PrototypeService {}
 ```
 
@@ -27,21 +27,21 @@ export class PrototypeService {}
 ### Level 1: Request Scope (Default)
 
 ```typescript
-provide(IService);
+@provide(IService)
 export class MyService {}
 ```
 
 ### Level 2: Singleton Scope
 
 ```typescript
-provideSingleton(IService);
+@provideSingleton(IService)
 export class CacheService {}
 ```
 
 ### Level 3: Custom Scope
 
 ```typescript
-provideInScope(ITenantService, "tenant");
+@provideInScope(ITenantService, "tenant")
 export class TenantService {}
 ```
 
@@ -74,7 +74,7 @@ Provides a request-scoped binding.
 **Example:**
 
 ```typescript
-provide(IService);
+@provide(IService)
 export class MyService {}
 ```
 
@@ -92,7 +92,7 @@ Provides a singleton-scoped binding.
 **Example:**
 
 ```typescript
-provideSingleton(ICache);
+@provideSingleton(ICache)
 export class CacheService {}
 ```
 
@@ -110,7 +110,7 @@ Provides a transient-scoped binding.
 **Example:**
 
 ```typescript
-provideTransient(IPrototype);
+@provideTransient(IPrototype)
 export class PrototypeService {}
 ```
 
@@ -129,7 +129,7 @@ Provides a custom-scoped binding.
 **Example:**
 
 ```typescript
-provideInScope(ITenantService, "tenant");
+@provideInScope(ITenantService, "tenant")
 export class TenantService {}
 ```
 
@@ -164,7 +164,7 @@ export class MyProvider {}
 ### Request Scope (Default)
 
 ```typescript
-provide(IService);
+@provide(IService)
 export class MyService {}
 ```
 
@@ -177,7 +177,7 @@ export class MyService {}
 ### Singleton Scope
 
 ```typescript
-provideSingleton(IService);
+@provideSingleton(IService)
 export class MyService {}
 ```
 
@@ -190,7 +190,7 @@ export class MyService {}
 ### Transient Scope
 
 ```typescript
-provideTransient(IService);
+@provideTransient(IService)
 export class MyService {}
 ```
 
@@ -203,7 +203,7 @@ export class MyService {}
 ### Custom Scope
 
 ```typescript
-provideInScope(IService, "tenant");
+@provideInScope(IService, "tenant")
 export class MyService {}
 ```
 
@@ -220,7 +220,7 @@ export class MyService {}
 ### 🏢 Scenario: Multi-Tenant Service
 
 ```typescript
-provideInScope(IPermissionService, "tenant");
+@provideInScope(IPermissionService, "tenant")
 export class PermissionService {
   // One instance per tenant
   // Shared across requests for same tenant
@@ -230,7 +230,7 @@ export class PermissionService {
 ### 🔐 Scenario: Cache Service
 
 ```typescript
-provideSingleton(ICache);
+@provideSingleton(ICache)
 export class RedisCache {
   // One instance shared across entire application
   // Perfect for connection pools and caches
@@ -240,7 +240,7 @@ export class RedisCache {
 ### 🚀 Scenario: Request-Scoped Service
 
 ```typescript
-provide(IUserService);
+@provide(IUserService)
 export class UserService {
   // One instance per lookup in the container
   // Stateless and scalable
@@ -270,21 +270,21 @@ export class StripeProvider implements IPaymentProvider {
 ### Pattern 1: Request-Scoped Service
 
 ```typescript
-provide(IUserService);
+@provide(IUserService)
 export class UserService {}
 ```
 
 ### Pattern 2: Singleton Cache
 
 ```typescript
-provideSingleton(ICache);
+@provideSingleton(ICache)
 export class RedisCache {}
 ```
 
 ### Pattern 3: Tenant-Scoped Service
 
 ```typescript
-provideInScope(ITenantConfig, "tenant");
+@provideInScope(ITenantConfig, "tenant")
 export class TenantConfig {}
 ```
 
@@ -310,7 +310,7 @@ export class DatabaseProvider {}
 
 **Solutions**:
 
-1. Ensure decorator is applied: `provide(IService)`
+1. Ensure decorator is applied: `@provide(IService)`
 2. Check service is registered in container: `container.create([module])`
 3. Verify identifier matches injection: `@inject(IService)`
 
@@ -330,9 +330,9 @@ export class DatabaseProvider {}
 
 **Solution**: Use corresponding decorator instead:
 
-- `"Singleton"` → `provideSingleton()`
-- `"Request"` → `provide()`
-- `"Transient"` → `provideTransient()`
+- `"Singleton"` → `@provideSingleton()`
+- `"Request"` → `@provide()`
+- `"Transient"` → `@provideTransient()`
 
 ---
 
