@@ -102,14 +102,47 @@ export type FileOutput = {
 	folderToScaffold: string;
 	fileName: string;
 	schematic: string;
+	/** The folder that gets a path alias in tsconfig.json. */
+	aliasFolder?: string;
 };
 
 /**
- * Create a template based on the schematic
- * @param fp
- * @returns the file created
+ * What each schematic calls its files in a project without a layout: the name
+ * `scaffoldSchematics` gives it. A name given to two of them is used by
+ * neither: they keep their own, `create.controller.ts` and
+ * `create.usecase.ts`, or one would overwrite the other.
  */
-export async function validateAndPrepareFile(fp: FilePreparation) {
+export function fileSuffixes(
+	given: ExpressoConfig["scaffoldSchematics"],
+): Record<string, string> {
+	const schematics = Object.keys(DEFAULT_SCHEMATIC_FOLDERS).filter(
+		(one) => one !== "service",
+	);
+	const suffixes: Record<string, string> = {};
+	for (const one of schematics)
+		suffixes[one] = given?.[one as keyof typeof given] ?? one;
+	// Classes end with it too, so `use-case` and `useCase` are one name.
+	const key = (one: string): string =>
+		anyCaseToPascalCase(suffixes[one]).toLowerCase();
+	for (;;) {
+		const shared = schematics.filter(
+			(one) =>
+				suffixes[one] !== one &&
+				schematics.some((two) => two !== one && key(two) === key(one)),
+		);
+		if (shared.length === 0) return suffixes;
+		// Its own name may be what a third one was given: look again.
+		for (const one of shared) suffixes[one] = one;
+	}
+}
+
+/**
+ * Where a schematic's file goes, and the words of its names. Writes nothing:
+ * `claimFile()` makes room for it.
+ * @param fp
+ * @returns the file to create
+ */
+export async function resolveFile(fp: FilePreparation): Promise<FileOutput> {
 	const { sourceRoot, scaffoldSchematics, opinionated } = fp.expressoConfig;
 	if (sourceRoot === "") {
 		printError(
@@ -138,16 +171,6 @@ export async function validateAndPrepareFile(fp: FilePreparation) {
 		ensureWithinSourceRoot(folderToScaffold, `${path}/${file}`, fp.target);
 
 		const outputPath = `${folderToScaffold}/${path}/${file}`;
-		await verifyIfFileExists(outputPath, fp.schematic);
-		mkdirSync(`${folderToScaffold}/${path}`, { recursive: true });
-
-		// Update tsconfig paths dynamically (handles both default and custom
-		// folder names). A v5 project (fp.folder set) imports by relative
-		// path, so it gets no aliases.
-		if (folderSchematic && fp.folder === undefined) {
-			await updateTsconfigPaths(folderSchematic, sourceRoot);
-		}
-
 		return {
 			path,
 			file,
@@ -158,6 +181,9 @@ export async function validateAndPrepareFile(fp: FilePreparation) {
 			folderToScaffold,
 			fileName: getFileNameWithoutExtension(file),
 			schematic: fp.schematic,
+			// A v5 project (fp.folder set) imports by relative path, so it
+			// gets no aliases.
+			aliasFolder: fp.folder === undefined ? folderSchematic : undefined,
 		};
 	}
 
@@ -171,12 +197,8 @@ export async function validateAndPrepareFile(fp: FilePreparation) {
 		},
 	);
 
-	const fileBaseSchema =
-		scaffoldSchematics?.[fp.schematic as keyof typeof scaffoldSchematics];
-	const validateFileSchema =
-		fileBaseSchema !== undefined
-			? file.replace(fp.schematic, fileBaseSchema)
-			: file;
+	const suffix = fileSuffixes(scaffoldSchematics)[fp.schematic];
+	const validateFileSchema = file.replace(fp.schematic, suffix);
 
 	ensureWithinSourceRoot(
 		folderToScaffold,
@@ -185,9 +207,6 @@ export async function validateAndPrepareFile(fp: FilePreparation) {
 	);
 
 	const outputPath = `${folderToScaffold}/${path}/${validateFileSchema}`;
-	await verifyIfFileExists(outputPath, fp.schematic);
-	mkdirSync(`${folderToScaffold}/${path}`, { recursive: true });
-
 	return {
 		path,
 		file,
@@ -197,8 +216,21 @@ export async function validateAndPrepareFile(fp: FilePreparation) {
 		outputPath,
 		folderToScaffold,
 		fileName: getFileNameWithoutExtension(file),
-		schematic: fileBaseSchema !== undefined ? fileBaseSchema : fp.schematic,
+		schematic: suffix,
 	};
+}
+
+/**
+ * Make room for a file: ask before one that exists is overwritten, and create
+ * its folder and the folder's path alias.
+ */
+export async function claimFile(
+	out: FileOutput,
+	sourceRoot: string,
+): Promise<void> {
+	await verifyIfFileExists(out.outputPath, out.schematic);
+	mkdirSync(nodePath.dirname(out.outputPath), { recursive: true });
+	if (out.aliasFolder) await updateTsconfigPaths(out.aliasFolder, sourceRoot);
 }
 
 /**

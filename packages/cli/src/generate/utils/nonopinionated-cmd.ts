@@ -12,12 +12,20 @@ import {
 	unvalidatedBodyHint,
 	validatorFlags,
 } from "./validator";
-import { freeName } from "./free-name";
+import { relativeImport } from "../../utils/v5-wiring";
+import { eventClass } from "./event-class";
 import {
-	FileOutput,
+	keepsName,
+	freeName,
+	freeRoute,
+	planFiles,
+	readProject,
+} from "./free-name";
+import { alsoDeclares, handlerOptions, importedBy } from "./v4-names";
+import {
 	getFileNameWithoutExtension,
 	getHttpMethod,
-	validateAndPrepareFile,
+	resolveFile,
 	writeTemplate,
 } from "./command-utils";
 
@@ -31,12 +39,12 @@ type V4Options = {
 
 /**
  * What a schematic declares for a name. `suffix` is the schematic, or what
- * `scaffoldSchematics` calls it. Events and configs are left out: others
- * refer to them by the name that was asked for.
+ * `scaffoldSchematics` calls it.
  */
 function declaredBy(
 	schematic: string,
 	suffix: string,
+	moduleName: string,
 	name: string,
 ): Array<string> {
 	const end = anyCaseToPascalCase(suffix);
@@ -61,7 +69,7 @@ function declaredBy(
 		case "module":
 			return [`${name}${end}`];
 		default:
-			return [];
+			return alsoDeclares(schematic, moduleName, name);
 	}
 }
 
@@ -80,190 +88,166 @@ export async function nonOpinionatedProcess(
 	expressoConfig: ExpressoConfig,
 	v4Options: V4Options = {},
 ): Promise<string> {
-	const prepare = (part: string): Promise<FileOutput> =>
-		validateAndPrepareFile({
+	const { sourceRoot } = expressoConfig;
+	const resolve = (part: string, path: string) =>
+		resolveFile({
 			schematic: part,
-			target,
+			target: path,
 			method,
 			expressoConfig,
 		});
-	let f: FileOutput = await prepare(schematic);
+	const project = readProject(sourceRoot);
+	const event =
+		schematic === "handler"
+			? await eventClass(project, v4Options.event, false, (path) =>
+					resolve("event", path),
+				)
+			: undefined;
+	const parts =
+		schematic === "service"
+			? ["controller", "usecase", "dto", "module"]
+			: [schematic];
 	// The files of a service share one name, so all are known before the
 	// first is written.
-	const [controller, usecase, dto, module] =
-		schematic === "service"
-			? [
-					await prepare("controller"),
-					await prepare("usecase"),
-					await prepare("dto"),
-					await prepare("module"),
-				]
-			: [f, f, f, f];
-	const className = freeName(
+	const plan = await planFiles(
 		schematic,
-		f,
-		expressoConfig.sourceRoot,
-		[f, controller, usecase, dto, module].map((one) => one.outputPath),
-		(name) =>
-			schematic === "service"
-				? [
-						...declaredBy("controller", controller.schematic, name),
-						...declaredBy("usecase", usecase.schematic, name),
-						...declaredBy("dto", dto.schematic, name),
-						...declaredBy("module", module.schematic, name),
-					]
-				: declaredBy(schematic, f.schematic, name),
+		target,
+		[method, ...handlerOptions(schematic, v4Options)],
+		async (path) => {
+			const files = await Promise.all(
+				parts.map((part) => resolve(part, path)),
+			);
+			const name = freeName(project, {
+				out: keepsName(schematic)
+					? { className: files[0].className, path: "" }
+					: files[0],
+				writes: files.map((one) => one.outputPath),
+				declares: (word) =>
+					parts.flatMap((part, i) =>
+						declaredBy(
+							part,
+							files[i].schematic,
+							files[i].moduleName,
+							word,
+						),
+					),
+				imports: parts.flatMap((part) => importedBy(part, event?.name)),
+			});
+			return { files, names: [name] };
+		},
+		sourceRoot,
 	);
-	switch (schematic) {
-		case "service":
-			f = controller;
-			await generateController(
-				f.outputPath,
-				className,
-				f.path,
-				method,
-				f.file,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-
-			f = usecase;
-			await generateUseCase(
-				f.outputPath,
-				className,
-				f.moduleName,
-				f.path,
-				f.fileName,
-				f.schematic,
-				"../templates/nonopinionated/usecase.tpl",
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-
-			f = dto;
-			await generateDTO(
-				f.outputPath,
-				className,
-				f.moduleName,
-				f.path,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-
-			f = module;
-			await generateModule(
-				f.outputPath,
-				className,
-				f.moduleName,
-				f.path,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-			break;
-		case "usecase":
-			await generateUseCase(
-				f.outputPath,
-				className,
-				f.moduleName,
-				f.path,
-				f.fileName,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-			break;
-		case "controller":
-			await generateController(
-				f.outputPath,
-				className,
-				f.path,
-				method,
-				f.file,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-			break;
-		case "dto":
-			await generateDTO(
-				f.outputPath,
-				className,
-				f.moduleName,
-				f.path,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-			break;
-		case "provider":
-			await generateProvider(
-				f.outputPath,
-				className,
-				f.moduleName,
-				f.path,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-			break;
-		case "entity":
-			await generateEntity(
-				f.outputPath,
-				className,
-				f.moduleName,
-				f.path,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-			break;
-		case "middleware":
-			await generateMiddleware(
-				f.outputPath,
-				className,
-				f.moduleName,
-				f.path,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-			break;
-		case "module":
-			await generateModule(
-				f.outputPath,
-				className,
-				f.moduleName,
-				f.path,
-				f.schematic,
-			);
-			await printGenerateSuccess(f.schematic, f.file);
-			break;
-		// NEW v4.0 schematics
-		case "interceptor":
-			await generateInterceptor(
-				f.outputPath,
-				className,
-				v4Options.priority ?? 10,
-			);
-			await printGenerateSuccess("interceptor", f.file);
-			break;
-		case "event":
-			await generateEvent(f.outputPath, className);
-			await printGenerateSuccess("event", f.file);
-			break;
-		case "handler":
-			await generateHandler(
-				f.outputPath,
-				className,
-				v4Options.event ?? "MyEvent",
-				v4Options.priority ?? 10,
-			);
-			await printGenerateSuccess("handler", f.file);
-			break;
-		case "guard":
-			await generateGuard(f.outputPath, className);
-			await printGenerateSuccess("guard", f.file);
-			break;
-		case "config":
-			await generateConfig(f.outputPath, className, f.moduleName);
-			await printGenerateSuccess("config", f.file);
-			break;
+	const className = plan.names[0].name;
+	for (const [i, part] of parts.entries()) {
+		const f = plan.files[i];
+		switch (part) {
+			case "usecase":
+				await generateUseCase(
+					f.outputPath,
+					className,
+					f.moduleName,
+					f.path,
+					f.fileName,
+					f.schematic,
+				);
+				await printGenerateSuccess(f.schematic, f.file);
+				break;
+			case "controller":
+				await generateController(
+					f.outputPath,
+					className,
+					freeRoute(project, f),
+					method,
+					f.file,
+					f.schematic,
+				);
+				await printGenerateSuccess(f.schematic, f.file);
+				break;
+			case "dto":
+				await generateDTO(
+					f.outputPath,
+					className,
+					f.moduleName,
+					f.path,
+					f.schematic,
+				);
+				await printGenerateSuccess(f.schematic, f.file);
+				break;
+			case "provider":
+				await generateProvider(
+					f.outputPath,
+					className,
+					f.moduleName,
+					f.path,
+					f.schematic,
+				);
+				await printGenerateSuccess(f.schematic, f.file);
+				break;
+			case "entity":
+				await generateEntity(
+					f.outputPath,
+					className,
+					f.moduleName,
+					f.path,
+					f.schematic,
+				);
+				await printGenerateSuccess(f.schematic, f.file);
+				break;
+			case "middleware":
+				await generateMiddleware(
+					f.outputPath,
+					className,
+					f.moduleName,
+					f.path,
+					f.schematic,
+				);
+				await printGenerateSuccess(f.schematic, f.file);
+				break;
+			case "module":
+				await generateModule(
+					f.outputPath,
+					className,
+					f.moduleName,
+					f.path,
+					f.schematic,
+				);
+				await printGenerateSuccess(f.schematic, f.file);
+				break;
+			// NEW v4.0 schematics
+			case "interceptor":
+				await generateInterceptor(
+					f.outputPath,
+					className,
+					v4Options.priority ?? 10,
+				);
+				await printGenerateSuccess("interceptor", f.file);
+				break;
+			case "event":
+				await generateEvent(f.outputPath, className);
+				await printGenerateSuccess("event", f.file);
+				break;
+			case "handler":
+				await generateHandler(
+					f.outputPath,
+					className,
+					event!.name,
+					relativeImport(f.outputPath, event!.file),
+					v4Options.priority ?? 10,
+				);
+				await printGenerateSuccess("handler", f.file);
+				break;
+			case "guard":
+				await generateGuard(f.outputPath, className);
+				await printGenerateSuccess("guard", f.file);
+				break;
+			case "config":
+				await generateConfig(f.outputPath, className, f.moduleName);
+				await printGenerateSuccess("config", f.file);
+				break;
+		}
 	}
 
-	return f.file;
+	return plan.files[parts.length - 1].file;
 }
 
 /* Generate Resource */
@@ -308,14 +292,14 @@ async function generateUseCase(
  * Generate a controller
  * @param outputPath - The output path
  * @param className - The class name
- * @param path - The path
+ * @param route - The route
  * @param method - The method
  * @param file - The file
  */
 async function generateController(
 	outputPath: string,
 	className: string,
-	path: string,
+	route: string,
 	method: string,
 	file: string,
 	schematic: string,
@@ -329,9 +313,7 @@ async function generateController(
 				className,
 				fileName: getFileNameWithoutExtension(file),
 				useCase: anyCaseToCamelCase(className),
-				route: className
-					? className.toLowerCase()
-					: path.replace(/\/$/, ""),
+				route,
 				construct: anyCaseToKebabCase(className),
 				method: getHttpMethod(method),
 				schematic: anyCaseToPascalCase(schematic),
@@ -533,6 +515,7 @@ async function generateHandler(
 	outputPath: string,
 	className: string,
 	eventName: string,
+	eventPath: string,
 	priority: number,
 ): Promise<void> {
 	writeTemplate({
@@ -541,8 +524,8 @@ async function generateHandler(
 			path: "../templates/nonopinionated/handler.tpl",
 			data: {
 				className: anyCaseToPascalCase(className),
-				eventName: anyCaseToPascalCase(eventName),
-				eventPath: `./${anyCaseToKebabCase(eventName)}.event`,
+				eventName,
+				eventPath,
 				priority: priority.toString(),
 			},
 		},

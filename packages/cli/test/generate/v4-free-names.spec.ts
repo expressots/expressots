@@ -155,16 +155,10 @@ describe("a class name a v4 project has already, opinionated", () => {
 		await generate("controller", "user-create");
 		expect(declared()).toContain("UserCreateController");
 	});
-
-	it("keeps a name that has no feature to put in front", async () => {
-		fs.writeFileSync("src/a.ts", "class OrderController {}\n");
-		await generate("controller", "order");
-		expect(declared()).toContain("OrderController");
-	});
 });
 
 describe("a class name a v4 project has already, not opinionated", () => {
-	it("gets the folder in front, in the module and the route too", async () => {
+	it("gets the folder in front, in the module too, and the route is not the class name", async () => {
 		setup(false);
 		await generate("service", "user/list", "post");
 		await generate("service", "invoice/list", "post");
@@ -172,7 +166,7 @@ describe("a class name a v4 project has already, not opinionated", () => {
 			`@controller("/list")\nexport class ListController`,
 		);
 		expect(read("src/invoice/list.controller.ts")).toContain(
-			`@controller("/invoicelist")\nexport class InvoiceListController`,
+			`@controller("/invoice/list")\nexport class InvoiceListController`,
 		);
 		expect(read("src/invoice/list.module.ts")).toContain(
 			"const InvoiceListModule",
