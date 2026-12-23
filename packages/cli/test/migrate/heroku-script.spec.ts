@@ -167,7 +167,7 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 		);
 	});
 
-	it("names the variables that were not set, without their values, and fails", () => {
+	it("deploys nothing when a variable was not set: it names it and what to run by hand", () => {
 		programs.add("heroku", printsConfig(VARIABLES));
 		programs.add(
 			program,
@@ -181,7 +181,14 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 		expect(output).toMatch(/Not set on \S+: DOLLAR, LINES\n/);
 		expect(output).not.toContain("marker");
 		expect(output).not.toContain("Migration complete");
-		expect(commands(program)).toEqual(everything(platform));
+		// The other variables are set, and the deployment is left out.
+		expect(commands(program)).toEqual(everything(platform).slice(0, -1));
+		const quote = process.platform === "win32" ? '"' : "'";
+		for (const args of [
+			platform.set(`${quote}KEY=value${quote}`),
+			platform.deploy,
+		])
+			expect(output).toContain(`: ${program} ${args.join(" ")}\n`);
 	});
 
 	it("does not quote an answer of heroku it cannot read", () => {
@@ -307,6 +314,7 @@ describe("migrate.js on Windows", () => {
 		expect(status).toBe(1);
 		expect(output).toContain("Not set on Fly.io: UNSAFE\n");
 		expect(output).toContain("is a batch file");
+		expect(output).toContain('flyctl secrets set "KEY=value" --app my-app');
 		expect(JSON.stringify(programs.calls())).not.toContain("marker");
 	});
 });

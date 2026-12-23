@@ -106,6 +106,8 @@ project it prints the v5 API alone, and names the file that has v4's.
 `-d` leaves them in the background. In the foreground it exits with the code of
 Docker Compose, as `container-dev attach`, `shell`, `logs` and `start -c` do.
 Ctrl+C is no failure: the command waits for Compose to stop and exits with 0.
+Both exit with 1 when Docker is not running. `dev -c` writes a missing compose
+file; `container-dev` exits with 1 and names the command that does.
 
 ### OpenAPI
 
@@ -140,8 +142,9 @@ In a v5 preview project the document comes from the application itself
 
 `expressots migrate generate --from heroku --to fly` (or `railway`) writes a
 `migrate.js` that creates the application, sets its variables and deploys. Values
-arrive as they are and are never printed. A variable that could not be set is
-named at the end, and the script exits with 1.
+arrive as they are and are never printed. When a variable could not be
+set, nothing is deployed: the script names it, says how to finish by hand, and
+exits with 1.
 
 ### Moving a v4 project to the v5 API
 

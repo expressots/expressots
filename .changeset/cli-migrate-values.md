@@ -7,7 +7,8 @@ The scripts that `expressots migrate` writes from Heroku to Fly.io and Railway c
 - `migrate.js` gives the platform's CLI its arguments as a list, on Windows too. Where that CLI is a batch file that cmd.exe would have to read, a value it would change is not set, and is named.
 - No value is printed. What the platform's CLI prints while a variable is set is left out.
 - It reads the variables with `heroku config --json` and no longer writes them to `.env.heroku`. Without the Heroku CLI it still reads that file, as `heroku config --shell` writes it.
-- Names in lower case are no longer skipped. A variable that could not be set is named at the end, and the script exits with 1.
+- Names in lower case are no longer skipped.
+- When a variable could not be set, nothing is deployed. The script names it, says how to set it and how to deploy by hand, and exits with 1.
 - `migrate.sh` runs `migrate.js`.
 
 Generate the scripts again to get this. If an earlier run left a `.env.heroku`, delete it: it holds your secrets.

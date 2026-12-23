@@ -661,6 +661,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 		console.log(
 			chalk.gray("   Please start Docker Desktop or Docker daemon."),
 		);
+		process.exitCode = 1;
 		return;
 	}
 
@@ -688,6 +689,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 					"   Run manually: expressots containerize docker --env development",
 				),
 			);
+			process.exitCode = 1;
 			return;
 		}
 	}
@@ -848,9 +850,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 	console.log(
 		`  ${chalk.gray("expressots dev -c -d")}        Start in background`,
 	);
-	console.log(
-		`  ${chalk.gray("docker-compose -f docker-compose.development.yml down")}  Stop`,
-	);
+	console.log(`  ${chalk.gray("expressots container-dev stop")}   Stop`);
 	console.log();
 	console.log(
 		chalk.green("🔄 Hot reload enabled - edit files to see changes"),
@@ -865,11 +865,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 	} else {
 		runDockerCompose(args, { cwd });
 		console.log(chalk.green("\n✅ Containers started in background."));
-		console.log(
-			chalk.gray(
-				"   View logs: docker-compose -f docker-compose.development.yml logs -f",
-			),
-		);
+		console.log(chalk.gray("   View logs: expressots container-dev logs"));
 	}
 }
 

@@ -183,13 +183,13 @@ function main() {
     show(cli, ${create});
 
     console.log('\nSetting the variables...');
+    const setting = (pair) => ${set};
     const missing = [];
     for (const [key, value] of Object.entries(variables)) {
         console.log('  Setting ' + key + '...');
-        const pair = key + '=' + value;
         // What the program prints is left out, since it may hold the value.
         // Fly.io reads its input where a value is "-": the input is that value.
-        const { failure } = run(cli, ${set}, {
+        const { failure } = run(cli, setting(key + '=' + value), {
             input: '-',
             stdio: ['pipe', 'ignore', 'ignore'],
         });
@@ -199,15 +199,23 @@ function main() {
         }
     }
 
+    if (missing.length > 0) {
+        const quote = process.platform === 'win32' ? '"' : "'";
+        const byHand = (args) => [cli, ...args].join(' ');
+        console.error('\nNot set on ${name}: ' + missing.join(', '));
+        console.error('Nothing was deployed. To see what is wrong: ' + byHand(${status}));
+        console.error('To finish by hand:');
+        console.error('  1. Set each one in the dashboard, or with: ' + byHand(setting(quote + 'KEY=value' + quote)));
+        console.error('  2. Deploy: ' + byHand(${deploy}));
+        process.exit(1);
+    }
+
     console.log('\nDeploying to ${name}...');
     const failure = show(cli, ${deploy});
-    if (failure) console.error('  Error: ' + failure);
-
-    if (missing.length > 0) {
-        console.error('\nNot set on ${name}: ' + missing.join(', '));
-        console.error('   Set them in its dashboard. To see what is wrong: ' + [cli, ...${status}].join(' '));
+    if (failure) {
+        console.error('  Error: ' + failure);
+        process.exit(1);
     }
-    if (failure || missing.length > 0) process.exit(1);
     console.log('\nMigration complete.');
 }
 

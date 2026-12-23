@@ -56,6 +56,40 @@ describe("dev --container", () => {
 		]);
 	});
 
+	it("fails and starts nothing when Docker is not running", () => {
+		programs.add("docker", `if (line === "info") process.exit(1);`);
+
+		const { status, output } = dev("-c");
+
+		expect(status).toBe(1);
+		expect(output).toContain("Docker is not running");
+		expect(commands()).toEqual([]);
+	});
+
+	it("fails when the compose file is missing and cannot be generated", () => {
+		fs.rmSync(composeFile);
+		// A folder has its name, so the file cannot be written.
+		fs.mkdirSync(path.join(project, "docker-compose.development.yml"));
+		fs.rmSync(path.join(project, "Dockerfile.development"));
+		programs.add("docker");
+
+		const { status, output } = dev("-cd");
+
+		expect(status).toBe(1);
+		expect(output).toContain("Failed to generate Docker files");
+		expect(commands()).toEqual([]);
+	});
+
+	it("names the commands of this CLI to see the logs and to stop", () => {
+		programs.add("docker");
+
+		const { output } = dev("-cd");
+
+		expect(output).toContain("expressots container-dev stop");
+		expect(output).toContain("expressots container-dev logs");
+		expect(output).not.toContain("docker-compose -f");
+	});
+
 	it("fails once when docker compose fails in the background", () => {
 		programs.add("docker", `if (args.includes("up")) process.exit(1);`);
 		programs.add("docker-compose");

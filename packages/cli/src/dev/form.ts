@@ -28,19 +28,7 @@ export async function startDevContainer(options: DevOptions): Promise<void> {
 
 	// Check if docker-compose file exists
 	if (!fs.existsSync(composeFile)) {
-		console.log(chalk.yellow(`⚠️  ${options.composeFile} not found.`));
-		console.log(
-			chalk.gray("Generating development Docker configuration..."),
-		);
-
-		// Try to generate if containerize is available
-		console.log(
-			chalk.gray("\nRun the following to generate development config:"),
-		);
-		console.log(
-			chalk.white(`  expressots containerize docker --env development`),
-		);
-		console.log();
+		composeFileMissing(options.composeFile);
 		return;
 	}
 
@@ -50,6 +38,7 @@ export async function startDevContainer(options: DevOptions): Promise<void> {
 		console.log(
 			chalk.gray("Please start Docker Desktop or Docker daemon."),
 		);
+		process.exitCode = 1;
 		return;
 	}
 
@@ -112,7 +101,7 @@ export async function stopDevContainer(options: DevOptions): Promise<void> {
 		if (fs.existsSync(defaultCompose)) {
 			runDockerCompose(["-f", defaultCompose, "down"], { cwd });
 		} else {
-			console.log(chalk.yellow("No docker-compose file found."));
+			composeFileMissing(options.composeFile);
 		}
 		return;
 	}
@@ -131,7 +120,7 @@ export async function attachToContainer(options: DevOptions): Promise<void> {
 	const composeFile = path.join(cwd, options.composeFile);
 
 	if (!fs.existsSync(composeFile)) {
-		console.log(chalk.red(`Error: ${options.composeFile} not found.`));
+		composeFileMissing(options.composeFile);
 		return;
 	}
 
@@ -148,7 +137,7 @@ export async function openShell(options: DevOptions): Promise<void> {
 	const composeFile = path.join(cwd, options.composeFile);
 
 	if (!fs.existsSync(composeFile)) {
-		console.log(chalk.red(`Error: ${options.composeFile} not found.`));
+		composeFileMissing(options.composeFile);
 		return;
 	}
 
@@ -173,7 +162,7 @@ export async function showStatus(options: DevOptions): Promise<void> {
 		if (fs.existsSync(defaultCompose)) {
 			runDockerCompose(["-f", defaultCompose, "ps"], { cwd });
 		} else {
-			console.log(chalk.yellow("No docker-compose file found."));
+			composeFileMissing(options.composeFile);
 		}
 		return;
 	}
@@ -207,7 +196,7 @@ export async function showLogs(options: DevOptions): Promise<void> {
 	const composeFile = path.join(cwd, options.composeFile);
 
 	if (!fs.existsSync(composeFile)) {
-		console.log(chalk.red(`Error: ${options.composeFile} not found.`));
+		composeFileMissing(options.composeFile);
 		return;
 	}
 
@@ -221,6 +210,20 @@ export async function showLogs(options: DevOptions): Promise<void> {
 	args.push(options.service);
 
 	spawnDockerCompose(args, { cwd });
+}
+
+/**
+ * Say that there is no compose file, and how to get one
+ */
+function composeFileMissing(name: string): void {
+	console.log(chalk.red(`Error: ${name} not found.`));
+	console.log(
+		chalk.gray("Run the following to generate development config:"),
+	);
+	console.log(
+		chalk.white("  expressots containerize docker --env development"),
+	);
+	process.exitCode = 1;
 }
 
 /**

@@ -47,19 +47,35 @@ afterEach(() => {
 });
 
 describe("container-dev", () => {
-	it("runs nothing when the compose file is missing", () => {
-		fs.rmSync(composeFile);
-		programs.add("docker");
+	it.each([
+		["start", "-c"],
+		["attach"],
+		["shell"],
+		["logs"],
+		["status"],
+		["stop"],
+	])(
+		"%s fails and names the fix when the compose file is missing",
+		(...action) => {
+			fs.rmSync(composeFile);
+			programs.add("docker");
 
-		for (const action of ["start", "attach"])
-			expect(run(action, "-c").output).toContain(`${DEV_FILE} not found`);
-		expect(programs.calls()).toEqual([]);
-	});
+			const { status, output } = run(...action);
 
-	it("starts nothing when Docker is not running", () => {
+			expect(status).toBe(1);
+			expect(output).toContain(`${DEV_FILE} not found`);
+			expect(output).toContain("expressots containerize docker");
+			expect(programs.calls()).toEqual([]);
+		},
+	);
+
+	it("fails and starts nothing when Docker is not running", () => {
 		programs.add("docker", `if (line === "info") process.exit(1);`);
 
-		expect(run("start", "-c").output).toContain("Docker is not running");
+		const { status, output } = run("start", "-c");
+
+		expect(status).toBe(1);
+		expect(output).toContain("Docker is not running");
 		expect(commands()).toEqual([]);
 	});
 
