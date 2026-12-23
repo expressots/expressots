@@ -49,7 +49,9 @@ an error response carries the code as `errorCode`.
 
 ## Config
 
-- Env vars only: `PORT`, `NODE_ENV` (see `.env.example`).
+- Env vars only: `PORT`, `NODE_ENV` (see `.env.example`). `src/api.ts` loads
+  `.env` at its top, only when started; read `process.env` below that line. A
+  value in `.env` wins over the shell's, except `NODE_ENV`.
 - Tests in `test/` import `app` from `src/api.ts`, listen on port 0 and send
   requests with `request(baseUrl)` from `@expressots/core/testing`.
 

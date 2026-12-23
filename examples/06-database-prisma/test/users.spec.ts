@@ -40,12 +40,15 @@ describe("Users API (prisma)", () => {
         const created = await testApp.request
             .post("/api/users")
             .send({ email, name: "Prisma User" })
-            .expectStatus(200)
+            .expectStatus(201)
             .execute();
 
         expect(created.body.email).toBe(email);
 
-        const list = await testApp.request.get("/api/users").expectStatus(200).execute();
+        const list = await testApp.request
+            .get("/api/users")
+            .expectStatus(200)
+            .execute();
         expect(Array.isArray(list.body)).toBe(true);
     });
 
