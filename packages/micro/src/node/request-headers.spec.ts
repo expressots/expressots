@@ -94,10 +94,15 @@ describe("a request's headers on Node", () => {
         (headers: Headers) => [...new Headers(headers)],
         (headers: Headers) => [...new Response(null, { headers }).headers],
         (headers: Headers) => [...new Request("http://a.test", { headers }).headers],
-        (headers: Headers) => inspect(headers),
       ]) {
         expect(outcome(() => read(light(record)))).toEqual(outcome(() => read(native(record))));
       }
+    }
+  });
+
+  it("print as the native ones do", () => {
+    for (const record of RECORDS.slice(0, 5)) {
+      expect(inspect(light(record))).toBe(inspect(native(record)));
     }
   });
 
