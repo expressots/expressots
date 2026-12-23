@@ -1,453 +1,315 @@
 /**
  * Test Generator Tool
- * Generates unit, integration, and e2e tests for ExpressoTS components
+ * Generates unit, integration and e2e tests, in Jest, for ExpressoTS classes.
+ * What cannot be known from the source is an `it.todo()`: Jest reports it as
+ * to do, never as passed.
  */
 
 import * as fs from 'fs';
+import * as path from 'path';
 import type { GenerateTestOptions, GeneratedCode } from '../types/index.js';
+import { TEST_PREFIX, toCamelCase } from './names.js';
 
-/** Convert string to PascalCase */
-function toPascalCase(str: string): string {
-  return str
-    .replace(/[-_](.)/g, (_, c) => c.toUpperCase())
-    .replace(/^(.)/, (_, c) => c.toUpperCase());
-}
-
-/** Convert string to camelCase */
-function toCamelCase(str: string): string {
-  const pascal = toPascalCase(str);
-  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
-}
-
-/** Detect file type from path */
-function detectFileType(filePath: string): 'controller' | 'service' | 'usecase' | 'middleware' | 'unknown' {
-  const lower = filePath.toLowerCase();
-  if (lower.includes('controller')) return 'controller';
-  if (lower.includes('service')) return 'service';
-  if (lower.includes('usecase')) return 'usecase';
-  if (lower.includes('middleware')) return 'middleware';
-  return 'unknown';
-}
-
-/** Extract class name from file content */
-function extractClassName(content: string): string | null {
-  const match = content.match(/(?:export\s+)?class\s+(\w+)/);
-  return match ? match[1] : null;
-}
-
-/** Extract methods from class */
-function extractMethods(content: string): string[] {
-  const methods: string[] = [];
-  const regex = /(?:async\s+)?(\w+)\s*\([^)]*\)\s*(?::\s*[^{]+)?\s*\{/g;
-  let match;
-  while ((match = regex.exec(content)) !== null) {
-    if (match[1] !== 'constructor') {
-      methods.push(match[1]);
-    }
-  }
-  return methods;
-}
-
-/** Generate tests for a file */
-export function generateTest(options: GenerateTestOptions): GeneratedCode {
+/** Generate tests for a file, given by its path in the project */
+export function generateTest(
+  options: GenerateTestOptions,
+  projectRoot: string = process.cwd(),
+): GeneratedCode {
   const { targetFile, testType, outputDir = 'test' } = options;
 
-  // Read the target file
   let content: string;
   try {
-    content = fs.readFileSync(targetFile, 'utf-8');
+    content = fs.readFileSync(path.resolve(projectRoot, targetFile), 'utf-8');
   } catch {
+    return { files: [], summary: `Could not read file: ${targetFile}` };
+  }
+
+  const target = findClass(content);
+  if (!target) {
+    return { files: [], summary: `Could not find an exported class in: ${targetFile}` };
+  }
+
+  const { className } = target;
+  const isController = content.includes('@controller(');
+  if (testType === 'e2e' && !isController) {
     return {
       files: [],
-      summary: `Could not read file: ${targetFile}`,
+      summary: `${className} has no routes to request. Ask for the e2e test of a controller, or for an integration test of ${className}.`,
     };
   }
 
-  const className = extractClassName(content);
-  if (!className) {
-    return {
-      files: [],
-      summary: `Could not find class in: ${targetFile}`,
-    };
+  const lower = className.toLowerCase();
+  const testPath =
+    testType === 'unit'
+      ? `${outputDir}/${lower}.spec.ts`
+      : `${outputDir}/${testType}/${lower}.${testType}.spec.ts`;
+  const from = path.dirname(path.resolve(projectRoot, testPath));
+  const importPath = (file: string): string => {
+    const relative = path
+      .relative(from, path.resolve(projectRoot, file))
+      .replace(/\\/g, '/')
+      .replace(/\.ts$/, '');
+    return relative.startsWith('.') ? relative : `./${relative}`;
+  };
+
+  let test: string;
+  if (testType === 'unit') {
+    test = unitTest(target, content, targetFile, importPath);
+  } else if (isController) {
+    test = httpTest(target, testType, importPath);
+  } else {
+    test = integrationTest(target, targetFile, importPath);
   }
-
-  const fileType = detectFileType(targetFile);
-  const methods = extractMethods(content);
-
-  let testContent: string;
-  let testPath: string;
-
-  switch (testType) {
-    case 'unit':
-      testContent = generateUnitTest(className, fileType, methods, targetFile);
-      testPath = `${outputDir}/${className.toLowerCase()}.spec.ts`;
-      break;
-    case 'integration':
-      testContent = generateIntegrationTest(className, fileType, methods, targetFile);
-      testPath = `${outputDir}/integration/${className.toLowerCase()}.integration.spec.ts`;
-      break;
-    case 'e2e':
-      testContent = generateE2ETest(className, fileType, methods, targetFile);
-      testPath = `${outputDir}/e2e/${className.toLowerCase()}.e2e.spec.ts`;
-      break;
-    default:
-      testContent = generateUnitTest(className, fileType, methods, targetFile);
-      testPath = `${outputDir}/${className.toLowerCase()}.spec.ts`;
-  }
+  const todos = test.split('it.todo(').length - 1;
 
   return {
-    files: [
-      {
-        path: testPath,
-        content: testContent,
-        action: 'create',
-      },
-    ],
-    summary: `Generated ${testType} tests for ${className}: ${methods.length} methods tested`,
+    files: [{ path: testPath, content: test, action: 'create' }],
+    summary: `Generated ${testType} tests for ${className}: ${test.split(' it(').length - 1} to run, ${todos} it.todo to write`,
   };
 }
 
-function generateUnitTest(
-  className: string,
-  _fileType: string,
-  methods: string[],
-  targetFile: string
-): string {
-  const classCamel = toCamelCase(className);
-  const relativePath = targetFile.replace(/\\/g, '/');
-
-  return `import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ${className} } from '${relativePath.replace('.ts', '.js')}';
-
-describe('${className}', () => {
-  let ${classCamel}: ${className};
-
-  beforeEach(() => {
-    // Reset mocks
-    vi.clearAllMocks();
-    
-    // Create instance with mocked dependencies
-    ${classCamel} = new ${className}(
-      // TODO: Pass a vi.fn()-based mock for each constructor dependency of ${className}
-    );
-  });
-
-${methods.map(method => `  describe('${method}', () => {
-    it('should be defined', () => {
-      expect(${classCamel}.${method}).toBeDefined();
-    });
-
-    it('should execute successfully', async () => {
-      // Arrange
-      const input = {}; // TODO: Replace with a valid input object for ${method}
-      
-      // Act
-      const result = await ${classCamel}.${method}(input);
-      
-      // Assert
-      expect(result).toBeDefined();
-    });
-
-    it('should handle errors gracefully', async () => {
-      // Arrange
-      const invalidInput = null;
-      
-      // Act & Assert
-      await expect(${classCamel}.${method}(invalidInput)).rejects.toThrow();
-    });
-  });
-`).join('\n')}
-  describe('Edge Cases', () => {
-    it('should handle empty input', async () => {
-      // TODO: Call each method with empty/null input and assert the expected error or fallback
-    });
-
-    it('should handle large datasets', async () => {
-      // TODO: Call the method under test with a large payload and assert it still succeeds
-    });
-  });
-});
-`;
+interface TargetClass {
+  className: string;
+  /** The decorators and what else stands before the class */
+  header: string;
+  body: string;
+  methods: string[];
 }
 
-function generateIntegrationTest(
-  className: string,
-  _fileType: string,
-  methods: string[],
-  targetFile: string
-): string {
-  const classCamel = toCamelCase(className);
-  const relativePath = targetFile.replace(/\\/g, '/');
-
-  return `import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { Container } from 'inversify';
-import { ${className} } from '${relativePath.replace('.ts', '.js')}';
-
-describe('${className} (Integration)', () => {
-  let container: Container;
-  let ${classCamel}: ${className};
-
-  beforeAll(async () => {
-    // Initialize container with real dependencies
-    container = new Container();
-    
-    // TODO: Bind the real dependencies this class needs, e.g.:
-    // container.bind(DependencyToken).to(RealDependency);
-    
-    container.bind(${className}).toSelf();
-    ${classCamel} = container.get(${className});
-  });
-
-  afterAll(async () => {
-    // TODO: Close database connections and remove any test data created above
-  });
-
-  beforeEach(async () => {
-    // TODO: Reset shared state (e.g. truncate tables) so each test starts clean
-  });
-
-${methods.map(method => `  describe('${method}', () => {
-    it('should integrate with dependencies correctly', async () => {
-      // Arrange
-      const input = {}; // TODO: Replace with realistic input matching the ${method} signature
-      
-      // Act
-      const result = await ${classCamel}.${method}(input);
-      
-      // Assert
-      expect(result).toBeDefined();
-      // TODO: Assert on the concrete result shape and any side effects
-    });
-
-    it('should persist data correctly', async () => {
-      // Arrange
-      const testData = {}; // TODO: Replace with the data ${method} should persist
-      
-      // Act
-      await ${classCamel}.${method}(testData);
-      
-      // Assert
-      // TODO: Query the store and assert the persisted record matches testData
-    });
-  });
-`).join('\n')}
-  describe('Cross-Component Integration', () => {
-    it('should work with multiple components', async () => {
-      // TODO: Exercise a flow that spans this class and its collaborators, then assert the combined result
-    });
-
-    it('should maintain data consistency', async () => {
-      // TODO: Trigger a failure mid-operation and assert partial writes are rolled back
-    });
-  });
-});
-`;
+/** The exported class: the decorated one, when a file has several */
+function findClass(content: string): TargetClass | null {
+  const classes = [...content.matchAll(/^[ \t]*export\s+(?:default\s+)?class\s+(\w+)/gm)];
+  if (classes.length === 0) return null;
+  const header = (index: number): string => {
+    const previous = index === 0 ? 0 : (classes[index - 1].index ?? 0);
+    return content.slice(previous, classes[index].index);
+  };
+  const decorated = classes.findIndex((_, index) => /^@(controller|provide\w*)\(/m.test(header(index)));
+  const index = Math.max(decorated, 0);
+  const body = content.slice(classes[index].index, classes[index + 1]?.index);
+  return { className: classes[index][1], header: header(index), body, methods: publicMethods(body) };
 }
 
-function generateE2ETest(
-  className: string,
-  fileType: string,
-  methods: string[],
-  _targetFile: string
-): string {
-  // For controllers, generate API tests
-  if (fileType === 'controller') {
-    return generateControllerE2ETest(className, methods);
+/** The position after the parenthesis that closes the one at `open` */
+function afterParen(content: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < content.length; i++) {
+    if (content[i] === '(') depth++;
+    if (content[i] === ')' && --depth === 0) return i + 1;
   }
-
-  return generateGenericE2ETest(className, methods);
+  return content.length;
 }
 
-function generateControllerE2ETest(className: string, _methods: string[]): string {
-  const baseRoute = className.replace('Controller', '').toLowerCase();
+const STATEMENTS = new Set(['constructor', 'if', 'for', 'while', 'switch', 'catch', 'function']);
 
-  return `import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+function publicMethods(body: string): string[] {
+  const methods = new Set<string>();
+  for (const match of body.matchAll(/^[ \t]+((?:(?:public|override|async)\s+)*)(\w+)\s*\(/gm)) {
+    const end = afterParen(body, (match.index ?? 0) + match[0].length - 1);
+    // A call ends with `;`, a method goes on with its type or its body.
+    if (!STATEMENTS.has(match[2]) && /^\s*(?::[^;=]*)?\{/.test(body.slice(end))) {
+      methods.add(match[2]);
+    }
+  }
+  return [...methods];
+}
 
-describe('${className} (E2E)', () => {
-  const baseUrl = process.env.TEST_BASE_URL || 'http://localhost:3000';
-  const endpoint = \`\${baseUrl}/${baseRoute}\`;
+/** `@inject(Token)` that mockProvider() does not find by the type of a constructor parameter */
+function otherDependencies(body: string): string[] {
+  const start = body.search(/^[ \t]+constructor\s*\(/m);
+  const end = start === -1 ? -1 : afterParen(body, body.indexOf('(', start));
+  const tokens = new Set<string>();
+  for (const match of body.matchAll(
+    /@inject\(\s*([\w.]+|"[^"]*"|'[^']*')\s*\)\s*(?:(?:public|private|protected|readonly)\s+)*\w+[!?]?\s*:\s*(\w+)/g,
+  )) {
+    const inConstructor = (match.index ?? 0) > start && (match.index ?? 0) < end;
+    if (!inConstructor || match[1] !== match[2]) tokens.add(match[1]);
+  }
+  return [...tokens];
+}
 
-  beforeAll(async () => {
-    // TODO: Poll a health endpoint (or retry the base URL) until the server is ready
-  });
+/** The import of a token, written for the test file */
+function importOf(
+  token: string,
+  content: string,
+  targetFile: string,
+  importPath: (file: string) => string,
+): string | undefined {
+  if (/^["']/.test(token)) return undefined;
+  const name = token.split('.')[0];
+  for (const match of content.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"]([^'"]+)['"]/g)) {
+    if (match[1].split(',').some((item) => item.trim() === name)) {
+      const from = match[2].startsWith('.')
+        ? importPath(path.join(path.dirname(targetFile), match[2]))
+        : match[2];
+      return `import { ${name} } from "${from}";`;
+    }
+  }
+  return `import { ${name} } from "${importPath(targetFile)}";`;
+}
 
-  afterAll(async () => {
-    // TODO: Delete the records created by these tests so reruns start clean
-  });
+const importsOfClass = (className: string, from: string): string =>
+  `import { ${className} } from "${from}";`;
 
-  describe('GET /${baseRoute}', () => {
-    it('should return a list', async () => {
-      const response = await fetch(endpoint);
-      
-      expect(response.status).toBe(200);
-      const data = await response.json();
-      expect(Array.isArray(data)).toBe(true);
+function unitTest(
+  { className, body, methods }: TargetClass,
+  content: string,
+  targetFile: string,
+  importPath: (file: string) => string,
+): string {
+  const camel = toCamelCase(className);
+  const others = otherDependencies(body);
+  const imports = [
+    importsOfClass(className, importPath(targetFile)),
+    ...others.map((token) => importOf(token, content, targetFile, importPath)),
+  ].filter((line) => line !== undefined);
+
+  return `import { mockProvider } from "@expressots/core/testing";
+import { beforeEach, describe, expect, it } from "@jest/globals";
+${[...new Set(imports)].join('\n')}
+
+describe("${className}", () => {
+    let ${camel}: ${className};
+
+    beforeEach(() => {
+        // A dependency typed by its class in the constructor is mocked. Give its
+        // methods their answers with \`mocks: { ClassName: { method } }\`.
+        ({ service: ${camel} } = mockProvider(
+            ${className} as new (...args: Array<unknown>) => ${className},
+            {
+                additionalBindings: [${others
+                  .map((token) => `\n                    { provide: ${token}, useValue: {} },`)
+                  .join('')}${others.length > 0 ? '\n                ' : ''}],
+            },
+        ));
     });
 
-    it('should handle query parameters', async () => {
-      const response = await fetch(\`\${endpoint}?limit=10&offset=0\`);
-      
-      expect(response.status).toBe(200);
+    it("is created with its dependencies mocked", () => {
+        expect(${camel}).toBeInstanceOf(${className});
     });
-  });
-
-  describe('GET /${baseRoute}/:id', () => {
-    it('should return a single item', async () => {
-      // First create an item
-      const createResponse = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Test Item' }),
-      });
-      const created = await createResponse.json();
-
-      const response = await fetch(\`\${endpoint}/\${created.id}\`);
-      
-      expect(response.status).toBe(200);
-      const data = await response.json();
-      expect(data.id).toBe(created.id);
-    });
-
-    it('should return 404 for non-existent item', async () => {
-      const response = await fetch(\`\${endpoint}/non-existent-id\`);
-      
-      expect(response.status).toBe(404);
-    });
-  });
-
-  describe('POST /${baseRoute}', () => {
-    it('should create a new item', async () => {
-      const payload = {
-        name: 'E2E Test Item',
-        description: 'Created during E2E test',
-      };
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      expect(response.status).toBe(201);
-      const data = await response.json();
-      expect(data.id).toBeDefined();
-      expect(data.name).toBe(payload.name);
-    });
-
-    it('should validate required fields', async () => {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-
-      expect(response.status).toBe(400);
-    });
-  });
-
-  describe('PUT /${baseRoute}/:id', () => {
-    it('should update an item', async () => {
-      // Create an item first
-      const createResponse = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Original' }),
-      });
-      const created = await createResponse.json();
-
-      // Update it
-      const updatePayload = { name: 'Updated' };
-      const response = await fetch(\`\${endpoint}/\${created.id}\`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatePayload),
-      });
-
-      expect(response.status).toBe(200);
-      const data = await response.json();
-      expect(data.name).toBe('Updated');
-    });
-  });
-
-  describe('DELETE /${baseRoute}/:id', () => {
-    it('should delete an item', async () => {
-      // Create an item first
-      const createResponse = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'To Delete' }),
-      });
-      const created = await createResponse.json();
-
-      // Delete it
-      const response = await fetch(\`\${endpoint}/\${created.id}\`, {
-        method: 'DELETE',
-      });
-
-      expect(response.status).toBe(200);
-
-      // Verify it's gone
-      const getResponse = await fetch(\`\${endpoint}/\${created.id}\`);
-      expect(getResponse.status).toBe(404);
-    });
-  });
-
-  describe('Error Handling', () => {
-    it('should handle malformed JSON', async () => {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: 'not valid json',
-      });
-
-      expect(response.status).toBe(400);
-    });
-
-    it('should handle server errors gracefully', async () => {
-      // TODO: Force a 5xx (e.g. via an invalid state) and assert the error body shape
-    });
-  });
-
-  describe('Performance', () => {
-    it('should respond within acceptable time', async () => {
-      const start = Date.now();
-      await fetch(endpoint);
-      const duration = Date.now() - start;
-
-      expect(duration).toBeLessThan(500); // 500ms threshold
-    });
-  });
+${methods.map((method) => `\n    it.todo("${method}()");`).join('')}
 });
 `;
 }
 
-function generateGenericE2ETest(className: string, methods: string[]): string {
-  return `import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+/** The lifecycle of the application under test */
+const APP_LIFECYCLE = `    let testApp: TestAppResult;
 
-describe('${className} (E2E)', () => {
-  beforeAll(async () => {
-    // Setup: Start application, seed database, etc.
-  });
-
-  afterAll(async () => {
-    // Cleanup: Stop application, clean database
-  });
-
-${methods.map(method => `  describe('${method}', () => {
-    it('should complete full workflow', async () => {
-      // TODO: Drive the full user workflow through ${method} and assert the final state
+    beforeAll(async () => {
+        // Pass \`env\` for the variables the application asks for at start.
+        testApp = await createTestApp(App, { autoCleanup: false });
     });
 
-    it('should handle concurrent operations', async () => {
-      // TODO: Run several ${method} calls with Promise.all and assert no conflicts
+    afterAll(async () => {
+        await testApp.cleanup();
     });
-  });
-`).join('\n')}
-  describe('Full Workflow', () => {
-    it('should complete end-to-end scenario', async () => {
-      // TODO: Script the end-to-end scenario (setup, actions, assertions) for this component
+`;
+
+const TEST_APP_IMPORTS = `import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";`;
+
+function integrationTest(
+  { className, methods }: TargetClass,
+  targetFile: string,
+  importPath: (file: string) => string,
+): string {
+  return `${TEST_APP_IMPORTS}
+import { App } from "${importPath('src/app')}";
+${importsOfClass(className, importPath(targetFile))}
+
+describe("${className} (integration)", () => {
+${APP_LIFECYCLE}
+    it("is created by the application with its real dependencies", () => {
+        expect(testApp.container.get(${className})).toBeInstanceOf(
+            ${className},
+        );
     });
+${methods.map((method) => `\n    it.todo("${method}()");`).join('')}
+});
+`;
+}
+
+interface Route {
+  verb: string;
+  path: string;
+  args: string;
+  decorators: string;
+}
+
+function routesOf({ header, body }: TargetClass): Route[] {
+  const base = /@controller\(\s*["'`]([^"'`]*)["'`]/.exec(header)?.[1] ?? '';
+  const routes: Route[] = [];
+  let previousEnd = body.indexOf('{');
+  for (const match of body.matchAll(/@(Get|Post|Put|Patch|Delete)\s*\(\s*(?:["'`]([^"'`]*)["'`])?/g)) {
+    // Past the decorators after this one, to the name of the method.
+    let end = afterParen(body, body.indexOf('(', match.index));
+    let next: RegExpExecArray | null;
+    while ((next = /^\s*(?:\/\/.*\s*)*@\w+\s*\(/.exec(body.slice(end)))) {
+      end = afterParen(body, end + next[0].length - 1);
+    }
+    const open = body.indexOf('(', end);
+    const argsEnd = afterParen(body, open);
+    const joined = `/${base}/${match[2] ?? ''}`.replace(/\/+/g, '/');
+    routes.push({
+      verb: match[1].toUpperCase(),
+      path: joined.length > 1 ? joined.replace(/\/$/, '') : joined,
+      args: body.slice(open, argsEnd),
+      decorators: body.slice(previousEnd, open),
+    });
+    previousEnd = argsEnd;
+  }
+  return routes;
+}
+
+const ASKS_WHO = /@Require(?:Authentication|Roles|Permissions)\(/;
+const CUSTOM_GUARD = /@(?:UseGuards|RequireOwnership)\(/;
+
+function httpTest(
+  target: TargetClass,
+  testType: string,
+  importPath: (file: string) => string,
+): string {
+  const { className, header } = target;
+
+  const tests = routesOf(target).map(({ verb, path: route, args, decorators }) => {
+    const title = `${verb} ${route}`;
+    const request = (assertion: string, send = ''): string => `        await testApp.request
+            .${verb.toLowerCase()}(\`\${PREFIX}${route.replace(/:\w+/g, '1')}\`)${send}
+            .expectStatus(${assertion})
+            .execute();`;
+    const guards = header + decorators;
+
+    if (ASKS_WHO.test(guards)) {
+      return `    it("${title} refuses a caller who is not signed in", async () => {
+${request('401')}
+    });
+
+    it.todo("${title} for a signed-in caller");`;
+    }
+    if (CUSTOM_GUARD.test(guards)) return `    it.todo("${title} refuses who its guard refuses");`;
+    if (args.includes('@validatedBody(')) {
+      return `    it("${title} refuses a body that breaks its schema", async () => {
+${request('400', '\n            .send([])')}
+    });
+
+    it.todo("${title} with a body that satisfies its schema");`;
+    }
+    if (verb === 'GET' && !/:|\*/.test(route) && !/@validated/.test(args) && !decorators.includes('@Http(')) {
+      return `    it("${title} answers 200", async () => {
+${request('200')}
+    });`;
+    }
+    return `    it.todo("${title}");`;
   });
+
+  return `${TEST_APP_IMPORTS.replace(' expect,', '')}
+import { App } from "${importPath('src/app')}";
+
+${TEST_PREFIX}
+
+describe("${className} (${testType})", () => {
+${APP_LIFECYCLE}
+${tests.join('\n\n')}
 });
 `;
 }

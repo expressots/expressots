@@ -31,6 +31,13 @@ const pkgVersion = (() => {
   }
 })();
 
+function isWithinProjectRoot(projectRoot: string, userPath: string): boolean {
+  const root = path.resolve(projectRoot);
+  const candidate = path.resolve(root, userPath);
+  // Allow `root` itself; reject anything that doesn't have `root + sep` as a prefix.
+  return candidate === root || candidate.startsWith(root + path.sep);
+}
+
 /**
  * Resolve `userPath` against `projectRoot` and refuse to leave the project
  * sandbox. Without this guard a malicious caller could pass `../../etc/passwd`
@@ -42,14 +49,12 @@ const pkgVersion = (() => {
  */
 function assertWithinProjectRoot(projectRoot: string, userPath: string): string {
   const root = path.resolve(projectRoot);
-  const candidate = path.resolve(root, userPath);
-  // Allow `root` itself; reject anything that doesn't have `root + sep` as a prefix.
-  if (candidate !== root && !candidate.startsWith(root + path.sep)) {
+  if (!isWithinProjectRoot(root, userPath)) {
     throw new Error(
       `Path traversal blocked: '${userPath}' resolves outside of the project root (${root}).`,
     );
   }
-  return candidate;
+  return path.resolve(root, userPath);
 }
 
 import { generateCrud } from './tools/generate-crud.js';
@@ -93,7 +98,8 @@ export function createMCPServer(config: MCPServerConfig): Server {
   const tools: Tool[] = [
     {
       name: 'generate_crud',
-      description: 'Generate CRUD operations (controller, service, DTO, tests) for an entity',
+      description:
+        'Generate CRUD routes for an entity: controller, use case with in-memory data, zod schemas, module and Jest test. Returns the code and the steps to register it; writes no file.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -105,21 +111,13 @@ export function createMCPServer(config: MCPServerConfig): Server {
             type: 'string',
             description: 'Plural form of the entity name (optional)',
           },
-          withValidation: {
-            type: 'boolean',
-            description: 'Include class-validator decorators (default: true)',
-          },
           withTests: {
             type: 'boolean',
-            description: 'Generate test files (default: true)',
-          },
-          withDto: {
-            type: 'boolean',
-            description: 'Generate DTO files (default: true)',
+            description: 'Generate the Jest test (default: true)',
           },
           basePath: {
             type: 'string',
-            description: 'Base route path (default: /{entity-plural})',
+            description: 'Route of the controller, without the global prefix (default: /{entity-plural})',
           },
           outputDir: {
             type: 'string',
@@ -131,13 +129,14 @@ export function createMCPServer(config: MCPServerConfig): Server {
     },
     {
       name: 'generate_dto',
-      description: 'Generate a Data Transfer Object with validation',
+      description:
+        'Generate a zod schema for @validatedBody() and the type of what it accepts. Returns the code; writes no file.',
       inputSchema: {
         type: 'object',
         properties: {
           name: {
             type: 'string',
-            description: 'Name of the DTO class',
+            description: 'Name of the DTO, e.g. "CreateUser" for CreateUserSchema and CreateUserDTO',
           },
           fields: {
             type: 'array',
@@ -169,7 +168,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
           },
           validation: {
             type: 'boolean',
-            description: 'Include validation decorators (default: true)',
+            description: 'false writes an interface, which checks nothing at runtime (default: true)',
           },
           outputDir: {
             type: 'string',
@@ -181,26 +180,28 @@ export function createMCPServer(config: MCPServerConfig): Server {
     },
     {
       name: 'add_middleware',
-      description: 'Generate middleware for authentication, CORS, rate limiting, etc.',
+      description:
+        'auth: generate the AuthProvider that says who the caller is. custom: generate a middleware class. cors, rate-limit, logging, validation: built into the framework, so this returns the call to make and no file. Writes no file.',
       inputSchema: {
         type: 'object',
         properties: {
           type: {
             type: 'string',
             enum: ['auth', 'cors', 'rate-limit', 'logging', 'validation', 'custom'],
-            description: 'Type of middleware to generate',
+            description: 'What the application needs',
           },
           name: {
             type: 'string',
-            description: 'Custom name for the middleware',
+            description: 'Name of the class, for auth and custom',
           },
           route: {
             type: 'string',
-            description: 'Route to apply middleware to (optional)',
+            description: 'For rate-limit and custom: the one path it applies to, with the global prefix, e.g. "/api/sign-in" (default: every path)',
           },
           options: {
             type: 'object',
-            description: 'Middleware-specific options',
+            description:
+              'auth: { strategy: "jwt" (default, verifies the signature) or another name (refuses every token until you write verify()) }. cors: { origin, methods, headers, credentials }. rate-limit: { window: milliseconds, requests }.',
           },
         },
         required: ['type'],
@@ -208,7 +209,8 @@ export function createMCPServer(config: MCPServerConfig): Server {
     },
     {
       name: 'generate_test',
-      description: 'Generate unit, integration, or e2e tests for a file',
+      description:
+        'Generate a Jest test for the class of a file. It has the tests that follow from the source, and an it.todo() for each method or route that needs your knowledge. Returns the code; writes no file.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -219,7 +221,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
           testType: {
             type: 'string',
             enum: ['unit', 'integration', 'e2e'],
-            description: 'Type of tests to generate',
+            description: 'unit: dependencies mocked. integration: with the application. e2e: HTTP, for controllers only',
           },
           outputDir: {
             type: 'string',
@@ -231,7 +233,8 @@ export function createMCPServer(config: MCPServerConfig): Server {
     },
     {
       name: 'analyze_code',
-      description: 'Analyze code for issues, security vulnerabilities, and improvement suggestions',
+      description:
+        'Check a file by text patterns: secrets in the code, SQL built from strings, unchecked bodies, queries in loops, and what the framework does for you. No findings does not mean the code is secure.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -245,7 +248,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
     },
     {
       name: 'get_project_context',
-      description: 'Get context about the current ExpressoTS project structure',
+      description: 'List the controllers, use cases, entities, DTOs, middleware and dependencies of the project, found by file name',
       inputSchema: {
         type: 'object',
         properties: {},
@@ -253,7 +256,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
     },
     {
       name: 'read_file',
-      description: 'Read the contents of a file',
+      description: 'Read a file of the project',
       inputSchema: {
         type: 'object',
         properties: {
@@ -267,7 +270,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
     },
     {
       name: 'write_file',
-      description: 'Write content to a file',
+      description: 'Write a file of the project. Replaces the file if it exists',
       inputSchema: {
         type: 'object',
         properties: {
@@ -285,7 +288,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
     },
     {
       name: 'list_files',
-      description: 'List files in a directory matching a pattern',
+      description: 'List the files of the project that match a pattern',
       inputSchema: {
         type: 'object',
         properties: {
@@ -347,7 +350,9 @@ export function createMCPServer(config: MCPServerConfig): Server {
         }
 
         case 'generate_test': {
-          const result = generateTest(args as unknown as GenerateTestOptions);
+          const testOptions = args as unknown as GenerateTestOptions;
+          assertWithinProjectRoot(projectRoot, testOptions.targetFile);
+          const result = generateTest(testOptions, projectRoot);
           return {
             content: [
               {
@@ -421,7 +426,9 @@ export function createMCPServer(config: MCPServerConfig): Server {
 
         case 'list_files': {
           const pattern = (args as { pattern: string }).pattern;
-          const files = await glob(pattern, { cwd: projectRoot });
+          const files = (await glob(pattern, { cwd: projectRoot })).filter((file) =>
+            isWithinProjectRoot(projectRoot, file),
+          );
           return {
             content: [
               {
@@ -481,7 +488,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const { uri } = request.params;
     const filePath = uri.replace('file://', '');
-    const absolutePath = path.resolve(projectRoot, filePath);
+    const absolutePath = assertWithinProjectRoot(projectRoot, filePath);
 
     if (!fs.existsSync(absolutePath)) {
       throw new Error(`Resource not found: ${uri}`);
@@ -510,7 +517,15 @@ function formatGeneratedCode(result: GeneratedCode): string {
     output += `### ${file.action.toUpperCase()}: ${file.path}\n\n`;
     output += '```typescript\n';
     output += file.content;
-    output += '\n```\n\n';
+    output += '```\n\n';
+  }
+
+  if (result.nextSteps?.length) {
+    output += '### Next steps\n\n';
+    for (const step of result.nextSteps) {
+      output += `- ${step.text}\n`;
+      if (step.code) output += `\n\`\`\`typescript\n${step.code}\n\`\`\`\n\n`;
+    }
   }
 
   return output;

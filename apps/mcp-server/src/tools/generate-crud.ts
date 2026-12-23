@@ -1,414 +1,314 @@
 /**
  * CRUD Generator Tool
- * Generates controller, service, DTO, and tests for an entity
+ * Generates controller, use case, DTOs, module and tests for an entity
  */
 
 import type { GenerateCrudOptions, GeneratedCode, GeneratedFile } from '../types/index.js';
-
-/** Convert string to PascalCase */
-function toPascalCase(str: string): string {
-  return str
-    .replace(/[-_](.)/g, (_, c) => c.toUpperCase())
-    .replace(/^(.)/, (_, c) => c.toUpperCase());
-}
-
-/** Convert string to camelCase */
-function toCamelCase(str: string): string {
-  const pascal = toPascalCase(str);
-  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
-}
-
-/** Convert string to kebab-case */
-function toKebabCase(str: string): string {
-  return str
-    .replace(/([a-z])([A-Z])/g, '$1-$2')
-    .replace(/[_\s]+/g, '-')
-    .toLowerCase();
-}
+import { TEST_PREFIX, toCamelCase, toKebabCase, toPascalCase } from './names.js';
 
 /** Generate CRUD files for an entity */
 export function generateCrud(options: GenerateCrudOptions): GeneratedCode {
   const {
     entity,
     entityPlural = entity + 's',
-    withValidation = true,
     withTests = true,
-    withDto = true,
     basePath = `/${toKebabCase(entityPlural)}`,
     outputDir = 'src',
   } = options;
 
-  const files: GeneratedFile[] = [];
-  const entityPascal = toPascalCase(entity);
-  const entityCamel = toCamelCase(entity);
-  const entityKebab = toKebabCase(entity);
-
-  // Generate DTO
-  if (withDto) {
-    files.push({
-      path: `${outputDir}/useCases/${entityKebab}/${entityKebab}.dto.ts`,
-      content: generateDto(entityPascal, entityCamel, withValidation),
-      action: 'create',
-    });
+  const pascal = toPascalCase(entity);
+  const camel = toCamelCase(entity);
+  const kebab = toKebabCase(entity);
+  const route = `/${basePath.replace(/^\/+|\/+$/g, '')}`;
+  if (!/^\/[\w\-./:]*$/.test(route)) {
+    throw new Error(`"${basePath}" is not a route path. Write it as "/order-items".`);
   }
 
-  // Generate UseCase/Service
-  files.push({
-    path: `${outputDir}/useCases/${entityKebab}/${entityKebab}.usecase.ts`,
-    content: generateUseCase(entityPascal, entityCamel),
-    action: 'create',
-  });
-
-  // Generate Controller
-  files.push({
-    path: `${outputDir}/useCases/${entityKebab}/${entityKebab}.controller.ts`,
-    content: generateController(entityPascal, entityCamel, basePath, withDto),
-    action: 'create',
-  });
-
-  // Generate Module
-  files.push({
-    path: `${outputDir}/useCases/${entityKebab}/${entityKebab}.module.ts`,
-    content: generateModule(entityPascal, entityKebab),
-    action: 'create',
-  });
-
-  // Generate Tests
+  const dir = `${outputDir}/useCases/${kebab}`;
+  const files: GeneratedFile[] = [
+    { path: `${dir}/${kebab}.dto.ts`, content: dto(pascal), action: 'create' },
+    { path: `${dir}/${kebab}.usecase.ts`, content: useCase(pascal, camel, kebab), action: 'create' },
+    {
+      path: `${dir}/${kebab}.controller.ts`,
+      content: controller(pascal, camel, kebab, route),
+      action: 'create',
+    },
+    { path: `${dir}/${kebab}.module.ts`, content: module(pascal, kebab), action: 'create' },
+  ];
   if (withTests) {
     files.push({
-      path: `test/${entityKebab}.controller.spec.ts`,
-      content: generateControllerTest(entityPascal, entityCamel, basePath),
+      path: `test/${kebab}.controller.spec.ts`,
+      content: controllerTest(pascal, route, outputDir),
       action: 'create',
     });
   }
 
   return {
     files,
-    summary: `Generated CRUD for ${entityPascal}: ${files.length} files created`,
+    summary: `Generated CRUD for ${pascal}: ${files.length} files created`,
+    nextSteps: [
+      {
+        text: `In ${outputDir}/app.ts, import ${pascal}Module and add it to configContainer(): the start is refused while no module lists the controller (EXP4002).`,
+        code: `import { ${pascal}Module } from "./useCases/${kebab}/${kebab}.module";
+
+private readonly container: AppContainer = this.configContainer([
+    CreateModule([AppController]),
+    ${pascal}Module,
+]);`,
+      },
+      {
+        text: 'configureServices() needs a body parser: applyPreset("api") has one, or call this.Middleware.parse(). Without it every body is refused.',
+      },
+      {
+        text: `Anybody can call these routes. To ask for a signed-in caller, put @RequireAuthentication() from "@expressots/core" on ${pascal}Controller; add_middleware with type "auth" writes the provider it needs.`,
+      },
+      {
+        text: `${pascal}UseCase keeps its data in memory, until the process stops. Replace the Map with your repository, and give findAll() a limit then.`,
+      },
+    ],
   };
 }
 
-function generateDto(
-  entityPascal: string,
-  _entityCamel: string,
-  withValidation: boolean
-): string {
-  const imports = withValidation
-    ? `import { IsString, IsOptional, IsNotEmpty } from 'class-validator';\n\n`
-    : '';
-
-  const decorators = withValidation
-    ? `  @IsString()
-  @IsNotEmpty()
-  `
-    : '  ';
-
-  const optionalDecorators = withValidation
-    ? `  @IsString()
-  @IsOptional()
-  `
-    : '  ';
-
-  return `${imports}/**
- * Create ${entityPascal} DTO
- */
-export class Create${entityPascal}RequestDTO {
-${decorators}name!: string;
-
-${optionalDecorators}description?: string;
-}
+function dto(pascal: string): string {
+  return `import { z } from "zod";
 
 /**
- * Create ${entityPascal} Response DTO
+ * What the request bodies may contain. A body that breaks its schema is
+ * answered with 400 before the handler runs, and properties the schema does
+ * not list are removed.
  */
-export class Create${entityPascal}ResponseDTO {
-  id!: string;
-  name!: string;
-  description?: string;
-  createdAt!: Date;
-}
+export const Create${pascal}RequestSchema = z.object({
+    name: z.string().min(1),
+    description: z.string().optional(),
+});
 
-/**
- * Update ${entityPascal} DTO
- */
-export class Update${entityPascal}RequestDTO {
-${optionalDecorators}name?: string;
+export type Create${pascal}RequestDTO = z.infer<
+    typeof Create${pascal}RequestSchema
+>;
 
-${optionalDecorators}description?: string;
-}
+export const Update${pascal}RequestSchema =
+    Create${pascal}RequestSchema.partial();
 
-/**
- * ${entityPascal} Response DTO
- */
-export class ${entityPascal}ResponseDTO {
-  id!: string;
-  name!: string;
-  description?: string;
-  createdAt!: Date;
-  updatedAt!: Date;
+export type Update${pascal}RequestDTO = z.infer<
+    typeof Update${pascal}RequestSchema
+>;
+
+export interface ${pascal}ResponseDTO {
+    id: string;
+    name: string;
+    description?: string;
+    createdAt: Date;
+    updatedAt: Date;
 }
 `;
 }
 
-function generateUseCase(entityPascal: string, entityCamel: string): string {
-  return `import { provide } from 'inversify-binding-decorators';
-import { 
-  Create${entityPascal}RequestDTO, 
-  Create${entityPascal}ResponseDTO,
-  Update${entityPascal}RequestDTO,
-  ${entityPascal}ResponseDTO 
-} from './${toKebabCase(entityPascal)}.dto.js';
+function useCase(pascal: string, camel: string, kebab: string): string {
+  return `import { randomUUID } from "node:crypto";
+import { AppError, provideSingleton, StatusCode } from "@expressots/core";
+import type {
+    Create${pascal}RequestDTO,
+    ${pascal}ResponseDTO,
+    Update${pascal}RequestDTO,
+} from "./${kebab}.dto";
 
-@provide(${entityPascal}UseCase)
-export class ${entityPascal}UseCase {
-  private ${entityCamel}s: Map<string, ${entityPascal}ResponseDTO> = new Map();
-  private idCounter = 0;
+// A singleton, because it holds the data: @provide() makes one per request.
+@provideSingleton(${pascal}UseCase)
+export class ${pascal}UseCase {
+    private readonly items = new Map<string, ${pascal}ResponseDTO>();
 
-  /**
-   * Create a new ${entityCamel}
-   */
-  create(data: Create${entityPascal}RequestDTO): Create${entityPascal}ResponseDTO {
-    const id = String(++this.idCounter);
-    const now = new Date();
-    
-    const ${entityCamel}: ${entityPascal}ResponseDTO = {
-      id,
-      name: data.name,
-      description: data.description,
-      createdAt: now,
-      updatedAt: now,
-    };
-    
-    this.${entityCamel}s.set(id, ${entityCamel});
-    
-    return {
-      id,
-      name: ${entityCamel}.name,
-      description: ${entityCamel}.description,
-      createdAt: ${entityCamel}.createdAt,
-    };
-  }
+    create(data: Create${pascal}RequestDTO): ${pascal}ResponseDTO {
+        const now = new Date();
+        const ${camel}: ${pascal}ResponseDTO = {
+            ...data,
+            id: randomUUID(),
+            createdAt: now,
+            updatedAt: now,
+        };
+        this.items.set(${camel}.id, ${camel});
+        return ${camel};
+    }
 
-  /**
-   * Find all ${entityCamel}s
-   */
-  findAll(): ${entityPascal}ResponseDTO[] {
-    return Array.from(this.${entityCamel}s.values());
-  }
+    findAll(): Array<${pascal}ResponseDTO> {
+        return [...this.items.values()];
+    }
 
-  /**
-   * Find a ${entityCamel} by ID
-   */
-  findById(id: string): ${entityPascal}ResponseDTO | null {
-    return this.${entityCamel}s.get(id) || null;
-  }
+    findById(id: string): ${pascal}ResponseDTO {
+        const ${camel} = this.items.get(id);
+        if (!${camel}) {
+            throw new AppError("${pascal} not found", StatusCode.NotFound);
+        }
+        return ${camel};
+    }
 
-  /**
-   * Update a ${entityCamel}
-   */
-  update(id: string, data: Update${entityPascal}RequestDTO): ${entityPascal}ResponseDTO | null {
-    const existing = this.${entityCamel}s.get(id);
-    if (!existing) return null;
+    update(id: string, data: Update${pascal}RequestDTO): ${pascal}ResponseDTO {
+        const ${camel}: ${pascal}ResponseDTO = {
+            ...this.findById(id),
+            ...data,
+            updatedAt: new Date(),
+        };
+        this.items.set(id, ${camel});
+        return ${camel};
+    }
 
-    const updated: ${entityPascal}ResponseDTO = {
-      ...existing,
-      ...data,
-      updatedAt: new Date(),
-    };
-    
-    this.${entityCamel}s.set(id, updated);
-    return updated;
-  }
-
-  /**
-   * Delete a ${entityCamel}
-   */
-  delete(id: string): boolean {
-    return this.${entityCamel}s.delete(id);
-  }
-}
-
-function toKebabCase(str: string): string {
-  return str
-    .replace(/([a-z])([A-Z])/g, '$1-$2')
-    .replace(/[_\\s]+/g, '-')
-    .toLowerCase();
+    delete(id: string): void {
+        this.findById(id);
+        this.items.delete(id);
+    }
 }
 `;
 }
 
-function generateController(
-  entityPascal: string,
-  entityCamel: string,
-  basePath: string,
-  withDto: boolean
-): string {
-  const dtoImport = withDto
-    ? `import { 
-  Create${entityPascal}RequestDTO, 
-  Create${entityPascal}ResponseDTO,
-  Update${entityPascal}RequestDTO,
-  ${entityPascal}ResponseDTO 
-} from './${toKebabCase(entityPascal)}.dto.js';
-`
-    : '';
+function controller(pascal: string, camel: string, kebab: string, route: string): string {
+  return `import {
+    controller,
+    Delete,
+    Get,
+    Http,
+    param,
+    Post,
+    Put,
+    validatedBody,
+} from "@expressots/adapter-express";
+import { inject, StatusCode } from "@expressots/core";
+import {
+    Create${pascal}RequestSchema,
+    Update${pascal}RequestSchema,
+    type Create${pascal}RequestDTO,
+    type Update${pascal}RequestDTO,
+} from "./${kebab}.dto";
+import { ${pascal}UseCase } from "./${kebab}.usecase";
 
-  return `import { controller, Get, Post, Put, Delete } from '@expressots/adapter-express';
-import { inject } from 'inversify';
-import { ${entityPascal}UseCase } from './${toKebabCase(entityPascal)}.usecase.js';
-${dtoImport}
-@controller('${basePath}')
-export class ${entityPascal}Controller {
-  constructor(
-    @inject(${entityPascal}UseCase) private ${entityCamel}UseCase: ${entityPascal}UseCase
-  ) {}
+@controller("${route}")
+export class ${pascal}Controller {
+    constructor(
+        @inject(${pascal}UseCase) private readonly ${camel}UseCase: ${pascal}UseCase,
+    ) {}
 
-  @Post('/')
-  create(
-    @body() data: Create${entityPascal}RequestDTO
-  ): Create${entityPascal}ResponseDTO {
-    return this.${entityCamel}UseCase.create(data);
-  }
+    @Post("/")
+    create(
+        @validatedBody(Create${pascal}RequestSchema)
+        data: Create${pascal}RequestDTO,
+    ) {
+        return this.${camel}UseCase.create(data);
+    }
 
-  @Get('/')
-  findAll(): ${entityPascal}ResponseDTO[] {
-    return this.${entityCamel}UseCase.findAll();
-  }
+    @Get("/")
+    findAll() {
+        return this.${camel}UseCase.findAll();
+    }
 
-  @Get('/:id')
-  findById(@param('id') id: string): ${entityPascal}ResponseDTO | null {
-    return this.${entityCamel}UseCase.findById(id);
-  }
+    @Get("/:id")
+    findById(@param("id") id: string) {
+        return this.${camel}UseCase.findById(id);
+    }
 
-  @Put('/:id')
-  update(
-    @param('id') id: string,
-    @body() data: Update${entityPascal}RequestDTO
-  ): ${entityPascal}ResponseDTO | null {
-    return this.${entityCamel}UseCase.update(id, data);
-  }
+    // A PUT answers 204 unless it says otherwise, and a 204 has no body.
+    @Put("/:id")
+    @Http(StatusCode.OK)
+    update(
+        @param("id") id: string,
+        @validatedBody(Update${pascal}RequestSchema)
+        data: Update${pascal}RequestDTO,
+    ) {
+        return this.${camel}UseCase.update(id, data);
+    }
 
-  @Delete('/:id')
-  delete(@param('id') id: string): { success: boolean } {
-    const deleted = this.${entityCamel}UseCase.delete(id);
-    return { success: deleted };
-  }
-}
-
-// Import decorators (these would be from @expressots/adapter-express)
-function body(): ParameterDecorator {
-  return () => {};
-}
-
-function param(_name: string): ParameterDecorator {
-  return () => {};
+    @Delete("/:id")
+    delete(@param("id") id: string) {
+        this.${camel}UseCase.delete(id);
+    }
 }
 `;
 }
 
-function generateModule(entityPascal: string, entityKebab: string): string {
-  return `import { CreateModule } from '@expressots/core';
-import { ${entityPascal}Controller } from './${entityKebab}.controller.js';
+function module(pascal: string, kebab: string): string {
+  return `import { type ContainerModule, CreateModule } from "@expressots/core";
+import { ${pascal}Controller } from "./${kebab}.controller";
 
-export const ${entityPascal}Module = CreateModule([${entityPascal}Controller]);
+export const ${pascal}Module: ContainerModule = CreateModule([
+    ${pascal}Controller,
+]);
 `;
 }
 
-function generateControllerTest(
-  entityPascal: string,
-  entityCamel: string,
-  basePath: string
-): string {
-  return `import { describe, it, expect, beforeAll } from 'vitest';
+function controllerTest(pascal: string, route: string, outputDir: string): string {
+  return `import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
+import { App } from "../${outputDir}/app";
 
-describe('${entityPascal}Controller', () => {
-  const baseUrl = 'http://localhost:3000${basePath}';
+${TEST_PREFIX}
+const ROUTE = \`\${PREFIX}${route}\`;
 
-  describe('POST ${basePath}', () => {
-    it('should create a new ${entityCamel}', async () => {
-      const response = await fetch(baseUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Test ${entityPascal}', description: 'A test' }),
-      });
+describe("${pascal}Controller", () => {
+    let testApp: TestAppResult;
 
-      expect(response.status).toBe(201);
-      const data = await response.json();
-      expect(data).toHaveProperty('id');
-      expect(data.name).toBe('Test ${entityPascal}');
-    });
-  });
-
-  describe('GET ${basePath}', () => {
-    it('should return all ${entityCamel}s', async () => {
-      const response = await fetch(baseUrl);
-      expect(response.status).toBe(200);
-      const data = await response.json();
-      expect(Array.isArray(data)).toBe(true);
-    });
-  });
-
-  describe('GET ${basePath}/:id', () => {
-    it('should return a single ${entityCamel}', async () => {
-      // First create one
-      const createResponse = await fetch(baseUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Test' }),
-      });
-      const created = await createResponse.json();
-
-      const response = await fetch(\`\${baseUrl}/\${created.id}\`);
-      expect(response.status).toBe(200);
+    beforeAll(async () => {
+        testApp = await createTestApp(App, { autoCleanup: false });
     });
 
-    it('should return 404 for non-existent ${entityCamel}', async () => {
-      const response = await fetch(\`\${baseUrl}/non-existent-id\`);
-      expect(response.status).toBe(404);
+    afterAll(async () => {
+        await testApp.cleanup();
     });
-  });
 
-  describe('PUT ${basePath}/:id', () => {
-    it('should update a ${entityCamel}', async () => {
-      // First create one
-      const createResponse = await fetch(baseUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Original' }),
-      });
-      const created = await createResponse.json();
+    async function create(name: string): Promise<{ id: string }> {
+        const response = await testApp.request
+            .post(ROUTE)
+            .send({ name })
+            .expectStatus(201)
+            .execute();
+        return response.body;
+    }
 
-      const response = await fetch(\`\${baseUrl}/\${created.id}\`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Updated' }),
-      });
+    it("creates one and returns it", async () => {
+        const { id } = await create("First");
 
-      expect(response.status).toBe(200);
-      const data = await response.json();
-      expect(data.name).toBe('Updated');
+        const response = await testApp.request
+            .get(\`\${ROUTE}/\${id}\`)
+            .expectStatus(200)
+            .execute();
+        expect(response.body).toMatchObject({ id, name: "First" });
     });
-  });
 
-  describe('DELETE ${basePath}/:id', () => {
-    it('should delete a ${entityCamel}', async () => {
-      // First create one
-      const createResponse = await fetch(baseUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'To Delete' }),
-      });
-      const created = await createResponse.json();
-
-      const response = await fetch(\`\${baseUrl}/\${created.id}\`, {
-        method: 'DELETE',
-      });
-
-      expect(response.status).toBe(200);
-      const data = await response.json();
-      expect(data.success).toBe(true);
+    it("refuses a body without a name", async () => {
+        await testApp.request.post(ROUTE).send({}).expectStatus(400).execute();
     });
-  });
+
+    it("lists what was created", async () => {
+        const { id } = await create("Listed");
+
+        const response = await testApp.request
+            .get(ROUTE)
+            .expectStatus(200)
+            .execute();
+        expect(response.body).toEqual(
+            expect.arrayContaining([expect.objectContaining({ id })]),
+        );
+    });
+
+    it("updates the properties of the schema and no other", async () => {
+        const { id } = await create("Before");
+
+        const response = await testApp.request
+            .put(\`\${ROUTE}/\${id}\`)
+            .send({ name: "After", id: "another" })
+            .expectStatus(200)
+            .execute();
+        expect(response.body).toMatchObject({ id, name: "After" });
+    });
+
+    it("deletes one", async () => {
+        const { id } = await create("Deleted");
+
+        await testApp.request
+            .delete(\`\${ROUTE}/\${id}\`)
+            .expectStatus(204)
+            .execute();
+        await testApp.request
+            .get(\`\${ROUTE}/\${id}\`)
+            .expectStatus(404)
+            .execute();
+    });
 });
 `;
 }
