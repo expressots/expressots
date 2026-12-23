@@ -93,8 +93,8 @@ Docker Compose environment variables should be set in Railway:
 
 \`\`\`bash
 # Using Railway CLI
-railway variables set DATABASE_URL=\${{Postgres.DATABASE_URL}}
-railway variables set REDIS_URL=\${{Redis.REDIS_URL}}
+railway variables set 'DATABASE_URL=\${{Postgres.DATABASE_URL}}'
+railway variables set 'REDIS_URL=\${{Redis.REDIS_URL}}'
 \`\`\`
 
 Or use the Railway dashboard for variable management.

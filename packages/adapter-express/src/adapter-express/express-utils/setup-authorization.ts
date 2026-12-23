@@ -26,10 +26,6 @@ import type { IMiddleware } from "@expressots/core";
  *       {
  *         enablePreloading: true,
  *         enableCaching: true,
- *         permissionHierarchy: {
- *           admin: ["moderator", "user"],
- *           moderator: ["user"],
- *         },
  *       },
  *       this.Middleware,
  *     );

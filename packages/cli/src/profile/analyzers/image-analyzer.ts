@@ -1,4 +1,4 @@
-import { execSync } from "child_process";
+import { safeSpawnSync } from "../../utils/safe-spawn";
 
 export interface ImageAnalysis {
 	size: string;
@@ -18,6 +18,20 @@ export interface Vulnerability {
 }
 
 /**
+ * Run a program and return what it printed. The arguments go as a list, with
+ * no shell to read the image name in them.
+ */
+function outputOf(command: string, args: string[]): string {
+	const { error, status, stdout } = safeSpawnSync(command, args, {
+		stdio: ["pipe", "pipe", "pipe"],
+		maxBuffer: 50 * 1024 * 1024,
+	});
+	if (error) throw error;
+	if (status !== 0) throw new Error(`${command} exited with code ${status}`);
+	return stdout.toString("utf-8");
+}
+
+/**
  * Analyze a Docker image for size, layers, and vulnerabilities
  */
 export async function analyzeImage(imageName: string): Promise<ImageAnalysis> {
@@ -29,11 +43,12 @@ export async function analyzeImage(imageName: string): Promise<ImageAnalysis> {
 	let architecture = "Unknown";
 
 	try {
-		// Use double quotes for cross-platform compatibility (Windows + Unix)
-		const inspectOutput = execSync(
-			`docker inspect ${imageName} --format "{{.Size}} {{.Created}} {{.Os}} {{.Architecture}}"`,
-			{ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-		).trim();
+		const inspectOutput = outputOf("docker", [
+			"inspect",
+			imageName,
+			"--format",
+			"{{.Size}} {{.Created}} {{.Os}} {{.Architecture}}",
+		]).trim();
 
 		const parts = inspectOutput.split(" ");
 		const sizeBytes = parseInt(parts[0], 10);
@@ -43,10 +58,12 @@ export async function analyzeImage(imageName: string): Promise<ImageAnalysis> {
 		architecture = parts[3] || "amd64";
 
 		// Get layer count - cross-platform (count lines in Node.js instead of wc -l)
-		const historyOutput = execSync(
-			`docker history ${imageName} --format "{{.ID}}"`,
-			{ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-		).trim();
+		const historyOutput = outputOf("docker", [
+			"history",
+			imageName,
+			"--format",
+			"{{.ID}}",
+		]).trim();
 		layers = historyOutput.split("\n").filter((line) => line.trim()).length;
 	} catch (error) {
 		// Docker command failed, image might not exist or Docker not running
@@ -58,17 +75,17 @@ export async function analyzeImage(imageName: string): Promise<ImageAnalysis> {
 
 	try {
 		// Check if Trivy is available
-		execSync("trivy --version", { stdio: ["pipe", "pipe", "pipe"] });
+		outputOf("trivy", ["--version"]);
 
 		// Run Trivy scan
-		const trivyOutput = execSync(
-			`trivy image --format json --severity HIGH,CRITICAL ${imageName}`,
-			{
-				encoding: "utf-8",
-				stdio: ["pipe", "pipe", "pipe"],
-				maxBuffer: 50 * 1024 * 1024,
-			},
-		);
+		const trivyOutput = outputOf("trivy", [
+			"image",
+			"--format",
+			"json",
+			"--severity",
+			"HIGH,CRITICAL",
+			imageName,
+		]);
 
 		const trivyResult = JSON.parse(trivyOutput);
 		if (trivyResult.Results) {

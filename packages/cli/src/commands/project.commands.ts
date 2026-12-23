@@ -11,6 +11,7 @@ import path, { join } from "path";
 import chalk from "chalk";
 import { CommandModule } from "yargs";
 import { printError, printInfo, printSuccess } from "../utils/cli-ui";
+import { runDockerCompose, spawnDockerCompose } from "../dev/compose";
 import Compiler from "../utils/compiler";
 import {
 	detectPackageManagerOrDefault,
@@ -660,6 +661,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 		console.log(
 			chalk.gray("   Please start Docker Desktop or Docker daemon."),
 		);
+		process.exitCode = 1;
 		return;
 	}
 
@@ -687,6 +689,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 					"   Run manually: expressots containerize docker --env development",
 				),
 			);
+			process.exitCode = 1;
 			return;
 		}
 	}
@@ -797,10 +800,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 					},
 				);
 				if (setupResult.error) throw setupResult.error;
-				if (
-					typeof setupResult.status === "number" &&
-					setupResult.status !== 0
-				) {
+				if (setupResult.status !== 0) {
 					throw new Error(`exited with code ${setupResult.status}`);
 				}
 				console.log();
@@ -811,6 +811,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 				console.log(
 					chalk.gray("   Run manually: npm run docker:setup"),
 				);
+				process.exitCode = 1;
 				return;
 			}
 		}
@@ -823,7 +824,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 
 	if (options.build) {
 		console.log(chalk.yellow("🔨 Rebuilding containers..."));
-		args.splice(2, 0, "--build");
+		args.push("--build");
 	}
 
 	if (options.detach) {
@@ -847,9 +848,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 	console.log(
 		`  ${chalk.gray("expressots dev -c -d")}        Start in background`,
 	);
-	console.log(
-		`  ${chalk.gray("docker-compose -f docker-compose.development.yml down")}  Stop`,
-	);
+	console.log(`  ${chalk.gray("expressots container-dev stop")}   Stop`);
 	console.log();
 	console.log(
 		chalk.green("🔄 Hot reload enabled - edit files to see changes"),
@@ -859,16 +858,12 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 		console.log(chalk.gray("Press Ctrl+C to stop\n"));
 	}
 
-	// Run docker-compose
-	runDockerComposeCommand(args, cwd, options.detach);
-
-	if (options.detach) {
+	if (!options.detach) {
+		spawnDockerCompose(args, { cwd });
+	} else {
+		runDockerCompose(args, { cwd });
 		console.log(chalk.green("\n✅ Containers started in background."));
-		console.log(
-			chalk.gray(
-				"   View logs: docker-compose -f docker-compose.development.yml logs -f",
-			),
-		);
+		console.log(chalk.gray("   View logs: expressots container-dev logs"));
 	}
 }
 
@@ -915,42 +910,6 @@ async function createEnvTemplate(
 	const template = [...commonVars, ...requiredVars].join("\n");
 
 	await fs.writeFile(filePath, template, "utf-8");
-}
-
-/**
- * Run docker-compose command
- */
-function runDockerComposeCommand(
-	args: string[],
-	cwd: string,
-	detach: boolean,
-): void {
-	// Try docker compose (v2) first, fall back to docker-compose (v1).
-	// `safeSpawnSync` (cross-spawn) handles platform-specific binary
-	// resolution and cmd.exe-aware argv escaping, so compose file paths
-	// and service names are forwarded as discrete arguments rather than
-	// re-interpreted by the OS shell.
-	const v2 = safeSpawnSync("docker", ["compose", ...args], {
-		cwd,
-		stdio: "inherit",
-	});
-
-	if (v2.error || (typeof v2.status === "number" && v2.status !== 0)) {
-		const v1 = safeSpawnSync("docker-compose", args, {
-			cwd,
-			stdio: "inherit",
-		});
-
-		if (v1.error || (typeof v1.status === "number" && v1.status !== 0)) {
-			console.log(chalk.red("Error running docker-compose"));
-		}
-	}
-
-	// `detach` is honored implicitly by docker compose itself when "-d"
-	// is present in `args`. The previous branch tried to switch between
-	// execSync and spawnSync for that case, which served no real
-	// purpose and made shell injection harder to reason about.
-	void detach;
 }
 
 /**

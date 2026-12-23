@@ -1,182 +1,281 @@
 /**
- * Unit tests for container-dev form helpers (docker-compose orchestration).
+ * `expressots container-dev`: which Docker Compose command runs, and with
+ * what.
+ *
+ * No Docker is needed: `docker` and `docker-compose` are stand-ins on PATH.
+ * The project folder has a space and shell characters in its name, which
+ * must reach them as they are.
  */
 
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
-import { EventEmitter } from "events";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { StandIns } from "../support/stand-ins";
 
-const execSyncMock = jest.fn();
-const spawnMock = jest.fn();
+jest.setTimeout(60_000);
 
-jest.mock("child_process", () => ({
-	execSync: (...args: unknown[]) => execSyncMock(...args),
-	spawn: (...args: unknown[]) => spawnMock(...args),
-}));
+const DEV_FILE = "docker-compose.development.yml";
 
-import {
-	attachToContainer,
-	openShell,
-	showLogs,
-	showStatus,
-	startDevContainer,
-	stopDevContainer,
-	type DevOptions,
-} from "../../src/dev/form";
+let root: string;
+let project: string;
+let composeFile: string;
+let programs: StandIns;
 
-const baseOptions: DevOptions = {
-	container: true,
-	service: "app",
-	composeFile: "docker-compose.development.yml",
-	build: false,
-	detach: true,
-	debugPort: 9229,
-	watch: true,
-	follow: true,
-	tail: 50,
-};
+const run = (...args: string[]) =>
+	programs.cli(project, "container-dev", ...args);
 
-let originalCwd: string;
-let tmpDir: string;
-let logSpy: jest.SpyInstance;
+/** The calls, without the questions whether Docker and Compose are there. */
+const commands = () =>
+	programs
+		.calls()
+		.filter(({ args }) => !["info", "version"].includes(args.at(-1)!));
 
 beforeEach(() => {
-	originalCwd = process.cwd();
-	tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ex-cli-dev-form-"));
-	process.chdir(tmpDir);
-	logSpy = jest.spyOn(console, "log").mockImplementation(() => undefined);
-	execSyncMock.mockReset();
-	spawnMock.mockReset();
+	// The real path: a program sees that one as its working directory.
+	root = fs.realpathSync(
+		fs.mkdtempSync(path.join(os.tmpdir(), "ex-cli-dev-form-")),
+	);
+	project = path.join(root, "my app; $(touch injected) & co");
+	fs.mkdirSync(project);
+	composeFile = path.join(project, DEV_FILE);
+	fs.writeFileSync(composeFile, "services: {}\n");
+	programs = new StandIns(path.join(root, "bin"));
 });
 
 afterEach(() => {
-	process.chdir(originalCwd);
-	logSpy.mockRestore();
-	fs.rmSync(tmpDir, { recursive: true, force: true });
+	fs.rmSync(root, { recursive: true, force: true });
 });
 
-describe("dev/form", () => {
-	it("startDevContainer exits early when compose file is missing", async () => {
-		await startDevContainer(baseOptions);
+describe("container-dev", () => {
+	it.each([
+		["start", "-c"],
+		["attach"],
+		["shell"],
+		["logs"],
+		["status"],
+		["stop"],
+	])(
+		"%s fails and names the fix when the compose file is missing",
+		(...action) => {
+			fs.rmSync(composeFile);
+			programs.add("docker");
 
-		expect(execSyncMock).not.toHaveBeenCalled();
-		expect(logSpy.mock.calls.some((c) => String(c[0]).includes("not found"))).toBe(
-			true,
-		);
+			const { status, output } = run(...action);
+
+			expect(status).toBe(1);
+			expect(output).toContain(`${DEV_FILE} not found`);
+			expect(output).toContain("expressots containerize docker");
+			expect(programs.calls()).toEqual([]);
+		},
+	);
+
+	it("fails and starts nothing when Docker is not running", () => {
+		programs.add("docker", `if (line === "info") process.exit(1);`);
+
+		const { status, output } = run("start", "-c");
+
+		expect(status).toBe(1);
+		expect(output).toContain("Docker is not running");
+		expect(commands()).toEqual([]);
 	});
 
-	it("startDevContainer exits when Docker is not running", async () => {
-		fs.writeFileSync(
-			path.join(tmpDir, baseOptions.composeFile),
-			"services: {}\n",
-		);
-		execSyncMock.mockImplementation(() => {
-			throw new Error("docker not running");
+	it("builds and starts in the background, in the folder and with the ports", () => {
+		programs.add("docker", `console.log("ran " + args.at(-1));`);
+
+		const { status, output } = run("start", "-cbd", "--port", "4000");
+
+		expect(status).toBe(0);
+		expect(output).toMatch(/ran build[^]*ran -d[^]*started in background/);
+		const [build, up] = commands();
+		expect(build.args).toEqual(["compose", "-f", composeFile, "build"]);
+		expect(up).toEqual({
+			program: "docker",
+			args: ["compose", "-f", composeFile, "up", "-d"],
+			cwd: project,
+			PORT: "4000",
+			DEBUG_PORT: "9229",
 		});
-
-		await startDevContainer(baseOptions);
-
-		expect(logSpy.mock.calls.some((c) => String(c[0]).includes("Docker is not running"))).toBe(
-			true,
-		);
 	});
 
-	it("startDevContainer runs compose up in detached mode", async () => {
-		fs.writeFileSync(
-			path.join(tmpDir, baseOptions.composeFile),
-			"services: {}\n",
-		);
-		execSyncMock.mockImplementation(() => "ok");
-
-		await startDevContainer({ ...baseOptions, build: true });
-
-		expect(execSyncMock).toHaveBeenCalled();
-		const calls = execSyncMock.mock.calls.map((c) => String(c[0]));
-		expect(calls.some((c) => c.includes("docker compose") && c.includes("build"))).toBe(
-			true,
-		);
-		expect(calls.some((c) => c.includes("docker compose") && c.includes("up"))).toBe(
-			true,
-		);
-		expect(calls.some((c) => c.includes("-d"))).toBe(true);
-	});
-
-	it("stopDevContainer uses default compose when dev file is missing", async () => {
-		fs.writeFileSync(path.join(tmpDir, "docker-compose.yml"), "services: {}\n");
-		execSyncMock.mockImplementation(() => "ok");
-
-		await stopDevContainer(baseOptions);
-
-		const call = String(execSyncMock.mock.calls[0][0]);
-		expect(call).toContain("docker-compose.yml");
-		expect(call).toContain("down");
-	});
-
-	it("attachToContainer reports missing compose file", async () => {
-		await attachToContainer(baseOptions);
-		expect(logSpy.mock.calls.some((c) => String(c[0]).includes("not found"))).toBe(
-			true,
-		);
-	});
-
-	it("openShell spawns compose exec when compose file exists", async () => {
-		fs.writeFileSync(
-			path.join(tmpDir, baseOptions.composeFile),
-			"services: {}\n",
-		);
-		spawnMock.mockReturnValue(new EventEmitter());
-
-		await openShell(baseOptions);
-
-		expect(spawnMock).toHaveBeenCalledWith(
+	it("starts in the foreground with the ports", () => {
+		programs.add(
 			"docker",
-			[
-				"compose",
-				"-f",
-				path.join(tmpDir, baseOptions.composeFile),
-				"exec",
-				"app",
-				"sh",
-			],
-			expect.objectContaining({ stdio: "inherit" }),
+			`if (args.at(-1) === "up") console.log("ran up");`,
 		);
+
+		expect(run("start", "-c", "--port", "4000").output).toContain("ran up");
+
+		expect(commands()).toEqual([
+			{
+				program: "docker",
+				args: ["compose", "-f", composeFile, "up"],
+				cwd: project,
+				PORT: "4000",
+				DEBUG_PORT: "9229",
+			},
+		]);
 	});
 
-	it("showStatus runs compose ps and docker stats", async () => {
-		fs.writeFileSync(
-			path.join(tmpDir, baseOptions.composeFile),
-			"services: {}\n",
-		);
-		execSyncMock.mockImplementation(() => "stats table");
+	it("stops the default compose file when the development one is missing", () => {
+		const file = path.join(project, "docker-compose.yml");
+		fs.renameSync(composeFile, file);
+		programs.add("docker");
 
-		await showStatus(baseOptions);
+		expect(run("stop").status).toBe(0);
 
-		expect(execSyncMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+		expect(commands().map(({ args }) => args)).toEqual([
+			["compose", "-f", file, "down"],
+		]);
 	});
 
-	it("showLogs spawns compose logs with tail and follow", async () => {
-		fs.writeFileSync(
-			path.join(tmpDir, baseOptions.composeFile),
-			"services: {}\n",
-		);
-		spawnMock.mockReturnValue(new EventEmitter());
+	it.each([
+		["attach", ["attach", "app & co"]],
+		["shell", ["exec", "app & co", "sh"]],
+		["logs", ["logs", "-f", "--tail", "100", "app & co"]],
+	])("%s passes the folder and the service as they are", (action, rest) => {
+		programs.add("docker");
 
-		await showLogs(baseOptions);
+		expect(run(action, "--service", "app & co").status).toBe(0);
 
-		expect(spawnMock).toHaveBeenCalledWith(
+		expect(commands()).toEqual([
+			expect.objectContaining({
+				args: ["compose", "-f", composeFile, ...rest],
+				cwd: project,
+			}),
+		]);
+	});
+
+	it("status shows the containers and what they use", () => {
+		programs.add(
 			"docker",
-			expect.arrayContaining([
-				"compose",
-				"-f",
-				path.join(tmpDir, baseOptions.composeFile),
-				"logs",
-				"-f",
-				"--tail",
-				"50",
-				"app",
-			]),
-			expect.any(Object),
+			`if (args[0] === "stats") console.log("stats table");`,
+		);
+
+		expect(run("status").output).toContain("stats table");
+
+		expect(commands()[0].args).toEqual([
+			"compose",
+			"-f",
+			composeFile,
+			"ps",
+		]);
+	});
+});
+
+describe("which Compose runs", () => {
+	it.each([
+		["there is no docker", false],
+		["docker has no compose", true],
+	])("docker-compose when %s", (_, docker) => {
+		if (docker)
+			programs.add(
+				"docker",
+				`if (args[0] === "compose") process.exit(1);`,
+			);
+		programs.add("docker-compose");
+
+		expect(run("stop").status).toBe(0);
+		expect(run("shell").status).toBe(0);
+
+		expect(
+			commands().map(({ program, args }) => [program, ...args]),
+		).toEqual([
+			["docker-compose", "-f", composeFile, "down"],
+			["docker-compose", "-f", composeFile, "exec", "app", "sh"],
+		]);
+	});
+
+	it("only docker compose when its command fails, and says so", () => {
+		programs.add("docker", `if (args.at(-1) === "down") process.exit(3);`);
+		programs.add("docker-compose");
+
+		const { status, output } = run("stop");
+
+		expect(status).toBe(1);
+		expect(output).toContain("Error running docker compose");
+		expect(commands().map(({ program }) => program)).toEqual(["docker"]);
+	});
+
+	it("an error when docker-compose fails as the fallback", () => {
+		programs.add(
+			"docker-compose",
+			`if (args.at(-1) === "down") process.exit(3);`,
+		);
+
+		const { status, output } = run("stop");
+
+		expect(status).toBe(1);
+		expect(output).toContain("Error running docker-compose");
+	});
+
+	it.each(["stop", "logs"])(
+		"an error with the fix when there is neither: %s",
+		(action) => {
+			const { status, output } = run(action);
+
+			expect(status).toBe(1);
+			expect(output).toContain("Install Docker Compose");
+		},
+	);
+});
+
+describe("how a command in the foreground ends", () => {
+	it.each([["attach"], ["shell"], ["logs"], ["start", "-c"]])(
+		"%s exits with the code of Compose",
+		(...action) => {
+			programs.add(
+				"docker",
+				`if (args[1] === "-f") {
+	console.error("no such service");
+	process.exit(14);
+}`,
+			);
+
+			const { status, output } = run(...action);
+
+			expect(status).toBe(14);
+			expect(output).toContain("no such service");
+			expect(commands()).toHaveLength(1);
+		},
+	);
+
+	it("a signal that ends Compose is a failure, as in a shell", () => {
+		programs.add(
+			"docker",
+			`if (args[1] === "-f") process.kill(process.pid, "SIGKILL");`,
+		);
+
+		// Windows has no signals: there the program ends with 1.
+		expect(run("logs").status).toBe(
+			process.platform === "win32" ? 1 : 128 + 9,
 		);
 	});
+
+	it("130, a shell that was left after Ctrl+C, is no failure", () => {
+		programs.add("docker", `if (args[1] === "-f") process.exit(130);`);
+
+		expect(run("shell").status).toBe(0);
+	});
+
+	// `process.kill()` on Windows ends the program and sends no signal.
+	(process.platform === "win32" ? it.skip : it).each([0, 1, 130])(
+		"Ctrl+C waits for Compose and exits with 0, whatever Compose exits with: %i",
+		(code) => {
+			programs.add(
+				"docker",
+				`if (args[1] === "-f") {
+	process.kill(process.ppid, "SIGINT");
+	setTimeout(() => {
+		console.log("containers stopped");
+		process.exit(${code});
+	}, 300);
+}`,
+			);
+
+			const { status, output } = run("logs");
+
+			expect(status).toBe(0);
+			expect(output).toContain("containers stopped");
+		},
+	);
 });
