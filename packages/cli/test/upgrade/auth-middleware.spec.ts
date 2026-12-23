@@ -1,0 +1,327 @@
+/**
+ * Express middleware that looks like authentication. v5 does not run it, so
+ * its routes would be open: upgrade says that, and never writes `public` on them.
+ */
+
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { looksLikeAuth } from "../../src/upgrade/express";
+import type { Finding } from "../../src/upgrade/findings";
+import { appWith, project, removeProjects, run } from "./project";
+import { answers, build, cli, committed } from "./running";
+
+jest.setTimeout(120_000);
+afterAll(removeProjects);
+
+it.each([
+	"auth",
+	"requireAuth",
+	"isAuthenticated",
+	"authorize",
+	"authorisation",
+	"expressjwt",
+	"express-jwt",
+	"passport.initialize",
+	"passport-local",
+	"express-session",
+	"cookieSession",
+	"checkToken",
+	"requireLogin",
+	"logIn",
+	"signIn",
+	"adminGuard",
+	"express-openid-connect",
+	"apiKey",
+])("%s looks like authentication", (name) => {
+	expect(looksLikeAuth(name)).toBe(true);
+});
+
+it.each([
+	"author",
+	"authorsFeed",
+	"authority",
+	"co-author",
+	"tokenizer",
+	"logInfo",
+	"logging",
+	"blogIndex",
+	"assigning",
+	"csrfToken",
+	"audit",
+])("%s does not", (name) => {
+	expect(looksLikeAuth(name)).toBe(false);
+});
+
+const M = "this.Middleware";
+const HOME = `import { controller, Get, Post } from "@expressots/adapter-express";
+@controller("/home")
+export class Home {
+    @Get("/") home() { return { a: 1 }; }
+    @Post("/admin/:id") admin() { return { a: 2 }; }
+}
+`;
+const AUTHENTICATOR = {
+	"src/authenticator.ts": `import { type Authenticator, provideSingleton } from "@expressots/core/next";
+@provideSingleton()
+export class HeaderAuthenticator implements Authenticator {
+    authenticate(request: Request) {
+        const id = request.headers.get("x-user");
+        return id ? { details: { id }, roles: [] } : undefined;
+    }
+}
+`,
+};
+const FUNCTIONS = `import type { NextFunction, Request, Response } from "express";
+const next = (_req: Request, _res: Response, go: NextFunction) => go();
+export const author = next;
+export function requireLogin(req: Request, res: Response, go: NextFunction): void {
+    if (req.headers["x-user"]) go();
+    else res.status(401).json({ no: "login" });
+}
+`;
+const files = (configure: string, before = ""): Record<string, string> => ({
+	"src/packages.d.ts": `declare module "express-rate-limit" { const limit: any; export default limit; }
+declare module "cookie-session" { const session: any; export default session; }
+declare module "express" { export type Request = any; export type Response = any; export type NextFunction = () => void; }
+`,
+	"src/functions.ts": FUNCTIONS,
+	"src/home.ts": HOME,
+	"src/app.ts": appWith("[CreateModule([Home])]", {
+		before: `import { Home } from "./home";\n${before}`,
+		configure,
+	}),
+});
+const LOGIN = 'import { requireLogin } from "./functions";';
+const only = (findings: ReadonlyArray<Finding>, rule: string) =>
+	findings.filter((one) => one.rule === rule);
+
+it.each([
+	["by its name", `${M}.add(requireLogin);`, LOGIN, "require-login"],
+	[
+		"on a path",
+		`${M}.add({ path: "/home", middlewares: [requireLogin] } as never);`,
+		LOGIN,
+		"require-login",
+	],
+	[
+		"by its package",
+		`${M}.add(keep);`,
+		'import start from "cookie-session";\nconst keep = start({ keys: ["k"] });',
+		"keep",
+	],
+	[
+		"by what it wraps",
+		`${M}.add(unless(requireLogin));`,
+		`${LOGIN}\nconst unless = (one: any) => one;`,
+		"unless",
+	],
+	[
+		"by what it is registered as",
+		`${M}.register("jwt", (_a: unknown, _b: unknown, go: () => void) => go());`,
+		"",
+		"middleware",
+	],
+	[
+		"as v4's session()",
+		`${M}.session({ secret: "x" } as never);`,
+		"",
+		"session",
+	],
+])("says that routes would be open: %s", (_name, configure, before, name) => {
+	const [finding, ...others] = only(
+		run(project(files(configure, before))).findings,
+		"express-middleware",
+	);
+	expect(others).toEqual([]);
+	expect(finding.level).toBe("blocked");
+	expect(finding.message).toContain("would be open to anyone");
+	expect(finding.fix).toContain("implements Authenticator");
+	expect(finding.fix).toContain("guards: [requireAuth()]");
+	expect(finding.fix).toContain(`--without ${name}.`);
+	expect(finding.fix).not.toContain("proxy");
+});
+
+it("keeps the usual advice for others, and tells them apart in one call", () => {
+	const { findings } = run(
+		project(
+			files(
+				`${M}.add([author, requireLogin] as never);`,
+				'import { author, requireLogin } from "./functions";',
+			),
+		),
+	);
+	const [auth, other] = only(findings, "express-middleware");
+	expect(auth.message).toContain("`requireLogin`. That looks like");
+	expect(auth.message).not.toContain("author`");
+	expect(other.message).toContain("`author`. v5 has none");
+	expect(other.message).not.toMatch(/open to anyone|requireLogin/);
+	expect(other.fix).toMatch(/^Do it in your proxy/);
+
+	// A rate limit for the sign-in is a rate limit.
+	const [limiter] = only(
+		run(
+			project(
+				files(
+					`${M}.add(authLimiter);`,
+					'import limit from "express-rate-limit";\nconst authLimiter = limit({ max: 5 });',
+				),
+			),
+		).findings,
+		"express-middleware",
+	);
+	expect(limiter.fix).toContain("rateLimit()");
+	expect(limiter.message).not.toContain("open to anyone");
+});
+
+it("tells a route to have its guard before it loses the middleware", () => {
+	const at = (name: string) =>
+		only(
+			run(
+				project({
+					...files(""),
+					"src/home.ts": `import { author, requireLogin } from "./functions";
+void [author, requireLogin];
+${HOME.replace('@Get("/")', `@Get("/", ${name})`)}`,
+				}),
+			).findings,
+			"express-middleware",
+		)[0];
+	expect(at("requireLogin").message).toContain(
+		"this route is open to anyone",
+	);
+	expect(at("requireLogin").fix).toContain("@RequireAuthentication()");
+	expect(at("author").message).not.toContain("open");
+	expect(at("author").fix).toMatch(/^Write it as an interceptor/);
+});
+
+it("wants an Authenticator where only v4 has one", () => {
+	const { findings, modules } = run(
+		project({
+			...files(
+				`${M}.add(requireLogin); setupAuthorizationForExpress(this.container.Container, {}, ${M}, Provider);`,
+				`${LOGIN}\nimport { Provider } from "./provider";`,
+			),
+			"src/provider.ts": `import { provide } from "@expressots/core";
+@provide(Provider) export class Provider { async getUser(): Promise<any> { return undefined; } }
+`,
+		}),
+		{ without: ["requireLogin"] },
+	);
+	expect(modules[0].status).toBe("blocked");
+	expect(only(findings, "auth-provider")[0].message).toContain(
+		"The routes of AppModule that only a middleware kept closed need an authenticator",
+	);
+});
+
+describe("once --without accepts it", () => {
+	const ANONYMOUS = [
+		{ path: "/api/home" },
+		{ path: "/api/home/admin/1", method: "POST" },
+	];
+	const SIGNED_IN = ANONYMOUS.map((one) => ({
+		...one,
+		headers: { "x-user": "ann" },
+	}));
+	const status = async (root: string) =>
+		(await answers(root, [...ANONYMOUS, ...SIGNED_IN])).map(
+			(one) => one.status,
+		);
+	const write = (root: string) =>
+		cli(root, "--write", "--without", "requireLogin");
+
+	it("closes the routes with the Authenticator, and names them", async () => {
+		const root = committed({
+			...files(`${M}.add(requireLogin);`, LOGIN),
+			...AUTHENTICATOR,
+		});
+		expect(build(root)).toEqual([]);
+		expect(await status(root)).toEqual([401, 401, 200, 201]);
+		const { json, status: exit } = write(root);
+		expect(json.error).toBeUndefined();
+		expect(exit).toBe(0);
+		expect(json.written).toContain("src/home.ts");
+		const [finding] = only(json.findings, "middleware-dropped");
+		expect(finding.level).toBe("changed");
+		expect(finding.message).toContain(
+			"requireAuth() of createApp() refuses",
+		);
+		expect(finding.message).toContain(
+			"GET /api/home, POST /api/home/admin/:id",
+		);
+		expect(finding.fix).toContain("public: true");
+		expect(
+			fs.readFileSync(path.join(root, "src/home.ts"), "utf8"),
+		).not.toContain("public");
+		expect(build(root)).toEqual([]);
+		expect(await status(root)).toEqual([401, 401, 200, 201]);
+	});
+
+	it("closes only the paths it was on", () => {
+		const root = project({
+			...files(
+				`${M}.add({ path: "/home/admin", middlewares: [requireLogin] } as never);`,
+				LOGIN,
+			),
+			...AUTHENTICATOR,
+		});
+		const { findings, changes } = run(root, { without: ["requireLogin"] });
+		const [{ message }] = only(findings, "middleware-dropped");
+		expect(message).toContain("POST /api/home/admin/:id");
+		expect(message).not.toContain("GET /api/home");
+		const text = JSON.stringify(
+			changes.find(({ file }) => file === "src/home.ts"),
+		);
+		expect(text).toMatch(/GET\([^)]*public: true/);
+		expect(text).not.toMatch(/POST\([^)]*public: true/);
+	});
+
+	it("says after --write which routes are open without one", async () => {
+		const root = committed(files(`${M}.add(requireLogin);`, LOGIN));
+		const { json } = write(root);
+		expect(json.error).toBeUndefined();
+		expect(json.written).toContain("src/app.ts");
+		const [finding] = only(json.findings, "middleware-dropped");
+		expect(finding.message).toContain(
+			"Open to anyone in v5: GET /api/home, POST /api/home/admin/:id.",
+		);
+		expect(finding.fix).toMatch(/^Close them before you deploy/);
+		expect(build(root)).toEqual([]);
+		expect(await status(root)).toEqual([200, 201, 200, 201]);
+	});
+
+	it("reads what a createApp() that is there does", () => {
+		const second = (options: string) => {
+			const all = files(`${M}.add(requireLogin);`, LOGIN);
+			return only(
+				run(
+					project({
+						...all,
+						...AUTHENTICATOR,
+						"src/app.ts": `import { createApp, requireAuth } from "@expressots/core/next";
+import { HeaderAuthenticator } from "./authenticator";
+void [requireAuth, HeaderAuthenticator];
+${all["src/app.ts"]}
+export const app = createApp([], { prefix: "/api"${options} });
+`,
+						"src/main.ts": `import { serve } from "@expressots/micro/node";
+import { App, app } from "./app";
+async function start(): Promise<void> {
+    const v4 = new App();
+    await serve(app, { port: 3000, fallback: await v4.getRequestListener() });
+}
+void start();
+`,
+					}),
+					{ without: ["requireLogin"] },
+				).findings,
+				"middleware-dropped",
+			)[0].message;
+		};
+		expect(second("")).toContain("Open to anyone in v5: GET /api/home");
+		expect(
+			second(
+				", authenticate: HeaderAuthenticator, guards: [requireAuth()]",
+			),
+		).toContain("on these routes too: GET /api/home");
+	});
+});

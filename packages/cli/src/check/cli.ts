@@ -267,6 +267,8 @@ export const checkCommand = (): CommandModule<object, CheckCommandOptions> => {
 					console.log(
 						chalk.green(`\u2714 ${describeV5Pass(outcome)}`),
 					);
+					if (outcome.notCovered)
+						console.log(chalk.yellow(outcome.notCovered));
 				} else {
 					describeV5Failure(outcome).forEach((line, i) =>
 						console.error(i === 0 ? chalk.red(line) : line),

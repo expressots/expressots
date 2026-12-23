@@ -1,0 +1,188 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`module by module ends as if everything had moved at once: app.ts 1`] = `
+"import { AdminModule } from "./admin/admin.module";
+import { FileModule } from "./file/file.module";
+import { HealthController } from "./health/health.controller";
+import { createApp, createModule, requireAuth } from "@expressots/core/next";
+import { cors, secureHeaders } from "@expressots/micro/middleware";
+import { UserModule } from "./user/user.module";
+import { HeaderAuthenticator } from "./header.authenticator";
+import { FEATURES } from "./features";
+
+const ORIGIN = "https://app.example.com";
+
+/** The shop. */
+export const app = createApp(
+    [
+        UserModule,
+        // For the load balancer
+        createModule([HealthController]),
+        AdminModule,
+        ...FEATURES,
+        FileModule,
+    ],
+    {
+        prefix: "/api",
+        authenticate: HeaderAuthenticator,
+        guards: [requireAuth()],
+        middleware: [secureHeaders(), cors({ origin: "https://app.example.com" })],
+        maxBodySize: 100 * 1024,
+    },
+);
+"
+`;
+
+exports[`module by module ends as if everything had moved at once: main.ts 1`] = `
+"import "./env"; // loads .env before app.ts builds the application
+import { serve } from "@expressots/micro/node";
+import { app } from "./app";
+
+/** The entry point. */
+
+void serve(app, { port: Number(process.env.PORT ?? 3000) });
+"
+`;
+
+exports[`module by module moves what became ready into the application that is there 1`] = `
+"import {
+    AppExpress,
+    setupAuthorizationForExpress,
+    setupEventSystemForExpress,
+    setupInterceptorsForExpress,
+} from "@expressots/adapter-express";
+import { AppContainer } from "@expressots/core";
+import { AdminModule } from "./admin/admin.module";
+import { FileModule } from "./file/file.module";
+import { HealthController } from "./health/health.controller";
+import { createApp, createModule, requireAuth } from "@expressots/core/next";
+import { cors, secureHeaders } from "@expressots/micro/middleware";
+import { UserModule } from "./user/user.module";
+import { HeaderAuthenticator } from "./header.authenticator";
+import { HeaderAuthProvider } from "./header-auth.provider";
+import { FEATURES } from "./features";
+
+const ORIGIN = "https://app.example.com";
+
+/** The shop. */
+export class App extends AppExpress {
+    private readonly container: AppContainer = this.configContainer([
+        FileModule,
+    ]);
+
+    globalConfiguration(): void {
+        this.setGlobalRoutePrefix("/api");
+    }
+
+    async configureServices(): Promise<void> {
+        this.Middleware.parse({ json: { limit: "2kb" } });
+        this.Middleware.security({ headers: "helmet", cors: { origin: ORIGIN } });
+        setupEventSystemForExpress(this.container.Container);
+        setupInterceptorsForExpress(this.container.Container, { customInterceptors: [] });
+        setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, HeaderAuthProvider);
+    }
+}
+
+export const app = createApp(
+    [
+        UserModule,
+        // For the load balancer
+        createModule([HealthController]),
+        AdminModule,
+        ...FEATURES,
+    ],
+    {
+        prefix: "/api",
+        authenticate: HeaderAuthenticator,
+        guards: [requireAuth()],
+        middleware: [secureHeaders(), cors({ origin: "https://app.example.com" })],
+        maxBodySize: 100 * 1024,
+    },
+);
+"
+`;
+
+exports[`module by module writes both halves: app.ts 1`] = `
+"import {
+    AppExpress,
+    setupAuthorizationForExpress,
+    setupEventSystemForExpress,
+    setupInterceptorsForExpress,
+} from "@expressots/adapter-express";
+import { AppContainer } from "@expressots/core";
+import { AdminModule } from "./admin/admin.module";
+import { FileModule } from "./file/file.module";
+import { HealthController } from "./health/health.controller";
+import { createApp, createModule, requireAuth } from "@expressots/core/next";
+import { cors, secureHeaders } from "@expressots/micro/middleware";
+import { UserModule } from "./user/user.module";
+import { HeaderAuthenticator } from "./header.authenticator";
+import { HeaderAuthProvider } from "./header-auth.provider";
+import { FEATURES } from "./features";
+
+const ORIGIN = "https://app.example.com";
+
+/** The shop. */
+export class App extends AppExpress {
+    private readonly container: AppContainer = this.configContainer([
+        ...FEATURES,
+        FileModule,
+    ]);
+
+    globalConfiguration(): void {
+        this.setGlobalRoutePrefix("/api");
+    }
+
+    async configureServices(): Promise<void> {
+        this.Middleware.parse({ json: { limit: "2kb" } });
+        this.Middleware.security({ headers: "helmet", cors: { origin: ORIGIN } });
+        setupEventSystemForExpress(this.container.Container);
+        setupInterceptorsForExpress(this.container.Container, { customInterceptors: [] });
+        setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, HeaderAuthProvider);
+    }
+}
+
+export const app = createApp(
+    [
+        UserModule,
+        // For the load balancer
+        createModule([HealthController]),
+        AdminModule,
+    ],
+    {
+        prefix: "/api",
+        authenticate: HeaderAuthenticator,
+        guards: [requireAuth()],
+        middleware: [secureHeaders(), cors({ origin: "https://app.example.com" })],
+        maxBodySize: 100 * 1024,
+    },
+);
+"
+`;
+
+exports[`module by module writes both halves: features.ts 1`] = `
+"import { type ContainerModule } from "@expressots/core";
+import { OrderModule } from "./order/order.module";
+
+export const FEATURES: Array<ContainerModule> = [OrderModule];
+"
+`;
+
+exports[`module by module writes both halves: main.ts 1`] = `
+"import "./env"; // loads .env before app.ts builds the application
+import { serve } from "@expressots/micro/node";
+import { App, app } from "./app";
+
+/** The entry point. */
+
+async function main(): Promise<void> {
+    const v4 = new App();
+    await serve(app, {
+        port: Number(process.env.PORT ?? 3000),
+        fallback: await v4.getRequestListener(),
+    });
+}
+
+void main();
+"
+`;

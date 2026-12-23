@@ -150,8 +150,6 @@ it("rewrites routes, guards and interceptors whole", () => {
 		"legacy-decorators src/header-auth.provider.ts:8",
 		"param-type src/user.controller.ts:30",
 		"param-type src/user.controller.ts:36",
-		"status-default src/user.controller.ts:52",
-		"status-default src/user.controller.ts:57",
 		"param-type src/user.controller.ts:58",
 	]);
 });
@@ -218,12 +216,19 @@ describe("several modules", () => {
 				],
 			},
 		]);
-		expect(rules(findings)).toEqual(["changed body-parsing"]);
+		expect(rules(findings)).toEqual([
+			"changed body-parsing",
+			"changed mixed-state",
+			"changed v4-test",
+		]);
 	});
 
 	it("exits 0 when nothing is left by hand", () => {
 		const result = cli(fixture("shop"), "WelcomeModule", "--json");
-		expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, next: [] });
+		expect(JSON.parse(result.stdout)).toMatchObject({
+			ok: true,
+			next: ["expressots upgrade WelcomeModule --write"],
+		});
 		expect(result.status).toBe(0);
 	});
 });

@@ -123,6 +123,34 @@ export function findApp(
 	);
 }
 
+/**
+ * What a project on both versions has to be told: the file also exports
+ * v4's application, whose routes `serve()` answers and nothing here reads.
+ * Its class is known by what it extends, so no v4 package is loaded.
+ */
+export function notCovered(
+	exported: Record<string, unknown>,
+): string | undefined {
+	const extendsAppExpress = (value: unknown): boolean => {
+		for (
+			let at =
+				typeof value === "function" && Object.getPrototypeOf(value);
+			at;
+			at = Object.getPrototypeOf(at)
+		)
+			if (at.name === "AppExpress") return true;
+		return false;
+	};
+	const nested = exported.default;
+	const v4 = Object.entries({
+		...(typeof nested === "object" ? nested : {}),
+		...exported,
+	}).find(([, value]) => extendsAppExpress(value));
+	if (!v4) return undefined;
+	const { name } = v4[1] as { name: string };
+	return `Not covered: the routes and providers of ${name || v4[0]}, which are still on v4. This is the v5 half alone.`;
+}
+
 /** Write the outcome where the CLI reads it, and give the exit status. */
 function report(result: Record<string, unknown>): number {
 	const resultFile = process.env.EXPRESSOTS_CHECK_RESULT;
@@ -195,6 +223,7 @@ async function main(): Promise<number> {
 					: found.describe();
 			if (!("routes" in description))
 				return report({ ok: false, error: description });
+			const rest = notCovered(exported);
 			result = {
 				ok: true,
 				// A module that only combines others (createApp([...]) makes
@@ -213,6 +242,7 @@ async function main(): Promise<number> {
 					.length,
 				providers: description.providers.length,
 				durationMs: Math.round(performance.now() - started),
+				...(rest && { notCovered: rest }),
 				...(mode !== "check" && { description }),
 			};
 		}

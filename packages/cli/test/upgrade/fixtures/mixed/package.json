@@ -1,0 +1,11 @@
+{
+    "name": "mixed",
+    "private": true,
+    "dependencies": {
+        "@expressots/adapter-express": "4.6.0",
+        "@expressots/core": "4.6.0"
+    },
+    "devDependencies": {
+        "@types/express": "5.0.0"
+    }
+}

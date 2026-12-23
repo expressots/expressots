@@ -44,7 +44,7 @@ const FIXTURES: Record<string, Array<Request>> = {
 		{ path: "/api/pages/any/other", differs: "empty-get" },
 		{ path: "/api/pages/missing", differs: "error-shape" },
 		{ path: "/api/nowhere", differs: "error-shape" },
-		{ path: "/api/pages/name", method: "PUT", differs: "status-default" },
+		{ path: "/api/pages/name", method: "PUT", v5: 204 },
 		{ path: "/api/pages/quiet", method: "PUT" },
 		// @Http(204) keeps back what the handler returns, before and after.
 		{ path: "/api/pages/silent", method: "POST", v5: 204 },
@@ -96,13 +96,9 @@ const FIXTURES: Record<string, Array<Request>> = {
 			path: "/api/users/7",
 			method: "PUT",
 			differs: "body-parsing",
-			v5: 200,
+			v5: 204,
 		},
-		{
-			path: "/api/users/7/true",
-			method: "PATCH",
-			differs: "status-default",
-		},
+		{ path: "/api/users/7/true", method: "PATCH", v5: 204 },
 		{ path: "/api/users/7", method: "DELETE" },
 		// What was open stays open, and what was guarded stays closed.
 		{ path: "/api/admin/health" },
@@ -245,5 +241,10 @@ describe.each(Object.entries(FIXTURES))("%s", (name, requests) => {
 });
 
 it("sees every rule that says `changed` in a fixture", () => {
-	expect([...changedRules()].filter((rule) => !seen.has(rule))).toEqual([]);
+	expect(
+		// A project on both versions: mixed.spec.ts.
+		[...changedRules()].filter(
+			(rule) => !seen.has(rule) && rule !== "mixed-state",
+		),
+	).toEqual([]);
 });

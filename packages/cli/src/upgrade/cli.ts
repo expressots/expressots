@@ -19,8 +19,6 @@ interface UpgradeCommandOptions {
 	write?: boolean;
 }
 
-const isReady = ({ status }: { status: string }): boolean => status === "ready";
-
 export const upgradeCommand = (): CommandModule<
 	object,
 	UpgradeCommandOptions
@@ -40,7 +38,7 @@ export const upgradeCommand = (): CommandModule<
 				type: "boolean",
 				default: false,
 				description:
-					"Change the files, once every module is ready and git has them committed",
+					"Change the files of every module that is ready, once git has them committed",
 			})
 			.option("without", {
 				type: "string",
@@ -75,10 +73,13 @@ export const upgradeCommand = (): CommandModule<
 				json.written = plan.files.map(({ path }) => path);
 				for (const module of json.modules)
 					if (module.status === "ready") module.status = "written";
-				json.next = ["npm install"];
+				json.next = [
+					...(json.written.includes("package.json")
+						? ["npm install"]
+						: []),
+					...(json.ok ? [] : json.next),
+				];
 			}
-			// Naming some of the modules leaves nothing to write yet.
-			const isRefused = argv.write && !plan && json.modules.some(isReady);
 			if (argv.json) {
 				process.stdout.write(`${JSON.stringify(report.json)}\n`);
 			} else {
@@ -87,7 +88,7 @@ export const upgradeCommand = (): CommandModule<
 				process.stdout.write(`${formatReport(report).join("\n")}\n`);
 			}
 			// Not process.exit(): a long report into a pipe would be cut.
-			process.exitCode = json.ok && !isRefused ? 0 : 1;
+			process.exitCode = json.ok ? 0 : 1;
 		} catch (error) {
 			const failure =
 				error instanceof UpgradeError

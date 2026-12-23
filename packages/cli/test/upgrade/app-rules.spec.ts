@@ -1,7 +1,7 @@
 /** The rules for the application: hooks, middleware, modules, `main.ts`. */
 
 import type { Finding } from "../../src/upgrade/findings";
-import { covers } from "../../src/upgrade/upgrade";
+import { covers, overlaps } from "../../src/upgrade/upgrade";
 import { appWith, project, removeProjects, rules, run } from "./project";
 
 jest.setTimeout(60_000);
@@ -450,4 +450,20 @@ it.each([
 	["/", "/", true],
 ])("%s catches %s: %s", (path, other, expected) => {
 	expect(covers(path, other)).toBe(expected);
+});
+
+it.each([
+	["/users/:id", "/users/export", true],
+	["/users/export", "/USERS/:id/", true],
+	["/users/:id/me", "/users/7/:what", true],
+	["/users/:id", "/users/:id/orders", false],
+	["/users/7", "/users/8", false],
+	["/v:major/users", "/:any/users", true],
+	["/v:major/users", "/api/users", false],
+	["/files/:id", "/files/*path", true],
+	["/files/:id/raw", "/files/:id(\\d+)/raw", true],
+	["/a", "/*path", true],
+])("overlaps(%s, %s) is %s, whichever comes first", (path, other, expected) => {
+	expect(overlaps(path, other)).toBe(expected);
+	expect(overlaps(other, path)).toBe(expected);
 });

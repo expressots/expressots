@@ -1,0 +1,21 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`the last module leaves the rest of a main.ts that someone changed 1`] = `
+[
+  {
+    "edits": [
+      {
+        "line": 6,
+        "new": "",
+        "old": "    const v4 = new Shop();",
+      },
+      {
+        "line": 8,
+        "new": "",
+        "old": "        fallback: await v4.getRequestListener(),",
+      },
+    ],
+    "file": "src/main.ts",
+  },
+]
+`;
