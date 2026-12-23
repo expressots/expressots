@@ -25,6 +25,8 @@ curl -s -X POST http://localhost:3000/api/users \
 curl -s http://localhost:3000/api/users
 ```
 
+`POST /api/users` takes the fields of `CreateUserSchema` and removes any other. A body that breaks the schema answers 400 with the errors.
+
 ## Tests
 
 ```bash

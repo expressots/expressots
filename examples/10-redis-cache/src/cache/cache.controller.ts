@@ -1,15 +1,27 @@
-import { controller, Get, Post, param, body } from "@expressots/adapter-express";
+import {
+    controller,
+    Get,
+    Post,
+    param,
+    validatedBody,
+} from "@expressots/adapter-express";
 import { inject, NotFoundError } from "@expressots/core";
+import { z } from "zod";
 import { RedisCacheProvider } from "@providers/cache/redis-cache.provider";
 
-interface SetCacheDto {
-    value: string;
-    ttlSeconds?: number;
-}
+// Any other body is answered with 400, before the cache is written.
+const SetCacheSchema = z.object({
+    value: z.string(),
+    ttlSeconds: z.number().int().positive().optional(),
+});
+
+type SetCacheDto = z.infer<typeof SetCacheSchema>;
 
 @controller("/cache")
 export class CacheController {
-    constructor(@inject(RedisCacheProvider) private readonly cache: RedisCacheProvider) {}
+    constructor(
+        @inject(RedisCacheProvider) private readonly cache: RedisCacheProvider,
+    ) {}
 
     @Get("/:key")
     async get(@param("key") key: string) {
@@ -22,7 +34,10 @@ export class CacheController {
     }
 
     @Post("/:key")
-    async set(@param("key") key: string, @body() dto: SetCacheDto) {
+    async set(
+        @param("key") key: string,
+        @validatedBody(SetCacheSchema) dto: SetCacheDto,
+    ) {
         await this.cache.set(key, dto.value, dto.ttlSeconds);
         return {
             key,
