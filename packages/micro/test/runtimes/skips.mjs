@@ -11,8 +11,6 @@ export const SKIPS = {
       "Bun's fetch() accepts the light request and sends its method, headers and body, so there is no error to explain; the test's route then calls itself without end.",
     "leave the same words from the application's own code as they are":
       "The test expects V8's words for reading a property of undefined; JavaScriptCore has its own.",
-    "does not wait for a connection that has sent nothing, and says nothing when idle":
-      "Bun closes idle sockets a moment after closeIdleConnections(), Node at once, so an idle server still prints that it finishes requests. It does stop at once, with status 0.",
     "adds headers to a value, and leaves a WebSocket handshake as it is":
       "WebSocketPair exists on Cloudflare Workers only.",
   },
