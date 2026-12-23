@@ -80,6 +80,7 @@ import { ValidationService } from "./validation-service.js";
 import { warnIfBodyNotParsed, warnIfNotValidated } from "./dev-warnings.js";
 import { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
 import { getHttpContext, setHttpContext } from "./http-context-store.js";
+import { recordedError, thrownError } from "./thrown-error.js";
 import { installRouteInfoAccessors, setRouteInfo, type RouteInfo } from "./route-info-store.js";
 
 // Lazy-load route registry from @expressots/core. Static import because
@@ -307,7 +308,7 @@ export class InversifyExpressServer {
             user: anonymousPrincipal(),
           });
         } catch (error) {
-          next(error);
+          next(thrownError(error));
           return;
         }
         next();
@@ -319,7 +320,7 @@ export class InversifyExpressServer {
           setHttpContext(req, httpContext);
           next();
         })
-        .catch(next);
+        .catch((error) => next(thrownError(error)));
     });
 
     // register server-level middleware before anything else
@@ -929,18 +930,18 @@ export class InversifyExpressServer {
               // will wait for the Promise to resolve/reject
               return (result as unknown as Promise<void>).catch((error) => {
                 // If the Promise rejects and next() wasn't called with error, call it now
-                next(error);
+                next(thrownError(error));
               });
             }
           }
           // Synchronous middleware - returns void, chain relies on next() being called
         } catch (useError) {
           // If use() throws synchronously, pass error to next()
-          next(useError);
+          next(thrownError(useError));
         }
       } catch (error) {
         // Catch any other errors
-        next(error);
+        next(thrownError(error));
       }
     };
   }
@@ -956,34 +957,29 @@ export class InversifyExpressServer {
     const wrappedMiddlewareHandlers = this.resolveMiddleware(config.middleware);
 
     return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+      let conditionResult: boolean;
       try {
         // Evaluate the condition (supports both sync and async)
-        const conditionResult = await config.condition(req);
+        conditionResult = await config.condition(req);
+      } catch (error) {
+        next(thrownError(error));
+        return;
+      }
 
+      try {
         // Determine if middleware should execute based on condition and skipOnFalse flag
         const shouldExecute = config.skipOnFalse !== false ? conditionResult : !conditionResult;
 
         if (shouldExecute) {
-          // Condition met, execute the wrapped middleware
-          // The wrapped middleware handlers are already Express RequestHandlers,
-          // so we can execute them directly. They will call next() when done,
-          // which will continue to the next middleware in the route.
-          if (wrappedMiddlewareHandlers.length === 0) {
-            // No middleware to execute, just continue
-            next();
-          } else if (wrappedMiddlewareHandlers.length === 1) {
-            // Single middleware, execute it directly
-            wrappedMiddlewareHandlers[0](req, res, next);
-          } else {
-            // Multiple middleware, execute them sequentially
-            await this.executeMiddlewareChain(wrappedMiddlewareHandlers, req, res, next);
-          }
+          // Condition met, execute the wrapped middleware, one or several.
+          // The chain passes a throw and a rejected promise on as errors.
+          await this.executeMiddlewareChain(wrappedMiddlewareHandlers, req, res, next);
         } else {
           // Condition not met, skip middleware and continue to next middleware in route
           next();
         }
       } catch (error) {
-        // If condition evaluation throws, pass error to error handler
+        // What a middleware passed to next(), or an error
         next(error);
       }
     };
@@ -1074,11 +1070,13 @@ export class InversifyExpressServer {
               "then" in resultObj &&
               typeof resultObj.then === "function"
             ) {
-              (result as unknown as Promise<unknown>).then(undefined, reject);
+              (result as unknown as Promise<unknown>).then(undefined, (error) =>
+                reject(thrownError(error)),
+              );
             }
           }
         } catch (error) {
-          reject(error);
+          reject(thrownError(error));
         }
       };
 
@@ -1256,7 +1254,7 @@ export class InversifyExpressServer {
           facts,
         );
       } catch (error) {
-        next(error);
+        next(thrownError(error));
       }
     };
 
@@ -1440,7 +1438,7 @@ export class InversifyExpressServer {
     } catch (err) {
       // Store error on request for flow tracking
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (req as any).__expressotsFlowError = err instanceof Error ? err : new Error(String(err));
+      (req as any).__expressotsFlowError = recordedError(err);
 
       // End controller step with failure if not already ended
       if (flowTracker?.isEnabled()) {
@@ -1452,7 +1450,7 @@ export class InversifyExpressServer {
           flowTracker.failStep(err instanceof Error ? err : undefined);
         }
       }
-      next(err);
+      next(thrownError(err));
     }
   }
 
