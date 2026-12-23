@@ -161,6 +161,21 @@ describe("v5 guards and the principal", () => {
     expect(response.status).toBe(401);
   });
 
+  it.each([[null], [false]])(
+    "takes %s from an authenticator written in JavaScript as no caller",
+    async (nobody) => {
+      class Loose implements Authenticator {
+        authenticate(): undefined {
+          return nobody as unknown as undefined;
+        }
+      }
+      const app = createApp(createModule([Users], { name: "Root" }), {
+        authenticate: Loose,
+      });
+      expect((await call(app, "/users/me")).status).toBe(401);
+    },
+  );
+
   it("combines guards with anyGuards and combineGuards", async () => {
     const app = appOf();
     expect((await call(app, "/users/either", as("token-bo"))).status).toBe(200);

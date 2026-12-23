@@ -91,6 +91,26 @@ export interface RouteOptions {
   public?: boolean;
 }
 
+/** The names in `O` that no route option has. Each member of a union is looked at. */
+type UnknownNames<O> = O extends unknown
+  ? Exclude<keyof O, keyof RouteOptions>
+  : never;
+
+/**
+ * What a route's options have to be, for the options `O` as they were
+ * written: {@link RouteOptions}, and nothing else. A misspelled name in a
+ * literal is reported where it stands ("Did you mean to write 'guards'?").
+ * The compiler does not look for that in options kept in a const, so they
+ * are asked for a property they do not have, whose type is the name. The
+ * options that are right keep their types, so the handler is no second error.
+ */
+export type KnownRouteOptions<O> = RouteOptions &
+  Pick<O, keyof O & keyof RouteOptions> & {
+    [
+      K in "unknown option" as [UnknownNames<O>] extends [never] ? never : K
+    ]: UnknownNames<O>;
+  };
+
 /** The caller's details a guard declares: `T` of `Guard<T>`, given as a value or a class. */
 type DetailsOf<G> =
   G extends Guard<infer T> ? T : G extends Class<Guard<infer T>> ? T : never;
@@ -189,6 +209,11 @@ export interface ControllerRecord {
   /** How the container creates the instance its routes run on. */
   readonly provider: ProviderRecord;
   readonly routes: ReadonlyArray<RouteRecord>;
+  /**
+   * Refuse a misspelled option of the controller: `createApp()` calls it.
+   * @internal
+   */
+  readonly check?: () => void;
   readonly source?: SourceLocation;
 }
 

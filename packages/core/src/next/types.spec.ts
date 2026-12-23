@@ -5,14 +5,19 @@
 
 import { z } from "zod";
 import {
+  DELETE,
   GET,
+  PATCH,
   POST,
+  PUT,
   controller,
+  createApp,
   defineController,
   defineRoles,
   requireAuth,
   requireRoles,
   type Principal,
+  type RouteOptions,
 } from "./index";
 
 type Account = { name: string };
@@ -100,6 +105,123 @@ export const DataGuarded = defineController("/data-guarded", {
       ({ principal }) =>
         // @ts-expect-error no guard: the principal may be undefined
         principal.details,
+    ),
+  }),
+});
+
+// A name no option has does not compile, in the four places that take options.
+const held = { public: true, guard: [requireAuth()] };
+const heldAlone = { guard: [requireAuth()] };
+const either = Math.random() < 0.5;
+
+@controller("/misspelled")
+export class Misspelled {
+  // @ts-expect-error `guard` for `guards`, alone
+  @DELETE("/alone", { guard: [Roles.require("admin")] })
+  alone(): void {}
+
+  // @ts-expect-error `guard` for `guards`, beside an option there is
+  @DELETE("/beside", { status: 200, guard: [Roles.require("admin")] })
+  beside(): void {}
+
+  // @ts-expect-error `any` does not hide it
+  @PUT("/any", { status: 200, guard: [] as any }) // eslint-disable-line @typescript-eslint/no-explicit-any
+  any(): void {}
+
+  // @ts-expect-error `maxBody` for `maxBodySize`, beside a spread
+  @POST("/spread", { ...{ status: 200 }, maxBody: 1 })
+  spread(): void {}
+
+  // One error, at the name: the handler keeps the types of what is right.
+  @POST("/typed", {
+    body: Body,
+    guards: [requireAuth<Account>()],
+    // @ts-expect-error `maxBody` for `maxBodySize`
+    maxBody: 1,
+  })
+  typed(input: { body: { name: string }; principal: Principal<Account> }) {
+    return [input.body.name, input.principal.details.name];
+  }
+
+  // @ts-expect-error the const holds `guard`
+  @PATCH("/held", held)
+  held(): void {}
+
+  // @ts-expect-error the const holds nothing else
+  @GET("/held-alone", heldAlone)
+  heldAlone(): void {}
+
+  // @ts-expect-error one of the two holds `guard`
+  @GET("/either", either ? held : { status: 200 })
+  either(): void {}
+}
+
+export const DataMisspelled = defineController("/data-misspelled", {
+  routes: (route) => ({
+    // @ts-expect-error `guard` for `guards`
+    literal: route.DELETE("/", { status: 200, guard: [] }, () => null),
+    // @ts-expect-error the const holds `guard`
+    held: route.DELETE("/held", held, () => null),
+  }),
+});
+
+// @ts-expect-error `guard` for `guards`
+export const controllerOption = controller("/", { guard: [requireAuth()] });
+
+export const appOption = (): unknown =>
+  // @ts-expect-error `guard` for `guards`
+  createApp([], { prefix: "/api", guard: [requireAuth()] });
+
+// Options kept in a const, spread in or chosen type the handler as those
+// written in place do.
+const kept = { params: Params, guards: [requireAuth<Account>()] };
+const plain: RouteOptions = { status: 200 };
+
+@controller("/kept")
+export class Kept {
+  @GET("/:id", kept)
+  held(input: { params: { id: number }; principal: Principal<Account> }) {
+    return [input.params.id, input.principal.details.name];
+  }
+
+  @PUT("/:id", { ...kept, body: Body, status: 201 })
+  spread(input: {
+    params: { id: number };
+    body: { name: string };
+    principal: Principal<Account>;
+  }) {
+    return [input.params.id, input.body.name, input.principal.details.name];
+  }
+
+  @GET("/plain", plain)
+  plain(): void {}
+
+  @GET("/either", either ? kept : { status: 200 })
+  either(): void {}
+
+  // @ts-expect-error the const's schema makes `id` a number
+  @GET("/:id/wrong", kept)
+  wrong({ params }: { params: { id: string } }): string {
+    return params.id;
+  }
+}
+
+export const DataKept = defineController("/data-kept", {
+  routes: (route) => ({
+    held: route.GET("/:id", kept, ({ params, principal }) => [
+      params.id.toFixed(0),
+      principal.details.name,
+    ]),
+    spread: route.PUT(
+      "/:id",
+      { ...kept, body: Body, query: Params, headers: Body },
+      ({ params, body, query, headers, principal }) => [
+        params.id.toFixed(0),
+        body.name.trim(),
+        query.id.toFixed(0),
+        headers.name.trim(),
+        principal.details.name,
+      ],
     ),
   }),
 });

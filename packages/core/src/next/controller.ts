@@ -7,9 +7,11 @@
 import type { GuardInput } from "./auth.js";
 import { inject } from "./container.js";
 import type { InterceptorInput } from "./interceptors.js";
+import { checkNames } from "./option-names.js";
 import type {
   ControllerRecord,
   Input,
+  KnownRouteOptions,
   Method,
   RouteOptions,
   RouteRecord,
@@ -30,7 +32,7 @@ export interface RouteDeclaration<D> {
 
 /** The builders a data-style controller's `routes` receives. */
 export type RouteBuilders<D> = {
-  [M in Method]: <const O extends RouteOptions>(
+  [M in Method]: <const O extends KnownRouteOptions<O>>(
     path: string,
     options: O,
     handler: (input: Input<O>, deps: Instances<D>) => unknown,
@@ -51,6 +53,16 @@ export interface ControllerSpec<D extends Record<string, Token>> {
   interceptors?: ReadonlyArray<InterceptorInput>;
   routes: (route: RouteBuilders<D>) => Record<string, RouteDeclaration<D>>;
 }
+
+/** Every name of a {@link ControllerSpec}, for {@link checkNames}. */
+const SPEC_NAMES = [
+  "name",
+  "scope",
+  "deps",
+  "guards",
+  "interceptors",
+  "routes",
+] as const;
 
 const builders = Object.fromEntries(
   (["GET", "POST", "PUT", "PATCH", "DELETE"] as const).map((verb) => [
@@ -119,6 +131,7 @@ export function defineController<
     }),
     routes: Object.freeze(routes),
     source,
+    check: () => checkNames(spec, SPEC_NAMES, name),
   });
   if (spec.scope === undefined) inferredScope.add(record);
   return record;
