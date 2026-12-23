@@ -3,7 +3,7 @@
  * @module @expressots/core/validation
  *
  * Formats validation errors with helpful information including
- * examples, hints, and received values - making debugging easier.
+ * examples and hints. The value that was refused is not in the response.
  */
 
 import { ValidationFieldError } from "./validation.interface.js";
@@ -47,7 +47,6 @@ export interface FormattedErrorResponse {
  * //   errors: [{
  * //     field: "email",
  * //     message: "Must be a valid email address",
- * //     received: "not-an-email",
  * //     example: "user@example.com",
  * //     hint: "Check for missing @ symbol"
  * //   }]
@@ -103,7 +102,6 @@ export class HelpfulErrorFormatter {
         field: error.path,
         message: error.message,
         code: error.code,
-        received: this.sanitizeValue(error.received),
         expected: error.expected,
         example: error.example,
         hint: error.hint,
@@ -193,40 +191,6 @@ export class HelpfulErrorFormatter {
     }
 
     return `${count} validation errors in ${fields.length} fields`;
-  }
-
-  /**
-   * Sanitize a value for display in error messages
-   * (hide sensitive data, truncate long strings)
-   */
-  private sanitizeValue(value: unknown): unknown {
-    if (value === undefined || value === null) {
-      return value;
-    }
-
-    if (typeof value === "string") {
-      // Check for sensitive field patterns
-      if (value.length > 0) {
-        // Truncate long strings
-        if (value.length > 100) {
-          return `${value.substring(0, 100)}... (truncated)`;
-        }
-      }
-      return value;
-    }
-
-    if (Array.isArray(value)) {
-      if (value.length > 10) {
-        return `[Array with ${value.length} items]`;
-      }
-      return value.slice(0, 10).map((v) => this.sanitizeValue(v));
-    }
-
-    if (typeof value === "object") {
-      return "[Object]";
-    }
-
-    return value;
   }
 
   /**

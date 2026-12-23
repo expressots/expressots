@@ -152,7 +152,12 @@ function isMeantForClient(error: unknown, status: number): boolean {
   return carriesStatus && status < 500 && like.expose !== false;
 }
 
-function messageOf(error: unknown): string {
+/**
+ * The message of whatever was thrown: an Error's, or the text itself of a
+ * `throw "text"`. Empty for a value that says nothing.
+ * @internal
+ */
+export function messageOf(error: unknown): string {
   const message = (error as ErrorLike | null)?.message;
   if (typeof message === "string") return message;
   return typeof error === "string" ? error : "";
@@ -245,14 +250,37 @@ function frameworkCodeOf(error: unknown): string | undefined {
 }
 
 /**
+ * Set the headers a refusal carries: `Cache-Control: no-store` on a 401 and
+ * a 403, so nothing keeps the answer for the next caller, and the scheme to
+ * sign in with on a 401. A header that is already set stays.
+ *
+ * @param res - The response, before it is sent.
+ * @param status - Its status. Any other than 401 and 403 changes nothing.
+ * @internal
+ */
+export function setRefusalHeaders(res: Response, status: number): void {
+  if (status !== 401 && status !== 403) return;
+  // A response written by hand for a unit test may have no headers.
+  if (res.headersSent || typeof res.setHeader !== "function") return;
+  if (status === 401 && !res.getHeader("WWW-Authenticate")) {
+    res.setHeader("WWW-Authenticate", "Bearer");
+  }
+  if (!res.getHeader("Cache-Control")) {
+    res.setHeader("Cache-Control", "no-store");
+  }
+}
+
+/**
  * Send a problem document: its `status` as the response status, and
- * `application/problem+json` as the media type.
+ * `application/problem+json` as the media type. A 401 and a 403 get the
+ * headers of a refusal, unless the response has them.
  *
  * @param res - The response.
  * @param problem - The document.
  * @public API
  */
 export function sendProblem(res: Response, problem: ProblemDetails): void {
+  setRefusalHeaders(res, problem.status);
   res.status(problem.status).type(PROBLEM_JSON).json(problem);
 }
 
