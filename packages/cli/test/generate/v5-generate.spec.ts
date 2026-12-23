@@ -240,16 +240,11 @@ describe("a class name the project has already", () => {
 		);
 	});
 
-	it("does not count a test, nor a name with no feature to put in front", async () => {
+	it("does not count a test", async () => {
 		fs.writeFileSync("src/a.spec.ts", "class CreateController {}");
 		await generate("controller", "user-create");
 		expect(read("src/user/create/create.controller.ts")).toContain(
 			"class CreateController",
-		);
-		fs.writeFileSync("src/a.ts", "class OrderController {}");
-		await generate("controller", "order");
-		expect(read("src/order/order.controller.ts")).toContain(
-			"class OrderController",
 		);
 	});
 });

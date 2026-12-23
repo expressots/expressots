@@ -1,0 +1,526 @@
+/**
+ * What `expressots generate` writes compiles, loses no file and doubles no
+ * class name: in v4's two layouts, with the config of templates/application,
+ * and in a v5 preview project.
+ */
+
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+const loadConfigMock = jest.fn();
+const printed: Array<string> = [];
+const asked: Array<string> = [];
+
+jest.mock("../../src/utils/compiler", () => ({
+	__esModule: true,
+	default: { loadConfig: () => loadConfigMock() },
+}));
+jest.mock("../../src/utils/cli-ui", () => {
+	const print = (message: string): void => void printed.push(message);
+	return {
+		...jest.requireActual("../../src/utils/cli-ui"),
+		printError: print,
+		printSuccess: print,
+		printWarning: print,
+		printGenerateSuccess: (schematic: string, file: string) =>
+			print(`${schematic}: ${file}`),
+	};
+});
+// "Overwrite?" is answered with yes.
+jest.mock("../../src/utils/verify-file-exists", () => ({
+	verifyIfFileExists: async (file: string): Promise<void> => {
+		if (fs.existsSync(file)) asked.push(file);
+	},
+}));
+
+import { createTemplate } from "../../src/generate/form";
+import { fileSuffixes } from "../../src/generate/utils/command-utils";
+
+const PACKAGES = path.resolve(__dirname, "../../..");
+const CORE = path.join(PACKAGES, "core");
+const LAYOUTS = ["opinionated", "nonopinionated", "v5"] as const;
+type Layout = (typeof LAYOUTS)[number];
+
+/** The map in templates/application/expressots.config.ts. */
+const FOLDERS = {
+	controller: "useCases",
+	usecase: "useCases",
+	dto: "useCases",
+	module: "useCases",
+	provider: "providers",
+	entity: "entities",
+	middleware: "middleware",
+	interceptor: "interceptors",
+	event: "events",
+	handler: "events",
+	guard: "guards",
+	config: "config",
+};
+
+const APP_V4 = `import { AppExpress } from "@expressots/adapter-express";
+import { CreateModule } from "@expressots/core";
+
+export class App extends AppExpress {
+    readonly container = this.configContainer([CreateModule([])]);
+}
+`;
+const APP_V5 = `import { createApp } from "@expressots/core/next";
+
+export const app = createApp([], {});
+`;
+
+let originalCwd: string;
+let dir: string;
+
+const setup = (
+	layout: Layout,
+	scaffoldSchematics: Record<string, string> | undefined = FOLDERS,
+): void => {
+	loadConfigMock.mockResolvedValue({
+		sourceRoot: "src",
+		scaffoldPattern: "kebab-case",
+		opinionated: layout !== "nonopinionated",
+		...(layout === "v5" ? { preview: "v5" } : { scaffoldSchematics }),
+	});
+	fs.writeFileSync("src/app.ts", layout === "v5" ? APP_V5 : APP_V4);
+};
+/** Runs `g <schematic> <target> [method] [--event <event>]`. */
+const g = (command: string): Promise<string> => {
+	const [words, event] = command.split(" --event ");
+	const [schematic, target, method] = words.split(" ");
+	return createTemplate({
+		schematic,
+		path: target,
+		method: method as string,
+		event,
+	});
+};
+const read = (file: string): string => fs.readFileSync(file, "utf8");
+const files = (): Array<string> =>
+	fs
+		.readdirSync("src", { recursive: true, encoding: "utf8" })
+		.map((file) => file.replace(/\\/g, "/"))
+		.filter((file) => file.endsWith(".ts") && file !== "app.ts")
+		.sort();
+const declared = (): Array<string> =>
+	files()
+		.flatMap((file) => [
+			...read(`src/${file}`).matchAll(
+				/^export (?:class|const|interface) (\w+)/gm,
+			),
+		])
+		.map((match) => match[1])
+		.sort();
+/** The compiler's errors in the project, not in the packages it imports. */
+const typeErrors = (): Array<string> => {
+	const source = (name: string): Array<string> => [
+		path.join(PACKAGES, name, "src/index.ts"),
+	];
+	fs.writeFileSync(
+		"tsconfig.check.json",
+		JSON.stringify({
+			compilerOptions: {
+				target: "ES2022",
+				lib: ["ES2022", "DOM"],
+				module: "commonjs",
+				moduleResolution: "node",
+				esModuleInterop: true,
+				experimentalDecorators: true,
+				emitDecoratorMetadata: true,
+				strict: true,
+				// As in templates/application.
+				strictPropertyInitialization: false,
+				skipLibCheck: true,
+				noEmit: true,
+				types: [],
+				paths: {
+					"@expressots/core/next": [
+						path.join(CORE, "src/next/index.ts"),
+					],
+					"@expressots/core": source("core"),
+					"@expressots/shared": source("shared"),
+					"@expressots/adapter-express": source("adapter-express"),
+					express: [path.join(CORE, "node_modules/@types/express")],
+					zod: [path.join(CORE, "node_modules/zod")],
+					"@useCases/*": ["./src/useCases/*"],
+					"@events/*": ["./src/events/*"],
+				},
+			},
+			include: ["src/**/*.ts"],
+		}),
+	);
+	const tsc = spawnSync(
+		process.execPath,
+		[
+			path.join(CORE, "node_modules/typescript/bin/tsc"),
+			"-p",
+			"tsconfig.check.json",
+		],
+		{ encoding: "utf8" },
+	);
+	expect(tsc.stderr).toBe("");
+	return tsc.stdout.split("\n").filter((line) => line.startsWith("src/"));
+};
+
+beforeEach(() => {
+	printed.length = 0;
+	asked.length = 0;
+	originalCwd = process.cwd();
+	dir = fs.mkdtempSync(path.join(os.tmpdir(), "g-code-"));
+	process.chdir(dir);
+	fs.mkdirSync("src");
+	fs.writeFileSync("package.json", `{"dependencies":{"zod":"4"}}`);
+	fs.writeFileSync("tsconfig.json", `{"compilerOptions":{}}`);
+	jest.spyOn(console, "log").mockImplementation(() => undefined);
+	jest.spyOn(process, "exit").mockImplementation((code) => {
+		throw new Error(`exit ${code}`);
+	});
+});
+
+afterEach(() => {
+	process.chdir(originalCwd);
+	fs.rmSync(dir, { recursive: true, force: true });
+	jest.restoreAllMocks();
+});
+
+describe("what g writes compiles", () => {
+	it.each(LAYOUTS)(
+		"%s: services of two features, and handlers of an event",
+		async (layout) => {
+			setup(layout);
+			await g("event UserCreated");
+			await g("event mail/sent");
+			for (const command of [
+				"handler Welcome --event UserCreated",
+				"handler Goodbye --event UserCreatedEvent",
+				"handler user/late --event user-created",
+				"handler Log --event Sent",
+				"service order/create post",
+				"service bill/create post",
+				"service health",
+				"controller pay/list",
+				"usecase pay/list",
+				"dto pay/list",
+				"provider mail",
+				"entity item",
+				"guard owner",
+				"interceptor timing",
+			])
+				await g(command);
+			// Their short names are imports of the file.
+			for (const command of {
+				opinionated: [
+					"service cart/create/",
+					"middleware app/expresso",
+					"config app-define",
+				],
+				nonopinionated: ["module cart/create", "interceptor app/i"],
+				v5: ["handler app/event --event UserCreated"],
+			}[layout])
+				await g(command);
+			expect(typeErrors()).toEqual([]);
+			expect(new Set(declared()).size).toBe(declared().length);
+			expect(asked).toEqual([]);
+		},
+		60_000,
+	);
+});
+
+describe("the event a handler imports", () => {
+	it.each([
+		["opinionated", "UserCreated", "events/", "@events/user-created.event"],
+		[
+			"opinionated",
+			"UserCreatedEvent",
+			"events/",
+			"@events/user-created.event",
+		],
+		["nonopinionated", "UserCreated", "", "./user-created.event"],
+		["nonopinionated", "UserCreatedEvent", "", "./user-created.event"],
+	] as const)("%s: --event %s", async (layout, event, folder, from) => {
+		setup(layout);
+		await g("event UserCreated");
+		await g(`handler Welcome --event ${event}`);
+		const handler = read(`src/${folder}welcome.handler.ts`);
+		expect(handler).toContain(
+			`import { UserCreatedEvent } from "${from}";`,
+		);
+		expect(handler).toContain("@OnEvent(UserCreatedEvent,");
+	});
+
+	it("v5: is the class as it was named", async () => {
+		setup("v5");
+		await g("event UserCreated");
+		await g("handler Welcome --event UserCreatedEvent");
+		expect(read("src/events/welcome.handler.ts")).toContain(
+			`import { UserCreated } from "./user-created.event";`,
+		);
+	});
+
+	it("is found in a folder, and under a name of scaffoldSchematics", async () => {
+		setup("nonopinionated", { event: "evt" });
+		await g("event user/UserCreated");
+		await g("handler mail/Welcome --event UserCreated");
+		expect(files()).toContain("user/user-created.evt.ts");
+		expect(read("src/mail/welcome.handler.ts")).toContain(
+			`import { UserCreatedEvent } from "../user/user-created.evt";`,
+		);
+	});
+
+	it.each([
+		["opinionated", "src/events/paid.event.ts", "PaidEvent"],
+		["nonopinionated", "src/paid.event.ts", "PaidEvent"],
+		["v5", "src/events/paid.event.ts", "Paid"],
+	] as const)(
+		"%s: one that is missing is what the printed command writes",
+		async (layout, file, name) => {
+			setup(layout);
+			await g("handler Welcome --event Paid");
+			expect(printed).toContain(
+				`${file} does not exist yet: expressots g ev paid`,
+			);
+			await g("event paid");
+			expect(read(file)).toContain(`export class ${name} {`);
+			const handler = layout === "nonopinionated" ? "" : "events/";
+			expect(read(`src/${handler}welcome.handler.ts`)).toContain(
+				`import { ${name} } from`,
+			);
+		},
+	);
+});
+
+describe("a name scaffoldSchematics gives to two schematics", () => {
+	it("is used by neither: a service has its four files", async () => {
+		setup("nonopinionated");
+		await g("service user/find");
+		expect(files()).toEqual([
+			"user/find.controller.ts",
+			"user/find.dto.ts",
+			"user/find.module.ts",
+			"user/find.usecase.ts",
+		]);
+		expect(printed).toHaveLength(4);
+	});
+
+	it("nor by one schematic on its own", async () => {
+		setup("nonopinionated");
+		await g("controller user/find");
+		await g("usecase user/find");
+		await g("event paid");
+		await g("handler paid --event paid");
+		expect(asked).toEqual([]);
+		expect(files()).toEqual([
+			"paid.event.ts",
+			"paid.handler.ts",
+			"user/find.controller.ts",
+			"user/find.usecase.ts",
+		]);
+	});
+
+	it("leaves the others their names", () => {
+		expect(fileSuffixes(FOLDERS)).toMatchObject({
+			controller: "controller",
+			module: "module",
+			event: "event",
+			provider: "providers",
+			guard: "guards",
+		});
+		expect(fileSuffixes({ usecase: "case" })).toMatchObject({
+			usecase: "case",
+			controller: "controller",
+		});
+	});
+
+	it("looks again at a name that is free no more, and at the case", () => {
+		// usecase and dto go back to their names, and provider had `dto`.
+		expect(
+			fileSuffixes({ usecase: "x", dto: "X", provider: "dto" }),
+		).toMatchObject({
+			usecase: "usecase",
+			dto: "dto",
+			provider: "provider",
+		});
+		// A swap has no collision.
+		expect(fileSuffixes({ usecase: "dto", dto: "usecase" })).toMatchObject({
+			usecase: "dto",
+			dto: "usecase",
+		});
+	});
+});
+
+describe("a name the generated file imports", () => {
+	it.each([
+		["nonopinionated", "module order/create", "OrderCreateModule"],
+		["nonopinionated", "service order/create", "OrderCreateModule"],
+		["opinionated", "service order/create/", "OrderCreateModule"],
+		["opinionated", "middleware app/expresso", "AppExpressoMiddleware"],
+		["v5", "handler app/event --event Paid", "AppEventHandler"],
+	] as const)("%s: g %s declares %s", async (layout, command, name) => {
+		setup(layout);
+		await g("event Paid");
+		await g(command);
+		expect(declared()).toContain(name);
+	});
+
+	it.each([
+		["opinionated", "service create-user post", "service user-create post"],
+		["opinionated", "service create/user", "service user/create"],
+		["opinionated", "module create", "module app/create"],
+		["opinionated", "config define", "config app-define"],
+		["nonopinionated", "module create", "module app/create"],
+		["nonopinionated", "interceptor i", "interceptor app/i"],
+	] as const)(
+		"%s: g %s is refused, and g %s works",
+		async (layout, command, instead) => {
+			setup(layout);
+			await expect(g(command)).rejects.toThrow("exit 1");
+			expect(printed.join()).toContain(
+				`Nothing was written. Take another name or folder: expressots g ${instead}`,
+			);
+			expect(fs.readdirSync("src")).toEqual(["app.ts"]);
+			await g(instead);
+			expect(files()).not.toEqual([]);
+		},
+	);
+});
+
+describe("the route without a layout", () => {
+	it("is the short one, and the folder goes in front of the second", async () => {
+		setup("nonopinionated");
+		await g("controller order/list");
+		await g("controller bill/list");
+		await g("controller bill/get-all/");
+		expect(read("src/order/list.controller.ts")).toContain(
+			`@controller("/list")`,
+		);
+		expect(read("src/bill/list.controller.ts")).toContain(
+			`@controller("/bill/list")`,
+		);
+		expect(read("src/bill/get-all/get-all.controller.ts")).toContain(
+			`@controller("/getall")`,
+		);
+		expect(printed).toContain(
+			"src/order/list.controller.ts has the route /list: this one is /bill/list",
+		);
+	});
+
+	it("does not follow the class name", async () => {
+		setup("nonopinionated");
+		fs.writeFileSync("src/a.ts", "export class ListController {}\n");
+		await g("controller bill/list");
+		expect(read("src/bill/list.controller.ts")).toContain(
+			`@controller("/list")\nexport class BillListController`,
+		);
+	});
+
+	it("says so when no folder makes it another", async () => {
+		setup("nonopinionated");
+		fs.writeFileSync("src/a.ts", `@controller("/list/")\nclass A {}\n`);
+		await g("controller list");
+		expect(printed).toContain(
+			"src/a.ts has the route /list too: change one of them",
+		);
+	});
+
+	it("stays when its own file is written again", async () => {
+		setup("nonopinionated");
+		await g("controller order/list");
+		await g("controller order/list");
+		expect(read("src/order/list.controller.ts")).toContain(
+			`@controller("/list")\nexport class ListController`,
+		);
+	});
+});
+
+describe("a taken name with no folder to put in front", () => {
+	it.each([
+		[
+			"v5",
+			"controller health",
+			"HealthController",
+			"controller app/health",
+		],
+		[
+			"v5",
+			"service health post",
+			"HealthController",
+			"service app/health post",
+		],
+		["v5", "event health", "Health", "event app-health"],
+		[
+			"opinionated",
+			"controller health",
+			"HealthController",
+			"controller app/health",
+		],
+		["opinionated", "event a/health", "HealthEvent", "event a/a-health"],
+		[
+			"nonopinionated",
+			"provider health",
+			"HealthProviders",
+			"provider app/health",
+		],
+		[
+			"nonopinionated",
+			"handler health --event Paid",
+			"HealthHandler",
+			"handler app/health --event paid",
+		],
+	] as const)(
+		"%s: g %s is refused for %s, and g %s works",
+		async (layout, command, name, instead) => {
+			setup(layout);
+			const source = `export class ${name} {}\n`;
+			fs.writeFileSync("src/own.ts", source);
+			const config = read("tsconfig.json");
+			await expect(g(command)).rejects.toThrow("exit 1");
+			expect(printed).toContain(
+				`${name} is already in src/own.ts. Nothing was written. Take another name or folder: expressots g ${instead}`,
+			);
+			expect(files()).toEqual(["own.ts"]);
+			expect(fs.readdirSync("src").sort()).toEqual(["app.ts", "own.ts"]);
+			expect(read("tsconfig.json")).toBe(config);
+
+			await g(instead);
+			expect(read("src/own.ts")).toBe(source);
+			expect(files().length).toBeGreaterThan(1);
+			expect(new Set(declared()).size).toBe(declared().length);
+		},
+	);
+
+	it("names a command whose module is free too", async () => {
+		setup("v5");
+		fs.writeFileSync("src/app.module.ts", "export const AppModule = 1;\n");
+		fs.writeFileSync("src/own.ts", "export class HealthController {}\n");
+		await expect(g("service health")).rejects.toThrow("exit 1");
+		expect(printed.join()).toContain("expressots g service api/health");
+	});
+
+	it("opinionated: a second module of a feature is refused, and the first is joined", async () => {
+		setup("opinionated");
+		await g("service bill");
+		await expect(g("service bill/pay")).rejects.toThrow("exit 1");
+		expect(printed.join()).toContain(
+			"BillModule is already in src/useCases/bill/bill.module.ts",
+		);
+		expect(printed.join()).toContain("expressots g service bill-pay");
+		await g("service bill-pay");
+		expect(read("src/useCases/bill/bill.module.ts")).toContain(
+			"CreateModule([BillController, PayController])",
+		);
+	});
+
+	it.each(LAYOUTS)(
+		"%s: a file written again is not in its own way",
+		async (layout) => {
+			setup(layout);
+			await g("service health");
+			const before = files().map((file) => read(`src/${file}`));
+			await g("service health");
+			expect(asked).not.toEqual([]);
+			expect(files().map((file) => read(`src/${file}`))).toEqual(before);
+		},
+	);
+});
