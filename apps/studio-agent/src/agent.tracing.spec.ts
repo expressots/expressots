@@ -73,32 +73,34 @@ async function listen(server: Server): Promise<string> {
 const request = (url: string, init?: RequestInit): Promise<Response> =>
   untraced(() => fetch(url, init));
 
-const handlers: Record<string, Handler> = {
-  "/ok": (_req, res) => res.end("ok"),
-  "/boom": (_req, res) => {
-    res.statusCode = 503;
-    res.end();
-  },
-  "/users/7": (req, res) => {
-    req.baseUrl = "/users";
-    req.route = { path: "/:id" };
-    res.end("ada");
-  },
-  "/unmounted/boom": (req, res) => {
-    req.route = { path: "/boom" };
-    res.end();
-  },
-  "/calls": async (_req, res) => {
-    await (await fetch(`${upstream}/api?key=SECRET-key`)).text();
-    res.end("ok");
-  },
-  "/slow": async (_req, res) => {
-    await (await fetch(`${upstream}/api`)).text();
-    await new Promise((done) => setTimeout(done, 500));
-    res.end("ok");
-  },
-  "/hangs": () => undefined,
-};
+const handlers = new Map<string, Handler>(
+  Object.entries<Handler>({
+    "/ok": (_req, res) => res.end("ok"),
+    "/boom": (_req, res) => {
+      res.statusCode = 503;
+      res.end();
+    },
+    "/users/7": (req, res) => {
+      req.baseUrl = "/users";
+      req.route = { path: "/:id" };
+      res.end("ada");
+    },
+    "/unmounted/boom": (req, res) => {
+      req.route = { path: "/boom" };
+      res.end();
+    },
+    "/calls": async (_req, res) => {
+      await (await fetch(`${upstream}/api?key=SECRET-key`)).text();
+      res.end("ok");
+    },
+    "/slow": async (_req, res) => {
+      await (await fetch(`${upstream}/api`)).text();
+      await new Promise((done) => setTimeout(done, 500));
+      res.end("ok");
+    },
+    "/hangs": () => undefined,
+  }),
+);
 
 /** The traces of the requests for a path, once `count` have arrived. */
 async function tracesOf(urlPath: string, count = 1): Promise<TraceInfo[]> {
@@ -139,9 +141,11 @@ beforeAll(async () => {
     createServer((incoming, res) => {
       const req = incoming as AppRequest;
       req.path = (req.url ?? "/").split("?")[0];
-      middleware(req as never, res as never, () =>
-        handlers[req.path](req, res),
-      );
+      middleware(req as never, res as never, () => {
+        const handler = handlers.get(req.path);
+        if (typeof handler === "function") handler(req, res);
+        else res.writeHead(404).end();
+      });
     }),
   );
 });
@@ -251,7 +255,7 @@ describe("tracing through createMiddleware()", () => {
   it("traces, and counts the request, with recording off", async () => {
     const { enableRecording } = internals.config;
     internals.config.enableRecording = false;
-    handlers["/unrecorded"] = handlers["/boom"];
+    handlers.set("/unrecorded", handlers.get("/boom")!);
     try {
       const before = { ...internals.metrics };
       await request(`${app}/unrecorded`);
@@ -342,7 +346,7 @@ describe("one span per request", () => {
   it("adds none when something loads `http` after the agent", async () => {
     // This is what makes OpenTelemetry patch `http`.
     createRequire(import.meta.url)("http");
-    handlers["/patched"] = handlers["/ok"];
+    handlers.set("/patched", handlers.get("/ok")!);
     await request(`${app}/patched`);
     expect((await tracesOf("/patched"))[0].spans).toHaveLength(1);
   });
@@ -354,7 +358,7 @@ describe("the agent's own requests", () => {
     const { port } = internals.httpServer.address() as AddressInfo;
     expect((await request(`http://127.0.0.1:${port}/health`)).status).toBe(200);
     // Even when asked from inside a request of the application.
-    handlers["/client"] = handlers["/ok"];
+    handlers.set("/client", handlers.get("/ok")!);
     await trace.getTracer("test").startActiveSpan("inside", async (span) => {
       await internals.proxyApiRequest(
         { url: `${app}/client` },
