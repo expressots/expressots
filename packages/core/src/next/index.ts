@@ -37,6 +37,11 @@ export type {
   InterceptorInput,
 } from "./interceptors.js";
 export {
+  jsonSchemaOf,
+  type JsonSchema,
+  type SchemaConverter,
+} from "./json-schema.js";
+export {
   defineController,
   type ControllerSpec,
   type RouteBuilders,

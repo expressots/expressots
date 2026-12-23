@@ -68,10 +68,32 @@ and other development features stay off. Another explicit value, such as
 
 ### Checking a v5 preview project
 
-`expressots check` and `expressots inspect` load `src/app.ts` (or `--app <file>`)
+`expressots check`, `inspect` and `openapi` load `src/app.ts` (or `--app <file>`)
 without starting it. As the template's `dev` script does, they read the project's
 `.env`, the one beside `expressots.config.ts`; a variable already set in the
 shell wins.
+
+### OpenAPI
+
+`expressots openapi` writes an OpenAPI 3.1 document to `openapi.json` (`--out`,
+`--title`). `--fail-on-drift openapi.json` exits 1, and writes nothing, when the
+committed document no longer matches the project: run it in CI.
+
+In a v5 preview project the document comes from the application itself
+(`src/app.ts`, or the file `--app` names), without starting it and without
+`@expressots/studio`:
+
+- Request schemas are the routes' own, through Standard JSON Schema: zod 4.6 and
+  arktype have it, valibot with `toStandardJsonSchema()`. `"x-incomplete"` marks
+  what JSON Schema cannot say, such as a `refine()`, and the command lists it. The
+  checks valibot runs after a `transform()` are not marked.
+- `"x-guarded": true` marks a route with guards, `security: []` one open to anyone.
+  Role names are never written. The scheme callers sign in with is not known: add
+  yours to a copy of the document. The drift check ignores it, but `--out` replaces
+  the file.
+- Response bodies are not declared in v5, so they are not described.
+- A schema that holds a secret from the environment stops the command.
+- `--src`, `--global-prefix` and `--api-version` are for v4 projects, and refused.
 
 ### Moving a v4 project to the v5 API
 
