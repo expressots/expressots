@@ -164,8 +164,9 @@ In a v5 preview project the document comes from the application itself
 arrive as they are and are never printed. When a variable could not be
 set, nothing is deployed: the script names it, says how to finish by hand, and
 exits with 1. It also stops, before it creates anything, when it can read the
-variables neither from Heroku nor from `.env.heroku`. An application that Heroku says
-has none is deployed.
+variables neither from Heroku nor from `.env.heroku`, or when a line of that file is
+no variable, comment or empty line: it names the number of each such line and what is
+wrong, never what is in it. An application that Heroku says has none is deployed.
 
 Every command names the application: on Fly.io the one in `FLY_APP_NAME`, whatever
 `fly.toml` says; on Railway the service named as in `HEROKU_APP_NAME`, and a second

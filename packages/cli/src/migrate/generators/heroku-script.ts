@@ -163,20 +163,35 @@ function readHeroku() {
     };
 }
 
-/** The variables of .env.heroku, as heroku config --shell writes them. */
+/**
+ * The variables of .env.heroku, as heroku config --shell writes them, and what
+ * is wrong with each line that is not one. That never holds what the line has.
+ */
 function readFile() {
-    if (!fs.existsSync('.env.heroku')) return {};
-    console.log('Reading .env.heroku...');
     const variables = {};
-    for (const line of fs.readFileSync('.env.heroku', 'utf-8').split(/\r?\n/)) {
-        const [, key, value] = /^([A-Za-z_]\w*)=(.*)$/.exec(line) || [];
-        if (!key) continue;
-        if (/^'.*'$/.test(value)) variables[key] = value.slice(1, -1);
-        else if (/^".*"$/.test(value))
-            variables[key] = value.slice(1, -1).replace(/\\(.)/g, (_, c) => (c === 'n' ? '\n' : c));
-        else variables[key] = value;
-    }
-    return variables;
+    const wrong = [];
+    if (!fs.existsSync('.env.heroku')) return { variables, wrong };
+    console.log('Reading .env.heroku...');
+    const lines = fs.readFileSync('.env.heroku', 'utf-8').replace(/^\uFEFF/, '').split(/\r?\n/);
+    lines.forEach((line, index) => {
+        if (/^\s*(#|$)/.test(line)) return;
+        const report = (what) => wrong.push('Line ' + (index + 1) + ': ' + what);
+
+        const equals = line.indexOf('=');
+        if (equals < 0) return report('there is no "=". A variable is KEY=value, on one line.');
+        const key = line.slice(0, equals);
+        if (!/^[A-Za-z_]\w*$/.test(key))
+            return report('what is before "=" is not the name of a variable: letters, digits and "_" only, no digit first.');
+
+        const value = line.slice(equals + 1);
+        const quote = /^['"]/.exec(value)?.[0];
+        if (!quote) variables[key] = value;
+        else if (quote === "'" ? !/^'[^]*'$/.test(value) : !/^"(?:[^]*[^\\])?(?:\\\\)*"$/.test(value))
+            report('the value starts with a quote and does not end with it. In double quotes, a line break is \\n.');
+        else if (quote === "'") variables[key] = value.slice(1, -1);
+        else variables[key] = value.slice(1, -1).replace(/\\([^])/g, (_, c) => (c === 'n' ? '\n' : c));
+    });
+    return { variables, wrong };
 }
 
 function main() {
@@ -189,7 +204,16 @@ function main() {
         process.exit(1);
     }
 
-    const { variables = readFile(), why, fix } = readHeroku();
+    const { variables: answer, why, fix } = readHeroku();
+    const { variables, wrong } = answer ? { variables: answer, wrong: [] } : readFile();
+    if (wrong.length > 0) {
+        console.error('\nCould not read all of .env.heroku. Nothing was created or deployed.');
+        for (const line of wrong) console.error('  ' + line);
+        console.error('Correct the file, or let Heroku answer, which it did not: ' + why);
+        console.error('  ' + fix);
+        console.error('Then run this script again.');
+        process.exit(1);
+    }
     const count = Object.keys(variables).length;
     if (why && count === 0) {
         console.error('\nCould not read the variables of ' + HEROKU_APP + ': ' + why);
