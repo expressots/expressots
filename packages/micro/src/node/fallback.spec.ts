@@ -457,7 +457,7 @@ describe("serve() and what stops the fallback", () => {
     const taken = (server = await serve(micro(), options));
     const { port } = taken.address() as AddressInfo;
     const start = serve(app(), { ...options, port, fallback: fallback() });
-    await expect(start).rejects.toThrow(/EADDRINUSE|in use/i);
+    await expect(start).rejects.toMatchObject({ code: "EXP4001" });
     expect(steps).toEqual(["v5", "v4"]);
   });
 

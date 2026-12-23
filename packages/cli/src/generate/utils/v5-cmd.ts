@@ -63,8 +63,8 @@ export const V5_FOLDERS: Record<string, string> = {
 /** Schematics v5 has no counterpart for, and what to use instead. */
 export const V5_REFUSED: Record<string, string> = {
 	middleware:
-		"v5 takes micro middleware functions in createApp(..., { middleware }); use an interceptor for per-route work.",
-	config: "the v5 preview has no config helper yet; read env from the handler object.",
+		"v5 takes micro middleware functions: createApp(..., { middleware }) for every route, or a route's own { middleware }. Use an interceptor for work around the handler.",
+	config: "add the variable to the defineEnv() schema in src/env.ts, and read it with inject(ENV).",
 };
 
 const TEMPLATES = "../templates/v5";

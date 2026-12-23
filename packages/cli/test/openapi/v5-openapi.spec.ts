@@ -232,6 +232,60 @@ describe("operations", () => {
 			content: { "application/json": { schema: body } },
 		});
 	});
+
+	it("describes a body with a file as a form", () => {
+		const file = { type: "string", format: "binary" };
+		const typeOf = (body: Record<string, unknown>): Array<string> =>
+			Object.keys(
+				build(route({ method: "POST", schemas: { body } })).paths["/"]
+					.post.requestBody.content,
+			);
+		const form = ["multipart/form-data"];
+		expect(typeOf(object({ a: text, file }))).toEqual(form);
+		expect(typeOf(object({ a: { type: "array", items: file } }))).toEqual(
+			form,
+		);
+		// z.file().mime([one, other]) and .nullable()
+		expect(typeOf(object({ a: { anyOf: [file, file] } }))).toEqual(form);
+		expect(
+			typeOf({ allOf: [object({ a: text }), object({ file })] }),
+		).toEqual(form);
+		expect(
+			typeOf({
+				...object({ a: { $ref: "#/$defs/Avatar" } }),
+				$defs: { Avatar: file },
+			}),
+		).toEqual(form);
+
+		const json = ["application/json"];
+		// A field that is named format, and lists that contain themselves.
+		expect(typeOf(object({ format: { const: "binary" } }))).toEqual(json);
+		expect(
+			typeOf({
+				...object({ a: { $ref: "#/$defs/List" } }),
+				$defs: {
+					List: { type: "array", items: { $ref: "#/$defs/List" } },
+				},
+			}),
+		).toEqual(json);
+	});
+
+	it("declares 413 on a route with a limit of its own", () => {
+		const document = build(
+			route({ path: "/a", method: "POST", maxBodySize: 1024 }),
+			route({ path: "/b", method: "POST", handler: "b" }),
+		);
+		const responses = (path: string) => document.paths[path].post.responses;
+		expect(responses("/a")[413]).toEqual({
+			$ref: "#/components/responses/PayloadTooLarge",
+		});
+		expect(document.components.responses.PayloadTooLarge.content).toEqual({
+			"application/problem+json": {
+				schema: { $ref: "#/components/schemas/Problem" },
+			},
+		});
+		expect(responses("/b")).not.toHaveProperty("413");
+	});
 });
 
 describe("components", () => {
