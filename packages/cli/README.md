@@ -150,6 +150,12 @@ most fixes are valid v4, so you can make them with your tests still passing.
 a finding concerns every module, and absent when it concerns none. `docs`, and the
 last line of the text, is the address where each rule is explained.
 
+A module that shares a class or a request with a blocked one waits for it. The text
+names the cause once, and the modules that wait: `WAITING  for FileModule: UserModule,
+OrderModule`. `--json` has every finding, one for each pair, and there `waitsFor` names
+the module that is waited for: findings without it are the ones to fix. Findings that
+say the same of several files are one in the text, and one for each file in the JSON.
+
 What the code becomes:
 
 | v4                                                                                           | v5                                                                                                            |
@@ -183,6 +189,15 @@ What the code becomes:
 - `package.json` gets `@expressots/micro` and loses the Express packages nothing
   imports any more, `tsconfig.json` its legacy decorator settings if nothing needs
   them, and `expressots.config.ts` gets `preview: "v5"`. Comments and order stay.
+  `notes` says which file still uses a package that stays.
+
+Three answers change that no finding names, in every project:
+
+- A body that is broken JSON answers 400, also where v4 answered 500: without
+  `problemJson: true`.
+- The `content-type` of a JSON answer has no `charset=utf-8`. JSON is always UTF-8.
+- Once no module is on v4, `OPTIONS` that is no preflight, as one without an `Origin`,
+  answers 200 with `Allow`, where v4 with CORS answered 204. A preflight still gets 204.
 
 While a module stays on v4, `src/app.ts` exports both halves: `App` with v4's
 modules, and `app = createApp([…])` with the moved ones. `src/main.ts` serves both on
@@ -191,7 +206,29 @@ answers first. Fix a finding and run `upgrade --write` again: the module joins t
 same `createApp()`, and the last run takes `App` and the fallback away. Until then,
 `mixed-state` and `v4-test` say what differs: a test of a moved route starts `app`,
 not `App`, and `check` and `inspect` read only the v5 half, which they say
-(`notCovered` in the JSON).
+(`notCovered` in the JSON). A test that asks routes of both halves starts both, and
+the last run asks you to take `fallback` out of it:
+
+```typescript
+import type { AddressInfo } from "node:net";
+import { serve } from "@expressots/micro/node";
+import { App, app } from "../src/app";
+
+let server: Awaited<ReturnType<typeof serve>>;
+beforeAll(async () => {
+	server = await serve(app, {
+		port: 0,
+		fallback: await new App().getRequestListener(),
+	});
+});
+afterAll(() => new Promise((done) => server.close(done)));
+
+it("answers from both", async () => {
+	const at = `http://localhost:${(server.address() as AddressInfo).port}`;
+	expect((await fetch(`${at}/api/users/1`)).status).toBe(200); // on v5
+	expect((await fetch(`${at}/api/orders`)).status).toBe(200); // still on v4
+});
+```
 
 Express middleware that looks like authentication blocks with a warning: by its
 name or package (`passport`, `express-jwt`, `requireLogin`), or because its code

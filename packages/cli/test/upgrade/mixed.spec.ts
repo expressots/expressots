@@ -139,9 +139,7 @@ describe("module by module", () => {
 				.filter(({ level }) => level === "blocked")
 				.map(({ rule, module }) => `${module} ${rule}`),
 		).toEqual([
-			"FileModule empty-get",
 			"FileModule express-response",
-			"OrderModule empty-get",
 			"OrderModule express-response",
 		]);
 		expect(

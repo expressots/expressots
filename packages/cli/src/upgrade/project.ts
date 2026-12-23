@@ -513,23 +513,56 @@ export function readTsconfig(
 	return parsed;
 }
 
+interface Manifest {
+	version?: string;
+	exports?: Record<string, unknown>;
+}
+
+/** The package.json of a package as installed for a project. */
+export function installed(root: string, name: string): Manifest | undefined {
+	for (let dir = root; ; dir = dirname(dir)) {
+		const file = join(dir, "node_modules", name, "package.json");
+		if (existsSync(file))
+			return JSON.parse(readFileSync(file, "utf8")) as Manifest;
+		if (dirname(dir) === dir) return undefined;
+	}
+}
+
+/**
+ * An `@expressots/micro` older than core, whose `serve()` may not have what
+ * upgrade writes. Nothing where it is not installed yet, or fits.
+ */
+export function oldMicro(
+	root: string,
+): { message: string; fix: string } | undefined {
+	const micro = installed(root, "@expressots/micro")?.version;
+	const core = installed(root, "@expressots/core")?.version;
+	if (!micro || !core || !isOlder(micro, core)) return undefined;
+	return {
+		message: `@expressots/micro ${micro} is installed, older than @expressots/core ${core}, and what upgrade writes needs both at one version.`,
+		fix: `npm install @expressots/micro@${core}`,
+	};
+}
+
+/** Whether a version comes before another, as `4.6.0-beta.1` does before `4.6.0`. */
+export function isOlder(version: string, than: string): boolean {
+	const [[one, before], [other, after]] = [version, than].map((text) => {
+		const [, numbers, tag] = /^v?([\d.]+)(?:-([^+]*))?/.exec(text) ?? [];
+		return [(numbers ?? "").split(".").map(Number), tag] as const;
+	});
+	for (let at = 0; at < 3; at++) {
+		const difference = (one[at] ?? 0) - (other[at] ?? 0);
+		if (difference !== 0) return difference < 0;
+	}
+	if (!before || !after) return Boolean(before) && !after;
+	return before.localeCompare(after, "en", { numeric: true }) < 0;
+}
+
 /** The installed core must have the v5 API: from 4.6. */
 function requireV5(root: string): void {
-	let version: string | undefined;
-	let hasNext = false;
-	for (let dir = root; ; dir = dirname(dir)) {
-		const file = join(dir, "node_modules/@expressots/core/package.json");
-		if (existsSync(file)) {
-			const manifest = JSON.parse(readFileSync(file, "utf8")) as {
-				version?: string;
-				exports?: Record<string, unknown>;
-			};
-			version = manifest.version ?? "unknown";
-			hasNext = manifest.exports?.["./next"] !== undefined;
-			break;
-		}
-		if (dirname(dir) === dir) break;
-	}
+	const core = installed(root, "@expressots/core");
+	const version = core && (core.version ?? "unknown");
+	const hasNext = core?.exports?.["./next"] !== undefined;
 	if (version === undefined)
 		throw new UpgradeError(
 			"@expressots/core is not installed here, so the project's types cannot be read.",

@@ -58,6 +58,8 @@ export interface Finding {
 	line: number;
 	message: string;
 	fix: string;
+	/** The blocked module this one waits for. The text names it once, with all that wait. */
+	waitsFor?: string;
 }
 
 export type ModuleStatus = "ready" | "written" | "blocked" | "v5";
