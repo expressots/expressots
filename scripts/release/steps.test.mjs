@@ -5,21 +5,25 @@
  * `run` refuses every other command, so nothing leaves this machine.
  */
 import assert from "node:assert/strict";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { programFile } from "./exec.mjs";
 import {
   hasRelease,
   linkTarballs,
   planResume,
   previousVersion,
   pushTags,
+  releaseArgs,
   releaseCommand,
   syncTemplates,
   tagByHand,
   templatesByHand,
+  templatesReleaseArgs,
+  templatesReleaseCommand,
   waitForTarballs,
 } from "./steps.mjs";
 
@@ -39,7 +43,8 @@ after(() =>
 
 /** A release commit for 2.0.0 that is not pushed; 1.0.0 is released. */
 function world() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-test-"));
+  // A shell would expand `$HOME` and split at the spaces.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "release $HOME test-"));
   folders.push(root);
   const work = path.join(root, "work");
   const templatesRepo = path.join(root, "templates.git");
@@ -54,11 +59,11 @@ function world() {
     env[`GIT_${who}_EMAIL`] = "test@example.com";
   }
 
-  const run = (command, { cwd = work } = {}) => {
-    const gh = command.match(/^gh release (view|create) (\S+)(.*)$/);
-    if (gh) {
-      const [, action, tag, rest] = gh;
-      const id = `${rest.match(/--repo (\S+)/)?.[1] ?? "here"} ${tag}`;
+  const run = (program, args, { cwd = work } = {}) => {
+    if (program === "gh") {
+      const [, action, tag, ...rest] = args;
+      const at = rest.indexOf("--repo");
+      const id = `${at < 0 ? "here" : rest[at + 1]} ${tag}`;
       if (action === "create") releases.add(id);
       else if (!releases.has(id))
         throw Object.assign(new Error("failed"), {
@@ -66,22 +71,29 @@ function world() {
         });
       return "";
     }
-    assert.match(command, /^git /, "only git runs for real");
-    return execSync(command, {
+    assert.equal(program, "git", "only git runs for real");
+    return execFileSync("git", args, {
       cwd,
       env,
       encoding: "utf8",
       stdio: "pipe",
     }).trim();
   };
+  const git = (...args) => run("git", args);
+  const gitIn = (cwd, ...args) => run("git", args, { cwd });
+  /** What a person does with a printed command: a shell runs it. */
+  const paste = (command, cwd = work) => {
+    for (const part of command.split(" && ")) assert.match(part, /^git /);
+    execSync(command, { cwd, env, stdio: "pipe" });
+  };
   const write = (file, text) => {
     fs.mkdirSync(path.dirname(path.join(work, file)), { recursive: true });
     fs.writeFileSync(path.join(work, file), text);
   };
   const commit = (message) => {
-    run("git add -A");
-    run(`git commit -q -m "${message}"`);
-    return run("git rev-parse HEAD");
+    git("add", "-A");
+    git("commit", "-q", "-m", message);
+    return git("rev-parse", "HEAD");
   };
   const core = (version) =>
     write(
@@ -90,28 +102,28 @@ function world() {
     );
 
   for (const repo of ["origin.git", "templates.git"])
-    run(`git init -q --bare -b main ${repo}`, { cwd: root });
-  run("git clone -q origin.git work", { cwd: root });
-  run("git checkout -q -b main");
+    gitIn(root, "init", "-q", "--bare", "-b", "main", repo);
+  gitIn(root, "clone", "-q", "origin.git", "work");
+  git("checkout", "-q", "-b", "main");
   core("1.0.0");
   write("templates/app/package.json", "1.0.0");
   commit("one");
-  run('git tag -a v1.0.0 -m "1"');
-  run("git push -q -u origin main --follow-tags");
+  git("tag", "-a", "v1.0.0", "-m", "1");
+  git("push", "-q", "-u", "origin", "main", "--follow-tags");
   // The templates repository has a file that the new content drops.
   const seed = path.join(root, "seed");
-  run("git clone -q templates.git seed", { cwd: root });
+  gitIn(root, "clone", "-q", "templates.git", "seed");
   fs.writeFileSync(path.join(seed, "old.txt"), "old");
-  run("git add -A", { cwd: seed });
-  run('git commit -q -m "one"', { cwd: seed });
-  run("git push -q origin HEAD:main", { cwd: seed });
+  gitIn(seed, "add", "-A");
+  gitIn(seed, "commit", "-q", "-m", "one");
+  gitIn(seed, "push", "-q", "origin", "HEAD:main");
 
   core("2.0.0");
   write("templates/app/package.json", "2.0.0");
   const release = commit("chore(release): v2.0.0");
 
   const published = new Set(["boost@1.3.0"]);
-  const w = { root, work, run, write, commit, release, releases, published };
+  const w = { root, work, run, git, gitIn, paste, write, commit, release };
   w.templatesRepo = templatesRepo;
   w.fetch = registry(published);
   w.sync = () =>
@@ -145,9 +157,9 @@ function world() {
   w.complete = () => {
     w.publish(...LOCKED);
     w.sync();
-    run("gh release create v2.0.0 --repo expressots/templates");
+    run("gh", templatesReleaseArgs("2.0.0"));
     w.tag();
-    run("gh release create v2.0.0");
+    run("gh", releaseArgs("2.0.0", "1.0.0"));
   };
   return w;
 }
@@ -208,13 +220,13 @@ test("stopped after some packages: only the others are published", async () => {
 test("stopped after all packages: the package tags it lost are made", async () => {
   const w = world();
   w.publish(...LOCKED);
-  w.run('git tag "@x/core@2.0.0" -m "by changesets"');
+  w.git("tag", "@x/core@2.0.0", "-m", "by changesets");
   const plan = await w.plan();
   assert.deepEqual(plan.unpublished, []);
   assert.deepEqual(await w.missing(), [...FROM_TEMPLATES, ...HERE]);
 
   assert.deepEqual(w.tag(), TAGS);
-  const origin = w.run("git ls-remote origin");
+  const origin = w.git("ls-remote", "origin");
   for (const tag of TAGS)
     assert.match(origin, new RegExp(`${w.release}\trefs/tags/${tag}\\^{}`));
   assert.match(origin, new RegExp(`${w.release}\trefs/heads/main`));
@@ -226,15 +238,15 @@ test("stopped after the templates tag: it is not made again", async () => {
   assert.equal(w.sync(), "content updated");
   assert.deepEqual(await w.missing(), [FROM_TEMPLATES[1], ...HERE]);
 
-  const before = w.run(`git ls-remote ${w.templatesRepo}`);
+  const before = w.git("ls-remote", w.templatesRepo);
   assert.equal(w.sync(), "the tag exists already");
-  assert.equal(w.run(`git ls-remote ${w.templatesRepo}`), before);
+  assert.equal(w.git("ls-remote", w.templatesRepo), before);
 });
 
 test("stopped between the templates commit and its tag: only the tag", async () => {
   const w = world();
   w.sync();
-  w.run(`git push -q ${w.templatesRepo} :refs/tags/v2.0.0`);
+  w.git("push", "-q", w.templatesRepo, ":refs/tags/v2.0.0");
   assert.equal(w.sync(), "no content changes, tag only");
 });
 
@@ -242,7 +254,7 @@ test("stopped after the tag here: only the GitHub release", async () => {
   const w = world();
   w.publish(...LOCKED);
   w.sync();
-  w.run("gh release create v2.0.0 --repo expressots/templates");
+  w.run("gh", templatesReleaseArgs("2.0.0"));
   w.tag();
   assert.deepEqual(await w.missing(), ["GitHub release v2.0.0"]);
   assert.deepEqual(w.tag(), []);
@@ -251,10 +263,10 @@ test("stopped after the tag here: only the GitHub release", async () => {
 
 test("tags that were made but not pushed are pushed, lightweight or not", async () => {
   const w = world();
-  w.run("git tag v2.0.0");
+  w.git("tag", "v2.0.0");
   assert.ok((await w.missing()).includes("tag v2.0.0"));
   assert.deepEqual(w.tag(), TAGS);
-  assert.match(w.run("git ls-remote origin"), /refs\/tags\/v2\.0\.0$/m);
+  assert.match(w.git("ls-remote", "origin"), /refs\/tags\/v2\.0\.0$/m);
 });
 
 test("complete: refuses, also when other folders changed since", async () => {
@@ -292,36 +304,36 @@ test("a tag on another commit is an error, and is not moved", async () => {
   w.tag();
   w.write("scripts/fix.mjs", "");
   w.commit("fix the script");
-  const before = w.run("git ls-remote origin");
+  const before = w.git("ls-remote", "origin");
   const error = refused(
     /Tag v2\.0\.0 is on/,
     new RegExp(`git switch --detach ${w.release}[^]*git tag -d v2\\.0\\.0`),
   );
   await assert.rejects(w.plan(), error);
   assert.throws(w.tag, error);
-  assert.equal(w.run("git ls-remote origin"), before);
+  assert.equal(w.git("ls-remote", "origin"), before);
 
   // The first fix it prints works.
-  w.run(`git switch -q --detach ${w.release}`);
+  w.git("switch", "-q", "--detach", w.release);
   assert.ok(!(await w.missing()).includes("tag v2.0.0"));
   assert.deepEqual(w.tag(), []);
 });
 
 test("a detached commit that origin does not have is not tagged", () => {
   const w = world();
-  w.run("git switch -q --detach");
+  w.git("switch", "-q", "--detach");
   assert.throws(w.tag, refused(/no branch of origin/, /HEAD:main/));
-  assert.doesNotMatch(w.run("git ls-remote origin"), /v2\.0\.0/);
+  assert.doesNotMatch(w.git("ls-remote", "origin"), /v2\.0\.0/);
 });
 
 test("a templates tag with other content is an error, and is not moved", async () => {
   const w = world();
-  w.run(`git push -q ${w.templatesRepo} v1.0.0:refs/tags/v2.0.0`);
-  const before = w.run(`git ls-remote ${w.templatesRepo}`);
+  w.git("push", "-q", w.templatesRepo, "v1.0.0:refs/tags/v2.0.0");
+  const before = w.git("ls-remote", w.templatesRepo);
   const error = refused(/other content/, /--skip-templates[^]*:refs\/tags/);
   await assert.rejects(w.plan(), error);
   assert.throws(w.sync, error);
-  assert.equal(w.run(`git ls-remote ${w.templatesRepo}`), before);
+  assert.equal(w.git("ls-remote", w.templatesRepo), before);
 });
 
 test("no answer from npm or GitHub is not taken for missing", async () => {
@@ -417,27 +429,44 @@ test("the smoke test overrides every packed package and keeps its own", () => {
   });
 });
 
-/** The parts of a printed command, as a shell that knows `&&` runs them. */
-const byHand = (run, command, options) =>
-  command.split(" && ").forEach((part) => run(part, options));
-
 test("the commands it prints push the tags", () => {
   const w = world();
-  byHand(w.run, tagByHand("2.0.0"));
-  assert.match(w.run("git ls-remote origin"), /refs\/tags\/v2\.0\.0\^{}/);
+  w.paste(tagByHand("2.0.0"));
+  assert.match(w.git("ls-remote", "origin"), /refs\/tags\/v2\.0\.0\^{}/);
 
   // Also when the content is there already and only the tag is missing.
   w.sync();
-  w.run(`git push -q ${w.templatesRepo} :refs/tags/v2.0.0`);
-  w.run("git clone -q --no-tags templates.git by-hand", { cwd: w.root });
-  byHand(w.run, templatesByHand("2.0.0"), {
-    cwd: path.join(w.root, "by-hand"),
-  });
-  assert.match(
-    w.run(`git ls-remote ${w.templatesRepo}`),
-    /refs\/tags\/v2\.0\.0\^{}/,
-  );
+  w.git("push", "-q", w.templatesRepo, ":refs/tags/v2.0.0");
+  w.gitIn(w.root, "clone", "-q", "--no-tags", "templates.git", "by-hand");
+  w.paste(templatesByHand("2.0.0"), path.join(w.root, "by-hand"));
+  assert.match(w.git("ls-remote", w.templatesRepo), /refs\/tags\/v2\.0\.0\^{}/);
 
-  assert.match(releaseCommand("2.0.0", "1.0.0"), /--notes-start-tag v1\.0\.0$/);
+  assert.equal(
+    releaseCommand("2.0.0", "1.0.0"),
+    'gh release create v2.0.0 --title "ExpressoTS 2.0.0" --generate-notes --notes-start-tag v1.0.0',
+  );
   assert.doesNotMatch(releaseCommand("2.0.0"), /notes-start-tag/);
+  assert.equal(
+    templatesReleaseCommand("2.0.0"),
+    'gh release create v2.0.0 --repo expressots/templates --title "ExpressoTS Templates 2.0.0" --generate-notes',
+  );
+});
+
+test("Windows: npm and pnpm start without their .cmd files", () => {
+  const windows = (program, execpath) =>
+    programFile(program, { platform: "win32", node: "/n/node.exe", execpath });
+  const script = "C:\\my $tools\\pnpm\\bin\\pnpm.cjs";
+  assert.deepEqual(windows("pnpm", script), ["/n/node.exe", script]);
+  assert.deepEqual(windows("pnpm", "C:\\pnpm.exe"), ["C:\\pnpm.exe"]);
+  assert.deepEqual(windows("npm", script), [
+    "/n/node.exe",
+    path.join("/n", "node_modules/npm/bin/npm-cli.js"),
+  ]);
+  assert.deepEqual(windows("git", script), ["git"]);
+  // Started by npm, or by node itself: the message says what to do.
+  for (const other of ["", "C:\\npm\\bin\\npm-cli.js"])
+    assert.throws(() => windows("pnpm", other), /pnpm release$/);
+
+  for (const program of ["npm", "pnpm", "git"])
+    assert.deepEqual(programFile(program, { platform: "linux" }), [program]);
 });
