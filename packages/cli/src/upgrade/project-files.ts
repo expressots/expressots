@@ -174,39 +174,84 @@ export class ProjectFiles {
 		return installed(p.root, "@expressots/core")?.version ?? "latest";
 	}
 
-	/** Where the project's test runner is set up. */
+	/** Where the project's test runner is set up, and what it runs before each test file. */
 	jest(): {
 		file: string;
 		isJson: boolean;
-		hasSetup: boolean;
+		/** The setting that lists setup files, if there is one. */
+		setting?: string;
+		/** Those of its files that are the project's own. */
+		setup: Array<{ file: string; text: string }>;
 		/** A file of the project, as `setupFiles` names it. */
 		path: (file: string) => string;
 	} {
+		const { ts } = this;
 		const { root } = this.p;
 		const own = readdirSync(root).find((name) =>
 			/^(jest|vitest)\.config\.\w+$/.test(name),
 		);
 		const file = own ?? "package.json";
-		const at = join(root, file);
-		let text = existsSync(at) ? readFileSync(at, "utf8") : "";
+		let text = own ? readFileSync(join(root, own), "utf8") : "";
 		if (!own) {
 			const manifest = this.json("package.json");
-			const jest =
-				manifest &&
-				this.root(manifest) &&
-				this.value(this.root(manifest)!, "jest");
-			text = jest?.getText(manifest) ?? "";
+			const top = manifest && this.root(manifest);
+			text = (top && this.value(top, "jest"))?.getText(manifest) ?? "";
 		}
+		const isJson = !own || file.endsWith(".json");
 		const folder =
 			/\brootDir["']?\s*:\s*["'`]([^"'`]+)["'`]/.exec(text)?.[1] ?? ".";
+		const base = isAbsolute(folder) ? folder : join(root, folder);
+
+		const listed = new Map<string, Array<string>>();
+		this.p.walk(
+			ts.createSourceFile(
+				"config.ts",
+				isJson ? `(${text})` : text,
+				ts.ScriptTarget.Latest,
+				true,
+			),
+			(node) => {
+				if (!ts.isPropertyAssignment(node)) return;
+				const name = this.key(node);
+				if (!/^setupFiles(AfterEnv)?$/.test(name)) return;
+				const found = listed.get(name) ?? [];
+				const read = (one: TS.Node): void => {
+					if (ts.isStringLiteralLike(one)) found.push(one.text);
+					ts.forEachChild(one, read);
+				};
+				read(node.initializer);
+				listed.set(name, found);
+			},
+		);
+		// Both run before a test imports app.ts. What one adds goes in the first.
+		const settings = [...listed.keys()].sort();
+		const setup = settings.flatMap((setting) =>
+			listed.get(setting)!.flatMap((name) => {
+				const plain = name.replace(/^<rootDir>[/\\]?/, "");
+				const from = isAbsolute(plain) ? plain : join(base, plain);
+				const at = ["", ".ts", ".js", ".mts", ".cts", ".mjs", ".cjs"]
+					.map((ending) => from + ending)
+					.find((one) => /\.\w+$/.test(one) && existsSync(one));
+				// A package, as reflect-metadata, is not the project's to change.
+				return at && !at.includes("/node_modules/")
+					? [
+							{
+								file: relative(root, at),
+								text: readFileSync(at, "utf8"),
+							},
+						]
+					: [];
+			}),
+		);
 		return {
 			file: own ?? "jest in package.json",
-			isJson: !own || file.endsWith(".json"),
-			hasSetup: /\bsetupFiles/.test(text),
+			isJson,
+			...(settings.length > 0 && { setting: settings[0] }),
+			setup,
 			path: (name) =>
 				file.startsWith("vitest")
 					? `./${name}`
-					: `<rootDir>/${relative(join(root, folder), join(root, name))}`,
+					: `<rootDir>/${relative(base, join(root, name))}`,
 		};
 	}
 

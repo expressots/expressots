@@ -521,14 +521,63 @@ export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 		);
 	});
 
-	it("say nothing of env once setupFiles is there, or none is passed", () => {
-		const config = {
-			"jest.config.ts": `export default { setupFiles: ["<rootDir>/test/setup-env.ts"] };\n`,
+	const setup = (list: string, more: Record<string, string> = {}) =>
+		env(
+			project(
+				files(ENV, {
+					"jest.config.ts": `export default { ${list} };\n`,
+					...more,
+				}),
+			),
+		);
+
+	it("say nothing of env once a setup file has every variable, or none is passed", () => {
+		const both = {
+			"test/setup.ts": `process.env.KEY = "a";\nprocess.env["URL"] = "b";\n`,
 		};
-		expect(env(project(files(ENV, config)))).toEqual([]);
+		for (const list of [
+			'setupFiles: ["<rootDir>/test/setup.ts"]',
+			'setupFiles: ["./test/setup"]',
+			'setupFilesAfterEnv: ["<rootDir>/test/setup.ts"]',
+			'rootDir: "src", setupFiles: ["<rootDir>/../test/setup.ts"]',
+		])
+			expect(setup(list, both)).toEqual([]);
 		expect(
 			env(project(files("export const one = createTestApp(App);"))),
 		).toEqual([]);
+	});
+
+	it("add what is missing to the setup file that is there", () => {
+		const list = 'setupFiles: ["reflect-metadata", "./test/setup.ts"]';
+		const [other] = setup(list, {
+			"test/setup.ts": `import "reflect-metadata";\n`,
+		});
+		expect(other.fix).toBe(
+			'Set it before the import. Add to test/setup.ts, which jest.config.ts runs before each test file: Object.assign(process.env, { KEY: "abc", URL: "x" }); The tests keep their env.',
+		);
+		// One of two, and a name that only contains the other.
+		const [part] = setup(list, {
+			"test/setup.ts": `process.env.KEY = "a";\nprocess.env.BASE_URL = "b";\n`,
+		});
+		expect(part.message).toContain("a provider that needs URL then");
+		expect(part.fix).toContain('{ URL: "x" }');
+	});
+
+	it("add a file to the list that is there, where it names only packages", () => {
+		const [finding] = setup('setupFiles: ["reflect-metadata"]');
+		expect(finding.fix).toBe(
+			'Set it before the import. Write test/setup-env.ts: Object.assign(process.env, { KEY: "abc", URL: "x" }); and add "<rootDir>/test/setup-env.ts" to the list setupFiles that jest.config.ts has. The tests keep their env.',
+		);
+		const [inPackage] = env(
+			project(
+				files(ENV, {
+					"package.json": `{ "jest": { "setupFiles": ["reflect-metadata"] } }\n`,
+				}),
+			),
+		);
+		expect(inPackage.fix).toContain(
+			"to the list setupFiles that jest in package.json has.",
+		);
 	});
 
 	it("that start both halves as the README shows load, and end", () => {

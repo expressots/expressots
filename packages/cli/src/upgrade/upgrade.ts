@@ -1441,7 +1441,6 @@ class Upgrade {
 		const { p } = this;
 		const { ts } = p;
 		const config = this.ownFiles.jest();
-		if (config.hasSetup) return;
 		const variables = new Map<string, string>();
 		let isRead = true;
 		for (const { value } of passed) {
@@ -1463,20 +1462,41 @@ class Upgrade {
 					);
 			}
 		}
-		// Jest sets it before any test.
-		variables.delete("NODE_ENV");
+		// Jest sets it before any test. The project's setup may set others.
+		for (const name of [...variables.keys()]) {
+			const plain = name.replace(/^["']|["']$/g, "");
+			const isWord = new RegExp(
+				`(?<![\\w$])${plain.replace(/\W/g, "\\$&")}(?![\\w$])`,
+			);
+			if (
+				plain === "NODE_ENV" ||
+				config.setup.some(({ text }) => isWord.test(text))
+			)
+				variables.delete(name);
+		}
 		if (isRead && variables.size === 0) return;
 		const [{ node }] = passed;
 		const folder = dirname(p.path(node.getSourceFile())).split("/")[0];
 		const file = join(folder, "setup-env.ts");
 		const lines = [...variables].map(([name, text]) => `${name}: ${text}`);
 		if (!isRead) lines.push("…");
+		const line = `Object.assign(process.env, { ${lines.join(", ")} });`;
+		const [own] = config.setup;
+		const entry = `"${config.path(file)}"`;
 		this.reporter(undefined)(
 			"changed",
 			"v4-test",
 			node,
 			`Tests pass \`env\` to createTestApp(), which sets it when called. Once a module has moved, app.ts builds the v5 application when it is imported, before that: a provider that needs ${variables.size > 0 ? [...variables.keys()].join(", ") : "one of them"} then stops the test from loading.`,
-			`Set it before the import. Write ${file}: Object.assign(process.env, { ${lines.join(", ")} }); and add to ${config.file}: ${config.isJson ? '"setupFiles"' : "setupFiles"}: ["${config.path(file)}"]. The tests keep their env.`,
+			`Set it before the import. ${
+				own
+					? `Add to ${own.file}, which ${config.file} runs before each test file: ${line}`
+					: `Write ${file}: ${line} and add ${
+							config.setting
+								? `${entry} to the list ${config.setting} that ${config.file} has.`
+								: `to ${config.file}: ${config.isJson ? '"setupFiles"' : "setupFiles"}: [${entry}].`
+						}`
+			} The tests keep their env.`,
 		);
 	}
 
