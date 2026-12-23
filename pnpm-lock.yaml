@@ -557,6 +557,9 @@ importers:
       eslint-config-prettier:
         specifier: 10.2.0
         version: 10.2.0(eslint@10.17.0(jiti@2.7.0))
+      express-rate-limit:
+        specifier: ^8.6.1
+        version: 8.6.1(express@5.2.1)
       globals:
         specifier: 17.15.0
         version: 17.15.0

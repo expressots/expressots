@@ -1,3 +1,4 @@
+import * as diagnosticsChannel from "node:diagnostics_channel";
 import { Logger } from "../provider/logger/logger.provider.js";
 import type { FrameworkErrorCode } from "./error-codes.js";
 import {
@@ -74,14 +75,73 @@ export function devWarning(
   const id = `${code}:${key}`;
   if (printed.has(id) || !devWarningsEnabled()) return false;
 
-  const { summary, details } = describe();
-  printed.set(id, { code, summary, ...details });
-  new Logger().warn(
-    formatFrameworkError(summary, code, details),
-    "dev-warning",
-  );
+  const text = remember(id, code, describe);
+  new Logger().warn(text, "dev-warning");
   return true;
 }
+
+/**
+ * Log, once, that the application runs without something its author asked
+ * for, such as a protection whose package is not installed.
+ *
+ * Unlike {@link devWarning} it is logged in every environment, and
+ * `EXPRESSOTS_DEV_WARNINGS=off` does not turn it off: it tells whoever runs
+ * the application what is missing there, and the environment it matters in is
+ * production. Each one names a setting that says it is meant, which ends it.
+ * `LOG_LEVEL` and the log format apply as they do to any line.
+ *
+ * It is logged once per process for its `code` and `key`: a test run too,
+ * where every test file loads the framework again.
+ *
+ * @param code - Code from the catalogue.
+ * @param describe - Builds the text of the warning.
+ * @param key - Tells apart occurrences that each deserve their own warning.
+ * @returns Whether the warning was logged.
+ * @public API
+ */
+export function startupWarning(
+  code: FrameworkErrorCode,
+  describe: () => DevWarningText,
+  key: string = "",
+): boolean {
+  const id = `${code}:${key}`;
+  if (printed.has(id)) return false;
+
+  const text = remember(id, code, describe);
+  if (process.env.NODE_ENV === "test" && loggedByAnotherTestFile(id)) {
+    return false;
+  }
+  new Logger().warn(text, "startup-warning");
+  return true;
+}
+
+/** Keep a warning for the outcome of a check run, and return its text. */
+function remember(
+  id: string,
+  code: FrameworkErrorCode,
+  describe: () => DevWarningText,
+): string {
+  const { summary, details } = describe();
+  printed.set(id, { code, summary, ...details });
+  return formatFrameworkError(summary, code, details);
+}
+
+/**
+ * Whether another copy of this module has logged the warning, and mark it as
+ * logged. Jest loads modules, globals and `process` anew for every test file;
+ * Node's named channels are what the files of one process share.
+ */
+function loggedByAnotherTestFile(id: string): boolean {
+  const channel = channelOf(id);
+  if (diagnosticsChannel.hasSubscribers(channel)) return true;
+  diagnosticsChannel.subscribe(channel, mark);
+  return false;
+}
+
+const channelOf = (id: string): string => `expressots:startup-warning:${id}`;
+
+/** Subscribed only so that the channel says it was logged. */
+const mark = (): void => {};
 
 /**
  * The warnings printed so far, for the outcome of a check run.
@@ -96,5 +156,8 @@ export function printedDevWarnings(): Array<PrintedDevWarning> {
  * @internal For tests.
  */
 export function resetDevWarnings(): void {
+  for (const id of printed.keys()) {
+    diagnosticsChannel.unsubscribe(channelOf(id), mark);
+  }
   printed.clear();
 }

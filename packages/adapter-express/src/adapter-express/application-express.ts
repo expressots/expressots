@@ -36,6 +36,7 @@ import {
   describeCheckFailure,
   isCheckRun,
   reportCheckResult,
+  warnOfCustomScopes,
 } from "@expressots/core";
 
 /**
@@ -608,6 +609,9 @@ export class AppExpress implements Server.IWebServer {
     }
 
     await this.handleSyncOrAsync(this.configureServices());
+
+    // The application has registered everything it registers.
+    warnOfCustomScopes(this.appContainer.Container);
 
     const sortedMiddlewarePipeline = (this.Middleware as Middleware).getMiddlewarePipeline();
     const pipeline = sortedMiddlewarePipeline.map((entry) => entry.middleware);
@@ -2198,7 +2202,7 @@ export class AppExpress implements Server.IWebServer {
   /**
    * Display middleware startup logs after the banner.
    *
-   * Warnings (e.g. missing optional packages like `helmet`) are always surfaced
+   * Warnings (e.g. missing optional packages like `compression`) are always surfaced
    * so the developer can act on them. Informational entries (e.g. "Security
    * configured", "Applied preset: api") are demoted to `debug` since the
    * dashboard already shows the active middleware count; set `LOG_LEVEL=DEBUG`

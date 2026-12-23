@@ -316,7 +316,7 @@ applyPreset(
 
 `mergeConfigs()` merges `parse` and `logger` into the preset's. Any other
 category in the overrides replaces the preset's, so a `security` object repeats
-what it keeps. `preset-overrides.ts` warns in development (EXP4010) when one
+what it keeps. `preset-overrides.ts` warns (EXP4010) when one
 leaves out a setting the preset has, such as `rateLimit`.
 
 ## Performance Profiling
