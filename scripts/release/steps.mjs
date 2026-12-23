@@ -228,7 +228,7 @@ export function hasRelease({ version, run, repo }) {
 // -------------------------------------------------------------------- npm
 /** The registry's own address of a tarball; undefined when not published. */
 async function tarballAddress({ name, version, registry, fetch }) {
-  const url = `${registry.replace(/\/$/, "")}/${name.replace("/", "%2f")}`;
+  const url = `${registry.replace(/\/$/, "")}/${encodeURIComponent(name)}`;
   const res = await fetch(url, {
     // What a package manager asks for when it installs.
     headers: { accept: "application/vnd.npm.install-v1+json" },
