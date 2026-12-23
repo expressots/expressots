@@ -210,8 +210,9 @@ export function describeWarning(warning: CheckWarning): Array<string> {
 		...warning.controllers.map(
 			(one) => `  ${one.name}  ${one.file}:${one.line}`,
 		),
-		`  Fix: ${warning.fix}`,
 		`  Why: ${warning.why}`,
+		`  Fix: ${warning.fix}`,
+		...(warning.code ? [`  Code: ${warning.code}`] : []),
 	];
 }
 
