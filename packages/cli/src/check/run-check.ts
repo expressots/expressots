@@ -41,7 +41,10 @@ export interface CheckOutcome {
 	durationMs?: number;
 	/** v5: says so where the project still has routes on v4. */
 	notCovered?: string;
-	/** v5: what is worth a look and does not fail the check. */
+	/**
+	 * What is worth a look and does not fail the check. The framework's own
+	 * development warnings are here for --json: the application prints them.
+	 */
 	warnings?: Array<CheckWarning>;
 	/** v5: what the loader tells `check`, which does not print it. */
 	listed?: ListedControllers;

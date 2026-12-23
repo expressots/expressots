@@ -133,6 +133,39 @@ describe("a check run of an application that would start", () => {
   });
 });
 
+describe("a check run of an application with a development warning", () => {
+  it("passes, and reports the warning it prints as data too", () => {
+    const unchecked = healthy
+      .replace("controller, Get }", "controller, Get, Post, validatedBody }")
+      .replace(
+        '@Get("/again")',
+        '@Post("/") create(@validatedBody() body: object) { return body; }\n  @Get("/again")',
+      );
+    const run = start(unchecked, check);
+    if (!run.results) {
+      throw new Error(
+        `The check run left no result. Status: ${run.status}\nstdout:\n${run.stdout}\nstderr:\n${run.stderr}`,
+      );
+    }
+
+    expect(run.status).toBe(0);
+    expect(run.results).toMatchObject({
+      ok: true,
+      routes: 3,
+      warnings: [
+        {
+          code: "EXP3001",
+          summary: expect.stringContaining("HelloController.create does not validate"),
+          why: expect.any(String),
+          fix: expect.stringContaining("name the schema in the decorator"),
+        },
+      ],
+    });
+    const { warnings } = run.results as { warnings: Array<{ summary: string }> };
+    expect(run.stdout + run.stderr).toContain(warnings[0].summary);
+  }, 90_000);
+});
+
 describe("the same application started for real", () => {
   it("listens, and runs what follows", () => {
     const run = start(healthy, {});

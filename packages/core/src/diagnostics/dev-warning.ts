@@ -16,8 +16,14 @@ export interface DevWarningText {
   details?: FrameworkErrorDetails;
 }
 
-/** Warnings already printed, as `code:key`. */
-const printed = new Set<string>();
+/** A printed warning as data, in the form `expressots check --json` gives it. */
+export type PrintedDevWarning = {
+  code: FrameworkErrorCode;
+  summary: string;
+} & FrameworkErrorDetails;
+
+/** Warnings already printed, by `code:key`. */
+const printed = new Map<string, PrintedDevWarning>();
 
 /**
  * Whether development warnings are printed.
@@ -67,14 +73,22 @@ export function devWarning(
 ): boolean {
   const id = `${code}:${key}`;
   if (printed.has(id) || !devWarningsEnabled()) return false;
-  printed.add(id);
 
   const { summary, details } = describe();
+  printed.set(id, { code, summary, ...details });
   new Logger().warn(
     formatFrameworkError(summary, code, details),
     "dev-warning",
   );
   return true;
+}
+
+/**
+ * The warnings printed so far, for the outcome of a check run.
+ * @internal
+ */
+export function printedDevWarnings(): Array<PrintedDevWarning> {
+  return [...printed.values()];
 }
 
 /**

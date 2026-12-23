@@ -32,11 +32,13 @@ export interface SourceController {
 /** What `check` reports without failing. */
 export interface CheckWarning {
 	/** As in the list of framework errors, where the warning has one. */
-	code?: "EXP4002";
+	code?: string;
 	summary: string;
-	why: string;
-	fix: string;
-	controllers: Array<SourceController>;
+	/** Always there in the CLI's own; the framework's may leave them out. */
+	why?: string;
+	fix?: string;
+	/** Of EXP4002. */
+	controllers?: Array<SourceController>;
 }
 
 const PACKAGE = "@expressots/core/next";

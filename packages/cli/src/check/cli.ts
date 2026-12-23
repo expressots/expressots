@@ -171,7 +171,7 @@ async function checkV5(options: CheckCommandOptions): Promise<CheckOutcome> {
 	const cwd = process.cwd();
 	let inSource: Array<SourceController> = [];
 	let unread: string | undefined;
-	const { listed, ...outcome } = await loadV5App(
+	const { listed, warnings, ...outcome } = await loadV5App(
 		"check",
 		{ ...options, showOutput: !options.json },
 		(sourceRoot, appFile) => {
@@ -200,18 +200,23 @@ async function checkV5(options: CheckCommandOptions): Promise<CheckOutcome> {
 				controllers: [],
 			}
 		: unlistedWarning(unlistedControllers(inSource, listed, cwd));
-	return warning ? { ...outcome, warnings: [warning] } : outcome;
+	const all = [
+		...(warning ? [warning] : []),
+		// Without --json the application has printed its own already.
+		...(options.json ? (warnings ?? []) : []),
+	];
+	return all.length > 0 ? { ...outcome, warnings: all } : outcome;
 }
 
 /** The lines shown to a person for a warning, the first in yellow. */
 export function describeWarning(warning: CheckWarning): Array<string> {
 	return [
 		`Warning: ${warning.summary}`,
-		...warning.controllers.map(
+		...(warning.controllers ?? []).map(
 			(one) => `  ${one.name}  ${one.file}:${one.line}`,
 		),
-		`  Why: ${warning.why}`,
-		`  Fix: ${warning.fix}`,
+		...(warning.why ? [`  Why: ${warning.why}`] : []),
+		...(warning.fix ? [`  Fix: ${warning.fix}`] : []),
 		...(warning.code ? [`  Code: ${warning.code}`] : []),
 	];
 }
