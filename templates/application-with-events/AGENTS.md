@@ -50,6 +50,8 @@ ExpressoTS v4 application (opinionated layout) with the type-safe Event Bus wire
 - Errors are answered as `application/problem+json`
   (`setErrorHandler({ problemJson: true })` in `src/app.ts`). Throw
   `new AppError(message, status)` for a failure you expect.
+- A guard's 403 says `Access denied`. The log says which role or permission
+  was missing.
 
 ## Errors and warnings
 

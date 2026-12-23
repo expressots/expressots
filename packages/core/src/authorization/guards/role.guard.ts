@@ -2,7 +2,7 @@ import { Guard } from "../guard-decorators.js";
 import { injectable } from "../../di/inversify.js";
 import type { IGuard, GuardContext } from "../guard.interface.js";
 import { GuardResult } from "../guard.interface.js";
-import { AppError } from "../../error/app-error.js";
+import { refuse } from "../refuse.js";
 
 /**
  * Guard that requires specific roles
@@ -37,8 +37,10 @@ export class RoleGuard implements IGuard {
     const hasRole = roleChecks.some(Boolean);
 
     if (!hasRole) {
-      return GuardResult.deny(
-        AppError.forbidden(`Requires one of: ${this.roles.join(", ")}`),
+      return refuse(
+        context,
+        "RoleGuard",
+        `requires one of: ${this.roles.join(", ")}`,
       );
     }
 
@@ -47,9 +49,7 @@ export class RoleGuard implements IGuard {
 
   cacheKey(context: GuardContext): string {
     const details = context.principal.details as
-      | { id?: string }
-      | null
-      | undefined;
+      { id?: string } | null | undefined;
     return `role:${this.roles.join(",")}:${details?.id || "anonymous"}`;
   }
 }
