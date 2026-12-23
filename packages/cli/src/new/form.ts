@@ -949,7 +949,7 @@ const projectForm = async (
 			writePnpmAllowBuildsConfig(answer.name);
 		}
 
-		// Before the install too: a lockfile names the project, and a failed
+		// Before the install: a lockfile names the project, and a failed
 		// install must not leave the template's name.
 		changePackageName({
 			directory: answer.name,
