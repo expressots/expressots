@@ -46,7 +46,7 @@ export const upgradeCommand = (): CommandModule<
 				type: "string",
 				requiresArg: true,
 				description:
-					"Accept losing application-wide middleware v5 does not have, e.g. rate-limit,session",
+					"Accept losing application-wide middleware upgrade does not replace, e.g. rate-limit,session",
 			})
 			.option("json", {
 				type: "boolean",

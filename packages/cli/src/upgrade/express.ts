@@ -1,0 +1,150 @@
+/**
+ * Express middleware in v4's code: what a handler is called, and what v5
+ * has for it that `upgrade` does not write.
+ */
+
+import type TS from "typescript";
+import { BY_HAND_PACKAGES, V5_BY_HAND } from "./names";
+import type { Project } from "./project";
+
+export interface Handler {
+	name: string;
+	/** What it is in `V5_BY_HAND`, if v5 has it. */
+	byHand?: string;
+}
+
+const RATE_LIMIT = "rate-limit";
+/** What works as the middleware of one route. */
+const ON_A_ROUTE = new Set([RATE_LIMIT, "request-log"]);
+const BEHIND_PROXY = "behind a proxy it needs trustProxy, an option of serve()";
+
+/** The functions in the argument of `add()` or of a route, by their names. */
+export function handlersIn(
+	p: Project,
+	node: TS.Expression | undefined,
+): Array<Handler> {
+	const { ts } = p;
+	const unnamed: Handler = { name: "middleware" };
+	if (!node) return [unnamed];
+	node = p.unwrap(node);
+	if (ts.isObjectLiteralExpression(node)) {
+		for (const property of node.properties)
+			if (
+				ts.isPropertyAssignment(property) &&
+				property.name.getText() === "middlewares"
+			)
+				return handlersIn(p, property.initializer);
+		return [unnamed];
+	}
+	if (ts.isArrayLiteralExpression(node))
+		return node.elements.flatMap((element) => handlersIn(p, element));
+	const byHand = BY_HAND_PACKAGES[packageOf(p, node) ?? ""];
+	if (ts.isCallExpression(node) || ts.isNewExpression(node))
+		node = node.expression;
+	const name = ts.isPropertyAccessExpression(node)
+		? node.name.text
+		: ts.isIdentifier(node)
+			? node.text
+			: unnamed.name;
+	return [{ name, byHand }];
+}
+
+/** The package whose function makes a handler: `rateLimit({ … })`, or a const of it. */
+function packageOf(p: Project, handler: TS.Expression): string | undefined {
+	const { ts } = p;
+	const made = p.valueOf(handler);
+	if (!ts.isCallExpression(made)) return undefined;
+	let called = made.expression;
+	if (ts.isPropertyAccessExpression(called)) called = called.expression;
+	// The import itself, whatever types the package has.
+	let at: TS.Node | undefined =
+		p.checker.getSymbolAtLocation(called)?.declarations?.[0];
+	while (at && !ts.isImportDeclaration(at) && !ts.isSourceFile(at))
+		at = at.parent;
+	return at &&
+		ts.isImportDeclaration(at) &&
+		ts.isStringLiteral(at.moduleSpecifier)
+		? at.moduleSpecifier.text
+		: undefined;
+}
+
+/** What the user adds to a v5 application for these, as the end of a sentence. */
+export function byHand(losses: ReadonlyArray<{ byHand?: string }>): string {
+	const kinds = kindsOf(losses);
+	const wide = kinds.filter((kind) => kind !== RATE_LIMIT);
+	return [
+		kinds.includes(RATE_LIMIT) &&
+			`put ${named([RATE_LIMIT])} on single routes such as sign-in (${BEHIND_PROXY})`,
+		wide.length > 0 &&
+			`add ${named(wide)} to the middleware of createApp()`,
+	]
+		.filter(Boolean)
+		.join(", and ");
+}
+
+/**
+ * How a route keeps a rate limit or a request log: v4 applies it by the
+ * path until the v5 route has its own, and `--without` then says where it
+ * was. Taken off the route alone, it would be gone without a word.
+ */
+export function keptOnRoute(
+	p: Project,
+	args: ReadonlyArray<TS.Expression>,
+	/** Without the application's prefix, which `add()` puts before it. */
+	path: string,
+	isController: boolean,
+): { fix: string; others: Array<TS.Expression> } | undefined {
+	const each = args.flatMap((arg) => {
+		const node = p.unwrap(arg);
+		return p.ts.isArrayLiteralExpression(node)
+			? [...node.elements]
+			: [node];
+	});
+	const isKept = (arg: TS.Expression): boolean =>
+		handlersIn(p, arg).some(({ byHand }) => ON_A_ROUTE.has(byHand ?? ""));
+	const kept = each.filter(isKept);
+	if (kept.length === 0) return undefined;
+	const handlers = kept.flatMap((arg) => handlersIn(p, arg));
+	const kinds = kindsOf(handlers);
+	const calls = kinds.map((kind) => V5_BY_HAND[kind].call).join(", ");
+	const code = kept.map((arg) => arg.getText()).join(", ");
+	return {
+		others: each.filter((arg) => !isKept(arg)),
+		fix: [
+			`To keep \`${code.replace(/\s+/g, " ")}\` until v5 has its own, move it to configureServices(): this.Middleware.add({ path: "${path}", middlewares: [${code.replace(/\s+/g, " ")}] }), one call for each path. It then covers every method, and the paths below.`,
+			`Then run upgrade again with --without ${withoutNames(handlers)}.`,
+			`Once upgraded, write middleware: [${calls}] in the options of ${isController ? "each of its routes, from one const" : "this route"}${kinds.includes(RATE_LIMIT) ? ", with your windowMs and max" : ""}: ${named(kinds)}${kinds.includes(RATE_LIMIT) ? ` (${BEHIND_PROXY})` : ""}.`,
+		].join(" "),
+	};
+}
+
+/** `a,b`, as `--without` takes them. */
+export function withoutNames(losses: ReadonlyArray<{ name: string }>): string {
+	return losses.map(({ name }) => slug(name)).join(",");
+}
+
+/** `rateLimit`, `rate-limit` and `Rate-Limit` are one name. */
+export function slug(name: string): string {
+	return name
+		.trim()
+		.replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+		.toLowerCase();
+}
+
+function kindsOf(losses: ReadonlyArray<{ byHand?: string }>): Array<string> {
+	return Object.keys(V5_BY_HAND).filter((kind) =>
+		losses.some((one) => one.byHand === kind),
+	);
+}
+
+/** `secureHeaders() and cors() of @expressots/micro/middleware`. */
+export function named(kinds: ReadonlyArray<string>): string {
+	const calls = new Map<string, Array<string>>();
+	for (const kind of kinds) {
+		const { call, from } = V5_BY_HAND[kind];
+		calls.set(from, [...(calls.get(from) ?? []), call]);
+	}
+	return [...calls]
+		.map(([from, some]) => `${some.join(" and ")} of ${from}`)
+		.join(", ");
+}

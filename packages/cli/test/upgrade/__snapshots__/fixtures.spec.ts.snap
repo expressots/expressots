@@ -34,6 +34,7 @@ exports[`several modules prints one JSON object, exits 1, and writes nothing 1`]
       "file": "src/welcome/welcome.module.ts",
     },
   ],
+  "docs": "https://doc.expresso-ts.com/docs/v5-preview/migrate-to-v5#<rule>",
   "findings": [
     {
       "file": "src/file/file.controller.ts",
@@ -232,5 +233,6 @@ What the ready modules become. It compiles:
 +export const WelcomeModule = createModule([WelcomeController]);
 
 Next: fix what is blocked, then expressots upgrade
+About each rule: https://doc.expresso-ts.com/docs/v5-preview/migrate-to-v5#<rule>
 "
 `;
