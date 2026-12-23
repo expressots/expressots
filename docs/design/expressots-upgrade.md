@@ -120,8 +120,10 @@ BLOCKED  src/file/file.controller.ts:18  express-response
   FileController.download takes @response(). A v5 handler returns its response.
   Fix: return the value, or new Response(body, { status, headers }). Then run upgrade again.
 
-CHANGED  src/user/user.controller.ts:31  status-default
-  PATCH /api/users/:id answered 204 and dropped the returned value. It will answer 200 with it.
+CHANGED  src/user/user.controller.ts:31  string-html
+  GET /api/users/:id/name returns a string. v4 sends it as text/html, v5 as text/plain.
+
+PATCH /api/users/:id keeps v4's empty 204: `status: 204` is written. Delete it to send the value.
 
 Next: expressots upgrade --write
 ```
@@ -161,7 +163,9 @@ Next: expressots upgrade --write
 ```
 
 - `changes` holds what the ready modules become, by file: `{ "file", "edits": [{ "line", "old", "new" }] }`, in whole lines at their v4 numbers. `old` is empty where lines are only added.
-- `unfinished` on a ready module lists the files `changes` leaves part v4. While another module stays, that is the application class's file; once all are ready there is none. A change with `created` is a new file, and `written` lists the files `--write` changed.
+- `unfinished` on a ready module lists the files that hold code of both versions. While another module stays, that is the application class's file; once all are ready there is none. A change with `created` is a new file, and `written` lists the files `--write` changed.
+- `notes` holds facts that ask for nothing: which routes got `status: 204`.
+- With `--write`, exit code `1` can come with files written: the ready modules moved, and something is still blocked. With `2`, no file has changed.
 - A module's `status` is `ready`, `written`, `blocked` or `v5`.
 - A finding has one of two levels. `blocked`: the module stays on v4. `changed`: rewritten, and a caller may notice.
 - A failure to run is `{ "ok": false, "error": { "name": "UpgradeError", "message", "fix" } }`, as `check --json` does.
@@ -191,7 +195,7 @@ echo({ body: payload }: { body: Echo }) {
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `@Post` with no `@Http`                                            | `status: StatusCode.Created`, which holds for a string and for nothing too                                                                 |
 | `@Put`, `@Patch`, `@Delete` with no `@Http`, returning nothing     | nothing to add: 204 in both                                                                                                                |
-| The same, returning a value                                        | no status, so 200 with the value. Finding `status-default`                                                                                 |
+| The same, returning a value                                        | `status: 204`, so v4's empty answer stays. `notes` names the route: deleting it sends the value                                            |
 | `@Http(n)`                                                         | `status: n`, also for 204, where v5 drops what is returned as v4 did, also behind `void`. Left out for 200 if something is always returned |
 | `@validatedQuery(S)`, `@validatedParam(S)`, `@validatedHeaders(S)` | `query: S`, `params: S`, `headers: S`                                                                                                      |
 | `@query("page")`, `@headers("user-agent")`, `@cookies("sid")`      | `query: z.object({ page: z.string().optional() })`; `{ headers: { "user-agent": ua } }`; `{ cookies: { sid } }`                            |
@@ -353,7 +357,8 @@ Each message is preceded by its place, and each fix ends with "Then run upgrade 
 | `event-options`    | blocked | `@OnEvent(E, { retry: 3 })`: v5 has only `priority`. Also `@When`, `@OnEvents`, `emitAndWait`, `emitMany`. | Retry inside `handle()` or use a queue; test the condition in `handle()`; one `@onEvent` per event; `await emit()`.                        |
 | `no-v5-form`       | blocked | `@Version("1")` has no v5 form.                                                                            | By name, from a table: `@Version`: put `/v1` in the path. `@RequireOwnership`: check in the service. `@FileUpload`, `@Render`: keep on v4. |
 | `shared-class`     | blocked | `UserRepository` is also used by `FileModule`, which stays on v4.                                          | Clear `FileModule`'s findings first.                                                                                                       |
-| `shadowed-route`   | blocked | `GET /api/users/:id` would also catch `GET /api/users/export`, still on v4.                                | Upgrade both modules together.                                                                                                             |
+| `shadowed-route`   | blocked | `GET /api/users/:id` would also catch `GET /api/users/export`, still on v4. Or the other way round.        | Upgrade both modules together.                                                                                                             |
+| `mixed-state`      | changed | Some modules stay on v4, so two applications answer on one port.                                           | Run `upgrade --write` again as modules become ready.                                                                                       |
 | `v4-test`          | changed | `test/app.spec.ts` calls `createTestApp(App)`.                                                             | See [question 5](#7-decisions).                                                                                                            |
 | `type-error`       | blocked | The upgraded code does not compile: TS2345, with its text.                                                 | The compiler's message, at the v4 line it came from.                                                                                       |
 | `unknown-code`     | blocked | `upgrade` does not know this use of `CreateModule`.                                                        | The v5 form it expected, and a link to the migration page.                                                                                 |
@@ -399,7 +404,7 @@ The same rule blocks:
 - "The last parameter decorator" is not enough: TypeORM entities and class-validator DTOs need both settings after ExpressoTS stops needing them. If they stay, finding `legacy-decorators` names the class that needs them.
 - JSON edits are text edits too, so comments and order survive. The command prints `npm install`; it never runs it.
 
-**The mixed state.** One `app.ts` exports both halves. `check` finds `app` in such a file and passes (checked), and tests that import `App` keep working.
+**The mixed state.** One `app.ts` exports both halves. `check` finds `app` in such a file and passes (checked). Tests that import `App` still start the v4 half, so those of a moved route start `app` instead: `v4-test` names them.
 
 ```ts
 // src/app.ts
@@ -408,19 +413,24 @@ export class App extends AppExpress {
 }
 export const app = createApp([UserModule], { prefix: "/api" });
 
-// src/main.ts; v4Listener stands for what item 3 adds
-void serve(app, { port, fallback: await v4Listener(App) });
+// src/main.ts
+const v4 = new App();
+await serve(app, { port, fallback: await v4.getRequestListener() });
 ```
 
-| Risk in the mixed state                                   | What `upgrade` does                                                               |
-| --------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| v5 answers before Express, so its middleware does not run | `express-middleware` blocks until `--without` accepts it                          |
-| Two containers: a shared provider would exist twice       | `shared-class`: the slices wait for each other                                    |
-| Two event emitters                                        | An event's emitters and handlers count as one slice                               |
-| `/users/:id` in v5 hides `/users/export` in v4            | `shadowed-route`                                                                  |
-| `check` and `inspect` read only the v5 half               | Not solved here. **Item 3 has to add it**, with a public listener on `AppExpress` |
+| Risk in the mixed state                                   | What `upgrade` does                                                           |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| v5 answers before Express, so its middleware does not run | `express-middleware` blocks until `--without` accepts it                      |
+| Two containers: a shared provider would exist twice       | `shared-class`: the slices wait for each other                                |
+| Two event emitters                                        | An event's emitters and handlers count as one slice                           |
+| `/users/:id` in v5 hides `/users/export` in v4            | `shadowed-route`, in both directions, also for `@All`, `@Head` and `@Version` |
+| `check` and `inspect` read only the v5 half               | They say so, with the name of the v4 class; `notCovered` in the JSON          |
+| A guard or authenticator that is application-wide in v4   | It holds for moved routes too, or the slice is blocked                        |
+| `createApp()` with another prefix than v4's               | `unknown-code` blocks                                                         |
 
-**Until item 3 is merged**, `--write` works only when every module is ready. Otherwise it changes nothing, reports and exits 1. So this item does not wait for item 3.
+**`check` around `--write`.** It runs on both halves. For the v4 half `main.ts` runs as a check run: `getRequestListener()` wires every v4 module and ends there, before `serve()` opens a port. If either half fails, every file goes back.
+
+**A second run** adds what became ready to the existing `createApp()`. The last one removes `App`, the fallback and v4's packages, and leaves what a run in one step leaves.
 
 ## 5. Tests
 
@@ -460,7 +470,7 @@ The command loads its code, and `typescript`, only when it runs, so other comman
 | 2   | The edit engine and its proof; rewrites for injection, providers, modules, events, life cycle  | Dry run shows what is ready           |
 | 3   | Rewrites for routes, parameters, status, guards, interceptors                                  | The same                              |
 | 4   | `app.ts`, `main.ts`, project files, `--write` with `check` and restore; the same-answers suite | Projects where every module is ready  |
-| 5   | The mixed state. Needs item 3                                                                  | Projects upgraded module by module    |
+| 5   | The mixed state, and v4's empty 204 written out (the maintainer, 23 December 2026)             | Projects upgraded module by module    |
 
 Each PR carries a changeset, its README and `llms.txt` lines, and its docs page. PR 4 adds a "Migrate to v5" page with one anchor per rule. Separate and small: questions 1 and 5.
 

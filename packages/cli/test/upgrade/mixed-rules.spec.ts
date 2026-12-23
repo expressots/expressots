@@ -309,3 +309,90 @@ export const UserModule = CreateModule([UserController]);
 		"v4 answered 204 on these and dropped what the handler returns, so they say status: 204. Delete it to send the value: PUT /api/users/value, PUT /api/users/null, PUT /api/users/hidden.",
 	]);
 });
+
+describe("the last module", () => {
+	const last = (files: Record<string, string>, modules = "[MovesModule]") =>
+		run(
+			project({
+				"expressots.config.ts": `const config = { sourceRoot: "src", entryPoint: "main", preview: "v5" };
+export default config;
+`,
+				"src/moves.ts": pair(one('@Get("/list")'), "")["src/moves.ts"],
+				"src/done.ts": `import { controller, createModule, GET } from "@expressots/core/next";
+@controller("/done") export class Done { @GET("/") a() { return { a: 1 }; } }
+export const DoneModule = createModule([Done]);
+`,
+				"src/app.ts": `${appWith(modules, {
+					before: `import { createApp } from "@expressots/core/next";
+import { DoneModule } from "./done";
+import { MovesModule } from "./moves";`,
+				}).replace("export class", "export default class")}
+export const app = createApp([DoneModule], { prefix: "/api" });
+`,
+				...files,
+			}),
+		);
+	const text = ({ changes }: ReturnType<typeof run>, name: string) =>
+		changes
+			.find(({ file }) => file === name)
+			?.edits.map((edit) => edit.new)
+			.join("\n");
+
+	it("leaves the rest of a main.ts that someone changed", () => {
+		const result = last({
+			"src/main.ts": `import { serve } from "@expressots/micro/node";
+import Shop, { app } from "./app";
+
+async function start(): Promise<void> {
+    console.log("starting");
+    const v4 = new Shop();
+    await serve(app, {
+        fallback: await v4.getRequestListener(),
+        trustProxy: 1, // the load balancer
+    });
+}
+
+void start();
+`,
+			"test/both.ts": `import { createTestApp } from "@expressots/core/testing";
+import Shop, { app } from "../src/app";
+export const both = () => [createTestApp(Shop), createTestApp(app)];
+`,
+		});
+		expect(
+			result.findings.filter(({ level }) => level === "blocked"),
+		).toEqual([]);
+		const all = result.changes
+			.filter(({ file }) => /main|both/.test(file))
+			.map(({ file, edits }) => ({ file, edits }));
+		expect(all).toMatchSnapshot();
+		expect(text(result, "src/app.ts")).toContain("export default app;");
+	});
+
+	it("may be deleted by hand: the empty class goes, and serve() stands alone", () => {
+		const result = last(
+			{
+				"src/main.ts": `import { serve } from "@expressots/micro/node";
+import App, { app } from "./app";
+
+async function main(): Promise<void> {
+    const v4 = new App();
+    await serve(app, { port: 3000, fallback: await v4.getRequestListener() });
+}
+
+void main();
+`,
+				"src/moves.ts": "export const MovesModule = undefined;\n",
+			},
+			"[]",
+		);
+		expect(result.ok).toBe(true);
+		expect(text(result, "src/main.ts")).toContain(
+			"void serve(app, { port: 3000 });",
+		);
+		expect(text(result, "src/main.ts")).not.toContain("App,");
+		expect(JSON.stringify(result.changes)).not.toContain(
+			'"new":"class App',
+		);
+	});
+});

@@ -251,6 +251,14 @@ describe("module by module", () => {
 	});
 
 	it("ends as if everything had moved at once", async () => {
+		// Tests of the routes on v5 have got `app` meanwhile.
+		const test = path.join(root, "test/app.check.ts");
+		fs.writeFileSync(
+			test,
+			`${read(root, "test/app.check.ts").replace("{ App }", "{ App, app }")}
+export const v5App = () => createTestApp(app);
+`,
+		);
 		clear(root, "src/file/file.module.ts");
 		const { status, json } = cli(root, "--write");
 		expect(json.error).toBeUndefined();
@@ -258,7 +266,10 @@ describe("module by module", () => {
 		expect(named(json, "mixed-state")).toBe(false);
 		expect(read(root, "src/app.ts")).toMatchSnapshot("app.ts");
 		expect(read(root, "src/main.ts")).toMatchSnapshot("main.ts");
-		expect(read(root, "test/app.check.ts")).toContain("createTestApp(app)");
+		expect(read(root, "test/app.check.ts")).toContain(
+			'import { app } from "../src/app";',
+		);
+		expect(read(root, "test/app.check.ts")).not.toContain("App)");
 		expect(build(root)).toEqual([]);
 		const v5 = await answers(root, REQUESTS);
 		for (const [n, { differs }] of REQUESTS.entries())

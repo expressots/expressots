@@ -1,5 +1,6 @@
 ---
 "@expressots/cli": minor
+"@expressots/core": patch
 ---
 
 `expressots upgrade --write` moves a project module by module. The modules that are ready go to `createApp()`; the others stay on v4, and the report says why. `src/app.ts` then exports both halves, and `src/main.ts` serves them on one port with `serve(app, { port, fallback })`, which stops both. Run it again as more become ready: they join the same `createApp()`, and the last run takes the v4 half away. `expressots check` must pass for both halves, or every file goes back.
@@ -9,3 +10,5 @@ What would change an answer blocks: a route of a module on v5 that shares reques
 A PUT, PATCH or DELETE route with no `@Http()` keeps v4's empty 204: upgrade writes `status: 204` where v4 dropped a value, and the report names those routes. The rule `status-default` is gone.
 
 In a project on both versions, `expressots check` and `expressots inspect` say that the routes still on v4 are not covered, as `notCovered` with `--json`.
+
+`llms.txt` of `@expressots/core` describes it.
