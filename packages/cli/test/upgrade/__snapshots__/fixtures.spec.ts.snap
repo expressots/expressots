@@ -164,7 +164,7 @@ loadEnvSync();",
       "fix": "Run upgrade --write again as modules become ready. The last run takes the v4 half away.",
       "level": "changed",
       "line": 10,
-      "message": "App keeps UserModule, OrderModule, FileModule on v4, behind the v5 application: one port, and serve() stops both. expressots check, inspect and openapi, and Studio, cover the v5 routes, not those of App. v4's start banner goes. OPTIONS on a path of a v5 route names the methods v5 has there.",
+      "message": "App keeps UserModule, OrderModule, FileModule on v4, behind the v5 application: one port, and serve() stops both. expressots check and inspect cover both halves; openapi and Studio cover the v5 routes, not those of App. v4's start banner goes. OPTIONS on a path of a v5 route names the methods v5 has there.",
       "module": "*",
       "rule": "mixed-state",
     },
@@ -267,7 +267,7 @@ CHANGED  src/app.ts:10  error-shape
   Fix: Let clients read \`status\`, and \`errorCode\` where there is one.
 
 CHANGED  src/app.ts:10  mixed-state
-  App keeps UserModule, OrderModule, FileModule on v4, behind the v5 application: one port, and serve() stops both. expressots check, inspect and openapi, and Studio, cover the v5 routes, not those of App. v4's start banner goes. OPTIONS on a path of a v5 route names the methods v5 has there.
+  App keeps UserModule, OrderModule, FileModule on v4, behind the v5 application: one port, and serve() stops both. expressots check and inspect cover both halves; openapi and Studio cover the v5 routes, not those of App. v4's start banner goes. OPTIONS on a path of a v5 route names the methods v5 has there.
   Fix: Run upgrade --write again as modules become ready. The last run takes the v4 half away.
 
 CHANGED  src/file/file.controller.ts:9  string-html

@@ -27,6 +27,16 @@ export interface CheckFailure {
 	fix?: string;
 	/** Last lines the application printed, when it reported nothing itself. */
 	output?: string;
+	/** In a project on both versions: where it is. `both` load what failed. */
+	half?: "v4" | "v5" | "both";
+}
+
+/** A route of v4, as a check run reports it. */
+export interface V4Route {
+	method: string;
+	path: string;
+	controller?: string;
+	handler?: string;
 }
 
 /** The outcome of a check run. */
@@ -39,8 +49,15 @@ export interface CheckOutcome {
 	modules?: number;
 	public?: number;
 	durationMs?: number;
-	/** v5: says so where the project still has routes on v4. */
+	/** v5: says so where the project has a v4 half that was not looked at. */
 	notCovered?: string;
+	/**
+	 * In a project on both versions, v4's half: `ok` above is both, and the
+	 * counts are v5's.
+	 */
+	v4?: CheckOutcome;
+	/** v4, for `inspect`: the routes the check run registered. */
+	served?: Array<V4Route>;
 	/**
 	 * What is worth a look and does not fail the check. The framework's own
 	 * development warnings are here for --json: the application prints them.
@@ -64,6 +81,8 @@ export interface RunCheckOptions {
 	timeoutMs: number;
 	/** Let the application's output through instead of holding it back. */
 	showOutput: boolean;
+	/** Ask v4's framework for the routes it registered too. */
+	withRoutes?: boolean;
 }
 
 /** Lines of held-back output kept for a failure that reported nothing. */
@@ -161,6 +180,7 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 				...process.env,
 				EXPRESSOTS_CHECK: "1",
 				EXPRESSOTS_CHECK_RESULT: resultFile,
+				...(options.withRoutes && { EXPRESSOTS_CHECK_ROUTES: "1" }),
 			},
 		});
 

@@ -96,6 +96,27 @@ another application. Test files and controllers still on v4 are left out. Routes
 that change data and have no guard, in an application with `authenticate`, are
 under `warnings` too, without a code.
 
+### Checking a project on v4 and v5
+
+After `expressots upgrade --write` has moved some modules, v4's application answers
+behind v5's. `expressots check` then checks both halves in one run: v5's from
+`src/app.ts`, and v4's from `src/main.ts`, which stops where it calls
+`getRequestListener()`, before a port opens. A `main.ts` without that call is not
+run, and `check` says that the v4 half is not covered.
+
+The exit code is 1 if either half fails, and the message says which one. With
+`--json`, `ok` is both, the counts are v5's, `v4` has v4's own (`ok`, `controllers`,
+`routes`, `providers`, `warnings`), and `error.half` is `"v4"`, `"v5"` or `"both"`, as
+for a syntax error in a file both load. While `src/app.ts` does not load, v4's half
+cannot be checked: `v4.error.name` is then `NotChecked`.
+
+`expressots inspect` lists v4's routes after v5's; with `--json` they are in
+`v4.routes`, as `{ method, path, controller, handler }`. v5 is asked first: where one of
+its routes takes the requests of a v4 route, `answeredBy` names it. Without `controller`,
+two controllers declare that route. If the v4 half does not start, v5's routes are
+listed, `v4.error` says why, and the exit code is 1. An `@expressots/core` older than the
+CLI does not list v4's routes, and `inspect` says so.
+
 ### Names of generated classes
 
 A class is named after the last word: `expressots g s user-create` writes
@@ -371,8 +392,9 @@ Install the project's packages first: `unresolved-import` blocks every module
 while an import leads nowhere, because `upgrade` reads types to find problems.
 
 Exit status: `0` nothing is left to do by hand, `1` something is blocked, `2`
-the command could not run, as with uncommitted changes, a syntax error or a failing
-`check`.
+the command could not run, as with uncommitted changes, a syntax error (it names the
+file and line), a project in which it finds no module (it says where it looked) or a
+failing `check`.
 With `1`, `--write` may still have moved the modules that were ready: `written`
 lists the files. With `2`, no file has changed.
 
