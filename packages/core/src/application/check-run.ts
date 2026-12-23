@@ -17,7 +17,10 @@ import {
   printedDevWarnings,
   type PrintedDevWarning,
 } from "../diagnostics/dev-warning.js";
-import type { FrameworkErrorDetails } from "../diagnostics/framework-error.js";
+import {
+  FrameworkError,
+  type FrameworkErrorDetails,
+} from "../diagnostics/framework-error.js";
 
 /**
  * What stopped a check run.
@@ -134,6 +137,21 @@ export function reportCheckResult(result: CheckResult): void {
     // status still carries the outcome.
   }
 }
+
+/**
+ * Record a framework error that ended the process before `bootstrap()` could
+ * report it: a decorator that stops the file it is in, as EXP4009 does.
+ * Watching changes nothing about how the process ends.
+ *
+ * @internal
+ */
+export function reportEscapedError(error: unknown): void {
+  if (error instanceof FrameworkError) {
+    reportCheckResult({ ok: false, error: describeCheckFailure(error) });
+  }
+}
+
+if (isCheckRun()) process.on("uncaughtExceptionMonitor", reportEscapedError);
 
 /**
  * Forget that an outcome was recorded.

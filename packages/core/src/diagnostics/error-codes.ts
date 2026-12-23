@@ -177,6 +177,11 @@ export const frameworkErrorCodes = {
       "defineEnv() found environment variables that are missing or that its schema refuses, or it cannot use the schema, so the application does not start.",
     preview: true,
   },
+  EXP4009: {
+    title: "Class registered twice",
+    summary:
+      "Two decorators register one class with the container, such as @provide() and @controller(), so its file stops the start when it is loaded.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

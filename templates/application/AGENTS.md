@@ -67,6 +67,7 @@ a `Fix:` line above it.
 | EXP3004 | No registered adapter can apply the schema in `@validatedBody(schema)` | Use a class-validator class, a zod or yup schema, or register an adapter |
 | EXP4001 | Another process is listening on the application's port                 | Stop it, or start on another port with `PORT=<n>`                        |
 | EXP4002 | A `@controller` class is in no module; in v5 a warning from `check`    | Add it to a module given to `configContainer()`, or `createApp()` in v5  |
+| EXP4009 | Two decorators register one class, e.g. `@provide` and `@controller`   | Remove the one it names: `@controller()` alone is enough                 |
 
 Three mistakes to avoid:
 

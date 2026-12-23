@@ -3,6 +3,7 @@
 
 import { fluentProvide, METADATA_KEY } from "../di/binding-decorator/index.js";
 import { ProviderSource } from "../provider/provider.interface.js";
+import { registerOnce, writtenAs } from "./register-once.js";
 
 // Re-export for convenience
 export { ProviderSource };
@@ -169,6 +170,7 @@ function storeProviderMetadata(
 export const provide = (identifier: any) => {
   const decorator = fluentProvide(identifier).done();
   return function (target: any) {
+    registerOnce(target, writtenAs("provide", identifier));
     storeProviderMetadata(target, "Request", "user");
     return decorator(target);
   };
@@ -225,6 +227,7 @@ export const provideSingleton = (
 ) => {
   const decorator = fluentProvide(identifier).inSingletonScope().done();
   return function (target: any) {
+    registerOnce(target, writtenAs("provideSingleton", identifier));
     storeProviderMetadata(target, "Singleton", source);
     return decorator(target);
   };
@@ -280,6 +283,7 @@ export const provideTransient = (
 ) => {
   const decorator = fluentProvide(identifier).inTransientScope().done();
   return function (target: any) {
+    registerOnce(target, writtenAs("provideTransient", identifier));
     storeProviderMetadata(target, "Transient", source);
     return decorator(target);
   };
@@ -368,6 +372,7 @@ export const provideInScope = (
   }
   const decorator = fluentProvide(identifier).inScope(scopeName).done();
   return function (target: any) {
+    registerOnce(target, writtenAs("provideInScope", identifier));
     storeProviderMetadata(target, scopeName, source);
     return decorator(target);
   };
@@ -456,6 +461,8 @@ export function Provider(options: ProviderOptions = {}) {
   return function <T extends { new (...args: Array<unknown>): object }>(
     target: T,
   ): T {
+    registerOnce(target, "@Provider()");
+
     // Store all metadata
     storeProviderMetadata(target, scope, source, options);
 
