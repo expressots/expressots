@@ -87,6 +87,13 @@ nobody imports: their routes answer 404. It names each with its file and the fix
 under `warnings` with `--json`. The check still passes, since the project may hold
 another application. Test files and controllers still on v4 are left out.
 
+### Names of generated classes
+
+A class is named after the last word: `expressots g s user-create` writes
+`CreateController`. In a v5 preview project, a name the project has already gets the
+feature in front: `g s invoice-create` then writes `InvoiceCreateController`, and
+says so. Existing classes, file names and routes stay as they are.
+
 ### Guidance for AI coding tools
 
 `expressots llms` prints the `llms.txt` of the installed `@expressots/core`
