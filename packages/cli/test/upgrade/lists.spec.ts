@@ -200,3 +200,22 @@ it.each(LAYOUTS.map((layout) => [layout.name, layout] as const))(
 		expect([problems.length, problems[0]]).toEqual([0, undefined]);
 	},
 );
+
+it("does not take the comma in a comment for the one of the list", () => {
+	expect(take("const all = [A // one, two\n];", [0]).left).toBe(
+		"const all = [ // one, two\n];",
+	);
+	expect(take("const all = [A /* one, two */\n];", [0]).left).toBe(
+		"const all = [ /* one, two */\n];",
+	);
+});
+
+it.each(["/**/", "//\n", "/*//*/", "//"])(
+	"reads many comments after an entry in no time: %j",
+	(comment) => {
+		const text = `const all = [A ${comment.repeat(20_000)}\n];`;
+		const start = Date.now();
+		expect(take(text, [0]).left).toBe(text.replace("A", ""));
+		expect(Date.now() - start).toBeLessThan(5_000);
+	},
+);

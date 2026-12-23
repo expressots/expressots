@@ -18,7 +18,23 @@ export interface Listed {
 
 /** How far the comma after an entry reaches, past the comments before it. 0 where there is none. */
 function commaAfter(text: string): number {
-	return /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*)*,/.exec(text)?.[0].length ?? 0;
+	let at = 0;
+	while (at < text.length) {
+		if (text[at] === ",") return at + 1;
+		if (/\s/.test(text[at])) {
+			at++;
+			continue;
+		}
+		const close = text.startsWith("/*", at)
+			? "*/"
+			: text.startsWith("//", at)
+				? "\n"
+				: undefined;
+		const end = close ? text.indexOf(close, at + 2) : -1;
+		if (!close || end < 0) return 0;
+		at = end + close.length;
+	}
+	return 0;
 }
 
 /** Take entries out of a list, each run of them as one edit. */
