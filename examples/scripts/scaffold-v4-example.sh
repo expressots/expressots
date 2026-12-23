@@ -110,7 +110,7 @@ EOF
 write_main() {
   local dir="$1"
   mkdir -p "$dir/src"
-  cp "$TEMPLATES/application/src/main.ts" "$dir/src/main.ts"
+  cp "$TEMPLATES/application/src/env.ts" "$TEMPLATES/application/src/main.ts" "$dir/src/"
 }
 
 write_env_example() {
