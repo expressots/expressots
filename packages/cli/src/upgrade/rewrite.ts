@@ -1158,7 +1158,7 @@ export class Rewrite {
 			/^(Require|UseGuards|combineGuards)/.test(origin.name)
 				? "It may keep callers out. Write the decorator on the class or the method it is for, and take this call away."
 				: origin.name === "GuardResult"
-					? "Return true or false in its place: v5 takes whatever is truthy as a yes, also a GuardResult that denies."
+					? "Return true or false in its place: v5 lets a caller in for true alone, so it refuses everyone for a GuardResult, also one that allows."
 					: "Use it where v4's own examples do, as a decorator or in its list, or take it out.",
 		);
 	}

@@ -221,6 +221,9 @@ RequireRoles("admin")(Afar);
 				}),
 			],
 		]);
+	expect(of(findings, "Denies")[0].fix).toContain(
+		"it refuses everyone for a GuardResult, also one that allows",
+	);
 	expect(found.find(({ name }) => name === "FineModule")?.status).toBe(
 		"ready",
 	);
@@ -254,6 +257,10 @@ ${route("Home").replace("@Get", "@RequireAuthentication() @UseGuards(Gate) @Get"
 			message: expect.stringContaining("whose type is any"),
 		},
 	);
+	// A cast changes nothing of what it holds: 1 lets in on v4 alone.
+	expect(
+		found("return (context.principal as any).details.isStaff as boolean;"),
+	).toMatchObject([{ rule: "express-guard" }]);
 	expect(
 		found("return (context.principal as any).details.isStaff === true;"),
 	).toEqual([]);

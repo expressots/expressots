@@ -307,7 +307,8 @@ More that v5 would do without a word is named:
   package, blocks and says what to look for in it.
 - A v4 name in a helper blocks the modules that use it, as does `lock(MyController)`
   where `lock()` calls `RequireRoles()`. So does a guard that returns `any`: v5 lets in
-  for whatever is truthy, also for an object that says no.
+  for `true` alone, and v4 also did for `1` or a `GuardResult` that allows. Return
+  `details.isStaff === true`.
 - `env-order` names each line that reads `process.env` while its file is loaded, as
   `const IS_STRICT = process.env.STRICT !== "no"`. v4 ran it before `loadEnvSync()`,
   v5 after, so it now sees `.env`. `process["env"]` and an import of `node:process`
