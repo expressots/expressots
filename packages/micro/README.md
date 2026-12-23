@@ -239,7 +239,6 @@ On SIGTERM and SIGINT, `serve()` stops accepting requests, finishes those in pro
 **`serve()` on Bun and Deno:** the behaviour and middleware suites, and `serve()`'s own (bodies, streaming, limits, `fallback`, signals), run on Bun 1.5.0 and Deno 2.9.9 through their `node:http`. What differs there:
 
 - Bun: a signal to an idle server may still print that it finishes requests in progress; it stops at once all the same.
-- Deno: `fetch(request)` with the request a handler was given fails, as on Node, but the error does not say to pass `request.clone()`.
 
 `toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.
 

@@ -17,8 +17,6 @@ export const SKIPS = {
       "WebSocketPair exists on Cloudflare Workers only.",
   },
   deno: {
-    "say what to do instead when the request goes to fetch() as it is":
-      "Deno's fetch() refuses the light request, as Node's does, in words src/node/light.ts does not know, so the error does not name the fix.",
     "behave as the real ones do: append after an empty value":
       'Deno drops an empty first value when its Headers are iterated: "" then "b" gives "b", where the Fetch standard and Deno\'s own get() give ", b".',
     "hold the same after any sequence of calls, wherever the response becomes a real one":
