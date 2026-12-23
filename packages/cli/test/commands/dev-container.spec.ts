@@ -83,7 +83,8 @@ describe("dev --container", () => {
 	describe("when a development file is missing", () => {
 		const read = (name: string) =>
 			fs.readFileSync(path.join(project, name), "utf8");
-		const exists = (name: string) => fs.existsSync(path.join(project, name));
+		const exists = (name: string) =>
+			fs.existsSync(path.join(project, name));
 
 		beforeEach(() => {
 			fs.writeFileSync(
@@ -160,12 +161,14 @@ describe("dev --container", () => {
 			expect(read("package.json")).toBe(manifest);
 			expect(read("docker-setup.js")).toBe("// my setup");
 			expect(output).toContain("Kept docker-setup.js");
-			expect(output).toContain("node docker-setup.js");
 		});
 	});
 
 	it("fails and starts nothing when docker-setup.js fails", () => {
-		fs.writeFileSync(path.join(project, "package.docker.json"), "{}");
+		fs.writeFileSync(
+			path.join(project, "package.json"),
+			'{ "dependencies": { "lib": "file:../lib-1.0.0.tgz" } }',
+		);
 		fs.writeFileSync(
 			path.join(project, "docker-setup.js"),
 			"process.exit(7);",
@@ -177,6 +180,112 @@ describe("dev --container", () => {
 		expect(status).toBe(1);
 		expect(output).toContain("node docker-setup.js");
 		expect(commands()).toEqual([]);
+	});
+
+	describe("in a project with local packages", () => {
+		const put = (name: string, content: string) =>
+			fs.writeFileSync(path.join(project, name), content);
+		const depends = (group: string, version: string) =>
+			put(
+				"package.json",
+				JSON.stringify({ name: "my-app", [group]: { lib: version } }),
+			);
+		/** Whether the script ran before Compose started. */
+		const ranFirst = () => {
+			const up = programs.calls().find(({ args }) => args.includes("up"));
+			return fs.existsSync(path.join(project, "ran")) && up !== undefined;
+		};
+		const SCRIPT = `require("fs").writeFileSync("ran", "");
+require("fs").writeFileSync("package.docker.json", "{}");`;
+
+		beforeEach(() => {
+			// Compose finds no package.docker.json when it comes first.
+			programs.add(
+				"docker",
+				`if (args.includes("up") && !require("fs").existsSync("package.docker.json")) process.exit(9);`,
+			);
+		});
+
+		it("the first start needs nothing by hand", () => {
+			fs.writeFileSync(path.join(root, "lib-1.0.0.tgz"), "the package");
+			depends("dependencies", "file:../lib-1.0.0.tgz");
+			put("expressots.config.ts", "export default {};\n");
+			fs.rmSync(composeFile);
+			fs.rmSync(path.join(project, "Dockerfile.development"));
+
+			const { status, output } = dev("-cd");
+
+			expect(output).toContain("Created docker-setup.js");
+			expect(status).toBe(0);
+			expect(
+				JSON.parse(
+					fs.readFileSync(
+						path.join(project, "package.docker.json"),
+						"utf8",
+					),
+				).dependencies,
+			).toEqual({ lib: "file:.docker-deps/lib-1.0.0.tgz" });
+			expect(
+				fs.readFileSync(
+					path.join(project, ".docker-deps", "lib-1.0.0.tgz"),
+					"utf8",
+				),
+			).toBe("the package");
+			expect(commands()).toHaveLength(1);
+		});
+
+		it.each([
+			["dependencies", "file:../lib.tgz"],
+			["devDependencies", "link:../lib"],
+		])("runs a kept script for %s: %s", (group, version) => {
+			depends(group, version);
+			put("docker-setup.js", SCRIPT);
+
+			expect(dev("-cd").status).toBe(0);
+
+			expect(ranFirst()).toBe(true);
+		});
+
+		it("does not run it again once it has made its files", () => {
+			depends("dependencies", "file:../lib.tgz");
+			put("docker-setup.js", SCRIPT);
+			put("package.docker.json", "{}");
+			fs.mkdirSync(path.join(project, ".docker-deps"));
+			put(path.join(".docker-deps", "lib.tgz"), "");
+
+			expect(dev("-cd").status).toBe(0);
+
+			expect(ranFirst()).toBe(false);
+		});
+
+		it("runs no script of a project without local packages", () => {
+			depends("dependencies", "^1.0.0");
+			put("docker-setup.js", SCRIPT);
+			put("package.docker.json", "{}");
+
+			expect(dev("-cd").status).toBe(0);
+
+			expect(ranFirst()).toBe(false);
+		});
+
+		// Windows lets only some accounts make links.
+		(process.platform === "win32" ? it.skip : it)(
+			"runs no script from outside the project's folder",
+			() => {
+				depends("dependencies", "file:../lib.tgz");
+				fs.writeFileSync(path.join(root, "other.js"), SCRIPT);
+				fs.symlinkSync(
+					path.join(root, "other.js"),
+					path.join(project, "docker-setup.js"),
+				);
+				put("package.docker.json", "{}");
+
+				const { output } = dev("-cd");
+
+				expect(ranFirst()).toBe(false);
+				expect(output).toContain("leads out of the project");
+			},
+		);
 	});
 
 	it("names the commands of this CLI to see the logs and to stop", () => {

@@ -64,10 +64,45 @@ describe("container-dev", () => {
 
 			expect(status).toBe(1);
 			expect(output).toContain(`${DEV_FILE} not found`);
-			expect(output).toContain("expressots containerize docker");
+			expect(output).toContain(
+				"expressots containerize compose development\n",
+			);
 			expect(programs.calls()).toEqual([]);
 		},
 	);
+
+	it("the command it names creates what is missing, and nothing else", () => {
+		fs.rmSync(composeFile);
+		const mine = ["Dockerfile.development", ".dockerignore"];
+		for (const name of ["package.json", ...mine])
+			fs.writeFileSync(path.join(project, name), "{}");
+		const config = "expressots.config.ts";
+		fs.writeFileSync(path.join(project, config), "export default {};\n");
+		programs.add("docker");
+		const [, command] =
+			/^ {2}expressots (.+)$/m.exec(run("start", "-c").output) ?? [];
+
+		expect(programs.cli(project, ...command.split(" ")).status).toBe(0);
+
+		expect(fs.readdirSync(project).sort()).toEqual(
+			["package.json", config, ...mine, DEV_FILE].sort(),
+		);
+		for (const name of mine)
+			expect(fs.readFileSync(path.join(project, name), "utf8")).toBe(
+				"{}",
+			);
+		expect(run("start", "-cd").status).toBe(0);
+	});
+
+	it.each([
+		["docker-compose.yml", "expressots containerize compose production\n"],
+		["mine.yml", "See if --compose-file names the right file"],
+	])("the fix for a missing --compose-file %s", (name, fix) => {
+		const { status, output } = run("logs", "--compose-file", name);
+
+		expect(status).toBe(1);
+		expect(output).toContain(fix);
+	});
 
 	it("fails and starts nothing when Docker is not running", () => {
 		programs.add("docker", `if (line === "info") process.exit(1);`);

@@ -100,6 +100,13 @@ const containerize = (): CommandModule<CommandModuleArgs, any> => {
 				default: false,
 			});
 
+			yargs.option("force", {
+				describe:
+					"Write files that exist again, and lose the changes in them",
+				type: "boolean",
+				default: false,
+			});
+
 			return yargs;
 		},
 		handler: async ({
@@ -113,6 +120,7 @@ const containerize = (): CommandModule<CommandModuleArgs, any> => {
 			ciStrategy,
 			includeSecurityScans,
 			includeE2e,
+			force,
 		}) => {
 			await containerizeProject({
 				target,
@@ -125,6 +133,7 @@ const containerize = (): CommandModule<CommandModuleArgs, any> => {
 				ciStrategy,
 				includeSecurityScans,
 				includeE2E: includeE2e,
+				force,
 			});
 		},
 	};

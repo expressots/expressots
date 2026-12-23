@@ -1,5 +1,3 @@
-import fs from "fs";
-import path from "path";
 import chalk from "chalk";
 import { stdout } from "process";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
@@ -8,6 +6,7 @@ import {
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
+import { writeProjectFile, type WrittenFile } from "./write-file";
 
 export type CIPlatform =
 	| "github"
@@ -32,9 +31,8 @@ export type CIStrategy = "basic" | "comprehensive" | "security-focused";
  *
  * On GitHub Actions both files coexist (`ci.yml` + `cd-docker.yml`).
  * Other platforms (GitLab, CircleCI, Jenkins, Bitbucket, Azure)
- * only support a single canonical config file, so running both
- * generators against those platforms would overwrite each other —
- * we print a warning when that happens.
+ * only support a single canonical config file, which both generators
+ * write: we print a warning for them.
  */
 
 type GeneratorOptions = {
@@ -44,84 +42,74 @@ type GeneratorOptions = {
 	ciStrategy?: CIStrategy;
 	includeSecurityScans?: boolean;
 	includeE2E?: boolean;
+	/** Write files that exist again. */
+	force?: boolean;
 	[key: string]: any;
+};
+
+const PLATFORMS: Record<
+	Exclude<CIPlatform, "all">,
+	{
+		file: string;
+		content: (
+			options: GeneratorOptions,
+			analysis?: ProjectAnalysis,
+		) => string;
+	}
+> = {
+	// File name `cd-docker.yml` makes the CD intent explicit and
+	// avoids visual clash with `cicd init`'s `ci.yml`.
+	github: {
+		file: ".github/workflows/cd-docker.yml",
+		content: generateGitHubActionsWorkflow,
+	},
+	gitlab: { file: ".gitlab-ci.yml", content: generateGitLabCIConfig },
+	circleci: {
+		file: ".circleci/config.yml",
+		content: generateCircleCIConfig,
+	},
+	jenkins: { file: "Jenkinsfile", content: generateJenkinsfileConfig },
+	bitbucket: {
+		file: "bitbucket-pipelines.yml",
+		content: generateBitbucketPipelinesConfig,
+	},
+	azure: {
+		file: "azure-pipelines.yml",
+		content: generateAzureDevOpsConfig,
+	},
 };
 
 export async function generateCIConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
-): Promise<void> {
-	const cwd = process.cwd();
+): Promise<Array<WrittenFile>> {
 	const platform = options.ciPlatform || "github";
-	const strategy = options.ciStrategy || "comprehensive";
 
 	printSection(`📝 Generating CI/CD configuration for ${platform}`);
 
-	if (platform === "all") {
-		await generateAllPlatforms(cwd, options, analysis);
-	} else {
-		await generatePlatformConfig(cwd, platform, options, analysis);
+	const platforms =
+		platform === "all"
+			? (Object.keys(PLATFORMS) as Array<keyof typeof PLATFORMS>)
+			: [platform];
+	const files: Array<WrittenFile> = [];
+	for (const each of platforms) {
+		if (each !== "github") printSinglePipelinePlatformWarning(each);
+		const { file, content } = PLATFORMS[each];
+		files.push(
+			await writeProjectFile(file, () => content(options, analysis), {
+				force: options.force,
+				uses: ["Dockerfile"],
+			}),
+		);
 	}
-}
-
-async function generateAllPlatforms(
-	cwd: string,
-	options: GeneratorOptions,
-	analysis?: ProjectAnalysis,
-): Promise<void> {
-	const platforms: CIPlatform[] = [
-		"github",
-		"gitlab",
-		"circleci",
-		"jenkins",
-		"bitbucket",
-		"azure",
-	];
-
-	for (const platform of platforms) {
-		await generatePlatformConfig(cwd, platform, options, analysis);
-	}
-
-	printBullet(chalk.green(`✓ Generated CI/CD configs for all platforms`));
-}
-
-async function generatePlatformConfig(
-	cwd: string,
-	platform: CIPlatform,
-	options: GeneratorOptions,
-	analysis?: ProjectAnalysis,
-): Promise<void> {
-	if (platform !== "github") {
-		printSinglePipelinePlatformWarning(platform);
-	}
-	switch (platform) {
-		case "github":
-			await generateGitHubActions(cwd, options, analysis);
-			break;
-		case "gitlab":
-			await generateGitLabCI(cwd, options, analysis);
-			break;
-		case "circleci":
-			await generateCircleCI(cwd, options, analysis);
-			break;
-		case "jenkins":
-			await generateJenkinsfile(cwd, options, analysis);
-			break;
-		case "bitbucket":
-			await generateBitbucketPipelines(cwd, options, analysis);
-			break;
-		case "azure":
-			await generateAzureDevOps(cwd, options, analysis);
-			break;
-	}
+	return files;
 }
 
 /**
  * Warn the user that, unlike GitHub Actions (which can host any
  * number of workflow files side-by-side), this platform only
- * supports a single canonical pipeline config — so the file we are
- * about to write would overwrite anything `expressots cicd init`
- * already produced for the same platform.
+ * supports a single canonical pipeline config, which
+ * `expressots cicd init` writes too.
  */
 function printSinglePipelinePlatformWarning(platform: CIPlatform): void {
 	stdout.write("\n");
@@ -131,41 +119,13 @@ function printSinglePipelinePlatformWarning(platform: CIPlatform): void {
 	);
 	printBullet(
 		chalk.gray(
-			"The CD-focused output below will overwrite anything previously",
-		),
-	);
-	printBullet(
-		chalk.gray(
-			"generated by `expressots cicd init`. For non-GitHub platforms",
-		),
-	);
-	printBullet(
-		chalk.gray(
-			"prefer `cicd init` (which already includes Docker build/push/deploy).",
+			"`expressots cicd init` writes the same file. Prefer it here: it has Docker build/push/deploy too.",
 		),
 	);
 	stdout.write("\n");
 }
 
 // ==================== GITHUB ACTIONS ====================
-
-async function generateGitHubActions(
-	cwd: string,
-	options: GeneratorOptions,
-	analysis?: ProjectAnalysis,
-): Promise<void> {
-	const githubDir = path.join(cwd, ".github", "workflows");
-
-	if (!fs.existsSync(githubDir)) {
-		fs.mkdirSync(githubDir, { recursive: true });
-	}
-
-	const workflow = generateGitHubActionsWorkflow(options, analysis);
-	// File name `cd-docker.yml` makes the CD intent explicit and
-	// avoids visual clash with `cicd init`'s `ci.yml`.
-	fs.writeFileSync(path.join(githubDir, "cd-docker.yml"), workflow, "utf-8");
-	printBullet(chalk.green(`✓ Created .github/workflows/cd-docker.yml`));
-}
 
 function generateGitHubActionsWorkflow(
 	options: GeneratorOptions,
@@ -424,16 +384,6 @@ jobs:
 
 // ==================== GITLAB CI ====================
 
-async function generateGitLabCI(
-	cwd: string,
-	options: GeneratorOptions,
-	analysis?: ProjectAnalysis,
-): Promise<void> {
-	const workflow = generateGitLabCIConfig(options, analysis);
-	fs.writeFileSync(path.join(cwd, ".gitlab-ci.yml"), workflow, "utf-8");
-	printBullet(chalk.green(`✓ Created .gitlab-ci.yml`));
-}
-
 function generateGitLabCIConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
@@ -550,22 +500,6 @@ deploy:
 
 // ==================== CIRCLECI ====================
 
-async function generateCircleCI(
-	cwd: string,
-	options: GeneratorOptions,
-	analysis?: ProjectAnalysis,
-): Promise<void> {
-	const circleCIDir = path.join(cwd, ".circleci");
-
-	if (!fs.existsSync(circleCIDir)) {
-		fs.mkdirSync(circleCIDir, { recursive: true });
-	}
-
-	const config = generateCircleCIConfig(options, analysis);
-	fs.writeFileSync(path.join(circleCIDir, "config.yml"), config, "utf-8");
-	printBullet(chalk.green(`✓ Created .circleci/config.yml`));
-}
-
 function generateCircleCIConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
@@ -665,16 +599,6 @@ workflows:
 }
 
 // ==================== JENKINS ====================
-
-async function generateJenkinsfile(
-	cwd: string,
-	options: GeneratorOptions,
-	analysis?: ProjectAnalysis,
-): Promise<void> {
-	const config = generateJenkinsfileConfig(options, analysis);
-	fs.writeFileSync(path.join(cwd, "Jenkinsfile"), config, "utf-8");
-	printBullet(chalk.green(`✓ Created Jenkinsfile`));
-}
 
 function generateJenkinsfileConfig(
 	options: GeneratorOptions,
@@ -794,20 +718,6 @@ pipeline {
 
 // ==================== BITBUCKET PIPELINES ====================
 
-async function generateBitbucketPipelines(
-	cwd: string,
-	options: GeneratorOptions,
-	analysis?: ProjectAnalysis,
-): Promise<void> {
-	const config = generateBitbucketPipelinesConfig(options, analysis);
-	fs.writeFileSync(
-		path.join(cwd, "bitbucket-pipelines.yml"),
-		config,
-		"utf-8",
-	);
-	printBullet(chalk.green(`✓ Created bitbucket-pipelines.yml`));
-}
-
 function generateBitbucketPipelinesConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
@@ -887,16 +797,6 @@ pipelines:
 }
 
 // ==================== AZURE DEVOPS ====================
-
-async function generateAzureDevOps(
-	cwd: string,
-	options: GeneratorOptions,
-	analysis?: ProjectAnalysis,
-): Promise<void> {
-	const config = generateAzureDevOpsConfig(options, analysis);
-	fs.writeFileSync(path.join(cwd, "azure-pipelines.yml"), config, "utf-8");
-	printBullet(chalk.green(`✓ Created azure-pipelines.yml`));
-}
 
 function generateAzureDevOpsConfig(
 	options: GeneratorOptions,

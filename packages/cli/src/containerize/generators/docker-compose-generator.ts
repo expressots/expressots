@@ -11,37 +11,33 @@ import {
 	type BootstrapConfig,
 } from "../analyzers/bootstrap-analyzer";
 import { printSection } from "../../utils/cli-ui";
-import { keepsFile, writeGenerated } from "./write-file";
+import { writeProjectFile, type WrittenFile } from "./write-file";
 
 type GeneratorOptions = {
 	environment: string;
 	preset: string;
-	/** Create the files of `environment` that are missing, and replace none. */
-	onlyMissing?: boolean;
+	/** Write files that exist again. */
+	force?: boolean;
 	[key: string]: any;
 };
 
 export async function generateDockerCompose(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
-): Promise<void> {
+): Promise<Array<WrittenFile>> {
 	printSection(`📝 Generating docker-compose.yml`);
 
-	// Always generate production docker-compose.yml plus environment-specific if needed
 	const environments =
 		options.environment === "all"
 			? ["development", "production"]
-			: options.environment === "development" && !options.onlyMissing
-				? ["development", "production"] // Also generate production compose
-				: [options.environment];
+			: [options.environment];
+	const files: Array<WrittenFile> = [];
 
 	for (const env of environments) {
 		const filename =
 			env === "production"
 				? "docker-compose.yml"
 				: `docker-compose.${env}.yml`;
-		if (keepsFile(filename, options.onlyMissing)) continue;
-
 		const templateType =
 			env === "production" ? "compose" : "compose-development";
 		// Derive PM-aware vars from the project analysis so any
@@ -52,15 +48,31 @@ export async function generateDockerCompose(
 			"dist/src/main.js",
 		);
 
-		// Try remote template, fall back to embedded
-		const result = await loadDockerTemplate(templateType, vars, () =>
-			generateDockerComposeContent(env, analysis),
+		files.push(
+			await writeProjectFile(
+				filename,
+				async () => {
+					// Try remote template, fall back to embedded
+					const result = await loadDockerTemplate(
+						templateType,
+						vars,
+						() => generateDockerComposeContent(env, analysis),
+					);
+					logTemplateSource(`docker-compose.${env}`, result.source);
+					return result.content;
+				},
+				{ force: options.force, uses: [dockerfileOf(env)] },
+			),
 		);
-
-		logTemplateSource(`docker-compose.${env}`, result.source);
-
-		writeGenerated(filename, result.content, options.onlyMissing);
 	}
+	return files;
+}
+
+/** The Dockerfile that the compose file of an environment builds. */
+function dockerfileOf(environment: string): string {
+	return environment === "development"
+		? "Dockerfile.development"
+		: "Dockerfile";
 }
 
 function generateDockerComposeContent(
@@ -121,7 +133,6 @@ function generateAppService(
 	bootstrapConfig?: BootstrapConfig,
 ): string {
 	const isDev = environment === "development";
-	const dockerfile = isDev ? "Dockerfile.development" : "Dockerfile";
 
 	// Check if we should use env_file
 	const useEnvFile = bootstrapConfig && shouldCopyEnvFiles(bootstrapConfig);
@@ -134,7 +145,7 @@ function generateAppService(
 	let service = `  app:
     build:
       context: .
-      dockerfile: ${dockerfile}
+      dockerfile: ${dockerfileOf(environment)}
     container_name: expressots-app-${environment}
     ports:
       - "${port}:${port}"${isDev ? `\n      - "9229:9229"  # Debug port` : ""}`;

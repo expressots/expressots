@@ -28,7 +28,10 @@ jest.mock("../../src/containerize/generators/template-loader", () => {
 	};
 });
 
-import { generateDockerfiles } from "../../src/containerize/generators/dockerfile-generator";
+import {
+	addDockerScripts,
+	generateDockerfiles,
+} from "../../src/containerize/generators/dockerfile-generator";
 import type { ProjectAnalysis } from "../../src/containerize/analyzers/project-analyzer";
 
 let tmpDir: string;
@@ -237,7 +240,7 @@ describe("generateDockerfiles — environment handling", () => {
 		expect(dev).not.toMatch(/AS builder/);
 	});
 
-	test("environment=development also writes a production Dockerfile", async () => {
+	test("environment=development writes no production Dockerfile", async () => {
 		await generateDockerfiles(
 			{ environment: "development", preset: "standard" },
 			makeAnalysis(),
@@ -246,7 +249,7 @@ describe("generateDockerfiles — environment handling", () => {
 		expect(fs.existsSync(path.join(tmpDir, "Dockerfile.development"))).toBe(
 			true,
 		);
-		expect(fs.existsSync(path.join(tmpDir, "Dockerfile"))).toBe(true);
+		expect(fs.existsSync(path.join(tmpDir, "Dockerfile"))).toBe(false);
 	});
 });
 
@@ -273,6 +276,7 @@ describe("generateDockerfiles — auxiliary outputs", () => {
 				localDependencyPaths: ["./libs/shared"],
 			}),
 		);
+		addDockerScripts("pnpm");
 
 		const pkg = JSON.parse(
 			fs.readFileSync(path.join(tmpDir, "package.json"), "utf-8"),

@@ -14,13 +14,13 @@ import {
 	shouldCopyEnvFiles,
 	getEnvFileForEnvironment,
 } from "../analyzers/bootstrap-analyzer";
-import { keepsFile, writeGenerated } from "./write-file";
+import { writeProjectFile, type WrittenFile } from "./write-file";
 
 type GeneratorOptions = {
 	environment: string;
 	preset: string;
-	/** Create the files of `environment` that are missing, and replace none. */
-	onlyMissing?: boolean;
+	/** Write files that exist again. */
+	force?: boolean;
 	[key: string]: any;
 };
 
@@ -82,7 +82,7 @@ function detectEntryPoint(cwd: string): string {
 export async function generateDockerfiles(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
-): Promise<void> {
+): Promise<Array<WrittenFile>> {
 	const cwd = process.cwd();
 	const preset = getPresetConfig(options.preset);
 	const entryPoint = detectEntryPoint(cwd);
@@ -91,20 +91,23 @@ export async function generateDockerfiles(
 		`📝 Generating Dockerfile${options.environment !== "all" ? `.${options.environment}` : "s"}`,
 	);
 
-	// Always generate production Dockerfile (as "Dockerfile")
-	// Plus environment-specific if requested
+	// The pipeline builds `Dockerfile`, and Kubernetes runs its image: beside
+	// them, development needs it too.
+	const needsProduction =
+		options.environment === "development" &&
+		(options.includeCi ||
+			options.target === "kubernetes" ||
+			options.target === "k8s");
 	const environments =
-		options.environment === "all"
+		options.environment === "all" || needsProduction
 			? ["development", "production"]
-			: options.environment === "development" && !options.onlyMissing
-				? ["development", "production"] // Also generate production Dockerfile
-				: [options.environment];
+			: [options.environment];
+	const { force } = options;
+	const files: Array<WrittenFile> = [];
 
 	for (const env of environments) {
 		const filename =
 			env === "production" ? "Dockerfile" : `Dockerfile.${env}`;
-		if (keepsFile(filename, options.onlyMissing)) continue;
-
 		// `staging` is a production-like environment (multi-stage
 		// build, prune dev deps, no source-mount expected) but with a
 		// distinct `NODE_ENV`, so it picks the production template.
@@ -117,54 +120,51 @@ export async function generateDockerfiles(
 			environment: env,
 		});
 
-		const result = await loadDockerTemplate(templateType, vars, () =>
-			generateDockerfileContent(env, preset, analysis, entryPoint),
+		files.push(
+			await writeProjectFile(
+				filename,
+				async () => {
+					const result = await loadDockerTemplate(
+						templateType,
+						vars,
+						() =>
+							generateDockerfileContent(
+								env,
+								preset,
+								analysis,
+								entryPoint,
+							),
+					);
+					logTemplateSource(`Dockerfile.${env}`, result.source);
+					return result.content;
+				},
+				{ force, uses: [".dockerignore", "docker-setup.js"] },
+			),
 		);
-
-		logTemplateSource(`Dockerfile.${env}`, result.source);
-
-		writeGenerated(filename, result.content, options.onlyMissing);
 	}
 
-	// Generate .dockerignore
-	if (!keepsFile(".dockerignore", options.onlyMissing)) {
-		writeGenerated(
+	files.push(
+		await writeProjectFile(
 			".dockerignore",
-			generateDockerignoreContent(analysis),
-			options.onlyMissing,
-		);
-	}
+			() => generateDockerignoreContent(analysis),
+			{ force },
+		),
+	);
 
 	// Generate helper script for local dependencies ONLY if needed
 	// This is a temporary solution for unpublished packages
 	if (analysis?.hasLocalDependencies) {
-		if (!keepsFile("docker-setup.js", options.onlyMissing)) {
-			writeGenerated(
+		files.push(
+			await writeProjectFile(
 				"docker-setup.js",
-				generateDockerSetupScriptNode(
-					analysis.localDependencyPaths,
-					analysis.packageManager ?? "npm",
-				),
-				options.onlyMissing,
-				" (for local dependencies)",
-			);
-		}
-
-		// Also update package.json with docker:setup script using the
-		// detected package manager so the generated `docker:build`
-		// composite script works for pnpm/yarn/bun users too.
-		if (options.onlyMissing) {
-			// package.json is the developer's, so it gets no script.
-			printBullet("Run it before the first build: node docker-setup.js");
-		} else {
-			updatePackageJsonWithDockerScript(
-				cwd,
-				analysis?.packageManager ?? "npm",
-			);
-			printBullet(
-				chalk.green(`✓ Updated package.json with docker:setup script`),
-			);
-		}
+				() =>
+					generateDockerSetupScriptNode(
+						analysis.localDependencyPaths,
+						analysis.packageManager ?? "npm",
+					),
+				{ force, note: " (for local dependencies)" },
+			),
+		);
 
 		stdout.write("\n");
 		printWarning(
@@ -172,6 +172,7 @@ export async function generateDockerfiles(
 			"containerize",
 		);
 	}
+	return files;
 }
 
 /**
@@ -1141,36 +1142,66 @@ if (Object.keys(overrides).length > 0) {
 fs.writeFileSync('package.docker.json', JSON.stringify(pkg, null, 2) + '\\n', 'utf-8');
 
 console.log('Local dependencies setup complete.');
-console.log('   You can now run: docker build -t myapp .');
 `;
 }
 
-function updatePackageJsonWithDockerScript(
-	cwd: string,
-	packageManager: string = "npm",
-): void {
-	const packageJsonPath = path.join(cwd, "package.json");
-	const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
+/**
+ * Add the scripts of a project with local packages to its package.json. One
+ * that exists with another command stays, unless `force`.
+ */
+export function addDockerScripts(
+	packageManager: string,
+	force?: boolean,
+): Array<WrittenFile> {
+	const file = path.join(process.cwd(), "package.json");
+	const text = fs.readFileSync(file, "utf-8");
+	const packageJson = JSON.parse(text);
 
-	if (!packageJson.scripts) {
-		packageJson.scripts = {};
+	const wanted: Record<string, string> = {
+		"docker:setup": "node docker-setup.js",
+	};
+	// These are for the production image.
+	if (fs.existsSync(path.join(process.cwd(), "Dockerfile"))) {
+		const imageName =
+			packageJson.name?.replace(/[^a-z0-9-]/gi, "-").toLowerCase() ||
+			"expressots-app";
+		const setup = getRunScriptShellInvocation(
+			packageManager,
+			"docker:setup",
+		);
+		wanted["docker:build"] = `${setup} && docker build -t ${imageName} .`;
+		wanted["docker:run"] = `docker run -p 3000:3000 ${imageName}`;
 	}
 
-	const imageName =
-		packageJson.name?.replace(/[^a-z0-9-]/gi, "-").toLowerCase() ||
-		"expressots-app";
-	const setupInvocation = getRunScriptShellInvocation(
-		packageManager,
-		"docker:setup",
-	);
-	packageJson.scripts["docker:setup"] = "node docker-setup.js";
-	packageJson.scripts["docker:build"] =
-		`${setupInvocation} && docker build -t ${imageName} .`;
-	packageJson.scripts["docker:run"] = `docker run -p 3000:3000 ${imageName}`;
+	const scripts = (packageJson.scripts ??= {});
+	const changes: Array<WrittenFile> = [];
+	for (const [script, command] of Object.entries(wanted)) {
+		const exists = scripts[script] !== undefined;
+		if (scripts[script] === command) continue;
 
-	fs.writeFileSync(
-		packageJsonPath,
-		JSON.stringify(packageJson, null, 2) + "\n",
-		"utf-8",
-	);
+		const name = `package.json script ${script}`;
+		if (exists && !force) {
+			printBullet(chalk.gray(`Kept ${name}, which exists`));
+			changes.push({ name, result: "kept" });
+			continue;
+		}
+		scripts[script] = command;
+		printBullet(
+			chalk.green(`✓ ${exists ? "Replaced" : "Created"} ${name}`),
+		);
+		changes.push({ name, result: exists ? "replaced" : "created" });
+	}
+
+	if (changes.some(({ result }) => result !== "kept")) {
+		// The rest of the file stays as it is formatted.
+		const indent = /^[ \t]+(?=")/m.exec(text)?.[0] ?? 2;
+		const end = /\s*$/.exec(text)![0];
+		const json = JSON.stringify(packageJson, null, indent) + end;
+		fs.writeFileSync(
+			file,
+			text.includes("\r\n") ? json.replace(/\r?\n/g, "\r\n") : json,
+			"utf-8",
+		);
+	}
+	return changes;
 }

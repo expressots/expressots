@@ -3,32 +3,48 @@ import path from "path";
 import chalk from "chalk";
 import { printBullet } from "../../utils/cli-ui";
 
-/**
- * Whether a file stays as it is: with `onlyMissing`, one that exists does.
- * It is asked before the content is made, and says what is kept.
- */
-export function keepsFile(name: string, onlyMissing?: boolean): boolean {
-	const file = path.join(process.cwd(), name);
-	if (
-		!onlyMissing ||
-		!fs.statSync(file, { throwIfNoEntry: false })?.isFile()
-	) {
-		return false;
-	}
-	printBullet(chalk.gray(`Kept ${name}, which exists`));
-	return true;
+/** What became of one file of the project. */
+export interface WrittenFile {
+	/** Its path in the project, with `/`. */
+	name: string;
+	result: "created" | "replaced" | "kept";
+	/** Files it has to agree with, as a compose file with its Dockerfile. */
+	uses?: Array<string>;
 }
 
-/** Write a generated file. With `onlyMissing` it fails rather than replace one. */
-export function writeGenerated(
+/**
+ * Write a file of the project, and say so. One that exists stays as it is,
+ * whatever is in it, unless `force`. `content` is asked for only to write.
+ */
+export async function writeProjectFile(
 	name: string,
-	content: string,
-	onlyMissing?: boolean,
-	note = "",
-): void {
-	fs.writeFileSync(path.join(process.cwd(), name), content, {
+	content: () => string | Promise<string>,
+	{
+		force,
+		uses,
+		note = "",
+	}: { force?: boolean; uses?: Array<string>; note?: string } = {},
+): Promise<WrittenFile> {
+	const file = path.join(process.cwd(), name);
+	// A link counts as a file, also one that leads nowhere. A folder does not:
+	// writing fails, and says why.
+	const found = fs.lstatSync(file, { throwIfNoEntry: false });
+	const exists = found !== undefined && !found.isDirectory();
+	if (exists && !force) {
+		printBullet(chalk.gray(`Kept ${name}, which exists`));
+		return { name, result: "kept", uses };
+	}
+
+	const text = await content();
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	// "wx" fails rather than replace a file that came in the meantime.
+	fs.writeFileSync(file, text, {
 		encoding: "utf-8",
-		flag: onlyMissing ? "wx" : "w",
+		flag: force ? "w" : "wx",
 	});
-	printBullet(chalk.green(`✓ Created ${name}${note}`));
+	const result = exists ? "replaced" : "created";
+	printBullet(
+		chalk.green(`✓ ${exists ? "Replaced" : "Created"} ${name}${note}`),
+	);
+	return { name, result, uses };
 }
