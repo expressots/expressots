@@ -13,10 +13,17 @@
 import chalk from "chalk";
 import type { CommandModule } from "yargs";
 import { existsSync } from "fs";
-import { dirname, join, relative } from "path";
+import { dirname, isAbsolute, join, relative, resolve } from "path";
 import Compiler from "../utils/compiler";
 import { RUNTIMES, RUNTIME_ENV, resolveRuntime } from "../utils/runtime";
 import { runCheck, supportsCheckRuns, type CheckOutcome } from "./run-check";
+import {
+	findControllers,
+	unlistedControllers,
+	unlistedWarning,
+	type CheckWarning,
+	type SourceController,
+} from "./unlisted";
 
 interface CheckCommandOptions {
 	json?: boolean;
@@ -31,18 +38,25 @@ export type V5LoadMode = "check" | "inspect" | "openapi";
 /** Where a v5 project's application is created, unless --app says otherwise. */
 export const DEFAULT_V5_APP = "app";
 
-/**
- * The project's `.env`, relative to `cwd`, or `undefined` without one. It
- * is the one beside `expressots.config.ts`, at `cwd` or above: package
- * scripts such as `dev` run there, wherever they are called from.
- */
-function projectEnvFile(cwd: string): string | undefined {
+/** The folder of `expressots.config.ts`: `cwd` or one above it. */
+function projectRoot(cwd: string): string | undefined {
 	let root = cwd;
 	while (!existsSync(join(root, "expressots.config.ts"))) {
 		const parent = dirname(root);
 		if (parent === root) return undefined;
 		root = parent;
 	}
+	return root;
+}
+
+/**
+ * The project's `.env`, relative to `cwd`, or `undefined` without one. It
+ * is the one beside `expressots.config.ts`: package scripts such as `dev`
+ * run there, wherever they are called from.
+ */
+function projectEnvFile(cwd: string): string | undefined {
+	const root = projectRoot(cwd);
+	if (!root) return undefined;
 	const file = join(root, ".env");
 	return existsSync(file) ? relative(cwd, file) : undefined;
 }
@@ -131,21 +145,74 @@ export async function loadV5App(
 		app?: string;
 		showOutput: boolean;
 	},
+	/** Work of the CLI's own, done while the application loads. */
+	meanwhile?: (sourceRoot: string, appFile: string) => void,
 ): Promise<CheckOutcome> {
 	const { sourceRoot } = await Compiler.loadConfig();
 	const runtime = resolveRuntime(options.runtime);
-	const { command, args } = buildV5LoadCommand(
-		runtime,
-		v5AppFile(sourceRoot, options.app),
-		mode,
-	);
-	return runCheck({
+	const appFile = v5AppFile(sourceRoot, options.app);
+	const { command, args } = buildV5LoadCommand(runtime, appFile, mode);
+	const outcome = runCheck({
 		command,
 		args,
 		cwd: process.cwd(),
 		timeoutMs: (options.timeout ?? DEFAULT_TIMEOUT_SECONDS) * 1000,
 		showOutput: options.showOutput,
 	});
+	meanwhile?.(sourceRoot, appFile);
+	return outcome;
+}
+
+/**
+ * Load a v5 application, and compare the controllers it lists with those in
+ * the source files: under `sourceRoot`, or beside an app file kept elsewhere.
+ */
+async function checkV5(options: CheckCommandOptions): Promise<CheckOutcome> {
+	const cwd = process.cwd();
+	let inSource: Array<SourceController> = [];
+	let unread: string | undefined;
+	const { listed, ...outcome } = await loadV5App(
+		"check",
+		{ ...options, showOutput: !options.json },
+		(sourceRoot, appFile) => {
+			const root = projectRoot(cwd) ?? cwd;
+			const sources = resolve(root, sourceRoot);
+			const app = resolve(cwd, appFile);
+			const path = relative(sources, app);
+			const isInside = !path.startsWith("..") && !isAbsolute(path);
+			try {
+				inSource = findControllers(
+					isInside ? sources : dirname(app),
+					root,
+					cwd,
+				);
+			} catch (error) {
+				unread = error instanceof Error ? error.message : String(error);
+			}
+		},
+	);
+	if (!outcome.ok || !listed) return outcome;
+	const warning: CheckWarning | undefined = unread
+		? {
+				summary: "Controllers in no module were not looked for.",
+				why: unread,
+				fix: "Make the source files and the project's TypeScript readable, then check again.",
+				controllers: [],
+			}
+		: unlistedWarning(unlistedControllers(inSource, listed, cwd));
+	return warning ? { ...outcome, warnings: [warning] } : outcome;
+}
+
+/** The lines shown to a person for a warning, the first in yellow. */
+export function describeWarning(warning: CheckWarning): Array<string> {
+	return [
+		`Warning: ${warning.summary}`,
+		...warning.controllers.map(
+			(one) => `  ${one.name}  ${one.file}:${one.line}`,
+		),
+		`  Fix: ${warning.fix}`,
+		`  Why: ${warning.why}`,
+	];
 }
 
 /** Seconds a check run may take before it is stopped. */
@@ -182,7 +249,7 @@ async function check(options: CheckCommandOptions): Promise<CheckOutcome> {
 
 	// A v5 project: load the app, never main.ts.
 	if ((await Compiler.loadConfig()).preview === "v5") {
-		return loadV5App("check", { ...options, showOutput: !options.json });
+		return checkV5(options);
 	}
 
 	if (!supportsCheckRuns(cwd)) {
@@ -269,6 +336,10 @@ export const checkCommand = (): CommandModule<object, CheckCommandOptions> => {
 					);
 					if (outcome.notCovered)
 						console.log(chalk.yellow(outcome.notCovered));
+					for (const warning of outcome.warnings ?? [])
+						describeWarning(warning).forEach((line, i) =>
+							console.log(i === 0 ? chalk.yellow(line) : line),
+						);
 				} else {
 					describeV5Failure(outcome).forEach((line, i) =>
 						console.error(i === 0 ? chalk.red(line) : line),

@@ -73,6 +73,12 @@ without starting it. As the template's `dev` script does, they read the project'
 `.env`, the one beside `expressots.config.ts`; a variable already set in the
 shell wins.
 
+`check` also reads the source files for controllers (`@controller()` and
+`defineController()`) that no module of the application lists, also in a file
+nobody imports: their routes answer 404. It names each with its file and the fix,
+under `warnings` with `--json`. The check still passes, since the project may hold
+another application. Test files and controllers still on v4 are left out.
+
 ### OpenAPI
 
 `expressots openapi` writes an OpenAPI 3.1 document to `openapi.json` (`--out`,
