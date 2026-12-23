@@ -20,6 +20,9 @@
  * `--link` rewrites that project's @expressots/* dependencies to the local
  * tarballs, pins the transitive ones so a published copy cannot sneak back
  * in, and reinstalls with whichever package manager the project uses.
+ *
+ * A private package is packed only when that project lists it: this is how
+ * to try one that is not on npm yet, such as @expressots/auth.
  */
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -83,6 +86,21 @@ if (pmIndex !== -1) {
 
 const groups = ["packages", "apps"];
 
+/** What the linked project lists; linkProject() reports a broken manifest. */
+const requested = new Set();
+if (linkTarget) {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(linkTarget, "package.json"), "utf8"),
+    );
+    for (const section of ["dependencies", "devDependencies"])
+      for (const name of Object.keys(pkg[section] ?? {})) requested.add(name);
+  } catch {
+    // Reported by linkProject().
+  }
+}
+const isPacked = (pkg) => !pkg.private || requested.has(pkg.name);
+
 // `pnpm pack` leaves out what is not there without a word, and an empty
 // tarball fails only in the project that installs it.
 const unbuilt = [];
@@ -94,7 +112,7 @@ for (const group of groups) {
     const manifest = path.join(pkgDir, "package.json");
     if (!fs.existsSync(manifest)) continue;
     const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
-    if (pkg.private) continue;
+    if (!isPacked(pkg)) continue;
     const entries = [
       pkg.main,
       ...(typeof pkg.bin === "string"
@@ -130,7 +148,7 @@ for (const group of groups) {
     const manifest = path.join(pkgDir, "package.json");
     if (!fs.existsSync(manifest)) continue;
     const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
-    if (pkg.private) {
+    if (!isPacked(pkg)) {
       console.log(`  skip ${pkg.name} (private)`);
       continue;
     }
