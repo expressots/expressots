@@ -2,6 +2,7 @@
 
 import {
   AppError,
+  ENVIRONMENT,
   FrameworkError,
   errorTypeUriForStatus,
   log,
@@ -52,6 +53,17 @@ const redirect = (location: string): Response =>
 
 /** A route's path as the caller wrote it, with no slash at the end. */
 const pathOf = (request: Request): string => new URL(request.url).pathname.replace(/\/+$/, "");
+
+/** The environment of the application each request came to. */
+const environments = /* @__PURE__ */ new WeakMap<Request, string | undefined>();
+
+/**
+ * Middleware of the sign-in's routes: `ctx` knows what `createApp()` was
+ * given as `environment`, which a handler is not told.
+ */
+export function noteEnvironment(request: Request, ctx: object): void {
+  environments.set(request, (ctx as { [ENVIRONMENT]?: string })[ENVIRONMENT]);
+}
 
 export class SignIn {
   private readonly cookies = new CookieSigner();
@@ -265,7 +277,7 @@ export class SignIn {
     const known = error instanceof AppError;
     const status = known ? error.status : 500;
     // The error alone: the request's query holds the code and the state.
-    if (status >= 500) log(undefined, "error", "A sign-in failed", { error });
+    if (status >= 500) log(environments.get(request), "error", "A sign-in failed", { error });
     const errorCode = known ? error.errorCode : "EXP2002";
     if (this.errorUrl) {
       const url = new URL(this.errorUrl);

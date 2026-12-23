@@ -7,6 +7,7 @@
 import { createAuth, github, google, oidc, type AuthOptions, type Profile } from "@expressots/auth";
 import {
   AppError,
+  EventEmitter,
   createApp,
   createModule,
   defineController,
@@ -14,6 +15,7 @@ import {
   requireAuth,
   type App,
   type Class,
+  type CreateAppOptions,
 } from "@expressots/core/next";
 import {
   ACCESS_TOKEN,
@@ -52,6 +54,16 @@ const singleton = <T extends Class>(cls: T): T => {
   return cls;
 };
 
+/** A route that fails, for what the application's other errors log. */
+const Boom = defineController("/boom", {
+  name: "Boom",
+  routes: (route) => ({
+    boom: route.GET("/", { public: true }, () => {
+      throw new Error("boom");
+    }),
+  }),
+});
+
 const callbackOf = (id: string): string => `${ORIGIN}/api/auth/${id}/callback`;
 let provider: FakeProvider;
 let googleFake: FakeProvider;
@@ -78,7 +90,10 @@ async function internet(request: Request): Promise<Response> {
   throw new TypeError(`no such host: ${host}`);
 }
 
-function appWith<T = Profile>(options: Partial<AuthOptions<T>> = {}): App {
+function appWith<T = Profile>(
+  options: Partial<AuthOptions<T>> = {},
+  appOptions: CreateAppOptions = {},
+): App {
   const auth = createAuth<T>({
     origin: ORIGIN,
     secret: SECRET,
@@ -89,11 +104,12 @@ function appWith<T = Profile>(options: Partial<AuthOptions<T>> = {}): App {
     ],
     ...options,
   });
-  return createApp([createModule([Me], { name: "App" }), auth.module], {
+  return createApp([createModule([Me, Boom], { name: "App" }), auth.module], {
     prefix: "/api",
     authenticate: auth.authenticator,
     guards: [requireAuth()],
     environment: "production",
+    ...appOptions,
   });
 }
 
@@ -119,7 +135,7 @@ afterEach(() => {
   console.error = realError;
 });
 
-/** All that was logged: text and an error on Node in a test, a line of JSON on Workers. */
+/** All that was logged: a line of JSON in production, text and an error elsewhere. */
 const logText = (): string =>
   logged
     .map((entry) =>
@@ -715,20 +731,30 @@ describe("8. what a provider sent is never repeated", () => {
     for (const leak of leaks) expect(text + log).not.toContain(leak);
   });
 
-  /** Sign in with NODE_ENV "production"; a Worker without `process` is production as it is. */
-  async function loggedInProduction(url: string): Promise<{ status: number; line: string }> {
-    const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
-      ?.env;
-    const before = env?.NODE_ENV;
-    if (env) env.NODE_ENV = "production";
+  const processEnv = (globalThis as { process?: { env: Record<string, string | undefined> } })
+    .process?.env;
+
+  /** Run with this NODE_ENV. A Worker without `process` has none to set. */
+  async function withNodeEnv<R>(value: string | undefined, run: () => Promise<R>): Promise<R> {
+    if (!processEnv) return run();
+    const before = processEnv.NODE_ENV;
+    const set = (to: string | undefined): void => {
+      if (to === undefined) delete processEnv.NODE_ENV;
+      else processEnv.NODE_ENV = to;
+    };
+    set(value);
     try {
-      const { status } = await browser.request(url);
-      expect(logged).toEqual([expect.stringMatching(/^\{.*\}$/)]);
-      return { status, line: logged[0] as string };
+      return await run();
     } finally {
-      if (env && before !== undefined) env.NODE_ENV = before;
-      else if (env) delete env.NODE_ENV;
+      set(before);
     }
+  }
+
+  /** Fail a sign-in in production, which `createApp()` alone says. */
+  async function loggedInProduction(url: string): Promise<{ status: number; line: string }> {
+    const { status } = await withNodeEnv(undefined, () => browser.request(url));
+    expect(logged).toEqual([expect.stringMatching(/^\{.*\}$/)]);
+    return { status, line: logged[0] as string };
   }
 
   /** All that is secret in one sign-in: its query, its cookies, and the client's own. */
@@ -757,6 +783,78 @@ describe("8. what a provider sent is never repeated", () => {
       error: { message: expect.stringContaining("Sign-in with corp failed") },
     });
     for (const secret of secrets) expect(line).not.toContain(secret);
+  });
+
+  const JSON_LINE = [expect.stringMatching(/^\{.*\}$/)];
+  const TEXT = [expect.stringMatching(/^\[expressots\] /), expect.any(Error)];
+  /** With nothing set, Node is development and a Worker is production. */
+  const onWorker = globalThis.navigator?.userAgent === "Cloudflare-Workers";
+  const formats: Array<[string | undefined, string | undefined, Array<unknown>]> = [
+    ["production", undefined, JSON_LINE],
+    ["production", "development", JSON_LINE],
+    ["development", "production", TEXT],
+    ["development", undefined, TEXT],
+    [undefined, "production", JSON_LINE],
+    [undefined, "development", processEnv ? TEXT : JSON_LINE],
+    [undefined, undefined, onWorker ? JSON_LINE : TEXT],
+  ];
+
+  it.each(formats)(
+    "logs as the application's other errors: environment %s, NODE_ENV %s",
+    async (environment, nodeEnv, format) => {
+      app = appWith({}, { environment });
+      const url = await browser.toCallback("/api/auth/corp");
+      const secrets = secretsOf(url);
+      provider.answers["/token"] = () =>
+        Response.json({ error: leaks[1], access_token: leaks[0] }, { status: 400 });
+      const [failed, other] = await withNodeEnv(nodeEnv, async () => {
+        expect((await browser.request(url)).status).toBe(502);
+        const signIn = logged.splice(0);
+        expect((await browser.request("/api/boom")).status).toBe(500);
+        return [signIn, logged.splice(0)];
+      });
+      expect(other).toEqual(format);
+      expect(failed).toEqual(format);
+      logged = failed;
+      expect(logText()).toContain("A sign-in failed");
+      for (const secret of secrets) expect(logText()).not.toContain(secret);
+    },
+  );
+
+  it("logs in the application's format when EventEmitter is replaced", async () => {
+    const replaced = [
+      { provide: EventEmitter, useValue: { emit: () => Promise.resolve() } as never },
+      { provide: EventEmitter, useFactory: () => new EventEmitter(), scope: "request" as const },
+    ];
+    for (const override of replaced) {
+      logged = [];
+      app = appWith({}, { overrides: [override] });
+      const url = await browser.toCallback("/api/auth/corp");
+      provider.answers["/token"] = () => Response.json({}, { status: 400 });
+      expect((await loggedInProduction(url)).status).toBe(502);
+    }
+  });
+
+  it("keeps two applications of one createAuth() apart", async () => {
+    const auth = createAuth({
+      origin: ORIGIN,
+      secret: SECRET,
+      providers: [oidc({ ...client, id: "corp", issuer: "https://id.test" })],
+    });
+    const appIn = (environment: string): App =>
+      createApp([auth.module], { prefix: "/api", environment });
+    const [production, development] = [appIn("production"), appIn("development")];
+    provider.answers["/token"] = () => Response.json({}, { status: 400 });
+    for (const [each, format] of [
+      [production, JSON_LINE],
+      [development, TEXT],
+      [production, JSON_LINE],
+    ] as const) {
+      app = each;
+      logged = [];
+      await browser.request(await browser.toCallback("/api/auth/corp"));
+      expect(logged).toEqual(format);
+    }
   });
 
   it("logs what onSignIn throws whole, with its cause", async () => {
