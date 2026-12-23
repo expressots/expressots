@@ -45,10 +45,6 @@ export class App extends AppExpress {
             {
                 enablePreloading: true,
                 enableCaching: true,
-                permissionHierarchy: {
-                    admin: ["moderator", "user"],
-                    moderator: ["user"],
-                },
             },
             this.Middleware,
             JwtAuthProvider,

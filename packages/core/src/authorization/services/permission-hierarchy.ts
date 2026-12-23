@@ -3,7 +3,8 @@ import type { IPermissionHierarchy } from "./permission-hierarchy.interface.js";
 
 /**
  * Permission hierarchy service for role/permission inheritance
- * Handles hierarchical permissions (e.g., admin inherits user permissions)
+ * Answers code that asks it (e.g., admin inherits user permissions).
+ * No guard does: RequireRoles() and RequirePermissions() ask the principal.
  * Note: This is bound manually in setupAuthorization() to allow user overrides
  */
 @injectable()

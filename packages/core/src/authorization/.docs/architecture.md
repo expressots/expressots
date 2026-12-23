@@ -14,7 +14,6 @@ The authorization system provides a flexible, extensible guard-based authorizati
 - **Priority Execution**: Guards execute in priority order
 - **Caching**: Request-scoped caching of guard results
 - **Multi-Tenancy**: Built-in support for tenant-scoped permissions
-- **Permission Hierarchy**: Role and permission inheritance
 
 ---
 
@@ -52,11 +51,13 @@ graph TD
 **Location**: `guard-registry.ts`
 
 **Responsibilities**:
+
 - Auto-discovery of guards via `@Guard()` decorator
 - Guard instance management
 - Dependency injection for guards
 
 **Key Design**:
+
 - Uses Reflect metadata for discovery
 - Supports guards with/without constructor arguments
 - Lazy initialization pattern
@@ -66,11 +67,13 @@ graph TD
 **Location**: `guard-executor.ts`
 
 **Responsibilities**:
+
 - Execute guards in priority order
 - Cache management
 - Early exit on deny
 
 **Key Design**:
+
 - Sequential execution (not parallel)
 - Request-scoped caching
 - Error handling (deny on error for security)
@@ -80,10 +83,12 @@ graph TD
 **Location**: `services/guard-cache.ts`
 
 **Responsibilities**:
+
 - Request-scoped result caching
 - Cache key management
 
 **Key Design**:
+
 - Request-scoped (cleared after request)
 - Per-guard cache keys
 - Only caches allowed results
@@ -93,10 +98,12 @@ graph TD
 **Location**: `services/security-context.ts`
 
 **Responsibilities**:
+
 - Request-scoped security context
 - Scope extraction (tenant, session, etc.)
 
 **Key Design**:
+
 - Request scope (one per HTTP request)
 - Extracts scope from request headers/params
 - Provides helper methods
@@ -152,6 +159,7 @@ Guards execute in priority order:
 - **100+**: Resource guards (ownership, attributes)
 
 **Example**:
+
 ```typescript
 @Guard({ priority: 1 })   // Runs first
 AuthenticatedGuard
@@ -176,11 +184,13 @@ ResourceOwnerGuard
 ### Cache Key Generation
 
 **Default**:
+
 ```typescript
-`${guard.name}:${method}:${path}`
+`${guard.name}:${method}:${path}`;
 ```
 
 **Custom**:
+
 ```typescript
 guard.cacheKey = (context) => `user:${context.principal.details.id}`;
 ```
@@ -199,26 +209,29 @@ guard.cacheKey = (context) => `user:${context.principal.details.id}`;
 
 ```typescript
 // PermissionService is tenant-scoped
-container.bind("IPermissionService")
-  .to(PermissionService)
-  .inScope("tenant");
+container.bind("IPermissionService").to(PermissionService).inScope("tenant");
 ```
 
 ---
 
 ## Permission Hierarchy
 
-Supports role/permission inheritance:
+No guard reads it. `RequireRoles()` asks the principal's `isInRole()` and `RequirePermissions()` its `hasPermission()`; a role that includes others is the principal's answer to give:
 
 ```typescript
-{
-  "super-admin": ["admin", "moderator", "user"],
-  "admin": ["moderator", "user"],
-  "moderator": ["user"]
+const INCLUDED: Record<string, Array<string>> = {
+  admin: ["moderator", "user"],
+  moderator: ["user"],
+};
+
+async isInRole(role: string): Promise<boolean> {
+  return this.details.roles.some(
+    (own) => own === role || INCLUDED[own]?.includes(role),
+  );
 }
 ```
 
-Configured via `AuthorizationConfig.permissionHierarchy`.
+`AuthorizationConfig.permissionHierarchy` is deprecated. It only configures the `IPermissionHierarchy` service, which stays bound for code that asks it directly.
 
 ---
 
@@ -236,8 +249,8 @@ Configured via `AuthorizationConfig.permissionHierarchy`.
 setupAuthorization(container, {
   scopeExtractors: {
     tenant: (req) => req.headers["x-tenant-id"],
-    session: (req) => req.session?.id
-  }
+    session: (req) => req.session?.id,
+  },
 });
 ```
 
@@ -287,4 +300,3 @@ export class MyGuard implements IGuard {
 
 - [Public API](./authorization-public-api.md) - User-facing documentation
 - [Examples](./examples/) - Code examples
-
