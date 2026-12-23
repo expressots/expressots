@@ -37,39 +37,36 @@ export function check(
 ): void {
   const take = (result: StandardResult<unknown>): void => {
     if (!result.issues) input[part] = result.value;
-    else for (const issue of result.issues) addErrors(errors, issue, part);
+    else
+      for (const issue of result.issues) {
+        const { code, keys } = issue as StandardIssue & {
+          code?: unknown;
+          keys?: unknown;
+        };
+        const path = (issue.path ?? []).map((key) =>
+          String(typeof key === "object" && key !== null ? key.key : key),
+        );
+        // zod names unknown keys in one issue at the object's own path: give
+        // each key its own error, as v4's adapter does since #1046.
+        const found =
+          code === "unrecognized_keys" && Array.isArray(keys)
+            ? keys.map((key) => [
+                [...path, String(key)].join("."),
+                `Unrecognized key: "${String(key)}"`,
+              ])
+            : [[path.join("."), issue.message]];
+        for (const [field, message] of found)
+          errors.push({
+            in: part,
+            field,
+            message,
+            ...(typeof code === "string" && code && { code }),
+          });
+      }
   };
   const result = schema["~standard"].validate(input[part]);
   if (result instanceof Promise) pending.push(result.then(take));
   else take(result);
-}
-
-function addErrors(
-  errors: Array<FieldError>,
-  issue: StandardIssue,
-  part: Part,
-): void {
-  const { code, keys } = issue as StandardIssue & {
-    code?: unknown;
-    keys?: unknown;
-  };
-  const path = (issue.path ?? []).map((key) =>
-    String(typeof key === "object" && key !== null ? key.key : key),
-  );
-  const add = (field: Array<string>, message: string): void => {
-    errors.push({
-      in: part,
-      field: field.join("."),
-      message,
-      ...(code && typeof code === "string" ? { code } : {}),
-    });
-  };
-  // zod names unknown keys in one issue at the object's own path: give
-  // each key its own error, as v4's adapter does since #1046.
-  if (code === "unrecognized_keys" && Array.isArray(keys))
-    for (const key of keys)
-      add([...path, String(key)], `Unrecognized key: "${String(key)}"`);
-  else add(path, issue.message);
 }
 
 /**

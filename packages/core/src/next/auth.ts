@@ -81,7 +81,7 @@ export type GuardInput<T = unknown> = Guard<T> | Class<Guard<T>>;
  * The principal: one small object per guarded request, read-only in its
  * type. The identity's roles are used as they are, not copied.
  */
-class CallerPrincipal<T> implements Principal<T> {
+export class CallerPrincipal<T> implements Principal<T> {
   readonly details: T;
   readonly roles: ReadonlyArray<string>;
   constructor(identity: Identity<T>) {
@@ -95,11 +95,6 @@ class CallerPrincipal<T> implements Principal<T> {
 
 const NO_ROLES: ReadonlyArray<string> = Object.freeze([]);
 
-/** Build a principal from an identity. */
-export function principalOf<T>(identity: Identity<T>): Principal<T> {
-  return new CallerPrincipal(identity);
-}
-
 /** The guards this package builds: the same name always means the same check. */
 const builtIn = new WeakSet<object>();
 const mark = <T>(guard: Guard<T>): Guard<T> => {
@@ -109,7 +104,7 @@ const mark = <T>(guard: Guard<T>): Guard<T> => {
 
 /** Whether a guard is one this package builds, so a repeat of it can be dropped. */
 export function isBuiltInGuard(guard: unknown): guard is Guard {
-  return typeof guard === "object" && guard !== null && builtIn.has(guard);
+  return builtIn.has(guard as object);
 }
 
 /**

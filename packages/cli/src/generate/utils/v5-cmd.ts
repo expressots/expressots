@@ -82,6 +82,77 @@ export function routeOf(path: string, file: string): string {
 	return segments.join("/");
 }
 
+/** What a schematic declares, by what follows the name. */
+const DECLARES: Record<string, Array<string>> = {
+	service: [
+		"Controller",
+		"UseCase",
+		"ParamsSchema",
+		"RequestSchema",
+		"RequestDTO",
+		"ResponseDTO",
+	],
+	controller: ["Controller"],
+	usecase: ["UseCase"],
+	dto: ["RequestSchema", "RequestDTO", "ResponseDTO"],
+	provider: ["Provider"],
+	entity: [""],
+	interceptor: ["Interceptor"],
+	handler: ["Handler"],
+	guard: ["Guard"],
+};
+
+/** The classes, types and constants the project declares, tests left out. */
+function declaredNames(sourceRoot: string, writes: Array<string>): Set<string> {
+	const names = new Set<string>();
+	const own = new Set(writes.map((file) => nodePath.resolve(file)));
+	for (const file of globSync(`${sourceRoot}/**/*.ts`, {
+		ignore: ["**/node_modules/**", "**/*.{spec,test,d}.ts"],
+		posix: true,
+	})) {
+		// A file written again does not stand in its own way.
+		if (own.has(nodePath.resolve(file))) continue;
+		for (const [, name] of fs
+			.readFileSync(file, "utf8")
+			.matchAll(/\b(?:class|const|interface|type)\s+([\w$]+)/g))
+			names.add(name);
+	}
+	return names;
+}
+
+/**
+ * The name for the classes of `invoice/create`: `Create`, from the last word
+ * as in v4, unless the project has a class of that name already, as
+ * `user/create` gives. Then the folders go in front: `InvoiceCreate`.
+ */
+function freeName(
+	schematic: string,
+	out: FileOutput,
+	sourceRoot: string,
+	writes: Array<string>,
+): string {
+	const last = anyCaseToPascalCase(out.className);
+	const declares = DECLARES[schematic];
+	if (!declares) return last;
+	const taken = declaredNames(sourceRoot, writes);
+	const isTaken = (name: string): boolean =>
+		declares.some((suffix) =>
+			taken.has(
+				`${schematic === "guard" ? anyCaseToCamelCase(name) : name}${suffix}`,
+			),
+		);
+	const folders = routeOf(out.path, out.file).split("/").slice(0, -1);
+	let name = last;
+	while (isTaken(name) && folders.length > 0)
+		name = `${anyCaseToPascalCase(folders.pop() as string)}${name}`;
+	if (name !== last)
+		printSuccess(
+			`${last} is taken in this project: the name is ${name}`,
+			schematic,
+		);
+	return name;
+}
+
 /** The HTTP decorator and what the route takes, by method. */
 export function routeShape(method: string | undefined) {
 	const m = (method ?? "get").toLowerCase();
@@ -249,12 +320,17 @@ async function generateService(
 	const u = await prepare("usecase", target, method, config);
 	const d = await prepare("dto", target, method, config);
 	const fileName = getFileNameWithoutExtension(c.file);
+	const className = freeName("service", c, config.sourceRoot, [
+		c.outputPath,
+		u.outputPath,
+		d.outputPath,
+	]);
 	const data = {
 		...shape,
 		method: shape.decorator,
-		className: c.className,
+		className,
 		fileName,
-		useCase: anyCaseToCamelCase(c.className),
+		useCase: anyCaseToCamelCase(className),
 		route: routeOf(c.path, c.file),
 		dtoImports: shape.hasSchema || shape.hasResponse,
 	};
@@ -287,7 +363,7 @@ async function generateService(
 		moduleIn(folder) ??
 		nodePath.posix.join(folder, `${moduleFile}.module.ts`);
 	const moduleName = `${anyCaseToPascalCase(c.moduleName)}Module`;
-	const controllerName = `${c.className}Controller`;
+	const controllerName = `${className}Controller`;
 
 	if (fs.existsSync(modulePath)) {
 		wireIntoModule(controllerName, c.outputPath, modulePath);
@@ -297,7 +373,7 @@ async function generateService(
 			template: {
 				path: `${TEMPLATES}/module-service.tpl`,
 				data: {
-					className: c.className,
+					className,
 					moduleName: anyCaseToPascalCase(c.moduleName),
 					path: relativeImport(modulePath, c.outputPath),
 				},
@@ -339,7 +415,7 @@ export async function v5Process(
 	}
 
 	const f = await prepare(schematic, target, method, config);
-	const name = anyCaseToPascalCase(f.className);
+	const name = freeName(schematic, f, config.sourceRoot, [f.outputPath]);
 	const write = (template: string, data: Record<string, string | boolean>) =>
 		writeTemplate({
 			outputPath: f.outputPath,

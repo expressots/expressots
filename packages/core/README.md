@@ -108,6 +108,7 @@ upload({ body }: { body: unknown }) {
 }
 ```
 
+- **A misspelled option stops the start too**, on any route, controller or `createApp()`: `guard` for `guards` is `EXP4006`, not an open route.
 - **Over the limit is 413.** A declared length is refused before a byte is read; without one, bytes are counted as they arrive. Guards run first, so a refused caller is answered with no byte of the body read.
 - **The body is held in memory whole.** For large files, let the client upload to your storage with a signed URL.
 - **A middleware of `createApp()` that reads the body** reads it under the application's limit: a body over that is refused on every route, and a route's smaller limit is applied after. A route's own `middleware` has the route's limit, but runs before the guards: do not read the body there on a guarded upload.

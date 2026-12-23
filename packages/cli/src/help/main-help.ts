@@ -12,7 +12,7 @@ const COMMAND_GROUPS: HelpGroup[] = [
 			{ name: "prod", desc: "Run in production mode" },
 			{
 				name: "check",
-				desc: "Check that the app would start, without starting it",
+				desc: "Check modules, routes and dependencies, without starting the app",
 			},
 			{
 				name: "inspect",
