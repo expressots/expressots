@@ -134,8 +134,8 @@ export function createModule(
     controllers: Object.freeze(controllers),
     providers: Object.freeze(providers),
     imports: Object.freeze([]),
-    ...(listeners.length ? { listeners: Object.freeze(listeners) } : {}),
-    ...(source ? { source } : {}),
+    listeners: Object.freeze(listeners),
+    source,
   });
 }
 

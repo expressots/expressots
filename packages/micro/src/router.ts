@@ -28,6 +28,7 @@ function escape(text: string): string {
 /**
  * Join a prefix and a path into one path with a leading slash and no
  * trailing one (the root stays `/`).
+ * @internal
  */
 export function joinPath(prefix: string, path: string): string {
   const joined = `/${prefix}/${path}`.replace(/\/{2,}/g, "/");

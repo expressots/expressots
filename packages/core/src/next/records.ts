@@ -71,6 +71,12 @@ export interface RouteOptions {
    * With 204, 205 or 304 the response has no body, and a value is dropped.
    */
   status?: number;
+  /**
+   * The largest body this route reads, in bytes, in place of the
+   * application's: larger, as for an upload, or smaller. A body over it is
+   * answered with 413. It is held in memory whole.
+   */
+  maxBodySize?: number;
   /** micro middleware for this route alone, run before the handler. */
   middleware?: ReadonlyArray<Middleware>;
   /**

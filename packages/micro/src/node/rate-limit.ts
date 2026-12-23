@@ -2,7 +2,8 @@
  * `rateLimit()`: a token bucket for each client, in this process's memory.
  */
 
-import { adapterHooks, RESPOND } from "../adapter-hooks.js";
+import { adapterHooks, ENVIRONMENT, RESPOND } from "../adapter-hooks.js";
+import { log } from "../log.js";
 import { checkOptions, optionError } from "../middleware/option-error.js";
 import type { Middleware } from "../micro.js";
 import { PROBLEM_JSON, statusTitle } from "../problem.js";
@@ -95,8 +96,10 @@ export function rateLimit(options: RateLimitOptions = {}): Middleware {
     const gone = address === undefined && request.signal.aborted;
     if (address === undefined && !gone && now - warnedAt >= windowMs) {
       warnedAt = now;
-      console.warn(
-        "[micro] rateLimit() cannot tell clients apart: this request has no client address, so all such requests share one limit.\n" +
+      log(
+        (ctx as { [ENVIRONMENT]?: string })[ENVIRONMENT],
+        "warn",
+        "rateLimit() cannot tell clients apart: this request has no client address, so all such requests share one limit.\n" +
           "  Fix: serve the application with serve() or toNodeHandler() from @expressots/micro/node; behind a proxy on a Unix socket, with { trustProxy: 1 }. In a test this is expected.",
       );
     }

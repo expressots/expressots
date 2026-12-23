@@ -70,7 +70,7 @@ describe("an application that did not start", () => {
       const response = await app.handler(new Request("https://api.test/"));
       expect(response.status).toBe(503);
       // The log has it, wherever the answer does not.
-      expect(String(errors.mock.calls[0][1])).toContain(SECRET);
+      expect(errors.mock.calls[0].map(String).join()).toContain(SECRET);
       return await response.text();
     } finally {
       errors.mockRestore();

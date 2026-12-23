@@ -6,6 +6,7 @@
 
 import type { Server, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
+import { log } from "../log.js";
 
 /**
  * Options of `shutdown` in `serve()`.
@@ -74,12 +75,14 @@ export function checkShutdown(options: false | ShutdownOptions | undefined): voi
  * @param stop - Stops what ran beside the server; `false` when that failed.
  *   Called once the server has closed or its time is up, and may have been
  *   called already.
+ * @param environment - The application's, for what this logs.
  */
 export function finishOnSignal(
   server: Server,
   { timeout = DEFAULT_TIMEOUT }: ShutdownOptions,
   settled: () => Promise<void>,
   stop: () => Promise<boolean>,
+  environment: string | undefined,
 ): void {
   // Node counts a connection that has sent nothing yet, as browsers open
   // ahead of need, as one with a request, and would wait for it.
@@ -105,21 +108,22 @@ export function finishOnSignal(
     release();
     const releasing = setInterval(release, 50);
     if ([...sockets].some((socket) => !socket.destroyed)) {
-      console.log("[micro] %s: finishing the requests in progress, for %d ms.", signal, timeout);
+      log(environment, "info", `${signal}: finishing the requests in progress, for ${timeout} ms.`);
     }
     const drained = await within(done, timeout);
     clearInterval(releasing);
     if (!drained) {
-      console.warn(
-        "[micro] Requests were still in progress after %d ms and were cut off. " +
+      log(
+        environment,
+        "warn",
+        `Requests were still in progress after ${timeout} ms and were cut off. ` +
           "Raise serve(app, { shutdown: { timeout } }) if they need longer.",
-        timeout,
       );
       server.closeAllConnections();
     }
     const stopped = await within(stop(), timeout);
     if (stopped === undefined) {
-      console.error("[micro] The application's stop() took longer than %d ms.", timeout);
+      log(environment, "error", `The application's stop() took longer than ${timeout} ms.`);
     }
     return drained === true && stopped === true;
   };

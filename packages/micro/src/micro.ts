@@ -7,6 +7,7 @@
 import {
   adapterHooks,
   clientAddress,
+  ENVIRONMENT,
   EXPLAIN_ERROR,
   PARSED_URL,
   READ_BODY,
@@ -14,6 +15,7 @@ import {
   UNMATCHED,
   type AdapterRequest,
 } from "./adapter-hooks.js";
+import { environmentOf, log, requestFields } from "./log.js";
 import {
   errorTypeUri,
   HttpError,
@@ -68,9 +70,17 @@ export interface RouteContext<TEnv = unknown> {
    * The request body, read once and parsed by its `Content-Type`: JSON, a
    * form (an object, a repeated field becoming an array), text, or bytes
    * (`Uint8Array`). `undefined` when there is no body. A malformed JSON body
-   * is answered with 400, and one over {@link MicroOptions.maxBodySize} with 413.
+   * is answered with 400, and one over {@link maxBodySize} with 413.
    */
   body<T = unknown>(): Promise<T>;
+  /**
+   * The largest body `body()` reads for this request, in bytes, `0` for any:
+   * {@link MicroOptions.maxBodySize} until a middleware or the handler sets
+   * another, before it calls `body()`. A body already read is held to a
+   * smaller limit set since, and one already refused stays refused. NaN or
+   * another value that is no whole number of bytes answers 500, body unread.
+   */
+  maxBodySize: number;
   /** Values a middleware leaves for the handlers after it. */
   state: Record<string, unknown>;
   /**
@@ -148,15 +158,17 @@ export interface MicroOptions {
   /**
    * The environment, which decides what an error response tells. Outside
    * `"production"` a 404 lists the closest routes and an unexpected error's
-   * message is sent. Defaults to `NODE_ENV`. Where it is not set, that is
-   * `"development"` on Node, Bun and Deno, as in the rest of the framework,
-   * and `"production"` on Cloudflare Workers and runtimes with no `process`.
+   * message is sent, and logs are text, not JSON. Defaults to `NODE_ENV`.
+   * Where it is not set, that is `"development"` on Node, Bun and Deno, as in
+   * the rest of the framework, and `"production"` on Cloudflare Workers and
+   * runtimes with no `process`.
    */
   environment?: string;
   /**
    * The largest body `ctx.body()` reads, in bytes; a larger one is answered
    * with 413. Defaults to 1 MiB. `0` reads any size, which on Workers lets one
-   * request use up the isolate's 128 MB.
+   * request use up the isolate's 128 MB. Anything else that is not a whole
+   * number of bytes, such as NaN, stops the start (EXP4006).
    */
   maxBodySize?: number;
 }
@@ -196,31 +208,39 @@ type Layer<TEnv> =
       method: Method;
       compiled: CompiledPath;
       middleware: Array<Middleware<TEnv>>;
-      handler: Handler<TEnv>;
+      /** `createApp()` leaves a route's own body limit on its handler. */
+      handler: Handler<TEnv> & { maxBodySize?: number };
     };
+
+/**
+ * A response with a body made here: the adapter's own object, given its
+ * hooks, which it writes without building a Fetch `Response`.
+ * @internal
+ */
+export function respond(
+  body: string | null,
+  status: number,
+  headers: Record<string, string>,
+  hooks: AdapterRequest | undefined,
+): Response {
+  return hooks ? hooks[RESPOND](body, status, headers) : new Response(body, { status, headers });
+}
 
 /**
  * Turn what a handler returned into the response. `status` is the route's
  * own, where it declares one: it holds for everything but a `Response`,
  * which has its own. Without one it is 200, or 204 for `undefined`. A status
- * that has no body (204, 205, 304) drops the value. With an adapter's hooks,
- * a plain value becomes the adapter's own response object, which it writes
- * without building a Fetch `Response`.
+ * that has no body (204, 205, 304) drops the value.
  * @internal
  */
 export function toResponse(value: unknown, hooks?: AdapterRequest, status?: number): Response {
   if (value instanceof Response) return value;
   status ??= value === undefined ? 204 : 200;
-  if (value === undefined || status === 204 || status === 205 || status === 304) {
-    return hooks ? hooks[RESPOND](null, status, {}) : new Response(null, { status });
-  }
-  if (typeof value === "string") {
-    // Text, not HTML: a string made from what a caller sent cannot run a script.
-    const headers = { "content-type": "text/plain; charset=utf-8" };
-    return hooks
-      ? hooks[RESPOND](value, status, headers)
-      : new Response(value, { status, headers });
-  }
+  if (value === undefined || status === 204 || status === 205 || status === 304)
+    return respond(null, status, {}, hooks);
+  // Text, not HTML: a string made from what a caller sent cannot run a script.
+  if (typeof value === "string")
+    return respond(value, status, { "content-type": "text/plain; charset=utf-8" }, hooks);
   if (
     value instanceof ReadableStream ||
     value instanceof Blob ||
@@ -229,13 +249,11 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
   ) {
     return new Response(value as BodyInit, { status });
   }
-  if (hooks) {
-    // undefined for a function or a symbol: Response.json() then throws as it always has.
-    const json = JSON.stringify(value);
-    if (json !== undefined)
-      return hooks[RESPOND](json, status, { "content-type": "application/json" });
-  }
-  return Response.json(value, { status });
+  const json = JSON.stringify(value);
+  // undefined for a function or a symbol: Response.json() then throws as it always has.
+  return json === undefined
+    ? Response.json(value)
+    : respond(json, status, { "content-type": "application/json" }, hooks);
 }
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
@@ -259,6 +277,40 @@ function tooLarge(limit: number): HttpError {
   return new HttpError(413, `The request body is larger than ${limit} bytes.`, {
     details: { limit },
   });
+}
+
+const REQUEST = /* @__PURE__ */ Symbol("request");
+const BODY_SIZE = /* @__PURE__ */ Symbol("bodySize");
+
+/**
+ * Refuse a body limit that is not a whole number of bytes, `least` or more:
+ * NaN, which an unset variable gives, would otherwise compare as no limit.
+ * Reads as core's `FrameworkError`, as `optionError()` does.
+ * @internal
+ */
+export function checkLimit(limit: number, least: 0 | 1, requestedBy: string): void {
+  if (Number.isInteger(limit) && limit >= least) return;
+  const fix = `Use a whole number of bytes${least ? " above 0" : ", or 0 for no limit"}.`;
+  throw Object.assign(
+    new Error(
+      `maxBodySize is ${limit}.\n  Requested by: ${requestedBy}\n  Fix: ${fix}\n  Code: EXP4006`,
+    ),
+    { name: "FrameworkError", code: "EXP4006", details: { requestedBy, fix } },
+  );
+}
+
+/** The part of a request's `ctx` that its body is held to. */
+interface BodyLimit {
+  maxBodySize: number;
+  [BODY_SIZE]: number;
+}
+
+/** Leave a body's size on `ctx`, and refuse one over the limit `ctx` has now (0 for none). */
+function checkSize(ctx: BodyLimit, size: number): void {
+  const limit = ctx.maxBodySize;
+  checkLimit(limit, 0, "ctx.maxBodySize");
+  ctx[BODY_SIZE] = size;
+  if (limit > 0 && size > limit) throw tooLarge(limit);
 }
 
 /** Read a body stream, stopping at `limit` bytes (0 for none) as it streams. */
@@ -289,15 +341,16 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
 const utf8 = new TextDecoder();
 
 /**
- * Read and parse a body. One over `limit` bytes (0 for none) is refused
- * from its declared length before a byte is read, and counted as it
- * arrives when it declares none.
+ * Read and parse a body. One over the limit `ctx` has now is refused from
+ * its declared length before a byte is read, and counted as it arrives when
+ * it declares none.
  */
 async function readBody(
   request: Request,
-  limit: number,
+  ctx: BodyLimit,
   hooks: AdapterRequest | undefined,
 ): Promise<unknown> {
+  const limit = ctx.maxBodySize;
   const direct = hooks?.[READ_BODY]();
   if (direct === null) return undefined;
   let contentType: string;
@@ -310,7 +363,7 @@ async function readBody(
     contentType = request.headers.get("content-type") ?? "";
     declared = Number(request.headers.get("content-length"));
   }
-  if (limit > 0 && declared > limit) throw tooLarge(limit);
+  checkSize(ctx, declared);
   const type =
     contentType === "application/json"
       ? contentType
@@ -321,14 +374,16 @@ async function readBody(
   const textual = json || form || type.startsWith("text/");
   let text: string;
 
-  if (direct && textual) {
-    // An adapter decodes text from its own buffers, with no copy.
+  if (direct && textual && declared >= 0) {
+    // An adapter decodes text from its own buffers, with no copy. Its server
+    // ends the body at the declared length; without one, bytes are counted.
     text = await direct.text(limit, tooLarge);
     if (text === "") return undefined;
   } else {
     const bytes = direct
       ? await direct.read(limit, tooLarge)
       : await readBytes(request.body as ReadableStream<Uint8Array>, limit);
+    ctx[BODY_SIZE] = bytes.byteLength;
     if (bytes.byteLength === 0) return undefined;
     if (type === "multipart/form-data") {
       const headers = { "content-type": contentType };
@@ -350,54 +405,6 @@ async function readBody(
 }
 
 /**
- * The environment an application runs in: the one it names, else `NODE_ENV`,
- * else what the runtime means. `createApp()` in `@expressots/core/next` asks
- * it too, so the two cannot differ.
- * @internal
- */
-export function environmentOf(named?: string): string {
-  if (named) return named;
-  const runtime = globalThis as {
-    process?: { env?: Record<string, string | undefined> };
-    navigator?: { userAgent?: string };
-  };
-  const env = runtime.process?.env;
-  if (env?.NODE_ENV) return env.NODE_ENV;
-  // Neither a Worker nor a Lambda function has NODE_ENV unless one is
-  // configured, and a deployed one is production. Elsewhere an unset
-  // NODE_ENV means development. The same rule as isProductionEnvironment()
-  // in core.
-  if (env?.AWS_LAMBDA_FUNCTION_NAME) return "production";
-  if (runtime.navigator?.userAgent === "Cloudflare-Workers") return "production";
-  return runtime.process ? "development" : "production";
-}
-
-const REQUEST = /* @__PURE__ */ Symbol("request");
-
-/**
- * What handlers get as `ctx`. A class, so that `clientAddress` is a getter
- * they all share: a request that does not read it makes nothing for it.
- */
-class Context<TEnv> implements RouteContext<TEnv> {
-  readonly [REQUEST]: Request;
-  params: Record<string, string> = {};
-  state: Record<string, unknown> = {};
-  constructor(
-    request: Request,
-    public url: URL,
-    public query: Query,
-    public env: TEnv,
-    public waitUntil: RouteContext["waitUntil"],
-    public body: RouteContext["body"],
-  ) {
-    this[REQUEST] = request;
-  }
-  get clientAddress(): string | undefined {
-    return clientAddress(this[REQUEST]);
-  }
-}
-
-/**
  * Create a micro application.
  *
  * @example
@@ -413,8 +420,41 @@ class Context<TEnv> implements RouteContext<TEnv> {
  */
 export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv> {
   const prefix = joinPath(options.globalPrefix ?? "", "");
-  const production = environmentOf(options.environment) === "production";
+  const { environment } = options;
+  const production = environmentOf(environment) === "production";
+
   const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
+  checkLimit(maxBodySize, 0, "createApp() or micro()");
+
+  /**
+   * What handlers get as `ctx`. A class, so that
+   * `clientAddress` and the environment are getters every request shares:
+   * one that reads neither makes nothing for them.
+   */
+  class Context implements RouteContext<TEnv> {
+    readonly [REQUEST]: Request;
+    params: Record<string, string> = {};
+    state: Record<string, unknown> = {};
+    maxBodySize = maxBodySize;
+    [BODY_SIZE] = 0;
+    constructor(
+      request: Request,
+      public url: URL,
+      public query: Query,
+      public env: TEnv,
+      public waitUntil: RouteContext["waitUntil"],
+      public body: RouteContext["body"],
+    ) {
+      this[REQUEST] = request;
+    }
+    get clientAddress(): string | undefined {
+      return clientAddress(this[REQUEST]);
+    }
+    get [ENVIRONMENT](): string | undefined {
+      return environment;
+    }
+  }
+
   const stack: Array<Layer<TEnv>> = [];
   const index = new RouteIndex();
   let errorHandler: ErrorHandler<TEnv> | undefined;
@@ -481,14 +521,24 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         error = thrown;
       }
     }
-    const problem = problemFromError(error, {
-      instance: ctx.url.pathname,
-      exposeUnexpected: !production,
-    });
-    if (problem.status >= 500) {
-      console.error("[micro] Unhandled error in %s %s", request.method, ctx.url.pathname, error);
+    const answerWith = (failure: unknown): Response => {
+      const problem = problemFromError(failure, {
+        instance: ctx.url.pathname,
+        exposeUnexpected: !production,
+      });
+      const response = problemResponse(problem);
+      if (problem.status >= 500) {
+        const at = requestFields(request.method, ctx.url.pathname);
+        log(environment, "error", `Unhandled error in ${at.method} ${at.path}`, { ...at, error });
+      }
+      return response;
+    };
+    try {
+      return answerWith(error);
+    } catch {
+      // Reading the error threw, or its details are not JSON.
+      return answerWith(undefined);
     }
-    return problemResponse(problem);
   };
 
   const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
@@ -497,16 +547,27 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const pathname = url.pathname;
     const method = request.method.toUpperCase();
     let body: Promise<unknown> | undefined;
-    const ctx = new Context<TEnv>(
+    const ctx: Context = new Context(
       request,
       url,
       url.search === "" ? {} : fieldsOf(url.searchParams),
       env as TEnv,
       (promise) => {
         if (executionContext) executionContext.waitUntil(promise);
-        else promise.catch((error) => console.error("[micro] waitUntil promise failed", error));
+        else {
+          promise.catch((error) =>
+            log(environment, "error", "A waitUntil() promise failed", { error }),
+          );
+        }
       },
-      <T>() => (body ??= readBody(request, maxBodySize, hooks)) as Promise<T>,
+      <T>() =>
+        (body = body
+          ? body.then((value) => {
+              // Read under a middleware's limit, perhaps: this one may be smaller.
+              checkSize(ctx, ctx[BODY_SIZE]);
+              return value;
+            })
+          : readBody(request, ctx, hooks)) as Promise<T>,
     );
 
     const chain = async (
@@ -540,6 +601,8 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         const params = matchPath(layer.compiled, pathname);
         if (!params) continue;
         ctx.params = params;
+        // Before the route's own middleware, which may read the body too.
+        ctx.maxBodySize = layer.handler.maxBodySize ?? ctx.maxBodySize;
         const answer = async (): Promise<Response> =>
           toResponse(await layer.handler(request, ctx), hooks);
         return layer.middleware.length === 0 ? answer() : chain(layer.middleware, 0, answer);
@@ -593,7 +656,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         layer.kind === "route" ? { method: layer.method, path: layer.compiled.path } : [],
       ),
 
-    handler,
+    handler: Object.assign(handler, { [ENVIRONMENT]: environment }),
   };
   return app;
 }
