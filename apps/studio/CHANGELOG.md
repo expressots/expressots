@@ -1,5 +1,19 @@
 # @expressots/studio
 
+## 4.6.0
+
+### Minor Changes
+
+- v5 preview, expressots upgrade and six security fixes for v4
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies [56b4d8a]
+- Updated dependencies [5eb013c]
+- Updated dependencies [b7d3d07]
+  - @expressots/studio-agent@4.6.0
+
 ## 4.5.2
 
 ### Patch Changes

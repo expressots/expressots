@@ -1,5 +1,110 @@
 # @expressots/micro
 
+## 4.6.0
+
+### Minor Changes
+
+- e2347d2: In `micro()`, and so in `createApp()` from `@expressots/core/next`, an error is answered where it is thrown, and `next()` resolves with that response instead of rejecting. Middleware that sets a header or records a status after `await next()` now does so for a 401, 403, 404 and 500 too, not only for what a handler returned.
+
+  - **Changed:** a `try` / `catch` around `next()` no longer sees an error. Read the response's status, or answer errors in `app.setErrorHandler()`.
+  - `cors()` and `secureHeaders()` are now ordinary middleware with no hook of their own: list them first, so that they are around everything.
+  - When `bootstrap()` fails, a v5 application's 503 goes through its middleware as well.
+
+- 6a75a33: Logs for production, in `micro()` and in `createApp()` from `@expressots/core/next`.
+
+  - **One line of JSON for each entry in production**, so a log collector keeps a stack together: unexpected errors, a failed `bootstrap()`, failed listeners and `waitUntil()` work, warnings, and the start and stop of `serve()`. The fields are `time`, `level`, `severity`, `message`, `error` (`name`, `message`, `stack`, `cause`), `method` and `path`. In development it is text, as before; its prefix is now `[expressots]` everywhere. An application that prints its own "Listening on" can do so in development only.
+  - **`requestLog()`** from `@expressots/micro/middleware` writes a line for each answered request: method, path, status, duration and the client's address, which `requestLog({ clientAddress: false })` leaves out. Put it first in the list. It is off unless listed.
+  - **A log line holds a request's method and path, without the query string.** A path cannot break a line or send control characters to a terminal.
+  - **An error that cannot be read**, or whose `details` are not JSON, is answered with 500 and logged. It made the handler reject before.
+
+- 5c4e39b: A body limit for one route, and `cookie()`, in `@expressots/core/next`.
+
+  - **`maxBodySize` on a route**, `@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })` or in `defineController()`, replaces the application's limit, larger or smaller. Guards still run before the body is read, and a declared length over the limit is refused before a byte is. A value that is not a whole number of bytes above 0 stops the start with EXP4006. `describe()` lists it.
+  - **`ctx.maxBodySize`** in `micro()` is the limit `ctx.body()` applies, and a middleware or handler can set it before the body is read. A body that a middleware read earlier is held to a smaller limit set later.
+  - **The application's `maxBodySize` is checked too**, in `createApp()` and `micro()`: NaN, which `Number()` of an unset variable gives, a negative, a fractional or an infinite number stops the start with EXP4006. Before, NaN and negative numbers read bodies of any size. `0` still means no limit. On `ctx.maxBodySize` such a value is answered with 500, and the body is not read.
+  - **`cookie(name, value, options?)`** returns the text of one `Set-Cookie` header: `HttpOnly`, `Secure`, `SameSite=Lax` and `Path=/` unless told otherwise, the value encoded so that `cookies` reads it back. What a browser would drop in silence is refused with its fix. It does not sign or encrypt. An application that does not import it carries none of it.
+
+- 01dc34e: `@expressots/micro/middleware` is a new entry with `cors()` and `secureHeaders()`, for `micro()` and for `createApp()` in `@expressots/core/next`: `import { cors, secureHeaders } from "@expressots/micro/middleware"`. An application that does not import the entry carries none of it.
+
+  - **`cors({ origin })`** answers preflight requests itself, with a fixed list of methods and headers and a `max-age` of 600 seconds. `origin` is required: `"*"` has to be written, and `credentials: true` needs named origins.
+  - **`secureHeaders()`** sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin`. helmet's other headers, `Strict-Transport-Security` and `Content-Security-Policy` among them, are sent when given a value; `false` leaves one out.
+  - Both cover errors, refusals and 404s, as any middleware does, and build their headers once, when they are called.
+  - A wrong option stops the start with a new code, EXP4006, and its fix.
+
+- 5381579: A rate limit and the client's address on Node, for `micro()` and for `createApp()` in `@expressots/core/next`.
+
+  - **`rateLimit({ windowMs, max })`** from `@expressots/micro/node` answers a client past its limit with 429, `Retry-After` and `Cache-Control: no-store`, before guards and the handler run. It is 100 requests a minute when given nothing. Put it on the routes that need it: `app.post("/sign-in", rateLimit(), signIn)`, or `middleware: [rateLimit()]` on a v5 route. It counts in memory, in each process alone, with a ceiling on that memory; an IPv6 client is counted by its /64.
+  - **`ctx.clientAddress`** is the socket's address, and `clientAddress(request)` gives it where there is only the request, as in a v5 handler or guard. It is `undefined` where the runtime gives none, as on Workers.
+  - **`serve(app, { trustProxy })`**, also on `toNodeHandler()`, reads the address from `X-Forwarded-For` behind the number of proxies, or the addresses, you name. It is off by default: the header is ignored, and a request that has one is reported once in the log. A setting that would trust everyone stops the start with EXP4006.
+
+- v5 preview, expressots upgrade and six security fixes for v4
+- 42a62de: `serve(app, { fallback })` from `@expressots/micro/node` hands every request no route matches to a Node request listener, such as an Express application, instead of answering 404. A v4 application can then run behind a v5 one in one process, on one port, while its routes move over. `toNodeHandler()` takes the option too. Without it, nothing changes.
+
+  - The fallback gets Node's own request and response, with the body unread. The application's middleware runs first and may answer; middleware that reads the body of a request it then lets through gets a 500 that says what to change.
+  - The application keeps everything its routes match: any case, a trailing slash, encoded characters, HEAD where there is a GET route, and OPTIONS on a route's path. A target Express could read as another path (dot segments, a backslash, a raw `#`, two slashes at the end) is answered with the 404, so it cannot reach an old, perhaps unguarded, copy of a route that has moved.
+  - A fallback that throws, or returns a promise that rejects, before it answers gets a 500 problem document, as a handler does.
+  - With a fallback, Studio records the requests the application's routes answer.
+
+  A matched route costs what it did (29 µs of CPU for a GET, 38 µs for a JSON POST), and handing a request over costs about 8 µs on top of Express's own 96 µs. The Worker bundle does not grow.
+
+- cdc1059: `serve()` from `@expressots/micro/node` rejects with `EXP4001` when another process has the port. The message names the port and the fix, a free port through `PORT`, where Node's `EADDRINUSE` stack named neither. Code that compared `error.code` with `"EADDRINUSE"` compares it with `"EXP4001"` now; every other error of the start is unchanged.
+
+  The EXP4001 row in `llms.txt` of `@expressots/core` says that `serve()` never takes the port over.
+
+- e2347d2: **Changed:** `serve()` from `@expressots/micro/node` handles SIGTERM and SIGINT. The server stops accepting requests, finishes those in progress and the work they gave `waitUntil()`, for up to 10 seconds, then runs the application's `stop()`, which for a v5 application is every provider's `shutdown()`, and ends the process. Before, a signal ended the process at once and `shutdown()` never ran in a container.
+
+  - The exit status is 0, or 1 when something was cut off, `stop()` failed, or it took longer than the same time again.
+  - `serve(app, { shutdown: { timeout: 20_000 } })` changes the time. `serve(app, { shutdown: false })` leaves signals to you: pass it if your code already handles them, since `serve()` ends the process when it has finished.
+  - `stop()` now also waits for `waitUntil()` work when you close the server yourself.
+
+- a980a73: `serve()` from `@expressots/micro/node` starts an application that has a `start()` method before it listens, and stops one that has `stop()` after the server closes. If `start()` fails, `serve()` rejects and no port is opened; if the port cannot be taken, a started application is stopped again. This is what the v5 API in `@expressots/core/next` will use for providers' `bootstrap()` and `shutdown()`.
+
+  `@expressots/core` now depends on `@expressots/micro`, which has no dependencies of its own, as the base of the v5 API. The test that keeps micro's problem documents equal to core's moved into core, so micro no longer depends on core in development.
+
+- 07fa794: `serve(app, { fallback: await v4.getRequestListener() })` stops the v4 application behind it by itself, so its `shutdown()` and `serverShutdown()` hooks run without a line for them in `main.ts`.
+
+  - It stops the v5 application first, then v4, also when the first fails, and once: on SIGTERM and SIGINT, when the server is closed, and when `serve()` fails to start. After a signal the exit status is 1 if either failed; a v4 provider whose `shutdown()` fails is only logged, as with `bootstrap()`. `shutdown.timeout` covers both together.
+  - A `main.ts` that still has `stop: () => app.stop().finally(() => v4.stop())` works as before: v4's hooks run once.
+  - In production a fallback that did not stop cleanly, or took too long, is one line of JSON. "The server stopped" is logged once both halves have stopped, and "The server did not start" after the fallback was stopped.
+  - `AppExpress.stop(signal?)` hands the signal to the hooks, and `serve()` passes the one it stops on.
+  - An Express application, or any `(req, res) => ...`, given as `fallback` is served as before and not stopped. `toNodeHandler()` stops nothing.
+  - `serve()` with a port that is not one, such as `"abc"`, now stops the application it had started before it rejects.
+
+- e2347d2: What a handler returns, in `micro()` and in `createApp()` from `@expressots/core/next`:
+
+  - **Changed: a returned string is sent as `text/plain; charset=utf-8`**, not `text/html`: a string that quotes the request could run a script in a browser. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
+  - **A route's `status` holds for everything it returns but a `Response`**, which has its own. A string and an empty result ignored it: `status: 201` answered 200 and 204. Bytes, a `Blob` or a stream under a `status` were sent as JSON; they are now the body. With no `status`: 200, or 204 when nothing is returned.
+
+  `expressots upgrade` reports a route that returns a string (`string-html`), and no longer reports `status-default` for a v4 `@Post` that returns a string or nothing, whose 201 now carries over. `expressots new --target cloudflare` describes strings as text in its `AGENTS.md`.
+
+- b7d3d07: ExpressoTS Studio draws its map of a v5 application from the application's own data. `serve()` from `@expressots/micro/node` hands an application's `describe()` to the Studio agent when it has one, as an application from `createApp()` in `@expressots/core/next` does. The agent's new `appDescription` option then gives Studio the routes with their controller, handler, guards and interceptors, and the architecture map: controllers, providers, modules, who needs whom, and the guards and interceptors as nodes. For a v5 application this is exact where reading the source would have to guess.
+
+### Patch Changes
+
+- 3b6d541: On Bun, a signal to an idle `serve()` no longer prints that it finishes the requests in progress. Node does not change.
+- 3b6d541: On Deno, `fetch(request)` with the request a handler was given under `serve()` fails with an error that names the fix, `request.clone()`, as on Node.
+- 7114459: The ESM files are published without comments, except the marks that bundlers and other tools read (`@__PURE__`, licence notices and the like). A v5 Worker that is not minified is 0.35 KiB smaller (gzip); a minified one is the same. The declarations keep their JSDoc, and the CommonJS files are unchanged.
+- c52f152: The README says what is tested on Bun 1.5.0 and Deno 2.9.9: micro's behaviour and middleware suites, and `serve()` from `@expressots/micro/node`, with the differences found. No code changed.
+- 72db5e7: On Node, middleware that reads or sets response headers no longer makes the adapter build a Fetch `Response`: `response.headers` of a handler's plain value has its own `get`, `has`, `set`, `append`, `delete` and `getSetCookie`. A route with one middleware setting one header went from 46 to 27 µs of CPU per request on Node 24, and one setting five from 51 to 30 µs.
+
+  The object passes for `Headers` and behaves as it does: the same names and values are refused, each cookie stays its own `Set-Cookie`, and one kept in a variable stays live. Iteration, `clone()` and anything else still build the real object. Such an answer is now sent with a `Content-Length`, always the body's own, instead of chunked.
+
+- 85f4feb: The Node adapter does two to three times less work per request: 66 → 28 µs of CPU for a GET and 96 → 38 µs for a JSON POST, measured on one core, against 24/34 µs for Fastify 5.12 and 24/38 µs for Hono on node-server.
+
+  Handlers get a light request that builds a full Fetch `Request` only when code needs one, and a value a handler returns is written without building a `Response`, now with a `Content-Length`. `ctx.body()` reads the body straight from the socket and decodes text from Node's buffers. `globalThis.Request` is replaced once with a subclass that accepts the light request, so `new Request(request)` and `instanceof Request` work as before. Node's `fetch()` does not take the light request as it is: pass `request.clone()`, or `new Request(url, request)`; in development the error says so. `serve(app, { lightweight: false })` keeps a full `Request` per request and changes no global.
+
+  Routing no longer tests every route in turn: routes are indexed by the literal segments their paths start with, so a request tries only the few that can match, keeping the order and rules routes have always matched by. With 300 routes, a route matched late went from 64–71 µs to 27–31 µs per request on Node, in line with Fastify and Hono. This applies on every runtime.
+
+- e2347d2: `createApp()` from `@expressots/core/next` and `micro()` decide the environment by one rule: `environment` when given, else `NODE_ENV`, else production on AWS Lambda and Cloudflare Workers and development elsewhere. `createApp()` took an unset `NODE_ENV` for development on both.
+
+  A v5 application whose `bootstrap()` failed answered 503 with the error's message, which may quote a connection string, on a Lambda function with no `NODE_ENV`. It now sends the message only when `environment` or `NODE_ENV` says `"development"`; the log has the error everywhere.
+
+- 5eb013c: ExpressoTS Studio and `expressots inspect` see `@expressots/micro` applications. Until now they read only applications built with adapter-express: a micro app showed no routes and recorded nothing.
+
+  `expressots inspect` and Studio's map read the routes and middleware of a `micro()` imported from `@expressots/micro`, as they do for adapter-express's. With `@expressots/studio-agent` installed, `serve()` from `@expressots/micro/node` starts the Studio agent in development, as adapter-express does: Studio lists the routes from `app.routes()`, and records each request and response with secrets redacted. `serve(app, { studio: true })` starts it in any environment; `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. An agent that is installed but fails to load is reported, not passed over in silence.
+
+  The agent records through `agent.wrapFetch(handler)`, which sees only the `Request` and the `Response`, so it works on any server. A response micro builds from a plain value is read without becoming a Fetch `Response`, and a stream such as server-sent events is never held up. Routes from a fetch-native app are given with the new `appRoutes` option.
+
 ## 4.5.2
 
 ### Patch Changes
