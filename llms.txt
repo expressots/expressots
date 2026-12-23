@@ -18,6 +18,7 @@ For an `AppExpress`: `const v4 = new App()`, `fallback: await v4.getRequestListe
 `serve()` stops both, v5 first (`packages/adapter-express/README.md`).
 
 Sign in with Google, GitHub or OpenID Connect on the v5 preview: `createAuth()` from
-`@expressots/auth` (`packages/auth/README.md`).
+`packages/auth`. It is not on npm yet: do not install it or add it to a project. Its
+README says how to try it from a checkout.
 
 Docs: https://doc.expresso-ts.com

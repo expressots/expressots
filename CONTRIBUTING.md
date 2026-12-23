@@ -90,7 +90,8 @@ cd ../my-v5-app && npm run dev        # then: curl http://localhost:3000/api/hea
 
 - **What it creates:** `../my-v5-app`, the application `expressots new my-v5-app --preview` makes, but from your `templates/v5-preview`; its `@expressots/*` packages are installed from tarballs of your build in `.local-packs/` (ignored by git). The folder must be new and outside the monorepo.
 - **After a change to the framework:** `pnpm pack:local --link ../my-v5-app` rebuilds and reinstalls. It also replaces the tarballs, so run it for an older application before you reinstall that one.
-- **To add another of our packages,** such as `@expressots/auth`: write `"@expressots/auth": "*"` in the application's `dependencies`, then run `pnpm pack:local --link ../my-v5-app`, with any package manager. `npm install @expressots/auth` fails there (`EOVERRIDE`): the application is held to your build, so that no published copy gets in.
+- **To add another of our packages,** such as `@expressots/studio`: write `"@expressots/studio": "*"` in the application's `dependencies`, then run `pnpm pack:local --link ../my-v5-app`, with any package manager. `npm install @expressots/studio` fails there (`EOVERRIDE`): the application is held to your build, so that no published copy gets in.
+- **To add `@expressots/auth`,** which is not on npm yet: the same way. It is a private package, and `pack:local` packs one of those only for an application that lists it.
 - **To remove it:** stop the application, then delete `../my-v5-app` and, if you like, `.local-packs/`.
 
 ## Submitting Pull Requests

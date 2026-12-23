@@ -1,12 +1,21 @@
 # 16 - OAuth sign-in
 
-Sign in with Google and GitHub on the ExpressoTS **v5 preview**, with [`@expressots/auth`](../../packages/auth/README.md).
+Sign in with Google and GitHub on the ExpressoTS **v5 preview**, with [`@expressots/auth`](../../packages/auth/README.md). That package is **not on npm yet**, so `npm install` in this folder fails: run it from a checkout, as below.
 
 ## Run it
 
 1. Register an application with [Google](https://console.cloud.google.com/apis/credentials) and [GitHub](https://github.com/settings/developers). The callback URLs are `http://localhost:3000/api/auth/google/callback` and `http://localhost:3000/api/auth/github/callback`.
-2. `cp .env.example .env`, and fill it in. The application does not start with a value missing, and says which.
-3. `npm install && npm run dev`, then open <http://localhost:3000/api> in Chrome or Firefox.
+2. In the root of the checkout, copy this folder out of it and install the copy with your build of the packages:
+
+    ```bash
+    pnpm install
+    cp -r examples/16-oauth-sign-in ../oauth-sign-in
+    pnpm pack:local --link ../oauth-sign-in
+    cd ../oauth-sign-in
+    ```
+
+3. `cp .env.example .env`, and fill it in. The application does not start with a value missing, and says which.
+4. `npm run dev`, then open <http://localhost:3000/api> in Chrome or Firefox.
 
 `npm test` runs the flow with GitHub's answers written in the test: no account needed.
 
