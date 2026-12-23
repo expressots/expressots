@@ -175,6 +175,7 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 		const { status, output } = migrate();
 
 		expect(status).toBe(0);
+		expect(output).toContain("the Heroku CLI is not installed");
 		expect(output).not.toContain("marker");
 		expect(commands(program)).toEqual(
 			everything(platform, {
@@ -210,20 +211,98 @@ describe.each(names)("migrate.js from Heroku to %s", (name) => {
 			expect(output).toContain(`: ${program} ${args.join(" ")}\n`);
 	});
 
-	it("does not quote an answer of heroku it cannot read", () => {
-		programs.add("heroku", `console.log("marker, not JSON");`);
+	it.each([
+		[
+			"fails",
+			`if (args[0] === "config") process.exit(2);`,
+			"heroku ended with 2",
+		],
+		[
+			"is not JSON",
+			`console.log("marker, not JSON");`,
+			"the answer of heroku is not the JSON",
+		],
+		[
+			"is not an object",
+			`console.log("null");`,
+			"the answer of heroku is not the JSON",
+		],
+		[
+			"is a list",
+			`console.log('["marker"]');`,
+			"the answer of heroku is not the JSON",
+		],
+	])(
+		"creates and deploys nothing when the answer of heroku %s",
+		(_, body, why) => {
+			programs.add("heroku", body);
+			programs.add(program, platform.body);
+
+			const { status, output } = migrate();
+
+			expect(status).toBe(1);
+			expect(commands(program)).toEqual([]);
+			expect(output).toContain(
+				`Could not read the variables of old-app: ${why}`,
+			);
+			expect(output).toContain("heroku login");
+			expect(output).toContain("heroku apps:info --app old-app\n");
+			expect(output).toContain(
+				"heroku config --shell --app old-app > .env.heroku\n",
+			);
+			expect(output).not.toContain("marker");
+		},
+	);
+
+	it("asks for the name of the application when it was not given", () => {
+		programs.add("heroku", `if (args[0] === "config") process.exit(1);`);
 		programs.add(program, platform.body);
 
-		const { output } = migrate();
+		const { status, output } = migrate({ HEROKU_APP_NAME: "" });
 
-		expect(output).toContain("could not read it");
-		expect(output).not.toContain("marker");
+		expect(status).toBe(1);
+		expect(output).toContain("Set the variable HEROKU_APP_NAME");
+		expect(commands(program)).toEqual([]);
+	});
+
+	it.each([
+		["no .env.heroku", undefined],
+		// What the shell leaves when `heroku config --shell` fails.
+		["an empty .env.heroku", ""],
+		["a file of another form", "=== old-app Config Vars\nA: marker\n"],
+	])(
+		"creates and deploys nothing without the Heroku CLI and with %s",
+		(_, content) => {
+			programs.add(program, platform.body);
+			if (content !== undefined)
+				fs.writeFileSync(path.join(project, ".env.heroku"), content);
+
+			const { status, output } = migrate();
+
+			expect(status).toBe(1);
+			expect(commands(program)).toEqual([]);
+			expect(output).toContain("npm install -g heroku");
+			expect(output).toContain("Nothing was created or deployed");
+			expect(output).not.toContain("marker");
+		},
+	);
+
+	it("deploys an application that has no variables, and says so", () => {
+		programs.add("heroku", printsConfig({}));
+		programs.add(program, platform.body);
+
+		const { status, output } = migrate();
+
+		expect(status).toBe(0);
+		expect(output).toContain("old-app has no variables");
+		expect(commands(program)).toEqual(everything(platform, {}));
 	});
 
 	it("fails when the deployment fails", () => {
+		programs.add("heroku", printsConfig(VARIABLES));
 		programs.add(
 			program,
-			`${platform.body}if (line === "${platform.deploy}") process.exit(4);`,
+			`${platform.body}if (line === "${platform.deploy.join(" ")}") process.exit(4);`,
 		);
 
 		const { status, output } = migrate();
@@ -320,6 +399,7 @@ ${body}`,
 
 	it("passes a name with shell characters as it is, and quotes it by hand", () => {
 		const name = "it's $(touch injected)";
+		programs.add("heroku", `if (args[0] === "config") console.log("{}");`);
 		programs.add(
 			"railway",
 			`if (args[0] === "add") process.exit(5);${body}`,

@@ -136,11 +136,13 @@ function isInstalled(program) {
     return ['version', '--version'].some((arg) => !run(program, [arg], { stdio: 'ignore' }).failure);
 }
 
-/** The variables of the Heroku application, or undefined without its CLI. */
+/** The variables as Heroku answers, or why it did not and what to run. */
 function readHeroku() {
     if (!isInstalled('heroku')) {
-        console.log('Warning: Heroku CLI not found.');
-        return undefined;
+        return {
+            why: 'the Heroku CLI is not installed.',
+            fix: 'Install it: npm install -g heroku. Then sign in: heroku login',
+        };
     }
     console.log('Reading the Heroku configuration...');
     const { stdout, failure } = run('heroku', ['config', '--json', '--app', HEROKU_APP], {
@@ -148,20 +150,22 @@ function readHeroku() {
         stdio: ['inherit', 'pipe', 'inherit'],
     });
     try {
-        if (!failure) return JSON.parse(stdout);
+        const variables = failure ? undefined : JSON.parse(stdout);
+        if (variables && typeof variables === 'object' && !Array.isArray(variables)) return { variables };
     } catch {
         // Not JSON. The error would quote it, and with it a value.
     }
-    console.log('  Warning: could not read it. Set the HEROKU_APP_NAME env var.');
-    return undefined;
+    return {
+        why: failure || 'the answer of heroku is not the JSON expected.',
+        fix: process.env.HEROKU_APP_NAME
+            ? 'Sign in: heroku login. Then see if the name is right: ' + byHand('heroku', 'apps:info', '--app', HEROKU_APP)
+            : 'Set the variable HEROKU_APP_NAME to the name of your application. To see the names: heroku apps',
+    };
 }
 
 /** The variables of .env.heroku, as heroku config --shell writes them. */
 function readFile() {
-    if (!fs.existsSync('.env.heroku')) {
-        console.log('  No variables to set: there is no .env.heroku either.');
-        return {};
-    }
+    if (!fs.existsSync('.env.heroku')) return {};
     console.log('Reading .env.heroku...');
     const variables = {};
     for (const line of fs.readFileSync('.env.heroku', 'utf-8').split(/\r?\n/)) {
@@ -185,7 +189,18 @@ function main() {
         process.exit(1);
     }
 
-    const variables = readHeroku() || readFile();
+    const { variables = readFile(), why, fix } = readHeroku();
+    const count = Object.keys(variables).length;
+    if (why && count === 0) {
+        console.error('\nCould not read the variables of ' + HEROKU_APP + ': ' + why);
+        console.error('There are none in .env.heroku either. Nothing was created or deployed.');
+        console.error('  ' + fix);
+        console.error('  Or write the file where the Heroku CLI works: ' + byHand('heroku', 'config', '--shell', '--app', HEROKU_APP) + ' > .env.heroku');
+        console.error('Then run this script again.');
+        process.exit(1);
+    }
+    if (why) console.log('  From .env.heroku, since Heroku was not read: ' + why);
+    if (count === 0) console.log('  Heroku answers that ' + HEROKU_APP + ' has no variables: there are none to set.');
 
     console.log('\nCreating the application...');
     ${create}
