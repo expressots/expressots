@@ -67,6 +67,10 @@ export interface GuardContext<T = unknown> {
  */
 export interface Guard<T = unknown> {
   readonly name: string;
+  /**
+   * Exactly `true`, or a promise of it, lets the request through. Anything
+   * else refuses it as `false` does, an object such as v4's `GuardResult` too.
+   */
   check(context: GuardContext<T>): boolean | Promise<boolean>;
 }
 
@@ -162,7 +166,8 @@ async function every<T>(
   guards: ReadonlyArray<Guard<T>>,
   context: GuardContext<T>,
 ): Promise<boolean> {
-  for (const guard of guards) if (!(await guard.check(context))) return false;
+  for (const guard of guards)
+    if ((await guard.check(context)) !== true) return false;
   return true;
 }
 
@@ -171,7 +176,8 @@ async function some<T>(
   guards: ReadonlyArray<Guard<T>>,
   context: GuardContext<T>,
 ): Promise<boolean> {
-  for (const guard of guards) if (await guard.check(context)) return true;
+  for (const guard of guards)
+    if ((await guard.check(context)) === true) return true;
   return false;
 }
 

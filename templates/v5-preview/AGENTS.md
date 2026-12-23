@@ -57,7 +57,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 | EXP1010 | A controller field requests could change                               | Use a local variable or a singleton provider; `Object.freeze()` a constant                  |
 | EXP1011 | `createAuth()` lacks a secret or has a setting it cannot use           | Set what the message names, from the environment                                            |
 | EXP2005 | 401: no authenticated caller                                           | Send a valid Bearer token, or mark the route public                                         |
-| EXP2006 | 403: the caller lacks a role                                           | Check the route's guards                                                                    |
+| EXP2006 | 403: the caller lacks a role                                           | Check the route's guards; a guard's `check` must give exactly `true`, not an object         |
 | EXP2007 | A sign-in expired, was cancelled, or began in another browser          | Sign in again at `origin`; a 403 means `onSignIn` refused the account                       |
 | EXP2008 | 502: the sign-in provider failed                                       | Do what `detail` says: usually the client secret or the callback URL                        |
 | EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`                                                     |
