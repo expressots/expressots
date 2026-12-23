@@ -9,6 +9,7 @@ import { devWarning } from "../../../diagnostics/dev-warning.js";
 import { FrameworkError } from "../../../diagnostics/framework-error.js";
 import { packageResolver } from "../../dto-validator/package-resolver.js";
 import { nodeRequire } from "../../../utils/node-require.js";
+import { validatorFault } from "../validator-fault.js";
 import {
   IValidationAdapter,
   ValidationFieldError,
@@ -155,16 +156,7 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
     } catch (error) {
       return {
         success: false,
-        errors: [
-          {
-            path: "",
-            message:
-              error instanceof Error
-                ? error.message
-                : "Validation failed unexpectedly",
-            code: "validation_error",
-          },
-        ],
+        errors: [validatorFault(error)],
       };
     }
   }
@@ -214,7 +206,7 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
         code: codes[0] || "validation_error",
         received: error.value,
         constraints,
-        ...this.getHelpfulInfo(path, codes[0], error.value),
+        ...this.getHelpfulInfo(path, codes[0]),
       };
 
       return [validationError];
@@ -227,7 +219,6 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
   private getHelpfulInfo(
     path: string,
     code: string | undefined,
-    value: unknown,
   ): { example?: unknown; hint?: string; expected?: string } {
     const fieldName = path.split(".").pop() || path;
 
@@ -252,13 +243,13 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
       case "minLength":
         return {
           expected: "string with minimum length",
-          hint: `Value "${value}" is too short`,
+          hint: "The value is too short",
         };
 
       case "maxLength":
         return {
           expected: "string within maximum length",
-          hint: `Value "${value}" is too long`,
+          hint: "The value is too long",
         };
 
       case "isInt":

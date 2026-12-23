@@ -192,6 +192,11 @@ export const frameworkErrorCodes = {
     summary:
       "Two decorators register one class with the container, such as @provide() and @controller(), so its file stops the start when it is loaded.",
   },
+  EXP4010: {
+    title: "Preset overrides drop security settings",
+    summary:
+      "The security in the overrides of applyPreset() replaces the preset's and leaves out settings the preset has, such as its rate limit, so they do not apply.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

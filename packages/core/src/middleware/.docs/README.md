@@ -70,6 +70,7 @@ services.Middleware.applyPreset("api");
 services.Middleware.applyPreset("api", {
   security: {
     cors: { origin: "https://myapp.com", credentials: true },
+    rateLimit: { windowMs: 60_000, max: 100 }, // security replaces the preset's
   },
 });
 ```
@@ -110,4 +111,3 @@ services.Middleware.applyPreset("api", {
 2. **Built-in First**: Add built-in middleware before custom middleware
 3. **Error Handler Last**: Error handler should be added last
 4. **Presets Override**: Presets can be customized with overrides
-

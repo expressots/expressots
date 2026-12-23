@@ -26,7 +26,8 @@ export interface ExceptionContext {
   response: Response;
 
   /**
-   * Express next function
+   * Leaves the error to the next filter, or to the framework after the last
+   * one, as sending nothing does. `next(otherError)` goes on with that error.
    */
   next: NextFunction;
 

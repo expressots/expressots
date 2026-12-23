@@ -12,6 +12,7 @@ import {
   ValidationOptions,
   ValidationResult,
 } from "./validation.interface.js";
+import { validatorFault } from "./validator-fault.js";
 import { errorTypeUri } from "../../error/error-type.js";
 import { FrameworkError } from "../../diagnostics/framework-error.js";
 
@@ -164,16 +165,7 @@ export class ValidationRegistry {
       // Convert unexpected errors to validation errors
       return {
         success: false,
-        errors: [
-          {
-            path: "",
-            message:
-              error instanceof Error
-                ? error.message
-                : "Validation failed unexpectedly",
-            code: "validation_error",
-          },
-        ],
+        errors: [validatorFault(error)],
       };
     }
   }
@@ -240,7 +232,6 @@ export class ValidationRegistry {
             field: e.path,
             message: e.message,
             code: e.code,
-            received: e.received,
             expected: e.expected,
             example: e.example,
             hint: e.hint,

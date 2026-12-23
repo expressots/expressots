@@ -1,7 +1,12 @@
 import { NextFunction, Request, Response } from "express";
 import { AppError } from "./app-error.js";
 import { isProductionEnvironment } from "./environment.js";
-import { problemInstance, problemFromError, sendProblem } from "./problem.js";
+import {
+  problemInstance,
+  problemFromError,
+  sendProblem,
+  setRefusalHeaders,
+} from "./problem.js";
 import { StatusCode } from "./status-code.js";
 import { beautifyStackTrace } from "./utils.js";
 
@@ -21,6 +26,7 @@ function defaultErrorHandler(
 ): void {
   try {
     if (error instanceof AppError) {
+      setRefusalHeaders(res, error.statusCode);
       res.status(error.statusCode).json({
         code: error.statusCode,
         error: error.message,

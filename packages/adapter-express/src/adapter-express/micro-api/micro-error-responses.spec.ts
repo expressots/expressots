@@ -18,6 +18,7 @@ const TYPE = "https://doc.expresso-ts.com/docs/errors/";
 
 interface Answer {
   status: number;
+  headers: Headers;
   contentType: string;
   text: string;
   body: Record<string, unknown>;
@@ -51,6 +52,7 @@ async function serve(
     }
     return {
       status: response.status,
+      headers: response.headers,
       contentType: (response.headers.get("content-type") ?? "").split(";")[0],
       text,
       body: parsed,
@@ -81,6 +83,9 @@ function failingRoutes(app: MicroApp): void {
   app.get("/unexpected", () => {
     throw new Error("database password is hunter2");
   });
+  app.get("/private", () => {
+    throw AppError.unauthorized();
+  });
   app.get("/users/:id", (req) => {
     throw AppError.notFound("User", String(req.params.id));
   });
@@ -110,6 +115,14 @@ describe("micro() with setErrorHandler({ problemJson: true })", () => {
       instance: "/unexpected",
       errorCode: "EXP2002",
     });
+  });
+
+  it("sends the headers of a refusal with a 401", async () => {
+    const answer = await send("GET", "/private");
+
+    expect(answer.status).toBe(401);
+    expect(answer.headers.get("www-authenticate")).toBe("Bearer");
+    expect(answer.headers.get("cache-control")).toBe("no-store");
   });
 
   it("keeps an unexpected error's message out of the response in production", async () => {

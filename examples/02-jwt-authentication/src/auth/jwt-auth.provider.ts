@@ -23,7 +23,7 @@ export class JwtAuthProvider implements AuthProvider {
         }
 
         try {
-            // Refuses a refresh token, and a token that names no audience.
+            // Refuses a token made for something else, or that names no audience.
             const payload = jwt.verify(header.slice(7), this.secret, {
                 algorithms: ["HS256"],
                 audience: "access",
