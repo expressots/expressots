@@ -50,7 +50,8 @@ await bootstrap(App); // App extends AppExpress
   Schema cannot say.
 - `npx expressots upgrade --json` (4.6+): what blocks each module from moving to
   the v5 API (`@expressots/core/next`), each finding with its fix, and in
-  `changes` what the ready ones become. Writes nothing. With git clean,
+  `changes` what the ready ones become. Writes nothing. Fix the findings without
+  `waitsFor` first. With git clean,
   `npx expressots upgrade --write` moves the ready ones; the rest stay on v4, served
   on the same port. Then run `npm install` and the tests, fix a finding, run it
   again. Status 2: it could not run; `fix` says why.
