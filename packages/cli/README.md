@@ -112,8 +112,11 @@ project it prints the v5 API alone, and names the file that has v4's.
 `-d` leaves them in the background. In the foreground it exits with the code of
 Docker Compose, as `container-dev attach`, `shell`, `logs` and `start -c` do.
 Ctrl+C is no failure: the command waits for Compose to stop and exits with 0.
-Both exit with 1 when Docker is not running. `dev -c` writes a missing compose
-file; `container-dev` exits with 1 and names the command that does.
+Both exit with 1 when Docker is not running. When `Dockerfile.development` or
+`docker-compose.development.yml` is missing, `dev -c` creates what development
+lacks, replaces no file, and lists what it created and kept; `container-dev`
+exits with 1 and names a command. `expressots containerize` writes its files again,
+edited ones too.
 
 ### OpenAPI
 

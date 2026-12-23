@@ -1,6 +1,3 @@
-import fs from "fs";
-import path from "path";
-import chalk from "chalk";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import {
 	loadDockerTemplate,
@@ -13,11 +10,14 @@ import {
 	getEnvFileForEnvironment,
 	type BootstrapConfig,
 } from "../analyzers/bootstrap-analyzer";
-import { printBullet, printSection } from "../../utils/cli-ui";
+import { printSection } from "../../utils/cli-ui";
+import { keepsFile, writeGenerated } from "./write-file";
 
 type GeneratorOptions = {
 	environment: string;
 	preset: string;
+	/** Create the files of `environment` that are missing, and replace none. */
+	onlyMissing?: boolean;
 	[key: string]: any;
 };
 
@@ -25,19 +25,23 @@ export async function generateDockerCompose(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
 ): Promise<void> {
-	const cwd = process.cwd();
-
 	printSection(`📝 Generating docker-compose.yml`);
 
 	// Always generate production docker-compose.yml plus environment-specific if needed
 	const environments =
 		options.environment === "all"
 			? ["development", "production"]
-			: options.environment === "development"
+			: options.environment === "development" && !options.onlyMissing
 				? ["development", "production"] // Also generate production compose
 				: [options.environment];
 
 	for (const env of environments) {
+		const filename =
+			env === "production"
+				? "docker-compose.yml"
+				: `docker-compose.${env}.yml`;
+		if (keepsFile(filename, options.onlyMissing)) continue;
+
 		const templateType =
 			env === "production" ? "compose" : "compose-development";
 		// Derive PM-aware vars from the project analysis so any
@@ -55,14 +59,7 @@ export async function generateDockerCompose(
 
 		logTemplateSource(`docker-compose.${env}`, result.source);
 
-		const filename =
-			env === "production"
-				? "docker-compose.yml"
-				: `docker-compose.${env}.yml`;
-		const filepath = path.join(cwd, filename);
-
-		fs.writeFileSync(filepath, result.content, "utf-8");
-		printBullet(chalk.green(`✓ Created ${filename}`));
+		writeGenerated(filename, result.content, options.onlyMissing);
 	}
 }
 

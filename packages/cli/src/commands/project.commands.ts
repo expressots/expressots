@@ -665,9 +665,11 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 		return;
 	}
 
-	// Step 1: Auto-generate Docker files if missing
+	// Step 1: Create the development files that are missing
 	if (!existsSync(dockerfileDevFile) || !existsSync(composeDevFile)) {
-		console.log(chalk.yellow("📝 Docker files not found. Generating..."));
+		console.log(
+			chalk.yellow("📝 Creating the missing development files..."),
+		);
 
 		try {
 			// Import and run containerize
@@ -680,13 +682,14 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 				analyze: true,
 				skipCompose: false,
 				includeCi: false,
+				onlyMissing: true,
 			});
 			console.log();
 		} catch (error) {
 			console.log(chalk.red("❌ Failed to generate Docker files."));
 			console.log(
 				chalk.gray(
-					"   Run manually: expressots containerize docker --env development",
+					"   No existing file was replaced. Fix the cause above, then run expressots dev -c again.",
 				),
 			);
 			process.exitCode = 1;
@@ -809,7 +812,7 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 					chalk.red("❌ Failed to setup local dependencies."),
 				);
 				console.log(
-					chalk.gray("   Run manually: npm run docker:setup"),
+					chalk.gray("   Run manually: node docker-setup.js"),
 				);
 				process.exitCode = 1;
 				return;
