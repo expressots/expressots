@@ -2,6 +2,7 @@ interface Request {
     headers: Record<string, unknown>;
 }
 interface Response {
+    redirect(url: string): void;
     sendStatus(status: number): void;
 }
 type Next = () => void;
@@ -32,5 +33,23 @@ export function vault(req: Request, res: Response, next: Next): void {
 }
 
 export function stamp(_req: Request, _res: Response, next: Next): void {
+    next();
+}
+
+/** Says that there is nothing here. */
+export function hidden(req: Request, res: Response, next: Next): void {
+    if (!req.headers["x-user"]) {
+        res.sendStatus(404);
+        return;
+    }
+    next();
+}
+
+/** Sends the caller away. */
+export const moved = (req: Request, res: Response, next: Next): void =>
+    req.headers["x-user"] ? next() : res.redirect("/welcome");
+
+export function unpaid(req: Request, res: Response, next: Next): void {
+    if (!req.headers["x-user"]) return res.sendStatus(402);
     next();
 }

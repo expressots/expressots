@@ -242,9 +242,10 @@ describe.each(Object.entries(FIXTURES))("%s", (name, requests) => {
 
 it("sees every rule that says `changed` in a fixture", () => {
 	expect(
-		// A project on both versions: mixed.spec.ts.
+		// A project on both versions: mixed.spec.ts. A .env file: traps.spec.ts.
 		[...changedRules()].filter(
-			(rule) => !seen.has(rule) && rule !== "mixed-state",
+			(rule) =>
+				!seen.has(rule) && !["mixed-state", "env-order"].includes(rule),
 		),
 	).toEqual([]);
 });

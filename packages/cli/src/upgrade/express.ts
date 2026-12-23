@@ -4,6 +4,7 @@
  */
 
 import type TS from "typescript";
+import { answersItself } from "./answers-itself";
 import { BY_HAND_PACKAGES, V5_BY_HAND } from "./names";
 import type { Project } from "./project";
 
@@ -13,7 +14,28 @@ export interface Handler {
 	byHand?: string;
 	/** Its name, its package or its code suggests that it keeps callers out. */
 	isAuth?: boolean;
+	/** That is only because it can end a request without passing it on. */
+	isGate?: boolean;
 }
+
+/** Why a middleware may keep callers out: `isAuth` alone, or with `isGate`. */
+export function whyAuth(
+	handlers: ReadonlyArray<{ isAuth?: boolean; isGate?: boolean }>,
+): string {
+	const all = handlers.filter(({ isAuth }) => isAuth);
+	const gates = all.filter(({ isGate }) => isGate).length;
+	const it = all.length > 1 ? "They" : "It";
+	return gates === 0
+		? "That looks like authentication"
+		: `${it} can end a request without passing it on, as far as upgrade can read ${it === "It" ? "it" : "them"}, and so may keep callers out`;
+}
+
+/** Where v5 refuses a request that no guard is about. */
+export const REFUSE_FIRST =
+	'in the middleware of the route itself, @GET("/", { middleware: [refuse] }): it runs before the guards, for anonymous callers too, and @controller() takes none, so name it on each route. const refuse: Middleware = (request, ctx, next) => isRefused(request) ? new Response(null, { status: 404 }) : next(), with Middleware of "@expressots/micro"';
+/** What a check of the path in `createApp()` has to know. */
+export const ANY_CASE =
+	"If middleware of createApp() looks at the path, compare it in lower case and without a / at the end: v5 matches routes in any case, so /api/ORDERS/ reaches /api/orders. A parameter may come percent-encoded there, as %31 for 1; ctx.params of a route's own middleware has it decoded.";
 
 /**
  * Names that suggest authentication. It is better to warn once too often, so
@@ -56,9 +78,10 @@ export function handlersIn(
 		return node.elements.flatMap((element) => handlersIn(p, element));
 	const byHand = BY_HAND_PACKAGES[packageOf(p, node) ?? ""];
 	// A rate limit for the login is a rate limit.
-	const isAuth =
+	const looks =
 		!byHand &&
 		(namesOf(p, node).some(looksLikeAuth) || refusesCallers(p, node));
+	const isGate = !byHand && !looks && answersItself(p, node);
 	if (ts.isCallExpression(node) || ts.isNewExpression(node))
 		node = node.expression;
 	const name = ts.isPropertyAccessExpression(node)
@@ -66,7 +89,7 @@ export function handlersIn(
 		: ts.isIdentifier(node)
 			? node.text
 			: unnamed.name;
-	return [{ name, byHand, isAuth }];
+	return [{ name, byHand, isAuth: looks || isGate, isGate }];
 }
 
 /**

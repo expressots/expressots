@@ -354,6 +354,17 @@ export class Project {
 		return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
 	}
 
+	/** The function or class a declaration gives a name to: `const load = () => …`, `export default () => …`. */
+	madeBy(declared: TS.Declaration): TS.Node {
+		const { ts } = this;
+		const value = ts.isVariableDeclaration(declared)
+			? declared.initializer
+			: ts.isExportAssignment(declared)
+				? declared.expression
+				: undefined;
+		return value ? this.unwrap(value) : declared;
+	}
+
 	/** The project's class a name stands for. */
 	classOf(node: TS.Expression): TS.ClassDeclaration | undefined {
 		if (
@@ -367,6 +378,26 @@ export class Project {
 			this.files.includes(found.getSourceFile())
 			? found
 			: undefined;
+	}
+
+	/** Whether a name is JavaScript's or Node's own: `Error`, `EventEmitter` of `node:events`. */
+	isBuiltin(node: TS.Expression): boolean {
+		const { ts, program } = this;
+		node = this.unwrap(node);
+		const root = ts.isPropertyAccessExpression(node)
+			? node.expression
+			: node;
+		if (!ts.isIdentifier(root)) return false;
+		let from: TS.Node | undefined =
+			this.checker.getSymbolAtLocation(root)?.declarations?.[0];
+		if (from && program.isSourceFileDefaultLibrary(from.getSourceFile()))
+			return true;
+		while (from && !ts.isImportDeclaration(from)) from = from.parent;
+		return (
+			from !== undefined &&
+			ts.isStringLiteral(from.moduleSpecifier) &&
+			isBuiltin(from.moduleSpecifier.text)
+		);
 	}
 
 	/** The value of a project's `const`, through imports; else the node itself. */

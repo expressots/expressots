@@ -106,6 +106,9 @@ export class Rewrite {
 	private renamed: ReadonlyMap<TS.SourceFile, FileEdits> = new Map();
 	/** A class could not be rewritten, so its names of v4's are left. */
 	private isRefused = false;
+	/** Files whose every v4 name `imports()` has looked at. */
+	private readonly looked = new Set<TS.SourceFile>();
+	private given?: Map<TS.Node, Array<Class>>;
 	private readonly routes: Routes;
 	private readonly wrappers: AroundRoutes;
 
@@ -141,6 +144,9 @@ export class Rewrite {
 				// An event or a base class moves along; nothing makes it.
 				if (module.listed.has(node) || this.classes.isMade(node))
 					this.class(node, module);
+				else if (this.classes.injectableBases.has(node))
+					for (const { node: at } of this.p.v4(node, "injectable"))
+						this.removeDecorator(at, node, this.plan(node));
 			}
 		}
 		for (const call of this.around.combined) this.combine(call);
@@ -156,6 +162,8 @@ export class Rewrite {
 		this.created = app.created;
 		this.renamed = app.renamed;
 		for (const [file, plan] of this.plans) this.imports(file, plan);
+		if (!this.isRefused)
+			for (const module of this.modules) this.helpers(module);
 		const edits = new Map<TS.SourceFile, FileEdits>();
 		for (const [file, plan] of this.plans)
 			if (!plan.edits.isEmpty) edits.set(file, plan.edits);
@@ -914,6 +922,7 @@ export class Rewrite {
 		const left = around.staying.filter(
 			(one) => one.getSourceFile() === file,
 		);
+		if (!staying && left.length === 0) this.looked.add(file);
 		const moves = (node: TS.Node): boolean => {
 			if (left.some(({ pos, end }) => pos <= node.pos && node.end <= end))
 				return false;
@@ -1009,6 +1018,148 @@ export class Rewrite {
 					(p.ts.isImportSpecifier(node) &&
 						(!stays || plan.needs.has(node.name.text)) &&
 						p.origin(node.name)?.api === "v4"),
+		);
+	}
+
+	/**
+	 * v4's names in code that moving classes use, or that is given one of
+	 * them, in any file: `lock(StaffController)`, which calls
+	 * `RequireRoles()` on it. Left there, it would do nothing in v5.
+	 */
+	private helpers(module: Moving): void {
+		const { p, around } = this;
+		const { ts, checker } = p;
+		const seen = new Set<TS.Node>();
+		const told = new Set<string>();
+		const visit = (node: TS.Node): boolean => {
+			if (ts.isImportDeclaration(node) || ts.isTypeAliasDeclaration(node))
+				return false;
+			if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node))
+				return false;
+			if (
+				ts.isHeritageClause(node) &&
+				node.token === ts.SyntaxKind.ImplementsKeyword
+			)
+				return false;
+			if (ts.isInterfaceDeclaration(node)) return false;
+			if (ts.isIdentifier(node)) {
+				this.helperName(node, module, told);
+				follow(node);
+			}
+			return true;
+		};
+		const follow = (node: TS.Identifier): void => {
+			let declared = ts.isShorthandPropertyAssignment(node.parent)
+				? checker.getShorthandAssignmentValueSymbol(node.parent)
+						?.declarations?.[0]
+				: undefined;
+			if (!declared || ts.isImportSpecifier(declared))
+				declared = p.declarationOf(node);
+			if (declared && ts.isShorthandPropertyAssignment(declared))
+				declared =
+					checker.getShorthandAssignmentValueSymbol(declared)
+						?.valueDeclaration ?? declared;
+			while (
+				declared &&
+				(ts.isBindingElement(declared) ||
+					ts.isObjectBindingPattern(declared) ||
+					ts.isArrayBindingPattern(declared))
+			)
+				declared = declared.parent as TS.Declaration;
+			if (
+				!declared ||
+				seen.has(declared) ||
+				ts.isSourceFile(declared) ||
+				!p.files.includes(declared.getSourceFile())
+			)
+				return;
+			seen.add(declared);
+			// Classes of the container have rules of their own.
+			if (
+				ts.isClassDeclaration(declared) &&
+				(declared === around.app ||
+					declared === around.authProvider ||
+					this.moving.has(declared) ||
+					this.classes.all.includes(declared))
+			)
+				return;
+			// Overloads, and a function with parts added to it.
+			for (const one of checker.getSymbolAtLocation(
+				(declared as { name?: TS.Node }).name ?? declared,
+			)?.declarations ?? [declared])
+				if (visit(one)) p.walk(one, visit);
+		};
+		for (const node of module.classes) p.walk(node, visit);
+		for (const [statement, given] of this.givers())
+			if (
+				given.some((one) => module.classes.has(one)) &&
+				visit(statement)
+			)
+				p.walk(statement, visit);
+	}
+
+	/** Code outside of classes that names one that moves: `lock(StaffController)`, in whatever file. */
+	private givers(): Map<TS.Node, Array<Class>> {
+		if (this.given) return this.given;
+		const { p } = this;
+		const { ts } = p;
+		this.given = new Map();
+		for (const file of p.files) {
+			if (!p.isSource(file)) continue;
+			for (const statement of file.statements) {
+				if (
+					ts.isClassDeclaration(statement) ||
+					ts.isImportDeclaration(statement) ||
+					ts.isExportDeclaration(statement)
+				)
+					continue;
+				const found: Array<Class> = [];
+				p.walk(statement, (node) => {
+					const named = ts.isIdentifier(node) && p.classOf(node);
+					if (named && this.moving.has(named)) found.push(named);
+				});
+				if (found.length > 0) this.given.set(statement, found);
+			}
+		}
+		return this.given;
+	}
+
+	private helperName(
+		node: TS.Identifier,
+		module: Moving,
+		told: Set<string>,
+	): void {
+		const { p } = this;
+		const file = node.getSourceFile();
+		const plan = this.plans.get(file);
+		const { parent } = node;
+		const at =
+			p.ts.isPropertyAccessExpression(parent) && parent.name === node
+				? parent
+				: node;
+		const origin = p.origin(at);
+		if (origin?.api !== "v4" || PLAIN.has(origin.name)) return;
+		if (
+			this.looked.has(file) ||
+			plan?.moved.has(at) ||
+			plan?.edits.covers(at.getStart()) ||
+			// The lists of modules are read by themselves.
+			/^(CreateModule|combineModules|ContainerModule)$/.test(origin.name)
+		)
+			return;
+		const key = `${file.fileName} ${origin.name}`;
+		if (told.has(key)) return;
+		told.add(key);
+		module.report(
+			"blocked",
+			"unknown-code",
+			at,
+			`upgrade does not know this use of ${origin.name}, in code that ${module.name} uses or that is given a class of it. It would stay v4's among v5 code, and v5 does not see it.`,
+			/^(Require|UseGuards|combineGuards)/.test(origin.name)
+				? "It may keep callers out. Write the decorator on the class or the method it is for, and take this call away."
+				: origin.name === "GuardResult"
+					? "Return true or false in its place: v5 takes whatever is truthy as a yes, also a GuardResult that denies."
+					: "Use it where v4's own examples do, as a decorator or in its list, or take it out.",
 		);
 	}
 

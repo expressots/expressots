@@ -147,6 +147,7 @@ describe("module by module", () => {
 				?.message,
 		).toContain("App keeps OrderModule, FileModule on v4");
 		expect(first.json.notes).toEqual([
+			expect.stringMatching(/^More may follow for a blocked module/),
 			expect.stringContaining(
 				"PATCH /api/users/:id, DELETE /api/users/:id",
 			),
