@@ -5,26 +5,30 @@
  * answers with the framework's own call.
  */
 
-import type { AddMiddlewareOptions, GeneratedCode, NextStep } from '../types/index.js';
-import { toKebabCase, toPascalCase } from './names.js';
+import type {
+  AddMiddlewareOptions,
+  GeneratedCode,
+  NextStep,
+} from "../types/index.js";
+import { toKebabCase, toPascalCase } from "./names.js";
 
 /** Generate middleware based on type */
 export function addMiddleware(options: AddMiddlewareOptions): GeneratedCode {
   const { type, route, options: settings = {}, name } = options;
 
   switch (type) {
-    case 'auth':
-      return authProvider(name, String(settings.strategy ?? 'jwt'));
-    case 'cors':
+    case "auth":
+      return authProvider(name, String(settings.strategy ?? "jwt"));
+    case "cors":
       return cors(settings);
-    case 'rate-limit':
+    case "rate-limit":
       return rateLimit(route, settings);
-    case 'logging':
+    case "logging":
       return logging();
-    case 'validation':
+    case "validation":
       return validation();
-    case 'custom':
-      return custom(name ?? 'custom', route);
+    case "custom":
+      return custom(name ?? "custom", route);
     default:
       throw new Error(
         `Unknown middleware type "${type}". Use auth, cors, rate-limit, logging, validation or custom.`,
@@ -34,17 +38,23 @@ export function addMiddleware(options: AddMiddlewareOptions): GeneratedCode {
 
 /** A literal as TypeScript source, on one line */
 const source = (value: unknown): string =>
-  Array.isArray(value) ? `[${value.map(source).join(', ')}]` : JSON.stringify(value);
+  Array.isArray(value)
+    ? `[${value.map(source).join(", ")}]`
+    : JSON.stringify(value);
 
-function authProvider(name: string | undefined, strategy: string): GeneratedCode {
+function authProvider(
+  name: string | undefined,
+  strategy: string,
+): GeneratedCode {
   // "Auth" alone would be the name of the interface it implements.
-  const base = name && toPascalCase(name) !== 'Auth' ? name : `${strategy}-auth`;
+  const base =
+    name && toPascalCase(name) !== "Auth" ? name : `${strategy}-auth`;
   const className = `${toPascalCase(base)}Provider`;
   const file = `src/auth/${toKebabCase(base)}.provider.ts`;
-  const jwt = strategy === 'jwt';
+  const jwt = strategy === "jwt";
 
   const content = `import type { AuthProvider } from "@expressots/adapter-express";
-import { ${jwt ? 'inject, ' : ''}provide, type Principal } from "@expressots/core";
+import { ${jwt ? "inject, " : ""}provide, type Principal } from "@expressots/core";
 import type { Request } from "express";
 ${
   jwt
@@ -64,7 +74,7 @@ export function readJwtSecret(): string {
     return secret;
 }
 `
-    : ''
+    : ""
 }
 export interface User {
     id: string;
@@ -93,7 +103,7 @@ const ANONYMOUS = new AppPrincipal({ id: "", roles: [] });
 /** Says who the caller is. The guards of a route decide what that allows. */
 @provide(${className})
 export class ${className} implements AuthProvider {
-${jwt ? '    @inject(JWT_SECRET) private readonly secret: string;\n\n' : ''}    async getUser(req: Request): Promise<AppPrincipal> {
+${jwt ? "    @inject(JWT_SECRET) private readonly secret: string;\n\n" : ""}    async getUser(req: Request): Promise<AppPrincipal> {
         const header = req.headers.authorization;
         if (!header?.startsWith("Bearer ")) return ANONYMOUS;
 
@@ -130,20 +140,24 @@ ${
 `;
 
   const setup = `import { setupAuthorizationForExpress } from "@expressots/adapter-express";
-import {${jwt ? `
+import {${
+    jwt
+      ? `
     JWT_SECRET,
     ${className},
     readJwtSecret,
-` : ` ${className} `}} from "./auth/${toKebabCase(base)}.provider";
+`
+      : ` ${className} `
+  }} from "./auth/${toKebabCase(base)}.provider";
 
 // in configureServices()
 const di = this.container.Container;
-${jwt ? 'di.bind(JWT_SECRET).toConstantValue(readJwtSecret());\n' : ''}setupAuthorizationForExpress(di, {}, this.Middleware, ${className});`;
+${jwt ? "di.bind(JWT_SECRET).toConstantValue(readJwtSecret());\n" : ""}setupAuthorizationForExpress(di, {}, this.Middleware, ${className});`;
 
   const nextSteps: NextStep[] = [];
   if (jwt) {
     nextSteps.push({
-      text: 'Run `npm install jsonwebtoken` and `npm install -D @types/jsonwebtoken`, and give JWT_SECRET in .env a random value of at least 32 bytes. The start is refused without one.',
+      text: "Run `npm install jsonwebtoken` and `npm install -D @types/jsonwebtoken`, and give JWT_SECRET in .env a random value of at least 32 bytes. The start is refused without one.",
     });
   } else {
     nextSteps.push({
@@ -151,7 +165,7 @@ ${jwt ? 'di.bind(JWT_SECRET).toConstantValue(readJwtSecret());\n' : ''}setupAuth
     });
   }
   nextSteps.push(
-    { text: 'Set it up in src/app.ts.', code: setup },
+    { text: "Set it up in src/app.ts.", code: setup },
     {
       text: 'Put a guard on each controller or route that is not public, from "@expressots/core". A caller who is not signed in gets 401 with WWW-Authenticate, one without the role 403, both with Cache-Control: no-store.',
       code: `@controller("/orders")
@@ -163,7 +177,7 @@ export class OrderController {
   );
   if (jwt) {
     nextSteps.push({
-      text: 'Where you sign a user in, after checking the password, sign the token with the audience the provider asks for.',
+      text: "Where you sign a user in, after checking the password, sign the token with the audience the provider asks for.",
       code: `jwt.sign({ id: user.id, roles: user.roles }, secret, {
     algorithm: "HS256",
     audience: "access",
@@ -173,7 +187,7 @@ export class OrderController {
   }
 
   return {
-    files: [{ path: file, content, action: 'create' }],
+    files: [{ path: file, content, action: "create" }],
     summary: jwt
       ? `Generated ${className}: verifies the JWT of the Authorization header`
       : `Generated ${className}: refuses every token until you write verify()`,
@@ -186,7 +200,12 @@ const PACKAGES: NextStep = {
 };
 
 /** The `security` of a preset is replaced as a whole, so this names all of it. */
-function securityStep(text: string, corsOptions: string[], windowMs: number, max: number): NextStep {
+function securityStep(
+  text: string,
+  corsOptions: string[],
+  windowMs: number,
+  max: number,
+): NextStep {
   return {
     text: `${text} An app that already gives applyPreset() overrides keeps them: a \`security\` there replaces the preset's as a whole, so it names the CORS and the rate limit both (EXP4010).`,
     code: `// in configureServices(), in place of the applyPreset() there
@@ -194,7 +213,7 @@ this.Middleware.applyPreset("api", {
     security: {
         headers: "helmet",
         cors: {
-            ${corsOptions.join(',\n            ')},
+            ${corsOptions.join(",\n            ")},
         },
         rateLimit: { windowMs: ${windowMs}, max: ${max} },
     },
@@ -206,24 +225,28 @@ const ORIGIN = '["https://app.example.com"]';
 
 function cors(settings: Record<string, unknown>): GeneratedCode {
   const { origin, methods, headers, credentials } = settings;
-  if (credentials === true && (origin === '*' || origin === true)) {
+  if (credentials === true && (origin === "*" || origin === true)) {
     throw new Error(
       'CORS with credentials needs the allowed origins by name, and the start is refused without (EXP4005): options { "origin": ["https://app.example.com"], "credentials": true }.',
     );
   }
 
-  const corsOptions = [`origin: ${origin === undefined ? ORIGIN : source(origin)}`];
+  const corsOptions = [
+    `origin: ${origin === undefined ? ORIGIN : source(origin)}`,
+  ];
   if (methods) corsOptions.push(`methods: ${source(methods)}`);
   if (headers) corsOptions.push(`allowedHeaders: ${source(headers)}`);
-  if (credentials === true) corsOptions.push('credentials: true');
+  if (credentials === true) corsOptions.push("credentials: true");
 
   return {
     files: [],
-    summary: 'CORS is built in: no file to write',
+    summary: "CORS is built in: no file to write",
     nextSteps: [
       PACKAGES,
       securityStep(
-        origin === undefined ? 'Put your own origins in place of the example.' : 'Set it in src/app.ts.',
+        origin === undefined
+          ? "Put your own origins in place of the example."
+          : "Set it in src/app.ts.",
         corsOptions,
         60_000,
         100,
@@ -232,11 +255,16 @@ function cors(settings: Record<string, unknown>): GeneratedCode {
   };
 }
 
-function rateLimit(route: string | undefined, settings: Record<string, unknown>): GeneratedCode {
+function rateLimit(
+  route: string | undefined,
+  settings: Record<string, unknown>,
+): GeneratedCode {
   const windowMs = Number(settings.window ?? 60_000);
   const max = Number(settings.requests ?? 100);
   if (!(windowMs > 0 && max > 0)) {
-    throw new Error('options.window (milliseconds) and options.requests are numbers above 0.');
+    throw new Error(
+      "options.window (milliseconds) and options.requests are numbers above 0.",
+    );
   }
 
   return {
@@ -245,26 +273,22 @@ function rateLimit(route: string | undefined, settings: Record<string, unknown>)
       ? `Rate limit of ${max} requests per ${windowMs} ms on ${route}: no file to write`
       : `Rate limiting is built in: ${max} requests per ${windowMs} ms, no file to write`,
     nextSteps: [
-      PACKAGES,
+      route ? { text: "Run `npm install express-rate-limit`." } : PACKAGES,
       route
         ? {
-            text: "Limit one path in src/app.ts, beside the application's own limit. The path starts with the global prefix.",
+            text: "Put it on the controller, or on one route as the second argument of @Post().",
             code: `import { rateLimit } from "express-rate-limit";
 
-// in configureServices()
-this.Middleware.add({
-    path: ${JSON.stringify(route)},
-    middlewares: [rateLimit({ windowMs: ${windowMs}, limit: ${max} })],
-});`,
+@controller(${JSON.stringify(route)}, rateLimit({ windowMs: ${windowMs}, limit: ${max} }))`,
           }
         : securityStep(
-            'Set it in src/app.ts, with your own origins in place of the example.',
+            "Set it in src/app.ts, with your own origins in place of the example.",
             [`origin: ${ORIGIN}`],
             windowMs,
             max,
           ),
       {
-        text: 'It counts by client address, in the memory of one process. Behind a proxy all clients have the address of the proxy: set the limit there.',
+        text: "It counts by client address, in the memory of one process. Behind a proxy all clients have the address of the proxy: set the limit there.",
       },
     ],
   };
@@ -273,11 +297,11 @@ this.Middleware.add({
 function logging(): GeneratedCode {
   return {
     files: [],
-    summary: 'Request logging is built in: no file to write',
+    summary: "Request logging is built in: no file to write",
     nextSteps: [
       {
-        text: 'applyPreset("api") logs each request already. Without a preset, call this in configureServices(). It uses pino-http, express-winston or morgan, the first that is installed.',
-        code: 'this.Middleware.logger();',
+        text: 'applyPreset("api") logs each request already. Without a preset, call this in configureServices(). It uses pino-http, express-winston or morgan, the first that is installed, or else the console.',
+        code: "this.Middleware.logger();",
       },
       {
         text: 'For your own lines, use Logger from "@expressots/core" and not console.log. EXPRESSOTS_LOG=json prints one JSON object per line. Never log a password or a token.',
@@ -292,7 +316,7 @@ this.logger.info("Order created");`,
 function validation(): GeneratedCode {
   return {
     files: [],
-    summary: 'Validation is built in: no file to write',
+    summary: "Validation is built in: no file to write",
     nextSteps: [
       {
         text: 'Name a zod schema in the handler, with validatedBody from "@expressots/adapter-express". A body that breaks it is answered with 400 (EXP3003), and properties it does not list are removed. validatedQuery, validatedParam and validatedHeaders do the same for the rest of the request. generate_dto writes the schema.',
@@ -300,7 +324,7 @@ function validation(): GeneratedCode {
 create(@validatedBody(CreateOrderSchema) data: CreateOrder) {`,
       },
       {
-        text: 'A route without a controller, as in a micro() application, takes the same schema as middleware.',
+        text: "A route without a controller, as in a micro() application, takes the same schema as middleware.",
         code: 'app.post("/orders", validateBody(CreateOrderSchema), (req) => create(req.body));',
       },
     ],
@@ -328,26 +352,23 @@ export class ${className} extends ExpressoMiddleware {
     }
 }
 `,
-        action: 'create',
+        action: "create",
       },
     ],
     summary: `Generated ${className}: refuses every request until you write use()`,
     nextSteps: [
       {
         text: route
-          ? 'Add it to one path in src/app.ts. The path starts with the global prefix.'
-          : 'Add it to every request in src/app.ts.',
-        code: `import { ${className} } from "./middleware/${kebab}.middleware";
+          ? "Put it on the controller, or on one route as the second argument of @Get(). The container creates it."
+          : "Add it to every request in src/app.ts.",
+        code: route
+          ? `import { ${className} } from "../middleware/${kebab}.middleware";
+
+@controller(${JSON.stringify(route)}, ${className})`
+          : `import { ${className} } from "./middleware/${kebab}.middleware";
 
 // in configureServices()
-this.Middleware.add(${
-          route
-            ? `{
-    path: ${JSON.stringify(route)},
-    middlewares: [new ${className}()],
-}`
-            : `new ${className}()`
-        });`,
+this.Middleware.add(new ${className}());`,
       },
       {
         text: 'To say who the caller is, use the type "auth" and a guard: a guard knows the route and answers 401 and 403 as the framework does.',
