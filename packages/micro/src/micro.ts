@@ -257,17 +257,19 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
     : respond(json, status, { "content-type": "application/json" }, hooks);
 }
 
+/** Told by its `then`, not by class: a library may have replaced the global `Promise`. */
+const isPending = (value: unknown): value is Promise<unknown> =>
+  typeof (value as { then?: unknown } | null | undefined)?.then === "function";
+
 const afterAwait = async (value: unknown, hooks?: AdapterRequest): Promise<Response> =>
   toResponse(await value, hooks);
 
 /**
  * The response to what a handler returned, with no promise where the value is
- * there already. What has a `then` is awaited, whoever made it.
+ * there already.
  */
 const answerTo = (value: unknown, hooks?: AdapterRequest): Response | Promise<Response> =>
-  typeof (value as { then?: unknown } | null | undefined)?.then === "function"
-    ? afterAwait(value, hooks)
-    : toResponse(value, hooks);
+  isPending(value) ? afterAwait(value, hooks) : toResponse(value, hooks);
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
 function fieldsOf<T>(source: {
@@ -645,7 +647,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const failed = (error: unknown): Promise<Response> => answerError(error, request, ctx, hooks);
     try {
       const answer = dispatch(0);
-      return answer instanceof Promise ? answer.catch(failed) : answer;
+      return isPending(answer) ? answer.catch(failed) : answer;
     } catch (error) {
       return failed(error);
     }

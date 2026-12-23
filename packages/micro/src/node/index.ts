@@ -256,15 +256,19 @@ export function toNodeHandler<TEnv = unknown>(
         return failed(error);
       }
     };
-    let answer: Response | Promise<Response>;
     try {
-      answer = answerTo(request as unknown as Request, env);
+      const answer = answerTo(request as unknown as Request, env);
+      // An answer that is there is written at once, in the event of its request.
+      // Told by its `then`, not by class: a library may have replaced the global
+      // `Response` or `Promise`. What is no answer at all fails in write().
+      if (typeof (answer as Partial<Promise<Response>> | undefined)?.then === "function") {
+        (answer as Promise<Response>).then(write, failed);
+      } else {
+        void write(answer as Response);
+      }
     } catch (error) {
-      return failed(error);
+      failed(error);
     }
-    // An answer that is there is written at once, in the event of its request.
-    if (answer instanceof Response) void write(answer);
-    else answer.then(write, failed);
   };
 }
 
@@ -358,7 +362,8 @@ function standardHandler<TEnv>(
         value: () => (handover ??= handOver(req, res, fallback, environment)?.then(sentWith)),
       });
     }
-    fetch(request, env)
+    // Async, so a function that throws, or returns no promise, is a 500 too.
+    (async (): Promise<Response> => fetch(request, env))()
       .then((response) => {
         const write = (): Promise<void> => writeResponse(response, res, request.method === "HEAD");
         return handover ? unlessAnswered(handover, write) : write();
