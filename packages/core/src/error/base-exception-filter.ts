@@ -1,6 +1,7 @@
 import { inject, injectable } from "../di/inversify.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { Report } from "./report.js";
+import { messageOf } from "./problem.js";
 import type {
   IExceptionFilter,
   ExceptionContext,
@@ -109,13 +110,18 @@ export abstract class BaseExceptionFilter implements IExceptionFilter {
     const handlerName = context.handler || "unknown";
     const service = context.controller?.name || "exception-filter";
 
+    // A handler can throw anything: `throw "text"` has no `message`.
+    const message =
+      exception?.message ??
+      (messageOf(exception) || `a thrown ${typeof exception}`);
+
     this.logger?.error(
-      `Exception in ${controllerName}.${handlerName}: ${exception.message}`,
+      `Exception in ${controllerName}.${handlerName}: ${message}`,
       service,
     );
 
     // Only log stack trace if showStackTrace is explicitly enabled
-    if (context.showStackTrace === true && exception.stack) {
+    if (context.showStackTrace === true && exception?.stack) {
       this.logger?.error(exception.stack, service);
     }
 

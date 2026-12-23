@@ -40,16 +40,15 @@ export function formatFrameworkError(
   code: FrameworkErrorCode,
   details: FrameworkErrorDetails = {},
 ): string {
-  const { requestedBy, dependencyChain, why, fix } = details;
   let message = summary;
-  const add = (label: string, text: string | undefined): void => {
+  for (const [label, text] of [
+    ["Requested by", details.requestedBy],
+    ["Dependency chain", details.dependencyChain?.join(" --> ")],
+    ["Why", details.why],
+    ["Fix", details.fix],
+    ["Code", code],
+  ])
     if (text) message += `\n  ${label}: ${text}`;
-  };
-  add("Requested by", requestedBy);
-  add("Dependency chain", dependencyChain?.join(" --> "));
-  add("Why", why);
-  add("Fix", fix);
-  add("Code", code);
   return message;
 }
 
@@ -75,9 +74,9 @@ export function formatFrameworkError(
  */
 export class FrameworkError extends Error {
   /** Code from the framework's error catalogue. */
-  public readonly code: FrameworkErrorCode;
+  declare public readonly code: FrameworkErrorCode;
   /** The detail lines of the message, as structured data. */
-  public readonly details: Readonly<FrameworkErrorDetails>;
+  declare public readonly details: Readonly<FrameworkErrorDetails>;
 
   /**
    * @param summary - First line of the message.

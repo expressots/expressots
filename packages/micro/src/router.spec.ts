@@ -1,4 +1,4 @@
-import { compilePath, matchPath, RouteIndex } from "./router";
+import { compilePath, matchPath, RouteIndex, suggestRoutes } from "./router";
 
 /** A small seeded generator, so a failure names a case that comes back. */
 function random(seed: number): () => number {
@@ -88,5 +88,42 @@ describe("the route index", () => {
     expect(index.candidates("HEAD", "/b/1")).toEqual([0, 2, 3]);
     expect(index.candidates("POST", "/A/")).toEqual([0, 2, 4]);
     expect(index.candidates("OPTIONS", "/a")).toEqual([0, 2]);
+  });
+});
+
+describe("compilePath()", () => {
+  it.each([
+    ["/files/:name.:ext", "/files/a.b.txt", { name: "a", ext: "b.txt" }],
+    ["/v:major/a+b", "/v2/a+b", { major: "2" }],
+    ["/:from-:to", "/1-2", { from: "1", to: "2" }],
+    ["/a.b/:id", "/axb/1", undefined],
+    ["/x/*rest", "/x/a/b", { rest: "a/b" }],
+  ])("matches %s with %s", (path, pathname, params) => {
+    expect(matchPath(compilePath(path), pathname)).toEqual(params);
+  });
+
+  it("refuses a colon that starts no name", () => {
+    expect(() => compilePath("/users/:id:")).toThrow(
+      'Route "/users/:id:": ":id:" has a ":" that does not start a parameter name.',
+    );
+  });
+});
+
+describe("suggestRoutes()", () => {
+  const get = (path: string) => ({ method: "GET", path });
+
+  it("puts the closest first, and routes only below the path last", () => {
+    const below = "/a/route/far/longer/than/the/path/asked/for";
+    expect(suggestRoutes([get(below), get("/abcd"), get("/ab")], "GET", "/a")).toEqual([
+      { method: "GET", path: "/ab", similarity: 67, reason: "Similar route" },
+      { method: "GET", path: "/abcd", similarity: 40, reason: "Route starts with this path" },
+      { method: "GET", path: below, similarity: 50, reason: "Route starts with this path" },
+    ]);
+  });
+
+  it("gives three at most, and none that is far", () => {
+    const routes = ["/user", "/users", "/userz", "/usera", "/entirely/different"].map(get);
+    expect(suggestRoutes(routes, "GET", "/users")).toHaveLength(3);
+    expect(suggestRoutes([get("/entirely/different")], "GET", "/users")).toEqual([]);
   });
 });

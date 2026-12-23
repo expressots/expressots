@@ -7,7 +7,9 @@ import { errorTypeUri } from "../error-type.js";
 
 /**
  * Built-in exception filter for ValidationError instances.
- * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [ValidationErrorFilter] })`.
+ * Answers every `ValidationErrorClass` when the application calls
+ * `setErrorHandler({ enableExceptionFilters: true })`. It needs no registration,
+ * and the application's own filters are asked first.
  */
 @BuiltInFilter
 @Catch(ValidationError)
