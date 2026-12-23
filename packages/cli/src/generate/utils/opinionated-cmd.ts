@@ -35,28 +35,32 @@ type V4Options = {
 	priority?: number;
 };
 
-const DTO_NAMES = [
-	"*RequestSchema",
-	"*RequestDTO",
-	"I*RequestDTO",
-	"I*ResponseDTO",
+const dtoNames = (name: string): Array<string> => [
+	`${name}RequestSchema`,
+	`${name}RequestDTO`,
+	`I${name}RequestDTO`,
+	`I${name}ResponseDTO`,
 ];
 
 /**
- * What a schematic declares, the name in place of `*`. Modules, events and
- * configs are left out: others refer to them by the name that was asked for.
+ * What a schematic declares for a name. Modules, events and configs are left
+ * out: others refer to them by the name that was asked for.
  */
-const DECLARES: Record<string, Array<string>> = {
-	service: ["*Controller", "*UseCase", ...DTO_NAMES],
-	controller: ["*Controller"],
-	usecase: ["*UseCase"],
-	dto: DTO_NAMES,
-	provider: ["*Provider"],
-	entity: ["*Entity"],
-	middleware: ["*Middleware"],
-	interceptor: ["*Interceptor"],
-	handler: ["*Handler"],
-	guard: ["*Guard"],
+const DECLARES: Record<string, (name: string) => Array<string>> = {
+	service: (name) => [
+		`${name}Controller`,
+		`${name}UseCase`,
+		...dtoNames(name),
+	],
+	controller: (name) => [`${name}Controller`],
+	usecase: (name) => [`${name}UseCase`],
+	dto: dtoNames,
+	provider: (name) => [`${name}Provider`],
+	entity: (name) => [`${name}Entity`],
+	middleware: (name) => [`${name}Middleware`],
+	interceptor: (name) => [`${name}Interceptor`],
+	handler: (name) => [`${name}Handler`],
+	guard: (name) => [`${name}Guard`],
 };
 
 /**
@@ -101,8 +105,7 @@ export async function opinionatedProcess(
 		f,
 		expressoConfig.sourceRoot,
 		[f, u, d].map((one) => one.outputPath),
-		(name) =>
-			(DECLARES[schematic] ?? []).map((one) => one.replace("*", name)),
+		DECLARES[schematic] ?? (() => []),
 	);
 	switch (schematic) {
 		case "service": {
