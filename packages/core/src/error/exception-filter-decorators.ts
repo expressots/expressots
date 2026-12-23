@@ -111,6 +111,11 @@ export function Catch(
 /**
  * Decorator to apply exception filters at controller or method level.
  *
+ * On a route a filter answers the errors its `@Catch()` names, subclasses
+ * included, and no others: a guard's refusal (an `AppError`, 401 or 403)
+ * is answered by the framework unless a filter names it. `@Catch()` with
+ * nothing named answers every error, and so does a class with no `@Catch()`.
+ *
  * @layer public
  * @audience application-developers
  * @concept exception-filter-application
@@ -127,20 +132,20 @@ export function Catch(
  * export class UserController {
  *   @Get("/")
  *   getUsers() {
- *     // Both filters apply to all methods
+ *     // Each answers the errors it names, in every method
  *   }
  * }
  * ```
  *
  * @example
  * ```typescript
- * // Method-level filter (overrides controller-level)
+ * // Method-level filter (asked before the controller's)
  * @controller("/users")
  * export class UserController {
  *   @Get("/")
- *   @UseFilters(NotFoundFilter) // Only this filter applies
+ *   @UseFilters(NotFoundFilter)
  *   getUser(@param("id") id: string) {
- *     // Only NotFoundFilter applies
+ *     // NotFoundFilter answers a NotFoundError thrown here
  *   }
  * }
  * ```
@@ -153,7 +158,7 @@ export function Catch(
  *
  * **Internal Behavior**
  * - Stores filter metadata on controller/method
- * - Method-level filters override controller-level filters
+ * - Within one place the filter with the closest type is asked first
  * - Filters are resolved and executed by ExceptionHandlerMiddleware
  * - Execution order: method filters → controller filters → global filters
  *

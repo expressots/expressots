@@ -45,7 +45,11 @@ import { Catch, BaseExceptionFilter, ExceptionContext } from "@expressots/core";
 export class AppErrorFilter extends BaseExceptionFilter {
   catch(exception: AppError, context: ExceptionContext): void {
     this.logError(exception, context);
-    this.sendErrorResponse(context, exception.statusCode, exception.toProblemDetails());
+    this.sendErrorResponse(
+      context,
+      exception.statusCode,
+      exception.toProblemDetails(),
+    );
   }
 }
 ```
@@ -60,7 +64,7 @@ import { UseFilters } from "@expressots/core";
 export class UserController {
   @Get("/")
   getUsers() {
-    // Filter applies to all methods
+    // The filter answers an AppError thrown by any method
   }
 }
 ```
@@ -93,4 +97,3 @@ export class UserController {
 - **Report**: Utility for creating standardized errors
 - **StatusCode**: HTTP status code enumerations
 - **Filter Registry**: Auto-discovery of exception filters
-

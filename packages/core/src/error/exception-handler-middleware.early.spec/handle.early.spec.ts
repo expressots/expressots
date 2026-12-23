@@ -12,6 +12,7 @@ import type {
 } from "../exception-filter.interface";
 import { BaseExceptionFilter } from "../base-exception-filter";
 import { EXCEPTION_FILTER_METADATA_KEY } from "../exception-filter-constants";
+import { Catch, UseFilters } from "../exception-filter-decorators";
 
 describe("ExceptionHandlerMiddleware.handle() handle method", () => {
   let middleware: ExceptionHandlerMiddleware;
@@ -548,6 +549,84 @@ describe("ExceptionHandlerMiddleware.handle() handle method", () => {
           error: "An unexpected error occurred.",
         }),
       );
+    });
+  });
+
+  describe("What the filters of a route catch", () => {
+    class PaymentError extends Error {}
+    class CardDeclined extends PaymentError {}
+    let asked: Array<string>;
+
+    /** A filter that says it was asked and leaves the answer to the next. */
+    function filter(name: string, ...decorators: Array<ClassDecorator>) {
+      class Asked implements IExceptionFilter {
+        catch(): void {
+          asked.push(name);
+        }
+      }
+      decorators.forEach((decorate) => decorate(Asked));
+      return Asked;
+    }
+
+    /** The filters asked about an error, in order, without global ones. */
+    async function askedAbout(
+      error: Error,
+      onMethod: Array<ReturnType<typeof filter>>,
+      onController: Array<ReturnType<typeof filter>> = [],
+    ): Promise<Array<string>> {
+      class RouteController {
+        run(): void {}
+      }
+      UseFilters(...onMethod)(RouteController.prototype, "run", {});
+      UseFilters(...onController)(RouteController);
+      (mockRequest as any).__expressotsController = RouteController;
+      (mockRequest as any).__expressotsMethod = "run";
+      const none = { getFilters: () => [] } as unknown;
+      middleware = new ExceptionHandlerMiddleware(
+        container,
+        none as ExceptionFilterRegistry,
+      );
+      asked = [];
+      await middleware.handle(
+        error,
+        mockRequest as Request,
+        mockResponse as Response,
+        mockNext,
+      );
+      return asked;
+    }
+
+    it("asks only those whose @Catch() names the error or a parent", async () => {
+      const payment = filter("payment", Catch(PaymentError));
+      const declined = filter("declined", Catch(TypeError, CardDeclined));
+
+      expect(await askedAbout(new CardDeclined(), [payment])).toEqual([
+        "payment",
+      ]);
+      expect(await askedAbout(new PaymentError(), [declined])).toEqual([]);
+      expect(await askedAbout(new AppError("no", 401), [payment])).toEqual([]);
+    });
+
+    it("asks one with @Catch() and one without a decorator about everything", async () => {
+      const filters = [filter("all", Catch()), filter("undeclared")];
+
+      expect(await askedAbout(new AppError("no", 401), filters)).toEqual([
+        "all",
+        "undeclared",
+      ]);
+    });
+
+    it("asks the method's first, and the closest type first within one place", async () => {
+      const all = filter("all", Catch());
+      const payment = filter("payment", Catch(PaymentError));
+      const declined = filter("declined", Catch(CardDeclined));
+
+      expect(
+        await askedAbout(new CardDeclined(), [all, payment], [declined]),
+      ).toEqual(["payment", "all", "declined"]);
+      expect(
+        await askedAbout(new CardDeclined(), [all, payment, declined]),
+      ).toEqual(["declined", "payment", "all"]);
     });
   });
 });

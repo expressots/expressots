@@ -23,6 +23,7 @@ export const METADATA_KEY = {
   // Validation metadata
   validationSchema: "inversify-express-utils:validation-schema",
   validationOptions: "inversify-express-utils:validation-options",
+  validatedWithoutSchema: "inversify-express-utils:validated-without-schema",
   // Re-export exception filter metadata keys from core for backward compatibility
   exceptionFilter: EXCEPTION_FILTER_METADATA_KEY.exceptionFilter,
   controllerExceptionFilters: EXCEPTION_FILTER_METADATA_KEY.controllerExceptionFilters,

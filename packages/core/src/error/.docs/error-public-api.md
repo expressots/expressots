@@ -258,7 +258,7 @@ Use `@UseFilters()` decorator to apply filters at controller or method level:
 export class UserController {
   @Get("/")
   getUsers() {
-    // Both filters apply to all methods
+    // Each answers the errors it names, in every method
   }
 }
 ```
@@ -269,14 +269,19 @@ export class UserController {
 @controller("/users")
 export class UserController {
   @Get("/:id")
-  @UseFilters(NotFoundFilter) // Only this filter applies
+  @UseFilters(NotFoundFilter)
   getUser(@param("id") id: string) {
-    // Only NotFoundFilter applies
+    // NotFoundFilter answers a NotFoundError thrown here
   }
 }
 ```
 
-**Filter Execution Order:**
+A filter answers the errors its `@Catch()` names, subclasses included. Any other
+error, a guard's refusal (an `AppError`) among them, goes to the next filter and
+then to the framework. `@Catch()` with nothing named, and a class with no
+`@Catch()`, answer every error.
+
+**Filter Execution Order:** (within each, the closest type first)
 
 1. Method-level filters
 2. Controller-level filters
