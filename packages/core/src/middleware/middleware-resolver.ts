@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { safeCorsOptions } from "./safe-cors-options.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import type { ExpressHandler } from "./middleware-service.js";
 
@@ -207,6 +208,7 @@ function resolveModule<T = unknown>(packageName: string): T | null {
  * @param middlewareName - The name of the middleware (e.g., "cors", "helmet")
  * @param options - Configuration options to pass to the middleware factory
  * @returns The configured middleware handler or null if not available
+ * @throws FrameworkError EXP4005 when CORS options allow credentials for any origin
  *
  * @layer internal
  * @audience framework-developers
@@ -235,6 +237,12 @@ function middlewareResolver(
       "middleware-resolver",
     );
     return null;
+  }
+
+  // Before anything else, so that unsafe options are refused whether or
+  // not the package is installed.
+  if (packageName === "cors" && options.length > 0) {
+    options = [safeCorsOptions(options[0]), ...options.slice(1)];
   }
 
   // Check installation status first (cached)

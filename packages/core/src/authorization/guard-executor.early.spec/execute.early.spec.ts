@@ -4,6 +4,8 @@ import "reflect-metadata";
 import { GuardExecutor } from "../guard-executor";
 import { GuardRegistry } from "../guard-registry";
 import type { IGuard, GuardClass, GuardContext } from "../guard.interface";
+import { combineGuards } from "../guards/composition.guard";
+import { whenGuard } from "../guards/conditional.guard";
 import { GuardResult } from "../guard.interface";
 import type { IGuardCache } from "../services/guard-cache.interface";
 import { Logger } from "../../provider/logger/logger.provider";
@@ -185,6 +187,57 @@ describe("GuardExecutor.execute() execute method", () => {
 
       // Assert
       expect(guard.canActivate).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("Results that must not allow", () => {
+    it("does not reuse a result for another request with the same ID", async () => {
+      const guard = new MockGuard();
+      guard.cacheable = true;
+      guard.canActivate = jest
+        .fn()
+        .mockResolvedValueOnce(GuardResult.allow())
+        .mockResolvedValueOnce(GuardResult.deny());
+
+      const first = await executor.execute([guard], mockContext);
+      const second = await executor.execute([guard], {
+        ...mockContext,
+        request: {} as any,
+      });
+
+      expect(first.allowed).toBe(true);
+      expect(second.allowed).toBe(false);
+    });
+
+    it("does not reuse a result for another guard of the same class", async () => {
+      const allows = new MockGuard();
+      allows.cacheable = true;
+      allows.canActivate = jest.fn().mockResolvedValue(true);
+      const denies = new MockGuard();
+      denies.cacheable = true;
+      denies.canActivate = jest.fn().mockResolvedValue(false);
+
+      const result = await executor.execute([allows, denies], mockContext);
+
+      expect(result.allowed).toBe(false);
+    });
+
+    it("reads a denial made by another copy of GuardResult", async () => {
+      const error = new Error("other copy");
+      const guard = new MockGuard();
+      guard.canActivate = jest
+        .fn()
+        .mockResolvedValue({ allowed: false, error });
+
+      for (const guards of [
+        [guard],
+        [combineGuards(guard)],
+        [whenGuard(() => true, guard)],
+      ]) {
+        const result = await executor.execute(guards, mockContext);
+        expect(result.allowed).toBe(false);
+        expect(result.error).toBe(error);
+      }
     });
   });
 

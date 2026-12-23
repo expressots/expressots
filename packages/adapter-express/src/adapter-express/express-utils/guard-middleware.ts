@@ -4,6 +4,7 @@ import type { GuardClass, IGuard } from "@expressots/core";
 import { GuardExecutor } from "@expressots/core";
 import { GuardContextFactory } from "./guard-context-factory.js";
 import { AppError } from "@expressots/core";
+import { getRouteInfo } from "./route-info-store.js";
 
 /**
  * Express middleware that executes guards before route handler
@@ -95,7 +96,17 @@ export class GuardMiddleware {
    * @private
    */
   private extractGuards(req: Request): Array<GuardClass | IGuard> {
-    // Extract from request metadata (set during route registration)
+    // What the route recorded. The request's own fields can be missing or
+    // replaced: another Express application that handled the request first
+    // leaves its own prototype on it.
+    const routeInfo = getRouteInfo(req);
+    if (routeInfo) {
+      return [...routeInfo.controllerGuards, ...routeInfo.methodGuards] as Array<
+        GuardClass | IGuard
+      >;
+    }
+
+    // A caller that set the fields on the request itself
     const reqWithGuards = req as Request & {
       __expressotsControllerGuards?: Array<GuardClass | IGuard>;
       __expressotsMethodGuards?: Array<GuardClass | IGuard>;

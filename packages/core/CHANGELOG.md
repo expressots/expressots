@@ -1,5 +1,247 @@
 # @expressots/core
 
+## 4.6.0
+
+### Minor Changes
+
+- a0ce887: An application's own filter for all errors, or for one of the framework's error classes, is now asked before the framework's filters. An application that has such a filter today will see it answer for the first time.
+
+  - **Who sees a difference:** an application with `enableExceptionFilters: true` and a global filter with `@Catch()`, `@Catch(AppError)`, `@Catch(NotFoundError)` or `@Catch(ValidationErrorClass)`. The framework's filters came first and always sent an answer, so such a filter was never asked, and an error tracker written that way received nothing.
+  - **Look at what that filter sends.** With `@Catch()` or `@Catch(AppError)` it now also gets a guard's 401 and 403. One that always sends 500 turns them into 500: send `exception.statusCode` for an `AppError`.
+  - **To keep the old answers,** let the filter send nothing: the framework then answers as before. For some errors only, `return` before answering, for example `if (exception instanceof AppError) return;`. To be asked for nothing, as until now, remove the filter.
+  - The order is: the filters of the method, of the controller, the application's global ones, the framework's. Within each the closest type goes first. A filter that throws is logged and the next one is asked.
+  - A filter named in a `@UseFilters` stays with its route: on other routes it still does not take over errors the framework has a filter for. A filter whose `@Catch(...)` names both a class and its parent is asked once per error.
+  - An application without filters of its own answers as before.
+
+- a0ce887: A class with two decorators that register it, such as `@provide(X)` and `@controller("/x")`, now stops with `EXP4009`, which names the class, both decorators and the one to remove: "remove @provide(X): @controller() registers it". Before, it stopped with "Cannot apply @fluentProvide decorator multiple times" or "Cannot apply @injectable decorator multiple times".
+
+  It covers `@controller`, `@provide`, `@provideSingleton`, `@provideTransient`, `@provideInScope` and `@Provider` in any order, and `@injectable()` below one of them. `expressots check` shows the code, and `expressots check --json` has it with the fix.
+
+- 107d77d: `@expressots/core/next` exports `FrameworkError` and `errorTypeUriForStatus`, so a package built on the v5 preview reports its failures as the framework does. New preview codes: EXP1011 (sign-in is not configured), EXP2007 (sign-in refused) and EXP2008 (sign-in provider failed). They are for packages that sign users in; nothing in this release raises them. The v5 Worker's bundle does not grow.
+- cc22131: The v5 preview in `@expressots/core/next` has guards and the principal, interceptors and events.
+
+  - **Authentication:** `createApp(AppModule, { authenticate: JwtAuth })` names a provider that says who is calling, once per request and only on guarded routes. A public route never pays for it.
+  - **Guards in a route's options:** `{ guards: [requireRoles("admin")] }`. The handler's `principal` is typed by the route's guards (`Principal<T>`); a handler that reads it on a route with no guard does not compile. Built in: `requireAuth`, `requireRoles`, `combineGuards` (all of them, as in v4), `anyGuards`, and `defineRoles(["admin", "editor"] as const)` so a misspelled role does not compile. A guard class can `inject()`.
+  - **The principal is plain, synchronous data** (`details`, `roles`, `isInRole()`), so a missing `await` cannot let a caller through as v4's `isAuthenticated()` can. A guard is `{ name, check(context) }`.
+  - **Deny by default:** guards in `createApp` apply to every route, and `public: true` opens one explicitly. In development, a write route that no guard protects is reported at start.
+  - **Refusals:** 401 with `WWW-Authenticate` (EXP2005) when there is no caller, 403 (EXP2006) when the caller is refused, both with `Cache-Control: no-store` and never naming a role. Guards run before a route's schemas. A guarded route with no authenticator stops the start (EXP1007).
+  - **Interceptors:** `intercept(context, next)` around a handler, with `next` a plain function, from `createApp`, the controller and the route, outermost first; they see the route, the checked input and the principal.
+  - **Events:** as in v4, a class marked `@onEvent(EventClass)` implements `EventHandler` with `handle(event)`, and is listed in a module; `inject(EventEmitter)` publishes. `emit()` awaits listeners in priority order and keeps going past a failing one; `emit(event, { defer: true })` runs them after the response, through `waitUntil` on Workers. A handler made per request stops the start (EXP1008). `on()` writes a listener as data.
+  - **`describe()`** lists each route's guards, interceptors and `public`, the authenticator, and the listeners.
+
+  A guarded route costs about what Hono's `bearerAuth` route costs, and 4 to 5 times less than NestJS with a guard. Without a socket, a v5 route costs within 0.3 µs of the same `@expressots/micro` route.
+
+- 42f534b: A preview of the v5 API in `@expressots/core/next`: the data core, the container and `createApp`.
+
+  - **An application is data, written with v4's names.** Controllers, routes, modules and providers are plain, frozen records. `@controller`, `@GET` / `@POST` / `@PUT` / `@PATCH` / `@DELETE`, and `@provide()` / `@provideSingleton()` / `@provideTransient()` record them; `createModule([...])` and `combineModules()` group them; `defineController()` builds a controller as data. The decorators work in both modes, standard and `experimentalDecorators`, and need no `reflect-metadata`. In both, the compiler checks a handler against its route's schemas. Names follow one rule: what you call is camelCase, types are PascalCase with no `I` prefix, and HTTP methods are spelled as HTTP spells them (`delete` cannot name a function).
+  - **A route's handler receives one object**, `{ body, params, query, headers, cookies, request, env }`, with the names of v4's parameter decorators (standard decorators have none). Headers and cookies are read only when a handler asks. Each part is checked against the route's schema (any Standard Schema library, such as zod) before the handler runs; a failure answers 400 with v4's validation problem document, each error naming the part it is `in`. A value is sent as JSON with the route's `status`, a `Response` as it is, and `undefined` as 204.
+  - **The container:** typed tokens (`token<string>("API_KEY")`) and `inject()` in fields or constructors. As in v4, `@provide()` binds a class without a module listing it, created per request; `@provideSingleton()` makes it once per application, and `@provide(Token)` binds it to another token. A controller lives once per application unless it injects something made per request, and is then frozen, so a handler cannot keep one caller's data for the next. Every application-scoped provider is created when `createApp()` runs, so a wiring mistake stops the start with a coded `FrameworkError`: nothing provides a dependency (EXP1001), a singleton injects a request-scoped provider (EXP1003), a cycle (EXP1004), `inject()` outside the application (EXP1005), a token provided twice (EXP1006). Tests replace providers with `createApp(..., { overrides })`.
+  - **Life cycle:** `createApp()` does no I/O. `app.start()` runs the providers' `bootstrap()` (v4's `IBootstrap`, here `Bootstrap`) in dependency order; `serve()` from `@expressots/micro/node` calls it before listening, and the handler calls it on its first request on Workers and in tests. If it fails, requests answer 503 with code EXP4003 until a restart. `app.stop()` runs `shutdown()` in reverse.
+  - **Errors:** `throw new AppError(message, StatusCode.NotFound)`, as in v4; `StatusCode` is a plain object a bundle leaves out when unused.
+  - **`app.describe()`** returns the application as versioned, JSON-safe data for `check`, `inspect` and Studio: routes, modules, providers, who needs whom, and where each was written. It never contains a provider's value.
+
+  It runs on Node, on Workers without `nodejs_compat` (tested in workerd), and with no compiler for the data style. A v5 route costs about the same per request as the same `@expressots/micro` route.
+
+- 91ae829: Two fixes in the v5 preview, `@expressots/core/next`.
+
+  - **A controller's fields cannot carry one caller's data to the next.** A controller made once per application was frozen one level deep, so an array, object, `Map` or `Set` in a field was still shared, and writable, between requests. `createApp()` now stops with a new code, EXP1010, and names the field. Use a local variable, or keep the state in a `@provideSingleton()` provider; for a constant, use a `const` outside the class or `Object.freeze()`. What a controller injects is not affected, nor is a controller made per request. JavaScript hides `#private` fields from the check and from the freeze, so keep no state in one.
+  - **`status: 204`, `205` or `304` on a route answers with no body.** A handler that returned a value there answered 500. The value is now dropped. A `Response` the handler returns is still sent as it is.
+
+- d4b8996: `createTestApp()` from `@expressots/core/testing` also takes a v5 application, made by `createApp()` from `@expressots/core/next`. A test written for v4 changes `createTestApp(App)` to `createTestApp(app)`; its requests, assertions, `mockProviders`, `env`, `snapshotRequest()` and `loadTest()` stay.
+
+  - `autoCleanup` is off for a v5 application unless you pass `true`, so `createTestApp(app)` works inside `beforeAll`, where Jest accepts no further hook: call `cleanup()` in `afterAll`. For v4 it stays on.
+  - Requests are answered in process, with no port: about 67 µs each, against 258 µs over a socket.
+  - Each call makes the application again from its modules and starts it, so tests do not share state, and an application that failed to start in one test starts in the next. `cleanup()` waits for `waitUntil()` work, then runs `shutdown()`.
+  - Where v5 answers differently, so does the test: a `@POST` answers 200 unless its route names a `status` (v4: 201), and every error is a problem document.
+  - What a v5 application does not have (an HTTP server, `overrideProvider()` after the start) throws `EXP4007`, which says what to use instead.
+
+  The testing entry does not load the v5 API, and the v5 API does not load the testing entry. A request timeout is now reported as `Request timed out after …` under Jest too, for v4 and v5.
+
+- e5fb049: `defineEnv(schema)` in `@expressots/core/next` checks the environment variables a v5 application needs and returns them typed: `export const env = defineEnv(z.object({ DATABASE_URL: z.url(), PORT: z.coerce.number().default(3000) }))`. The schema is any synchronous Standard Schema.
+
+  - A missing or wrong variable stops the start with a new code, EXP4008, which names every one at once and where to set it. No value is ever shown, nor the schema's own messages or an error it threw, since they can repeat one.
+  - An empty variable (`PORT=`) counts as missing, so the schema's default applies.
+  - It reads `process.env`; on Workers, pass the bindings as the second argument. `.env` files are read by Node's `--env-file-if-exists`.
+  - To inject it, use what exists: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`, which a test replaces with `mockProviders`.
+
+  An application that does not call it carries none of it.
+
+- e2347d2: In `micro()`, and so in `createApp()` from `@expressots/core/next`, an error is answered where it is thrown, and `next()` resolves with that response instead of rejecting. Middleware that sets a header or records a status after `await next()` now does so for a 401, 403, 404 and 500 too, not only for what a handler returned.
+
+  - **Changed:** a `try` / `catch` around `next()` no longer sees an error. Read the response's status, or answer errors in `app.setErrorHandler()`.
+  - `cors()` and `secureHeaders()` are now ordinary middleware with no hook of their own: list them first, so that they are around everything.
+  - When `bootstrap()` fails, a v5 application's 503 goes through its middleware as well.
+
+- 6a75a33: Logs for production, in `micro()` and in `createApp()` from `@expressots/core/next`.
+
+  - **One line of JSON for each entry in production**, so a log collector keeps a stack together: unexpected errors, a failed `bootstrap()`, failed listeners and `waitUntil()` work, warnings, and the start and stop of `serve()`. The fields are `time`, `level`, `severity`, `message`, `error` (`name`, `message`, `stack`, `cause`), `method` and `path`. In development it is text, as before; its prefix is now `[expressots]` everywhere. An application that prints its own "Listening on" can do so in development only.
+  - **`requestLog()`** from `@expressots/micro/middleware` writes a line for each answered request: method, path, status, duration and the client's address, which `requestLog({ clientAddress: false })` leaves out. Put it first in the list. It is off unless listed.
+  - **A log line holds a request's method and path, without the query string.** A path cannot break a line or send control characters to a terminal.
+  - **An error that cannot be read**, or whose `details` are not JSON, is answered with 500 and logged. It made the handler reject before.
+
+- 5c4e39b: A body limit for one route, and `cookie()`, in `@expressots/core/next`.
+
+  - **`maxBodySize` on a route**, `@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })` or in `defineController()`, replaces the application's limit, larger or smaller. Guards still run before the body is read, and a declared length over the limit is refused before a byte is. A value that is not a whole number of bytes above 0 stops the start with EXP4006. `describe()` lists it.
+  - **`ctx.maxBodySize`** in `micro()` is the limit `ctx.body()` applies, and a middleware or handler can set it before the body is read. A body that a middleware read earlier is held to a smaller limit set later.
+  - **The application's `maxBodySize` is checked too**, in `createApp()` and `micro()`: NaN, which `Number()` of an unset variable gives, a negative, a fractional or an infinite number stops the start with EXP4006. Before, NaN and negative numbers read bodies of any size. `0` still means no limit. On `ctx.maxBodySize` such a value is answered with 500, and the body is not read.
+  - **`cookie(name, value, options?)`** returns the text of one `Set-Cookie` header: `HttpOnly`, `Secure`, `SameSite=Lax` and `Path=/` unless told otherwise, the value encoded so that `cookies` reads it back. What a browser would drop in silence is refused with its fix. It does not sign or encrypt. An application that does not import it carries none of it.
+
+- 01dc34e: `@expressots/micro/middleware` is a new entry with `cors()` and `secureHeaders()`, for `micro()` and for `createApp()` in `@expressots/core/next`: `import { cors, secureHeaders } from "@expressots/micro/middleware"`. An application that does not import the entry carries none of it.
+
+  - **`cors({ origin })`** answers preflight requests itself, with a fixed list of methods and headers and a `max-age` of 600 seconds. `origin` is required: `"*"` has to be written, and `credentials: true` needs named origins.
+  - **`secureHeaders()`** sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin`. helmet's other headers, `Strict-Transport-Security` and `Content-Security-Policy` among them, are sent when given a value; `false` leaves one out.
+  - Both cover errors, refusals and 404s, as any middleware does, and build their headers once, when they are called.
+  - A wrong option stops the start with a new code, EXP4006, and its fix.
+
+- v5 preview, expressots upgrade and six security fixes for v4
+- a980a73: `serve()` from `@expressots/micro/node` starts an application that has a `start()` method before it listens, and stops one that has `stop()` after the server closes. If `start()` fails, `serve()` rejects and no port is opened; if the port cannot be taken, a started application is stopped again. This is what the v5 API in `@expressots/core/next` will use for providers' `bootstrap()` and `shutdown()`.
+
+  `@expressots/core` now depends on `@expressots/micro`, which has no dependencies of its own, as the base of the v5 API. The test that keeps micro's problem documents equal to core's moved into core, so micro no longer depends on core in development.
+
+- e2347d2: What a handler returns, in `micro()` and in `createApp()` from `@expressots/core/next`:
+
+  - **Changed: a returned string is sent as `text/plain; charset=utf-8`**, not `text/html`: a string that quotes the request could run a script in a browser. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
+  - **A route's `status` holds for everything it returns but a `Response`**, which has its own. A string and an empty result ignored it: `status: 201` answered 200 and 204. Bytes, a `Blob` or a stream under a `status` were sent as JSON; they are now the body. With no `status`: 200, or 204 when nothing is returned.
+
+  `expressots upgrade` reports a route that returns a string (`string-html`), and no longer reports `status-default` for a v4 `@Post` that returns a string or nothing, whose 201 now carries over. `expressots new --target cloudflare` describes strings as text in its `AGENTS.md`.
+
+- 613313a: In the v5 preview (`@expressots/core/next`) a misspelled option is no longer ignored. `@DELETE("/:id", { guard: [Roles.require("admin")] })` compiled, started and left the route open; now:
+
+  - **It does not compile:** an unknown name in the options of `@GET` … `@DELETE` and of `defineController()`'s routes is reported where it stands, "Did you mean to write 'guards'?". Options kept in a const or spread in are checked too, and type the handler as before.
+  - **It does not start:** `createApp()` refuses an unknown name in a route's options, `@controller()`, `defineController()` and its own options with EXP4006, which names the route or class, the name, and the nearest one there is. `expressots check`, tests and `npm run dev`, which do not check types, all show it.
+
+  A function of your own that is generic over a route's options and passes them on (`<O extends RouteOptions>(options: O) => GET("/", options)`) no longer compiles: take `RouteOptions`, or call the decorator directly.
+
+- 654c544: `@UseFilters(F)` on a method or a controller answers only the errors that `@Catch(...)` of `F` names, subclasses included, as filters found globally already did. Before, it answered every error of the route: with `@Catch(PaymentError) class F` on a guarded route, an anonymous caller got `F`'s answer in place of the 401.
+
+  - **Who sees a difference:** an application with `enableExceptionFilters: true` and a filter in `@UseFilters` whose `@Catch(...)` names some types and that also answered others. Those errors now go to the next filter that names them, and then to the framework.
+  - **To keep the old answers,** write `@Catch()` with nothing named on that filter: it answers every error, a guard's refusal included. To answer refusals only, name `AppError`.
+  - A filter class with no `@Catch()` still answers every error. One that extends a filter and has no `@Catch()` of its own now catches what its parent names.
+  - The order stays: the method's filters, the controller's, the global ones. Within one place the closest type now goes first, as among the global ones, and `@Catch()` last.
+
+- 6bea988: `expressots check` and `expressots inspect` read a v5 preview application (`preview: "v5"` in `expressots.config.ts`). They load `src/app.ts`, or the file `--app` names, through a small loader run by `tsx` or Bun, and never run `main.ts`: nothing listens, Studio does not start, and no provider's `bootstrap()` runs. `check` prints one line with the modules, controllers, routes, public routes and providers, or the framework's error with its EXP code; `--json` gives one object. `inspect` prints the routes with what they validate, their guards and interceptors, the providers, modules, event handlers and the authenticator; `inspect --json` prints `describe()` unchanged. v4 projects keep v4's behaviour.
+
+  `createApp()` in `@expressots/core/next` stops with a new code, EXP1009, when two routes answer the same request: the same method and path, parameter names aside. The router kept both and served only the first, so the second's guards never ran.
+
+- 596c9ef: `app.describe({ schemas: jsonSchemaOf })`, with the new `jsonSchemaOf` of `@expressots/core/next`, adds to each route the JSON Schema of its `body`, `params`, `query` and `headers`, from the schema's own Standard JSON Schema support (zod 4.6 has it), as the route accepts them. `"x-incomplete"` marks what JSON Schema cannot say, such as a `refine()`, or a schema that has no JSON Schema. `describe()` without the option is unchanged, and a Worker that does not import `jsonSchemaOf` does not carry it.
+
+  `expressots openapi` in a v5 preview project writes an OpenAPI 3.1 document from that description, without `@expressots/studio`: paths, parameters, bodies, declared statuses, the problem documents of 400, 401 and 403, and which routes are open. It never writes a role name, and stops when a schema holds a secret from the environment. `--fail-on-drift` names each route that changed. `--app` names the file that exports the application; `--src`, `--global-prefix` and `--api-version` are refused there. v4 projects keep v4's behaviour.
+
+### Patch Changes
+
+- 3b6d541: `@expressots/core/next` exports `log` and `ENVIRONMENT` of `@expressots/micro`, marked `@internal`, so a package built on the v5 preview logs in the application's format: one line of JSON for each entry in production. Applications do not need them.
+- 29611e3: `enablePreloading`, `enableCaching`, `scopeExtractors` and `defaultGuardPriority` of `setupAuthorization()` and `setupAuthorizationForExpress()` are deprecated: they never had any effect. In development one warning names those the application sets. Which requests are let in does not change.
+
+  Remove them. What does work:
+
+  - `enablePreloading`: load permissions in your AuthProvider's `getUser()`, and answer for them in the principal's `hasPermission()`.
+  - `enableCaching`: a result is cached only for a guard whose `@Guard()` says `cacheable: true`.
+  - `scopeExtractors`: bind your own `IScopeExtractor` before `setupAuthorizationForExpress()`.
+  - `defaultGuardPriority`: set `priority` in the `@Guard()` of each guard.
+
+- 05e9c1e: `describe()` and Studio show the right file for a v5 module or route defined at the top level of a file on Bun, and in every other stack frame without a function name. They showed `    at /app/src/user.module.ts`; it is `src/user.module.ts`. On Windows the file is relative to the project for ES modules too, and has `/` in every case.
+- 1638f86: `expressots check --json` has the framework's development warnings under `warnings`, such as `EXP3001` for `@validatedBody()` without a schema, as `{ code, summary, why, fix }`. Before, only the text output showed them. In a v5 project it also names the routes that change data and have no guard. A warning still passes: the exit code does not change.
+- 6a0bc8b: The help of `expressots check`, and core's `llms.txt`, say what a passing check covers (modules, routes, dependencies) and what it does not: no provider's `bootstrap()` runs, so a wrong secret or an unreachable database passes. The check itself is unchanged.
+- 05e9c1e: The warning of `expressots check` about a v5 controller in no module carries the code `EXP4002`, in the text and as `code` with `--json`. The code's description now covers v5 too: there the application starts, and the controller's routes answer 404.
+- 7ffc33b: `expressots upgrade --write` moves a project module by module. The modules that are ready go to `createApp()`; the others stay on v4, and the report says why. `src/app.ts` then exports both halves, and `src/main.ts` serves them on one port with `serve(app, { port, fallback })`, which stops both. Run it again as more become ready: they join the same `createApp()`, and the last run takes the v4 half away. `expressots check` must pass for both halves, or every file goes back.
+
+  What would change an answer blocks: a route of a module on v5 that shares requests with one still on v4, in either direction (`shadowed-route`); a class that v4's authenticator needs too (`shared-class`); a `createApp()` with another prefix than v4's, or without what replaces v4's `helmet` and CORS. `mixed-state` says what a project on both versions has to know.
+
+  A PUT, PATCH or DELETE route with no `@Http()` keeps v4's empty 204: upgrade writes `status: 204` where v4 dropped a value, and the report names those routes. The rule `status-default` is gone.
+
+  Express middleware that looks like authentication, by its name or package, now blocks with a plain warning: the routes that move would be open to anyone, and the fix is an `Authenticator` with `requireAuth()` in `createApp()`. Upgrade no longer writes `public: true` on the routes such a middleware covered. If `--without` accepts the loss, `middleware-dropped` names those routes, also after `--write`.
+
+  In a project on both versions, `expressots check` and `expressots inspect` say that the routes still on v4 are not covered, as `notCovered` with `--json`. `expressots openapi` says it on stderr, when it writes and when `--fail-on-drift` passes or fails; the document and the exit status are as before.
+
+  `llms.txt` of `@expressots/core` describes it.
+
+- 20327e7: `expressots upgrade` reports what stands between a v4 project and the v5 API (`@expressots/core/next`), module by module. A module is ready, or blocked by findings that each name a rule, a place and a fix; most fixes are valid v4. `--without <names>` accepts losing application-wide middleware v5 does not have, `--json` prints one object, and the exit status is 0 (nothing left by hand), 1 (something is blocked) or 2 (it could not run). Without `--write` it changes no file, and it runs none of the project's code to read it. It uses the project's own TypeScript, loaded only when the command runs.
+
+  `llms.txt` of `@expressots/core` names the command.
+
+- 79656ac: `expressots upgrade` shows what each ready module becomes on the v5 API, as a diff per file and as `changes` in `--json`: injection, providers, modules, events and life cycle. The whole project is type-checked in memory with the changes, and a module whose rewrite brings an error is blocked with `type-error`, the v4 line and TypeScript's message.
+
+  `@provide()` becomes `@provideSingleton()` only where no caller can tell. A class that computes a field's first value (`Date.now()`), sets a field through a cast or a pattern, or hands `this` to other code stays one per request, and is now listed under `request-scope`.
+
+  `llms.txt` of `@expressots/core` names `changes`.
+
+- 3026c91: `expressots upgrade` shows what routes, parameters, statuses, guards and interceptors become on the v5 API. v4's route decorators become `@GET`…`@DELETE` with their schemas, status, guards and interceptors as options, and the handler takes one object. `id: number` becomes `z.coerce.number()`. Guard classes that read only the caller and the path, and interceptor classes that hand on what `next.handle()` gives, are rewritten; others stay blocked with a fix. In an application with an authenticator, each route v4 left open gets `public: true`.
+
+  The report also names answers that change: 403 that becomes 401 where a guard runs before `@RequireAuthentication()`, a query value sent twice, and guards and interceptors that throw, catch or change the result.
+
+- e9ad075: `expressots upgrade --write` moves the modules that are ready to the v5 API; the others stay on v4, on the same port. Once all have moved, the application class becomes `createApp()`, `main.ts` starts it with `serve()`, a new `src/env.ts` loads `.env` first, and `package.json`, `tsconfig.json` and `expressots.config.ts` follow. An application with an authenticator denies by default, and each route v4 left open says `public: true`.
+
+  Each run changes all the files it names or none. The result must compile and pass `expressots check`, and every file must be committed in git first; if anything fails or stops it, each file goes back byte for byte. With a module still blocked it exits 1. It never runs `npm install`.
+
+  The report names three more things: `body-parsing` where v4 was not told to read bodies, `error-shape` for the members v4's problem documents had besides RFC 9457's, and v4's authenticator class once nothing uses it. The preset `production` is no longer said to send CORS headers, and `cors()` is left out where the `cors` package is not installed, since v4 sent none there either.
+
+  `llms.txt` of `@expressots/core` names `--write`.
+
+- 7385f55: `llms.txt` says which findings of `expressots upgrade --json` to fix first: those without `waitsFor`.
+- 98b7f46: Three fixes to the v5 preview's guards, found by running the preview template against Studio:
+
+  - A guard that comes twice on a route runs once: the same guard class, or the same built-in guard, as when a route repeats the application's `requireAuth()` to type its principal. `describe()` and Studio list it once.
+  - An untyped guard beside a typed one no longer erases the principal's type: with `guards: [requireAuth<Account>(), Audit]` the handler's principal stays `Principal<Account>`. Route options are inferred as `const` (TypeScript 5.0 or later), so each guard keeps its own type.
+  - `describe()` lists the `EventEmitter` every application has (module `createApp`), so a map's edge to it, which shows who publishes events, points at a node.
+
+- 78aa8fe: Security: CORS credentials are allowed only for origins the application names. The `api` middleware preset no longer allows credentials by itself, `credentials: true` without an `origin` has no effect, and `credentials: true` with an `origin` that accepts every origin refuses to start with `EXP4005`. If a front end on another origin sends cookies to your API, list it: `applyPreset("api", { security: { cors: { origin: ["https://app.example.com"], credentials: true } } })`. An override replaces the preset's whole `security` setting, so include the `headers`, `cors` and `rateLimit` values you want to keep.
+- 1bf6e53: Requests to a v5 application under `createTestApp(app)` come from 127.0.0.1, as they would from the same machine to a real server. `clientAddress(request)` and `ctx.clientAddress` were `undefined` there, and `rateLimit()` warned that it could not tell clients apart. It counts all requests of the test application together, with no warning. v4 test applications do not change.
+- 7114459: The ESM files are published without comments, except the marks that bundlers and other tools read (`@__PURE__`, licence notices and the like). A v5 Worker that is not minified is 0.35 KiB smaller (gzip); a minified one is the same. The declarations keep their JSDoc, and the CommonJS files are unchanged.
+- 3b6d541: The catalogue's entry for EXP4006 is true for all that raises it: also for `maxBodySize` and `cookie()`, and for a value given during a request, which is answered with 500 and does not stop the start.
+- 1bf6e53: The catalogue's entry for EXP4006 is true for every function of `@expressots/micro` that refuses an option, not only `cors()` and `secureHeaders()`: `rateLimit()` raises it too, and so do `serve()` and `toNodeHandler()` for `trustProxy`.
+- aeac1aa: In the v5 preview, a guard lets a request through only if its `check` gives exactly `true`, or a promise of it. Until now any truthy value did, so a guard that returned an object, such as v4's `GuardResult` or `{ allowed: false }` typed as `any`, let everyone in. Anything but `true` is now the usual refusal, 401 or 403, in a list of guards, in `combineGuards()` and in `anyGuards()`.
+
+  A promise that is not an instance of the global `Promise`, from another realm or library, is now awaited in a list of guards, as `combineGuards()` and `anyGuards()` already did.
+
+- 78aa8fe: Security: a route that declares a guard is never served without it. When a route or controller uses `@UseGuards`, `@RequireRoles`, `@RequirePermissions`, `@RequireAuthentication` or `@RequireOwnership` and authorization is not set up, the application now refuses to start with `EXP4004`, naming the routes and the call to add: `setupAuthorizationForExpress()` in `configureServices()`. A guard's decision is now always taken for the request and the guard it belongs to, and `@RequirePermissions()` with no permission is an error.
+- 84e8480: A `NODE_ENV` the process was started with now wins over one in a `.env` file, in `loadEnvSync()` and `bootstrap({ envFileConfig })`. Before, the `NODE_ENV=development` of a copied `.env.example` turned a production start into a development one. A `NODE_ENV` in a file still applies when the process was started without one.
+- e2347d2: `createApp()` from `@expressots/core/next` and `micro()` decide the environment by one rule: `environment` when given, else `NODE_ENV`, else production on AWS Lambda and Cloudflare Workers and development elsewhere. `createApp()` took an unset `NODE_ENV` for development on both.
+
+  A v5 application whose `bootstrap()` failed answered 503 with the error's message, which may quote a connection string, on a Lambda function with no `NODE_ENV`. It now sends the message only when `environment` or `NODE_ENV` says `"development"`; the log has the error everywhere.
+
+- 7385f55: `permissionHierarchy` of `setupAuthorization()` and `setupAuthorizationForExpress()` is deprecated: no guard ever read it, so it lets nobody in. In development the application says so once at the start. Which requests are let in does not change.
+
+  Have the principal's `isInRole()` return `true` for the roles a role includes, and its `hasPermission()` for their permissions. The `IPermissionHierarchy` service stays, and still answers code that asks it directly.
+
+- 84e8480: The rate limit middleware uses the named `rateLimit` export of `express-rate-limit`, so starting or testing an application no longer prints `WRN_ERL_DEPRECATED_DEFAULT_EXPORT`.
+- cdc1059: `serve()` from `@expressots/micro/node` rejects with `EXP4001` when another process has the port. The message names the port and the fix, a free port through `PORT`, where Node's `EADDRINUSE` stack named neither. Code that compared `error.code` with `"EADDRINUSE"` compares it with `"EXP4001"` now; every other error of the start is unchanged.
+
+  The EXP4001 row in `llms.txt` of `@expressots/core` says that `serve()` never takes the port over.
+
+- 78aa8fe: Two security fixes for v4 applications:
+
+  - **`@FileUpload()`:** the request is answered once the upload and the handler are done. It was answered before, and the second answer ended the server process. An upload multer refuses gets its 400 also where the handler does not take the response, and an error of the handler reaches the error handler.
+  - **Guards given as a class**, such as `@UseGuards(AuthenticatedGuard)`: an answer is remembered for the request itself, no longer for its id. A caller who repeated the id of another request could get in where the application takes the id from a header. Nothing is kept once the request is gone; memory grew with every request a guard let in.
+
+- 654c544: In development the application now says at the start when `@validatedBody()`, `@validatedQuery()`, `@validatedParam()` or `@validatedHeaders()` names no schema and nothing else says what to check. The warning (`EXP3001`) comes once per handler, with the reason and the fix, such as `@validatedBody(CreateUserDto)`. Which requests are accepted does not change, and production does no extra work.
+
+  The description of `EXP3001` covers this case too.
+
+- Updated dependencies [3b6d541]
+- Updated dependencies [0c2f48e]
+- Updated dependencies [3b6d541]
+- Updated dependencies [e2347d2]
+- Updated dependencies [7114459]
+- Updated dependencies [6a75a33]
+- Updated dependencies [5c4e39b]
+- Updated dependencies [c52f152]
+- Updated dependencies [72db5e7]
+- Updated dependencies [01dc34e]
+- Updated dependencies [85f4feb]
+- Updated dependencies [5381579]
+- Updated dependencies [e2347d2]
+- Updated dependencies
+- Updated dependencies [42a62de]
+- Updated dependencies [cdc1059]
+- Updated dependencies [e2347d2]
+- Updated dependencies [a980a73]
+- Updated dependencies [07fa794]
+- Updated dependencies [e2347d2]
+- Updated dependencies [5eb013c]
+- Updated dependencies [b7d3d07]
+  - @expressots/micro@4.6.0
+  - @expressots/shared@4.6.0
+
 ## 4.5.2
 
 ### Patch Changes

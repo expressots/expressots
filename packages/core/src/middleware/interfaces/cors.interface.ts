@@ -44,6 +44,9 @@ interface CorsOptions {
 
   /**
    * Configures the Access-Control-Allow-Credentials CORS header.
+   *
+   * Needs an `origin` that names the allowed origins: without one it has no
+   * effect, and with one that accepts any origin the start is refused (EXP4005).
    */
   credentials?: boolean | undefined;
 

@@ -177,6 +177,16 @@ export const frameworkErrorCodes = {
       "defineEnv() found environment variables that are missing or that its schema refuses, or it cannot use the schema, so the application does not start.",
     preview: true,
   },
+  EXP4004: {
+    title: "Guarded route without authorization set up",
+    summary:
+      "A route or controller declares a guard, and the application never set up the system that runs guards, so it refuses to start.",
+  },
+  EXP4005: {
+    title: "CORS allows credentials for any origin",
+    summary:
+      "The CORS settings combine credentials with an origin setting that accepts every origin, so the application refuses to start.",
+  },
   EXP4009: {
     title: "Class registered twice",
     summary:

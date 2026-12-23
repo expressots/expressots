@@ -178,6 +178,8 @@ export class ProjectFiles {
 	jest(): {
 		file: string;
 		isJson: boolean;
+		/** Jest's config as code: what it sets, every test finds, in a worker too. */
+		code?: string;
 		/** The setting that lists setup files, if there is one. */
 		setting?: string;
 		/** Those of its files that are the project's own. */
@@ -246,6 +248,7 @@ export class ProjectFiles {
 		return {
 			file: own ?? "jest in package.json",
 			isJson,
+			...(!isJson && file.startsWith("jest") && { code: text }),
 			...(settings.length > 0 && { setting: settings[0] }),
 			setup,
 			path: (name) =>

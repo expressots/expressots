@@ -1,5 +1,6 @@
 import type { IGuard, GuardContext, GuardClass } from "../guard.interface.js";
 import { GuardResult } from "../guard.interface.js";
+import { toGuardResult } from "../to-guard-result.js";
 
 /**
  * Guard that executes conditionally (integrates with existing when/unless pattern)
@@ -36,11 +37,7 @@ export function whenGuard(
         typeof guard === "function" ? new (guard as GuardClass)() : guard;
 
       const result = await guardInstance.canActivate(context);
-      return result instanceof GuardResult
-        ? result
-        : result
-          ? GuardResult.allow()
-          : GuardResult.deny();
+      return toGuardResult(result);
     },
     priority: 50,
   };

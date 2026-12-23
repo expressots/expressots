@@ -45,10 +45,11 @@ What the ready modules become. It compiles:
 
 --- a/src/main.ts
 +++ b/src/main.ts
-@@ -1,6 +1,5 @@
+@@ -1,6 +1,6 @@
 -import { bootstrap, loadEnvSync } from "@expressots/core";
 -import { App } from "./app";
 +import "./env"; // loads .env before app.ts builds the application
++
 +import { serve } from "@expressots/micro/node";
 +import { app } from "./app";
  

@@ -26,7 +26,7 @@ import {
 	type UpgradeReport,
 } from "./findings";
 import { reaches, readsOnLoad } from "./env-order";
-import { whyAuth, ANY_CASE, REFUSE_FIRST } from "./express";
+import { byHand, whyAuth, ANY_CASE, REFUSE_FIRST } from "./express";
 import { LoadOrder } from "./load-order";
 import { dirname, join, relative } from "./paths";
 import { ADAPTER, ProjectFiles } from "./project-files";
@@ -1744,6 +1744,7 @@ class Upgrade {
 			);
 			if (
 				plain === "NODE_ENV" ||
+				isWord.test(config.code ?? "") ||
 				config.setup.some(({ text }) => isWord.test(text))
 			)
 				variables.delete(name);
@@ -1763,13 +1764,15 @@ class Upgrade {
 			node,
 			`Tests pass \`env\` to createTestApp(), which sets it when called. Once a module has moved, app.ts builds the v5 application when it is imported, before that: a provider that needs ${variables.size > 0 ? [...variables.keys()].join(", ") : "one of them"} then stops the test from loading.`,
 			`Set it before the import. ${
-				own
-					? `Add to ${own.file}, which ${config.file} runs before each test file: ${line}`
-					: `Write ${file}: ${line} and add ${
-							config.setting
-								? `${entry} to the list ${config.setting} that ${config.file} has.`
-								: `to ${config.file}: ${config.isJson ? '"setupFiles"' : "setupFiles"}: [${entry}].`
-						}`
+				config.code !== undefined
+					? `Write at the top of ${config.file}, below its imports: ${[...variables].map(([name, text]) => `process.env${/^\w+$/.test(name) ? `.${name}` : `[${name}]`} = ${text};`).join(" ")}${isRead ? "" : " …"}`
+					: own
+						? `Add to ${own.file}, which ${config.file} runs before each test file: ${line}`
+						: `Write ${file}: ${line} and add ${
+								config.setting
+									? `${entry} to the list ${config.setting} that ${config.file} has.`
+									: `to ${config.file}: ${config.isJson ? '"setupFiles"' : "setupFiles"}: [${entry}].`
+							}`
 			} The tests keep their env.`,
 		);
 	}
@@ -1861,7 +1864,18 @@ class Upgrade {
 			);
 			const guarded = routes.filter(({ isOpen }) => !isOpen);
 			if (!isAuth) {
-				if (routes.length === 0) continue;
+				if (routes.length === 0 || opening.byHand) {
+					report(
+						"changed",
+						"middleware-dropped",
+						node,
+						`This goes: ${shown}. ${routes.length > 0 ? `These routes lose it: ${shownRoutes(routes)}.` : "No route that moves was behind it."}`,
+						opening.byHand
+							? `If you need it, ${byHand([opening])}.`
+							: "Nothing to do for the modules that move now.",
+					);
+					continue;
+				}
 				// Without a path every route loses it: only what is open is worth a list.
 				report(
 					"changed",
@@ -1885,6 +1899,27 @@ class Upgrade {
 			const own =
 				guarded.length > 0 &&
 				`These keep the guards they have, and lose what else it checked: ${shownRoutes(guarded)}.`;
+			// What nothing else keeps closed is blocked: see `authenticator()`.
+			const waiting = this.behind(
+				opening,
+				this.slices.filter(stays),
+			).filter(({ isOpen }) => isOpen);
+			if (!this.authenticatorClass && !this.reading.v5) {
+				report(
+					"changed",
+					"middleware-dropped",
+					node,
+					[
+						lost,
+						waiting.length > 0 &&
+							`These routes stay on v4, where it still runs: ${shownRoutes(waiting)}.`,
+					]
+						.filter(Boolean)
+						.join(" "),
+					"Nothing opens: write the class that the auth-provider finding asks for, and these move too.",
+				);
+				continue;
+			}
 			if (!isClosed) {
 				report(
 					"changed",
@@ -1893,7 +1928,7 @@ class Upgrade {
 					[
 						lost,
 						own ||
-							"Every route on v5 without a guard of its own is open to anyone.",
+							"Every route already in createApp() without a guard of its own is open to anyone.",
 					].join(" "),
 					'Close them before you deploy: write a class that implements Authenticator, and give createApp() authenticate and guards: [requireAuth()], all of "@expressots/core/next". Then only a route with public: true is open.',
 				);

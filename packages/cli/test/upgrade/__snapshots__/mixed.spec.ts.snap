@@ -33,6 +33,7 @@ export const app = createApp(
 
 exports[`module by module ends as if everything had moved at once: main.ts 1`] = `
 "import "./env"; // loads .env before app.ts builds the application
+
 import { serve } from "@expressots/micro/node";
 import { app } from "./app";
 
@@ -168,6 +169,7 @@ export const FEATURES: Array<ContainerModule> = [OrderModule];
 
 exports[`module by module writes both halves: main.ts 1`] = `
 "import "./env"; // loads .env before app.ts builds the application
+
 import { serve } from "@expressots/micro/node";
 import { App, app } from "./app";
 

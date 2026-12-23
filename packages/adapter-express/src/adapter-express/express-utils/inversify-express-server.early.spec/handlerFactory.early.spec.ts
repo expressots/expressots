@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import type { NextFunction, Request, Response } from "express";
+import { Logger } from "@expressots/core";
 import { InversifyExpressServer } from "../inversify-express-server";
 
 jest.mock("../guard-utils", () => ({
@@ -44,29 +45,42 @@ describe("InversifyExpressServer.handlerFactory()", () => {
     expect(executeRouteHandler).toHaveBeenCalled();
   });
 
-  it("continues without guards when guard initialization fails", async () => {
+  it.each([
+    ["is not set up", { isBound: jest.fn().mockReturnValue(false), get: jest.fn() }],
+    [
+      "cannot be created",
+      {
+        isBound: jest.fn((service: unknown) => service !== Logger),
+        get: jest.fn(() => {
+          throw new Error("guard init failed");
+        }),
+      },
+    ],
+  ])("answers 500 and logs once when the guard system %s", async (_case, container) => {
     const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
-    const container = {
-      isBound: jest.fn().mockReturnValue(true),
-      get: jest.fn().mockImplementation(() => {
-        throw new Error("guard init failed");
-      }),
+    const { handler, executeRouteHandler } = buildGuardedHandler(container);
+    const res = {
+      status: jest.fn().mockReturnThis(),
+      type: jest.fn().mockReturnThis(),
+      json: jest.fn().mockReturnThis(),
     };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const server = Object.create(InversifyExpressServer.prototype) as any;
-    server._container = container;
-    server.executeRouteHandler = jest.fn().mockResolvedValue(undefined);
-
-    const handler = server.handlerFactory("GuardedController", "action", [], GuardedController);
     const next = jest.fn();
 
-    await handler({ path: "/secure" } as Request, {} as Response, next);
+    await handler({ path: "/secure" } as Request, res as unknown as Response, next);
+    await handler({ path: "/secure" } as Request, res as unknown as Response, next);
 
-    expect(errorSpy).toHaveBeenCalledWith(
-      "[Guard System] Failed to initialize:",
-      expect.any(Error),
+    expect(executeRouteHandler).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.type).toHaveBeenCalledWith("application/problem+json");
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "https://doc.expresso-ts.com/docs/errors/internal-server-error",
+        status: 500,
+        errorCode: "EXP4004",
+      }),
     );
-    expect(server.executeRouteHandler).toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
     errorSpy.mockRestore();
   });
 

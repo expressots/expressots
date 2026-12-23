@@ -26,7 +26,12 @@ import {
   problemInstance,
 } from "@expressots/core";
 import { warnIfBodyTypeUnknown } from "./dev-warnings.js";
-import { getValidationMetadata, ValidationSchemaMetadata } from "./validation-decorators.js";
+import {
+  getValidationMetadata,
+  sourceOfParameter,
+  ValidationSchemaMetadata,
+} from "./validation-decorators.js";
+import { getControllerParameterMetadata } from "./utils.js";
 import type { NewableFunction } from "./interfaces.js";
 
 /**
@@ -234,7 +239,7 @@ export class ValidationService {
 
     for (const metadata of validationMetadata) {
       this.assertSchemaCanBeApplied(metadata, `${controllerConstructor.name}.${methodName}`);
-      const paramValue = this.getParameterValue(req, metadata);
+      const paramValue = this.getParameterValue(req, metadata, args);
       const result = await this.validateValue(paramValue, metadata);
 
       if (!result.success) {
@@ -324,7 +329,9 @@ export class ValidationService {
   /**
    * Infer validation metadata from TypeScript type information
    * Uses reflect-metadata to get parameter types and automatically
-   * detect class-validator DTOs or Zod schemas
+   * detect class-validator DTOs or Zod schemas. The rules are applied to
+   * what the parameter's decorator reads. The caller of `@principal()` is
+   * the application's own and not input, so its class is left alone.
    */
   private async inferValidationFromTypes(
     controllerConstructor: NewableFunction,
@@ -332,6 +339,7 @@ export class ValidationService {
     args: Array<unknown>,
   ): Promise<Array<ValidationSchemaMetadata>> {
     const inferredMetadata: Array<ValidationSchemaMetadata> = [];
+    const parameters = getControllerParameterMetadata(controllerConstructor)?.[methodName];
 
     // The loop is bounded by the controller method's parameter count, but
     // args can be influenced by request data — cap it so a forged large
@@ -342,13 +350,16 @@ export class ValidationService {
 
       if (!typeInfo || !typeInfo.type) continue;
 
+      const from = sourceOfParameter(parameters, i);
+      if (!from || from.source === "argument") continue;
+
       const schemaType = detectSchemaType(typeInfo.type);
 
       // Only infer validation for class-validator DTOs or Zod schemas
       if (schemaType === "class-validator" || schemaType === "zod") {
         inferredMetadata.push({
           index: i,
-          source: "body", // Default to body for inferred types
+          ...from,
           schema: typeInfo.type as NewableFunction | object,
           inferred: true, // Mark as auto-inferred
         });
@@ -356,7 +367,7 @@ export class ValidationService {
         // Double-check for class-validator decorators
         inferredMetadata.push({
           index: i,
-          source: "body",
+          ...from,
           schema: typeInfo.type as NewableFunction,
           inferred: true,
         });
@@ -406,7 +417,11 @@ export class ValidationService {
    * When the metadata targets a single named parameter (e.g.
    * `@validatedParam("id", uuidSchema)`), only that value is returned.
    */
-  private getParameterValue(req: Request, metadata: ValidationSchemaMetadata): unknown {
+  private getParameterValue(
+    req: Request,
+    metadata: ValidationSchemaMetadata,
+    args: Array<unknown>,
+  ): unknown {
     let container: unknown;
 
     switch (metadata.source) {
@@ -422,6 +437,11 @@ export class ValidationService {
       case "headers":
         container = req.headers;
         break;
+      case "cookies":
+        container = req.cookies;
+        break;
+      case "argument":
+        return args[metadata.index];
       default:
         return undefined;
     }

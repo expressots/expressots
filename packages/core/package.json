@@ -1,6 +1,6 @@
 {
   "name": "@expressots/core",
-  "version": "4.5.2",
+  "version": "4.6.0",
   "description": "Expressots - modern, fast, lightweight nodejs web framework (@core)",
   "author": "Richard Zampieri",
   "main": "./lib/cjs/index.js",
@@ -185,6 +185,7 @@
     "@types/node": "20.19.43",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "cors": "^2.8.6",
     "eslint": "10.17.0",
     "eslint-config-prettier": "10.2.0",
     "globals": "17.15.0",

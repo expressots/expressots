@@ -64,6 +64,61 @@ function isRelativeRequire(p: Project, node: TS.Expression): boolean {
 	);
 }
 
+/** The package a value comes from, or what made it: `doorman` of `const gate = doorman({ … })`. */
+export function packageOf(p: Project, node: TS.Expression): string | undefined {
+	const { ts } = p;
+	const seen = new Set<TS.Node>();
+	const named = (from: TS.Node | undefined): string | undefined =>
+		from && ts.isStringLiteralLike(from) && !/^[./]/.test(from.text)
+			? /^(@[^/]+\/)?[^/]+/.exec(from.text)?.[0]
+			: undefined;
+	for (;;) {
+		node = p.unwrap(node);
+		while (!ts.isIdentifier(node)) {
+			if (
+				ts.isCallExpression(node) &&
+				node.expression.getText() === "require"
+			)
+				return named(node.arguments[0]);
+			if (
+				!ts.isPropertyAccessExpression(node) &&
+				!ts.isCallExpression(node) &&
+				!ts.isNewExpression(node)
+			)
+				return undefined;
+			node = p.unwrap(node.expression);
+		}
+		if (seen.has(node)) return undefined;
+		seen.add(node);
+		// The import itself, whatever types the package has.
+		let at: TS.Node | undefined =
+			p.checker.getSymbolAtLocation(node)?.declarations?.[0];
+		while (
+			at &&
+			!ts.isImportDeclaration(at) &&
+			!ts.isImportEqualsDeclaration(at) &&
+			!ts.isVariableDeclaration(at) &&
+			!ts.isSourceFile(at)
+		)
+			at = at.parent;
+		if (!at || ts.isSourceFile(at)) return undefined;
+		if (ts.isImportDeclaration(at)) {
+			const found = named(at.moduleSpecifier);
+			if (found) return found;
+			// A const of another file.
+			const own = ownOf(p, node);
+			if (!own || !ts.isVariableDeclaration(own) || !own.initializer)
+				return undefined;
+			node = own.initializer;
+		} else if (ts.isImportEqualsDeclaration(at))
+			return ts.isExternalModuleReference(at.moduleReference)
+				? named(at.moduleReference.expression)
+				: undefined;
+		else if (at.initializer) node = at.initializer;
+		else return undefined;
+	}
+}
+
 /** Whether a value comes from a package, or from JavaScript itself, by its name. */
 export function isFromPackage(p: Project, node: TS.Expression): boolean {
 	const { ts } = p;

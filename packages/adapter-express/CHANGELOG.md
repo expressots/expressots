@@ -1,5 +1,123 @@
 # @expressots/adapter-express
 
+## 4.6.0
+
+### Minor Changes
+
+- e07acca: `AppExpress` can answer behind a v5 application without a port of its own. `getRequestListener()` starts it as `listen()` does, with its middleware, routes, error handling and start hooks, and resolves to a Node request listener for `serve(app, { fallback })` from `@expressots/micro/node`:
+
+  ```ts
+  const v4 = new App();
+
+  await serve(app, { port: 3000, fallback: await v4.getRequestListener() });
+  ```
+
+  - It opens no port, stops no other process, prints no banner, starts no Studio agent and handles no signal: `serve()` owns those. A start that fails rejects with the error `listen()` gives.
+  - `stop()` is new too: it runs the providers' `shutdown()` and `serverShutdown()`, once, and closes the server if `listen()` opened one.
+  - `listen()` does what it did.
+
+  The example for `setStudio()` now calls it in `globalConfiguration()`. In `configureServices()`, where it was shown, the agent has already started and the settings are ignored.
+
+- a0ce887: A class with two decorators that register it, such as `@provide(X)` and `@controller("/x")`, now stops with `EXP4009`, which names the class, both decorators and the one to remove: "remove @provide(X): @controller() registers it". Before, it stopped with "Cannot apply @fluentProvide decorator multiple times" or "Cannot apply @injectable decorator multiple times".
+
+  It covers `@controller`, `@provide`, `@provideSingleton`, `@provideTransient`, `@provideInScope` and `@Provider` in any order, and `@injectable()` below one of them. `expressots check` shows the code, and `expressots check --json` has it with the fix.
+
+- v5 preview, expressots upgrade and six security fixes for v4
+- 07fa794: `serve(app, { fallback: await v4.getRequestListener() })` stops the v4 application behind it by itself, so its `shutdown()` and `serverShutdown()` hooks run without a line for them in `main.ts`.
+
+  - It stops the v5 application first, then v4, also when the first fails, and once: on SIGTERM and SIGINT, when the server is closed, and when `serve()` fails to start. After a signal the exit status is 1 if either failed; a v4 provider whose `shutdown()` fails is only logged, as with `bootstrap()`. `shutdown.timeout` covers both together.
+  - A `main.ts` that still has `stop: () => app.stop().finally(() => v4.stop())` works as before: v4's hooks run once.
+  - In production a fallback that did not stop cleanly, or took too long, is one line of JSON. "The server stopped" is logged once both halves have stopped, and "The server did not start" after the fallback was stopped.
+  - `AppExpress.stop(signal?)` hands the signal to the hooks, and `serve()` passes the one it stops on.
+  - An Express application, or any `(req, res) => ...`, given as `fallback` is served as before and not stopped. `toNodeHandler()` stops nothing.
+  - `serve()` with a port that is not one, such as `"abc"`, now stops the application it had started before it rejects.
+
+- 654c544: In development the application now says at the start when `@validatedBody()`, `@validatedQuery()`, `@validatedParam()` or `@validatedHeaders()` names no schema and nothing else says what to check. The warning (`EXP3001`) comes once per handler, with the reason and the fix, such as `@validatedBody(CreateUserDto)`. Which requests are accepted does not change, and production does no extra work.
+
+  The description of `EXP3001` covers this case too.
+
+### Patch Changes
+
+- 29611e3: `enablePreloading`, `enableCaching`, `scopeExtractors` and `defaultGuardPriority` of `setupAuthorization()` and `setupAuthorizationForExpress()` are deprecated: they never had any effect. In development one warning names those the application sets. Which requests are let in does not change.
+
+  Remove them. What does work:
+
+  - `enablePreloading`: load permissions in your AuthProvider's `getUser()`, and answer for them in the principal's `hasPermission()`.
+  - `enableCaching`: a result is cached only for a guard whose `@Guard()` says `cacheable: true`.
+  - `scopeExtractors`: bind your own `IScopeExtractor` before `setupAuthorizationForExpress()`.
+  - `defaultGuardPriority`: set `priority` in the `@Guard()` of each guard.
+
+- 78aa8fe: Security: middleware grouped with `combine()` or `sequence()` continues only when each one calls `next()`, as Express does. An async middleware in a group that neither calls `next()` nor sends a response now leaves the request unanswered: call `next()` to continue.
+- 78aa8fe: Security: CORS credentials are allowed only for origins the application names. The `api` middleware preset no longer allows credentials by itself, `credentials: true` without an `origin` has no effect, and `credentials: true` with an `origin` that accepts every origin refuses to start with `EXP4005`. If a front end on another origin sends cookies to your API, list it: `applyPreset("api", { security: { cors: { origin: ["https://app.example.com"], credentials: true } } })`. An override replaces the preset's whole `security` setting, so include the `headers`, `cors` and `rateLimit` values you want to keep.
+- 78aa8fe: Security: a route that declares a guard is never served without it. When a route or controller uses `@UseGuards`, `@RequireRoles`, `@RequirePermissions`, `@RequireAuthentication` or `@RequireOwnership` and authorization is not set up, the application now refuses to start with `EXP4004`, naming the routes and the call to add: `setupAuthorizationForExpress()` in `configureServices()`. A guard's decision is now always taken for the request and the guard it belongs to, and `@RequirePermissions()` with no permission is an error.
+- 7385f55: `permissionHierarchy` of `setupAuthorization()` and `setupAuthorizationForExpress()` is deprecated: no guard ever read it, so it lets nobody in. In development the application says so once at the start. Which requests are let in does not change.
+
+  Have the principal's `isInRole()` return `true` for the roles a role includes, and its `hasPermission()` for their permissions. The `IPermissionHierarchy` service stays, and still answers code that asks it directly.
+
+- 56b4d8a: Runtime dependencies move to their current releases: `qs` 6.17.2 in the Express adapter, and OpenTelemetry SDK 3.2 (`sdk-node` 0.303, `auto-instrumentations-node` 0.85) in the Studio agent.
+- 78aa8fe: Two security fixes for v4 applications:
+
+  - **`@FileUpload()`:** the request is answered once the upload and the handler are done. It was answered before, and the second answer ended the server process. An upload multer refuses gets its 400 also where the handler does not take the response, and an error of the handler reaches the error handler.
+  - **Guards given as a class**, such as `@UseGuards(AuthenticatedGuard)`: an answer is remembered for the request itself, no longer for its id. A caller who repeated the id of another request could get in where the application takes the id from a header. Nothing is kept once the request is gone; memory grew with every request a guard let in.
+
+- 78aa8fe: A schema is applied to the value its parameter reads, in every class that serves the route:
+
+  - A route that a controller inherits from a parent class is checked with the schemas the parent names in `@validatedBody(Schema)`, its siblings and `@Validate(Schema)`. They were ignored, so the input reached the handler unchecked. A child that names schemas for the method itself uses its own.
+  - With `addValidation()`, the rules of a parameter's type are applied to what its decorator reads: `@query()`, `@param()`, `@headers()` and `@cookies()`, a named value included. They were applied to the body, which then replaced the argument. The caller of `@principal()` is no longer replaced by the request's body.
+  - `@Validate(Schema)` checks what the parameter's own decorator reads, in either order, and not always the body.
+
+  Requests that passed unchecked can now be answered with 400.
+
+- Updated dependencies [a0ce887]
+- Updated dependencies [3b6d541]
+- Updated dependencies [29611e3]
+- Updated dependencies [05e9c1e]
+- Updated dependencies [1638f86]
+- Updated dependencies [6a0bc8b]
+- Updated dependencies [05e9c1e]
+- Updated dependencies [a0ce887]
+- Updated dependencies [0c2f48e]
+- Updated dependencies [7ffc33b]
+- Updated dependencies [20327e7]
+- Updated dependencies [79656ac]
+- Updated dependencies [3026c91]
+- Updated dependencies [e9ad075]
+- Updated dependencies [7385f55]
+- Updated dependencies [107d77d]
+- Updated dependencies [98b7f46]
+- Updated dependencies [cc22131]
+- Updated dependencies [42f534b]
+- Updated dependencies [91ae829]
+- Updated dependencies [78aa8fe]
+- Updated dependencies [1bf6e53]
+- Updated dependencies [d4b8996]
+- Updated dependencies [e5fb049]
+- Updated dependencies [e2347d2]
+- Updated dependencies [7114459]
+- Updated dependencies [3b6d541]
+- Updated dependencies [1bf6e53]
+- Updated dependencies [aeac1aa]
+- Updated dependencies [78aa8fe]
+- Updated dependencies [6a75a33]
+- Updated dependencies [5c4e39b]
+- Updated dependencies [01dc34e]
+- Updated dependencies [84e8480]
+- Updated dependencies [e2347d2]
+- Updated dependencies [7385f55]
+- Updated dependencies [84e8480]
+- Updated dependencies
+- Updated dependencies [cdc1059]
+- Updated dependencies [a980a73]
+- Updated dependencies [e2347d2]
+- Updated dependencies [613313a]
+- Updated dependencies [654c544]
+- Updated dependencies [78aa8fe]
+- Updated dependencies [6bea988]
+- Updated dependencies [596c9ef]
+- Updated dependencies [654c544]
+  - @expressots/core@4.6.0
+  - @expressots/shared@4.6.0
+
 ## 4.5.2
 
 ### Patch Changes

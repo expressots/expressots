@@ -63,6 +63,9 @@ export function RequireRoles(
 export function RequirePermissions(
   ...permissions: Array<string>
 ): MethodDecorator & ClassDecorator {
+  if (permissions.length === 0) {
+    throw new Error("RequirePermissions requires at least one permission");
+  }
   return UseGuards(...permissions.map((p) => RequirePermission(p)));
 }
 

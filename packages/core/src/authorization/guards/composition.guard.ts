@@ -1,5 +1,6 @@
 import type { IGuard, GuardContext, GuardClass } from "../guard.interface.js";
 import { GuardResult } from "../guard.interface.js";
+import { toGuardResult } from "../to-guard-result.js";
 
 /**
  * Combine multiple guards (all must pass)
@@ -27,12 +28,7 @@ export function combineGuards(...guards: Array<IGuard | GuardClass>): IGuard {
         const guardInstance =
           typeof guard === "function" ? new (guard as GuardClass)() : guard;
         const result = await guardInstance.canActivate(context);
-        const guardResult =
-          result instanceof GuardResult
-            ? result
-            : result
-              ? GuardResult.allow()
-              : GuardResult.deny();
+        const guardResult = toGuardResult(result);
 
         if (!guardResult.allowed) {
           return guardResult;

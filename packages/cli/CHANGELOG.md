@@ -1,5 +1,223 @@
 # @expressots/cli
 
+## 4.6.0
+
+### Minor Changes
+
+- 0c2f48e: `expressots new <name> --preview -p <package manager>` scaffolds the v5 preview: an application on the v5 API from `@expressots/core/next`, with guards, events, Studio and an `AGENTS.md`. The interactive prompt offers it as "Application (v5 preview)". `--preview` cannot be combined with `-t`, `--target`, `--preset` or `--events`; each combination is refused with its reason before anything is written.
+
+    In a project whose `expressots.config.ts` has `preview: "v5"` (new in `ExpressoConfig`), `expressots generate` keeps v4's commands, aliases and path forms and writes v5 code: `@controller` and `@GET`…`@DELETE` with schemas in the route's options, `@provideSingleton()` use cases and providers, `inject()` fields, zod DTOs, `createModule([...])`, `@onEvent` handlers and `Guard` objects. `g service` writes a route in a feature folder under `src/`, lists the controller in the feature's module, and adds a new module to `createApp([...])`. The route ends with the resource's name, so `billing/invoice` and `billing/payment` do not share a route. The CLI edits `app.ts` and module files only when it can read them, and prints the lines to add otherwise, or when another module of the same name is already listed. `g middleware` and `g config` are refused in a v5 project, with what to use instead. Projects without `preview` get v4 output, unchanged.
+
+- 1a0bdc2: `expressots new --preview` writes the project's `.env` with a random `ADMIN_TOKEN` and `MEMBER_TOKEN`. The v5 preview template no longer accepts built-in tokens: it refuses to start until both are set to at least 32 bytes.
+- cdbe794: `expressots upgrade` names more of what would let a caller in that v4 refused:
+
+    - `auth-provider` quotes an `isAuthenticated()` that asks more than who the caller is, with the routes it decides about: v5 lets in every caller the `Authenticator` returns. The fix for a suspended caller is to return `undefined`, not a caller with no roles.
+    - A controller that extends a class with v4 decorators is told which guards and interceptors v4 applies from there, on which routes, and to write them on the controller itself. "Inject it instead of extending it" alone took the guards away. A base class `upgrade` cannot follow (`extends Guarded(Base)`), or one of another package, blocks and says what to look for.
+    - A v4 name in a helper file blocks the modules whose classes use it or are given to it, as `lock(MyController)`. So does a guard that returns `any`: v5 lets in for `true` alone, v4 also for `1` or a `GuardResult` that allows.
+    - A fix that says to refuse a request names the route's own `middleware` first, and says that v5 matches paths in any case.
+    - `env-order` is new: it names each line that reads `process.env` while its file is loaded, with the routes whose guards use it. v4 ran those lines before `loadEnvSync()`, v5 runs them after. `process["env"]` and `node:process` under another name count too.
+    - `auth-provider` names a `getUser()` that throws or answers itself, with the open routes: v4 refused that caller there too, and v5 does not ask the `Authenticator` on a route with `public: true`.
+    - Middleware of the project that can end a request without passing it on counts as one that may keep callers out: no route behind it is written `public: true`. It may answer with whatever status, also where it calls `next()` as well, call code of the project that throws, or be code `upgrade` cannot read. That holds back ordinary ones too, such as a health answer, a redirect to HTTPS, or CORS written by hand. One that always calls `next()` and sends nothing, as a logger, stays as it was.
+    - The `express-response` fix writes out the options a cookie has, also where it is cleared, with `maxAge` in seconds. It keeps the status and the type of v4: `Response.json(value, { status: 201, … })` where a `@Post` returns an object, `text/html` for a string, and 204 with no body where v4 dropped it.
+
+- de772a5: `expressots upgrade` names or blocks what would let a caller in that v4 refused:
+
+    - `shadowed-route` also compares the routes that move with each other, across modules and within one. v4 asks the controller imported last, v5 the one listed first; where another route would answer, the finding names both and the order of the list that keeps v4's answer. Two controllers with the same route block in the dry run too, not only in `--write` with EXP1009.
+    - A decorator of the project on a route, its controller, or the method of a guard or an interceptor blocks (`unknown-code`): v5 calls those with other arguments, so a check in it would never match.
+    - `auth-provider` quotes an `isInRole()` that asks more than the list of roles, with the routes it decides about, and names `permissionHierarchy`.
+    - Middleware whose code answers 401 or 403 counts as authentication, whatever its name. `middleware-dropped` lists every route that loses a middleware of a path, and says when one `Authenticator` stands for several ways to sign in.
+    - Accepting the loss of such middleware with `--without` no longer opens its routes: without an `Authenticator` their module stays on v4 and the exit status is 1.
+    - Middleware added behind an `if`, in a loop or by a helper is `express-middleware`, not `app-hook`.
+
+    It also always ends, where it could repeat for ever once the last module was moved by hand and something did not compile. `--write` then takes v4's empty class away. A source with a syntax error is named, with exit status 2, instead of "Every module is on v5 already", and so is a name `--without` does not know.
+
+- 6367009: `expressots upgrade` keeps the empty answer of a route marked `@Http(204)`: the v5 route says `status: 204`, whatever the handler returns or declares, so data v4 kept back is not sent. It answered 200 with the value before, under `status-default`.
+
+    Where a project loses a rate limit or request logging, `express-middleware` and `middleware-dropped` name what v5 has for it: `rateLimit()` of `@expressots/micro/node`, for single routes such as sign-in, and `requestLog()` of `@expressots/micro/middleware`. Upgrade writes neither, and a rate limit still blocks until `--without` accepts its loss. For one on a single route, the finding says how to keep it until the v5 route has `middleware: [rateLimit()]`. With `--without helmet` or `cors`, the report names `secureHeaders()` and `cors()`, and `Middleware.add(cors())` no longer stops `upgrade` with an error.
+
+    The report ends with the address of the page that explains each rule, and `--json` has it once as `docs`. Neither is there without findings.
+
+- e1f0ff7: Every fix `expressots upgrade` gives works when it is followed word for word, and the report is shorter:
+
+    - A module that waits for a blocked one no longer has findings of its own in the text: the cause is printed once, with the modules that wait. `--json` still has every finding, and `waitsFor` names the module that is waited for. Findings that say the same of several files are printed as one.
+    - `shared-class` with v4's authenticator says to give that a copy of the class, so that a module kept on v4 for `@FileUpload` no longer holds the others back. `@FileUpload` also says how v5 takes an upload.
+    - `express-response` writes out the `new Response()` that keeps a content type, a file name, a cookie or a redirect. `empty-get` is not reported where the handler answers through `@response()`.
+    - `string-token` says what replaces a token v4 binds itself, such as `"IPermissionService"`. Exception filters and an error handler of `setErrorHandler()` point to `AppError`, not to a proxy.
+    - `v4-test` says where to set the variables a test passes as `env`, now that `app.ts` builds the v5 application on import: in the setup file the Jest config names, or in a new one. The README shows a test of both halves.
+    - An `@expressots/micro` older than `@expressots/core` is named with the version to install, and a `type-error` that is no module's says which code to change.
+    - After the last step, `app.ts` keeps nothing only the v4 class used. `package.json` and `tsconfig.json` are cleaned also where `overrides` names the adapter, and `notes` says what stays and why. With core from a tarball, `@expressots/micro` gets its own.
+
+- 7ffc33b: `expressots upgrade --write` moves a project module by module. The modules that are ready go to `createApp()`; the others stay on v4, and the report says why. `src/app.ts` then exports both halves, and `src/main.ts` serves them on one port with `serve(app, { port, fallback })`, which stops both. Run it again as more become ready: they join the same `createApp()`, and the last run takes the v4 half away. `expressots check` must pass for both halves, or every file goes back.
+
+    What would change an answer blocks: a route of a module on v5 that shares requests with one still on v4, in either direction (`shadowed-route`); a class that v4's authenticator needs too (`shared-class`); a `createApp()` with another prefix than v4's, or without what replaces v4's `helmet` and CORS. `mixed-state` says what a project on both versions has to know.
+
+    A PUT, PATCH or DELETE route with no `@Http()` keeps v4's empty 204: upgrade writes `status: 204` where v4 dropped a value, and the report names those routes. The rule `status-default` is gone.
+
+    Express middleware that looks like authentication, by its name or package, now blocks with a plain warning: the routes that move would be open to anyone, and the fix is an `Authenticator` with `requireAuth()` in `createApp()`. Upgrade no longer writes `public: true` on the routes such a middleware covered. If `--without` accepts the loss, `middleware-dropped` names those routes, also after `--write`.
+
+    In a project on both versions, `expressots check` and `expressots inspect` say that the routes still on v4 are not covered, as `notCovered` with `--json`. `expressots openapi` says it on stderr, when it writes and when `--fail-on-drift` passes or fails; the document and the exit status are as before.
+
+    `llms.txt` of `@expressots/core` describes it.
+
+- 20327e7: `expressots upgrade` reports what stands between a v4 project and the v5 API (`@expressots/core/next`), module by module. A module is ready, or blocked by findings that each name a rule, a place and a fix; most fixes are valid v4. `--without <names>` accepts losing application-wide middleware v5 does not have, `--json` prints one object, and the exit status is 0 (nothing left by hand), 1 (something is blocked) or 2 (it could not run). Without `--write` it changes no file, and it runs none of the project's code to read it. It uses the project's own TypeScript, loaded only when the command runs.
+
+    `llms.txt` of `@expressots/core` names the command.
+
+- 79656ac: `expressots upgrade` shows what each ready module becomes on the v5 API, as a diff per file and as `changes` in `--json`: injection, providers, modules, events and life cycle. The whole project is type-checked in memory with the changes, and a module whose rewrite brings an error is blocked with `type-error`, the v4 line and TypeScript's message.
+
+    `@provide()` becomes `@provideSingleton()` only where no caller can tell. A class that computes a field's first value (`Date.now()`), sets a field through a cast or a pattern, or hands `this` to other code stays one per request, and is now listed under `request-scope`.
+
+    `llms.txt` of `@expressots/core` names `changes`.
+
+- 3026c91: `expressots upgrade` shows what routes, parameters, statuses, guards and interceptors become on the v5 API. v4's route decorators become `@GET`…`@DELETE` with their schemas, status, guards and interceptors as options, and the handler takes one object. `id: number` becomes `z.coerce.number()`. Guard classes that read only the caller and the path, and interceptor classes that hand on what `next.handle()` gives, are rewritten; others stay blocked with a fix. In an application with an authenticator, each route v4 left open gets `public: true`.
+
+    The report also names answers that change: 403 that becomes 401 where a guard runs before `@RequireAuthentication()`, a query value sent twice, and guards and interceptors that throw, catch or change the result.
+
+- e9ad075: `expressots upgrade --write` moves the modules that are ready to the v5 API; the others stay on v4, on the same port. Once all have moved, the application class becomes `createApp()`, `main.ts` starts it with `serve()`, a new `src/env.ts` loads `.env` first, and `package.json`, `tsconfig.json` and `expressots.config.ts` follow. An application with an authenticator denies by default, and each route v4 left open says `public: true`.
+
+    Each run changes all the files it names or none. The result must compile and pass `expressots check`, and every file must be committed in git first; if anything fails or stops it, each file goes back byte for byte. With a module still blocked it exits 1. It never runs `npm install`.
+
+    The report names three more things: `body-parsing` where v4 was not told to read bodies, `error-shape` for the members v4's problem documents had besides RFC 9457's, and v4's authenticator class once nothing uses it. The preset `production` is no longer said to send CORS headers, and `cors()` is left out where the `cors` package is not installed, since v4 sent none there either.
+
+    `llms.txt` of `@expressots/core` names `--write`.
+
+- 99cefd0: `expressots containerize` replaces no file unless you add `--force`. It wrote every file again, so changes in a `Dockerfile`, a compose file, a Kubernetes file or a pipeline of `--include-ci` were lost.
+
+    **If you run it again on purpose, to get new files, add `--force`.** Without it the command creates what is missing, keeps the rest, lists both and exits with 0.
+
+    - `--env development` writes the development files alone, no longer the production `Dockerfile` and `docker-compose.yml`. With `kubernetes` or `--include-ci` the `Dockerfile` still comes with them. For both environments, use `--env all`.
+    - In `package.json`, a `docker:setup`, `docker:build` or `docker:run` script that exists with another command stays, and the file keeps its indentation. `docker:build` and `docker:run` are added only where there is a `Dockerfile`.
+    - It says when a kept file and a new one, such as a Dockerfile and its compose file, may not fit.
+    - `expressots container-dev` names the command that creates the compose file it misses.
+
+- 5866d1e: `expressots generate` writes code that compiles, loses no file and doubles no class name:
+
+    - A v4 handler imports the class its event file exports, from where the file is: `g h EmailWelcome --event UserCreated` and `--event UserCreatedEvent` both import `UserCreatedEvent`.
+    - With `opinionated: false`, a name that `scaffoldSchematics` gives to two schematics is used by neither. With the starter's map, `g s user/find` wrote its four files to `find.useCases.ts`, and only the module was left; it now writes `find.controller.ts`, `find.usecase.ts`, `find.dto.ts` and `find.module.ts`. Names given to one schematic stay.
+    - A generated file no longer declares a name it imports, as `CreateModule` was after `g s order/create`: the folder goes in front, `OrderCreateModule`.
+    - With `opinionated: false`, the class name no longer decides the route. The first `create` is `/create`, as before; a second one, `bill/create`, is `/bill/create`, where it was `/billcreate`.
+    - When a class name is taken and there is no folder to put in front, `g` writes nothing, names the file that has the class, and prints a command that works. It wrote a second class of the same name.
+
+- v5 preview, expressots upgrade and six security fixes for v4
+- e2347d2: What a handler returns, in `micro()` and in `createApp()` from `@expressots/core/next`:
+
+    - **Changed: a returned string is sent as `text/plain; charset=utf-8`**, not `text/html`: a string that quotes the request could run a script in a browser. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
+    - **A route's `status` holds for everything it returns but a `Response`**, which has its own. A string and an empty result ignored it: `status: 201` answered 200 and 204. Bytes, a `Blob` or a stream under a `status` were sent as JSON; they are now the body. With no `status`: 200, or 204 when nothing is returned.
+
+    `expressots upgrade` reports a route that returns a string (`string-html`), and no longer reports `status-default` for a v4 `@Post` that returns a string or nothing, whose 201 now carries over. `expressots new --target cloudflare` describes strings as text in its `AGENTS.md`.
+
+- 05e9c1e: `expressots generate` in a v4 project no longer gives two features the same class name. After `g s user-create`, `g s invoice-create` wrote a second `CreateController`, and the application did not start: "Two controllers cannot have the same name". It now writes `InvoiceCreateController`, `InvoiceCreateUseCase` and their DTOs, and says so. The first feature keeps the short name, and nothing changes while no name is taken.
+- 6bea988: `expressots check` and `expressots inspect` read a v5 preview application (`preview: "v5"` in `expressots.config.ts`). They load `src/app.ts`, or the file `--app` names, through a small loader run by `tsx` or Bun, and never run `main.ts`: nothing listens, Studio does not start, and no provider's `bootstrap()` runs. `check` prints one line with the modules, controllers, routes, public routes and providers, or the framework's error with its EXP code; `--json` gives one object. `inspect` prints the routes with what they validate, their guards and interceptors, the providers, modules, event handlers and the authenticator; `inspect --json` prints `describe()` unchanged. v4 projects keep v4's behaviour.
+
+    `createApp()` in `@expressots/core/next` stops with a new code, EXP1009, when two routes answer the same request: the same method and path, parameter names aside. The router kept both and served only the first, so the second's guards never ran.
+
+- 6a0bc8b: `expressots check` in a v5 preview project warns of a controller that no module lists, also when no file imports it. It names the class, the file and the fix, and under `warnings` with `--json`; the check still passes, because the project may hold another application. Two controllers that share a class name are now counted as two.
+- 6a0bc8b: `expressots generate` in a v5 preview project no longer gives two features the same class name. After `g s user-create`, `g s invoice-create` writes `InvoiceCreateController`, `InvoiceCreateUseCase` and their DTOs; it wrote a second `CreateController`. The first feature keeps the short name.
+- 596c9ef: `app.describe({ schemas: jsonSchemaOf })`, with the new `jsonSchemaOf` of `@expressots/core/next`, adds to each route the JSON Schema of its `body`, `params`, `query` and `headers`, from the schema's own Standard JSON Schema support (zod 4.6 has it), as the route accepts them. `"x-incomplete"` marks what JSON Schema cannot say, such as a `refine()`, or a schema that has no JSON Schema. `describe()` without the option is unchanged, and a Worker that does not import `jsonSchemaOf` does not carry it.
+
+    `expressots openapi` in a v5 preview project writes an OpenAPI 3.1 document from that description, without `@expressots/studio`: paths, parameters, bodies, declared statuses, the problem documents of 400, 401 and 403, and which routes are open. It never writes a role name, and stops when a schema holds a secret from the environment. `--fail-on-drift` names each route that changed. `--app` names the file that exports the application; `--src`, `--global-prefix` and `--api-version` are refused there. v4 projects keep v4's behaviour.
+
+### Patch Changes
+
+- 1638f86: `expressots check --json` has the framework's development warnings under `warnings`, such as `EXP3001` for `@validatedBody()` without a schema, as `{ code, summary, why, fix }`. Before, only the text output showed them. In a v5 project it also names the routes that change data and have no guard. A warning still passes: the exit code does not change.
+- 6a0bc8b: The help of `expressots check`, and core's `llms.txt`, say what a passing check covers (modules, routes, dependencies) and what it does not: no provider's `bootstrap()` runs, so a wrong secret or an unreachable database passes. The check itself is unchanged.
+- 05e9c1e: The warning of `expressots check` about a v5 controller in no module carries the code `EXP4002`, in the text and as `code` with `--json`. The code's description now covers v5 too: there the application starts, and the controller's routes answer 404.
+- 7385f55: `expressots container-dev attach`, `shell`, `logs` and `start -c`, and `expressots dev -c`, exit with the code Docker Compose exits with. Until now they exited with 0 when Compose failed, so a script went on.
+
+    - A stop with Ctrl+C is no failure and exits with 0. The command now waits until Compose has stopped the containers.
+    - Where another signal ends Compose, the exit code is 128 plus its number, as in a shell: 137 for SIGKILL.
+    - `container-dev shell` also exits with the code of the shell in the container, which Compose passes on.
+    - Every action of `container-dev` exits with 1 when the compose file is missing, and names the command that writes one. `start -c` exits with 1 when Docker is not running.
+
+- 7385f55: `expressots container-dev` works in a folder with a space, or any other character a shell reads, in its path: Docker Compose gets its arguments as a list, with no shell. So does `expressots profile image` with its image name.
+
+    - `docker-compose` runs only where `docker compose` is not there. Until now it also ran after a `docker compose` command that had failed, so the failure showed twice.
+    - `attach`, `shell`, `logs` and `start` in the foreground now fall back to `docker-compose` too. Where there is neither, they exit with 1 and say what to install.
+
+- 7385f55: `expressots dev -c -b` rebuilds the containers and starts them. Until now it gave Docker Compose `--build` before `up`, which Compose refused with `unknown flag: --build`.
+
+    - `docker-compose` runs only where `docker compose` is not there, no longer after any failure of it.
+    - `expressots dev -c -d` exits with 1 when the containers do not start. It printed "Containers started in background" and exited with 0.
+    - Where there is neither `docker compose` nor `docker-compose`, it says what to install.
+    - It exits with 1 when Docker is not running, or when the compose file is missing and cannot be generated, or when `docker-setup.js` fails.
+    - Its hints name `expressots container-dev stop` and `logs`, which also work where there is no `docker-compose`.
+
+- 29611e3: `expressots dev -c` replaces no file. When `Dockerfile.development` or `docker-compose.development.yml` was missing, it wrote every Docker file again, so an edited `Dockerfile`, `docker-compose.yml` or `.dockerignore` was lost.
+
+    It now creates only the development files that are missing, no production file, and lists which it created and which it kept. In a project with local packages it no longer adds scripts to `package.json`.
+
+- 99cefd0: `expressots dev -c` runs the `docker-setup.js` of a project with local packages (`file:` or `link:`) before the first build. It waited for `package.docker.json`, which that script creates, so the first start failed until you ran the script by hand.
+
+    It runs no `docker-setup.js` that is a link out of the project's folder, and none in a project without local packages.
+
+- 29611e3: The scripts that `expressots migrate` writes from Heroku deploy to the application they set the variables of. Generate them again to get this.
+
+    - Fly.io: `flyctl deploy` names the application in `FLY_APP_NAME`. Until now it went to the one in `fly.toml`.
+    - Railway: `variables set` and `up` name the service in `HEROKU_APP_NAME`. Until now they went to the service the folder was linked to.
+    - The commands in the checklists name it too.
+
+- 29611e3: The scripts that `expressots migrate` writes from Heroku to Fly.io and Railway stop when they cannot read the application's variables. Until now they went on and deployed it without any.
+
+    - `migrate.js` creates and deploys nothing, exits with 1, and names the reason and the command that fixes it. It still reads `.env.heroku` where Heroku cannot be asked; an empty one counts as not read.
+    - When Heroku answers that the application has no variables, the script says so and deploys it.
+
+    Generate the scripts again to get this.
+
+- 99cefd0: The `migrate.js` that `expressots migrate` writes for Heroku stops when it cannot read a line of `.env.heroku`. It skipped the line, and the application ran with a variable missing.
+
+    It creates and deploys nothing, exits with 1, and names the number of each such line and what is wrong, never what is in it. A value whose quote does not close on its line counts, as one over several lines. Empty lines and comments are fine. Generate the scripts again to get this.
+
+- 7385f55: The scripts that `expressots migrate` writes from Heroku to Fly.io and Railway carry every variable over as it is. Until now `migrate.js` put the value in a shell line: a `$`, a backtick or a quote changed it, and could run a command. `migrate.sh` kept the quotes that Heroku puts around a value.
+
+    - `migrate.js` gives the platform's CLI its arguments as a list, on Windows too. Where that CLI is a batch file that cmd.exe would have to read, a value it would change is not set, and is named.
+    - No value is printed. What the platform's CLI prints while a variable is set is left out.
+    - It reads the variables with `heroku config --json` and no longer writes them to `.env.heroku`. Without the Heroku CLI it still reads that file, as `heroku config --shell` writes it.
+    - Names in lower case are no longer skipped.
+    - When a variable could not be set, nothing is deployed. The script names it, says how to set it and how to deploy by hand, and exits with 1.
+    - To Railway, it creates a service named after the Heroku application with `railway add`: a variable needs one, and `railway init` creates none. A second run in the same folder goes on with that project and service. When `init` or `add` fails, it stops and says what to do.
+    - `migrate.sh` runs `migrate.js`.
+
+    Generate the scripts again to get this. If an earlier run left a `.env.heroku`, delete it: it holds your secrets.
+
+- 29611e3: `expressots openapi` in a folder with no application writes nothing, exits with 1 and says what is missing. Until now it wrote a document without routes and exited with 0, also with `--fail-on-drift`, and it could install `@expressots/studio` there.
+
+    An application without routes still gets its document.
+
+- e38d38c: `expressots upgrade` blocks every module where a helper puts a guard or an interceptor on a class that the call does not name, as in `const all = [MyController]; all.forEach(lock)`. The fix is the decorator on the class itself.
+- e38d38c: `expressots upgrade` writes `import "./env"` with an empty line after it, so that "Organize Imports" of an editor leaves it first, and takes a project that has it already, as the starters now do, as it is. An import without names below that of `app.ts`, such as `import "./env"`, blocks: v5 builds the application when `app.ts` is imported, so it would come too late.
+
+    The starters `application` and `application-with-events` load `.env` in `src/env.ts`, the first import of `src/main.ts`. A constant at the top of a file, such as `const SECRET = process.env.JWT_SECRET`, now sees `.env`; it was `undefined`, or the shell's value.
+
+- e38d38c: `expressots upgrade` says the truth of a guard that returns `any`, now that v5 lets a caller in for `true` alone: v4 also let in for `1`, `"yes"` or a `GuardResult` that allows, so such a guard would refuse callers without a word. It still blocks, and the fix is to compare: `details.isStaff === true`. `details.isStaff as boolean` blocks too, since a cast changes nothing of what the field holds.
+- e38d38c: `expressots upgrade`, on middleware and tests:
+
+    - Middleware of a package it does not know, as `doorman()`, counts as possible authentication, like code of the project it cannot read: no route behind it is written `public: true`, and without an `Authenticator` those routes stay on v4. Packages that ask nobody who they are, such as `compression`, `morgan`, `helmet`, `cors`, `cookie-parser`, `body-parser`, `multer` and `express-rate-limit`, stay as they were. The finding says why, and what to do if the middleware refuses nobody.
+    - Middleware accepted with `--without` gets one `middleware-dropped` finding, not two. Without an `Authenticator` it names the routes that stay on v4 for it, and no longer says that they are open.
+    - `setupAuthorizationForExpress(container, undefined, …)` is no unknown option.
+    - `v4-test` says to set the variables of tests at the top of `jest.config.ts`, as the v5 template does. It works for both halves. A `setupFiles` file is named where the config is JSON or Vitest's.
+
+- cdbe794: Corrections to `expressots upgrade` from a second trial:
+
+    - A list of modules with comments no longer stops it with "two edits of src/app.ts overlap" when some modules stay on v4. Every comment is kept once.
+    - The fix of `shared-class` for what v4's authenticator uses can be followed: a copy listed in a module is not asked to be copied again.
+    - `type-error` says "may be missing" only for a value that may be. For `@principal()` it says `Principal<Account>`, for the whole query `@validatedQuery(schema)`.
+    - `shadowed-route` also compares modules something else blocks. What can only come later, a `type-error`, is announced once in `notes`.
+    - `@injectable()` on a base class is taken away, not blocked. A handler that only throws is not `empty-get`. An application that extends a class of the project is named with what to do, exit status 2. `@cookies()` is offered only where v4 parses cookies.
+    - Named now: text class-validator turned into a number, two parameters in one part of a path, a returned `Buffer`, a redirect with no body, and where the message of an error goes without exception filters.
+    - `middleware-dropped` no longer calls a route open that another middleware keeps closed, and covers middleware that changes the request.
+    - `class-schema` says whether v4 applies the rules of a class that only a type names, and `.nullish()` for `@IsOptional()`. A caller cast to a class in a guard gets the advice of `Principal<Account>`.
+    - The text asks for an `Authenticator` once, with every controller that needs it. `--json` keeps one finding for each module, and `about` says how each begins.
+
+- cdc1059: In a v5 preview project, `expressots generate config` points to the `defineEnv()` schema in `src/env.ts`, and `expressots generate middleware` says that a route takes `middleware` of its own too.
+- 6a0bc8b: `expressots llms` in a v5 preview project (`preview: "v5"`) prints the v5 API: how to write a route, a module and the application, then the v5 sections of the installed `llms.txt`. It opened with v4's guidance, which has an agent write v4 code. v4 projects get the file unchanged.
+- 84e8480: **Changed:** `expressots prod` starts the application with `NODE_ENV=production`. Before, it set nothing, so the application ran as in development: the Studio agent started and recorded request bodies. Another explicit value, such as `NODE_ENV=staging`, is kept; `development` is not.
+- f1b5cde: `expressots check` and `expressots inspect` read a v5 preview project's `.env`, as its `dev` and `prod` scripts do. An `app.ts` that checks its environment variables when it is loaded failed `check` when a variable was only in `.env`, and passed with a wrong value there. The file is the one beside `expressots.config.ts`, also when the command runs in a subfolder; a variable already set in the shell wins. v4 projects keep v4's behaviour.
+- 3b6d541: `expressots openapi --fail-on-drift` in a v5 preview project writes nothing, whether it passes or fails. When it passed it wrote the document again, and dropped what was added by hand, such as `servers`. v4 projects do not change.
+- cdc1059: `expressots openapi` in a v5 preview project describes a body with a file among its fields (`z.file()`, or a list of them) as `multipart/form-data`, not `application/json`. A route with a `maxBodySize` of its own lists the 413 problem document. For such routes `--fail-on-drift` reports a change until the document is written again.
+- Updated dependencies [0c2f48e]
+- Updated dependencies
+    - @expressots/shared@4.6.0
+
 ## 4.5.2
 
 ### Patch Changes

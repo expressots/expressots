@@ -51,9 +51,9 @@ Enable Cross-Origin Resource Sharing:
 
 ```typescript
 services.Middleware.addCors({
-  origin: true,
+  origin: ["https://app.example.com"],
   credentials: true,
-  methods: ["GET", "POST", "PUT", "DELETE"]
+  methods: ["GET", "POST", "PUT", "DELETE"],
 });
 ```
 
@@ -64,7 +64,7 @@ Parse JSON request bodies:
 ```typescript
 services.Middleware.addBodyParser({
   limit: "10mb",
-  type: "application/json"
+  type: "application/json",
 });
 ```
 
@@ -74,7 +74,7 @@ Parse URL-encoded request bodies:
 
 ```typescript
 services.Middleware.addUrlEncodedParser({
-  extended: true
+  extended: true,
 });
 ```
 
@@ -86,9 +86,9 @@ Set security HTTP headers:
 services.Middleware.addHelmet({
   contentSecurityPolicy: {
     directives: {
-      "default-src": ["'self'"]
-    }
-  }
+      "default-src": ["'self'"],
+    },
+  },
 });
 ```
 
@@ -99,7 +99,7 @@ Compress response bodies:
 ```typescript
 services.Middleware.addCompression({
   level: 6,
-  threshold: 1024
+  threshold: 1024,
 });
 ```
 
@@ -110,7 +110,7 @@ Limit request rate:
 ```typescript
 services.Middleware.addRateLimiter({
   windowMs: 60 * 1000, // 1 minute
-  limit: 100 // 100 requests per minute
+  limit: 100, // 100 requests per minute
 });
 ```
 
@@ -130,7 +130,7 @@ Enable sessions:
 services.Middleware.addSession({
   secret: "session-secret",
   resave: false,
-  saveUninitialized: false
+  saveUninitialized: false,
 });
 ```
 
@@ -141,7 +141,7 @@ Enable cookie-based sessions:
 ```typescript
 services.Middleware.addCookieSession({
   name: "session",
-  keys: ["key1", "key2"]
+  keys: ["key1", "key2"],
 });
 ```
 
@@ -159,7 +159,7 @@ Serve static files:
 
 ```typescript
 services.Middleware.serveStatic("public", {
-  maxAge: "1d"
+  maxAge: "1d",
 });
 ```
 
@@ -214,10 +214,7 @@ Add middleware for specific routes:
 ```typescript
 services.Middleware.addMiddleware({
   path: "/api",
-  middlewares: [
-    authMiddleware,
-    rateLimiter
-  ]
+  middlewares: [authMiddleware, rateLimiter],
 });
 ```
 
@@ -225,7 +222,7 @@ services.Middleware.addMiddleware({
 
 ### Available Presets
 
-- **api**: REST APIs with 10mb body limits, strict CORS, rate limiting, compression
+- **api**: REST APIs with 10mb body limits, CORS without credentials (list your origins to allow them), rate limiting, compression
 - **web**: Server-rendered apps with cookies, 5mb body limits, permissive CORS
 - **spa**: SPA backends with static fallback
 - **microservice**: Lightweight internal services (1mb body, no security)
@@ -237,6 +234,7 @@ services.Middleware.addMiddleware({
 ### Using Presets
 
 **Basic Usage:**
+
 ```typescript
 services.Middleware.applyPreset("api");
 ```
@@ -258,6 +256,7 @@ services.Middleware.applyPreset("api", {
 ```
 
 **Disable a Category:**
+
 ```typescript
 services.Middleware.applyPreset("api", {
   logger: false,
@@ -266,6 +265,7 @@ services.Middleware.applyPreset("api", {
 ```
 
 **Define a Custom Preset:**
+
 ```typescript
 services.Middleware.definePreset("edge", {
   parse: { json: { limit: "1mb" } },
@@ -285,11 +285,12 @@ services.Middleware.addConditional({
   middleware: rateLimiter,
   condition: (req) => !req.headers["x-internal-service"],
   name: "conditional-rate-limit",
-  category: "security"
+  category: "security",
 });
 ```
 
 **Use Cases:**
+
 - Rate limiting for external requests only
 - Authentication for specific routes
 - Logging for non-admin users
@@ -303,11 +304,12 @@ Automatically select response format based on Accept headers:
 services.Middleware.addContentNegotiation({
   defaultFormat: "application/json",
   formatters: [JsonFormatter, XmlFormatter, CsvFormatter],
-  strictMode: false
+  strictMode: false,
 });
 ```
 
 **Supported Formats:**
+
 - JSON
 - XML
 - CSV
@@ -322,11 +324,12 @@ Configure automatic request validation:
 services.Middleware.addValidation({
   adapter: "class-validator",
   enableRequestValidation: true,
-  enableResponseValidation: false
+  enableResponseValidation: false,
 });
 ```
 
 **Supported Adapters:**
+
 - class-validator
 - Zod
 - Yup
@@ -341,11 +344,12 @@ Enable middleware performance profiling:
 // Access metrics via health check endpoint
 services.Middleware.addHealthCheck({
   path: "/health/middleware",
-  includeMetrics: true
+  includeMetrics: true,
 });
 ```
 
 **Metrics Provided:**
+
 - Average execution time
 - Min/max execution time
 - Percentiles (p50, p95, p99)
@@ -361,11 +365,12 @@ services.Middleware.setErrorHandler({
   errorHandler: customErrorHandler,
   showStackTrace: false,
   enableExceptionFilters: true,
-  container: container
+  container: container,
 });
 ```
 
 **Error Handler Options:**
+
 - `errorHandler`: Custom error handler function
 - `showStackTrace`: Show stack traces in responses
 - `enableExceptionFilters`: Enable exception filter integration
@@ -412,7 +417,7 @@ Use conditional middleware for route-specific logic:
 ```typescript
 services.Middleware.addConditional({
   middleware: rateLimiter,
-  condition: (req) => req.path.startsWith("/api/public")
+  condition: (req) => req.path.startsWith("/api/public"),
 });
 ```
 
@@ -423,7 +428,7 @@ Enable profiling in development:
 ```typescript
 if (process.env.NODE_ENV === "development") {
   services.Middleware.addHealthCheck({
-    includeMetrics: true
+    includeMetrics: true,
   });
 }
 ```
@@ -434,7 +439,7 @@ Always add error handler last:
 
 ```typescript
 services.Middleware.setErrorHandler({
-  showStackTrace: process.env.NODE_ENV === "development"
+  showStackTrace: process.env.NODE_ENV === "development",
 });
 ```
 
@@ -445,6 +450,7 @@ services.Middleware.setErrorHandler({
 **Problem:** Middleware is not executing.
 
 **Solutions:**
+
 1. Check middleware order
 2. Ensure middleware calls `next()`
 3. Verify middleware is added before routes
@@ -455,6 +461,7 @@ services.Middleware.setErrorHandler({
 **Problem:** Preset middleware not being applied.
 
 **Solutions:**
+
 1. Check if middleware packages are installed
 2. Use `onlyInstalled: true` option
 3. Check preset configuration
@@ -465,8 +472,8 @@ services.Middleware.setErrorHandler({
 **Problem:** Application is slow.
 
 **Solutions:**
+
 1. Enable profiling to identify bottlenecks
 2. Check middleware execution order
 3. Use conditional middleware to skip unnecessary processing
 4. Review middleware configuration
-

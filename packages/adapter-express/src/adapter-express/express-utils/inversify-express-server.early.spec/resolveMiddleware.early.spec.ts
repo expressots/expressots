@@ -565,6 +565,29 @@ describe("InversifyExpressServer.resolveMiddleware() conditional middleware supp
       expect(mockNext).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ["combine", combine],
+      ["sequence", sequence],
+    ])("continues %s() only when an async middleware calls next()", async (_name, compose) => {
+      const second = jest.fn((_req: Request, _res: Response, next: NextFunction) => next());
+      const refuses = async (): Promise<void> => undefined;
+      const passes = async (_req: Request, _res: Response, next: NextFunction): Promise<void> =>
+        next();
+      const run = async (...middleware: Array<RequestHandler>): Promise<void> => {
+        const [handler] = (server as any).resolveMiddleware(compose(...middleware));
+        void handler(mockRequest as Request, mockResponse as Response, mockNext);
+        await new Promise((resolve) => setImmediate(resolve));
+      };
+
+      await run(refuses, second);
+      expect(second).not.toHaveBeenCalled();
+      expect(mockNext).not.toHaveBeenCalled();
+
+      await run(passes, second);
+      expect(second).toHaveBeenCalledTimes(1);
+      expect(mockNext).toHaveBeenCalledTimes(1);
+    });
+
     it("should propagate errors from middleware in combine()", async () => {
       // Arrange
       const error = new Error("Middleware error");

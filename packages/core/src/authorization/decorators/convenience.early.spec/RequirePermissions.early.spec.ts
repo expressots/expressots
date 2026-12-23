@@ -5,6 +5,10 @@ import "reflect-metadata";
 import { EXCEPTION_FILTER_METADATA_KEY } from "../../../error/exception-filter-constants";
 
 describe("RequirePermissions() RequirePermissions decorator", () => {
+  it("refuses an empty list, which would protect nothing", () => {
+    expect(() => RequirePermissions()).toThrow("at least one permission");
+  });
+
   describe("Happy Path", () => {
     it("should apply UseGuards with multiple PermissionGuards", () => {
       // Arrange

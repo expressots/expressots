@@ -794,27 +794,29 @@ export function FileUpload(
     descriptor: PropertyDescriptor,
   ): void {
     const originalMethod = descriptor.value as (...args: ExpressMiddlewareArgs) => unknown;
-    descriptor.value = function (...args: ExpressMiddlewareArgs): any {
+    // The promise settles when the upload and the handler are done. The router
+    // waits for it and sends the value, or passes the error on. Nothing is
+    // answered before, and nothing is thrown where nobody catches it.
+    descriptor.value = function (...args: ExpressMiddlewareArgs): Promise<unknown> {
       const req = args.find(isRequest) as Request;
-      const res = args.find(isResponse) as Response;
+      // A handler need not take the response. Express keeps it on the request.
+      const res = (args.find(isResponse) as Response | undefined) ?? (req?.res as Response);
 
-      const multerMiddleware: RequestHandler = getMulterMiddleware(upload, options, method);
-      multerMiddleware(req, res, (err: any) => {
-        if (err) {
-          return res.status(400).json({ error: err.message });
-        }
+      return new Promise((resolve, reject) => {
+        const multerMiddleware: RequestHandler = getMulterMiddleware(upload, options, method);
+        multerMiddleware(req, res, (err: any) => {
+          if (err) {
+            if (!res.headersSent) res.status(400).json({ error: err.message });
+            resolve(undefined);
+            return;
+          }
 
-        const result = originalMethod.apply(this, args);
-
-        if (
-          res &&
-          result &&
-          typeof result != "undefined" &&
-          !isRequest(result) &&
-          !isResponse(result)
-        ) {
-          return res.send(result);
-        }
+          try {
+            resolve(originalMethod.apply(this, args));
+          } catch (error) {
+            reject(error);
+          }
+        });
       });
     };
   };
