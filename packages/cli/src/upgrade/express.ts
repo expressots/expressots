@@ -4,6 +4,7 @@
  */
 
 import type TS from "typescript";
+import { answersItself } from "./answers-itself";
 import { BY_HAND_PACKAGES, V5_BY_HAND } from "./names";
 import type { Project } from "./project";
 
@@ -13,6 +14,20 @@ export interface Handler {
 	byHand?: string;
 	/** Its name, its package or its code suggests that it keeps callers out. */
 	isAuth?: boolean;
+	/** That is only because it can end a request without calling `next()`. */
+	isGate?: boolean;
+}
+
+/** Why a middleware may keep callers out: `isAuth` alone, or with `isGate`. */
+export function whyAuth(
+	handlers: ReadonlyArray<{ isAuth?: boolean; isGate?: boolean }>,
+): string {
+	const all = handlers.filter(({ isAuth }) => isAuth);
+	const gates = all.filter(({ isGate }) => isGate).length;
+	const it = all.length > 1 ? "They" : "It";
+	return gates === 0
+		? "That looks like authentication"
+		: `${it} can answer a request without calling next(), as far as upgrade can read ${it === "It" ? "it" : "them"}, and so may keep callers out`;
 }
 
 /**
@@ -56,9 +71,10 @@ export function handlersIn(
 		return node.elements.flatMap((element) => handlersIn(p, element));
 	const byHand = BY_HAND_PACKAGES[packageOf(p, node) ?? ""];
 	// A rate limit for the login is a rate limit.
-	const isAuth =
+	const looks =
 		!byHand &&
 		(namesOf(p, node).some(looksLikeAuth) || refusesCallers(p, node));
+	const isGate = !byHand && !looks && answersItself(p, node);
 	if (ts.isCallExpression(node) || ts.isNewExpression(node))
 		node = node.expression;
 	const name = ts.isPropertyAccessExpression(node)
@@ -66,7 +82,7 @@ export function handlersIn(
 		: ts.isIdentifier(node)
 			? node.text
 			: unnamed.name;
-	return [{ name, byHand, isAuth }];
+	return [{ name, byHand, isAuth: looks || isGate, isGate }];
 }
 
 /**

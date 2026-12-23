@@ -26,6 +26,7 @@ import {
 	type UpgradeReport,
 } from "./findings";
 import { reaches, readsOnLoad } from "./env-order";
+import { whyAuth } from "./express";
 import { LoadOrder } from "./load-order";
 import { dirname, join, relative } from "./paths";
 import { ADAPTER, ProjectFiles } from "./project-files";
@@ -1652,12 +1653,14 @@ class Upgrade {
 				: [];
 		const report = this.reporter("*");
 		const signsIn = new Set(
-			openings.filter(({ isAuth }) => isAuth).map(({ name }) => name),
+			openings
+				.filter(({ isAuth, isGate }) => isAuth && !isGate)
+				.map(({ name }) => name),
 		);
 		if (authProvider && signsIn.size > 0)
 			signsIn.add(this.p.name(authProvider));
 		for (const opening of openings) {
-			const { isAuth, node, shown, path } = opening;
+			const { isAuth, isGate, node, shown, path } = opening;
 			const routes = this.behind(opening, moving);
 			const open = routes.filter(({ isOpen }) => isOpen);
 			const guarded = routes.filter(({ isOpen }) => !isOpen);
@@ -1682,7 +1685,7 @@ class Upgrade {
 				);
 				continue;
 			}
-			const lost = `This goes: ${shown}. It looks like authentication, and v5 does not run it.`;
+			const lost = `This goes: ${shown}. ${isGate ? whyAuth([opening]) : "It looks like authentication"}, and v5 does not run it.`;
 			const own =
 				guarded.length > 0 &&
 				`These keep the guards they have, and lose what else it checked: ${shownRoutes(guarded)}.`;
@@ -1710,11 +1713,13 @@ class Upgrade {
 				]
 					.filter(Boolean)
 					.join(" "),
-				"Check that your Authenticator knows the callers this middleware let through, and no others. Write public: true on a route that is for everyone, as a sign-in.",
+				`${isGate ? "What it refuses besides, refuse in (request, ctx, next) middleware of createApp(), which runs on every route. " : ""}Check that your Authenticator knows the callers this middleware let through, and no others. Write public: true on a route that is for everyone, as a sign-in.`,
 			);
 		}
 		const closed = this.closedBy(moving);
-		const [first] = openings.filter(({ isAuth }) => isAuth);
+		const [first] = openings.filter(
+			({ isAuth, isGate }) => isAuth && !isGate,
+		);
 		if (isClosed && signsIn.size > 1 && closed.length > 0)
 			report(
 				"changed",

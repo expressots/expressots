@@ -37,7 +37,7 @@ const CALLERS: Record<string, Record<string, string>> = {
 };
 /** What each path parameter is tried with. */
 const VALUES = ["1", "secret"];
-const WITHOUT = "workspace,desk-key,lounge,vault,stamp";
+const WITHOUT = "workspace,desk-key,lounge,vault,stamp,hidden,moved,unpaid";
 
 const TRAPS = path.join(FIXTURES, "traps/src/traps");
 const PACKAGE = {
@@ -141,12 +141,12 @@ describe("every trap", () => {
 	it("is in the way on v4: each guard and check of it refuses someone", () => {
 		const refused = new Set(
 			asked.flatMap(({ path }, n) =>
-				v4[n].status >= 400 ? [path.split("/")[2]] : [],
+				v4[n].status >= 300 ? [path.split("/")[2]] : [],
 			),
 		);
 		expect([...refused].sort()).toEqual(
 			[
-				"account agreed dashboard desk door lounge orders pages reports same secret staff stamped together twin typed vault",
+				"account agreed dashboard desk door hidden lounge moved orders pages reports same secret staff stamped together twin typed unpaid vault",
 			].flatMap((names) => names.split(" ")),
 		);
 	});
@@ -197,7 +197,7 @@ describe("every trap", () => {
 	it("never writes public: true behind a middleware that refuses callers", () => {
 		const text = (name: string) =>
 			fs.readFileSync(path.join(root, `src/traps/${name}.ts`), "utf8");
-		for (const name of ["orders", "two-ways", "vault"])
+		for (const name of ["gated", "orders", "two-ways", "vault"])
 			expect(text(name)).not.toContain("public");
 		expect(text("stamped")).toContain("public: true");
 	});
@@ -345,10 +345,21 @@ it("says which middleware it means without --without", () => {
 	const lost = findings.filter(({ rule }) => rule === "express-middleware");
 	expect(
 		lost.map(({ message }) => /`(\w+)`/.exec(message)?.[1]).sort(),
-	).toEqual(["deskKey", "lounge", "stamp", "vault", "workspace"]);
+	).toEqual(
+		"deskKey hidden lounge moved stamp unpaid vault workspace".split(" "),
+	);
 	for (const { message } of lost)
-		if (!message.includes("stamp"))
-			expect(message).toContain("looks like authentication");
+		expect(
+			/looks like authentication|without calling next\(\)/.exec(
+				message,
+			)?.[0],
+		).toBe(
+			message.includes("stamp")
+				? undefined
+				: /hidden|moved|unpaid/.test(message)
+					? "without calling next()"
+					: "looks like authentication",
+		);
 });
 
 it("knows a look in the list of roles from a rule", () => {

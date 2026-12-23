@@ -19,6 +19,7 @@ import {
 	looksLikeAuth,
 	named,
 	slug,
+	whyAuth,
 	withoutNames,
 } from "./express";
 import { join } from "./paths";
@@ -102,6 +103,8 @@ interface Loss {
 	byHand?: string;
 	/** It looks like authentication: without it, routes are open. */
 	isAuth?: boolean;
+	/** That is only because it can end a request without calling `next()`. */
+	isGate?: boolean;
 	/** The path it was on, if not on every one. */
 	path?: string;
 	/** A function, added by hand: only its code says what it does. */
@@ -169,6 +172,8 @@ export interface Opening {
 	path?: string;
 	/** It looks like authentication: no route it was on may say `public`. */
 	isAuth: boolean;
+	/** That is only because it can end a request without calling `next()`. */
+	isGate?: boolean;
 }
 
 export class AppRules {
@@ -840,6 +845,7 @@ export class AppRules {
 							path,
 							isAdded: true,
 							isAuth: one.isAuth || (isAuth && !one.byHand),
+							isGate: one.isGate && !isAuth,
 						}),
 					),
 				);
@@ -952,16 +958,19 @@ export class AppRules {
 			});
 		}
 		if (config.csrf) losses.push({ name: "csrf", shown: "CSRF" });
-		if (config.custom)
+		if (config.custom) {
+			const custom = handlersIn(
+				this.p,
+				this.property(written, "custom"),
+			).filter((one) => one.isAuth);
 			losses.push({
 				name: "custom",
 				shown: "security({ custom })",
 				isAdded: true,
-				isAuth: handlersIn(
-					this.p,
-					this.property(written, "custom"),
-				).some((one) => one.isAuth),
+				isAuth: custom.length > 0,
+				isGate: custom.every((one) => one.isGate),
 			});
+		}
 		return losses;
 	}
 
@@ -1060,12 +1069,13 @@ export class AppRules {
 					({ isAuth, isAdded, byHand, path }) =>
 						isAuth || (isAdded && (!byHand || path !== undefined)),
 				)
-				.map(({ name, shown, path, isAuth }) => ({
+				.map(({ name, shown, path, isAuth, isGate }) => ({
 					node,
 					name,
 					shown,
 					path,
 					isAuth: isAuth === true,
+					isGate: isGate === true,
 				})),
 		);
 		const left = losses.filter((loss) => !accepted.includes(loss));
@@ -1076,8 +1086,8 @@ export class AppRules {
 				"blocked",
 				"express-middleware",
 				node,
-				`${what}: ${list(open)}. That looks like authentication, and v5 does not run it: the routes that move would be open to anyone.`,
-				`Before they move, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.`,
+				`${what}: ${list(open)}. ${whyAuth(open)}, and v5 does not run it: the routes that move would be open to anyone.`,
+				`Before they move, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.${open.some(({ isGate }) => isGate) ? " What it refuses besides callers nobody knows, refuse in (request, ctx, next) middleware of createApp() before you deploy." : ""}`,
 			);
 		const missing = left.filter(
 			({ v5, isAuth, name }) => !v5 && !isAuth && !ERRORS.has(name),

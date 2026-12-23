@@ -7,7 +7,7 @@ import type TS from "typescript";
 import { Chain } from "./chain";
 import type { Class, Classes, Token } from "./classes";
 import { keeps } from "./classes";
-import { handlersIn, keptOnRoute, slug } from "./express";
+import { handlersIn, keptOnRoute, slug, whyAuth } from "./express";
 import { asResponse } from "./express-response";
 import type { Level, Rule } from "./findings";
 import {
@@ -363,13 +363,18 @@ export class ClassRules {
 		const handlers = args.flatMap((arg) => handlersIn(this.p, arg));
 		for (const one of handlers) this.onRoutes.add(slug(one.name));
 		const isAuth = handlers.some((one) => one.isAuth);
+		const isGate = handlers.every((one) => !one.isAuth || one.isGate);
 		report(
 			"blocked",
 			"express-middleware",
 			decorator.node,
-			`@${name}(${at.getText()}, …) runs the Express middleware ${list(args)}.${isAuth ? ` That looks like authentication: without it, ${name === "controller" ? "these routes are" : "this route is"} open to anyone.` : ""}`,
+			`@${name}(${at.getText()}, …) runs the Express middleware ${list(args)}.${isAuth ? ` ${whyAuth(handlers)}: without it, ${name === "controller" ? "these routes are" : "this route is"} open to anyone.` : ""}`,
 			[
 				isAuth &&
+					isGate &&
+					"Refuse the same requests first: in a guard, or with throw new AppError(message, status) in the handler or its service. Only then take the middleware off.",
+				isAuth &&
+					!isGate &&
 					"Put @RequireAuthentication() or @RequireRoles() here first, with an authenticator, and only then take the middleware off.",
 				!isAuth &&
 					others.length > 0 &&
