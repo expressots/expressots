@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
 import chalk from "chalk";
-import { spawn, execSync, SpawnOptions } from "child_process";
+import { execSync } from "child_process";
+import { runDockerCompose, spawnDockerCompose } from "./compose";
 
 export interface DevOptions {
 	container: boolean;
@@ -27,19 +28,7 @@ export async function startDevContainer(options: DevOptions): Promise<void> {
 
 	// Check if docker-compose file exists
 	if (!fs.existsSync(composeFile)) {
-		console.log(chalk.yellow(`⚠️  ${options.composeFile} not found.`));
-		console.log(
-			chalk.gray("Generating development Docker configuration..."),
-		);
-
-		// Try to generate if containerize is available
-		console.log(
-			chalk.gray("\nRun the following to generate development config:"),
-		);
-		console.log(
-			chalk.white(`  expressots containerize docker --env development`),
-		);
-		console.log();
+		composeFileMissing(options.composeFile);
 		return;
 	}
 
@@ -49,6 +38,7 @@ export async function startDevContainer(options: DevOptions): Promise<void> {
 		console.log(
 			chalk.gray("Please start Docker Desktop or Docker daemon."),
 		);
+		process.exitCode = 1;
 		return;
 	}
 
@@ -92,7 +82,7 @@ export async function startDevContainer(options: DevOptions): Promise<void> {
 		console.log(chalk.gray("Press Ctrl+C to stop\n"));
 
 		// Run in foreground
-		spawnDockerCompose(upArgs, { cwd, env, stdio: "inherit" });
+		spawnDockerCompose(upArgs, { cwd, env });
 	}
 }
 
@@ -111,7 +101,7 @@ export async function stopDevContainer(options: DevOptions): Promise<void> {
 		if (fs.existsSync(defaultCompose)) {
 			runDockerCompose(["-f", defaultCompose, "down"], { cwd });
 		} else {
-			console.log(chalk.yellow("No docker-compose file found."));
+			composeFileMissing(options.composeFile);
 		}
 		return;
 	}
@@ -130,14 +120,11 @@ export async function attachToContainer(options: DevOptions): Promise<void> {
 	const composeFile = path.join(cwd, options.composeFile);
 
 	if (!fs.existsSync(composeFile)) {
-		console.log(chalk.red(`Error: ${options.composeFile} not found.`));
+		composeFileMissing(options.composeFile);
 		return;
 	}
 
-	spawnDockerCompose(["-f", composeFile, "attach", options.service], {
-		cwd,
-		stdio: "inherit",
-	});
+	spawnDockerCompose(["-f", composeFile, "attach", options.service], { cwd });
 }
 
 /**
@@ -150,14 +137,13 @@ export async function openShell(options: DevOptions): Promise<void> {
 	const composeFile = path.join(cwd, options.composeFile);
 
 	if (!fs.existsSync(composeFile)) {
-		console.log(chalk.red(`Error: ${options.composeFile} not found.`));
+		composeFileMissing(options.composeFile);
 		return;
 	}
 
 	// Try sh first (Alpine), fall back to bash
 	spawnDockerCompose(["-f", composeFile, "exec", options.service, "sh"], {
 		cwd,
-		stdio: "inherit",
 	});
 }
 
@@ -176,7 +162,7 @@ export async function showStatus(options: DevOptions): Promise<void> {
 		if (fs.existsSync(defaultCompose)) {
 			runDockerCompose(["-f", defaultCompose, "ps"], { cwd });
 		} else {
-			console.log(chalk.yellow("No docker-compose file found."));
+			composeFileMissing(options.composeFile);
 		}
 		return;
 	}
@@ -210,7 +196,7 @@ export async function showLogs(options: DevOptions): Promise<void> {
 	const composeFile = path.join(cwd, options.composeFile);
 
 	if (!fs.existsSync(composeFile)) {
-		console.log(chalk.red(`Error: ${options.composeFile} not found.`));
+		composeFileMissing(options.composeFile);
 		return;
 	}
 
@@ -223,7 +209,21 @@ export async function showLogs(options: DevOptions): Promise<void> {
 	args.push("--tail", String(options.tail));
 	args.push(options.service);
 
-	spawnDockerCompose(args, { cwd, stdio: "inherit" });
+	spawnDockerCompose(args, { cwd });
+}
+
+/**
+ * Say that there is no compose file, and how to get one
+ */
+function composeFileMissing(name: string): void {
+	console.log(chalk.red(`Error: ${name} not found.`));
+	console.log(
+		chalk.gray("Run the following to generate development config:"),
+	);
+	console.log(
+		chalk.white("  expressots containerize docker --env development"),
+	);
+	process.exitCode = 1;
 }
 
 /**
@@ -236,54 +236,6 @@ function isDockerRunning(): boolean {
 	} catch {
 		return false;
 	}
-}
-
-/**
- * Run docker-compose command synchronously
- */
-function runDockerCompose(
-	args: string[],
-	options: { cwd: string; env?: NodeJS.ProcessEnv },
-): void {
-	try {
-		// Try docker compose (v2) first
-		execSync(`docker compose ${args.join(" ")}`, {
-			cwd: options.cwd,
-			env: options.env || process.env,
-			stdio: "inherit",
-		});
-	} catch {
-		// Fall back to docker-compose (v1)
-		try {
-			execSync(`docker-compose ${args.join(" ")}`, {
-				cwd: options.cwd,
-				env: options.env || process.env,
-				stdio: "inherit",
-			});
-		} catch (error) {
-			console.log(chalk.red("Error running docker-compose"));
-			throw error;
-		}
-	}
-}
-
-/**
- * Spawn docker-compose command (for interactive/streaming)
- */
-function spawnDockerCompose(args: string[], options: SpawnOptions): void {
-	// Try docker compose (v2) first
-	const proc = spawn("docker", ["compose", ...args], {
-		...options,
-		shell: true,
-	});
-
-	proc.on("error", () => {
-		// Fall back to docker-compose (v1)
-		spawn("docker-compose", args, {
-			...options,
-			shell: true,
-		});
-	});
 }
 
 /**

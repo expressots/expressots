@@ -1,6 +1,7 @@
 /**
  * Interface for permission hierarchy service
- * Handles role/permission inheritance
+ * Answers code that asks it which roles a role includes.
+ * No guard does: RequireRoles() and RequirePermissions() ask the principal.
  */
 export interface IPermissionHierarchy {
   /**
