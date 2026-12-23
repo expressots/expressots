@@ -1,5 +1,5 @@
 /**
- * `check` command — find out whether the application would start,
+ * `check` command — find out whether the application's wiring holds,
  * without starting it.
  *
  * It runs the project's entry point the way `dev` does, as a check run:
@@ -283,34 +283,44 @@ async function check(options: CheckCommandOptions): Promise<CheckOutcome> {
 	});
 }
 
+/** What a passing check says, and what it does not. */
+const COVERAGE = [
+	"Covered: the application is built, so every module, route and dependency resolves.",
+	"In a v5 preview project also the variables of defineEnv(), and controllers in no module (a warning).",
+	"",
+	"Not covered: no provider's bootstrap() runs, so a wrong secret or an unreachable database passes.",
+	"Start the application to find those.",
+].join("\n");
+
 export const checkCommand = (): CommandModule<object, CheckCommandOptions> => {
 	return {
 		command: "check",
 		describe:
-			"Check that the application would start, without starting it.",
-		builder: {
-			json: {
-				type: "boolean",
-				default: false,
-				description: "Print the result as one JSON object",
-			},
-			timeout: {
-				type: "number",
-				default: DEFAULT_TIMEOUT_SECONDS,
-				description: "Seconds to wait for the application",
-			},
-			app: {
-				type: "string",
-				description:
-					"v5 preview projects: the file that exports the application (default: <sourceRoot>/app.ts)",
-			},
-			runtime: {
-				alias: "r",
-				type: "string",
-				choices: RUNTIMES as ReadonlyArray<string>,
-				description: `Runtime that launches the app (default: bun when the project uses Bun and it is installed, otherwise node; or set ${RUNTIME_ENV})`,
-			},
-		},
+			"Check the wiring (modules, routes, dependencies) without starting the application.",
+		builder: (yargs) =>
+			yargs.epilogue(COVERAGE).options({
+				json: {
+					type: "boolean",
+					default: false,
+					description: "Print the result as one JSON object",
+				},
+				timeout: {
+					type: "number",
+					default: DEFAULT_TIMEOUT_SECONDS,
+					description: "Seconds to wait for the application",
+				},
+				app: {
+					type: "string",
+					description:
+						"v5 preview projects: the file that exports the application (default: <sourceRoot>/app.ts)",
+				},
+				runtime: {
+					alias: "r",
+					type: "string",
+					choices: RUNTIMES as ReadonlyArray<string>,
+					description: `Runtime that launches the app (default: bun when the project uses Bun and it is installed, otherwise node; or set ${RUNTIME_ENV})`,
+				},
+			}),
 		handler: async (argv) => {
 			let outcome: CheckOutcome;
 			let v5 = false;

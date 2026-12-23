@@ -66,12 +66,20 @@ installed; otherwise they use Node (`tsx` in dev). Override per invocation with
 and other development features stay off. Another explicit value, such as
 `NODE_ENV=staging`, is kept; `development` is not.
 
+### Checking a project
+
+`expressots check` builds the application without starting it, so a module, route
+or dependency that does not resolve fails. No provider's `bootstrap()` runs, and
+nothing listens: a wrong secret or an unreachable database passes. Start the
+application to find those.
+
 ### Checking a v5 preview project
 
 `expressots check`, `inspect` and `openapi` load `src/app.ts` (or `--app <file>`)
 without starting it. As the template's `dev` script does, they read the project's
 `.env`, the one beside `expressots.config.ts`; a variable already set in the
-shell wins.
+shell wins. A variable that `defineEnv()` finds missing, or not as its schema asks,
+fails the check; a well-formed wrong value passes.
 
 `check` also reads the source files for controllers (`@controller()` and
 `defineController()`) that no module of the application lists, also in a file

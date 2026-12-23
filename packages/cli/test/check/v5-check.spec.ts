@@ -331,6 +331,23 @@ export const app = createApp(createModule([Users]), { prefix: "/api" });
 		expect(result.status).toBe(0);
 	});
 
+	it("runs no provider's bootstrap(), and its help says so", () => {
+		const file = path.join(dir, "src", "app.ts");
+		fs.writeFileSync(
+			file,
+			fs
+				.readFileSync(file, "utf8")
+				.replace(
+					"export class Repo {",
+					`export class Repo {\n    bootstrap(): void { throw new Error("wrong password"); }`,
+				),
+		);
+		expect(run("check").status).toBe(0);
+		expect(run("check", "--help").stdout).toContain(
+			"Not covered: no provider's bootstrap() runs",
+		);
+	});
+
 	it("warns of a controller in a file nobody imports, and passes", () => {
 		expect(JSON.parse(run("check", "--json").stdout)).not.toHaveProperty(
 			"warnings",
