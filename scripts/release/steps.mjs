@@ -1,9 +1,9 @@
 /**
  * What a release consists of: what is done, what is missing, what to wait for.
  *
- * Every function takes `run(command, { cwd })` and `fetch` as arguments, so
+ * Every function takes `run(program, args, { cwd })` and `fetch` as arguments, so
  * steps.test.mjs can run a whole release against a local bare repository.
- * `run` returns the trimmed output and throws when the command fails.
+ * `run` returns the trimmed output and throws when the program fails.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -12,7 +12,7 @@ import path from "node:path";
 export const RESUME = "pnpm release --publish-only";
 
 /** Packages whose content is released; a change here needs a new version. */
-const RELEASED_FOLDERS = "packages apps templates";
+const RELEASED_FOLDERS = ["packages", "apps", "templates"];
 
 /** An error that names its fix. index.mjs prints `message`, then `fix`. */
 export class ReleaseError extends Error {
@@ -62,11 +62,11 @@ function parseTags(output) {
 }
 
 const remoteTags = (run, remote) =>
-  parseTags(run(`git ls-remote --tags ${remote}`));
+  parseTags(run("git", ["ls-remote", "--tags", remote]));
 
 function localTags(run) {
   try {
-    return parseTags(run("git show-ref --tags -d"));
+    return parseTags(run("git", ["show-ref", "--tags", "-d"]));
   } catch {
     return new Map(); // git exits 1 when there is no tag at all
   }
@@ -108,12 +108,12 @@ function assertTagsAt(tags, head) {
 /** Create and push the tags that are missing. Returns the ones it pushed. */
 export function pushTags({ version, lockedNames, run }) {
   const names = releaseTags(version, lockedNames);
-  const head = run("git rev-parse HEAD");
+  const head = run("git", ["rev-parse", "HEAD"]);
   const tags = readTags({ names, run });
   assertTagsAt(tags, head);
 
-  const branch = run("git branch --show-current");
-  if (!branch && !run("git branch -r --contains HEAD")) {
+  const branch = run("git", ["branch", "--show-current"]);
+  if (!branch && !run("git", ["branch", "-r", "--contains", "HEAD"])) {
     throw new ReleaseError(
       `The release commit ${short(head)} is on no branch of origin.`,
       `git push origin HEAD:main && ${RESUME}`,
@@ -123,22 +123,19 @@ export function pushTags({ version, lockedNames, run }) {
   // Annotated: `git push --follow-tags` leaves lightweight tags behind.
   for (const { name, local, remote } of tags) {
     if (local || remote) continue;
-    run(
-      tagCommand(name, name === `v${version}` ? `ExpressoTS ${version}` : name),
-    );
+    const message = name === `v${version}` ? `ExpressoTS ${version}` : name;
+    run("git", ["tag", "-a", name, "-m", message]);
   }
-  if (branch) run("git push --follow-tags");
+  if (branch) run("git", ["push", "--follow-tags"]);
 
   // By name: also a lightweight tag, or one on a commit that was pushed from
   // elsewhere, has to arrive.
   const after = remoteTags(run, "origin");
   const left = names.filter((name) => !after.has(name));
   if (left.length)
-    run(`git push origin ${left.map((n) => `"refs/tags/${n}"`).join(" ")}`);
+    run("git", ["push", "origin", ...left.map((name) => `refs/tags/${name}`)]);
   return tags.filter(({ remote }) => !remote).map(({ name }) => name);
 }
-
-const tagCommand = (name, message) => `git tag -a "${name}" -m "${message}"`;
 
 // -------------------------------------------------------- expressots/templates
 /**
@@ -152,15 +149,17 @@ function templatesTagged({ version, templatesRepo, run }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-tag-"));
   let tagged;
   try {
-    run("git init -q", { cwd: tmp });
-    run(`git fetch -q --depth 1 ${templatesRepo} "refs/tags/${tag}"`, {
-      cwd: tmp,
-    });
-    tagged = run('git rev-parse "FETCH_HEAD^{tree}"', { cwd: tmp });
+    run("git", ["init", "-q"], { cwd: tmp });
+    run(
+      "git",
+      ["fetch", "-q", "--depth", "1", templatesRepo, `refs/tags/${tag}`],
+      { cwd: tmp },
+    );
+    tagged = run("git", ["rev-parse", "FETCH_HEAD^{tree}"], { cwd: tmp });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  if (tagged !== run("git rev-parse HEAD:templates")) {
+  if (tagged !== run("git", ["rev-parse", "HEAD:templates"])) {
     throw new ReleaseError(
       `Tag ${tag} in expressots/templates has other content than templates/ here. The release does not move a tag.`,
       `If the tag is right: ${RESUME} --skip-templates\n` +
@@ -181,7 +180,7 @@ export function syncTemplates({ version, templatesRepo, templatesDir, run }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-templates-"));
   try {
     const cwd = path.join(tmp, "templates");
-    run(`git clone --depth 1 ${templatesRepo} ${JSON.stringify(cwd)}`);
+    run("git", ["clone", "--depth", "1", templatesRepo, cwd]);
     for (const entry of fs.readdirSync(cwd)) {
       if (entry !== ".git")
         fs.rmSync(path.join(cwd, entry), { recursive: true, force: true });
@@ -191,18 +190,17 @@ export function syncTemplates({ version, templatesRepo, templatesDir, run }) {
       filter: (src) => !src.includes("node_modules"),
     });
 
-    const dirty = run("git status --porcelain", { cwd });
+    const dirty = run("git", ["status", "--porcelain"], { cwd });
     if (dirty) {
-      run("git add -A", { cwd });
-      run(
-        `git commit -m "chore(release): sync from expressots/expressots v${version}"`,
-        { cwd },
-      );
+      run("git", ["add", "-A"], { cwd });
+      const message = `chore(release): sync from expressots/expressots v${version}`;
+      run("git", ["commit", "-m", message], { cwd });
     }
     // Annotated: --follow-tags leaves a lightweight tag behind, and without
     // the tag `ex new` fails for the published CLI (degit MISSING_REF).
-    run(tagCommand(`v${version}`, `ExpressoTS templates ${version}`), { cwd });
-    run("git push origin HEAD --follow-tags", { cwd });
+    const message = `ExpressoTS templates ${version}`;
+    run("git", ["tag", "-a", `v${version}`, "-m", message], { cwd });
+    run("git", ["push", "origin", "HEAD", "--follow-tags"], { cwd });
     return dirty ? "content updated" : "no content changes, tag only";
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -213,7 +211,8 @@ export function syncTemplates({ version, templatesRepo, templatesDir, run }) {
 /** Does the GitHub release exist? `repo` is for another repository. */
 export function hasRelease({ version, run, repo }) {
   try {
-    run(`gh release view v${version}${repo ? ` --repo ${repo}` : ""}`);
+    const where = repo ? ["--repo", repo] : [];
+    run("gh", ["release", "view", `v${version}`, ...where]);
     return true;
   } catch (err) {
     const output = `${err.stderr ?? ""}${err.message}`;
@@ -327,12 +326,23 @@ export async function planResume({
     );
   }
 
-  const bump = run(
-    'git log -1 --format=%H -G "^ *.version.:" -- packages/core/package.json',
-  );
-  const changed = run(
-    `git diff --name-only ${bump} HEAD -- ${RELEASED_FOLDERS}`,
-  );
+  const bump = run("git", [
+    "log",
+    "-1",
+    "--format=%H",
+    "-G",
+    '^ *"version":',
+    "--",
+    "packages/core/package.json",
+  ]);
+  const changed = run("git", [
+    "diff",
+    "--name-only",
+    bump,
+    "HEAD",
+    "--",
+    ...RELEASED_FOLDERS,
+  ]);
   if (changed) {
     const files = changed.split("\n");
     throw new ReleaseError(
@@ -391,28 +401,60 @@ export async function planResume({
       "To release what came after it: pnpm release",
     );
   }
-  assertTagsAt(tags, run("git rev-parse HEAD"));
+  assertTagsAt(tags, run("git", ["rev-parse", "HEAD"]));
   return { steps, unpublished };
 }
 
 /** The version before this one, for the release notes; undefined if none. */
 export function previousVersion({ version, run }) {
   try {
-    return run(
-      `git describe --tags --abbrev=0 --match "v*" --exclude "v${version}"`,
-    ).replace(/^v/, "");
+    return run("git", [
+      "describe",
+      "--tags",
+      "--abbrev=0",
+      "--match=v*",
+      `--exclude=v${version}`,
+    ]).replace(/^v/, "");
   } catch {
     return undefined;
   }
 }
 
+/** For `gh`: create the release of vX.Y.Z with generated notes. */
+export const releaseArgs = (version, previous) => [
+  "release",
+  "create",
+  `v${version}`,
+  "--title",
+  `ExpressoTS ${version}`,
+  "--generate-notes",
+  ...(previous ? ["--notes-start-tag", `v${previous}`] : []),
+];
+
+/** The same for expressots/templates. */
+export const templatesReleaseArgs = (version) => [
+  "release",
+  "create",
+  `v${version}`,
+  "--repo",
+  "expressots/templates",
+  "--title",
+  `ExpressoTS Templates ${version}`,
+  "--generate-notes",
+];
+
 // ----------------------------------------------- commands to run by hand
+// Text for a person to copy into a shell. The release runs none of it.
+const printed = (program, args) =>
+  [program, ...args.map((a) => (a.includes(" ") ? `"${a}"` : a))].join(" ");
+
+const tagCommand = (name, message) => `git tag -a "${name}" -m "${message}"`;
+
 export const releaseCommand = (version, previous) =>
-  `gh release create v${version} --title "ExpressoTS ${version}" --generate-notes` +
-  (previous ? ` --notes-start-tag v${previous}` : "");
+  printed("gh", releaseArgs(version, previous));
 
 export const templatesReleaseCommand = (version) =>
-  `gh release create v${version} --repo expressots/templates --title "ExpressoTS Templates ${version}" --generate-notes`;
+  printed("gh", templatesReleaseArgs(version));
 
 /** In a clone of expressots/templates that has the new content. */
 export const templatesByHand = (version) =>
