@@ -58,6 +58,8 @@ export class Routes {
 		private readonly rules: ClassRules,
 		/** Whether the application knows its callers. */
 		private readonly authenticates: boolean,
+		/** The decorators of routes that must not say `public`. */
+		private readonly closed: ReadonlySet<TS.Node>,
 		private readonly rewrite: Rewrite,
 	) {
 		this.chain = new Chain(p, classes);
@@ -116,7 +118,9 @@ export class Routes {
 					...options,
 					...(status ? [["status", status] as Entry] : []),
 					...used,
-					...(isOpen ? [["public", "true"] as Entry] : []),
+					...(isOpen && !this.closed.has(route.node)
+						? [["public", "true"] as Entry]
+						: []),
 				],
 				member,
 				plan,

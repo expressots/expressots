@@ -13,7 +13,14 @@ import {
 	MIDDLEWARE_PRESETS,
 	SECURITY_PRESETS,
 } from "./names";
-import { byHand, handlersIn, named, slug, withoutNames } from "./express";
+import {
+	byHand,
+	handlersIn,
+	looksLikeAuth,
+	named,
+	slug,
+	withoutNames,
+} from "./express";
 import { join } from "./paths";
 import { type Project, UNKNOWN } from "./project";
 
@@ -71,6 +78,10 @@ interface Loss {
 	note?: string;
 	/** What it is in `V5_BY_HAND`, if v5 has it. */
 	byHand?: string;
+	/** It looks like authentication: without it, routes are open. */
+	isAuth?: boolean;
+	/** The path it was on, if not on every one. */
+	path?: string;
 }
 
 const REQUEST_LOG: Loss = {
@@ -119,6 +130,15 @@ export interface AppReading {
 	start?: Start;
 	/** The modules on v5 already, in a project that is on both. */
 	v5?: V5Half;
+	/** What looks like authentication, and `--without` accepted losing. */
+	openings: Array<Opening>;
+}
+
+export interface Opening {
+	node: TS.Node;
+	shown: string;
+	/** The path it was on, without the prefix. Every one if there is none. */
+	path?: string;
 }
 
 export class AppRules {
@@ -128,6 +148,7 @@ export class AppRules {
 		prefix: "",
 		middleware: new Map(),
 		parsed: { json: false, forms: false },
+		openings: [],
 	};
 	private problemJson = false;
 
@@ -612,7 +633,12 @@ export class AppRules {
 						)
 					: [];
 				for (const key of ["session", "static"])
-					if (config[key]) losses.push({ name: key, shown: key });
+					if (config[key])
+						losses.push({
+							name: key,
+							shown: key,
+							isAuth: looksLikeAuth(key),
+						});
 				this.lose(
 					node,
 					`${hook}() applies the preset "${value}"`,
@@ -639,15 +665,24 @@ export class AppRules {
 			case "add":
 			case "register": {
 				// add(fn), add({ path, middlewares: [fn] }), register(name, fn)
-				const where =
+				const path =
 					isObject(value) && typeof value.path === "string"
-						? ` on ${value.path}`
-						: "";
+						? value.path
+						: undefined;
+				const where = path === undefined ? "" : ` on ${path}`;
+				// register("auth", fn)
+				const isAuth =
+					method === "register" && looksLikeAuth(String(value));
 				this.lose(
 					node,
 					`${hook}() adds Express middleware`,
 					handlersIn(p, method === "register" ? second : first).map(
-						(one) => ({ ...one, shown: `\`${one.name}\`${where}` }),
+						(one) => ({
+							...one,
+							shown: `\`${one.name}\`${where}`,
+							path,
+							isAuth: one.isAuth || (isAuth && !one.byHand),
+						}),
 					),
 				);
 				return true;
@@ -655,7 +690,9 @@ export class AppRules {
 		}
 		const name = LOST_MIDDLEWARE[method];
 		if (!name) return false;
-		this.lose(node, `${hook}() calls ${method}()`, [{ name, shown: name }]);
+		this.lose(node, `${hook}() calls ${method}()`, [
+			{ name, shown: name, isAuth: looksLikeAuth(name) },
+		]);
 		return true;
 	}
 
@@ -758,7 +795,14 @@ export class AppRules {
 		}
 		if (config.csrf) losses.push({ name: "csrf", shown: "CSRF" });
 		if (config.custom)
-			losses.push({ name: "custom", shown: "security({ custom })" });
+			losses.push({
+				name: "custom",
+				shown: "security({ custom })",
+				isAuth: handlersIn(
+					this.p,
+					this.property(written, "custom"),
+				).some((one) => one.isAuth),
+			});
 		return losses;
 	}
 
@@ -849,10 +893,24 @@ export class AppRules {
 		const accepted = losses.filter(({ name }) =>
 			this.without.has(slug(name)),
 		);
-		this.dropped.push(...accepted);
+		this.dropped.push(...accepted.filter(({ isAuth }) => !isAuth));
+		this.reading.openings.push(
+			...accepted
+				.filter(({ isAuth }) => isAuth)
+				.map(({ shown, path }) => ({ node, shown, path })),
+		);
 		const left = losses.filter((loss) => !accepted.includes(loss));
 		const replaced = left.filter(({ v5 }) => v5);
-		const missing = left.filter(({ v5 }) => !v5);
+		const open = left.filter(({ v5, isAuth }) => !v5 && isAuth);
+		if (open.length > 0)
+			this.report(
+				"blocked",
+				"express-middleware",
+				node,
+				`${what}: ${list(open)}. That looks like authentication, and v5 does not run it: the routes that move would be open to anyone.`,
+				`Before they move, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.`,
+			);
+		const missing = left.filter(({ v5, isAuth }) => !v5 && !isAuth);
 		if (missing.length > 0) {
 			const adding = byHand(missing);
 			const rest = missing.filter((one) => !one.byHand);

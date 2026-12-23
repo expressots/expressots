@@ -39,6 +39,8 @@ export interface Around {
 	report: Report;
 	/** Whether the application denies by default, so an open route says so. */
 	authenticates: boolean;
+	/** Routes that only a middleware v5 does not run kept closed: they never say `public`. */
+	closed: ReadonlySet<TS.Node>;
 	/** Every class of a module, whether it moves or not. */
 	reached: ReadonlySet<Class>;
 	/** `combineModules()` calls whose modules all move. */
@@ -114,7 +116,14 @@ export class Rewrite {
 		readonly around: Around,
 		rules: ClassRules,
 	) {
-		this.routes = new Routes(p, classes, rules, around.authenticates, this);
+		this.routes = new Routes(
+			p,
+			classes,
+			rules,
+			around.authenticates,
+			around.closed,
+			this,
+		);
 		this.wrappers = new AroundRoutes(p, classes, this);
 	}
 

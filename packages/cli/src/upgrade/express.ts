@@ -11,6 +11,22 @@ export interface Handler {
 	name: string;
 	/** What it is in `V5_BY_HAND`, if v5 has it. */
 	byHand?: string;
+	/** Its name or its package suggests that it keeps callers out. */
+	isAuth?: boolean;
+}
+
+/**
+ * Names that suggest authentication. It is better to warn once too often, so
+ * they count anywhere in a name: `expressjwt`, `requireLogin`. `author`,
+ * `tokenizer` and `logInfo` are other words.
+ */
+const AUTH =
+	/auth(?!or(?!i[sz]))|jwt|passport|session|token(?!i[sz])|login(?!fo)|signin(?!g)|(log|sign)-in(?![a-z])|guard|oidc|openid|saml|clerk|keycloak|api-?key|credential/;
+
+/** Whether a name or a package looks like authentication. */
+export function looksLikeAuth(name: string): boolean {
+	// A CSRF token says nothing of who calls.
+	return AUTH.test(slug(name).replace(/[cx]srf[-_]?token/g, ""));
 }
 
 const RATE_LIMIT = "rate-limit";
@@ -39,6 +55,8 @@ export function handlersIn(
 	if (ts.isArrayLiteralExpression(node))
 		return node.elements.flatMap((element) => handlersIn(p, element));
 	const byHand = BY_HAND_PACKAGES[packageOf(p, node) ?? ""];
+	// A rate limit for the login is a rate limit.
+	const isAuth = !byHand && namesOf(p, node).some(looksLikeAuth);
 	if (ts.isCallExpression(node) || ts.isNewExpression(node))
 		node = node.expression;
 	const name = ts.isPropertyAccessExpression(node)
@@ -46,15 +64,43 @@ export function handlersIn(
 		: ts.isIdentifier(node)
 			? node.text
 			: unnamed.name;
-	return [{ name, byHand }];
+	return [{ name, byHand, isAuth }];
+}
+
+/**
+ * Everything a handler is called: `passport.initialize`, the const it is in,
+ * the module it is from, and what it wraps, as in `unless(requireLogin)`. A
+ * function written in the place has only its text.
+ */
+function namesOf(p: Project, handler: TS.Expression): Array<string> {
+	const { ts } = p;
+	const names: Array<string> = [];
+	for (const node of new Set([handler, p.valueOf(handler)])) {
+		if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+			names.push(node.expression.getText());
+			for (const arg of node.arguments ?? [])
+				if (
+					!ts.isObjectLiteralExpression(arg) &&
+					!ts.isLiteralExpression(arg)
+				)
+					names.push(...namesOf(p, arg));
+		} else if (node === handler) names.push(node.getText());
+		names.push(moduleOf(p, node) ?? "");
+	}
+	return names;
 }
 
 /** The package whose function makes a handler: `rateLimit({ … })`, or a const of it. */
 function packageOf(p: Project, handler: TS.Expression): string | undefined {
 	const { ts } = p;
 	const made = p.valueOf(handler);
-	if (!ts.isCallExpression(made)) return undefined;
-	let called = made.expression;
+	return ts.isCallExpression(made) ? moduleOf(p, made) : undefined;
+}
+
+/** The module a name, or what is called, was imported from. */
+function moduleOf(p: Project, node: TS.Expression): string | undefined {
+	const { ts } = p;
+	let called = ts.isCallExpression(node) ? node.expression : node;
 	if (ts.isPropertyAccessExpression(called)) called = called.expression;
 	// The import itself, whatever types the package has.
 	let at: TS.Node | undefined =

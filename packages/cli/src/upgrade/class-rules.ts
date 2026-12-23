@@ -7,7 +7,7 @@ import type TS from "typescript";
 import { Chain } from "./chain";
 import type { Class, Classes, Token } from "./classes";
 import { keeps } from "./classes";
-import { keptOnRoute } from "./express";
+import { handlersIn, keptOnRoute } from "./express";
 import type { Level, Rule } from "./findings";
 import { HANDLED, NO_V5_FORM, PLAIN, ROUTE_DECORATORS } from "./names";
 import { type Decorator, type Project, UNKNOWN } from "./project";
@@ -28,6 +28,8 @@ export interface Route {
 	node: TS.Node;
 	/** Whether it says `status: 204`, which its v4 code did not: see {@link ClassRules.keepsEmpty}. */
 	saysEmpty?: boolean;
+	/** Whether none of its guards asks for a caller. */
+	isOpen?: boolean;
 }
 
 /** One read of a parameter: `context.route.params` is `route`, then `params`. */
@@ -198,6 +200,11 @@ export class ClassRules {
 					path,
 					node: route.node,
 					saysEmpty: this.keepsEmpty(member, method),
+					isOpen: !this.chain.needsCaller(
+						[node, member].flatMap((target) =>
+							this.chain.guards(target),
+						),
+					),
 				});
 				this.answer(member, method, path, handler, decorators, report);
 				this.parameters(node, member, method, path, handler, report);
@@ -301,13 +308,19 @@ export class ClassRules {
 			some.map((one) => `\`${short(one.getText())}\``).join(", ");
 		const kept = keptOnRoute(this.p, args, path, name === "controller");
 		const others = kept?.others ?? args;
+		const isAuth = args
+			.flatMap((arg) => handlersIn(this.p, arg))
+			.some((one) => one.isAuth);
 		report(
 			"blocked",
 			"express-middleware",
 			decorator.node,
-			`@${name}(${at.getText()}, …) runs the Express middleware ${list(args)}.`,
+			`@${name}(${at.getText()}, …) runs the Express middleware ${list(args)}.${isAuth ? ` That looks like authentication: without it, ${name === "controller" ? "these routes are" : "this route is"} open to anyone.` : ""}`,
 			[
-				others.length > 0 &&
+				isAuth &&
+					"Put @RequireAuthentication() or @RequireRoles() here first, with an authenticator, and only then take the middleware off.",
+				!isAuth &&
+					others.length > 0 &&
 					`Write ${kept ? list(others) : "it"} as an interceptor that only calls next.handle(), as a guard, or in the service, and take it off the route.`,
 				kept?.fix,
 			]

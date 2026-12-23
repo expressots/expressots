@@ -8,7 +8,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import type TS from "typescript";
-import { type AppReading, AppRules } from "./app-rules";
+import { type AppReading, AppRules, type Opening } from "./app-rules";
 import {
 	type AppFacts,
 	ClassRules,
@@ -539,15 +539,24 @@ class Upgrade {
 				`${facts.authenticators.map((node) => p.name(node)).join(" and ")} both implement Authenticator, and an application has one.`,
 				"Keep one.",
 			);
-		if (!guarded) return;
 		const v4 = facts.authProvider;
+		// createApp() gets requireAuth() then, and these do not say `public`.
+		const isBehind =
+			v4 !== undefined &&
+			this.reading.openings.some(
+				(opening) => this.behind(opening, [slice]).length > 0,
+			);
+		if (!guarded && !isBehind) return;
+		const who = guarded
+			? `The guards of ${p.name(guarded)}`
+			: `The routes of ${slice.name} that only a middleware kept closed`;
 		report(
 			"blocked",
 			"auth-provider",
-			(v4 && classes.method(v4, "getUser")) ?? v4 ?? guarded,
+			(v4 && classes.method(v4, "getUser")) ?? v4 ?? guarded!,
 			v4
-				? `The guards of ${p.name(guarded)} need an authenticator, and ${p.name(v4)}.getUser() reads Express's request. It is never rewritten: a caller v4 treats as anonymous must not become a signed-in one.`
-				: `The guards of ${p.name(guarded)} need an authenticator, and the application names none.`,
+				? `${who} need an authenticator, and ${p.name(v4)}.getUser() reads Express's request. It is never rewritten: a caller v4 treats as anonymous must not become a signed-in one.`
+				: `${who} need an authenticator, and the application names none.`,
 			'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp().',
 		);
 	}
@@ -661,6 +670,13 @@ class Upgrade {
 					authProvider: this.reading.authProvider,
 					report: this.reporter("*"),
 					authenticates: this.authenticates,
+					closed: new Set(
+						this.reading.openings.flatMap((opening) =>
+							this.behind(opening, moving).map(
+								({ node }) => node,
+							),
+						),
+					),
 					reached: new Set(
 						this.slices.flatMap((slice) => [...slice.classes]),
 					),
@@ -996,6 +1012,7 @@ class Upgrade {
 		const isMixed =
 			!this.isWhole && (this.edits.size > 0 || !!this.reading.v5);
 		if (isMixed && this.slices.length > 0) this.mixedState(app);
+		this.openings();
 		for (const file of p.files) {
 			let call: TS.Node | undefined;
 			p.walk(file, (node) => {
@@ -1039,6 +1056,65 @@ class Upgrade {
 				`${p.name(authProvider)} is v4's authenticator. Nothing uses it in v5, and it stays as it is.${this.authenticatorClass ? "" : " No route has a guard, so the application starts without one."}`,
 				`${this.authenticatorClass ? "" : "Before the first route that needs a caller, write a class that implements Authenticator and give it to createApp() as authenticate. "}Delete the class after the upgrade, keeping the types others import from its file. Then run upgrade --write once more: it takes what only v4 needed out of package.json and tsconfig.json.`,
 			);
+	}
+
+	/** The routes that move and that nothing but this middleware kept closed. */
+	private behind(
+		{ path }: Opening,
+		moving: ReadonlyArray<Slice>,
+	): Array<Route> {
+		// Express answers a path and all below it.
+		const at = path && joinPath(this.reading.prefix, path);
+		return moving
+			.flatMap(({ routes }) => routes)
+			.filter(
+				(route) =>
+					route.isOpen &&
+					(!at ||
+						overlaps(at, route.path) ||
+						overlaps(joinPath(at, "*rest"), route.path)),
+			);
+	}
+
+	/** What `--without` accepted and looks like authentication: said again once it is gone. */
+	private openings(): void {
+		const { openings, v5 } = this.reading;
+		const guards = v5?.options?.properties.find(
+			(one) => one.name?.getText() === "guards",
+		);
+		const isClosed = v5
+			? /\brequire(Auth|Roles)\b/.test(guards?.getText() ?? "")
+			: this.authenticates;
+		const moving =
+			this.edits.size > 0
+				? this.slices.filter((slice) => !stays(slice))
+				: [];
+		for (const opening of openings) {
+			const routes = [
+				...new Set(
+					this.behind(opening, moving).map(
+						({ method, path }) => `${method} ${path}`,
+					),
+				),
+			].join(", ");
+			const lost = `This goes: ${opening.shown}. It looks like authentication, and v5 does not run it.`;
+			if (isClosed)
+				this.reporter("*")(
+					"changed",
+					"middleware-dropped",
+					opening.node,
+					`${lost} requireAuth() of createApp() refuses anonymous callers in its place${routes && `, on these routes too: ${routes}`}.`,
+					"Check that your Authenticator knows the callers this middleware let through. Write public: true on a route that is for everyone, as a sign-in.",
+				);
+			else
+				this.reporter("*")(
+					"changed",
+					"middleware-dropped",
+					opening.node,
+					`${lost} ${routes ? `Open to anyone in v5: ${routes}` : "Every route on v5 without a guard of its own is open to anyone"}.`,
+					'Close them before you deploy: write a class that implements Authenticator, and give createApp() authenticate and guards: [requireAuth()], all of "@expressots/core/next". Then only a route with public: true is open.',
+				);
+		}
 	}
 
 	/** What a project on both versions has to know. Once it is, only what still holds. */

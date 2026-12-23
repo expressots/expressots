@@ -418,15 +418,16 @@ const v4 = new App();
 await serve(app, { port, fallback: await v4.getRequestListener() });
 ```
 
-| Risk in the mixed state                                   | What `upgrade` does                                                           |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| v5 answers before Express, so its middleware does not run | `express-middleware` blocks until `--without` accepts it                      |
-| Two containers: a shared provider would exist twice       | `shared-class`: the slices wait for each other                                |
-| Two event emitters                                        | An event's emitters and handlers count as one slice                           |
-| `/users/:id` in v5 hides `/users/export` in v4            | `shadowed-route`, in both directions, also for `@All`, `@Head` and `@Version` |
-| `check` and `inspect` read only the v5 half               | They say so, with the name of the v4 class; `notCovered` in the JSON          |
-| A guard or authenticator that is application-wide in v4   | It holds for moved routes too, or the slice is blocked                        |
-| `createApp()` with another prefix than v4's               | `unknown-code` blocks                                                         |
+| Risk in the mixed state                                   | What `upgrade` does                                                                                                                  |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| v5 answers before Express, so its middleware does not run | `express-middleware` blocks until `--without` accepts it                                                                             |
+| The same, where that middleware looks like authentication | Blocks with a warning. The routes it covered never get `public: true`; what `--without` accepts stays in the report, with its routes |
+| Two containers: a shared provider would exist twice       | `shared-class`: the slices wait for each other                                                                                       |
+| Two event emitters                                        | An event's emitters and handlers count as one slice                                                                                  |
+| `/users/:id` in v5 hides `/users/export` in v4            | `shadowed-route`, in both directions, also for `@All`, `@Head` and `@Version`                                                        |
+| `check` and `inspect` read only the v5 half               | They say so, with the name of the v4 class; `notCovered` in the JSON, and `openapi` on stderr                                        |
+| A guard or authenticator that is application-wide in v4   | It holds for moved routes too, or the slice is blocked                                                                               |
+| `createApp()` with another prefix than v4's               | `unknown-code` blocks                                                                                                                |
 
 **`check` around `--write`.** It runs on both halves. For the v4 half `main.ts` runs as a check run: `getRequestListener()` wires every v4 module and ends there, before `serve()` opens a port. If either half fails, every file goes back.
 
