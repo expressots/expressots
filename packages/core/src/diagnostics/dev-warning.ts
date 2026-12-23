@@ -87,7 +87,8 @@ export function devWarning(
  * Unlike {@link devWarning} it is logged in every environment, and
  * `EXPRESSOTS_DEV_WARNINGS=off` does not turn it off: it tells whoever runs
  * the application what is missing there, and the environment it matters in is
- * production. Each one names a setting that says it is meant, which ends it.
+ * production. Its fix has to say how to end it, by a change or by a setting
+ * that says it is meant.
  * `LOG_LEVEL` and the log format apply as they do to any line.
  *
  * It is logged once per process for its `code` and `key`: a test run too,
