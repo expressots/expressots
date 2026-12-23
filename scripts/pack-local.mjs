@@ -218,9 +218,7 @@ function buildTarballMap() {
 
     const linkedName = `${withoutExt}-linked-${hash}.tgz`;
     const linkedPath = path.join(DEST, linkedName);
-    if (!fs.existsSync(linkedPath)) {
-      fs.copyFileSync(source, linkedPath);
-    }
+    fs.copyFileSync(source, linkedPath);
 
     map.set(packageName, `file:${linkedPath}`);
   }
@@ -260,14 +258,24 @@ function detectPackageManager(dir, pkg) {
   return "npm";
 }
 
+/** The text of a file, or undefined when there is no such file. */
+function readIfPresent(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
 function linkProject(dir) {
   const manifestPath = path.join(dir, "package.json");
-  if (!fs.existsSync(manifestPath)) {
+  const raw = readIfPresent(manifestPath);
+  if (raw === undefined) {
     console.error(`\n  --link: no package.json in ${dir}`);
     process.exit(1);
   }
 
-  const raw = fs.readFileSync(manifestPath, "utf8");
   let pkg;
   try {
     pkg = JSON.parse(raw);
@@ -351,9 +359,7 @@ function linkProject(dir) {
 
 function writePnpmOverrides(dir, overrides) {
   const workspacePath = path.join(dir, "pnpm-workspace.yaml");
-  const existing = fs.existsSync(workspacePath)
-    ? fs.readFileSync(workspacePath, "utf8")
-    : "";
+  const existing = readIfPresent(workspacePath) ?? "";
 
   // Replace a previous block rather than appending a second `overrides:` key,
   // which would make the YAML invalid.
