@@ -109,6 +109,12 @@ command that works: when `src/health.controller.ts` has `HealthController`,
 `g c health` is refused and names `g controller app/health`. Events and configs keep
 the name you gave, or are refused.
 
+A v4 route follows the same rule. `g s user/create` is `/user` (`/create` with
+`opinionated: false`), and a controller that finds its route taken gets the folders and
+its own name, and says so: `g s user/list` is then `/user/list`. A v5 route always has
+both. One that the project answers already, with the same method, is refused, since
+the application would not start (`EXP1009`).
+
 ### Guidance for AI coding tools
 
 `expressots llms` prints the `llms.txt` of the installed `@expressots/core`

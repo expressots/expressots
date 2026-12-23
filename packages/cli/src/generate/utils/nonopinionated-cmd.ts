@@ -140,6 +140,7 @@ export async function nonOpinionatedProcess(
 	const className = plan.names[0].name;
 	for (const [i, part] of parts.entries()) {
 		const f = plan.files[i];
+		const word = f.className.toLowerCase();
 		switch (part) {
 			case "usecase":
 				await generateUseCase(
@@ -156,7 +157,7 @@ export async function nonOpinionatedProcess(
 				await generateController(
 					f.outputPath,
 					className,
-					freeRoute(project, f),
+					freeRoute(project, f, word, word),
 					method,
 					f.file,
 					f.schematic,

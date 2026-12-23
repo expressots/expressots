@@ -25,10 +25,20 @@ export type Project = {
 	exported: Map<string, Array<string>>;
 	/** The routes of `@controller()`, without slashes at the ends. */
 	routes: Map<string, Array<string>>;
+	/** What v5's routes answer, as in `GET /user/:`. */
+	answers: Map<string, Array<string>>;
 };
 
 const routeKey = (route: string): string =>
 	route.replace(/^\/+|\/+$/g, "").toLowerCase();
+
+/** As v5 compares two routes: a parameter's name does not matter. */
+const answerKey = (method: string, path: string): string =>
+	`${method} /${path
+		.split("/")
+		.filter(Boolean)
+		.map((part) => (part.startsWith(":") ? ":" : part))
+		.join("/")}`;
 
 /** Read the project's sources, once for a command. */
 export function readProject(sourceRoot: string): Project {
@@ -36,6 +46,7 @@ export function readProject(sourceRoot: string): Project {
 		declared: new Map(),
 		exported: new Map(),
 		routes: new Map(),
+		answers: new Map(),
 	};
 	const add = (
 		to: Map<string, Array<string>>,
@@ -63,6 +74,18 @@ export function readProject(sourceRoot: string): Project {
 			/@controller\(\s*["'`]([^"'`]*)["'`]/g,
 		))
 			add(project.routes, routeKey(route), file);
+		let prefix = "";
+		for (const [, what, path = ""] of source.matchAll(
+			/@(controller|GET|POST|PUT|PATCH|DELETE)\((?:\s*["'`]([^"'`]*)["'`])?/g,
+		)) {
+			if (what === "controller") prefix = path;
+			else
+				add(
+					project.answers,
+					answerKey(what, `${prefix}/${path}`),
+					file,
+				);
+		}
 	}
 	return project;
 }
@@ -228,12 +251,36 @@ export async function planFiles<P extends Plan>(
 }
 
 /**
- * v4's route without a layout: `/create` for `invoice/create`, unless another
- * controller has it. Then the folders go in front: `/invoice/create`. The
- * class name has no part in it.
+ * v5's route has every folder in it, so none is left to put in front. The
+ * application does not start with two that answer one request (EXP1009): one
+ * that is taken is refused, as a class name is.
  */
-export function freeRoute(project: Project, out: FileOutput): string {
-	const short = out.className.toLowerCase();
+export function v5Answer(
+	project: Project,
+	method: string,
+	path: string,
+	writes: Array<string>,
+): Named {
+	const name = `${method} ${path}`;
+	const file = other(project.answers.get(answerKey(method, path)), writes);
+	return { name, short: name, clash: file ? { name, file } : undefined };
+}
+
+/**
+ * v4's route: the short one, unless another controller has it. Then the
+ * folders go in front of the resource's name: `/invoice/create`. The class
+ * name has no part in it.
+ *
+ * @param short - `create` for `invoice/create` without a layout, `invoice`
+ * in the opinionated one
+ * @param name - The resource's own name in a route
+ */
+export function freeRoute(
+	project: Project,
+	out: FileOutput,
+	short: string,
+	name: string,
+): string {
 	const owner = (route: string): string | undefined =>
 		other(project.routes.get(routeKey(route)), [out.outputPath]);
 	const first = owner(short);
@@ -241,7 +288,7 @@ export function freeRoute(project: Project, out: FileOutput): string {
 	const folders = out.path.split("/").filter(Boolean);
 	const own = folders[folders.length - 1] ?? "";
 	if (anyCaseToPascalCase(own) === out.className) folders.pop();
-	const route = [...folders, short].join("/");
+	const route = [...folders, name].join("/");
 	const second = owner(route);
 	if (second)
 		printWarning(

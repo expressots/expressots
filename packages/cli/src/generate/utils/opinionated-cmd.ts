@@ -28,6 +28,7 @@ import { eventClass } from "./event-class";
 import {
 	keepsName,
 	freeName,
+	freeRoute,
 	type Named,
 	planFiles,
 	readProject,
@@ -158,12 +159,20 @@ export async function opinionatedProcess(
 	);
 	const [f, u, d] = plan.files;
 	const className = plan.names[0].name;
+	// `/user` for `user/create`, and `/user/create` when that is taken.
+	const route = (): string =>
+		freeRoute(
+			project,
+			f,
+			f.path.replace(/\/$/, ""),
+			anyCaseToKebabCase(f.fileName),
+		);
 	switch (schematic) {
 		case "service": {
 			await generateControllerService(
 				f.outputPath,
 				className,
-				f.path,
+				route(),
 				method,
 				f.file,
 			);
@@ -202,7 +211,7 @@ export async function opinionatedProcess(
 			await generateController(
 				f.outputPath,
 				className,
-				f.path,
+				route(),
 				method,
 				f.file,
 			);
@@ -286,14 +295,14 @@ export async function opinionatedProcess(
  * @param outputPath - The output path
  * @param className - The class name
  * @param moduleName - The module name
- * @param path - The path
+ * @param route - The route
  * @param method - The method
  * @param file - The file
  */
 async function generateControllerService(
 	outputPath: string,
 	className: string,
-	path: string,
+	route: string,
 	method: string,
 	file: string,
 ): Promise<void> {
@@ -330,7 +339,7 @@ async function generateControllerService(
 				className,
 				fileName: getFileNameWithoutExtension(file),
 				useCase: anyCaseToCamelCase(className),
-				route: path.replace(/\/$/, ""),
+				route,
 				construct: anyCaseToKebabCase(className),
 				method: getHttpMethod(method),
 				// The body is validated with the library the project has.
@@ -426,14 +435,14 @@ async function generateUseCase(
  * Generate a controller
  * @param outputPath - The output path
  * @param className - The class name
- * @param path - The path
+ * @param route - The route
  * @param method - The method
  * @param file - The file
  */
 async function generateController(
 	outputPath: string,
 	className: string,
-	path: string,
+	route: string,
 	method: string,
 	file: string,
 ): Promise<void> {
@@ -448,7 +457,7 @@ async function generateController(
 				className,
 				fileName: getFileNameWithoutExtension(file),
 				useCase: anyCaseToCamelCase(className),
-				route: path.replace(/\/$/, ""),
+				route,
 				construct: anyCaseToKebabCase(className),
 				method: getHttpMethod(method),
 			},

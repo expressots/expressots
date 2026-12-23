@@ -386,6 +386,151 @@ describe("a name the generated file imports", () => {
 	);
 });
 
+describe("a name that begins with its schematic's, or ends with it", () => {
+	const names = (schematic: string): Array<string> => [
+		`${schematic}-x`,
+		`x-${schematic}`,
+	];
+	const one = Object.keys(FOLDERS);
+
+	it("nonopinionated: only the end is what scaffoldSchematics gives", async () => {
+		setup("nonopinionated");
+		const suffixes = fileSuffixes(FOLDERS);
+		for (const schematic of one)
+			for (const name of names(schematic))
+				await g(`${schematic} ${name} --event Paid`);
+		const grouped = ["controller", "usecase", "dto", "module"];
+		expect(files()).toEqual(
+			one
+				.flatMap((schematic) =>
+					names(schematic).map(
+						(name) =>
+							`${grouped.includes(schematic) ? `${name}/` : ""}${name}.${suffixes[schematic]}.ts`,
+					),
+				)
+				.sort(),
+		);
+	});
+
+	it.each(["opinionated", "v5"] as const)(
+		"%s: the file keeps the name",
+		async (layout) => {
+			setup(layout);
+			const root = layout === "v5" ? "" : "useCases/";
+			for (const [schematic, file] of [
+				["provider", "providers/provider-x.provider.ts"],
+				["entity", "entities/entity-x.entity.ts"],
+				["guard", "guards/guard-x.guard.ts"],
+				["interceptor", "interceptors/interceptor-x.interceptor.ts"],
+				["event", "events/event-x.event.ts"],
+				["handler", "events/handler-x.handler.ts"],
+				["controller", `${root}controller/x/x.controller.ts`],
+				["usecase", `${root}usecase/x/x.usecase.ts`],
+				["dto", `${root}dto/x/x.dto.ts`],
+				["module", `${root}module/x/x.module.ts`],
+			]) {
+				await g(`${schematic} ${schematic}-x --event EventX`);
+				expect(files()).toContain(file);
+			}
+		},
+	);
+});
+
+describe("the route in the opinionated layout", () => {
+	const route = (file: string): string | undefined =>
+		/^@controller\("([^"]*)"\)/m.exec(read(`src/useCases/${file}`))?.[1];
+
+	it.each(["service", "controller"])(
+		"g %s: is the feature's, and the second resource's name is added",
+		async (schematic) => {
+			setup("opinionated");
+			await g(`${schematic} user/create`);
+			await g(`${schematic} user/findAll`);
+			await g(`${schematic} order-list`);
+			expect(route("user/create.controller.ts")).toBe("/user");
+			expect(route("user/find-all.controller.ts")).toBe("/user/find-all");
+			expect(route("order/list/list.controller.ts")).toBe("/order/list");
+			expect(printed.filter((line) => /the route/.test(line))).toEqual([
+				"src/useCases/user/create.controller.ts has the route /user: this one is /user/find-all",
+			]);
+		},
+	);
+
+	it("says so when no folder makes it another", async () => {
+		setup("opinionated");
+		fs.writeFileSync("src/a.ts", `@controller("/user/")\nclass A {}\n`);
+		await g("controller user");
+		expect(route("user/user.controller.ts")).toBe("/user");
+		expect(printed).toContain(
+			"src/a.ts has the route /user too: change one of them",
+		);
+	});
+
+	it("stays when its own file is written again", async () => {
+		setup("opinionated");
+		for (const name of ["create", "list", "create", "list"])
+			await g(`service user/${name}`);
+		expect(route("user/create.controller.ts")).toBe("/user");
+		expect(route("user/list.controller.ts")).toBe("/user/list");
+	});
+});
+
+describe("a route a v5 project answers already (EXP1009)", () => {
+	const USERS = `@controller("/users")
+export class Users {
+	@GET("/")
+	list() {}
+	@GET("/:userId/orders")
+	orders() {}
+	@DELETE("/:userId")
+	remove() {}
+	// @POST("/")
+}
+`;
+
+	it.each([
+		["service users", "GET /users", "service app/users"],
+		["controller users", "GET /users", "controller app/users"],
+		[
+			"service users delete",
+			"DELETE /users/:id",
+			"service app/users delete",
+		],
+	])(
+		"g %s is refused for %s, and g %s works",
+		async (command, name, instead) => {
+			setup("v5");
+			fs.writeFileSync("src/own.ts", USERS);
+			await expect(g(command)).rejects.toThrow("exit 1");
+			expect(printed).toContain(
+				`${name} is already in src/own.ts. Nothing was written. Take another name or folder: expressots g ${instead}`,
+			);
+			expect(files()).toEqual(["own.ts"]);
+			await g(instead);
+			expect(files()).toContain("app/users.controller.ts");
+		},
+	);
+
+	it("is refused for the other spelling of a feature too", async () => {
+		setup("v5");
+		await g("service order-list");
+		await expect(g("service order/list")).rejects.toThrow("exit 1");
+		expect(printed.join()).toContain(
+			"GET /order/list is already in src/order/list/list.controller.ts",
+		);
+	});
+
+	it("takes another method, and its own file again", async () => {
+		setup("v5");
+		fs.writeFileSync("src/own.ts", USERS);
+		await g("service users post");
+		await g("service users post");
+		expect(read("src/users/users.controller.ts")).toContain(
+			`@controller("/users")`,
+		);
+	});
+});
+
 describe("the route without a layout", () => {
 	it("is the short one, and the folder goes in front of the second", async () => {
 		setup("nonopinionated");
