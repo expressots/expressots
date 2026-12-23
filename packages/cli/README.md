@@ -109,6 +109,16 @@ command that works: when `src/health.controller.ts` has `HealthController`,
 `g c health` is refused and names `g controller app/health`. Events and configs keep
 the name you gave, or are refused.
 
+A v4 route is the feature's: `g s user/create post` is `POST /user` and
+`g s user/list get` is `GET /user`. (With `opinionated: false` it is the resource's own
+name, `/create`.) It is taken when another controller answers the same method on the
+same path. The new one then gets the folders and its own name, and says so:
+`g s user/find get` is `GET /user/find`. A controller whose routes cannot be read, or
+that has none yet, takes its whole prefix.
+
+A v5 route always has both, `/user/create`. One that the project answers already, with
+the same method, is refused, since the application would not start (`EXP1009`).
+
 ### Guidance for AI coding tools
 
 `expressots llms` prints the `llms.txt` of the installed `@expressots/core`
