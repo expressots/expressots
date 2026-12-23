@@ -86,6 +86,26 @@ describe("Users API (postgres)", () => {
         ).toEqual(["email", "name"]);
     });
 
+    it("gives an address to one of two requests sent together, and answers 409 to the other", async () => {
+        if (!dbAvailable) {
+            return;
+        }
+
+        const email = `twice-${Date.now()}@example.com`;
+        const answers = await Promise.all(
+            ["First", "Second"].map((name) =>
+                testApp!.request
+                    .post("/api/users")
+                    .send({ email, name })
+                    .execute(),
+            ),
+        );
+        const refused = answers.find(({ status }) => status === 409);
+
+        expect(answers.map(({ status }) => status).sort()).toEqual([201, 409]);
+        expect(refused?.body.detail).toBe("Email already registered");
+    });
+
     it("skips when SKIP_DB=true or connection fails", () => {
         if (dbAvailable) {
             expect(testApp).toBeDefined();
