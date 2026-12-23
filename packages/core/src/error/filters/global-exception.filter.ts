@@ -1,12 +1,17 @@
 import { StatusCode } from "../status-code.js";
 import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
+import { messageOf } from "../problem.js";
 import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 import { errorTypeUri } from "../error-type.js";
 
+const UNEXPECTED_ERROR = "An unexpected error occurred";
+
 /**
  * Global exception filter that catches all unhandled exceptions.
- * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [GlobalExceptionFilter] })`.
+ * Answers what no other filter did when the application calls
+ * `setErrorHandler({ enableExceptionFilters: true })`. It needs no registration,
+ * and the application's own filters are asked first.
  */
 @BuiltInFilter
 @Catch()
@@ -20,14 +25,16 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
 
     const response: Record<string, unknown> = {
       type: errorTypeUri("internal-server-error"),
-      title: isDevelopment ? exception.message : "An unexpected error occurred",
+      title: isDevelopment
+        ? (exception?.message ?? (messageOf(exception) || UNEXPECTED_ERROR))
+        : UNEXPECTED_ERROR,
       status: StatusCode.InternalServerError,
       instance: context.request.path,
       timestamp: new Date().toISOString(),
     };
 
     // Include stack trace in development mode
-    if (isDevelopment && exception.stack) {
+    if (isDevelopment && exception?.stack) {
       response.stack = exception.stack;
     }
 

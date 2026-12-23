@@ -38,7 +38,9 @@ curl -s http://localhost:3000/api/users/me \
   -H 'Authorization: Bearer <accessToken>'
 ```
 
-Each token says what it is for in its audience (`aud`): `JwtAuthProvider` accepts only `access`, so the `refreshToken`, which lives longer, answers 401 here. This example has no route that takes a refresh token. When you add one, verify with `audience: "refresh"` there.
+A login answers 200 with an `accessToken` that lasts 15 minutes. A wrong password answers 401, and so does an address without an account: the same answer, after the same work, so that a login does not tell who has an account. A body without an `email` or a `password` answers 400, before the application looks for a user.
+
+The token says what it is for in its audience (`aud`), and `JwtAuthProvider` accepts only `access`. When you sign a token for something else, such as a password reset, give it another audience: it then answers 401 here.
 
 ## Tests
 

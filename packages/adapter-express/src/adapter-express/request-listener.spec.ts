@@ -34,6 +34,9 @@ import {
 
 const ran = [];
 const later = () => new Promise((resolve) => setTimeout(resolve, 50));
+// A slow request is answered when main() says so: answerNow.v4().
+const answerNow = {};
+const told = (half) => new Promise((resolve) => { answerNow[half] = resolve; });
 
 @provideSingleton(LegacyDatabase)
 class LegacyDatabase {
@@ -48,7 +51,7 @@ class OrderController {
   @Post("/") create(@body() order: unknown) { return { half: "v4", order }; }
   @Get("/secret") @RequireAuthentication() secret() { return { secret: true }; }
   @Get("/missing") missing() { throw new AppError("Order 7 not found", 404); }
-  @Get("/slow") async slow() { ran.push("slow"); await later(); await later(); ran.push("v4 answered"); return {}; }
+  @Get("/slow") async slow() { ran.push("slow"); await told("v4"); ran.push("v4 answered"); return {}; }
   @Get("/broken") broken() { throw new Error("the v4 half broke"); }
 }
 
@@ -77,7 +80,13 @@ const START_WITH_STOP_LINE = `await (async () => {
     const stop = () => app.stop().finally(() => v4.stop());
     return serve({ ...app, stop }, { port: 0, fallback });
   })()`;
-const mixed = (handler: string, start = START, v5Shutdown = ""): string => `
+type Half = "v5" | "v4";
+const mixed = (
+  handler: string,
+  start = START,
+  v5Shutdown = "",
+  answered: Array<Half> = ["v5", "v4"],
+): string => `
 import {
   controller as v5Controller, createApp, createModule, GET, inject as v5Inject,
   provideSingleton as v5Singleton,
@@ -94,7 +103,7 @@ class Database {
 class UserController {
   database = v5Inject(Database);
   @GET("/") list() { return { half: "v5" }; }
-  @GET("/slow") async slow() { ran.push("slow"); await later(); ran.push("v5 answered"); return {}; }
+  @GET("/slow") async slow() { ran.push("slow"); await told("v5"); ran.push("v5 answered"); return {}; }
 }
 
 const app = createApp([createModule([UserController])], { prefix: "/api" });
@@ -131,13 +140,22 @@ async function main() {
     sighup: process.listenerCount("SIGHUP"),
   }));
   // A request in progress in each half when the signal comes.
-  void ask("/api/users/slow");
-  void ask("/api/orders/slow");
+  const slow = { v5: ask("/api/users/slow"), v4: ask("/api/orders/slow") };
   while (ran.filter((step) => step === "slow").length < 2) await later();
   // Windows has no SIGTERM: process.kill() ends the process there at once,
   // so the handler is called as the signal would call it.
   if (process.platform === "win32") process.emit("SIGTERM", "SIGTERM");
   else process.kill(process.pid, "SIGTERM");
+  // The shutdown has begun once the server takes no more connections.
+  while (server.listening) await later();
+  for (const half of ${JSON.stringify(answered)}) {
+    // A shutdown that does not wait for this request runs a hook meanwhile:
+    // the first one takes one later().
+    await later();
+    await later();
+    answerNow[half]();
+    await slow[half];
+  }
 }
 main();
 `;
@@ -154,15 +172,18 @@ interface MixedResults {
   sighup: number;
 }
 
-describe.each([
-  ["CommonJS", "main.cjs", ts.ModuleKind.CommonJS],
-  ["ES modules", "main.mjs", ts.ModuleKind.ESNext],
-])("v5 and v4 in one process, as %s", (_name, file, kind) => {
+// Only the request answered last shows that the shutdown waits for its half,
+// so each half is the last in one of the two.
+describe.each<[string, string, ts.ModuleKind, Array<Half>]>([
+  ["CommonJS", "main.cjs", ts.ModuleKind.CommonJS, ["v5", "v4"]],
+  ["ES modules", "main.mjs", ts.ModuleKind.ESNext, ["v4", "v5"]],
+])("v5 and v4 in one process, as %s", (_name, file, kind, answered) => {
   let run: ApplicationResult;
   let results: MixedResults;
 
   beforeAll(() => {
-    const source = mixed("this.Middleware.setErrorHandler({ problemJson: true });");
+    const handler = "this.Middleware.setErrorHandler({ problemJson: true });";
+    const source = mixed(handler, START, "", answered);
     run = runApplication({
       files: { [file]: compileApplication(source, kind) },
       command: [file],
@@ -223,8 +244,7 @@ describe.each([
       ...results.started,
       "slow",
       "slow",
-      "v5 answered",
-      "v4 answered",
+      ...answered.map((half) => `${half} answered`),
       "v5 shutdown",
       "v4 shutdown SIGTERM",
       "serverShutdown SIGTERM",

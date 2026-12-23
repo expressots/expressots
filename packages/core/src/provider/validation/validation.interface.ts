@@ -28,7 +28,7 @@ export interface ValidationFieldError {
   message: string;
   /** Error code for programmatic handling (e.g., "invalid_email", "too_short") */
   code?: string;
-  /** The invalid value that was received */
+  /** The value that was refused. For the server: no response format sends it */
   received?: unknown;
   /** Description of expected value */
   expected?: string;

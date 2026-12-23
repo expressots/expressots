@@ -30,6 +30,7 @@
  */
 
 import { nodeRequire } from "../../../utils/node-require.js";
+import { validatorFault } from "../validator-fault.js";
 import {
   IValidationAdapter,
   ValidationFieldError,
@@ -65,6 +66,17 @@ interface ZodIssue {
   received?: unknown;
   /** For `unrecognized_keys`: the keys the object does not allow. */
   keys?: Array<string>;
+}
+
+/**
+ * An issue's message without the value. zod 3 ends its message for an enum
+ * with `, received 'value'`. No other message of zod's own holds the value.
+ */
+function withoutValue({ code, message, received }: ZodIssue): string {
+  const end = `, received '${received}'`;
+  return code === "invalid_enum_value" && message.endsWith(end)
+    ? message.slice(0, -end.length)
+    : message;
 }
 
 /**
@@ -140,16 +152,7 @@ export class ZodValidatorAdapter implements IValidationAdapter<ZodLikeSchema> {
       }
       return {
         success: false,
-        errors: [
-          {
-            path: "",
-            message:
-              error instanceof Error
-                ? error.message
-                : "Validation failed unexpectedly",
-            code: "validation_error",
-          },
-        ],
+        errors: [validatorFault(error)],
       };
     }
   }
@@ -221,7 +224,7 @@ export class ZodValidatorAdapter implements IValidationAdapter<ZodLikeSchema> {
       return [
         {
           path: issue.path.join("."),
-          message: issue.message,
+          message: withoutValue(issue),
           code: issue.code ?? "validation_error",
           received: issue.received,
         },
