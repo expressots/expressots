@@ -425,6 +425,18 @@ describe("the Node adapter's light objects", () => {
     );
   });
 
+  it("leave Deno's words from the application's own code as they are", async () => {
+    const words = "Argument 1 is not of type Request";
+    const app = micro({ environment: "development" }).get("/own", () => {
+      throw new TypeError(words);
+    });
+    const base = await start(app);
+    const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = await fetch(`${base}/own`);
+    errors.mockRestore();
+    expect((await answer.json()).detail).toBe(words);
+  });
+
   it("read the body as the handler's own stream when no ctx.body() comes first", async () => {
     const app = micro().post("/text", async (request) => ({ text: await request.text() }));
     const base = await start(app);

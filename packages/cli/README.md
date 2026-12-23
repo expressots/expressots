@@ -77,7 +77,8 @@ shell wins.
 
 `expressots openapi` writes an OpenAPI 3.1 document to `openapi.json` (`--out`,
 `--title`). `--fail-on-drift openapi.json` exits 1, and writes nothing, when the
-committed document no longer matches the project: run it in CI.
+committed document no longer matches the project: run it in CI. When it matches, a
+v4 project's document is written again, to `--out`; a v5 project's is not.
 
 In a v5 preview project the document comes from the application itself
 (`src/app.ts`, or the file `--app` names), without starting it and without
@@ -89,8 +90,8 @@ In a v5 preview project the document comes from the application itself
   checks valibot runs after a `transform()` are not marked.
 - `"x-guarded": true` marks a route with guards, `security: []` one open to anyone.
   Role names are never written. The scheme callers sign in with is not known: add
-  yours to a copy of the document. The drift check ignores it, but `--out` replaces
-  the file.
+  yours to the document, or to a copy. The drift check ignores it and keeps it;
+  writing the document again replaces the file.
 - Response bodies are not declared in v5, so they are not described.
 - A schema that holds a secret from the environment stops the command.
 - `--src`, `--global-prefix` and `--api-version` are for v4 projects, and refused.

@@ -4,6 +4,7 @@ import {
   AppError,
   FrameworkError,
   errorTypeUriForStatus,
+  log,
   type Identity,
 } from "@expressots/core/next";
 import type { AuthOptions, Profile, SignInHandler } from "./auth.js";
@@ -263,7 +264,8 @@ export class SignIn {
   private failure(request: Request, error: unknown): Response {
     const known = error instanceof AppError;
     const status = known ? error.status : 500;
-    if (status >= 500) console.error("[expressots] A sign-in failed.", error);
+    // The error alone: the request's query holds the code and the state.
+    if (status >= 500) log(undefined, "error", "A sign-in failed", { error });
     const errorCode = known ? error.errorCode : "EXP2002";
     if (this.errorUrl) {
       const url = new URL(this.errorUrl);

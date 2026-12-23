@@ -500,12 +500,7 @@ describe("expressots openapi, end to end", () => {
 		]);
 		expect(written).not.toContain("root-admin");
 
-		const again = run([
-			"--title",
-			"Users",
-			"--fail-on-drift",
-			"openapi.json",
-		]);
+		const again = run(["--title", "Users"]);
 		expect(again.status).toBe(0);
 		expect(read("openapi.json")).toBe(written);
 
@@ -514,6 +509,28 @@ describe("expressots openapi, end to end", () => {
 		expect(drift.status).toBe(1);
 		expect(drift.stderr).toContain("POST /api/users: requestBody changed");
 		expect(read("openapi.json")).toBe(written);
+	});
+
+	it("writes nothing with --fail-on-drift, so what was added by hand stays", () => {
+		expect(run([]).status).toBe(0);
+		const document = JSON.parse(read("openapi.json"));
+		document.servers = [{ url: "https://api.example.com" }];
+		const byHand = JSON.stringify(document);
+		fs.writeFileSync(path.join(dir, "openapi.json"), byHand);
+
+		const passed = run([
+			"--fail-on-drift",
+			"openapi.json",
+			"--out",
+			"new/other.json",
+		]);
+		expect(passed.stderr).toBe("");
+		expect(passed.status).toBe(0);
+		expect(passed.stdout).toContain(
+			"openapi.json matches the application: 2 routes. Nothing was written.",
+		);
+		expect(read("openapi.json")).toBe(byHand);
+		expect(fs.existsSync(path.join(dir, "new"))).toBe(false);
 	});
 
 	it("reads the same document from an ESM project", () => {

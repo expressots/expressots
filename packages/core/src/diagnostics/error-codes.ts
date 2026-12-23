@@ -162,7 +162,7 @@ export const frameworkErrorCodes = {
   EXP4006: {
     title: "Option is not valid",
     summary:
-      "A function of @expressots/micro was given an option it cannot use, so the start is refused. The message names both.",
+      "A function or a route was given a value it cannot use. The message names both. It stops the start, or answers 500 when it happens during a request.",
     preview: true,
   },
   EXP4007: {

@@ -176,8 +176,9 @@ function toText(chunks: Array<Buffer>): string {
 /**
  * Node `fetch()` reads a `Request`'s internal state, which a light request
  * does not have; Node 20 and 22 then fail on "window", Node 24 on "#state".
+ * Deno says that it is no `Request`.
  */
-const FOREIGN_REQUEST = /reading 'window'|private member #state/;
+const FOREIGN_REQUEST = /reading 'window'|private member #state|is not of type Request/;
 
 /**
  * A request from Node's `IncomingMessage`. Its method, URL, headers and
@@ -265,15 +266,16 @@ export class NodeRequest implements AdapterRequest {
 
   [EXPLAIN_ERROR](error: unknown): unknown {
     // By name: Node's own TypeError is not this realm's in a vm context.
-    // When the stack has frames they must name undici, so the same words
-    // from the app's own code are left as they are; some runs have none.
+    // When the stack has frames they must name undici, or Deno's fetch, so
+    // the same words from the app's own code are left as they are; some runs
+    // have none. Not any "ext:": Deno's node:http is in every stack.
     const failed = error as { name?: unknown; message?: unknown; stack?: unknown } | null;
     try {
       const stack = String(failed?.stack);
       if (
         failed?.name !== "TypeError" ||
         !FOREIGN_REQUEST.test(String(failed.message)) ||
-        (stack.includes("\n    at ") && !stack.includes("undici"))
+        (stack.includes("\n    at ") && !/undici|ext:deno_fetch/.test(stack))
       ) {
         return error;
       }

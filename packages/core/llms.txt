@@ -43,8 +43,8 @@ await bootstrap(App); // App extends AppExpress
 - `npx expressots inspect --json`: routes, controllers, providers, middleware,
   modules and who depends on whom, read from source. Needs `@expressots/studio`.
 - `npx expressots openapi`: writes `openapi.json`; `--fail-on-drift openapi.json`
-  exits 1 when it is out of date. In a v5 project it reads
-  `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from
+  exits 1 when it is out of date. In a v5 project the check writes nothing, and
+  the document comes from `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from
   `@expressots/core/next`: `"x-incomplete"` marks what a schema checks and JSON
   Schema cannot say.
 - `npx expressots upgrade --json` (4.6+): what blocks each module from moving to
