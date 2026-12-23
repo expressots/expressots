@@ -60,8 +60,9 @@ export function definePreset(name: string, config: MiddlewareConfig): void {
  * @param middleware the active `Middleware` provider (typically resolved from
  *                   the DI container inside `configureServices()`)
  * @param name       preset to apply
- * @param overrides  optional partial config that is merged on top of the
- *                   preset before application
+ * @param overrides  optional partial config. `parse` and `logger` are merged
+ *                   into the preset's; any other category replaces it, so a
+ *                   `security` object repeats what it keeps (EXP4010)
  *
  * @public API
  */
