@@ -3,7 +3,8 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
-import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
+import { afterAll, beforeAll, describe, expect, it, jest } from "@jest/globals";
+import bcrypt from "bcryptjs";
 import { App } from "../src/app";
 import { UserRepository } from "../src/users/user.repository";
 import { signTestToken, TEST_DEMO_PASSWORD, TEST_JWT_SECRET } from "./helpers";
@@ -68,7 +69,7 @@ describe("Authentication", () => {
     });
 
     it.each([
-        ["for refreshing", "refresh"],
+        ["with another audience", "password-reset"],
         ["that does not say what it is for", ""],
     ])("refuses a token %s", async (_case, audience) => {
         const token = signTestToken({ id: "u1" }, audience);
@@ -80,25 +81,59 @@ describe("Authentication", () => {
             .execute();
     });
 
-    it("logs in, and only the access token signs the caller in", async () => {
-        const response = await testApp.request
-            .post("/api/auth/login")
-            .send({
-                email: "demo@expressots.dev",
-                password: TEST_DEMO_PASSWORD,
-            })
-            .expectStatus(201)
-            .execute();
+    it("logs in with 200 and an access token, and nothing else", async () => {
+        const response = await login("demo@expressots.dev", TEST_DEMO_PASSWORD);
 
-        for (const [token, status] of [
-            [response.body.accessToken, 200],
-            [response.body.refreshToken, 401],
-        ]) {
-            await testApp.request
-                .get("/api/users/me")
-                .set("Authorization", `Bearer ${token}`)
-                .expectStatus(status)
-                .execute();
-        }
+        expect(response.status).toBe(200);
+        expect(Object.keys(response.body)).toEqual(["accessToken"]);
+        await testApp.request
+            .get("/api/users/me")
+            .set("Authorization", `Bearer ${response.body.accessToken}`)
+            .expectStatus(200)
+            .expectBodyPath("email", "demo@expressots.dev")
+            .execute();
     });
+
+    it("answers an unknown address and a wrong password alike", async () => {
+        const compare = jest.spyOn(bcrypt, "compare");
+        const wrongPassword = await login("demo@expressots.dev", "wrong");
+        const unknown = await login("nobody@expressots.dev", "wrong");
+
+        expect(wrongPassword.status).toBe(401);
+        expect(wrongPassword.body).toMatchObject({
+            title: "Unauthorized",
+            detail: "Invalid credentials",
+        });
+        expect(unknown.status).toBe(401);
+        expect(unknown.body).toEqual(wrongPassword.body);
+        // The same work for both: one comparison, against a hash of equal cost.
+        const costs = compare.mock.calls.map(([, hash]) =>
+            bcrypt.getRounds(hash),
+        );
+        expect(costs).toEqual([10, 10]);
+    });
+
+    it.each(["login", "register"])(
+        "answers 400 when %s gets no password, for any address",
+        async (route) => {
+            const answers: Array<string> = [];
+            for (const email of ["demo@expressots.dev", "no@expressots.dev"]) {
+                const { status, body } = await testApp.request
+                    .post(`/api/auth/${route}`)
+                    .send({ email })
+                    .execute();
+                answers.push(JSON.stringify({ status, body }));
+            }
+
+            expect(answers[0]).toContain('"status":400');
+            expect(answers[1]).toBe(answers[0]);
+        },
+    );
+
+    function login(email: string, password: string) {
+        return testApp.request
+            .post("/api/auth/login")
+            .send({ email, password })
+            .execute();
+    }
 });
