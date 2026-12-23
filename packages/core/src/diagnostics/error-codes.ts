@@ -160,9 +160,9 @@ export const frameworkErrorCodes = {
     preview: true,
   },
   EXP4006: {
-    title: "Middleware option is not valid",
+    title: "Option is not valid",
     summary:
-      "cors() or secureHeaders() was given an option it cannot use, so the start is refused.",
+      "A function of @expressots/micro was given an option it cannot use, so the start is refused. The message names both.",
     preview: true,
   },
   EXP4007: {

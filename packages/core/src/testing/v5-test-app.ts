@@ -24,6 +24,15 @@ type Id<T = unknown> = ServiceIdentifier<T> | TypedToken<T>;
 /** What `createApp()` leaves on an application for this file. */
 const PARTS = Symbol.for("expressots.next.parts");
 
+/**
+ * What `serve()` puts on a request for `ctx.clientAddress` and
+ * `clientAddress(request)` to read: `CLIENT_ADDRESS` in @expressots/micro,
+ * which exports it to nobody, so it is reached by its registered name.
+ */
+const FROM_LOCALHOST = {
+  [Symbol.for("expressots.micro.clientAddress")]: (): string => "127.0.0.1",
+};
+
 interface Parts {
   container: Container;
   createApp: typeof createApp;
@@ -143,7 +152,7 @@ export async function createV5TestApp(
     },
   };
   const baseUrl = openInProcess((request) =>
-    app.handler(request, undefined, context),
+    app.handler(Object.assign(request, FROM_LOCALHOST), undefined, context),
   );
   let closing: Promise<void> | undefined;
   const close = async (): Promise<void> => {
