@@ -4,7 +4,8 @@ ExpressoTS v4 application (opinionated layout) with the type-safe Event Bus wire
 
 ## Entry points
 
-- `src/main.ts`: `loadEnvSync()` then `bootstrap(App)` from `@expressots/core`.
+- `src/main.ts`: `import "./env"` first, which calls `loadEnvSync()`, then
+  `bootstrap(App)` from `@expressots/core`. Keep that import on top.
 - `src/app.ts`: `class App extends AppExpress` (from `@expressots/adapter-express`).
   Registers modules via `CreateModule([...])` from `@expressots/core` and calls
   `setupEventSystemForExpress(this.container.Container)` in `configureServices`.

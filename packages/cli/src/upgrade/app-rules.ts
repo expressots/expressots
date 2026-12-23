@@ -1276,6 +1276,8 @@ export class AppRules {
 				shown: "the name and version in the start banner",
 			});
 
+		this.lateImports(file, path);
+
 		// v5 builds the application when app.ts is imported, so before any
 		// statement here. Only what cannot tell the difference may stay.
 		for (const statement of file.statements) {
@@ -1310,6 +1312,36 @@ export class AppRules {
 				`${path} runs \`${short(statement.getText())}\`. v5 builds the application when app.ts is imported, which is before this.`,
 				"Move it to bootstrap() of a @provideSingleton() class that implements IBootstrap, or to a file of its own that app.ts imports first. loadEnvSync() may stay, once, with its options written out.",
 			);
+		}
+	}
+
+	/**
+	 * `import "./env"` below the import of app.ts. In v4 it ran before
+	 * `bootstrap()` made any provider; in v5 the application is there already.
+	 */
+	private lateImports(file: TS.SourceFile, path: string): void {
+		const { p } = this;
+		const { ts } = p;
+		let hasApp = false;
+		for (const statement of file.statements) {
+			if (!ts.isImportDeclaration(statement)) continue;
+			const { importClause, moduleSpecifier } = statement;
+			if (importClause) {
+				const from =
+					p.checker.getSymbolAtLocation(moduleSpecifier)
+						?.declarations?.[0];
+				hasApp ||= from === this.app.getSourceFile();
+			} else if (
+				hasApp &&
+				moduleSpecifier.getText().slice(1, -1) !== "reflect-metadata"
+			)
+				this.report(
+					"blocked",
+					"unknown-code",
+					statement,
+					`${path} runs ${short(statement.getText())} after the import of app.ts. v4 makes the providers later, in bootstrap(); v5 makes them when app.ts is imported, so what this sets, as .env, would come too late.`,
+					`Make it the first import of ${path}, with an empty line after it, so that an editor that sorts imports leaves it there.`,
+				);
 		}
 	}
 

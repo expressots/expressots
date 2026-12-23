@@ -313,6 +313,7 @@ export const app = createApp([createModule([AppController])], {
 ```ts
 // after: src/main.ts (before: loadEnvSync(); void bootstrap(App);)
 import "./env"; // loads .env before app.ts builds the application
+
 import { serve } from "@expressots/micro/node";
 import { app } from "./app";
 
@@ -323,6 +324,7 @@ void serve(app, { port: Number(process.env.PORT ?? 3000) });
 - Body parsing goes, since v5 parses on demand. Its `limit` becomes `maxBodySize`: v5's default is 1 MiB, the `api` preset's is 10 MB, and `parse()` alone reads 100 KB in v4, which is written out. An application that never calls `parse()` reads no body in v4: finding `body-parsing`. Compression and request logging go with finding `middleware-dropped`.
 - Finding `error-shape`, always: without `problemJson: true` errors become problem documents, and with it those lose the members `code` and `error` that v4 adds.
 - `cors({ origin: "*" })` stands for the `api` preset's CORS, which let every site call with the caller's cookies. Without the `cors` package installed v4 sends no CORS header, and `cors()` is left out.
+- v4's starters have the same `src/env.ts`, so it stays as it is. The empty line after the import keeps it first under "Organize Imports" of an editor (checked). An import without names below that of `app.ts` blocks: it would run after `createApp()`.
 - `check` of v5 does not run `main.ts`, so `--write` loads `src/env.ts` before it.
 - Files that name the class, as tests do, name `app` instead.
 - v4's authenticator class stays in its file, named by a `changed` finding. Once it is deleted, a second `--write` takes the packages and settings only it needed.

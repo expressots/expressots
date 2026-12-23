@@ -316,7 +316,8 @@ More that v5 would do without a word is named:
   `details.isStaff === true`.
 - `env-order` names each line that reads `process.env` while its file is loaded, as
   `const IS_STRICT = process.env.STRICT !== "no"`. v4 ran it before `loadEnvSync()`,
-  v5 after, so it now sees `.env`. `process["env"]` and an import of `node:process`
+  v5 after, so it now sees `.env`. A project whose `main.ts` imports `./env` first, as the
+  starters do, has v5's order already; below the import of `app.ts` it blocks. `process["env"]` and an import of `node:process`
   under any name count too.
 
 A module is ready only if the whole project, changed in memory, has no new type

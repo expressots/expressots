@@ -41,6 +41,7 @@ export const app = createApp([WelcomeModule], {
         {
           "line": 1,
           "new": "import "./env"; // loads .env before app.ts builds the application
+
 import { serve } from "@expressots/micro/node";
 import { App, app } from "./app";",
           "old": "import { bootstrap, loadEnvSync } from "@expressots/core";
@@ -322,10 +323,11 @@ What the ready modules become. It compiles:
 
 --- a/src/main.ts
 +++ b/src/main.ts
-@@ -1,6 +1,13 @@
+@@ -1,6 +1,14 @@
 -import { bootstrap, loadEnvSync } from "@expressots/core";
 -import { App } from "./app";
 +import "./env"; // loads .env before app.ts builds the application
++
 +import { serve } from "@expressots/micro/node";
 +import { App, app } from "./app";
  

@@ -6,7 +6,7 @@ This template is the recommended v4 starter for REST APIs. It is intentionally m
 
 What ships in the scaffold:
 
-- `bootstrap()` entry in `src/main.ts` that loads env files with `loadEnvSync`.
+- `bootstrap()` entry in `src/main.ts`, after `src/env.ts` has loaded the env files with `loadEnvSync`.
 - `src/app.ts` with the `AppExpress` lifecycle hooks (`globalConfiguration`, `configureServices`, `postServerInitialization`, `serverShutdown`) and a `/api` global route prefix.
 - `src/app.controller.ts` with welcome and `/health` endpoints.
 - Tests using `createTestApp` + `setupExpressoTSMatchers` with the fluent request DSL.
@@ -36,7 +36,8 @@ Open <http://localhost:3000/api/> for the welcome payload, and <http://localhost
 
 ```
 src/
-├── main.ts                            # Entry point: loadEnvSync() + bootstrap(App)
+├── main.ts                            # Entry point: imports env.ts first, then bootstrap(App)
+├── env.ts                             # loadEnvSync(): .env before any other file
 ├── app.ts                             # AppExpress class: container + lifecycle hooks
 ├── app.controller.ts                  # Welcome + /health controller
 test/
@@ -62,7 +63,7 @@ jest.config.ts                         # Jest + alias mapping
 
 ## Environment files
 
-`main.ts` calls `loadEnvSync()` (no arguments, convention by default). On every boot:
+`src/env.ts` calls `loadEnvSync()` (no arguments, convention by default), and `main.ts` imports it first: a constant at the top of any file, as `const SECRET = process.env.JWT_SECRET`, sees the values. Keep it the first import, with an empty line after it, so that "organize imports" leaves it there. On every boot:
 
 1. `.env` is loaded first as the base.
 2. `.env.${NODE_ENV}` is layered on top when present (e.g. `.env.production`, `.env.test`).
@@ -76,7 +77,7 @@ jest.config.ts                         # Jest + alias mapping
 
 A `NODE_ENV` the process was started with wins over one in these files. Started without one, such as with a plain `node dist/src/main.js`, the application runs as in development: the Studio agent starts and records request bodies.
 
-`.env.example` lists the variables the template reads. Copy it to `.env` and adjust. To override the file mapping, pass `loadEnvSync({ files: { production: ".env.prod" } })`.
+`.env.example` lists the variables the template reads. Copy it to `.env` and adjust. To override the file mapping, pass `loadEnvSync({ files: { production: ".env.prod" } })` in `src/env.ts`.
 
 When you need typed, validated configuration on top of raw env vars, generate a config file (`npx expressots g config app`) and use `defineConfig` + `Env.*` from `@expressots/core`. See the [Configuration reference](https://doc.expresso-ts.com/docs/features/configuration).
 
