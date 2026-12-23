@@ -37,7 +37,7 @@ This directory contains multi-layered documentation for both framework users and
 **I want to...**
 
 - **Create a module** → [Public API - Quick Start](./container-module-public-api.md#quick-start)
-- **Combine modules** → [Public API - Combined Modules](./container-module-public-api.md#level-4-combined-modules)
+- **Combine modules** → [Public API - Combined Modules](./container-module-public-api.md#level-3-combined-modules)
 - **Understand how it works** → [Architecture Guide](./architecture.md)
 - **See code examples** → [Examples Directory](./examples/)
 

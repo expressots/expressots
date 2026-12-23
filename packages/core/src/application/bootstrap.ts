@@ -82,8 +82,8 @@ export interface EnvironmentFileConfig {
    *
    * @default `.env.{currentEnvironment}` (convention-based)
    *
-   * **Runtime behavior:** Only the file for the CURRENT environment (from `currentEnvironment`)
-   * will be loaded at runtime. The mapping allows you to use custom file names.
+   * **Runtime behavior:** The name mapped to `currentEnvironment` replaces `.env.{env}`, the
+   * last of the files loaded: see `currentEnvironment` for the order.
    *
    * **Template creation:** If `autoCreateTemplate: true` and `files` mapping is provided,
    * templates will be created for ALL mapped environments, not just the current one.
@@ -606,11 +606,13 @@ export interface BootstrapOptions {
    *
    * @default process.env.NODE_ENV ?? "development"
    *
-   * **This determines which .env file to load:**
+   * **This determines the `{env}` file to load:**
    * - If `envFileConfig.files` is provided, uses the mapping
    * - Otherwise, uses convention: `.env.{currentEnvironment}`
    *
-   * **Only ONE file is loaded** - the file corresponding to this environment.
+   * Up to four files are loaded, and the last one that sets a variable wins: `.env`,
+   * `.env.local`, `.env.{env}.local`, `.env.{env}`. A value in a file also replaces a
+   * variable already set in the environment, except `NODE_ENV`.
    *
    * @example
    * ```typescript
@@ -1074,7 +1076,7 @@ async function loadAndValidateEnvironment(
   }
 
   // 🎯 STEP 2: Determine and load the file for the current environment
-  // Only ONE file is loaded at runtime - the file for the current environment
+  // It is loaded last, after the optional files below, so its values win
   const envFileName =
     envFileConfig.files?.[currentEnvironment] ?? `.env.${currentEnvironment}`;
 

@@ -31,6 +31,7 @@ container.create([new MyModule()]);
 ```typescript
 import { Scope } from "@expressots/core";
 
+// All callers share the fields: keep nothing about a request in one
 const container = new AppContainer({
   defaultScope: Scope.Singleton,
 });
@@ -70,7 +71,7 @@ new AppContainer(options?: ContainerOptions)
 
 ```typescript
 {
-  defaultScope: Scope.Request,  // One instance per HTTP request
+  defaultScope: Scope.Request,  // One instance per lookup in the container
   autoBindInjectable: true      // Auto-bind @injectable() classes
 }
 ```
@@ -175,7 +176,7 @@ const container = new AppContainer({
 
 **Behavior:**
 
-- One instance per HTTP request
+- One instance per lookup in the container: a controller and all it injects share it, a middleware or guard gets its own
 - Stateless and scalable
 - Recommended for most services
 
@@ -190,8 +191,7 @@ const container = new AppContainer({
 **Behavior:**
 
 - One instance for application lifetime
-- Shared state across requests
-- Use for stateless services or caches
+- All callers share the fields of a controller and of a `@provide()` class: keep nothing about a request in one
 
 ### Transient Scope
 
@@ -225,7 +225,7 @@ container.create([new AppModule()]);
 
 ```typescript
 const container = new AppContainer({
-  defaultScope: Scope.Singleton, // Shared services
+  defaultScope: Scope.Singleton, // Shared by all callers: keep nothing about a request in a field
 });
 container.create([new DatabaseModule(), new CacheModule(), new ApiModule()]);
 ```
@@ -272,6 +272,7 @@ container.create([new MyModule()]);
 ### Pattern 2: Singleton Services
 
 ```typescript
+// All callers share the fields: keep nothing about a request in one
 const container = new AppContainer({
   defaultScope: Scope.Singleton,
 });
@@ -351,7 +352,7 @@ container.getFormattedBindingsView();
 ## Best Practices
 
 1. **Use Request Scope**: Default request scope is best for most services
-2. **Singleton for Stateless**: Use singleton for stateless services or caches
+2. **Singleton for Stateless**: Use `@provideSingleton()` for stateless services or caches
 3. **Debug with getFormattedBindingsView()**: Use to understand container state
 4. **Load Modules in Order**: Dependencies should be loaded before dependents
 5. **One Container Per App**: Create one container per application instance

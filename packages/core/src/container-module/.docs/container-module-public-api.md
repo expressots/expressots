@@ -26,15 +26,7 @@ container.create([module]);
 const module = CreateModule([UserController, AuthController]);
 ```
 
-### Level 2: With Scope
-
-```typescript
-import { Scope } from "@expressots/core";
-
-const module = CreateModule([UserController], Scope.Singleton);
-```
-
-### Level 3: With Custom Bindings
+### Level 2: With Custom Bindings
 
 ```typescript
 const module = CreateModule([UserController], (bind) => {
@@ -43,7 +35,7 @@ const module = CreateModule([UserController], (bind) => {
 });
 ```
 
-### Level 4: Combined Modules
+### Level 3: Combined Modules
 
 ```typescript
 const controllerModule = CreateModule([UserController, AuthController]);
@@ -65,8 +57,8 @@ Create a ContainerModule from controllers.
 **Parameters:**
 
 - `controllers` - Array of controller classes
-- `scopeOrBindings` - Optional binding scope or custom bindings callback
-- `customBindings` - Optional callback for additional bindings (only if scopeOrBindings is a scope)
+- `scopeOrBindings` - Optional custom bindings callback. A scope here is deprecated: it has no effect on a controller
+- `customBindings` - The custom bindings callback when `scopeOrBindings` is a scope
 
 **Returns:** `ContainerModule`
 
@@ -76,16 +68,8 @@ Create a ContainerModule from controllers.
 // Simple
 const module = CreateModule([UserController]);
 
-// With scope
-const module = CreateModule([UserController], Scope.Singleton);
-
 // With bindings callback
 const module = CreateModule([UserController], (bind) => {
-  bind<ILogger>("ILogger").to(ConsoleLogger);
-});
-
-// With scope AND bindings
-const module = CreateModule([UserController], Scope.Singleton, (bind) => {
   bind<ILogger>("ILogger").to(ConsoleLogger);
 });
 ```
@@ -132,16 +116,10 @@ const appModule = combineModules(controllerModule, serviceModule);
 
 ### `@scope(binding)`
 
-Decorator to set binding scope for a class.
-
-**Parameters:**
-
-- `binding` - Binding scope (Singleton, Transient, Request, or custom string)
-
-**Example:**
+Deprecated: it has no effect on a controller and does not register a service, so asking for the class fails with EXP1001. Use `@provideSingleton()` for a service:
 
 ```typescript
-@scope(Scope.Singleton)
+@provideSingleton(CacheService)
 export class CacheService {}
 ```
 
@@ -213,13 +191,7 @@ const module = CreateModule([UserController], (bind) => {
 });
 ```
 
-### Pattern 3: Singleton Controllers
-
-```typescript
-const module = CreateModule([UserController], Scope.Singleton);
-```
-
-### Pattern 4: Module Composition
+### Pattern 3: Module Composition
 
 ```typescript
 const featureModules = [
@@ -235,23 +207,16 @@ const appModule = combineModules(...featureModules);
 
 ## Binding Scopes
 
-### Request Scope (Default)
+### Controllers
+
+A controller is new for each request, unless `configContainer([...], { defaultScope })` says otherwise. No scope given to `CreateModule()` or `@scope()` changes that.
+
+### Services
 
 ```typescript
-const module = CreateModule([UserController]);
-// Controllers are request-scoped by default
-```
-
-### Singleton Scope
-
-```typescript
-const module = CreateModule([UserController], Scope.Singleton);
-```
-
-### Transient Scope
-
-```typescript
-const module = CreateModule([UserController], Scope.Transient);
+const module = createModule((bind) => {
+  bind<IService>("IService").to(Service).inSingletonScope();
+});
 ```
 
 ### Custom Scope
@@ -282,9 +247,8 @@ const module = createModule((bind) => {
 
 **Solutions**:
 
-1. Check scope parameter matches expected behavior
-2. Verify `@scope()` decorator if using metadata
-3. Use explicit scope parameter for clarity
+1. Register a service with `@provideSingleton()`, `@provide()` or `@provideTransient()`, not with `@scope()`
+2. Do not rely on the scope given to `CreateModule()`: it has no effect on a controller
 
 ---
 
@@ -293,7 +257,7 @@ const module = createModule((bind) => {
 1. **Use CreateModule for Controllers**: Simplest way to register controllers
 2. **Use createModule for Services**: Clean API for service bindings
 3. **Combine Related Modules**: Use `combineModules()` for feature modules
-4. **Explicit Scopes**: Specify scope explicitly when needed
+4. **Explicit Scopes**: Choose the scope of a service in its binding or decorator
 5. **Separate Concerns**: Create separate modules for different features
 
 ---

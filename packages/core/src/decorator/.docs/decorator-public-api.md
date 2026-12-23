@@ -69,7 +69,7 @@ Provides a request-scoped binding.
 
 - `identifier` - Service identifier (symbol, string, or class)
 
-**Scope:** Request (one instance per HTTP request)
+**Scope:** Request (one instance per lookup in the container)
 
 **Example:**
 
@@ -170,7 +170,7 @@ export class MyService {}
 
 **Behavior:**
 
-- One instance per HTTP request
+- One instance per lookup in the container: a controller and all it injects share it, a middleware or guard gets its own
 - Stateless and scalable
 - Recommended for most services
 
@@ -242,7 +242,7 @@ export class RedisCache {
 ```typescript
 provide(IUserService);
 export class UserService {
-  // One instance per HTTP request
+  // One instance per lookup in the container
   // Stateless and scalable
 }
 ```

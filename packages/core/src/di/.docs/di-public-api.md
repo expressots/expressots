@@ -60,7 +60,7 @@ container.bind<IUserService>("IUserService").to(UserService);
 
 - `Scope.Singleton` - One instance for app lifetime
 - `Scope.Transient` - New instance every time
-- `Scope.Request` - One instance per HTTP request
+- `Scope.Request` - One instance per lookup in the container
 
 ---
 

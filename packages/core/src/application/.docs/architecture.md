@@ -172,11 +172,11 @@ graph TD
 
 ### File Loading Order
 
-When loading .env files, the system follows this order:
+Up to four .env files are loaded in this order. The last one that sets a variable wins, also over a variable already set in the environment, except `NODE_ENV`:
 
 1. **Optional files** (loaded silently, failures ignored):
    - `.env` (base file)
-   - `.env.local` (local overrides)
+   - `.env.local`
    - `.env.{environment}.local` (environment-specific local)
 
 2. **Required file** (for current environment):
@@ -421,7 +421,7 @@ function isWebServerConstructor<T extends IWebServer>(
 
 ```typescript
 {
-  defaultScope: Scope.Request,  // One per HTTP request
+  defaultScope: Scope.Request,  // One per lookup in the container
   autoBindInjectable: true                 // Auto-bind @injectable() classes
 }
 ```
@@ -444,15 +444,14 @@ public create(modules: Array<ContainerModule>): void
 
 **Request Scope (Default):**
 
-- One instance per HTTP request
+- One instance per lookup in the container: a controller and all it injects share it, a middleware or guard gets its own
 - Stateless and scalable
 - Recommended for most services
 
 **Singleton Scope:**
 
 - One instance for app lifetime
-- Shared state across requests
-- Use for stateless services or caches
+- As `defaultScope`, all callers share the fields of a controller and of a `@provide()` class: keep nothing about a request in one
 
 **Transient Scope:**
 

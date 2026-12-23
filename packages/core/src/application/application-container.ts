@@ -33,7 +33,8 @@ import {
  * const container = new AppContainer();
  * container.create([new MyModule()]);
  *
- * // With custom options
+ * // Singleton by default: all callers share the fields of a controller and of
+ * // a `@provide()` class, so keep nothing about a request in a field
  * const container = new AppContainer({
  *   defaultScope: Scope.Singleton
  * });
@@ -46,7 +47,7 @@ import {
  * **Internal Architecture**
  *
  * AppContainer wraps InversifyJS Container with:
- * - Default request scope (one instance per HTTP request)
+ * - Default request scope (one instance per lookup in the container)
  * - Auto-binding of injectable classes
  * - Integration with ExpressoTS provider system
  * - Built-in provider module loading
@@ -58,7 +59,7 @@ import {
  * - Provides debugging utilities (getFormattedBindingsView)
  *
  * **Default Behavior**
- * - `defaultScope`: `Scope.Request` (one per request)
+ * - `defaultScope`: `Scope.Request` (one per lookup)
  * - `autoBindInjectable`: `true` (automatic binding)
  * - Loads `buildProviderModule()` automatically
  *
@@ -73,7 +74,7 @@ import {
  * Custom scope configuration:
  * ```typescript
  * const container = new AppContainer({
- *   defaultScope: Scope.Singleton,  // One instance for app lifetime
+ *   defaultScope: Scope.Singleton,  // Shared by all callers: keep nothing about a request in a field
  *   skipBaseClassChecks: true
  * });
  * container.create([new MyModule()]);
@@ -124,7 +125,7 @@ export class AppContainer {
    * // Default (request scope)
    * const container = new AppContainer();
    *
-   * // Singleton scope
+   * // Singleton scope: keep nothing about a request in a field
    * const container = new AppContainer({
    *   defaultScope: Scope.Singleton
    * });

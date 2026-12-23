@@ -133,7 +133,7 @@ export interface HealthCheckResult {
  * - Health checks executed in parallel for performance
  * - Results aggregated in HealthDashboard
  *
- * @see {@link ProviderRegistry.getHealthDashboard} for aggregated health checks
+ * @see {@link ProviderRegistry.checkHealth} for aggregated health checks, `this.Provider.checkHealth()` in the `App` class
  * @see {@link HealthCheckResult} for result structure
  *
  * @public API
@@ -209,7 +209,7 @@ export type ProviderMetrics = Record<string, number | string | boolean>;
  * - Metrics collected on-demand
  * - Aggregated in MetricsDashboard
  *
- * @see {@link ProviderRegistry.getMetricsDashboard} for aggregated metrics
+ * @see {@link ProviderRegistry.collectMetrics} for aggregated metrics, `this.Provider.collectMetrics()` in the `App` class
  * @see {@link ProviderMetrics} for metrics type
  *
  * @public API
