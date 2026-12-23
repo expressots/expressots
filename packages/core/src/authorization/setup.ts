@@ -5,6 +5,8 @@ import { GuardCache } from "./services/guard-cache.js";
 import { SecurityContext } from "./services/security-context.js";
 import { PermissionService } from "./services/permission-service.js";
 import { PermissionHierarchy } from "./services/permission-hierarchy.js";
+import { devWarningsEnabled } from "../diagnostics/dev-warning.js";
+import { Logger } from "../provider/logger/logger.provider.js";
 import type { AuthorizationConfig } from "./authorization-config.interface.js";
 import type { IGuardCache } from "./services/guard-cache.interface.js";
 import type { ISecurityContext } from "./services/security-context.interface.js";
@@ -18,6 +20,26 @@ export const defaultAuthorizationConfig: AuthorizationConfig = {
   enableCaching: true,
   defaultGuardPriority: 100,
 };
+
+/** Whether the warning below was printed: it is printed once per process. */
+let warnedOfHierarchy = false;
+
+/**
+ * Say in development that `permissionHierarchy` changes no guard's answer.
+ * Logged like `devWarning()`, without a code: the catalogue has none for it.
+ */
+function warnOfPermissionHierarchy(): void {
+  if (warnedOfHierarchy || !devWarningsEnabled()) return;
+  warnedOfHierarchy = true;
+  new Logger().warn(
+    [
+      "permissionHierarchy is deprecated and lets nobody in.",
+      "  Why: no guard reads it. RequireRoles() and RequirePermissions() ask the principal only.",
+      "  Fix: return true for included roles from the principal's isInRole(), and for their permissions from its hasPermission(). Then remove permissionHierarchy, unless your code asks IPermissionHierarchy itself, which still works.",
+    ].join("\n"),
+    "dev-warning",
+  );
+}
 
 /**
  * Setup authorization system with optional configuration.
@@ -54,7 +76,7 @@ export const defaultAuthorizationConfig: AuthorizationConfig = {
  * This function:
  * 1. Registers core services (GuardCache, SecurityContext, GuardRegistry, GuardExecutor)
  * 2. Registers optional services (PermissionService, PermissionHierarchy)
- * 3. Configures permission hierarchy if provided
+ * 3. Configures PermissionHierarchy if provided (deprecated: no guard reads it)
  * 4. Initializes guard registry (auto-discovers guards)
  *
  * **Service Registration:**
@@ -63,7 +85,7 @@ export const defaultAuthorizationConfig: AuthorizationConfig = {
  * - `GuardRegistry`: Singleton scope (shared registry)
  * - `GuardExecutor`: Singleton scope (shared executor)
  * - `IPermissionService`: Tenant scope (per-tenant permissions)
- * - `IPermissionHierarchy`: Singleton scope (shared hierarchy)
+ * - `IPermissionHierarchy`: Singleton scope (for code that asks it; no guard does)
  *
  * @see {@link AuthorizationConfig} for configuration options
  * @see {@link GuardRegistry} for guard discovery
@@ -72,17 +94,6 @@ export const defaultAuthorizationConfig: AuthorizationConfig = {
  * @audience power-users
  *
  * **Advanced Configuration**
- *
- * With permission hierarchy:
- * ```typescript
- * setupAuthorization(this.container, {
- *   permissionHierarchy: {
- *     "super-admin": ["admin", "moderator", "user"],
- *     "admin": ["moderator", "user"],
- *     "moderator": ["user"]
- *   }
- * });
- * ```
  *
  * With custom scope extractors:
  * ```typescript
@@ -144,8 +155,9 @@ export function setupAuthorization(
       .inSingletonScope();
   }
 
-  // Configure permission hierarchy if provided
+  // Kept for code that asks IPermissionHierarchy itself. No guard does.
   if (finalConfig.permissionHierarchy) {
+    warnOfPermissionHierarchy();
     const hierarchy = container.get<PermissionHierarchy>(
       "IPermissionHierarchy",
     );

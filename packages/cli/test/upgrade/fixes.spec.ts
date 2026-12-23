@@ -172,10 +172,31 @@ const limiter = limits({ windowMs, limit: 1000 });
 		git(root, "commit", "-qm", "next");
 	};
 
-	it("moves all of it", async () => {
+	/** What a later step compares with, or reads on. */
+	let v4: Awaited<ReturnType<typeof answers>>;
+	let first: ReturnType<typeof cli>["json"];
+	let last: ReturnType<typeof cli>["json"];
+
+	/** The steps share the project, so each needs all before it. */
+	let passed = 0;
+	const step = (
+		number: number,
+		name: string,
+		follow: () => Promise<void>,
+	): void =>
+		it(`step ${number}: ${name}`, async () => {
+			if (passed !== number - 1)
+				throw new Error(
+					`Not run: step ${passed + 1} did not pass, and this step goes on with its project.`,
+				);
+			await follow();
+			passed = number;
+		});
+
+	step(1, "the fixes, and the first --write", async () => {
 		root = committed(FILES);
 		expect(build(root)).toEqual([]);
-		const v4 = await answers(root, REQUESTS);
+		v4 = await answers(root, REQUESTS);
 		const { findings, error } = cli(root, ...WITHOUT).json;
 		expect(error).toBeUndefined();
 
@@ -210,7 +231,7 @@ const limiter = limits({ windowMs, limit: 1000 });
 		);
 		commit();
 
-		const first = cli(root, "--write", ...WITHOUT).json;
+		first = cli(root, "--write", ...WITHOUT).json;
 		expect(first.error).toBeUndefined();
 		expect(
 			first.modules.map(({ name, status }) => `${name} ${status}`),
@@ -221,8 +242,9 @@ const limiter = limits({ windowMs, limit: 1000 });
 			"OrdersModule written",
 		]);
 		commit();
+	});
 
-		// The upload, by hand.
+	step(2, "the upload by hand, and the last --write", async () => {
 		const upload = found(first.findings, "no-v5-form").fix;
 		const decorator = /@POST\("\/avatar", .*?\}\)/.exec(upload)![0];
 		const line = /const \{ avatar \} = body as .*?\}/.exec(upload)![0];
@@ -249,13 +271,16 @@ export const FilesModule = createModule([Files]);
 		);
 		commit();
 
-		const last = cli(root, "--write", ...WITHOUT).json;
+		last = cli(root, "--write", ...WITHOUT).json;
 		expect(last.error).toBeUndefined();
 		expect(last.ok).toBe(true);
 		// Only what v5 uses is left: neither the limiter nor what it needed.
 		expect(read("src/app.ts")).not.toMatch(
 			/limit|windowMs|A minute|AppExpress/,
 		);
+	});
+
+	step(3, "v5 answers as v4 did", async () => {
 		expect(build(root)).toEqual([]);
 
 		const form = new FormData();
@@ -282,7 +307,9 @@ export const FilesModule = createModule([Files]);
 			status: 200,
 			body: { name: "me.png", size: 2 * 1024 * 1024 },
 		});
+	});
 
+	step(4, "what is left of v4 goes", async () => {
 		// v4's authenticator goes, with its copy, and package.json is cleaned
 		// though `overrides` names the adapter.
 		expect(
