@@ -33,18 +33,17 @@ function failure(...decorators: Array<(target: any) => Decorator>): FrameworkErr
 
 const asController = (): Decorator => controller("/users") as Decorator;
 const TOKEN = Symbol("Users");
+const LASTS = " What must last between requests goes in a class of its own with @provideSingleton.";
 
 describe("a class registered by two decorators (EXP4009)", () => {
   it.each<[string, (target: any) => Decorator, string]>([
     ["@provide(Users)", (target) => provide(target), ""],
-    ["@provideSingleton(Users)", (target) => provideSingleton(target), "Singleton"],
-    ["@provideTransient(Symbol(Users))", () => provideTransient(TOKEN), "Transient"],
+    ["@provideSingleton(Users)", (target) => provideSingleton(target), LASTS],
+    ["@provideTransient(Symbol(Users))", () => provideTransient(TOKEN), ""],
     ['@provideInScope("users")', () => provideInScope("users", "tenant"), ""],
     ["@Provider()", () => Provider() as Decorator, ""],
-  ])("says to remove %s from a controller, in either order", (written, decorator, scope) => {
-    const fix =
-      `remove ${written}: @controller() registers it.` +
-      (scope && ` For its scope write CreateModule([Users], Scope.${scope}).`);
+  ])("says to remove %s from a controller, in either order", (written, decorator, more) => {
+    const fix = `remove ${written}: @controller() registers it.${more}`;
 
     for (const error of [failure(decorator, asController), failure(asController, decorator)]) {
       expect(error.code).toBe("EXP4009");

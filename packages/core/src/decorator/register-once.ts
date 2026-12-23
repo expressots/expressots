@@ -76,13 +76,12 @@ function whatToRemove(
   if (extra.startsWith(CONTROLLER)) {
     return { why, fix: "keep one of them, with one path." };
   }
-  const scope = /^@provide(Singleton|Transient)\(/.exec(extra)?.[1];
   return {
     why,
     fix:
       `remove ${extra}: @controller() registers it.` +
-      (scope
-        ? ` For its scope write CreateModule([${target.name}], Scope.${scope}).`
+      (extra.startsWith("@provideSingleton(")
+        ? " What must last between requests goes in a class of its own with @provideSingleton."
         : ""),
   };
 }
