@@ -26,13 +26,19 @@ const BESIDES = new Set(
 );
 const SHOWN = 60;
 
+/** The options `cookie()` of v5 has as Express has them. */
+const SAME = new Set(["httpOnly", "secure", "path", "domain", "partitioned"]);
+
 /** The `new Response()` that keeps what the handler sends, or nothing if the value says it all. */
 export function asResponse(
 	p: Project,
 	parameter: TS.ParameterDeclaration,
 	member: TS.MethodDeclaration,
+	/** `POST`, and the status `@Http()` gives. */
+	method: string,
+	http?: number,
 ): string | undefined {
-	const { ts } = p;
+	const { ts, checker } = p;
 	if (!member.body || !ts.isIdentifier(parameter.name)) return undefined;
 	const response = parameter.name.text;
 	const headers = new Map<string, string>();
@@ -40,6 +46,12 @@ export function asResponse(
 	let status: string | undefined;
 	let body = "body";
 	let isFound = false;
+	/** The body is a value to send as JSON. */
+	let isJson = false;
+	/** Whether the handler sends a body itself, or ends without one. */
+	let isSent = false;
+	let isRedirect = false;
+	const notes = new Set<string>();
 
 	const text = (node: TS.Expression | undefined, other: string): string => {
 		const written = node?.getText();
@@ -88,6 +100,102 @@ export function asResponse(
 		if (!headers.has("content-type")) type(written, true);
 	};
 
+	/** What Express makes of a value that is sent, or returned. */
+	const send = (value: TS.Expression, other: string): void => {
+		body = text(value, other);
+		const type = checker.getTypeAtLocation(value);
+		const parts = type.isUnion() ? type.types : [type];
+		const isEvery = (test: (one: TS.Type) => boolean): boolean =>
+			parts.every(test);
+		isJson = false;
+		if (isEvery(({ flags }) => (flags & ts.TypeFlags.StringLike) !== 0)) {
+			// What Express makes of a text no type is set for.
+			if (!headers.has("content-type"))
+				headers.set("content-type", '"text/html; charset=utf-8"');
+		} else if (
+			isEvery((one) => one.getProperty("BYTES_PER_ELEMENT") !== undefined)
+		) {
+			if (!headers.has("content-type"))
+				headers.set("content-type", '"application/octet-stream"');
+		} else isJson = true;
+	};
+
+	/** Express's `cookie()` as v5's, which counts seconds and has other defaults. */
+	const cookie = (
+		name: TS.Expression | undefined,
+		value: string,
+		given: TS.Expression | undefined,
+		isCleared = false,
+	): void => {
+		const options: Array<string> = [];
+		const add = (from: TS.Expression): void => {
+			const written = p.valueOf(from);
+			if (!ts.isObjectLiteralExpression(written)) {
+				options.push(`...${text(from, "options")}`);
+				notes.add(
+					"of those options v5 counts maxAge in seconds, and has no expires, signed or encode",
+				);
+				return;
+			}
+			for (const one of written.properties)
+				if (ts.isSpreadAssignment(one)) add(one.expression);
+				else option(one);
+		};
+		const option = (one: TS.ObjectLiteralElementLike): void => {
+			const key = one.name!.getText().replace(/^["']|["']$/g, "");
+			const own = ts.isPropertyAssignment(one)
+				? one.initializer
+				: undefined;
+			const said = own ? text(own, "…") : key;
+			const known = own && p.literal(own);
+			if (SAME.has(key))
+				options.push(
+					!own
+						? key
+						: // A dot before it says nothing any more, and v5 refuses it.
+							`${key}: ${key === "domain" && typeof known === "string" ? JSON.stringify(known.replace(/^\./, "")) : said}`,
+				);
+			else if (key === "sameSite") {
+				if (known === false)
+					notes.add("v5 has no cookie without SameSite: choose one");
+				else
+					options.push(
+						`sameSite: ${known === true ? '"strict"' : typeof known === "string" ? JSON.stringify(known.toLowerCase()) : said}`,
+					);
+			} else if (key === "maxAge" || key === "expires") {
+				if (isCleared) return;
+				options.push(
+					`maxAge: ${
+						key === "expires"
+							? `Math.floor((Number(${said}) - Date.now()) / 1000)`
+							: typeof known === "number"
+								? Math.floor(known / 1000)
+								: `Math.floor((${said}) / 1000)`
+					}`,
+				);
+				notes.add("v5 counts maxAge in seconds");
+			} else
+				notes.add(
+					`cookie() has no ${key}: do that to the value yourself`,
+				);
+		};
+		if (given) add(given);
+		if (isCleared) options.push("maxAge: 0");
+		cookies.push(
+			`cookie(${text(name, '"name"')}, ${value}${options.length > 0 ? `, { ${options.join(", ")} }` : ""})`,
+		);
+	};
+	/** A cookie's value is text in v5; Express makes text of it. */
+	const cookieValue = (value: TS.Expression | undefined): string => {
+		const said = text(value, "value");
+		if (!value) return said;
+		const { flags } = checker.getTypeAtLocation(value);
+		if (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Any)) return said;
+		return flags & ts.TypeFlags.Object
+			? `"j:" + JSON.stringify(${said})`
+			: `String(${said})`;
+	};
+
 	const read = (name: string, args: ReadonlyArray<TS.Expression>): void => {
 		const [first, second] = args;
 		if (BESIDES.has(name)) isFound = true;
@@ -113,25 +221,22 @@ export function asResponse(
 			case "attachment":
 				return file(first);
 			case "download":
+				isSent = true;
 				body = `await readFile(${text(first, "path")})`;
 				return file(second ?? first);
 			case "sendFile":
+				isSent = true;
 				body = `await readFile(${text(first, "path")})`;
 				return type(literal(first), true);
 			case "cookie":
-				cookies.push(
-					`cookie(${text(first, '"name"')}, ${text(second, "value")})`,
-				);
-				return;
+				return cookie(first, cookieValue(second), args[2]);
 			case "clearCookie":
-				cookies.push(
-					`cookie(${text(first, '"name"')}, "", { maxAge: 0 })`,
-				);
-				return;
+				return cookie(first, '""', second, true);
 			case "location":
 				headers.set("location", text(first, "url"));
 				return;
 			case "redirect":
+				isSent = isRedirect = true;
 				body = "null";
 				status = second ? text(first, "302") : "302";
 				headers.set("location", text(second ?? first, "url"));
@@ -141,20 +246,14 @@ export function asResponse(
 				return;
 			case "send":
 			case "end":
-				if (!first) return;
-				body = text(first, "body");
-				// What Express makes of a text no type is set for.
-				if (
-					name === "send" &&
-					!headers.has("content-type") &&
-					p.checker.getTypeAtLocation(first).flags &
-						ts.TypeFlags.StringLike
-				)
-					type("html");
-				return;
 			case "json":
-				if (first) body = `JSON.stringify(${text(first, "value")})`;
-				if (!headers.has("content-type")) type("json");
+				isSent = true;
+				if (!first) body = "null";
+				else if (name === "send") send(first, "body");
+				else {
+					body = text(first, name === "json" ? "value" : "body");
+					isJson = name === "json";
+				}
 		}
 	};
 
@@ -181,6 +280,43 @@ export function asResponse(
 	visit(member.body);
 	if (!isFound) return undefined;
 
+	// v4 sends what the handler returns, with the status of the route.
+	if (!isSent) {
+		const returned: Array<TS.Expression> = [];
+		p.walk(member.body, (node) => {
+			if (ts.isFunctionLike(node)) return false;
+			if (
+				ts.isReturnStatement(node) &&
+				node.expression &&
+				!isResponse(node.expression) &&
+				!(
+					checker.getTypeAtLocation(node.expression).flags &
+					(ts.TypeFlags.Void | ts.TypeFlags.Undefined)
+				)
+			)
+				returned.push(node.expression);
+			return true;
+		});
+		if (returned.length > 0) {
+			send(returned[0], "value");
+			if (returned.length > 1) body = "value";
+		} else body = "null";
+	}
+	status ??=
+		http !== undefined
+			? String(http)
+			: method === "POST"
+				? "201"
+				: method === "GET"
+					? undefined
+					: "204";
+	// v4 drops the body there, and a Response refuses one.
+	if (status === "204") {
+		body = "null";
+		isJson = false;
+		headers.delete("content-type");
+	}
+
 	const all = [
 		...headers,
 		...cookies.map((one) => ["set-cookie", one] as const),
@@ -189,23 +325,30 @@ export function asResponse(
 	const written =
 		cookies.length > 1
 			? `[${all.map(([name, value]) => `["${name}", ${value}]`).join(", ")}]`
-			: `{ ${
-					all
-						.map(([name, value]) =>
-							/^\w+$/.test(name)
-								? `${name}: ${value}`
-								: `"${name}": ${value}`,
-						)
-						.join(", ") || '"name": "value"'
-				} }`;
+			: `{ ${all
+					.map(([name, value]) =>
+						/^\w+$/.test(name)
+							? `${name}: ${value}`
+							: `"${name}": ${value}`,
+					)
+					.join(", ")} }`;
 	const options = [
 		...(status ? [`status: ${status}`] : []),
-		`headers: ${written}`,
+		...(all.length > 0 ? [`headers: ${written}`] : []),
 	];
+	const init = options.length > 0 ? `, { ${options.join(", ")} }` : "";
 	const imports = [
 		body.includes("readFile(") && 'readFile of "node:fs/promises"',
 		cookies.length > 0 &&
 			'cookie of "@expressots/core/next" (it adds HttpOnly, Secure and SameSite=Lax, each an option)',
 	].filter(Boolean);
-	return `Return what it sends with its headers, which a value alone would lose: return new Response(${body}, { ${options.join(", ")} })${imports.length > 0 ? `, with ${imports.join(" and ")}` : ""}. Only v5 sends a Response as it is, so do this last, with upgrade --write right after it.`;
+	const said = [
+		...notes,
+		isRedirect &&
+			"v4 sent a line of text with a redirect, and this has no body",
+	]
+		.filter((note): note is string => Boolean(note))
+		.map((note) => ` ${note[0].toUpperCase()}${note.slice(1)}.`)
+		.join("");
+	return `Return what it sends with its headers, which a value alone would lose: return ${isJson ? "Response.json" : "new Response"}(${body}${init})${imports.length > 0 ? `, with ${imports.join(" and ")}` : ""}.${said} Only v5 sends a Response as it is, so do this last, with upgrade --write right after it.`;
 }

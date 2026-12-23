@@ -666,7 +666,13 @@ export class ClassRules {
 					"express-response",
 					parameter,
 					`${handler} takes @response(). A v5 handler returns its response.`,
-					asResponse(p, parameter, member) ??
+					asResponse(
+						p,
+						parameter,
+						member,
+						method,
+						this.status(p.v4(member, "Http")[0]?.args[0]),
+					) ??
 						"Return the value. For a status, use @Http(n) or throw new AppError(message, status).",
 				);
 			case "next":
