@@ -124,7 +124,11 @@ it.each(PLATFORMS)("validate finds what generate and containerize write for %s",
 
 	await validatePipelines();
 
-	for (const file of files) expect(output).toMatch(new RegExp(`${file.replace(/\./g, "\\.")}.*Valid`));
+	const valid = output
+		.split("\n")
+		.filter((line) => line.includes("✓ Valid"))
+		.map((line) => line.split(" ")[0]);
+	expect(valid.sort()).toEqual(files.sort());
 });
 
 it("validate looks in the folder of --output-dir", async () => {
