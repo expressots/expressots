@@ -39,7 +39,8 @@ await bootstrap(App); // App extends AppExpress
 - `npx expressots check`: starts the application up to the point of listening
   and exits, status 0 or 1. No port is opened, so it is safe next to a running
   dev server. Run it after changing providers, `@inject` or modules. `--json`
-  prints one JSON object with the error's code, requester and fix.
+  prints one JSON object with the error's code, requester and fix. No provider's
+  `bootstrap()` runs, so a wrong secret or database passes.
 - `npx expressots inspect --json`: routes, controllers, providers, middleware,
   modules and who depends on whom, read from source. Needs `@expressots/studio`.
 - `npx expressots openapi`: writes `openapi.json`; `--fail-on-drift openapi.json`
