@@ -6,7 +6,8 @@ export interface ImageAnalysis {
 	created: string;
 	os: string;
 	architecture: string;
-	vulnerabilities: Vulnerability[];
+	/** Not there when no scan ran. */
+	vulnerabilities?: Vulnerability[];
 }
 
 export interface Vulnerability {
@@ -31,10 +32,16 @@ function outputOf(command: string, args: string[]): string {
 	return stdout.toString("utf-8");
 }
 
+const SEVERITIES = ["low", "medium", "high", "critical"] as const;
+
 /**
- * Analyze a Docker image for size, layers, and vulnerabilities
+ * Analyze a Docker image for size and layers, and for vulnerabilities from
+ * `severity` up. Without `severity` it is not scanned.
  */
-export async function analyzeImage(imageName: string): Promise<ImageAnalysis> {
+export async function analyzeImage(
+	imageName: string,
+	severity?: Vulnerability["severity"],
+): Promise<ImageAnalysis> {
 	// Get image inspect data
 	let size = "Unknown";
 	let layers = 0;
@@ -71,44 +78,49 @@ export async function analyzeImage(imageName: string): Promise<ImageAnalysis> {
 	}
 
 	// Try to scan for vulnerabilities using Trivy if available
-	const vulnerabilities: Vulnerability[] = [];
+	let vulnerabilities: Vulnerability[] | undefined;
 
-	try {
-		// Check if Trivy is available
-		outputOf("trivy", ["--version"]);
+	if (severity)
+		try {
+			// Check if Trivy is available
+			outputOf("trivy", ["--version"]);
 
-		// Run Trivy scan
-		const trivyOutput = outputOf("trivy", [
-			"image",
-			"--format",
-			"json",
-			"--severity",
-			"HIGH,CRITICAL",
-			imageName,
-		]);
+			// Run Trivy scan
+			const trivyOutput = outputOf("trivy", [
+				"image",
+				"--format",
+				"json",
+				"--severity",
+				SEVERITIES.slice(SEVERITIES.indexOf(severity))
+					.join(",")
+					.toUpperCase(),
+				imageName,
+			]);
 
-		const trivyResult = JSON.parse(trivyOutput);
-		if (trivyResult.Results) {
-			for (const result of trivyResult.Results) {
-				if (result.Vulnerabilities) {
-					for (const vuln of result.Vulnerabilities) {
-						vulnerabilities.push({
-							id: vuln.VulnerabilityID,
-							severity: vuln.Severity?.toLowerCase() || "unknown",
-							description:
-								vuln.Title ||
-								vuln.Description ||
-								"No description",
-							package: vuln.PkgName,
-							fixedVersion: vuln.FixedVersion,
-						});
+			const trivyResult = JSON.parse(trivyOutput);
+			vulnerabilities = [];
+			if (trivyResult.Results) {
+				for (const result of trivyResult.Results) {
+					if (result.Vulnerabilities) {
+						for (const vuln of result.Vulnerabilities) {
+							vulnerabilities.push({
+								id: vuln.VulnerabilityID,
+								severity:
+									vuln.Severity?.toLowerCase() || "unknown",
+								description:
+									vuln.Title ||
+									vuln.Description ||
+									"No description",
+								package: vuln.PkgName,
+								fixedVersion: vuln.FixedVersion,
+							});
+						}
 					}
 				}
 			}
+		} catch {
+			// Trivy not available or scan failed, skip vulnerability scanning
 		}
-	} catch {
-		// Trivy not available or scan failed, skip vulnerability scanning
-	}
 
 	return {
 		size,

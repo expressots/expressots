@@ -1,20 +1,12 @@
-import fs from "fs";
-import path from "path";
-import chalk from "chalk";
 import type { MigrationOptions } from "../form";
-import { buildMigrationVars } from "./template-loader";
+import type { WrittenFile } from "../../utils/write-file";
+import { writeMigrationFiles } from "./write-files";
+import { getPlatformCommands } from "./commands";
 
 export async function generateComposeToRailway(
 	outputDir: string,
 	options: MigrationOptions,
-): Promise<void> {
-	console.log(
-		chalk.yellow("  Generating Docker Compose → Railway migration..."),
-	);
-
-	const vars = buildMigrationVars(options);
-
-	// Generate railway.json
+): Promise<Array<WrittenFile>> {
 	const railwayConfig = {
 		$schema: "https://railway.app/railway.schema.json",
 		build: {
@@ -22,7 +14,7 @@ export async function generateComposeToRailway(
 			dockerfilePath: "Dockerfile",
 		},
 		deploy: {
-			startCommand: String(vars.startCommand),
+			startCommand: getPlatformCommands().start,
 			healthcheckPath: "/health",
 			healthcheckTimeout: 300,
 			restartPolicyType: "ON_FAILURE",
@@ -30,30 +22,11 @@ export async function generateComposeToRailway(
 		},
 	};
 
-	fs.writeFileSync(
-		path.join(outputDir, "railway.json"),
-		JSON.stringify(railwayConfig, null, 2),
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created railway.json"));
-
-	// Generate service mapping
-	const serviceMapping = generateServiceMapping();
-	fs.writeFileSync(
-		path.join(outputDir, "service-mapping.md"),
-		serviceMapping,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created service-mapping.md"));
-
-	// Generate checklist
-	const checklist = generateRailwayFromComposeChecklist();
-	fs.writeFileSync(
-		path.join(outputDir, "MIGRATION_CHECKLIST.md"),
-		checklist,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created MIGRATION_CHECKLIST.md"));
+	return writeMigrationFiles(outputDir, options, {
+		"railway.json": () => JSON.stringify(railwayConfig, null, 2),
+		"service-mapping.md": generateServiceMapping,
+		"MIGRATION_CHECKLIST.md": generateRailwayFromComposeChecklist,
+	});
 }
 
 function generateServiceMapping(): string {

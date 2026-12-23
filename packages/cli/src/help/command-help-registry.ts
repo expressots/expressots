@@ -82,7 +82,7 @@ const SPECS: CommandHelpSpec[] = [
 					o("--hours", "Running hours/month", "default: 720"),
 					o(
 						"--format",
-						"Output format",
+						"Format of container and report",
 						"text, json, markdown · default: text",
 					),
 					o("-o, --output", "Write output to a file"),
@@ -147,6 +147,11 @@ const SPECS: CommandHelpSpec[] = [
 					o("-b, --branch", "Trigger branch", "default: main"),
 					o("--node-version", "Node.js version", "default: 20"),
 					o("-o, --output-dir", "Output directory"),
+					o(
+						"--force",
+						"Write files that exist again, and lose the changes in them",
+						"default: false",
+					),
 				],
 			},
 		],
@@ -199,6 +204,11 @@ const SPECS: CommandHelpSpec[] = [
 						"Output directory",
 						"default: ./migration",
 					),
+					o(
+						"--force",
+						"Write files that exist again, and lose the changes in them",
+						"default: false",
+					),
 				],
 			},
 		],
@@ -220,7 +230,9 @@ const SPECS: CommandHelpSpec[] = [
 			},
 			{
 				title: "Arguments",
-				entries: [o("target", "Dockerfile path or image name")],
+				entries: [
+					o("target", "Image name, or the path of a Dockerfile"),
+				],
 			},
 			{
 				title: "Options",
@@ -237,21 +249,25 @@ const SPECS: CommandHelpSpec[] = [
 					),
 					o(
 						"--severity",
-						"Minimum severity",
+						"Minimum severity, also of an image's vulnerabilities",
 						"low, medium, high, critical · default: low",
 					),
 					o(
 						"--auto-fix",
-						"Apply safe optimizations",
+						"Apply safe optimizations (optimize)",
 						"default: false",
 					),
-					o("-o, --output", "Output file for report"),
+					o("-o, --output", "File for --format json or html"),
 					o(
 						"--include-security",
-						"Security vulnerability scan",
+						"Security issues, and trivy's scan of an image",
 						"default: true",
 					),
-					o("--include-size", "Size analysis", "default: true"),
+					o(
+						"--include-size",
+						"Size, and what adds to it",
+						"default: true",
+					),
 				],
 			},
 		],
@@ -283,7 +299,7 @@ const SPECS: CommandHelpSpec[] = [
 				entries: [
 					o(
 						"--preset",
-						"Container preset",
+						"Container preset, for production and staging",
 						"minimal, secure, fast-startup, dev, multi-arch, standard · default: standard",
 					),
 					o(
@@ -309,7 +325,7 @@ const SPECS: CommandHelpSpec[] = [
 					o(
 						"--ci-strategy",
 						"CI/CD strategy",
-						"basic, comprehensive, security-focused · default: comprehensive",
+						"basic (no security scans), comprehensive, security-focused · default: comprehensive",
 					),
 					o(
 						"--include-security-scans",
@@ -328,6 +344,14 @@ const SPECS: CommandHelpSpec[] = [
 					),
 				],
 			},
+		],
+		notes: [
+			"Presets:",
+			"  minimal       smallest image: Node without npm, trimmed dependencies",
+			"  secure        no npm; the app writes to /tmp alone, without capabilities",
+			"  fast-startup  dependencies compiled in the image (Node 22 or later)",
+			"  multi-arch    ARM64 and x86_64, with docker buildx",
+			"  dev           one Debian stage with the build tools",
 		],
 	},
 	{

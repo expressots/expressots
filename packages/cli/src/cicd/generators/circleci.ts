@@ -1,40 +1,24 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
 import {
 	getCiInstallCommand,
 	getLockfileName,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateCircleCI(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	const circleDir = path.join(outputDir, ".circleci");
-	fs.mkdirSync(circleDir, { recursive: true });
-
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"circleci",
-		options.strategy,
-		options,
-		generateCircleCIContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, ".circleci/config.yml"),
+		() => generateCircleCIContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("CircleCI", result.source);
-
-	const filePath = path.join(circleDir, "config.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created .circleci/config.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateCircleCIContentEmbedded(options: GeneratorOptions): string {
+function generateCircleCIContent(options: GeneratorOptions): string {
 	const {
 		nodeVersion,
 		packageManager,

@@ -54,33 +54,69 @@ export interface Metrics {
 	hasNonRootUser?: boolean;
 }
 
-/**
- * Profile a Dockerfile for issues and recommendations
- */
-export async function profileContainer(options: ProfileOptions): Promise<void> {
-	printSection("🔍 ExpressoTS Container Profiler");
-
-	const cwd = process.cwd();
-	const dockerfilePath = path.join(cwd, options.dockerfile);
-
-	if (!fs.existsSync(dockerfilePath)) {
-		console.log(
-			chalk.red(`Error: Dockerfile not found at ${dockerfilePath}`),
-		);
+/** Read the Dockerfile that is asked for, or say that it is not there. */
+async function readDockerfile(
+	options: ProfileOptions,
+): Promise<{ file: string; analysis: DockerfileAnalysis } | undefined> {
+	const file = path.resolve(options.target ?? options.dockerfile);
+	if (!fs.existsSync(file)) {
+		console.log(chalk.red(`Error: Dockerfile not found at ${file}`));
 		console.log(
 			chalk.gray(
 				"Run 'expressots containerize' to generate a Dockerfile first.",
 			),
 		);
+		return undefined;
+	}
+	return { file, analysis: await analyzeDockerfile(file) };
+}
+
+/** Whether --include-security and --include-size leave a category in. */
+function isIncluded(category: string, options: ProfileOptions): boolean {
+	return !(
+		(!options.includeSecurity && /^security$/i.test(category)) ||
+		(!options.includeSize && /^size$/i.test(category))
+	);
+}
+
+/**
+ * Profile a Dockerfile for issues and recommendations
+ */
+export async function profileContainer(options: ProfileOptions): Promise<void> {
+	await report(options, "🔍 ExpressoTS Container Profiler");
+}
+
+/** Analyze a Dockerfile, and give the result in the format asked for. */
+async function report(options: ProfileOptions, title: string): Promise<void> {
+	// JSON alone goes to stdout, for a program to read.
+	if (options.format !== "json" || options.output) printSection(title);
+
+	const dockerfile = await readDockerfile(options);
+	if (!dockerfile) return;
+	const result = generateProfileResult(dockerfile.analysis, options);
+
+	if (options.format === "text") {
+		outputResult(result);
+		if (options.output) {
+			console.log(
+				chalk.yellow(
+					"No file was written: --output needs --format json or html.",
+				),
+			);
+		}
 		return;
 	}
-
-	console.log(chalk.yellow(`📄 Analyzing ${options.dockerfile}...\n`));
-
-	const analysis = await analyzeDockerfile(dockerfilePath);
-	const result = generateProfileResult(analysis, options);
-
-	outputResult(result, options);
+	const isJson = options.format === "json";
+	const text = isJson
+		? JSON.stringify(result, null, 2)
+		: generateHtmlReport(result);
+	const output = options.output || (isJson ? "" : "container-report.html");
+	if (!output) {
+		console.log(text);
+		return;
+	}
+	fs.writeFileSync(output, text, "utf-8");
+	console.log(chalk.green(`✓ Report saved to ${output}`));
 }
 
 /**
@@ -98,15 +134,25 @@ export async function profileImage(options: ProfileOptions): Promise<void> {
 	console.log(chalk.yellow(`🐳 Analyzing image: ${options.target}...\n`));
 
 	try {
-		const analysis = await analyzeImage(options.target);
+		const analysis = await analyzeImage(
+			options.target,
+			options.includeSecurity ? options.severity : undefined,
+		);
 
 		console.log(chalk.bold("Image Analysis:"));
-		console.log(`  Size: ${analysis.size}`);
+		if (options.includeSize) console.log(`  Size: ${analysis.size}`);
 		console.log(`  Layers: ${analysis.layers}`);
 		console.log(`  Created: ${analysis.created}`);
 		console.log(`  OS/Arch: ${analysis.os}/${analysis.architecture}`);
 
-		if (analysis.vulnerabilities && analysis.vulnerabilities.length > 0) {
+		if (!options.includeSecurity) return;
+		if (!analysis.vulnerabilities) {
+			console.log(
+				chalk.yellow(
+					"\nNot scanned for vulnerabilities: that needs trivy, and it did not run. https://trivy.dev",
+				),
+			);
+		} else if (analysis.vulnerabilities.length > 0) {
 			console.log(chalk.bold("\nVulnerabilities:"));
 			for (const vuln of analysis.vulnerabilities) {
 				const color =
@@ -138,18 +184,11 @@ export async function optimizeContainer(
 ): Promise<void> {
 	printSection("⚡ ExpressoTS Container Optimizer");
 
-	const cwd = process.cwd();
-	const dockerfilePath = path.join(cwd, options.dockerfile);
-
-	if (!fs.existsSync(dockerfilePath)) {
-		console.log(
-			chalk.red(`Error: Dockerfile not found at ${dockerfilePath}`),
-		);
-		return;
-	}
-
-	const analysis = await analyzeDockerfile(dockerfilePath);
-	const optimizations = generateOptimizations(analysis);
+	const dockerfile = await readDockerfile(options);
+	if (!dockerfile) return;
+	const optimizations = generateOptimizations(dockerfile.analysis).filter(
+		({ category }) => isIncluded(category, options),
+	);
 
 	if (optimizations.length === 0) {
 		console.log(
@@ -179,7 +218,10 @@ export async function optimizeContainer(
 
 	if (options.autoFix) {
 		console.log(chalk.yellow("🔧 Applying safe optimizations..."));
-		const applied = await applyOptimizations(dockerfilePath, optimizations);
+		const applied = await applyOptimizations(
+			dockerfile.file,
+			optimizations,
+		);
 		console.log(chalk.green(`✓ Applied ${applied} optimization(s)`));
 	} else {
 		console.log(
@@ -196,38 +238,7 @@ export async function optimizeContainer(
 export async function showProfileReport(
 	options: ProfileOptions,
 ): Promise<void> {
-	printSection("📊 ExpressoTS Container Profile Report");
-
-	const cwd = process.cwd();
-	const dockerfilePath = path.join(cwd, options.dockerfile);
-
-	if (!fs.existsSync(dockerfilePath)) {
-		console.log(
-			chalk.red(`Error: Dockerfile not found at ${dockerfilePath}`),
-		);
-		return;
-	}
-
-	const analysis = await analyzeDockerfile(dockerfilePath);
-	const result = generateProfileResult(analysis, options);
-
-	// Generate report based on format
-	if (options.format === "json") {
-		const json = JSON.stringify(result, null, 2);
-		if (options.output) {
-			fs.writeFileSync(options.output, json, "utf-8");
-			console.log(chalk.green(`✓ Report saved to ${options.output}`));
-		} else {
-			console.log(json);
-		}
-	} else if (options.format === "html") {
-		const html = generateHtmlReport(result);
-		const outputPath = options.output || "container-report.html";
-		fs.writeFileSync(outputPath, html, "utf-8");
-		console.log(chalk.green(`✓ HTML report saved to ${outputPath}`));
-	} else {
-		outputResult(result, options);
-	}
+	await report(options, "📊 ExpressoTS Container Profile Report");
 }
 
 /**
@@ -237,12 +248,12 @@ function generateProfileResult(
 	analysis: DockerfileAnalysis,
 	options: ProfileOptions,
 ): ProfileResult {
-	const issues: Issue[] = [];
+	const found: Issue[] = [];
 	const recommendations: Recommendation[] = [];
 
 	// Check for security issues
 	if (!analysis.hasNonRootUser) {
-		issues.push({
+		found.push({
 			id: "SEC001",
 			severity: "high",
 			category: "security",
@@ -259,7 +270,7 @@ function generateProfileResult(
 	}
 
 	if (!analysis.hasHealthCheck) {
-		issues.push({
+		found.push({
 			id: "PERF001",
 			severity: "medium",
 			category: "performance",
@@ -276,7 +287,7 @@ function generateProfileResult(
 	}
 
 	if (!analysis.hasMultiStage) {
-		issues.push({
+		found.push({
 			id: "SIZE001",
 			severity: "medium",
 			category: "size",
@@ -304,7 +315,7 @@ function generateProfileResult(
 		};
 		const looseCmd =
 			pm === "npm" ? "npm install" : `${pm} install (no frozen lockfile)`;
-		issues.push({
+		found.push({
 			id: "BP001",
 			severity: "low",
 			category: "best-practice",
@@ -314,7 +325,7 @@ function generateProfileResult(
 	}
 
 	if (!analysis.hasDockerignore) {
-		issues.push({
+		found.push({
 			id: "SIZE002",
 			severity: "low",
 			category: "size",
@@ -324,7 +335,7 @@ function generateProfileResult(
 	}
 
 	if (analysis.hasCurlOrWgetWithoutCleanup) {
-		issues.push({
+		found.push({
 			id: "SIZE003",
 			severity: "low",
 			category: "size",
@@ -332,6 +343,11 @@ function generateProfileResult(
 			fix: "Clean up downloaded files in the same RUN layer",
 		});
 	}
+
+	// What is left out does not count in the score
+	const issues = found.filter(({ category }) =>
+		isIncluded(category, options),
+	);
 
 	// Calculate score
 	let score = 100;
@@ -359,7 +375,9 @@ function generateProfileResult(
 			const severityOrder = { low: 0, medium: 1, high: 2, critical: 3 };
 			return severityOrder[i.severity] >= severityOrder[options.severity];
 		}),
-		recommendations,
+		recommendations: recommendations.filter(({ category }) =>
+			isIncluded(category, options),
+		),
 		metrics: {
 			baseImage: analysis.baseImage,
 			layers: analysis.layers,
@@ -374,7 +392,7 @@ function generateProfileResult(
 /**
  * Output result to console
  */
-function outputResult(result: ProfileResult, options: ProfileOptions): void {
+function outputResult(result: ProfileResult): void {
 	// Score
 	const scoreColor =
 		result.score >= 80

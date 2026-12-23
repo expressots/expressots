@@ -10,21 +10,6 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-jest.mock("../../src/containerize/generators/template-loader", () => {
-	const actual = jest.requireActual(
-		"../../src/containerize/generators/template-loader",
-	);
-	return {
-		...actual,
-		loadDockerTemplate: async (
-			_type: string,
-			_vars: unknown,
-			fallback: () => string,
-		) => ({ content: fallback(), source: "embedded" }),
-		logTemplateSource: jest.fn(),
-	};
-});
-
 import { generateDockerCompose } from "../../src/containerize/generators/docker-compose-generator";
 import type { ProjectAnalysis } from "../../src/containerize/analyzers/project-analyzer";
 

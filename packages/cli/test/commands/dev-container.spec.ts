@@ -258,6 +258,56 @@ require("fs").writeFileSync("package.docker.json", "{}");`;
 			expect(ranFirst()).toBe(false);
 		});
 
+		it.each([["dev"], ["container-dev"]])(
+			"%s -c -b runs it before every build, so a changed package is in it",
+			(command) => {
+				const lib = path.join(root, "lib-1.0.0.tgz");
+				const copy = path.join(project, ".docker-deps", "lib-1.0.0.tgz");
+				const build = () => programs.cli(project, command, "-cdb");
+				// What Compose finds when it builds.
+				programs.add(
+					"docker",
+					`if (args.includes("build") || args.includes("--build")) console.log("BUILT WITH " + require("fs").readFileSync(".docker-deps/lib-1.0.0.tgz"));`,
+				);
+				depends("dependencies", "file:../lib-1.0.0.tgz");
+				put("expressots.config.ts", "export default {};\n");
+				fs.writeFileSync(lib, "one");
+				programs.cli(project, "containerize", "docker", "development");
+				expect(build().output).toContain("BUILT WITH one");
+
+				fs.writeFileSync(lib, "two");
+				expect(dev("-cd").status).toBe(0);
+				expect(fs.readFileSync(copy, "utf8")).toBe("one");
+
+				expect(build().output).toContain("BUILT WITH two");
+			},
+		);
+
+		it.each([["dev"], ["container-dev"]])(
+			"%s -c -b says that a volume of the compose file keeps the old packages",
+			(command) => {
+				depends("dependencies", "^1.0.0");
+				const warning = 'Remove the line "- /app/node_modules"';
+				put("expressots.config.ts", "export default {};\n");
+				fs.rmSync(composeFile);
+				programs.cli(project, "containerize", "docker", "development");
+				expect(programs.cli(project, command, "-cdb").output).not.toContain(
+					warning,
+				);
+
+				fs.writeFileSync(
+					composeFile,
+					"services:\n  app:\n    volumes:\n      - ./src:/app/src\n      - /app/node_modules\n",
+				);
+				expect(programs.cli(project, command, "-cdb").output).toContain(
+					warning,
+				);
+				expect(programs.cli(project, command, "-cd").output).not.toContain(
+					warning,
+				);
+			},
+		);
+
 		it("runs no script of a project without local packages", () => {
 			depends("dependencies", "^1.0.0");
 			put("docker-setup.js", SCRIPT);
