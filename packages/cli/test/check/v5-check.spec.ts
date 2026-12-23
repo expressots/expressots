@@ -370,6 +370,7 @@ export class ReportController {
 			controllers: 1,
 			warnings: [
 				{
+					code: "EXP4002",
 					fix: expect.stringContaining("Add ReportController to"),
 					controllers: [
 						{
@@ -389,6 +390,7 @@ export class ReportController {
 			"Warning: ReportController is in no module of this application",
 		);
 		expect(text.stdout).toContain("src/report.controller.ts:");
+		expect(text.stdout).toMatch(/ {2}Fix: .+\n {2}Code: EXP4002\n/);
 	});
 
 	it("fails with EXP1001 and its chain when nothing provides a dependency", () => {

@@ -84,15 +84,15 @@ fails the check; a well-formed wrong value passes.
 `check` also reads the source files for controllers (`@controller()` and
 `defineController()`) that no module of the application lists, also in a file
 nobody imports: their routes answer 404. It names each with its file and the fix,
-under `warnings` with `--json`. The check still passes, since the project may hold
+with the code `EXP4002`, and under `warnings` with `--json`. The check still passes, since the project may hold
 another application. Test files and controllers still on v4 are left out.
 
 ### Names of generated classes
 
 A class is named after the last word: `expressots g s user-create` writes
-`CreateController`. In a v5 preview project, a name the project has already gets the
-feature in front: `g s invoice-create` then writes `InvoiceCreateController`, and
-says so. Existing classes, file names and routes stay as they are.
+`CreateController`. A name the project has already gets the feature in front:
+`g s invoice-create` then writes `InvoiceCreateController`, and says so. Existing
+classes and file names stay as they are. Events and configs keep the name you gave.
 
 ### Guidance for AI coding tools
 
