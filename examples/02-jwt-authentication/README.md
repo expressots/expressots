@@ -38,6 +38,8 @@ curl -s http://localhost:3000/api/users/me \
   -H 'Authorization: Bearer <accessToken>'
 ```
 
+Each token says what it is for in its audience (`aud`): `JwtAuthProvider` accepts only `access`, so the `refreshToken`, which lives longer, answers 401 here. This example has no route that takes a refresh token. When you add one, verify with `audience: "refresh"` there.
+
 ## Tests
 
 ```bash

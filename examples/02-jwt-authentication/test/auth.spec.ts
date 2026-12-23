@@ -67,7 +67,20 @@ describe("Authentication", () => {
             .execute();
     });
 
-    it("logs in with seeded demo user", async () => {
+    it.each([
+        ["for refreshing", "refresh"],
+        ["that does not say what it is for", ""],
+    ])("refuses a token %s", async (_case, audience) => {
+        const token = signTestToken({ id: "u1" }, audience);
+
+        await testApp.request
+            .get("/api/users/me")
+            .set("Authorization", `Bearer ${token}`)
+            .expectStatus(401)
+            .execute();
+    });
+
+    it("logs in, and only the access token signs the caller in", async () => {
         const response = await testApp.request
             .post("/api/auth/login")
             .send({
@@ -77,6 +90,15 @@ describe("Authentication", () => {
             .expectStatus(201)
             .execute();
 
-        expect(response.body.accessToken).toBeDefined();
+        for (const [token, status] of [
+            [response.body.accessToken, 200],
+            [response.body.refreshToken, 401],
+        ]) {
+            await testApp.request
+                .get("/api/users/me")
+                .set("Authorization", `Bearer ${token}`)
+                .expectStatus(status)
+                .execute();
+        }
     });
 });

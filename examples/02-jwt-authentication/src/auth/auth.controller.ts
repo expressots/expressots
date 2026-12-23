@@ -30,6 +30,7 @@ export class AuthController {
             return { error: "Invalid credentials" };
         }
 
+        // The audience says what a token is for: JwtAuthProvider accepts "access".
         const accessToken = jwt.sign(
             {
                 id: user.id,
@@ -38,10 +39,11 @@ export class AuthController {
                 permissions: user.permissions,
             },
             this.secret,
-            { expiresIn: "15m" },
+            { audience: "access", expiresIn: "15m" },
         );
 
         const refreshToken = jwt.sign({ id: user.id }, this.secret, {
+            audience: "refresh",
             expiresIn: "7d",
         });
 
