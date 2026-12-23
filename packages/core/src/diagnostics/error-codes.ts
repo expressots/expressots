@@ -151,7 +151,7 @@ export const frameworkErrorCodes = {
   EXP4002: {
     title: "Controller is in no module",
     summary:
-      "A class decorated with @controller was loaded, and none of the modules given to configContainer() lists it.",
+      "A class decorated with @controller is listed by none of the modules given to configContainer(), or to createApp() in v5.",
   },
   EXP4003: {
     title: "Application did not start",

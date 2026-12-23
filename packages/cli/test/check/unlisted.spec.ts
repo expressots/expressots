@@ -112,11 +112,11 @@ describe("unlistedControllers", () => {
 	});
 
 	it.each([
+		"src/a/create.ts",
 		`${cwd}/src/a/create.ts`,
-		// Bun, and Node in an ES module.
-		`    at ${cwd}/src/a/create.ts`,
-		`    at file://${cwd}/src/a/create.ts`,
-	])("reads the file of a stack frame: %s", (file) => {
+		// An ES module's: part of a URL.
+		`${cwd}/src/%61/create.ts`,
+	])("reads the file describe() gives: %s", (file) => {
 		const listed = {
 			names: ["CreateController"],
 			files: [{ name: "CreateController", file }],
@@ -162,6 +162,7 @@ describe("unlistedWarning", () => {
 		expect(unlistedWarning([])).toBeUndefined();
 		const controllers = [{ name: "Report", file: "src/r.ts", line: 3 }];
 		expect(unlistedWarning(controllers)).toEqual({
+			code: "EXP4002",
 			summary:
 				"Report is in no module of this application, so its routes answer 404.",
 			why: expect.stringContaining("not a failure"),

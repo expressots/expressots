@@ -22,6 +22,7 @@ import {
 	validateAndPrepareFile,
 	writeTemplate,
 } from "./command-utils";
+import { freeName } from "./free-name";
 import { addControllerToModule } from "../../utils/add-controller-to-module";
 import { addModuleToContainerByPath } from "../../utils/add-module-to-container";
 import { ExpressoConfig } from "@expressots/shared";
@@ -32,6 +33,34 @@ import { ExpressoConfig } from "@expressots/shared";
 type V4Options = {
 	event?: string;
 	priority?: number;
+};
+
+const dtoNames = (name: string): Array<string> => [
+	`${name}RequestSchema`,
+	`${name}RequestDTO`,
+	`I${name}RequestDTO`,
+	`I${name}ResponseDTO`,
+];
+
+/**
+ * What a schematic declares for a name. Modules, events and configs are left
+ * out: others refer to them by the name that was asked for.
+ */
+const DECLARES: Record<string, (name: string) => Array<string>> = {
+	service: (name) => [
+		`${name}Controller`,
+		`${name}UseCase`,
+		...dtoNames(name),
+	],
+	controller: (name) => [`${name}Controller`],
+	usecase: (name) => [`${name}UseCase`],
+	dto: dtoNames,
+	provider: (name) => [`${name}Provider`],
+	entity: (name) => [`${name}Entity`],
+	middleware: (name) => [`${name}Middleware`],
+	interceptor: (name) => [`${name}Interceptor`],
+	handler: (name) => [`${name}Handler`],
+	guard: (name) => [`${name}Guard`],
 };
 
 /**
@@ -58,51 +87,54 @@ export async function opinionatedProcess(
 		method,
 		expressoConfig,
 	});
+	const prepare = (part: string): Promise<FileOutput> =>
+		validateAndPrepareFile({
+			schematic: part,
+			target,
+			method,
+			expressoConfig,
+		});
+	// The files of a service share one name, so all are known before the
+	// first is written.
+	const [u, d] =
+		schematic === "service"
+			? [await prepare("usecase"), await prepare("dto")]
+			: [f, f];
+	const className = freeName(
+		schematic,
+		f,
+		expressoConfig.sourceRoot,
+		[f, u, d].map((one) => one.outputPath),
+		DECLARES[schematic] ?? (() => []),
+	);
 	switch (schematic) {
 		case "service": {
 			await generateControllerService(
 				f.outputPath,
-				f.className,
+				className,
 				f.path,
 				method,
 				f.file,
 			);
 
-			const u = await validateAndPrepareFile({
-				schematic: "usecase",
-				target,
-				method,
-				expressoConfig,
-			});
 			await generateUseCaseService(
 				u.outputPath,
-				u.className,
+				className,
 				method,
 				u.moduleName,
 				u.path,
 				u.fileName,
 			);
 
-			const d = await validateAndPrepareFile({
-				schematic: "dto",
-				target,
-				method,
-				expressoConfig,
-			});
-			await generateDTO(d.outputPath, d.className, d.moduleName, d.path);
+			await generateDTO(d.outputPath, className, d.moduleName, d.path);
 
-			const m = await validateAndPrepareFile({
-				schematic: "module",
-				target,
-				method,
-				expressoConfig,
-			});
+			const m = await prepare("module");
 
 			let moduleFile = m.file;
 			if (pathStyle === PathStyle.Sugar) {
 				moduleFile = await generateModuleServiceSugarPath(
 					f.outputPath,
-					m.className,
+					className,
 					m.moduleName,
 					m.path,
 					m.folderToScaffold,
@@ -110,14 +142,14 @@ export async function opinionatedProcess(
 			} else if (pathStyle === PathStyle.Nested) {
 				moduleFile = await generateModuleServiceNestedPath(
 					f.outputPath,
-					m.className,
+					className,
 					m.path,
 					m.folderToScaffold,
 				);
 			} else if (pathStyle === PathStyle.Single) {
 				moduleFile = await generateModuleServiceSinglePath(
 					f.outputPath,
-					m.className,
+					className,
 					m.moduleName,
 					m.path,
 					m.file,
@@ -134,7 +166,7 @@ export async function opinionatedProcess(
 		case "usecase":
 			await generateUseCase(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 				f.fileName,
@@ -144,7 +176,7 @@ export async function opinionatedProcess(
 		case "controller":
 			await generateController(
 				f.outputPath,
-				f.className,
+				className,
 				f.path,
 				method,
 				f.file,
@@ -152,73 +184,63 @@ export async function opinionatedProcess(
 			await printGenerateSuccess(schematic, f.file);
 			break;
 		case "dto":
-			await generateDTO(f.outputPath, f.className, f.moduleName, f.path);
+			await generateDTO(f.outputPath, className, f.moduleName, f.path);
 			await printGenerateSuccess(schematic, f.file);
 			break;
 		case "provider":
 			await generateProvider(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 			);
 			await printGenerateSuccess(schematic, f.file);
 			break;
 		case "entity":
-			await generateEntity(
-				f.outputPath,
-				f.className,
-				f.moduleName,
-				f.path,
-			);
+			await generateEntity(f.outputPath, className, f.moduleName, f.path);
 			await printGenerateSuccess(schematic, f.file);
 			break;
 		case "middleware":
 			await generateMiddleware(
 				f.outputPath,
-				f.className,
+				className,
 				f.moduleName,
 				f.path,
 			);
 			await printGenerateSuccess(schematic, f.file);
 			break;
 		case "module":
-			await generateModule(
-				f.outputPath,
-				f.className,
-				f.moduleName,
-				f.path,
-			);
+			await generateModule(f.outputPath, className, f.moduleName, f.path);
 			await printGenerateSuccess(schematic, f.file);
 			break;
 		// NEW v4.0 schematics
 		case "interceptor":
 			await generateInterceptor(
 				f.outputPath,
-				f.className,
+				className,
 				v4Options.priority ?? 10,
 			);
 			await printGenerateSuccess("interceptor", f.file);
 			break;
 		case "event":
-			await generateEvent(f.outputPath, f.className);
+			await generateEvent(f.outputPath, className);
 			await printGenerateSuccess("event", f.file);
 			break;
 		case "handler":
 			await generateHandler(
 				f.outputPath,
-				f.className,
+				className,
 				v4Options.event ?? "MyEvent",
 				v4Options.priority ?? 10,
 			);
 			await printGenerateSuccess("handler", f.file);
 			break;
 		case "guard":
-			await generateGuard(f.outputPath, f.className);
+			await generateGuard(f.outputPath, className);
 			await printGenerateSuccess("guard", f.file);
 			break;
 		case "config":
-			await generateConfig(f.outputPath, f.className, f.moduleName);
+			await generateConfig(f.outputPath, className, f.moduleName);
 			await printGenerateSuccess("config", f.file);
 			break;
 	}

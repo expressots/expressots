@@ -31,6 +31,8 @@ export interface SourceController {
 
 /** What `check` reports without failing. */
 export interface CheckWarning {
+	/** As in the list of framework errors, where the warning has one. */
+	code?: "EXP4002";
 	summary: string;
 	why: string;
 	fix: string;
@@ -180,21 +182,15 @@ export function findControllers(
 	);
 }
 
-/** One spelling for a file, from a stack frame or from the disk. */
+/** One spelling for a file, from `describe()` or from the disk. */
 function fileKey(cwd: string, file: string): string {
 	let path = file;
 	try {
-		// An ES module's frame is a URL.
+		// From an ES module's frame, a URL: a space in it is %20.
 		path = decodeURIComponent(file);
 	} catch {
 		// A name with a bare % in it: as it is.
 	}
-	// A frame without a function's name comes with its "at" (Bun, and Node
-	// for an ES module).
-	path = path
-		.replace(/^\s*at (async )?/, "")
-		.replace(/^file:\/\//, "")
-		.replace(/^\/([A-Za-z]:)/, "$1");
 	return (isAbsolute(path) ? path : resolve(cwd, path)).replace(/\\/g, "/");
 }
 
@@ -239,6 +235,7 @@ export function unlistedWarning(
 	const names = controllers.map((one) => one.name).join(", ");
 	const isOne = controllers.length === 1;
 	return {
+		code: "EXP4002",
 		summary: `${names} ${isOne ? "is" : "are"} in no module of this application, so ${isOne ? "its" : "their"} routes answer 404.`,
 		why: "A warning, not a failure: the project may hold another application that lists what this one does not.",
 		fix: `Add ${isOne ? names : "each"} to a createModule([...]), and that module to createApp([...]).`,
