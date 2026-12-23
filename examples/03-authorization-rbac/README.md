@@ -43,6 +43,10 @@ curl -s http://localhost:3000/api/documents \
   -H 'Authorization: Bearer <accessToken>'
 ```
 
+A login answers 200 with an `accessToken` that lasts 15 minutes. A wrong password answers 401, and so does an address without an account: the same answer, after the same work, so that a login does not tell who has an account. A body without an `email` or a `password` answers 400, before the application looks for a user.
+
+The token says what it is for in its audience (`aud`), and `JwtAuthProvider` accepts only `access`. When you sign a token for something else, such as a password reset, give it another audience: it then answers 401 here.
+
 ## Tests
 
 ```bash
