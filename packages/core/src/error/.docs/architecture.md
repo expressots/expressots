@@ -95,10 +95,8 @@ filterMetadata.forEach(({ exceptionTypes, filter }) => {
     ? container.get(filter)
     : new filter();
 
-  // 3. Register filters for each exception type
-  exceptionTypes.forEach((type) => {
-    registry.registerFilter(type, filterInstance);
-  });
+  // 3. Add the filter under each exception type, with the application's
+  //    filters or, for one of the framework's own, with the framework's
 });
 ```
 
@@ -108,31 +106,24 @@ The registry uses inheritance-aware matching:
 
 ```typescript
 getFilters(exception: Error): IExceptionFilter[] {
-  const filters: IExceptionFilter[] = [];
-
-  // Walk up prototype chain
-  let currentType = exception.constructor;
-  while (currentType) {
-    if (this.filters.has(currentType)) {
-      filters.push(...this.filters.get(currentType));
-    }
-    currentType = Object.getPrototypeOf(currentType);
-  }
-
-  // Add global catch-all filters (Error base class)
-  if (this.filters.has(Error)) {
-    filters.push(...this.filters.get(Error));
-  }
-
-  return filters;
+  const found: IExceptionFilter[] = [];
+  // Each walks up the error's class and its parents, then takes the
+  // filters that catch everything (`Error`).
+  collect(this.filters, exception, found); // the application's
+  collect(this.builtInFilters, exception, found); // the framework's
+  return found;
 }
 ```
 
-**Matching Priority:**
+**Matching Priority:** the application's filters, then the framework's. Within
+each of the two:
 
 1. Exact type match (highest priority)
 2. Parent type match (inheritance)
 3. Global catch-all (Error base class)
+
+So an application's `@Catch()` is asked before the framework's filter for
+`AppError`, though that one names a closer type.
 
 **Example:**
 
@@ -149,6 +140,7 @@ class GlobalErrorFilter extends BaseExceptionFilter {}
 // ConnectionError thrown:
 // 1. DatabaseErrorFilter (parent type match)
 // 2. GlobalErrorFilter (catch-all)
+// 3. The framework's AppErrorFilter, then its GlobalExceptionFilter
 ```
 
 ## Filter Execution Pipeline
@@ -171,7 +163,7 @@ ExceptionHandlerMiddleware.handle()
     │   └─ Controller-level filters
     │
     ├─► Get Exception-Type Filters
-    │   └─ From ExceptionFilterRegistry
+    │   └─ From ExceptionFilterRegistry: the application's, then the framework's
     │
     ├─► Combine Filters
     │   └─ Route filters + Exception-type filters
@@ -189,7 +181,16 @@ part. Within each step the closest type goes first.
 
 1. **Method-level filters** (from `@UseFilters()` on method)
 2. **Controller-level filters** (from `@UseFilters()` on controller)
-3. **Exception-type filters** (from `@Catch()` decorator)
+3. **The application's global filters** (from `@Catch()` decorator)
+4. **The framework's filters**
+
+The first filter that sends a response ends the chain. One that sends nothing,
+or throws (the error is logged), leaves the error to the next.
+
+A filter that a `@UseFilters()` names belongs to that route. `@Catch()` declares
+it globally too, but on other routes it is asked in step 3 only for errors the
+framework has no filter for. For `Error` (`@Catch()`), `AppError`,
+`NotFoundError` and `ValidationErrorClass` it comes after the framework's.
 
 **Example:**
 
@@ -205,14 +206,15 @@ export class UserController {
 }
 
 @Catch(AppError)
-class AppErrorFilter extends BaseExceptionFilter {} // Executes last
+class MyAppErrorFilter extends BaseExceptionFilter {} // Executes third
 ```
 
 **Execution Order:**
 
 1. `MethodFilter`
 2. `ControllerFilter`
-3. `AppErrorFilter`
+3. `MyAppErrorFilter`
+4. The framework's `AppErrorFilter`
 
 ### Filter Execution Logic
 
@@ -332,7 +334,7 @@ filterMetadata.forEach(({ exceptionTypes, filter }) => {
     : new filter();
 
   exceptionTypes.forEach((type) => {
-    registry.registerFilter(type, instance);
+    // Kept under the type, apart from the framework's own filters
   });
 });
 ```
@@ -378,12 +380,15 @@ class DatabaseErrorFilter extends BaseExceptionFilter {}
 
 ### ADR-003: Filter Execution Order
 
-**Decision:** Execute filters in order: method → controller → global.
+**Decision:** Execute filters in order: method → controller → the application's
+global filters → the framework's.
 
 **Rationale:**
 
 - Most specific filters execute first
 - Allows method-level overrides
+- An application's `@Catch()` or `@Catch(AppError)` is asked at all: the
+  framework's filters always send a response, so nothing after them is
 - Predictable behavior
 
 ### ADR-004: RFC 7807 Problem Details
@@ -459,6 +464,8 @@ Register filters programmatically:
 const registry = container.get(ExceptionFilterRegistry);
 registry.registerFilter([CustomError], new CustomErrorFilter());
 ```
+
+A filter registered this way counts as one of the application's.
 
 ### Custom Error Context
 

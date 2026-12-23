@@ -91,6 +91,11 @@ a `Fix:` line above it. Development warnings are off in production and with
 - Throw `new AppError(message, status)` for a failure you expect: its message
   is sent as `detail`. Any other error is answered with 500 and logged; its
   message is sent only outside production.
+- `setErrorHandler({ enableExceptionFilters: true })` asks filter classes, in
+  this order (4.6+): `@UseFilters(F)` of the method, of the controller, the
+  application's `@Catch(ErrorClass)` classes, then the framework's. `@Catch()`
+  gets every error, a guard's 401 and 403 included. A filter that sends nothing
+  leaves the answer to the framework: write an error tracker that way.
 - With no error handler registered, the same document is sent outside
   production only. Production then answers with Express's HTML page.
 - An application built with `micro()` has no decorators. There it is
