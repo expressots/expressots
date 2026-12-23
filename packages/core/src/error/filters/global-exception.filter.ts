@@ -1,13 +1,14 @@
 import { StatusCode } from "../status-code.js";
 import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
-import { Catch } from "../exception-filter-decorators.js";
+import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 import { errorTypeUri } from "../error-type.js";
 
 /**
  * Global exception filter that catches all unhandled exceptions.
  * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [GlobalExceptionFilter] })`.
  */
+@BuiltInFilter
 @Catch()
 export class GlobalExceptionFilter extends BaseExceptionFilter {
   catch(exception: Error, context: ExceptionContext): void {

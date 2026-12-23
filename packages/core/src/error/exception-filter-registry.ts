@@ -6,9 +6,15 @@ import type {
   ExceptionFilterMetadata,
   ErrorConstructor,
 } from "./exception-filter.interface.js";
-import { EXCEPTION_FILTER_METADATA_KEY } from "./exception-filter-constants.js";
+import {
+  EXCEPTION_FILTER_METADATA_KEY,
+  FILTER_MARK,
+} from "./exception-filter-constants.js";
 
 type ExceptionConstructor = ErrorConstructor;
+
+/** Filters by the error class they name, in the order they were added. */
+type FiltersByType = Map<ExceptionConstructor, Array<IExceptionFilter>>;
 
 /**
  * Helper to check if a value is a constructor function
@@ -21,13 +27,58 @@ function isConstructor(value: unknown): value is ExceptionConstructor {
   );
 }
 
+function add(
+  filters: FiltersByType,
+  type: ExceptionConstructor,
+  filter: IExceptionFilter,
+): void {
+  const known = filters.get(type);
+  if (known) known.push(filter);
+  else filters.set(type, [filter]);
+}
+
+/**
+ * Append the filters that fit an error to `found`, each once: those of
+ * its own class, then of each parent, then those that catch everything.
+ */
+function collect(
+  filters: FiltersByType,
+  exception: Error,
+  found: Array<IExceptionFilter>,
+): void {
+  let type: unknown = exception.constructor;
+  while (type !== Error && isConstructor(type)) {
+    append(filters.get(type), found);
+    type = Object.getPrototypeOf(type);
+  }
+  append(filters.get(Error), found);
+}
+
+function append(
+  filters: Array<IExceptionFilter> | undefined,
+  found: Array<IExceptionFilter>,
+): void {
+  if (!filters) return;
+  for (const filter of filters) {
+    if (!found.includes(filter)) found.push(filter);
+  }
+}
+
 /**
  * Registry for managing exception filters with automatic discovery
  * Supports exception type inheritance matching
+ *
+ * The application's filters are asked before the framework's, whichever
+ * names the closer type. A filter that a `@UseFilters()` names belongs to
+ * its route: elsewhere it is asked before the framework only for errors
+ * the framework has no filter for.
  */
 @injectable()
 export class ExceptionFilterRegistry {
-  private filters = new Map<ExceptionConstructor, Array<IExceptionFilter>>();
+  /** The application's, asked first. */
+  private filters: FiltersByType = new Map();
+  /** The framework's, asked last. */
+  private builtInFilters: FiltersByType = new Map();
   private initialized = false;
 
   constructor(
@@ -74,12 +125,19 @@ export class ExceptionFilterRegistry {
             }
           }
 
-          // Register filter for each exception type
+          const builtIn = Reflect.hasOwnMetadata(FILTER_MARK.builtIn, filter);
+          const onRoute = Reflect.hasOwnMetadata(FILTER_MARK.onRoute, filter);
+
+          // The framework's filters were declared first, when this package
+          // was loaded, so their types are known by now.
           exceptionTypes.forEach((exceptionType) => {
-            if (!this.filters.has(exceptionType)) {
-              this.filters.set(exceptionType, []);
-            }
-            this.filters.get(exceptionType)!.push(filterInstance);
+            const last =
+              builtIn || (onRoute && this.builtInFilters.has(exceptionType));
+            add(
+              last ? this.builtInFilters : this.filters,
+              exceptionType,
+              filterInstance,
+            );
           });
         } catch (error) {
           this.logger.warn(
@@ -99,63 +157,23 @@ export class ExceptionFilterRegistry {
   }
 
   /**
-   * Get filters for a specific exception type
-   * Supports inheritance - filters for parent types will handle child exceptions
+   * Get the filters for an error, in the order they are asked: the
+   * application's, then the framework's. Within each the closest type goes
+   * first, since a filter for a parent class handles its children too.
    * @param exception - The exception instance
    * @returns Array of matching exception filters
    */
   getFilters(exception: Error): Array<IExceptionFilter> {
-    const filters: Array<IExceptionFilter> = [];
-    const visitedTypes = new Set<ExceptionConstructor>();
-
-    // Walk up the prototype chain to find matching filters
-    let currentType: ExceptionConstructor | null = null;
-
-    // Start with the exception's constructor
-    if (isConstructor(exception.constructor)) {
-      currentType = exception.constructor as ExceptionConstructor;
-    }
-
-    while (
-      currentType &&
-      isConstructor(currentType) &&
-      !visitedTypes.has(currentType)
-    ) {
-      visitedTypes.add(currentType);
-
-      if (this.filters.has(currentType)) {
-        filters.push(...this.filters.get(currentType)!);
-      }
-
-      // Move to parent class
-      const parent = Object.getPrototypeOf(currentType);
-      if (isConstructor(parent)) {
-        currentType = parent as ExceptionConstructor;
-      } else {
-        currentType = null;
-      }
-    }
-
-    // Add global catch-all filters (Error base class)
-    if (isConstructor(Error)) {
-      const ErrorConstructor = Error as ExceptionConstructor;
-      if (this.filters.has(ErrorConstructor)) {
-        const globalFilters = this.filters.get(ErrorConstructor)!;
-        // Only add if not already included
-        globalFilters.forEach((filter) => {
-          if (!filters.includes(filter)) {
-            filters.push(filter);
-          }
-        });
-      }
-    }
-
-    return filters;
+    const found: Array<IExceptionFilter> = [];
+    if (this.filters.size > 0) collect(this.filters, exception, found);
+    collect(this.builtInFilters, exception, found);
+    return found;
   }
 
   /**
    * Manually register a filter for specific exception types
-   * Useful for programmatic registration
+   * Useful for programmatic registration. It is asked before the
+   * framework's filters, on every route.
    * @param exceptionTypes - Exception types to register for
    * @param filter - Filter instance
    */
@@ -163,12 +181,9 @@ export class ExceptionFilterRegistry {
     exceptionTypes: Array<ErrorConstructor>,
     filter: IExceptionFilter,
   ): void {
-    exceptionTypes.forEach((exceptionType) => {
-      if (!this.filters.has(exceptionType)) {
-        this.filters.set(exceptionType, []);
-      }
-      this.filters.get(exceptionType)!.push(filter);
-    });
+    for (const exceptionType of exceptionTypes) {
+      add(this.filters, exceptionType, filter);
+    }
   }
 
   /**
@@ -176,6 +191,7 @@ export class ExceptionFilterRegistry {
    */
   clear(): void {
     this.filters.clear();
+    this.builtInFilters.clear();
     this.initialized = false;
   }
 }

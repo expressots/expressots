@@ -1,12 +1,13 @@
 import { AppError, type ProblemDetails } from "../app-error.js";
 import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
-import { Catch } from "../exception-filter-decorators.js";
+import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 
 /**
  * Built-in exception filter for AppError instances.
  * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [AppErrorFilter] })`.
  */
+@BuiltInFilter
 @Catch(AppError)
 export class AppErrorFilter extends BaseExceptionFilter {
   catch(exception: AppError, context: ExceptionContext): void {

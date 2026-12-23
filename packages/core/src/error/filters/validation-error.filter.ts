@@ -1,7 +1,7 @@
 import { StatusCode } from "../status-code.js";
 import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
-import { Catch } from "../exception-filter-decorators.js";
+import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 import { ValidationError } from "../validation.error.js";
 import { errorTypeUri } from "../error-type.js";
 
@@ -9,6 +9,7 @@ import { errorTypeUri } from "../error-type.js";
  * Built-in exception filter for ValidationError instances.
  * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [ValidationErrorFilter] })`.
  */
+@BuiltInFilter
 @Catch(ValidationError)
 export class ValidationErrorFilter extends BaseExceptionFilter {
   catch(exception: ValidationError, context: ExceptionContext): void {

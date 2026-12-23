@@ -1,5 +1,8 @@
 import "reflect-metadata";
-import { EXCEPTION_FILTER_METADATA_KEY } from "./exception-filter-constants.js";
+import {
+  EXCEPTION_FILTER_METADATA_KEY,
+  FILTER_MARK,
+} from "./exception-filter-constants.js";
 import type {
   IExceptionFilter,
   ExceptionFilterMetadata,
@@ -40,9 +43,8 @@ import type {
  * - Supports inheritance matching (parent filters handle child exceptions)
  *
  * **Exception Matching**
- * - Exact type match (highest priority)
- * - Parent type match (inheritance)
- * - Global catch-all (Error base class)
+ * - Filters of the application are asked before the framework's
+ * - Within each: exact type, then parent types, then catch-all (`Error`)
  *
  * @see {@link ExceptionFilterRegistry} for auto-discovery mechanism
  * @see {@link UseFilters} for applying filters to routes
@@ -109,12 +111,25 @@ export function Catch(
 }
 
 /**
+ * Marks a filter as the framework's own: it is asked after the filters of
+ * the application.
+ * @internal
+ */
+export function BuiltInFilter(target: NewableFunction): void {
+  Reflect.defineMetadata(FILTER_MARK.builtIn, true, target);
+}
+
+/**
  * Decorator to apply exception filters at controller or method level.
  *
  * On a route a filter answers the errors its `@Catch()` names, subclasses
  * included, and no others: a guard's refusal (an `AppError`, 401 or 403)
  * is answered by the framework unless a filter names it. `@Catch()` with
  * nothing named answers every error, and so does a class with no `@Catch()`.
+ *
+ * A filter named here is not one for the whole application: on other
+ * routes, `@Catch()` and the framework's error classes stay with the
+ * framework's filters.
  *
  * @layer public
  * @audience application-developers
@@ -175,6 +190,12 @@ export function UseFilters(
     target: any,
     propertyKey?: string | symbol,
   ) => {
+    for (const filter of filters) {
+      if (typeof filter === "function") {
+        Reflect.defineMetadata(FILTER_MARK.onRoute, true, filter);
+      }
+    }
+
     if (propertyKey) {
       // Method-level filter
       const existingFilters =

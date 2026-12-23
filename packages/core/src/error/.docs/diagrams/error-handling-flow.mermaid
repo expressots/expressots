@@ -16,7 +16,7 @@ flowchart TD
     AddControllerFilters --> GetExceptionFilters[Get Exception-Type Filters]
     
     GetExceptionFilters --> Registry[ExceptionFilterRegistry.getFilters]
-    Registry --> WalkChain[Walk Exception<br/>Prototype Chain]
+    Registry --> WalkChain[Walk Exception Prototype Chain<br/>Application's filters, then the framework's]
     WalkChain --> ExactMatch{Exact Type<br/>Match?}
     ExactMatch -->|Yes| AddExactFilters[Add Exact Filters]
     ExactMatch -->|No| ParentMatch{Parent Type<br/>Match?}

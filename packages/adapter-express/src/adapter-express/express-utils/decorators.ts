@@ -1,6 +1,12 @@
 import "reflect-metadata";
 
-import { inject, injectable, decorate, getGlobalUploadConfig } from "@expressots/core";
+import {
+  inject,
+  injectable,
+  decorate,
+  getGlobalUploadConfig,
+  registerOnce,
+} from "@expressots/core";
 import {
   TYPE,
   METADATA_KEY,
@@ -38,6 +44,8 @@ export const injectHttpContext: ParameterDecorator & PropertyDecorator = inject(
  */
 export function controller(path: string, ...middleware: Array<Middleware>) {
   return (target: NewableFunction): void => {
+    registerOnce(target, "@controller()");
+
     // Check for version metadata on the controller class
     const controllerVersion = Reflect.getOwnMetadata(METADATA_KEY.version, target) as
       string | number | undefined;

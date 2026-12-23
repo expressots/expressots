@@ -237,14 +237,20 @@ export class ValidationErrorFilter extends BaseExceptionFilter {
 
 ### Global Catch-All Filter
 
+It is asked for every error, before the framework's filters. One that sends no
+response leaves the answer to the framework:
+
 ```typescript
 @Catch() // No types = catch all exceptions
-export class GlobalExceptionFilter extends BaseExceptionFilter {
+export class ErrorTrackerFilter extends BaseExceptionFilter {
   catch(exception: Error, context: ExceptionContext): void {
-    // Handle all unhandled exceptions
+    errorTracker.capture(exception, { path: context.request.path });
   }
 }
 ```
+
+One that answers also answers a guard's 401 and 403, which are `AppError`s. Send
+`exception.statusCode` for those, or `return` and let the framework answer them.
 
 ### Applying Filters to Routes
 
@@ -285,7 +291,11 @@ then to the framework. `@Catch()` with nothing named, and a class with no
 
 1. Method-level filters
 2. Controller-level filters
-3. Global filters (from registry)
+3. The application's global filters (`@Catch()`)
+4. The framework's filters
+
+A filter named in `@UseFilters()` is not one for the whole application: on other
+routes it does not answer errors that the framework has a filter for.
 
 ## HTTP Status Codes
 
@@ -475,7 +485,8 @@ export class CorrelationErrorFilter extends BaseExceptionFilter {
 
 1. Method-level filters
 2. Controller-level filters
-3. Global filters (from registry)
+3. The application's global filters (`@Catch()`)
+4. The framework's filters
 
 **Solution:** Use `context.response.headersSent` to prevent duplicate responses:
 

@@ -12,6 +12,7 @@ import {
   describeCheckFailure,
   isCheckRun,
   reportCheckResult,
+  reportEscapedError,
   resetCheckReport,
 } from "./check-run";
 
@@ -176,5 +177,31 @@ describe("reportCheckResult", () => {
     );
 
     expect(() => reportCheckResult({ ok: true })).not.toThrow();
+  });
+});
+
+describe("reportEscapedError", () => {
+  it("records a framework error, with its code and its fix", () => {
+    const file = path.join(dir, "result.json");
+    process.env.EXPRESSOTS_CHECK_RESULT = file;
+
+    reportEscapedError(
+      new FrameworkError("X is registered twice.", "EXP4009", {
+        fix: "remove @provide(X).",
+      }),
+    );
+
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toMatchObject({
+      ok: false,
+      error: { code: "EXP4009", fix: "remove @provide(X)." },
+    });
+  });
+
+  it("leaves any other error to what the process prints", () => {
+    process.env.EXPRESSOTS_CHECK_RESULT = path.join(dir, "result.json");
+
+    reportEscapedError(new TypeError("x is not a function"));
+
+    expect(fs.readdirSync(dir)).toEqual([]);
   });
 });
