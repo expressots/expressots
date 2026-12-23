@@ -23,7 +23,13 @@ import {
 	type WiringResult,
 } from "../../utils/v5-wiring";
 import { eventClass } from "./event-class";
-import { freeName, keepsName, planFiles, readProject } from "./free-name";
+import {
+	freeName,
+	keepsName,
+	planFiles,
+	readProject,
+	v5Answer,
+} from "./free-name";
 import {
 	FileOutput,
 	getFileNameWithoutExtension,
@@ -273,12 +279,20 @@ async function generateService(
 				),
 			);
 			const [first] = files;
+			const writes = files.map((one) => one.outputPath);
+			const route = routeOf(first.path, first.file);
 			const names = [
 				freeName(project, {
 					out: first,
-					writes: files.map((one) => one.outputPath),
+					writes,
 					declares: declaredBy("service"),
 				}),
+				v5Answer(
+					project,
+					shape.decorator,
+					`/${route}${shape.hasParams ? "/:id" : ""}`,
+					writes,
+				),
 			];
 			// The module: the feature's own, created on first use.
 			// A feature folder that has one module already keeps it.
@@ -418,7 +432,17 @@ export async function v5Process(
 				declares: declaredBy(schematic),
 				imports: event ? ["EventHandler", event.name] : [],
 			});
-			return { files: [file], names: [named] };
+			const names = [named];
+			if (schematic === "controller")
+				names.push(
+					v5Answer(
+						project,
+						routeShape(method).decorator,
+						`/${routeOf(file.path, file.file)}`,
+						[file.outputPath],
+					),
+				);
+			return { files: [file], names };
 		},
 		config.sourceRoot,
 	);

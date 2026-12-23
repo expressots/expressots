@@ -14,7 +14,8 @@ const IMAGE = "my app; $(touch injected) & co";
 let root: string;
 let programs: StandIns;
 
-const profile = () => programs.cli(root, "profile", "image", IMAGE).output;
+const profile = (...options: string[]) =>
+	programs.cli(root, "profile", "image", IMAGE, ...options).output;
 
 beforeEach(() => {
 	root = fs.mkdtempSync(path.join(os.tmpdir(), "ex-cli-image-"));
@@ -75,6 +76,19 @@ it("works without trivy", () => {
 	programs.add("docker", `console.log("1024 2026-01-02 linux amd64");`);
 
 	expect(profile()).toContain("No vulnerabilities found");
+});
+
+it("runs no trivy with --include-security=false, and has no size with --include-size=false", () => {
+	programs.add("docker", `console.log("1024 2026-01-02 linux amd64");`);
+	programs.add("trivy", `console.log("{}");`);
+
+	const output = profile("--include-security=false", "--include-size=false");
+
+	expect(output).toContain("OS/Arch: linux/amd64");
+	expect(output).not.toMatch(/vulnerabilit|Size:/i);
+	expect(programs.calls().map(({ program }) => program)).not.toContain(
+		"trivy",
+	);
 });
 
 it("names the image when docker does not know it", () => {

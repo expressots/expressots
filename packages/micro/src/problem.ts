@@ -120,11 +120,11 @@ export function statusTitle(status: number): string {
  */
 export class HttpError extends Error {
   /** HTTP status of the response, from 400 to 599. */
-  readonly status: number;
+  declare readonly status: number;
   /** A code for the problem, sent as `errorCode`. */
-  readonly errorCode?: string;
+  declare readonly errorCode?: string;
   /** More about the problem, sent as `details`. */
-  readonly details?: Record<string, unknown>;
+  declare readonly details?: Record<string, unknown>;
 
   constructor(
     status: number,
@@ -140,6 +140,7 @@ export class HttpError extends Error {
 }
 
 interface ErrorLike {
+  constructor?: { name?: unknown };
   name?: unknown;
   message?: unknown;
   status?: unknown;
@@ -158,39 +159,6 @@ function isErrorStatus(value: unknown): value is number {
 }
 
 /**
- * Whether the error is core's `AppError`. Checked by shape and name, since
- * importing core would bring its whole stack into a Worker.
- */
-function isAppError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    (error as { constructor?: { name?: unknown } }).constructor?.name === "AppError" &&
-    isErrorStatus((error as ErrorLike).statusCode)
-  );
-}
-
-/** The status an error asks for, and 500 for an error that asks for none. */
-export function statusOfError(error: unknown): number {
-  const like = (error ?? {}) as ErrorLike;
-  if (isErrorStatus(like.status)) return like.status;
-  if (isErrorStatus(like.statusCode)) return like.statusCode;
-  return 500;
-}
-
-function isMeantForClient(error: unknown, status: number): boolean {
-  if (error instanceof HttpError || isAppError(error)) return true;
-  const like = (error ?? {}) as ErrorLike;
-  const carriesStatus = isErrorStatus(like.status) || isErrorStatus(like.statusCode);
-  return carriesStatus && status < 500 && like.expose !== false;
-}
-
-function frameworkCodeOf(error: unknown): string | undefined {
-  const code = (error as ErrorLike | null)?.code;
-  return typeof code === "string" && /^EXP\d{4}$/.test(code) ? code : undefined;
-}
-
-/**
  * Build the problem document for an error, as core's `problemFromError`
  * does: the error's own status, the status's title, the message when it
  * was meant for the client, and `EXP2002` for an error nobody planned for.
@@ -199,16 +167,22 @@ export function problemFromError(
   error: unknown,
   options: { instance?: string; exposeUnexpected?: boolean } = {},
 ): ProblemDocument {
-  const status = statusOfError(error);
-  const meantForClient = isMeantForClient(error, status);
   const like = (error ?? {}) as ErrorLike;
+  // The status an error asks for, and 500 for an error that asks for none,
+  // which is below 500 only when the error carries it.
+  const status = [like.status, like.statusCode].find(isErrorStatus) ?? 500;
+  // Core's `AppError`, told by shape and name, since importing core would
+  // bring its whole stack into a Worker.
+  const appError = like.constructor?.name === "AppError" && isErrorStatus(like.statusCode);
+  const meantForClient =
+    error instanceof HttpError || appError || (status < 500 && like.expose !== false);
   // Only an error's message is ever sent. A thrown value that is not an
   // error, such as a string, is not echoed back, even outside production.
   const message = typeof like.message === "string" ? like.message : "";
 
   const problem: ProblemDocument = {
     type:
-      typeof like.type === "string" && isAppError(error)
+      appError && typeof like.type === "string"
         ? like.type
         : meantForClient
           ? errorTypeUriForStatus(status)
@@ -221,18 +195,15 @@ export function problemFromError(
     meantForClient || (options.exposeUnexpected && message) ? message : UNEXPECTED_ERROR;
   if (detail) problem.detail = detail;
 
-  const instance =
-    isAppError(error) && typeof like.instance === "string" ? like.instance : options.instance;
+  const instance = appError && typeof like.instance === "string" ? like.instance : options.instance;
   if (instance) problem.instance = instance;
 
+  const { code } = like;
   const ownCode =
-    (meantForClient && typeof like.errorCode === "string" ? like.errorCode : undefined) ??
-    frameworkCodeOf(error);
-  if (ownCode) {
-    problem.errorCode = ownCode;
-  } else if (!meantForClient) {
-    problem.errorCode = "EXP2002";
-  }
+    meantForClient && typeof like.errorCode === "string"
+      ? like.errorCode
+      : typeof code === "string" && /^EXP\d{4}$/.test(code) && code;
+  if (ownCode || !meantForClient) problem.errorCode = ownCode || "EXP2002";
 
   if (meantForClient && like.details && typeof like.details === "object") {
     problem.details = like.details;

@@ -1,7 +1,6 @@
-import fs from "fs";
-import path from "path";
-import chalk from "chalk";
 import type { MigrationOptions } from "../form";
+import type { WrittenFile } from "../../utils/write-file";
+import { writeMigrationFiles } from "./write-files";
 
 interface MigrationPath {
 	from: string;
@@ -14,39 +13,13 @@ export async function generateGenericMigration(
 	outputDir: string,
 	options: MigrationOptions,
 	migration?: MigrationPath,
-): Promise<void> {
-	console.log(
-		chalk.yellow(
-			`  Generating ${options.from} → ${options.to} migration...`,
-		),
-	);
-
-	// Generate generic checklist
-	const checklist = generateGenericChecklist(options, migration);
-	fs.writeFileSync(
-		path.join(outputDir, "MIGRATION_CHECKLIST.md"),
-		checklist,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created MIGRATION_CHECKLIST.md"));
-
-	// Generate environment mapping template
-	const envMapping = generateEnvMappingTemplate(options);
-	fs.writeFileSync(
-		path.join(outputDir, "env-mapping.md"),
-		envMapping,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created env-mapping.md"));
-
-	// Generate migration notes
-	const notes = generateMigrationNotes(options, migration);
-	fs.writeFileSync(
-		path.join(outputDir, "MIGRATION_NOTES.md"),
-		notes,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created MIGRATION_NOTES.md"));
+): Promise<Array<WrittenFile>> {
+	return writeMigrationFiles(outputDir, options, {
+		"MIGRATION_CHECKLIST.md": () =>
+			generateGenericChecklist(options, migration),
+		"env-mapping.md": () => generateEnvMappingTemplate(options),
+		"MIGRATION_NOTES.md": () => generateMigrationNotes(options, migration),
+	});
 }
 
 function generateGenericChecklist(

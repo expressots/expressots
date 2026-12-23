@@ -1,6 +1,6 @@
 # ExpressoTS v4 Example Catalog
 
-Runnable examples for [ExpressoTS v4.0](https://doc.expresso-ts.com/) (`4.0.0`).
+Runnable examples for [ExpressoTS v4](https://doc.expresso-ts.com/).
 
 Each project maps to one guide or feature doc. Clone the repo, open the folder, follow its README.
 
@@ -32,13 +32,13 @@ Each project maps to one guide or feature doc. Clone the repo, open the folder, 
 ## Quick start
 
 ```bash
-git clone https://github.com/expressots/examples.git
-cd examples/01-starter-api
+git clone https://github.com/expressots/expressots.git
+cd expressots/examples/01-starter-api
 npm install
 cp .env.example .env
 npm run dev
 ```
 
-## Branch
+## Versions
 
-v4 examples on `main` are pinned to `@expressots/*@4.0.0`.
+The `package.json` of each example pins the `@expressots/*` release it runs on, and every release updates it.

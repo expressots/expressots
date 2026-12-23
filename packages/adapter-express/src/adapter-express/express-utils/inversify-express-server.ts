@@ -850,9 +850,8 @@ export class InversifyExpressServer {
    * Creates a lazy middleware handler for class constructors.
    * Supports both container-bound middleware (via @provide()) and direct instantiation.
    *
-   * Performance: Instances are created per-request to support request-scoped state.
-   * For better performance with stateless middleware, use container-bound middleware
-   * with proper scoping (singleton/request scope) via @provide().
+   * Performance: container-bound middleware is looked up on every request, and a
+   * request-scoped one is not the instance a controller gets; any other is made once.
    *
    * Note: If container resolution fails (e.g., base class missing @injectable()),
    * falls back to direct instantiation for backward compatibility.
