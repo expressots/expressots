@@ -73,6 +73,13 @@ or dependency that does not resolve fails. No provider's `bootstrap()` runs, and
 nothing listens: a wrong secret or an unreachable database passes. Start the
 application to find those.
 
+`--json` prints one JSON object and nothing else. The framework's development
+warnings that have a code, such as `EXP3001` for `@validatedBody()` without a
+schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
+they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
+and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. In a v4 project this needs
+`@expressots/core` 4.6 or later.
+
 ### Checking a v5 preview project
 
 `expressots check`, `inspect` and `openapi` load `src/app.ts` (or `--app <file>`)
@@ -85,7 +92,9 @@ fails the check; a well-formed wrong value passes.
 `defineController()`) that no module of the application lists, also in a file
 nobody imports: their routes answer 404. It names each with its file and the fix,
 with the code `EXP4002`, and under `warnings` with `--json`. The check still passes, since the project may hold
-another application. Test files and controllers still on v4 are left out.
+another application. Test files and controllers still on v4 are left out. Routes
+that change data and have no guard, in an application with `authenticate`, are
+under `warnings` too, without a code.
 
 ### Names of generated classes
 

@@ -5,7 +5,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { devWarning, resetDevWarnings } from "../diagnostics/dev-warning";
 import { FrameworkError } from "../diagnostics/framework-error";
+import { Logger } from "../provider/logger/logger.provider";
 import {
   describeCheckFailure,
   isCheckRun,
@@ -104,6 +106,27 @@ describe("reportCheckResult", () => {
       controllers: 3,
       routes: 9,
       providers: 12,
+    });
+  });
+
+  it("adds the development warnings that were printed, as data", () => {
+    const file = path.join(dir, "result.json");
+    process.env.EXPRESSOTS_CHECK_RESULT = file;
+    const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+    const details = { why: "no schema is named.", fix: "name it." };
+
+    try {
+      devWarning("EXP3001", () => ({ summary: "A.b is unchecked.", details }));
+      reportCheckResult({ ok: true, routes: 1 });
+    } finally {
+      warn.mockRestore();
+      resetDevWarnings();
+    }
+
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toEqual({
+      ok: true,
+      routes: 1,
+      warnings: [{ code: "EXP3001", summary: "A.b is unchecked.", ...details }],
     });
   });
 

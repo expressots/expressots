@@ -31,7 +31,12 @@ interface Described {
 		providers: Array<unknown>;
 		imports: Array<unknown>;
 	}>;
+	/** The provider named in `authenticate`, if any. */
+	authenticator?: string;
 	routes: Array<{
+		method: string;
+		path: string;
+		guards: Array<string>;
 		controller: string;
 		public: boolean;
 		source?: { file: string };
@@ -155,6 +160,38 @@ export function notCovered(
 	return `Not covered: the routes and providers of ${name || v4[0]}, which are still on v4. This is the v5 half alone.`;
 }
 
+/**
+ * The one development warning `createApp()` prints, as data: routes that
+ * change something and have no guard, in an application that authenticates.
+ * v5 keeps no list of its warnings, which would cost every Worker bytes, so
+ * the condition of `createApp()` is applied to `describe()` here.
+ */
+export function unguardedWarning(
+	{ authenticator, routes }: Pick<Described, "authenticator" | "routes">,
+	env: Record<string, string | undefined>,
+): { summary: string; why: string; fix: string } | undefined {
+	if (
+		!authenticator ||
+		env.NODE_ENV === "production" ||
+		env.EXPRESSOTS_DEV_WARNINGS === "off"
+	)
+		return undefined;
+	const open = routes
+		.filter(
+			(route) =>
+				route.method !== "GET" &&
+				!route.public &&
+				route.guards.length === 0,
+		)
+		.map(({ method, path }) => `${method} ${path}`);
+	if (open.length === 0) return undefined;
+	return {
+		summary: `These routes change data and no guard protects them: ${open.join(", ")}.`,
+		why: "The application authenticates its callers, and these routes answer anyone.",
+		fix: "Add guards to the route, the controller or createApp(), or mark the route { public: true }.",
+	};
+}
+
 /** The controllers with a route, each once: two may share a name. */
 function controllerFiles(
 	routes: Described["routes"],
@@ -241,6 +278,7 @@ async function main(): Promise<number> {
 				return report({ ok: false, error: description });
 			const rest = notCovered(exported);
 			const files = controllerFiles(description.routes);
+			const unguarded = unguardedWarning(description, process.env);
 			result = {
 				ok: true,
 				// A module that only combines others (createApp([...]) makes
@@ -266,6 +304,7 @@ async function main(): Promise<number> {
 								),
 								files,
 							},
+							...(unguarded && { warnings: [unguarded] }),
 						}
 					: { description }),
 			};

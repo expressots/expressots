@@ -393,6 +393,57 @@ export class ReportController {
 		expect(text.stdout).toMatch(/ {2}Fix: .+\n {2}Code: EXP4002\n/);
 	});
 
+	it("has the application's own warning in --json, and prints it once without", () => {
+		const file = path.join(dir, "src", "app.ts");
+		fs.writeFileSync(
+			file,
+			fs
+				.readFileSync(file, "utf8")
+				.replace(
+					"export const app",
+					`@provideSingleton()
+class Auth {
+    authenticate(): undefined { return undefined; }
+}
+
+export const app`,
+				)
+				.replace(
+					`{ prefix: "/api" }`,
+					`{ prefix: "/api", authenticate: Auth }`,
+				),
+		);
+		const json = run("check", "--json");
+		expect(json.status).toBe(0);
+		expect(json.stdout.trim().split("\n")).toHaveLength(1);
+		const { warnings } = JSON.parse(json.stdout);
+		expect(warnings).toEqual([
+			{
+				summary:
+					"These routes change data and no guard protects them: POST /api/users.",
+				why: expect.any(String),
+				fix: expect.stringContaining("Add guards to the route"),
+			},
+		]);
+
+		// createApp() decides for itself when to print it: the two must agree.
+		const text = run("check");
+		expect(text.status).toBe(0);
+		const printed = text.stdout + text.stderr;
+		expect(printed.split(warnings[0].summary)).toHaveLength(2);
+		// The first letter apart: it says "Fix: add guards ...".
+		expect(printed).toContain(warnings[0].fix.slice(1));
+
+		for (const env of [
+			{ EXPRESSOTS_DEV_WARNINGS: "off" },
+			{ NODE_ENV: "production" },
+		]) {
+			const off = runIn({ env }, "check", "--json");
+			expect(off.status).toBe(0);
+			expect(JSON.parse(off.stdout)).not.toHaveProperty("warnings");
+		}
+	});
+
 	it("fails with EXP1001 and its chain when nothing provides a dependency", () => {
 		const source = fs.readFileSync(path.join(dir, "src", "app.ts"), "utf8");
 		fs.writeFileSync(

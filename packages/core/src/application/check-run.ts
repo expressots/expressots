@@ -13,6 +13,10 @@
  * does not have to pick it out of the application's log output.
  */
 import * as fs from "node:fs";
+import {
+  printedDevWarnings,
+  type PrintedDevWarning,
+} from "../diagnostics/dev-warning.js";
 import type { FrameworkErrorDetails } from "../diagnostics/framework-error.js";
 
 /**
@@ -53,6 +57,8 @@ export interface CheckResult {
   providers?: number;
   /** Time the run took, in milliseconds. */
   durationMs?: number;
+  /** Development warnings the run printed. They do not fail it. */
+  warnings?: Array<PrintedDevWarning>;
   /** What stopped the run, when `ok` is false. */
   error?: CheckFailure;
 }
@@ -105,7 +111,8 @@ let reported = false;
  * Record the outcome of a check run in the file `EXPRESSOTS_CHECK_RESULT`
  * names. Does nothing when the variable is unset. The first outcome
  * recorded is the one kept: a failure is reported where it is caught, and
- * may be caught again further out.
+ * may be caught again further out. The development warnings printed until
+ * then are added to it.
  *
  * @param result - The outcome.
  * @public API
@@ -116,8 +123,12 @@ export function reportCheckResult(result: CheckResult): void {
 
   const file = process.env.EXPRESSOTS_CHECK_RESULT;
   if (!file) return;
+  const warnings = printedDevWarnings();
   try {
-    fs.writeFileSync(file, JSON.stringify(result));
+    fs.writeFileSync(
+      file,
+      JSON.stringify(warnings.length > 0 ? { ...result, warnings } : result),
+    );
   } catch {
     // Whoever asked for the file finds it missing and says so; the exit
     // status still carries the outcome.
