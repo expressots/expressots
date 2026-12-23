@@ -6,7 +6,7 @@
 
 import {
   adapterHooks,
-  clientAddress,
+  CLIENT_ADDRESS,
   ENVIRONMENT,
   EXPLAIN_ERROR,
   PARSED_URL,
@@ -202,9 +202,9 @@ export interface MicroApp<TEnv = unknown> {
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 type Layer<TEnv> =
-  | { kind: "middleware"; mount: string; middleware: Array<Middleware<TEnv>> }
+  // Only a route has a handler: that tells the two apart.
+  | { mount: string; middleware: Array<Middleware<TEnv>>; handler?: undefined }
   | {
-      kind: "route";
       method: Method;
       compiled: CompiledPath;
       middleware: Array<Middleware<TEnv>>;
@@ -318,9 +318,9 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
   const reader = body.getReader();
   const chunks: Array<Uint8Array> = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
+  let part;
+  while (!(part = await reader.read()).done) {
+    const { value } = part;
     total += value.byteLength;
     if (limit > 0 && total > limit) {
       await reader.cancel();
@@ -432,23 +432,34 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
    * one that reads neither makes nothing for them.
    */
   class Context implements RouteContext<TEnv> {
-    readonly [REQUEST]: Request;
+    // `declare`: the constructor sets these, so each is written once, not twice.
+    declare readonly [REQUEST]: Request;
+    declare url: URL;
+    declare query: Query;
+    declare env: TEnv;
+    declare waitUntil: RouteContext["waitUntil"];
+    declare body: RouteContext["body"];
     params: Record<string, string> = {};
     state: Record<string, unknown> = {};
     maxBodySize = maxBodySize;
     [BODY_SIZE] = 0;
     constructor(
       request: Request,
-      public url: URL,
-      public query: Query,
-      public env: TEnv,
-      public waitUntil: RouteContext["waitUntil"],
-      public body: RouteContext["body"],
+      url: URL,
+      query: Query,
+      env: TEnv,
+      waitUntil: RouteContext["waitUntil"],
+      body: RouteContext["body"],
     ) {
       this[REQUEST] = request;
+      this.url = url;
+      this.query = query;
+      this.env = env;
+      this.waitUntil = waitUntil;
+      this.body = body;
     }
     get clientAddress(): string | undefined {
-      return clientAddress(this[REQUEST]);
+      return (this[REQUEST] as Partial<AdapterRequest>)[CLIENT_ADDRESS]?.();
     }
     get [ENVIRONMENT](): string | undefined {
       return environment;
@@ -469,7 +480,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       }
       const compiled = compilePath(joinPath(prefix, path));
       const middleware = handlers as Array<Middleware<TEnv>>;
-      stack.push({ kind: "route", method, compiled, middleware, handler });
+      stack.push({ method, compiled, middleware, handler });
       index.addRoute(stack.length - 1, method, compiled.path);
       return app;
     };
@@ -494,7 +505,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
   /** An OPTIONS request no route answers: the methods its path has, as Express answers it. */
   const allowed = (pathname: string): Response | undefined => {
     const methods = stack.flatMap((layer) =>
-      layer.kind === "route" && layer.compiled.regex.test(pathname)
+      layer.handler && layer.compiled.regex.test(pathname)
         ? layer.method === "GET"
           ? ["GET", "HEAD"]
           : layer.method
@@ -594,7 +605,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const dispatch = async (from: number): Promise<Response> => {
       for (let position = from; position < reachable.length; position++) {
         const layer = stack[reachable[position]];
-        if (layer.kind === "middleware") {
+        if (!layer.handler) {
           if (!underMount(layer.mount, pathname)) continue;
           return chain(layer.middleware, 0, () => dispatch(position + 1));
         }
@@ -603,9 +614,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         ctx.params = params;
         // Before the route's own middleware, which may read the body too.
         ctx.maxBodySize = layer.handler.maxBodySize ?? ctx.maxBodySize;
-        const answer = async (): Promise<Response> =>
-          toResponse(await layer.handler(request, ctx), hooks);
-        return layer.middleware.length === 0 ? answer() : chain(layer.middleware, 0, answer);
+        return layer.middleware.length === 0
+          ? toResponse(await layer.handler(request, ctx), hooks)
+          : chain(layer.middleware, 0, async () =>
+              toResponse(await layer.handler(request, ctx), hooks),
+            );
       }
       return (
         (method === "OPTIONS" && allowed(pathname)) ||
@@ -641,7 +654,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       if (middleware.some((item) => typeof item !== "function")) {
         throw new TypeError("use() takes middleware functions, after an optional path.");
       }
-      stack.push({ kind: "middleware", mount, middleware });
+      stack.push({ mount, middleware });
       index.addMiddleware(stack.length - 1);
       return app;
     },
@@ -651,10 +664,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       return app;
     },
 
-    routes: () =>
-      stack.flatMap((layer) =>
-        layer.kind === "route" ? { method: layer.method, path: layer.compiled.path } : [],
-      ),
+    routes() {
+      return stack.flatMap((layer) =>
+        layer.handler ? { method: layer.method, path: layer.compiled.path } : [],
+      );
+    },
 
     handler: Object.assign(handler, { [ENVIRONMENT]: environment }),
   };

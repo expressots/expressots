@@ -1092,7 +1092,7 @@ describe("what v4's parameter decorators read, from the handler's one object", (
     const response = await call(app(), "/v4/raw", {
       headers: {
         "user-agent": "test",
-        cookie: 'a=1; a=2; b="quoted"; c=%E0%A4%A; __proto__=x',
+        cookie: `a=1; a=2; b="quoted"; c=%E0%A4%A; d="; e=""; f="x; __proto__=x`,
       },
     });
     const { agent, cookies } = await response.json();
@@ -1101,6 +1101,9 @@ describe("what v4's parameter decorators read, from the handler's one object", (
       a: "1",
       b: "quoted",
       c: "%E0%A4%A",
+      d: '"',
+      e: "",
+      f: '"x',
       ["__proto__"]: "x",
     });
     expect(({} as Record<string, unknown>).x).toBeUndefined();
