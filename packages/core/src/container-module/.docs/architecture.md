@@ -45,11 +45,13 @@ graph TD
 **Location**: `container-module.ts:227`
 
 **Responsibilities**:
+
 - Create ContainerModule from controllers
 - Handle scope resolution (parameter vs metadata)
 - Execute custom bindings callbacks
 
 **Key Design**:
+
 - Flexible parameter handling
 - Symbol-based controller identification
 - Metadata-aware scope detection
@@ -59,10 +61,12 @@ graph TD
 **Location**: `container-module.ts:55`
 
 **Responsibilities**:
+
 - Combine multiple modules into one
 - Sequential module loading
 
 **Key Design**:
+
 - Creates wrapper ContainerModule
 - Calls each module's registry in order
 
@@ -71,10 +75,12 @@ graph TD
 **Location**: `container-module.ts:100`
 
 **Responsibilities**:
+
 - Create module from simple callback
 - Support both simple and extended callbacks
 
 **Key Design**:
+
 - Wraps callback in ContainerModule
 - Supports `(bind)` and `(bind, unbind, isBound, rebind)` signatures
 
@@ -83,10 +89,12 @@ graph TD
 **Location**: `container-module.ts:119`
 
 **Responsibilities**:
+
 - Set binding scope via metadata
 - Apply appropriate `@provide()` decorator
 
 **Key Design**:
+
 - Stores scope in metadata
 - Applies decorator based on scope type
 
@@ -101,6 +109,7 @@ const symbol = Symbol.for(controller.name);
 ```
 
 **Benefits**:
+
 - Unique identification
 - No string collisions
 - Works with minification
@@ -121,7 +130,7 @@ CreateModule([Controller], Scope.Singleton);
 
 // 2. Metadata
 @scope(Scope.Singleton)
-class Controller { }
+class Controller {}
 CreateModule([Controller]);
 
 // 3. Default
@@ -136,11 +145,14 @@ Modules can be combined:
 
 ```typescript
 const module1 = CreateModule([Controller1]);
-const module2 = createModule((bind) => { /* ... */ });
+const module2 = createModule((bind) => {
+  /* ... */
+});
 const combined = combineModules(module1, module2);
 ```
 
 **Implementation**:
+
 - Creates wrapper ContainerModule
 - Calls each module's registry sequentially
 - All bindings are registered in order
@@ -179,4 +191,3 @@ createModule((bind, unbind, isBound, rebind) => {
 ## See Also
 
 - [Public API](./container-module-public-api.md) - User-facing documentation
-

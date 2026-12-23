@@ -234,16 +234,14 @@ export class AppContainer {
 
     return entries
       .map(([identifier, bindings]) => {
-        return bindings.map(
-          (binding): BindingInfo => ({
-            serviceIdentifier: this.formatServiceIdentifier(identifier),
-            scope: binding.scope,
-            type: binding.type,
-            cached: binding.cache !== null,
-            moduleId: binding.moduleId,
-            activated: binding.activated,
-          }),
-        );
+        return bindings.map((binding): BindingInfo => ({
+          serviceIdentifier: this.formatServiceIdentifier(identifier),
+          scope: binding.scope,
+          type: binding.type,
+          cached: binding.cache !== null,
+          moduleId: binding.moduleId,
+          activated: binding.activated,
+        }));
       })
       .flat();
   }

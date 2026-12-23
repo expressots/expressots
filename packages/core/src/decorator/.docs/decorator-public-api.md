@@ -8,16 +8,16 @@
 import { provide, provideSingleton, provideTransient } from "@expressots/core";
 
 // Request-scoped (default)
-provide(IService)
-export class MyService { }
+provide(IService);
+export class MyService {}
 
 // Singleton-scoped
-provideSingleton(IService)
-export class CacheService { }
+provideSingleton(IService);
+export class CacheService {}
 
 // Transient-scoped
-provideTransient(IService)
-export class PrototypeService { }
+provideTransient(IService);
+export class PrototypeService {}
 ```
 
 ---
@@ -27,22 +27,22 @@ export class PrototypeService { }
 ### Level 1: Request Scope (Default)
 
 ```typescript
-provide(IService)
-export class MyService { }
+provide(IService);
+export class MyService {}
 ```
 
 ### Level 2: Singleton Scope
 
 ```typescript
-provideSingleton(IService)
-export class CacheService { }
+provideSingleton(IService);
+export class CacheService {}
 ```
 
 ### Level 3: Custom Scope
 
 ```typescript
-provideInScope(ITenantService, "tenant")
-export class TenantService { }
+provideInScope(ITenantService, "tenant");
+export class TenantService {}
 ```
 
 ### Level 4: Rich Metadata
@@ -52,9 +52,9 @@ export class TenantService { }
   scope: "Singleton",
   name: "Redis Cache",
   version: "1.0.0",
-  description: "Redis caching provider"
+  description: "Redis caching provider",
 })
-export class RedisCacheProvider { }
+export class RedisCacheProvider {}
 ```
 
 ---
@@ -74,8 +74,8 @@ Provides a request-scoped binding.
 **Example:**
 
 ```typescript
-provide(IService)
-export class MyService { }
+provide(IService);
+export class MyService {}
 ```
 
 ### `provideSingleton(identifier, source?)`
@@ -92,8 +92,8 @@ Provides a singleton-scoped binding.
 **Example:**
 
 ```typescript
-provideSingleton(ICache)
-export class CacheService { }
+provideSingleton(ICache);
+export class CacheService {}
 ```
 
 ### `provideTransient(identifier, source?)`
@@ -110,8 +110,8 @@ Provides a transient-scoped binding.
 **Example:**
 
 ```typescript
-provideTransient(IPrototype)
-export class PrototypeService { }
+provideTransient(IPrototype);
+export class PrototypeService {}
 ```
 
 ### `provideInScope(identifier, scopeName, source?)`
@@ -129,8 +129,8 @@ Provides a custom-scoped binding.
 **Example:**
 
 ```typescript
-provideInScope(ITenantService, "tenant")
-export class TenantService { }
+provideInScope(ITenantService, "tenant");
+export class TenantService {}
 ```
 
 **Note:** Cannot use built-in scope names ("Singleton", "Request", "Transient"). Use corresponding decorators instead.
@@ -152,9 +152,9 @@ Provider decorator with rich metadata support.
   version: "1.0.0",
   description: "Provides caching",
   author: "My Team",
-  dependencies: ["DatabaseProvider"]
+  dependencies: ["DatabaseProvider"],
 })
-export class MyProvider { }
+export class MyProvider {}
 ```
 
 ---
@@ -164,11 +164,12 @@ export class MyProvider { }
 ### Request Scope (Default)
 
 ```typescript
-provide(IService)
-export class MyService { }
+provide(IService);
+export class MyService {}
 ```
 
 **Behavior:**
+
 - One instance per HTTP request
 - Stateless and scalable
 - Recommended for most services
@@ -176,11 +177,12 @@ export class MyService { }
 ### Singleton Scope
 
 ```typescript
-provideSingleton(IService)
-export class MyService { }
+provideSingleton(IService);
+export class MyService {}
 ```
 
 **Behavior:**
+
 - One instance for application lifetime
 - Shared state across requests
 - Use for stateless services or caches
@@ -188,11 +190,12 @@ export class MyService { }
 ### Transient Scope
 
 ```typescript
-provideTransient(IService)
-export class MyService { }
+provideTransient(IService);
+export class MyService {}
 ```
 
 **Behavior:**
+
 - New instance every time
 - No caching
 - Use sparingly (performance impact)
@@ -200,11 +203,12 @@ export class MyService { }
 ### Custom Scope
 
 ```typescript
-provideInScope(IService, "tenant")
-export class MyService { }
+provideInScope(IService, "tenant");
+export class MyService {}
 ```
 
 **Behavior:**
+
 - Instances shared within same scope context
 - Different instances for different scope values
 - Useful for multi-tenant or transaction-scoped services
@@ -216,7 +220,7 @@ export class MyService { }
 ### 🏢 Scenario: Multi-Tenant Service
 
 ```typescript
-provideInScope(IPermissionService, "tenant")
+provideInScope(IPermissionService, "tenant");
 export class PermissionService {
   // One instance per tenant
   // Shared across requests for same tenant
@@ -226,7 +230,7 @@ export class PermissionService {
 ### 🔐 Scenario: Cache Service
 
 ```typescript
-provideSingleton(ICache)
+provideSingleton(ICache);
 export class RedisCache {
   // One instance shared across entire application
   // Perfect for connection pools and caches
@@ -236,7 +240,7 @@ export class RedisCache {
 ### 🚀 Scenario: Request-Scoped Service
 
 ```typescript
-provide(IUserService)
+provide(IUserService);
 export class UserService {
   // One instance per HTTP request
   // Stateless and scalable
@@ -252,7 +256,7 @@ export class UserService {
   version: "2.0.0",
   author: "Stripe Inc.",
   description: "Stripe payment integration",
-  repo: "https://github.com/stripe/stripe-node"
+  repo: "https://github.com/stripe/stripe-node",
 })
 export class StripeProvider implements IPaymentProvider {
   // Rich metadata for discovery and introspection
@@ -266,22 +270,22 @@ export class StripeProvider implements IPaymentProvider {
 ### Pattern 1: Request-Scoped Service
 
 ```typescript
-provide(IUserService)
-export class UserService { }
+provide(IUserService);
+export class UserService {}
 ```
 
 ### Pattern 2: Singleton Cache
 
 ```typescript
-provideSingleton(ICache)
-export class RedisCache { }
+provideSingleton(ICache);
+export class RedisCache {}
 ```
 
 ### Pattern 3: Tenant-Scoped Service
 
 ```typescript
-provideInScope(ITenantConfig, "tenant")
-export class TenantConfig { }
+provideInScope(ITenantConfig, "tenant");
+export class TenantConfig {}
 ```
 
 ### Pattern 4: Provider with Metadata
@@ -291,9 +295,9 @@ export class TenantConfig { }
   scope: "Singleton",
   name: "Database Provider",
   version: "1.0.0",
-  dependencies: ["ConfigProvider"]
+  dependencies: ["ConfigProvider"],
 })
-export class DatabaseProvider { }
+export class DatabaseProvider {}
 ```
 
 ---
@@ -325,6 +329,7 @@ export class DatabaseProvider { }
 **Error**: `Cannot use built-in scope name`
 
 **Solution**: Use corresponding decorator instead:
+
 - `"Singleton"` → `provideSingleton()`
 - `"Request"` → `provide()`
 - `"Transient"` → `provideTransient()`
@@ -346,4 +351,3 @@ export class DatabaseProvider { }
 - [AppContainer](../application/.docs/app-container-public-api.md) - Using services with container
 - [Container Module](../container-module/.docs/container-module-public-api.md) - Module creation
 - [Architecture Guide](./architecture.md) - Internal implementation details
-

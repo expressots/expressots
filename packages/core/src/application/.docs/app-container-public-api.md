@@ -5,17 +5,14 @@
 ## Quick Start
 
 ```typescript
-import { AppContainer } from '@expressots/core';
-import { ContainerModule } from 'inversify';
+import { AppContainer } from "@expressots/core";
+import { ContainerModule } from "inversify";
 
 // Create container
 const container = new AppContainer();
 
 // Create and load modules
-container.create([
-  new AppModule(),
-  new UserModule()
-]);
+container.create([new AppModule(), new UserModule()]);
 ```
 
 ---
@@ -32,10 +29,10 @@ container.create([new MyModule()]);
 ### Level 2: Custom Scope
 
 ```typescript
-import { Scope } from '@expressots/core';
+import { Scope } from "@expressots/core";
 
 const container = new AppContainer({
-  defaultScope: Scope.Singleton
+  defaultScope: Scope.Singleton,
 });
 container.create([new MyModule()]);
 ```
@@ -46,7 +43,7 @@ container.create([new MyModule()]);
 const container = new AppContainer({
   defaultScope: Scope.Singleton,
   skipBaseClassChecks: true,
-  autoBindInjectable: true
+  autoBindInjectable: true,
 });
 container.create([new MyModule()]);
 ```
@@ -98,11 +95,7 @@ Creates and configures the dependency injection container.
 **Example:**
 
 ```typescript
-container.create([
-  new AppModule(),
-  new UserModule(),
-  new ProductModule()
-]);
+container.create([new AppModule(), new UserModule(), new ProductModule()]);
 ```
 
 ##### `getFormattedBindingsView(): void`
@@ -140,12 +133,12 @@ Retrieves the container configuration options.
 
 ```typescript
 const container = new AppContainer({
-  defaultScope: Scope.Singleton
+  defaultScope: Scope.Singleton,
 });
 container.create([new MyModule()]);
 
 const options = container.getContainerOptions();
-console.log(options.defaultScope);  // Scope.Singleton
+console.log(options.defaultScope); // Scope.Singleton
 ```
 
 ##### `get Container(): Container`
@@ -176,11 +169,12 @@ const inversifyContainer = container.Container;
 
 ```typescript
 const container = new AppContainer({
-  defaultScope: Scope.Request
+  defaultScope: Scope.Request,
 });
 ```
 
 **Behavior:**
+
 - One instance per HTTP request
 - Stateless and scalable
 - Recommended for most services
@@ -189,11 +183,12 @@ const container = new AppContainer({
 
 ```typescript
 const container = new AppContainer({
-  defaultScope: Scope.Singleton
+  defaultScope: Scope.Singleton,
 });
 ```
 
 **Behavior:**
+
 - One instance for application lifetime
 - Shared state across requests
 - Use for stateless services or caches
@@ -202,11 +197,12 @@ const container = new AppContainer({
 
 ```typescript
 const container = new AppContainer({
-  defaultScope: Scope.Transient
+  defaultScope: Scope.Transient,
 });
 ```
 
 **Behavior:**
+
 - New instance every time
 - No caching
 - Use sparingly (performance impact)
@@ -218,8 +214,8 @@ const container = new AppContainer({
 ### Scenario 1: Basic Application
 
 ```typescript
-import { AppContainer } from '@expressots/core';
-import { AppModule } from './app.module';
+import { AppContainer } from "@expressots/core";
+import { AppModule } from "./app.module";
 
 const container = new AppContainer();
 container.create([new AppModule()]);
@@ -229,13 +225,9 @@ container.create([new AppModule()]);
 
 ```typescript
 const container = new AppContainer({
-  defaultScope: Scope.Singleton  // Shared services
+  defaultScope: Scope.Singleton, // Shared services
 });
-container.create([
-  new DatabaseModule(),
-  new CacheModule(),
-  new ApiModule()
-]);
+container.create([new DatabaseModule(), new CacheModule(), new ApiModule()]);
 ```
 
 ### Scenario 3: Debugging Container Issues
@@ -249,7 +241,7 @@ container.getFormattedBindingsView();
 
 // Check options
 const options = container.getContainerOptions();
-console.log('Default scope:', options.defaultScope);
+console.log("Default scope:", options.defaultScope);
 ```
 
 ### Scenario 4: Custom InversifyJS Integration
@@ -262,7 +254,7 @@ container.create([new MyModule()]);
 const inversifyContainer = container.Container;
 
 // Use InversifyJS plugins
-import { getContainer } from 'inversify-devtools';
+import { getContainer } from "inversify-devtools";
 getContainer(inversifyContainer);
 ```
 
@@ -281,7 +273,7 @@ container.create([new MyModule()]);
 
 ```typescript
 const container = new AppContainer({
-  defaultScope: Scope.Singleton
+  defaultScope: Scope.Singleton,
 });
 container.create([new MyModule()]);
 ```
@@ -293,7 +285,7 @@ const container = new AppContainer();
 container.create([
   new CoreModule(),
   new FeatureModule(),
-  new IntegrationModule()
+  new IntegrationModule(),
 ]);
 ```
 
@@ -309,8 +301,8 @@ container.create([
 
 ```typescript
 const container = new AppContainer();
-container.create([new MyModule()]);  // Must call this first
-container.getFormattedBindingsView();    // Now this works
+container.create([new MyModule()]); // Must call this first
+container.getFormattedBindingsView(); // Now this works
 ```
 
 ### ❌ Service Not Found
@@ -320,17 +312,20 @@ container.getFormattedBindingsView();    // Now this works
 **Solutions**:
 
 1. Check module is loaded:
+
 ```typescript
-container.create([new MyModule()]);  // Ensure module is included
+container.create([new MyModule()]); // Ensure module is included
 ```
 
 2. Verify binding exists in module:
+
 ```typescript
 // In MyModule
 bind<IUserService>(TYPES.UserService).to(UserService);
 ```
 
 3. Check service identifier matches:
+
 ```typescript
 // Use same identifier for binding and injection
 @inject(TYPES.UserService) private userService: IUserService
@@ -345,7 +340,7 @@ bind<IUserService>(TYPES.UserService).to(UserService);
 ```typescript
 // Check default scope
 const options = container.getContainerOptions();
-console.log('Default scope:', options.defaultScope);
+console.log("Default scope:", options.defaultScope);
 
 // View all bindings to see individual scopes
 container.getFormattedBindingsView();
@@ -368,4 +363,3 @@ container.getFormattedBindingsView();
 - [Architecture Guide](./architecture.md) - Internal implementation details
 - [Decision Log](./decision-log.md) - Design decisions
 - [Examples](./examples/) - Code examples
-
