@@ -9,6 +9,11 @@ const environment = Object.fromEntries(
 	Object.entries(process.env).filter(([key]) => !/^path$/i.test(key)),
 );
 
+interface Outcome {
+	status: number | null;
+	output: string;
+}
+
 /** Programs that stand in for others on PATH and write down their calls. */
 export class StandIns {
 	private readonly log: string;
@@ -27,9 +32,7 @@ export class StandIns {
 	 */
 	add(program: string, body = ""): void {
 		const file = path.join(this.bin, program);
-		fs.writeFileSync(
-			file,
-			`#!${process.execPath}
+		const code = `#!${process.execPath}
 const args = process.argv.slice(2);
 const line = args.join(" ");
 const { PORT, DEBUG_PORT } = process.env;
@@ -37,13 +40,13 @@ require("fs").appendFileSync(${JSON.stringify(this.log)}, JSON.stringify({
 	program: ${JSON.stringify(program)}, args, cwd: process.cwd(), PORT, DEBUG_PORT,
 }) + "\\n");
 ${body}
-`,
-			{ mode: 0o755 },
-		);
-		// What Windows runs.
+`;
+		fs.writeFileSync(file, code, { mode: 0o755 });
+		// What Windows runs, as npm installs a program there.
+		fs.writeFileSync(`${file}.js`, code);
 		fs.writeFileSync(
 			`${file}.cmd`,
-			`@"${process.execPath}" "%~dp0${program}" %*\r\n`,
+			`@"${process.execPath}" "%~dp0\\${program}.js" %*\r\n`,
 		);
 	}
 
@@ -63,19 +66,22 @@ ${body}
 	}
 
 	/** Run the built CLI in a folder, with only these programs on PATH. */
-	cli(
+	cli(cwd: string, ...args: string[]): Outcome {
+		return this.run(cwd, process.execPath, [CLI, ...args]);
+	}
+
+	/** Run any program, with only these on PATH unless `env` says otherwise. */
+	run(
 		cwd: string,
-		...args: string[]
-	): { status: number | null; output: string } {
-		const { status, stdout, stderr } = spawnSync(
-			process.execPath,
-			[CLI, ...args],
-			{
-				cwd,
-				encoding: "utf8",
-				env: { ...environment, PATH: this.bin, NO_COLOR: "1" },
-			},
-		);
+		command: string,
+		args: string[],
+		env: NodeJS.ProcessEnv = {},
+	): Outcome {
+		const { status, stdout, stderr } = spawnSync(command, args, {
+			cwd,
+			encoding: "utf8",
+			env: { ...environment, PATH: this.bin, NO_COLOR: "1", ...env },
+		});
 		return { status, output: stdout + stderr };
 	}
 }

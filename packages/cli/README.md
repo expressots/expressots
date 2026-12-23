@@ -100,6 +100,13 @@ says so. Existing classes, file names and routes stay as they are.
 (`--package` for another), to paste or to append to a rules file. In a v5 preview
 project it prints the v5 API alone, and names the file that has v4's.
 
+### Development in Docker
+
+`expressots dev -c` starts the project's containers; `-b` rebuilds them first and
+`-d` leaves them in the background. In the foreground it exits with the code of
+Docker Compose, as `container-dev attach`, `shell`, `logs` and `start -c` do.
+Ctrl+C is no failure: the command waits for Compose to stop and exits with 0.
+
 ### OpenAPI
 
 `expressots openapi` writes an OpenAPI 3.1 document to `openapi.json` (`--out`,
@@ -128,6 +135,13 @@ In a v5 preview project the document comes from the application itself
   command says so on stderr, also when `--fail-on-drift` passes or fails; its exit
   status and the document stay the same.
 - `--src`, `--global-prefix` and `--api-version` are for v4 projects, and refused.
+
+### Moving from Heroku
+
+`expressots migrate generate --from heroku --to fly` (or `railway`) writes a
+`migrate.js` that creates the application, sets its variables and deploys. Values
+arrive as they are and are never printed. A variable that could not be set is
+named at the end, and the script exits with 1.
 
 ### Moving a v4 project to the v5 API
 
