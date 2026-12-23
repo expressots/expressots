@@ -5,6 +5,7 @@
  */
 
 export { cors, type CorsOptions } from "./cors.js";
+export { requestLog, type RequestLogOptions } from "./request-log.js";
 export {
   secureHeaders,
   type CspDirective,

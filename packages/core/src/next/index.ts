@@ -37,6 +37,11 @@ export type {
   InterceptorInput,
 } from "./interceptors.js";
 export {
+  jsonSchemaOf,
+  type JsonSchema,
+  type SchemaConverter,
+} from "./json-schema.js";
+export {
   defineController,
   type ControllerSpec,
   type RouteBuilders,
@@ -55,6 +60,7 @@ export {
   type ControllerOptions,
   type RouteDecorator,
 } from "./decorators.js";
+export { cookie, type CookieOptions } from "./cookie.js";
 export { defineEnv } from "./env.js";
 export { AppError, StatusCode } from "./errors.js";
 export { FrameworkError } from "../diagnostics/framework-error.js";

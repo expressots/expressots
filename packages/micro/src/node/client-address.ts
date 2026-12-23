@@ -8,6 +8,7 @@
  * ours: everything to the left is what the client chose to send.
  */
 
+import { log } from "../log.js";
 import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
 import { optionError } from "../middleware/option-error.js";
@@ -104,10 +105,15 @@ function rangeOf(owner: string, item: unknown): Range {
  * Build the function that reads a request's client address.
  *
  * @param owner - The function whose option this is, for its error.
+ * @param environment - The application's, for what it logs.
  * @throws FrameworkError EXP4006 for a setting that would trust everyone, or is not one.
  */
-export function addressReader(trustProxy: TrustProxy | undefined, owner = "serve"): AddressReader {
-  if (trustProxy === undefined) return warnOnce(socketAddress);
+export function addressReader(
+  trustProxy: TrustProxy | undefined,
+  owner = "serve",
+  environment?: string,
+): AddressReader {
+  if (trustProxy === undefined) return warnOnce(socketAddress, environment);
   if (trustProxy === false) return socketAddress;
   if (Array.isArray(trustProxy)) {
     const ranges = trustProxy.map((item) => rangeOf(owner, item));
@@ -175,13 +181,15 @@ function forwarded(
  * client then has the proxy's address. A client can send the header too,
  * which costs one line in the log.
  */
-function warnOnce(read: AddressReader): AddressReader {
+function warnOnce(read: AddressReader, environment: string | undefined): AddressReader {
   let warned = false;
   return (req) => {
     if (!warned && req.headers["x-forwarded-for"] !== undefined) {
       warned = true;
-      console.warn(
-        "[micro] A request has X-Forwarded-For, which is ignored: every client behind a proxy has the proxy's address.\n" +
+      log(
+        environment,
+        "warn",
+        "A request has X-Forwarded-For, which is ignored: every client behind a proxy has the proxy's address.\n" +
           "  Fix: serve(app, { trustProxy: 1 }), the number of proxies in front of the application, or trustProxy: false if there is none.",
       );
     }

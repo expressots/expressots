@@ -7,6 +7,7 @@
  * carries the requests.
  */
 
+import { log } from "../log.js";
 import type { FetchHandler } from "../micro.js";
 import { compilePath, type CompiledPath } from "../router.js";
 
@@ -66,6 +67,7 @@ function isMissing(error: unknown, specifier: string): boolean {
  *
  * @param routes - The application's routes, when it can list them.
  * @param describe - The application as data, when it can describe itself.
+ * @param environment - The application's, for what this logs.
  * @param setting - `false` never starts it; `true` or options start it in
  *   any environment; left out, it starts in development only.
  */
@@ -74,17 +76,18 @@ export async function startStudio(
   setting: boolean | StudioOptions | undefined,
   load: () => Promise<AgentClass | undefined> = loadStudioAgent,
   describe?: () => unknown,
+  environment?: string,
 ): Promise<StudioSession | undefined> {
   if (setting === false || process.env.EXPRESSOTS_STUDIO === "false") return undefined;
-  const environment = process.env.NODE_ENV;
-  const development = environment === undefined || environment === "development";
+  const nodeEnv = process.env.NODE_ENV;
+  const development = nodeEnv === undefined || nodeEnv === "development";
   if (!development && setting === undefined) return undefined;
 
   let StudioAgent: AgentClass | undefined;
   try {
     StudioAgent = await load();
   } catch (error) {
-    console.warn("[micro] Studio agent could not be loaded:", error);
+    log(environment, "warn", "Studio agent could not be loaded", { error });
     return undefined;
   }
   if (!StudioAgent) return undefined;
@@ -105,12 +108,12 @@ export async function startStudio(
   try {
     await agent.start();
   } catch (error) {
-    console.warn("[micro] Studio agent did not start:", error);
+    log(environment, "warn", "Studio agent did not start", { error });
     await agent.stop().catch(() => undefined);
     return undefined;
   }
   const host = process.env.EXPRESSOTS_STUDIO_HOST?.trim() || "127.0.0.1";
-  console.info(`[micro] Studio agent listening on ws://${host}:${port}`);
+  log(environment, "info", `Studio agent listening on ws://${host}:${port}`);
   return {
     wrap: (handler) => agent.wrapFetch(handler),
     listening: (appPort) => agent.updateRuntimeInfo?.({ appPort }),

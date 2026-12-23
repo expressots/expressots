@@ -37,7 +37,18 @@ What a handler returns is the response:
 
 A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
 
-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit.
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
+
+```ts
+const upTo5MiB: Middleware = (_request, ctx) => {
+  ctx.maxBodySize = 5 * 1024 * 1024;
+};
+app.post("/avatar", signedIn, upTo5MiB, async (request, ctx) => save(await ctx.body()));
+```
+
+A middleware that reads the body earlier reads it under the limit of that moment. A smaller limit set later still refuses the body; a larger one does not bring back a body already refused.
+
+A limit is a whole number of bytes, and `0` is no limit. Anything else, such as the `NaN` of `Number(process.env.X)` when it is unset, stops `micro()` with `EXP4006`; set on `ctx`, it is answered with 500 and the body is not read.
 
 Paths match as Express matches them: in any case, with or without a trailing slash. `:name` is a parameter, also inside a segment (`/files/:name.:ext`), and `*name` as the last segment is the rest of the path. `app.routes()` lists the routes.
 
@@ -102,6 +113,30 @@ secureHeaders({
 
 A header the handler sets on its own `Response` stays, for example a policy with a nonce. A wrong option stops the start with code `EXP4006` and the fix.
 
+### Request log
+
+`requestLog()`, also from `@expressots/micro/middleware`, writes one line for each answered request. Nothing is logged for requests unless you list it. It works on every runtime.
+
+```ts
+import { cors, requestLog } from "@expressots/micro/middleware";
+
+app.use(requestLog(), cors({ origin }));
+
+// v5: createApp([AppModule], { middleware: [requestLog(), cors({ origin })] })
+```
+
+**Put it first.** It logs what is answered after it: 404s, refusals, 429s, preflights and errors too. A middleware before it that answers is not logged.
+
+```
+GET /api/users/7 200 3.12 ms 203.0.113.9
+```
+
+That is development. In production it is [a line of JSON](#logs) with `method`, `path`, `statusCode`, `durationMs` (until the response is made, not until it is sent; on Workers the clock moves only when the Worker waits for something) and `clientAddress`, [where the runtime gives one](#the-clients-address).
+
+- The query string, headers, cookies and bodies are never logged: they carry tokens and personal data. The path is, so do not put a secret in one.
+- **The client's address is personal data** in many countries. `requestLog({ clientAddress: false })` leaves it out.
+- A request Node cannot read as HTTP, or whose URL is not valid, is answered with 400 before any middleware and is not logged.
+
 ### Rate limit
 
 `rateLimit()` from `@expressots/micro/node` limits how often one client may call, 100 requests a minute unless you say otherwise. Put it on the routes that need it, such as sign-in, not on the whole application: people behind one address share a limit.
@@ -126,7 +161,7 @@ Past the limit the answer is a 429 problem document with `Retry-After` and `Cach
 - **An IPv6 client** is counted by its /64, since one subscriber has that many addresses.
 - **Each process counts for itself.** With four processes a client gets up to four times the limit, and a restart forgets the counts. For one limit across processes, use your proxy's.
 - **Memory is bounded:** at most 100,000 clients for each of two windows, about 14 MiB (30 with IPv6). Past that the client seen first is forgotten.
-- **Without a client address**, as in a test that calls `app.handler()`, requests share one limit and a warning says so.
+- **Without a client address**, as in a test that calls `app.handler()`, requests share one limit and a warning says so. Under `createTestApp(app)` they all come from 127.0.0.1, so they share one limit with no warning.
 
 On Workers, use Cloudflare's own rate limiting: a Worker's memory is not shared between its instances.
 
@@ -137,6 +172,28 @@ Every error is answered with an RFC 9457 problem document (`application/problem+
 The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node, Bun and Deno, as in the rest of ExpressoTS, and `"production"` on Cloudflare Workers and AWS Lambda, which have no `NODE_ENV`. `micro({ environment })` sets it explicitly. `createApp()` in `@expressots/core/next` follows the same rule, and says why it did not start (503, `EXP4003`) only when `environment` or `NODE_ENV` is `"development"`.
 
 `app.setErrorHandler((error, request, ctx) => ...)` answers errors your way. When it returns nothing, the problem document is sent.
+
+## Logs
+
+In production, what this package and `createApp()` log is one line of JSON for each entry, so a log collector keeps a stack together: unexpected errors, failed listeners and `waitUntil()` work, a start that failed, and the start and stop of `serve()`. Elsewhere it is text. The environment is the one above.
+
+```json
+{"time":"2026-12-22T10:00:00.000Z","level":"info","severity":"INFO","message":"Listening on http://[::]:3000","address":"::","port":3000,"routes":12,"environment":"production"}
+{"time":"2026-12-22T10:00:07.120Z","level":"error","severity":"ERROR","message":"Unhandled error in GET /api/users/7","method":"GET","path":"/api/users/7","error":{"message":"no rows","name":"Error","stack":"Error: no rows\n    at ...","cause":{"message":"connection reset","name":"Error","stack":"..."}}}
+```
+
+| Field                                                | What it is                                                                          |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `time`, `message`                                    | ISO 8601 in UTC, and what happened                                                  |
+| `level`, `severity`                                  | `info`, `warn` or `error`, and the same in Google Cloud's words                     |
+| `error`                                              | `name`, `message`, `stack` and `cause`, which is an error again, up to three deep   |
+| `method`, `path`                                     | the request's; the path without its query                                           |
+| `statusCode`, `durationMs`, `clientAddress`          | from [`requestLog()`](#request-log). Not `status`, which Datadog reads as the level |
+| `address`, `port`, `routes` (a count), `environment` | from the start of `serve()`                                                         |
+
+Errors and warnings go to stderr, the rest to stdout. A path cannot break a line or reach a terminal with control characters, and long texts are cut. An error's message is logged as it is: do not put a password or a token in one. On Workers, work given to `waitUntil()` that fails is logged by the platform.
+
+This is not a logger for your own code, and there is nothing to configure: use `console` or the library you like.
 
 ## Running it
 
@@ -175,7 +232,7 @@ import { serve } from "@expressots/micro/node";
 await serve(app, { port: 3000 });
 ```
 
-An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened.
+An application with `start()` and `stop()` methods is started before the server listens and stopped after it closes; if `start()` fails, no port is opened. In production `serve()` [logs](#logs) that, and its start and stop, so print your own "Listening on" in development only.
 
 On SIGTERM and SIGINT, `serve()` stops accepting requests, finishes those in progress and their `waitUntil()` work for up to 10 seconds, runs `stop()`, for up to as long again, and ends the process: with status 0, or 1 when something was cut off or failed. `serve(app, { shutdown: { timeout: 20_000 } })` changes the time; keep twice the timeout below what your platform waits before it kills the process (30 seconds on Kubernetes, 10 for `docker stop`). `serve(app, { shutdown: false })` leaves signals to you. Windows has no SIGTERM: there only Ctrl+C runs this.
 
