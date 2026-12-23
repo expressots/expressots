@@ -7,7 +7,9 @@ import { errorTypeUri } from "../error-type.js";
 
 /**
  * Built-in exception filter for NotFoundError instances.
- * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [NotFoundFilter] })`.
+ * Answers every `NotFoundError` when the application calls
+ * `setErrorHandler({ enableExceptionFilters: true })`. It needs no registration,
+ * and the application's own filters are asked first.
  */
 @BuiltInFilter
 @Catch(NotFoundError)

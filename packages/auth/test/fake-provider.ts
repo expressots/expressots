@@ -64,9 +64,13 @@ interface Grant {
   redirectUri: string;
 }
 
-/** Made once: an RSA key can take seconds on a busy machine. */
-let rsaKey: Promise<SigningKey> | undefined;
-export const sharedRsaKey = (): Promise<SigningKey> => (rsaKey ??= makeKey("rsa", "RS256"));
+/**
+ * For a `beforeAll`, in ms. Making an RSA key is a search for primes, so its
+ * time varies: up to 0.5 s on an idle machine with Node 20, and past a test's
+ * own 5 s on a busy one. 60 s is about 100 times the idle worst case, and
+ * still ends a hook that hangs. Make RSA keys there, never inside a test.
+ */
+export const SETUP_TIME_LIMIT = 60_000;
 
 export class FakeProvider {
   key!: SigningKey;
