@@ -58,9 +58,12 @@ describe("a lazy module that cannot be loaded", () => {
 
 describe("the module of a path", () => {
   it.each([
-    [undefined, "/admin", ["/admin", "/Admin/users"], ["/administrator", "/"]],
-    ["/", "/admin", ["/admin", "/admin/"], ["/administrator"]],
-    ["/api/", "admin", ["/api/admin", "/api/admin/users"], ["/api/administrator", "/admin"]],
+    [undefined, "/admin", ["/admin", "/Admin/users"], ["/adm", "/"]],
+    ["/", "/admin", ["/admin", "/admin/"], ["/users"]],
+    ["/api/", "admin", ["/api/admin", "/api/admin/users"], ["/api/users", "/admin"]],
+    // The prefix guessed for UserModule, and the usual path of its controller.
+    [undefined, "/user", ["/user", "/users", "/users/1"], ["/use"]],
+    ["/api", "/user", ["/api/users/1"], ["/users/1"]],
     ["/api", "/", ["/api", "/api/users"], ["/apiary", "/"]],
   ])("with the prefix %s and %s", async (globalPrefix, prefix, loads, passes) => {
     const loader = new LazyModuleLoader();

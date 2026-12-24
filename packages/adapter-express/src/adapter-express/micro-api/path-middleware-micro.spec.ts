@@ -14,11 +14,11 @@ const mark = (_request: Request, response: Response, next: NextFunction): void =
 
 let server: Server | undefined;
 
-async function serve(prefix: string | undefined, path: string) {
+async function serve(prefix: string | undefined, path: unknown) {
   const api = createMicroAPI();
   if (prefix !== undefined) api.setGlobalRoutePrefix(prefix);
   const app = api.build();
-  app.Middleware.add({ path, middlewares: [mark] });
+  app.Middleware.add({ path: path as string, middlewares: [mark] });
   app.Route.get("/admin", () => "admin");
   app.Route.get("/administrator", () => "one");
   await app.listen(0);
@@ -50,6 +50,19 @@ it.each([
   const ask = await serve(prefix, path);
   expect(await ask(`${base}/admin`)).toEqual([200, "yes"]);
   expect(await ask(`${base}/administrator`)).toEqual([200, null]);
+});
+
+it.each([
+  [undefined, ["/admin", "/x"]],
+  ["/", /^\/admin$/],
+  ["/", /^\/(admin|x)$/],
+  ["/", "*rest"],
+  ["/", "{*rest}"],
+])("with the prefix %s it runs once for %s, as Express reads it", async (prefix, path) => {
+  const ask = await serve(prefix, path);
+  expect(await ask("/admin")).toEqual([200, "yes"]);
+  const all = typeof path === "string";
+  expect(await ask("/administrator")).toEqual([200, all ? "yes" : null]);
 });
 
 it("refuses a path Express cannot read", async () => {

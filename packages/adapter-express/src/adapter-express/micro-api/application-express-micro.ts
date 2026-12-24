@@ -11,7 +11,7 @@ import express from "express";
 import { Server } from "http";
 import { MiddlewareConfig } from "../application-express.types.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
-import { joinPrefix, mountPath, normalizePrefix } from "../express-utils/path-middleware.js";
+import { mountPath, mountPaths, normalizePrefix } from "../express-utils/path-middleware.js";
 import { IIOC, IOC } from "./application-express-micro-container.js";
 import { IRoute, Route } from "./application-express-micro-route.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
@@ -117,10 +117,13 @@ class AppExpressMicro {
       } else if ((entry as MiddlewareConfig).middlewares) {
         const config = entry as MiddlewareConfig;
         // As it is written too: that is where all of them ran up to 4.6.0.
-        const at = config.path
-          ? [joinPrefix(this.globalPrefix, config.path), joinPrefix("/", config.path)]
-          : ["/"];
-        mountPath(this.app, [...new Set(at)], config, (middleware) =>
+        // Only a text is joined; Express reads a list or a RegExp itself.
+        const path: unknown = config.path || "/";
+        const at =
+          config.path && typeof path === "string"
+            ? [...new Set([path, ...mountPaths(this.globalPrefix, path)])]
+            : ([path].flat() as Array<string | RegExp>);
+        mountPath(this.app, at, config, (middleware) =>
           this.logger.warn(
             `Middleware ${middleware?.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
             "micro",

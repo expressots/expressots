@@ -94,11 +94,14 @@ export interface LazyModuleMiddlewareConfig {
 export function createLazyModuleMiddleware(config: LazyModuleMiddlewareConfig): RequestHandler {
   const { routes, loader, globalPrefix = "" } = config;
 
-  // By what every path below the prefix begins with: `/api/admin/`.
+  // What a path of the module begins with. Not a whole segment: the prefix
+  // guessed for UserModule is /user, and its controller can be at /users.
   const routeMap = new Map<string, LazyRouteMapping>();
+  const root = joinPrefix(globalPrefix, "/").toLowerCase();
   for (const route of routes) {
     const fullPrefix = joinPrefix(globalPrefix, route.prefix).toLowerCase();
-    routeMap.set(fullPrefix === "/" ? "/" : `${fullPrefix}/`, route);
+    // A module of all paths has those below the global prefix, not /apiary.
+    routeMap.set(fullPrefix === root && root !== "/" ? `${root}/` : fullPrefix, route);
   }
 
   // Track modules currently being loaded (to prevent duplicate loads)

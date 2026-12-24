@@ -274,6 +274,45 @@ describe("a path that begins with the prefix", () => {
   });
 });
 
+describe("a path that begins with a pattern", () => {
+  it.each<[string, Requests]>([
+    ["{*rest}", [["/api"], ["/api/"], ["/api/admin"], ["/api/users/1"]]],
+    ["*rest", [["/api/"], ["/api/admin"], ["/api/users/1"]]],
+  ])("%s runs once for all below the prefix", async (path, run) => {
+    await start({ prefix: "/api", entries: [{ path, middlewares: [plain] }] });
+    for (const [at] of run) expect([at, (await call(at)).ran]).toEqual([at, "function"]);
+    expect(unusedPaths()).toEqual([]);
+  });
+
+  it(":name runs for one segment below the prefix", async () => {
+    await start({ prefix: "/api", entries: [{ path: ":name", middlewares: [plain] }] });
+    expect((await call("/api/admin")).ran).toBe("function");
+    expect((await call("/api")).ran).toBe("");
+  });
+});
+
+describe("a path that is not a text", () => {
+  const entry = (path: unknown): Entry => ({ path, middlewares: [plain] }) as unknown as Entry;
+
+  it("runs once for each path of a list, below the prefix", async () => {
+    await start({ prefix: "/api", entries: [entry(["/admin", "/users", "/api/admin"])] });
+    expect((await call("/api/admin")).ran).toBe("function");
+    expect((await call("/api/users/1")).ran).toBe("function");
+    expect((await call("/api/administrator")).ran).toBe("");
+  });
+
+  it("runs for a RegExp as Express reads it", async () => {
+    await start({ prefix: "/api", entries: [entry(/^\/api\/(admin|users)$/)] });
+    expect((await call("/api/admin")).ran).toBe("function");
+    expect((await call("/api/administrator")).ran).toBe("");
+  });
+
+  it("is not judged at the start", async () => {
+    await start({ entries: [entry(["/nowhere-1", "/nowhere-2"]), entry(/^\/nowhere-3/)] });
+    expect(unusedPaths()).toEqual([]);
+  });
+});
+
 it("an entry without a path runs for every request", async () => {
   await start({ prefix: "/api", entries: [{ middlewares: [plain] } as Entry] });
   expect((await call("/api/users")).ran).toBe("function");
@@ -309,7 +348,7 @@ describe("the start warning EXP4014", () => {
       [
         'The middleware for path "/admni" fits no route of the application.',
         "  Why: it is mounted at /api/admni, and no route is there or below. The nearest is /api/admin.",
-        '  Fix: write path: "/admin" in this.Middleware.add(). The prefix /api is put before it. If the middleware answers this path itself, give it as express.Router().use(middleware).',
+        '  Fix: write path: "/admin" in this.Middleware.add(). The prefix /api is put before it. A middleware that answers this path itself is fine: give it as express.Router().use(middleware), and this message ends.',
         "  Code: EXP4014",
       ].join("\n"),
     ]);
@@ -342,6 +381,53 @@ describe("the start warning EXP4014", () => {
     expect(unusedPaths()).toHaveLength(1);
   });
 
+  it.each<[string, unknown, string, express.RequestHandler]>([
+    [
+      "a function",
+      plain,
+      "express.Router().use(middleware)",
+      express.Router().use(plain) as express.RequestHandler,
+    ],
+    [
+      "a class with use()",
+      new WithUse(),
+      "express.Router().use(middleware.use.bind(middleware))",
+      ((middleware) => express.Router().use(middleware.use.bind(middleware)))(new WithUse()),
+    ],
+    [
+      "a class with handler()",
+      new WithHandler(),
+      "express.Router().use(middleware.handler.bind(middleware))",
+      ((middleware) => express.Router().use(middleware.handler.bind(middleware)))(
+        new WithHandler(),
+      ),
+    ],
+  ])("ends for %s given as the fix says", async (kind, middleware, text, wrapped) => {
+    const path = `/answered-by-${kind.replace(/\W+/g, "-")}`;
+    await start({ entries: [{ path, middlewares: [middleware] } as Entry] });
+    expect(unusedPaths()).toHaveLength(1);
+    expect(unusedPaths()[0]).toContain(`is fine: give it as ${text}, and this message ends.`);
+    await app!.cleanup();
+
+    // Another path: each is named once in a process.
+    warned.mockClear();
+    await start({ entries: [{ path: `${path}-2`, middlewares: [wrapped] }] });
+    expect(unusedPaths()).toEqual([]);
+    expect((await call(`${path}-2`)).ran).not.toBe("");
+  });
+
+  it("never stops the start when the check itself fails", async () => {
+    let thrown = 0;
+    warned.mockImplementation((text: string) => {
+      if (!String(text).includes("EXP4014")) return;
+      thrown++;
+      throw new Error("no");
+    });
+    await start({ entries: [{ path: "/check-throws", middlewares: [plain] }] });
+    expect(thrown).toBe(1);
+    expect((await call("/admin")).status).toBe(200);
+  });
+
   const router = express.Router().get("/legacy/list", (_request, response) => {
     response.send("list");
   });
@@ -358,10 +444,6 @@ describe("the start warning EXP4014", () => {
     ["a router at the path", { entries: [{ path: "/quiet-1", middlewares: [plain, router] }] }],
     ["a function that answers", { entries: [{ path: "/quiet-2", middlewares: [answers] }] }],
     ["a class that answers", { entries: [{ path: "/quiet-3", middlewares: [new Answers()] }] }],
-    [
-      "a middleware wrapped as the fix says",
-      { entries: [{ path: "/quiet-4", middlewares: [express.Router().use(plain)] }] },
-    ],
     [
       "a path that another entry answers",
       {

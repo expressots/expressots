@@ -24,8 +24,10 @@ export interface MountedPath {
   /** As the application wrote it. */
   path: string;
   /** Where Express has it. */
-  at: Array<string>;
+  at: Array<string | RegExp>;
   handlers: Array<express.RequestHandler>;
+  /** As they were given. */
+  middlewares: ReadonlyArray<unknown>;
 }
 
 /**
@@ -54,13 +56,23 @@ export function joinPrefix(prefix: string | undefined, path: string | undefined)
 
 /**
  * Where the middleware for `path` is mounted: below the prefix and, when the
- * path begins with the prefix itself, also as it is written.
+ * path begins with the prefix itself, also as it is written. Each path of a
+ * list is read like this; a RegExp is left to Express as it is.
  */
-export function mountPaths(prefix: string | undefined, path: string | undefined): Array<string> {
+export function mountPaths(prefix: string | undefined, path: unknown): Array<string | RegExp> {
+  if (path instanceof RegExp) return [path];
+  if (Array.isArray(path) && path.length > 0) {
+    return [...new Set(path.flatMap((one) => mountPaths(prefix, one)))];
+  }
+  const own = String(path ?? "");
   const root = normalizePrefix(prefix);
-  const joined = joinPrefix(root, path);
-  const written = joinPrefix("/", path);
-  return root !== "/" && isBelow(written, root) ? [joined, written] : [joined];
+  const joined = joinPrefix(root, own);
+  if (root === "/") return [joined];
+  // `/api{*rest}` is for `/api` too, which `/api/{*rest}` is not. It comes
+  // first, so that `req.params` stay what they were.
+  if (/^[*{:]/.test(own)) return [...new Set([`${root}${own}`, joined])];
+  const written = joinPrefix("/", own);
+  return isBelow(written, root) ? [joined, written] : [joined];
 }
 
 /** Whether `path` is `parent` or below it, read by segments as Express does. */
@@ -119,7 +131,7 @@ export function toHandler(middleware: unknown): express.RequestHandler | undefin
  */
 export function mountPath(
   app: express.Application,
-  at: Array<string>,
+  at: Array<string | RegExp>,
   { path = "", middlewares }: MiddlewareConfig,
   onUnusable: (middleware: unknown) => void,
 ): MountedPath {
@@ -145,7 +157,7 @@ export function mountPath(
     }
     handlers.push(handler);
   }
-  return { path, at, handlers };
+  return { path, at, handlers, middlewares };
 }
 
 /** `this.Middleware.add({ … })` as the application wrote it, for a message. */
@@ -199,18 +211,24 @@ function answeredPaths(
   const withPath = new Set<unknown>();
   for (const { at, handlers } of mounted) {
     for (const handler of handlers) withPath.add(handler);
-    if (handlers.some(canAnswer)) paths.push(...at.map((one) => joinPrefix(one, "*rest")), ...at);
+    if (!handlers.some(canAnswer)) continue;
+    if (!areTexts(at)) return undefined;
+    paths.push(...at.map((one) => joinPrefix(one, "*rest")), ...at);
   }
   for (const layer of (app.router as unknown as { stack: Array<StackLayer> }).stack) {
     // Behind the controllers come the 404 and the errors.
     if (layer.handle === router) break;
     if (layer.route) {
       const own = [layer.route.path].flat();
-      if (!own.every((one) => typeof one === "string")) return undefined;
+      if (!areTexts(own)) return undefined;
       paths.push(...own);
     } else if (!withPath.has(layer.handle) && canAnswer(layer.handle)) return undefined;
   }
   return paths;
+}
+
+function areTexts(paths: ReadonlyArray<unknown>): paths is Array<string> {
+  return paths.every((one) => typeof one === "string");
 }
 
 /** The number of letters to change to get from one text to the other. */
@@ -264,19 +282,32 @@ export function warnOfUnusedPaths(
   prefix: string,
   mounted: ReadonlyArray<MountedPath>,
 ): void {
+  try {
+    findUnusedPaths(app, served, prefix, mounted);
+  } catch {
+    // A check must never stop a start.
+  }
+}
+
+function findUnusedPaths(
+  app: express.Application,
+  served: ServedRoutes,
+  prefix: string,
+  mounted: ReadonlyArray<MountedPath>,
+): void {
   if (mounted.length === 0 || served.routes.length === 0) return;
   const answered = answeredPaths(app, served, mounted);
   if (!answered) return;
 
-  for (const { path, at, handlers } of mounted) {
-    if (handlers.length === 0 || at.some((one) => answered.some((route) => fits(one, route)))) {
-      continue;
-    }
+  for (const { path, at, handlers, middlewares } of mounted) {
+    // A list or a RegExp is not judged.
+    if (handlers.length === 0 || typeof path !== "string" || !areTexts(at)) continue;
+    if (at.some((one) => answered.some((route) => fits(one, route)))) continue;
     startupWarning(
       "EXP4014",
       () => ({
         summary: `The middleware for path "${path}" fits no route of the application.`,
-        details: unusedPath(path, at, prefix, served.routes),
+        details: unusedPath(path, at, prefix, served.routes, middlewares),
       }),
       `${path} ${at.join(" ")}`,
     );
@@ -288,11 +319,21 @@ function unusedPath(
   at: ReadonlyArray<string>,
   prefix: string,
   routes: ReadonlyArray<string>,
+  middlewares: ReadonlyArray<unknown>,
 ): FrameworkErrorDetails {
   const { route, write, isLike } = nearest(path, prefix, routes);
   const joined = prefix === "/" ? "" : ` The prefix ${prefix} is put before it.`;
+  const wrapped = [...new Set(middlewares.map(asRouter))].join(" or ");
   return {
     why: `it is mounted at ${at.join(" and ")}, and no route is there or below. The nearest is ${route}.`,
-    fix: `write ${isLike ? "" : "the path of a route in this.Middleware.add(), such as "}path: "${write}"${isLike ? " in this.Middleware.add()" : ""}.${joined} If the middleware answers this path itself, give it as express.Router().use(middleware).`,
+    fix: `write ${isLike ? "" : "the path of a route in this.Middleware.add(), such as "}path: "${write}"${isLike ? " in this.Middleware.add()" : ""}.${joined} A middleware that answers this path itself is fine: give it as ${wrapped}, and this message ends.`,
   };
+}
+
+/** What to write for a middleware that answers its path: a router can. */
+function asRouter(middleware: unknown): string {
+  if (typeof middleware === "function") return "express.Router().use(middleware)";
+  const method =
+    typeof (middleware as { handler?: unknown })?.handler === "function" ? "handler" : "use";
+  return `express.Router().use(middleware.${method}.bind(middleware))`;
 }

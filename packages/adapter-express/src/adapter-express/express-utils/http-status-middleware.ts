@@ -17,7 +17,9 @@ function isEmpty(record: Record<string, unknown>): boolean {
 }
 
 export class HttpStatusCodeMiddleware extends ExpressoMiddleware {
-  private globalPrefix: string;
+  private readonly globalPrefix: string;
+  /** What a path below the prefix begins with. */
+  private readonly belowPrefix: string;
   private compiled:
     | { mapping: Record<string, number>; size: number; patterns: Array<[RegExp, number]> }
     | undefined;
@@ -25,6 +27,7 @@ export class HttpStatusCodeMiddleware extends ExpressoMiddleware {
   constructor(globalPrefix: string = "/") {
     super();
     this.globalPrefix = normalizePrefix(globalPrefix);
+    this.belowPrefix = `${this.globalPrefix}/`;
   }
 
   use(req: Request, res: Response, next: NextFunction): void | Promise<void> {
@@ -40,7 +43,10 @@ export class HttpStatusCodeMiddleware extends ExpressoMiddleware {
     }
 
     let path = req.path;
-    if (this.globalPrefix !== "/" && `${path}/`.startsWith(`${this.globalPrefix}/`)) {
+    if (
+      this.globalPrefix !== "/" &&
+      (path === this.globalPrefix || path.startsWith(this.belowPrefix))
+    ) {
       path = path.slice(this.globalPrefix.length);
     }
 
