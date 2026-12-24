@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RecordedExchange } from '../types';
-import { toCurl, toFetch } from './format-request';
+import { toCurl, toFetch, toOpenApi } from './format-request';
 import { buildSnapshot, snapshotToMarkdown } from './snapshot';
 
 const exchange = (url: string) =>
@@ -164,5 +164,30 @@ describe('an exchange whose bodies were not recorded', () => {
     expect(text).toContain(
       '## Response\nThe body was not recorded: it was sent as a stream.\n',
     );
+  });
+});
+
+describe('toOpenApi', () => {
+  const types = (request: Record<string, string>, response: Record<string, string>) => {
+    const recorded = exchange('/r');
+    Object.assign(recorded.request, { method: 'POST', headers: request, body: { a: '1' } });
+    Object.assign(recorded.response, { headers: response, body: { title: 'No' } });
+    const { post } = JSON.parse(toOpenApi(recorded)).paths['/r'];
+    return [post.requestBody.content, post.responses['200'].content].map((content) =>
+      Object.keys(content),
+    );
+  };
+
+  it('names the recorded types of the request and the response', () => {
+    expect(
+      types(
+        { 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' },
+        { 'content-type': 'application/problem+json' },
+      ),
+    ).toEqual([['application/x-www-form-urlencoded'], ['application/problem+json']]);
+  });
+
+  it('names JSON where no type was recorded', () => {
+    expect(types({}, {})).toEqual([['application/json'], ['application/json']]);
   });
 });
