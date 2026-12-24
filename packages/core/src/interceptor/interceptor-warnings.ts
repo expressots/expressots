@@ -1,9 +1,16 @@
 import * as METADATA_KEY from "../di/constants/metadata_keys.js";
 import { LazyServiceIdentifier } from "../di/annotation/lazy_service_identifier.js";
-import type { Container, interfaces } from "../di/inversify.js";
-import { getBaseClass, getConstructorOwner } from "../di/planning/class_info.js";
+import { Container, type interfaces } from "../di/inversify.js";
+import {
+  getClassName,
+  getConstructorOwner,
+} from "../di/planning/class_info.js";
+import { MetadataReader } from "../di/planning/metadata_reader.js";
+import { plan } from "../di/planning/planner.js";
 import { getServiceIdentifierAsString } from "../di/utils/serialization.js";
 import { startupWarning } from "../diagnostics/dev-warning.js";
+import { FrameworkError } from "../diagnostics/framework-error.js";
+import { Logger } from "../provider/logger/logger.provider.js";
 import { listNames } from "../utils/list-names.js";
 import { INTERCEPTOR_METADATA_KEY } from "./interceptor-constants.js";
 import { InterceptorRegistry } from "./interceptor-registry.js";
@@ -36,8 +43,9 @@ interface Known {
 
 /**
  * Warn, in every environment, of interceptors that a route does not run as
- * their class says (EXP4017): the constructor gets `undefined` for what it
- * asks for, or the priority in `@Interceptor()` is not read.
+ * their class says: the constructor gets `undefined` for what it asks for, or
+ * the priority in `@Interceptor()` is not read. The code is EXP4017, or that
+ * of the container's own error where it has the class and cannot create it.
  *
  * It creates none of the application's interceptors, and says only what is
  * certain without that. Call it once the application has registered
@@ -47,10 +55,12 @@ interface Known {
  * @internal
  */
 export function warnOfInterceptors(
-  container: Container,
+  container: interfaces.Container,
   routes: ReadonlyMap<string, ReadonlyArray<unknown>>,
 ): void {
+  // A container without the framework's own bindings has no registry to ask.
   if (routes.size === 0) return;
+  if (![Container, Logger].every((one) => container.isBound(one))) return;
   const registry = container.get(InterceptorRegistry);
   const incomplete = new Set<unknown>();
 
@@ -58,11 +68,13 @@ export function warnOfInterceptors(
     const members = interceptors.flatMap(membersOf).filter(isInterceptor);
 
     for (const member of members) {
-      if (typeof member !== "function" || registry.has(member)) continue;
+      if (typeof member !== "function" || registry.created(member)) continue;
       const missing = getsUndefinedFor(member);
       if (missing.length === 0) continue;
+      const refusal = container.isBound(member) && refusalOf(container, member);
+      if (refusal === undefined) continue;
       incomplete.add(member);
-      warnOfMissing(member, missing, route);
+      warnOfMissing(member, missing, route, refusal);
     }
 
     const known = members.map((member) => describe(registry, member));
@@ -90,7 +102,8 @@ function isInterceptor(member: unknown): member is Interceptor {
 }
 
 function describe(registry: InterceptorRegistry, member: Interceptor): Known {
-  const type = typeof member === "function" ? member : member.constructor;
+  const type =
+    typeof member === "function" ? member : (member.constructor ?? Object);
   const instance =
     typeof member !== "function"
       ? member
@@ -102,11 +115,10 @@ function describe(registry: InterceptorRegistry, member: Interceptor): Known {
   const runsWith = instance?.priority ?? DEFAULT_PRIORITY;
   const written = (
     Reflect.getOwnMetadata(INTERCEPTOR_METADATA_KEY.interceptor, type) as
-      | InterceptorMetadata
-      | undefined
+      InterceptorMetadata | undefined
   )?.priority;
-  const isRead = instance?.priority !== undefined || written === undefined;
-  return { type, runsWith, ...(!isRead && { unread: written }) };
+  const isRead = instance?.priority !== undefined || written === runsWith;
+  return { type, runsWith, unread: isRead ? undefined : written };
 }
 
 /**
@@ -138,10 +150,12 @@ function runsElsewhere(one: Known, route: ReadonlyArray<Known>): boolean {
 /** The class and those it extends. */
 function classesOf(type: NewableFunction): Array<NewableFunction> {
   const classes = [type];
-  let base = getBaseClass(type);
-  while (base !== Object) {
-    classes.push(base);
-    base = getBaseClass(base);
+  let base = Object.getPrototypeOf(type.prototype);
+  // Up to the last prototype, which is Object's. It is null at once after
+  // `extends null`.
+  while (base && Object.getPrototypeOf(base)) {
+    classes.push(base.constructor);
+    base = Object.getPrototypeOf(base);
   }
   return classes;
 }
@@ -171,7 +185,9 @@ function getsUndefinedFor(type: NewableFunction): Array<string> {
   for (const one of classes) {
     const properties = own(METADATA_KEY.TAGGED_PROP, one) ?? {};
     for (const key of Reflect.ownKeys(properties as object)) {
-      asked.push(askedFor((properties as interfaces.MetadataMap)[key as string]));
+      asked.push(
+        askedFor((properties as interfaces.MetadataMap)[key as string]),
+      );
     }
   }
   return [...new Set(asked.filter((name) => name !== undefined))];
@@ -202,38 +218,74 @@ function askedFor(
   );
 }
 
+/**
+ * Why the container cannot create a class it has: the registry then creates
+ * it without the container, and logs that only as a debug line. It plans the
+ * class and creates nothing.
+ */
+function refusalOf(
+  container: interfaces.Container,
+  type: NewableFunction,
+): FrameworkError | undefined {
+  try {
+    plan(new MetadataReader(), container, false, "Variable", type);
+  } catch (error) {
+    if (error instanceof FrameworkError) return error;
+  }
+  return undefined;
+}
+
 function warnOfMissing(
   type: NewableFunction,
   missing: Array<string>,
   route: string,
+  refusal: FrameworkError | false,
 ): void {
+  const name = getClassName(type);
+  const summary = `${name} gets undefined for ${listNames(missing)} on ${route}.`;
+  if (refusal) {
+    const [reason] = refusal.message.split("\n");
+    startupWarning(
+      refusal.code,
+      () => ({
+        summary,
+        details: {
+          ...refusal.details,
+          why: `the container cannot create ${name}, so it is created without what it asks for. ${reason}`,
+        },
+      }),
+      name,
+    );
+    return;
+  }
   // @provide() would be a second registration beside @injectable() (EXP4009).
   const fix = isInjectable(type)
-    ? `pass customInterceptors: [${type.name}] to setupInterceptorsForExpress() in configureServices().`
-    : `add @provide(${type.name}) to the class.`;
+    ? `pass customInterceptors: [${name}] to setupInterceptorsForExpress() in configureServices().`
+    : `add @provide(${name}) to the class.`;
   startupWarning(
     "EXP4017",
     () => ({
-      summary: `${type.name} gets undefined for ${listNames(missing)} on ${route}.`,
+      summary,
       details: {
-        why: `the container does not have ${type.name}, so it is created without what it asks for.`,
+        why: `the container does not have ${name}, so it is created without what it asks for.`,
         fix,
       },
     }),
-    type.name,
+    name,
   );
 }
 
 function warnOfPriority({ type, unread }: Known, route: string): void {
+  const name = getClassName(type);
   startupWarning(
     "EXP4017",
     () => ({
-      summary: `The priority ${unread} in @Interceptor() of ${type.name} is not read, so it runs with ${DEFAULT_PRIORITY} on ${route}.`,
+      summary: `The priority ${unread} in @Interceptor() of ${name} is not read, so it runs with ${DEFAULT_PRIORITY} on ${route}.`,
       details: {
         why: "that number counts only when the route names the class, and the container has it when setupInterceptorsForExpress() runs with autoDiscover.",
-        fix: `write priority = ${unread}; as a field of ${type.name}: that always counts, and changes the order. Remove the number from @Interceptor() if today's order is meant.`,
+        fix: `write priority = ${unread}; as a field of ${name}: that always counts, and changes the order. Remove the number from @Interceptor() if today's order is meant.`,
       },
     }),
-    type.name,
+    name,
   );
 }

@@ -561,14 +561,14 @@ export class InversifyExpressServer {
           const fullPath = joinRoutePaths(this._routingConfig.rootPath, routePath);
 
           const controllerClass = controller.constructor as NewableFunction;
+          const route = `${metadata.method.toUpperCase()} ${fullPath} (${controllerClass.name}.${metadata.key})`;
           if (
             getControllerGuards(controllerClass).length > 0 ||
             getMethodGuards(controllerClass, metadata.key).length > 0
           ) {
-            guardedRoutes.push(
-              `${metadata.method.toUpperCase()} ${fullPath} (${controllerClass.name}.${metadata.key})`,
-            );
+            guardedRoutes.push(route);
           }
+          if (interceptors.length > 0) interceptedRoutes.set(route, interceptors);
 
           // Register route for suggestions system (synchronous approach)
           try {
@@ -595,6 +595,9 @@ export class InversifyExpressServer {
     });
 
     this.refuseUnguardedRoutes(guardedRoutes);
+    if (this.isInterceptorSystemReady()) {
+      warnOfInterceptors(this._container, interceptedRoutes);
+    }
 
     this._app.use(this._routingConfig.rootPath, this._router);
   }

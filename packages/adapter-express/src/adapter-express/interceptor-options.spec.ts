@@ -1,0 +1,361 @@
+// What the options of the v4 interceptors do, over HTTP, and what the start
+// says about those without an effect (EXP4017).
+
+import "reflect-metadata";
+import {
+  AppContainer,
+  combineInterceptors,
+  createTestApp,
+  CreateModule,
+  inject,
+  injectable,
+  Interceptor,
+  Logger,
+  LoggingInterceptor,
+  PerformanceInterceptor,
+  PerformanceInterceptorService,
+  pipeInterceptors,
+  TimeoutInterceptor,
+  UseGuards,
+  UseInterceptors,
+  type CallHandler,
+  type ExecutionContext,
+  type IGuard,
+  type TestAppResult,
+} from "@expressots/core";
+import * as ts from "typescript";
+import {
+  compileApplication,
+  defaultInstalled,
+  runApplication,
+  type ApplicationResult,
+} from "../../test/support/run-application";
+import { AppExpress } from "./application-express";
+import { controller, Get } from "./express-utils/decorators";
+import type { AuthProvider } from "./express-utils/interfaces";
+import { setupAuthorizationForExpress } from "./express-utils/setup-authorization";
+import {
+  setupInterceptorsForExpress,
+  type InterceptorSystemOptions,
+} from "./express-utils/setup-interceptors";
+
+const HANDLER_MS = 100;
+const later = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The interceptors that ran, in order. */
+let ran: Array<string> = [];
+
+@injectable()
+class Recorded {
+  async intercept(_context: ExecutionContext, next: CallHandler) {
+    ran.push(this.constructor.name);
+    return next.handle();
+  }
+}
+
+@Interceptor({ priority: 1 })
+@injectable()
+class First extends Recorded {}
+
+@Interceptor({ priority: 2 })
+@injectable()
+class Second extends Recorded {}
+
+@injectable()
+class Early extends Recorded {
+  readonly priority = 10;
+}
+
+@injectable()
+class Late extends Recorded {
+  readonly priority = 20;
+}
+
+@injectable()
+class Clock {
+  now() {
+    return 1;
+  }
+}
+
+@injectable()
+class NeedsClock extends Recorded {
+  constructor(@inject(Clock) private readonly clock: Clock) {
+    super();
+  }
+  override async intercept(context: ExecutionContext, next: CallHandler) {
+    this.clock.now();
+    return super.intercept(context, next);
+  }
+}
+
+@injectable()
+class Routes {
+  @UseInterceptors(LoggingInterceptor) @Get("/logging") logging() {
+    return { ok: true };
+  }
+  @UseInterceptors(PerformanceInterceptor) @Get("/performance") performance() {
+    return { ok: true };
+  }
+  @UseInterceptors(TimeoutInterceptor) @Get("/timeout") async timeout() {
+    await later(HANDLER_MS);
+    return { ok: true };
+  }
+  @UseInterceptors(new TimeoutInterceptor({ timeout: 20 })) @Get("/limited") async limited() {
+    await later(HANDLER_MS);
+    return { ok: true };
+  }
+  @UseInterceptors(NeedsClock) @Get("/needs") needs() {
+    return { ok: true };
+  }
+  @UseInterceptors(Second, First) @Get("/number") number() {
+    return { ok: true };
+  }
+  @UseInterceptors(pipeInterceptors(Late, Early)) @Get("/pipe") pipe() {
+    return { ok: true };
+  }
+  @UseInterceptors(combineInterceptors(Late, Early)) @Get("/combine") combine() {
+    return { ok: true };
+  }
+}
+
+@controller("/open")
+class OpenController extends Routes {}
+
+@UseGuards({ canActivate: async () => true } as unknown as IGuard)
+@controller("/guarded")
+class GuardedController extends Routes {}
+
+@injectable()
+class NoUser implements AuthProvider {
+  async getUser() {
+    return {
+      details: null,
+      isAuthenticated: async () => false,
+      isInRole: async () => false,
+      isResourceOwner: async () => false,
+    };
+  }
+}
+
+const application = (options?: InterceptorSystemOptions) =>
+  class App extends AppExpress {
+    readonly modules: AppContainer = this.configContainer(
+      [CreateModule([OpenController, GuardedController])],
+      { controllers: "listed" },
+    );
+    async configureServices() {
+      setupAuthorizationForExpress(this.modules.Container, {}, this.Middleware, NoUser);
+      if (options) setupInterceptorsForExpress(this.modules.Container, options);
+    }
+  };
+
+let app: TestAppResult | undefined;
+
+const start = async (options?: InterceptorSystemOptions) =>
+  (app = await createTestApp(application(options), { autoCleanup: false }));
+
+/** The status of a route, and the interceptors that ran for it. */
+async function ask(app: TestAppResult, path: string) {
+  ran = [];
+  const { status } = await fetch(`${app.baseUrl}${path}`);
+  return { status, ran };
+}
+
+let logged: Record<"warn" | "error", jest.SpyInstance>;
+
+beforeEach(() => {
+  logged = {
+    warn: jest.spyOn(Logger.prototype, "warn").mockImplementation(),
+    error: jest.spyOn(Logger.prototype, "error").mockImplementation(),
+  };
+});
+
+afterEach(async () => {
+  await app?.cleanup();
+  app = undefined;
+  jest.restoreAllMocks();
+});
+
+describe("without setupInterceptorsForExpress()", () => {
+  let app: TestAppResult;
+
+  beforeEach(async () => {
+    app = await start();
+  });
+
+  it.each(["/open/logging", "/guarded/logging", "/open/performance", "/guarded/performance"])(
+    "%s answers, and logs no error",
+    async (path) => {
+      expect((await ask(app, path)).status).toBe(200);
+      await later(20);
+      expect(logged.error).not.toHaveBeenCalled();
+    },
+  );
+
+  it("an interceptor without what it asks for still fails", async () => {
+    expect((await ask(app, "/open/needs")).status).toBe(500);
+  });
+
+  it("the number in @Interceptor() still has no effect", async () => {
+    expect((await ask(app, "/open/number")).ran).toEqual(["Second", "First"]);
+  });
+
+  it.each(["/open/pipe", "/open/combine"])("%s runs by priority, not as written", async (path) => {
+    expect((await ask(app, path)).ran).toEqual(["Early", "Late"]);
+  });
+});
+
+describe("with setupInterceptorsForExpress()", () => {
+  it("customInterceptors creates a class with what it asks for, and reads its number", async () => {
+    const app = await start({ customInterceptors: [First, Second, NeedsClock] });
+
+    expect(await ask(app, "/open/needs")).toEqual({ status: 200, ran: ["NeedsClock"] });
+    expect((await ask(app, "/open/number")).ran).toEqual(["First", "Second"]);
+  });
+
+  it("defaultTimeout limits no route, and a timeout on the route does", async () => {
+    const app = await start({ builtIn: { timeout: { defaultTimeout: 20 } } });
+
+    expect((await ask(app, "/open/timeout")).status).toBe(200);
+    expect((await ask(app, "/open/limited")).status).toBe(408);
+    await later(HANDLER_MS);
+  });
+
+  it("builtIn.timeout does not log that the class could not be resolved", async () => {
+    const app = await start({ builtIn: { timeout: true } });
+
+    expect(logged.warn.mock.calls.flat().join("\n")).not.toContain("Failed to resolve");
+  });
+});
+
+it.each([
+  ["logSlowCalls: false still logs a slow call", { slowThreshold: -1, logSlowCalls: false }, 1],
+  ["logAllCalls: true does not log a fast call", { slowThreshold: 60_000, logAllCalls: true }, 0],
+])("%s", async (_name, options, times) => {
+  const lines = ["debug", "info"].map((level) =>
+    jest.spyOn(Logger.prototype, level as "info").mockImplementation(),
+  );
+  const app = await start({ builtIn: { performance: true } });
+  app.container.get(PerformanceInterceptorService).configure(options);
+  for (const spy of [...lines, logged.warn]) spy.mockClear();
+
+  expect((await ask(app, "/open/performance")).status).toBe(200);
+  await later(20);
+  const calls = [...lines, logged.warn].flatMap((spy) => spy.mock.calls);
+  expect(calls.filter(([text]) => /slow|performance/i.test(String(text)))).toHaveLength(times);
+});
+
+describe("the start", () => {
+  const source = `
+import { AppExpress, controller, Get, setupInterceptorsForExpress } from "@expressots/adapter-express";
+import { bootstrap, CreateModule, inject, injectable, Interceptor, LoggingInterceptor, provide, UseInterceptors } from "@expressots/core";
+
+const FIXED = process.env.APP_FIXED === "1";
+
+@injectable()
+class Recorded {
+  async intercept(_context, next) { return next.handle(); }
+}
+@Interceptor({ priority: 1 })
+class First extends Recorded {}
+class FirstFixed extends First { priority = 1; }
+
+@provide(Clock)
+class Clock { now() { return 1; } }
+
+@injectable()
+class NeedsClock extends Recorded {
+  constructor(@inject(Clock) private readonly clock: Clock) { super(); }
+  async intercept(context, next) { this.clock.now(); return super.intercept(context, next); }
+}
+
+// The container has it and cannot create it: its base class has no @injectable().
+class Undecorated {}
+@provide(Refused)
+class Refused extends (FIXED ? Recorded : Undecorated) {
+  constructor(@inject(Clock) private readonly clock: Clock) { super(); }
+  async intercept(_context, next) { this.clock.now(); return next.handle(); }
+}
+
+@controller("/")
+class HomeController {
+  @UseInterceptors(LoggingInterceptor) @Get("/") home() { return "ok"; }
+  @UseInterceptors(LoggingInterceptor, FIXED ? FirstFixed : First) @Get("/number") number() { return "ok"; }
+  @UseInterceptors(LoggingInterceptor, FIXED ? FirstFixed : First) @Get("/again") again() { return "ok"; }
+  @UseInterceptors(NeedsClock) @Get("/needs") needs() { return "ok"; }
+  @UseInterceptors(Refused) @Get("/refused") refused() { return "ok"; }
+}
+
+class App extends AppExpress {
+  private readonly container = this.configContainer([CreateModule([HomeController])]);
+  globalConfiguration() {}
+  async configureServices() {
+    setupInterceptorsForExpress(this.container.Container, FIXED
+      ? { customInterceptors: [NeedsClock] }
+      : { builtIn: { timeout: { defaultTimeout: 5000 } } });
+  }
+  async postServerInitialization() {}
+  async serverShutdown() {}
+}
+
+bootstrap(App).then(async (server) => {
+  const { port } = (await server.getHttpServer()).address() as { port: number };
+  const statuses = [];
+  for (const path of ["", "", "number", "again", "needs", "refused"])
+    statuses.push((await fetch("http://127.0.0.1:" + port + "/" + path)).status);
+  require("node:fs").writeFileSync("results.json", JSON.stringify(statuses));
+  process.exit(0);
+});
+`;
+  const files = { "main.cjs": compileApplication(source, ts.ModuleKind.CommonJS) };
+
+  const run = (env: Record<string, string>): ApplicationResult =>
+    runApplication({
+      files,
+      command: ["main.cjs"],
+      installed: defaultInstalled,
+      collect: ["check.json"],
+      env: { PORT: "0", NO_COLOR: "1", NODE_PATH: "", ...env },
+    });
+
+  const summaries = [
+    "defaultTimeout: 5000 in setupInterceptorsForExpress() has no effect: no route gets this limit.",
+    "The priority 1 in @Interceptor() of First is not read, so it runs with 100 on GET /number (HomeController.number).",
+    "NeedsClock gets undefined for Clock on GET /needs (HomeController.needs).",
+    "Refused gets undefined for Clock on GET /refused (HomeController.refused).",
+  ];
+  const codes = ["EXP4017", "EXP4017", "EXP4017", "EXP1002"];
+
+  it.each([
+    ["development, warnings off", { NODE_ENV: "development", EXPRESSOTS_DEV_WARNINGS: "off" }],
+    ["production", { NODE_ENV: "production" }],
+  ])("names each class once, in %s", (_name, env) => {
+    const result = run(env);
+    const output = result.stdout + result.stderr;
+
+    expect(result.results).toEqual([200, 200, 200, 200, 500, 500]);
+    expect(output.match(/Code: EXP\d+/g)).toEqual(codes.map((code) => `Code: ${code}`));
+    for (const summary of summaries) expect(output).toContain(summary);
+  });
+
+  it("gives them to expressots check", () => {
+    const { collected } = run({ EXPRESSOTS_CHECK: "1", EXPRESSOTS_CHECK_RESULT: "check.json" });
+    const { warnings } = collected["check.json"] as {
+      warnings: Array<{ code: string; summary: string }>;
+    };
+
+    expect(warnings.map(({ summary }) => summary)).toEqual(summaries);
+    expect(warnings.map(({ code }) => code)).toEqual(codes);
+    for (const warning of warnings) {
+      expect(warning).toMatchObject({ why: expect.any(String), fix: expect.any(String) });
+    }
+  });
+
+  it("is silent once each fix is made, and the route answers", () => {
+    const result = run({ NODE_ENV: "production", APP_FIXED: "1" });
+
+    expect(result.results).toEqual([200, 200, 200, 200, 200, 200]);
+    expect(result.stdout + result.stderr).not.toMatch(/EXP\d/);
+  });
+});

@@ -117,8 +117,9 @@ export class SecondInterceptor {} // Runs second
 export class LastInterceptor {} // Runs last (default, innermost)
 ```
 
-`@Interceptor({ priority })` counts after `setupInterceptorsForExpress()`. Without that call, give the class a
-`priority` field: `readonly priority = 1;`.
+The number in `@Interceptor()` counts for a class the container has when `setupInterceptorsForExpress()` runs, with
+`@provide()` or in `customInterceptors`. A field always counts: `readonly priority = 1;`. Where a number is not read
+and the order could differ, the start says so (EXP4017).
 
 ## Execution Context
 
@@ -184,7 +185,6 @@ Combine multiple interceptors:
 ```typescript
 import { pipeInterceptors } from "@expressots/core";
 
-// Pipe interceptors (sequential)
 const pipeline = pipeInterceptors(PerformanceInterceptor, LoggingInterceptor);
 
 @UseInterceptors(pipeline)
@@ -192,11 +192,12 @@ const pipeline = pipeInterceptors(PerformanceInterceptor, LoggingInterceptor);
 export class UserController {}
 ```
 
-`combineInterceptors()` does the same. Its name says that all of the interceptors are required.
+The group runs as if the route listed its members: by priority, not in the order written. That order decides only
+between equal priorities. `combineInterceptors()` does the same. Its name says that all of them are required.
 
 ## Built-in Interceptors
 
-The logging and performance interceptors need `setupInterceptorsForExpress(container, { builtIn: { logging: true, performance: true } })`.
+Name them on a route or a controller. They need no setup.
 
 ### Logging Interceptor
 
@@ -375,7 +376,7 @@ Create conditional interceptor.
 
 ### `pipeInterceptors(...interceptors)`
 
-Create piped interceptor chain.
+Group interceptors. They run by priority, together with those beside the group.
 
 **Parameters:**
 
@@ -395,7 +396,8 @@ The same as `pipeInterceptors()`.
 
 1. **Check the route**: `@UseInterceptors()` on it or its controller names the interceptor
 2. **Check the condition**: One that throws in `whenInterceptor()` skips the interceptor and logs the error
-3. **Check registration**: A class with constructor parameters is bound in the container
+3. **Check registration**: The container has a class that injects something: `@provide()` on it, or
+   `customInterceptors: [X]` in `setupInterceptorsForExpress()`. The start names one that is missing (EXP4017)
 
 ### The Request Gets No Answer
 
@@ -408,7 +410,7 @@ The same as `pipeInterceptors()`.
 ### Wrong Execution Order
 
 1. **Check priorities**: Lower priority = earlier execution
-2. **Check the setup**: Without `setupInterceptorsForExpress()` only a `priority` field on the class counts
+2. **Check the setup**: Without `setupInterceptorsForExpress()` only a `priority` field on the class counts (EXP4017)
 
 ### Context Not Available
 
