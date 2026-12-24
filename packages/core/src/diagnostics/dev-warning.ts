@@ -1,4 +1,5 @@
 import * as diagnosticsChannel from "node:diagnostics_channel";
+import { setDevWarning } from "../di/planning/undecorated_parameter.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import type { FrameworkErrorCode } from "./error-codes.js";
 import {
@@ -79,6 +80,8 @@ export function devWarning(
   new Logger().warn(text, "dev-warning");
   return true;
 }
+
+setDevWarning(devWarning);
 
 /**
  * Log, once, that the application runs without something its author asked
