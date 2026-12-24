@@ -11,4 +11,4 @@ v5 preview: `app.stop()` stops what has started, all of it, and once.
 - A second call runs no `shutdown()` again.
 - Before any start, it calls nothing, and the application does not start any more. `createTestApp()` starts every application it makes, so its cleanup closes what it did.
 
-When `start()` takes longer than `shutdown.timeout` after a signal, `serve()` now logs that `stop()` is called, not that everything was stopped: a `bootstrap()` that hangs keeps `stop()` waiting too, until the same time is up again. The process then ends with status 1 and no `shutdown()` has run; before, all of them ran at that point, also of providers that had not started. Give a `bootstrap()` that can hang a time limit of its own.
+A `bootstrap()` that hangs keeps `stop()` waiting too. After a signal, `serve()` then ends the process with status 1 when `shutdown.timeout` is up, and no `shutdown()` has run; before, all of them ran at that point, also of providers that had not started. Give a `bootstrap()` that can hang a time limit of its own.

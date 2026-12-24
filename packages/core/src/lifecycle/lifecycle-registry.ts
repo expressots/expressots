@@ -16,7 +16,12 @@ import {
   isBootstrap,
   isShutdown,
 } from "./lifecycle.interface.js";
+import { messageOf, textOf } from "../error/problem.js";
 import { Logger } from "../provider/logger/logger.provider.js";
+
+/** What a hook threw, for the log: it can be anything, `null` too. */
+const describeThrown = (thrown: unknown): string =>
+  messageOf(thrown) || textOf(thrown);
 
 /**
  * Registry for discovering and executing lifecycle hooks on providers.
@@ -215,7 +220,7 @@ export class LifecycleRegistry {
             promises.push(
               Promise.resolve(result).catch((error) => {
                 this.logger.error(
-                  `Bootstrap failed for ${Provider.name}: ${error.message}`,
+                  `Bootstrap failed for ${Provider.name}: ${describeThrown(error)}`,
                   "lifecycle-registry",
                 );
                 throw error;
@@ -225,7 +230,7 @@ export class LifecycleRegistry {
         }
       } catch (error) {
         this.logger.error(
-          `Failed to execute bootstrap for ${Provider.name}: ${(error as Error).message}`,
+          `Failed to execute bootstrap for ${Provider.name}: ${describeThrown(error)}`,
           "lifecycle-registry",
         );
         throw error;
@@ -292,7 +297,7 @@ export class LifecycleRegistry {
               Promise.resolve(result).catch((error) => {
                 // Log error but don't throw - we want all shutdown hooks to run
                 this.logger.error(
-                  `Shutdown failed for ${Provider.name}: ${error.message}`,
+                  `Shutdown failed for ${Provider.name}: ${describeThrown(error)}`,
                   "lifecycle-registry",
                 );
               }),
@@ -302,7 +307,7 @@ export class LifecycleRegistry {
       } catch (error) {
         // Log error but continue with other providers
         this.logger.error(
-          `Failed to execute shutdown for ${Provider.name}: ${(error as Error).message}`,
+          `Failed to execute shutdown for ${Provider.name}: ${describeThrown(error)}`,
           "lifecycle-registry",
         );
       }

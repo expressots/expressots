@@ -238,7 +238,7 @@ export class GuardResult {
  * 2. Sorted by priority (lower = earlier)
  * 3. Executed sequentially
  * 4. Early exit on deny
- * 5. Results cached if cacheable
+ * 5. What a cacheable guard allowed is kept for the rest of the request
  *
  * **Return Types**
  * - `GuardResult`: Explicit allow/deny with optional error
@@ -253,7 +253,7 @@ export class GuardResult {
  *
  * **Advanced Patterns**
  *
- * Caching guard results:
+ * Caching guard results, of a guard passed as a class:
  * ```typescript
  * @Guard({ cacheable: true })
  * export class CachedGuard implements IGuard {
@@ -262,7 +262,7 @@ export class GuardResult {
  * }
  * ```
  *
- * Priority ordering:
+ * Priority ordering, of guards passed as classes:
  * ```typescript
  * @Guard({ priority: 1 })  // Runs first (authentication)
  * export class AuthGuard implements IGuard { }
@@ -321,12 +321,15 @@ export interface IGuard {
   priority?: number;
 
   /**
-   * Optional: Whether guard result can be cached within request scope.
+   * Optional: Whether the framework may keep what the guard allowed, for the
+   * rest of the same request. A refusal is not kept.
+   * The one in `@Guard()` counts for a guard passed as a class. An instance
+   * needs this property.
    *
    * @default false
    *
-   * When `true`, guard result is cached for the request scope.
-   * Subsequent calls with same cache key return cached result.
+   * When `true`, the guard is not asked again in that request for the same
+   * cache key.
    *
    * @example
    * ```typescript
@@ -341,7 +344,7 @@ export interface IGuard {
   /**
    * Optional: Custom cache key generator.
    *
-   * @default `${guard.name}:${method}:${path}`
+   * @default The guard itself, with the route's method and path
    *
    * Generates cache key for this guard. Only used if `cacheable: true`.
    *
