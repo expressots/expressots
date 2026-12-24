@@ -29,13 +29,17 @@ type Platform = keyof typeof FILES;
 const TEMPLATES = path.resolve(__dirname, "../../../../templates");
 const SECRETS = { ADMIN_TOKEN: "hidden-admin", MEMBER_TOKEN: "hidden-member" };
 
-const cicd = async (platform: Platform, force = true): Promise<string> => {
+const cicd = async (
+	platform: Platform,
+	force = true,
+	includeCoverage = true,
+): Promise<string> => {
 	await generateCICD({
 		platform,
 		strategy: "comprehensive",
 		includeSecurity: true,
 		includeE2E: false,
-		includeCoverage: true,
+		includeCoverage,
 		deployTarget: "none",
 		branch: "main",
 		nodeVersion: "22",
@@ -183,6 +187,21 @@ describe.each(CASES)("$command, $platform", ({ command, platform }) => {
 		starter("application");
 		expect(run(testCommands(await generate()), {}).status).toBe(0);
 	});
+});
+
+it.each([true, false])("runs the bare command for a v4 project, coverage: %s", async (includeCoverage) => {
+	starter("application");
+	const flag = includeCoverage ? " --coverage" : "";
+	const expected = {
+		github: ["npm run test", ...(includeCoverage ? ["npm run test -- --coverage"] : [])],
+		azure: [`npm run test${flag && " --coverage --coverageReporters=cobertura"}`],
+	};
+	for (const platform of Object.keys(FILES) as Array<Platform>) {
+		const commands = testCommands(await cicd(platform, true, includeCoverage));
+		expect(commands).toEqual(
+			expected[platform as keyof typeof expected] ?? [`npm run test${flag}`],
+		);
+	}
 });
 
 it("asks for no value of PORT and NODE_ENV, which are no secrets", async () => {
