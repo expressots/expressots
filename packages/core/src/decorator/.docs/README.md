@@ -28,7 +28,7 @@ This directory contains multi-layered documentation for both framework users and
 ### Examples
 
 - **[Basic Provide](./examples/basic-provide.example.ts)** - Simple service registration
-- **[Custom Scope](./examples/custom-scope.example.ts)** - Tenant-scoped service
+- **[Custom Scope](./examples/custom-scope.example.ts)** - Service for several tenants
 
 ---
 

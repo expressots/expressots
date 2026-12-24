@@ -10,7 +10,7 @@ interface TenantSettings {
   theme: string;
 }
 
-// A custom scope, as in provideInScope(X, "tenant"), has one instance for the
+// A custom scope, as in @provideInScope(X, "tenant"), has one instance for the
 // whole application too, so it keeps no tenants apart. What belongs to one
 // tenant is looked up by its id in each call, and is never kept in a field
 // such as `currentTenant`.

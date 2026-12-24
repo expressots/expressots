@@ -384,7 +384,7 @@ export const provideInScope = (
  *   readonly version = "1.0.0";
  * }
  *
- * // User provider with custom scope
+ * // User provider with request scope
  * @Provider({ scope: "Request" })
  * export class UserSessionProvider { }
  * ```

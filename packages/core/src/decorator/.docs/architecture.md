@@ -160,7 +160,7 @@ Used for:
 
 ### Custom Scopes
 
-`provideInScope()` is deprecated: a custom scope is a name with one instance for the application. Use `provideSingleton()` and pass a tenant's or user's id in each call.
+`@provideInScope(X, "reports")` is deprecated: a custom scope is a name with one instance for the application. Use `@provideSingleton(X)` and pass a tenant's or user's id in each call.
 
 ### Rich Metadata
 
