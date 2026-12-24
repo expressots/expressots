@@ -194,6 +194,21 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   `defineEnv()` in v5, and `envFileConfig.required` of `bootstrap()` in v4. A value of
   a `.env` file or a default is never written. What it cannot read, such as a schema
   that a function makes, it leaves out and names in its output.
+- With a database, the Compose file of production and staging asks for
+  `POSTGRES_PASSWORD`, in the shell or in `.env`, and only the application reaches the
+  database and Redis. The password is a part of `DATABASE_URL`, so use letters and
+  digits only: `openssl rand -hex 24`. Development starts with nothing set, and has
+  their ports on `127.0.0.1`, for tools on the same machine.
+- PostgreSQL keeps the password that its volume was first started with. After you set
+  another one, or write an older file again with `--force`, give it to the database:
+
+  ```bash
+  docker compose up -d db
+  docker compose exec db psql -U postgres -c "ALTER USER postgres PASSWORD 'the new one'"
+  ```
+
+  When a Compose file is kept, the command names the lines that a new one has in
+  another way.
 - In the GitHub pipelines, `cicd`'s too, every action that is not GitHub's own
   `actions/*` is named by the commit of a released version. In those of the other
   platforms, Trivy and kubectl are images at a version and its digest; the official

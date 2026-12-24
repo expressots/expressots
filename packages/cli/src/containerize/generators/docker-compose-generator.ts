@@ -36,6 +36,7 @@ export async function generateDockerCompose(
 	const required = findRequiredVariables();
 	const files: Array<WrittenFile> = [];
 	const asked = new Set<string>();
+	const kept: Array<string> = [];
 
 	for (const env of environments) {
 		const given = new Set([
@@ -44,27 +45,80 @@ export async function generateDockerCompose(
 		]);
 		const missing = required.names.filter((name) => !given.has(name));
 		missing.forEach((name) => asked.add(name));
-		const filename =
-			env === "production"
-				? "docker-compose.yml"
-				: `docker-compose.${env}.yml`;
+		const filename = composeFileOf(env);
 
-		files.push(
-			await writeProjectFile(
-				filename,
-				() =>
-					generateDockerComposeContent(
-						env,
-						preset,
-						missing,
-						analysis,
-					),
-				{ force: options.force, uses: [dockerfileOf(env)] },
-			),
+		const file = await writeProjectFile(
+			filename,
+			() => generateDockerComposeContent(env, preset, missing, analysis),
+			{ force: options.force, uses: [dockerfileOf(env)] },
 		);
+		files.push(file);
+		if (file.result === "kept") kept.push(env);
+		else if (analysis?.hasDatabase && env !== "development") {
+			printDatabasePassword(filename);
+		}
 	}
 	printRequiredVariables(files, [...asked], required);
+	for (const env of kept) printLinesToChange(composeFileOf(env), env);
 	return files;
+}
+
+const composeFileOf = (environment: string): string =>
+	environment === "production"
+		? "docker-compose.yml"
+		: `docker-compose.${environment}.yml`;
+
+/** Say how to choose the password of the database, and how to change it. */
+function printDatabasePassword(filename: string): void {
+	const compose = `docker compose${filename === "docker-compose.yml" ? "" : ` -f ${filename}`}`;
+	printBullet(
+		`Database password: set POSTGRES_PASSWORD in the shell or in .env. Use letters and digits only, as it is a part of DATABASE_URL: openssl rand -hex 24`,
+	);
+	printBullet(
+		`A database that exists keeps the password it was first started with. To give it the new one: ${compose} up -d db, then ${compose} exec db psql -U postgres -c "ALTER USER postgres PASSWORD 'the new one'"`,
+	);
+}
+
+/** A port of PostgreSQL, Redis or the debugger that the machine publishes. */
+const PUBLISHED =
+	/^-\s*["']?(?:[\d.]+:|\[[\da-f:]+\]:)?(?:[\d-]+|\$\{[^}]*\}):(5432|6379|9229)(?:\/tcp)?["']?\s*(?:#.*)?$/;
+const LOOPBACK = /^-\s*["']?(?:127\.0\.0\.1|\[::1\]):/;
+const WRITTEN_PASSWORD =
+	/\bPOSTGRES_PASSWORD["']?\s*[=:]\s*["']?password["']?\s*(?:#.*)?$|:\/\/postgres:password@/;
+
+/** Name the lines of a kept file that a new one has in another way. */
+function printLinesToChange(filename: string, environment: string): void {
+	const isDev = environment === "development";
+	let content: string;
+	try {
+		content = fs.readFileSync(filename, "utf-8");
+	} catch {
+		// Such as a link that leads nowhere: it is kept, and has no lines to name
+		return;
+	}
+	const lines = content
+		.split(/\r?\n/)
+		.map((text, index) => ({ text: text.trim(), number: index + 1 }));
+	const changes = lines.flatMap(({ text, number }) => {
+		const port = !LOOPBACK.test(text) && PUBLISHED.exec(text)?.[1];
+		if (port) {
+			return `line ${number}, ${text}: ${
+				isDev
+					? `write - "127.0.0.1:${port}:${port}", for this machine alone`
+					: "remove it, and a ports: that is then empty; the application needs no published port to reach it"
+			}`;
+		}
+		return !isDev && WRITTEN_PASSWORD.test(text)
+			? `line ${number}: write \${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD} in place of the password`
+			: [];
+	});
+	if (changes.length === 0) return;
+	printWarning(
+		`${filename} was kept. Change these lines in it, or write it again with --force:`,
+		"containerize",
+	);
+	changes.forEach((change) => printBullet(change));
+	if (!isDev) printDatabasePassword(filename);
 }
 
 /** Say what a written file asks for, and what its author has to add. */
@@ -90,6 +144,15 @@ function printRequiredVariables(
 	}
 }
 
+/**
+ * The password of the database, which its URL has too. Development starts
+ * without one that is set.
+ */
+const databasePassword = (environment: string): string =>
+	environment === "development"
+		? "${POSTGRES_PASSWORD:-password}"
+		: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}";
+
 /** The variables of the application that the file itself has a value for. */
 function variablesOf(
 	environment: string,
@@ -99,7 +162,7 @@ function variablesOf(
 		NODE_ENV: environment,
 		PORT: String(analysis?.port || 3000),
 		...(analysis?.hasDatabase && {
-			DATABASE_URL: "postgresql://postgres:password@db:5432/expressots",
+			DATABASE_URL: `postgresql://postgres:${databasePassword(environment)}@db:5432/expressots`,
 		}),
 		...(analysis?.hasRedis && { REDIS_URL: "redis://redis:6379" }),
 	};
@@ -209,7 +272,7 @@ function generateAppService(
       dockerfile: ${dockerfileOf(environment)}
     container_name: expressots-app-${environment}
     ports:
-      - "${port}:${port}"${isDev ? `\n      - "9229:9229"  # Debug port` : ""}`;
+      - "${port}:${port}"${isDev ? `\n      - "127.0.0.1:9229:9229"  # Debug port` : ""}`;
 
 	if (envFiles.length > 0) {
 		service += `\n    env_file:${envFiles.map((file) => `\n      - ${file}`).join("")}`;
@@ -267,16 +330,25 @@ function generateAppService(
 	return service;
 }
 
+/**
+ * In development, tools on this machine reach a service by its port. Else the
+ * application alone does, by the network of the file.
+ */
+const localPort = (environment: string, port: number): string =>
+	environment === "development"
+		? `\n    ports:\n      - "127.0.0.1:${port}:${port}"`
+		: "";
+
 function generateDatabaseService(environment: string): string {
 	return `  db:
     image: postgres:16-alpine
     container_name: expressots-db-${environment}
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=password
-      - POSTGRES_DB=expressots
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: postgres
+      # Letters and digits only, as it is a part of DATABASE_URL:
+      # openssl rand -hex 24
+      POSTGRES_PASSWORD: ${databasePassword(environment)}
+      POSTGRES_DB: expressots${localPort(environment, 5432)}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -287,9 +359,7 @@ function generateDatabaseService(environment: string): string {
 function generateRedisService(environment: string): string {
 	return `  redis:
     image: redis:7-alpine
-    container_name: expressots-redis-${environment}
-    ports:
-      - "6379:6379"
+    container_name: expressots-redis-${environment}${localPort(environment, 6379)}
     volumes:
       - redis_data:/data
     networks:

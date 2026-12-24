@@ -259,7 +259,7 @@ describe("the Compose file", () => {
 
 		fs.writeFileSync("package.json", '{ "dependencies": { "pg": "8" } }');
 		expect(variables(await compose())).toContain(
-			"DATABASE_URL: postgresql://postgres:password@db:5432/expressots",
+			"DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/expressots",
 		);
 		expect(output).not.toContain("Required variables");
 	});

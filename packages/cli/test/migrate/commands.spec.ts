@@ -146,3 +146,17 @@ it("writes a command in quotes where YAML needs them", () => {
 	for (const command of ["node a.js # b", "a: b", "- a", '"a" b', "&a", "node a.js $PORT"])
 		expect(yamlCommand(command)).toBe(JSON.stringify(command));
 });
+
+it("leaves the values of the Kubernetes secrets to their owner", async () => {
+	await generateMigration({
+		from: "docker-compose",
+		to: "kubernetes",
+		includeData: false,
+		includeSecrets: true,
+		dryRun: false,
+		outputDir: "m",
+	});
+	const secrets = fs.readFileSync("m/k8s/secrets.yaml", "utf8");
+	expect(secrets).toMatch(/^ {2}DATABASE_URL: "" #/m);
+	expect(secrets).toMatch(/^ {2}API_KEY: ""$/m);
+});
