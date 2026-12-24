@@ -630,6 +630,52 @@ describe("stopping a v5 application", () => {
     await stopped;
   });
 
+  it("starts and stops an instance once that is listed under two tokens", async () => {
+    const steps: Array<string> = [];
+    const life = (name: string) => ({
+      bootstrap: () => void steps.push(`${name} up`),
+      shutdown: () => {
+        steps.push(`${name} down`);
+        throw new Error("busy");
+      },
+    });
+    const pool = life("pool");
+    const reads = token<object>("READS");
+    const writes = token<object>("WRITES");
+    @provideSingleton()
+    class Mailer {
+      private readonly own = life("mailer");
+      bootstrap(): void {
+        this.own.bootstrap();
+      }
+      shutdown(): void {
+        this.own.shutdown();
+      }
+    }
+    const app = createApp(
+      createModule([
+        // The same value twice, and a second name for a class.
+        { provide: reads, useValue: pool },
+        {
+          provide: token<object>("MAIL"),
+          useFactory: () => inject(Mailer),
+          scope: "application",
+        },
+        { provide: writes, useValue: pool },
+        Mailer,
+        // Its equal is another instance.
+        { provide: token<object>("OTHER"), useValue: life("other") },
+      ]),
+    );
+    await app.start();
+    expect(steps).toEqual(["pool up", "mailer up", "other up"]);
+    // The name in the error is the token it was made for first.
+    await expect(app.stop()).rejects.toThrow(
+      "shutdown() failed: OTHER, Mailer, READS.",
+    );
+    expect(steps.slice(3)).toEqual(["other down", "mailer down", "pool down"]);
+  });
+
   it("leaves a value alone whose bootstrap or shutdown is no function", async () => {
     const app = createApp(
       createModule(

@@ -904,21 +904,22 @@ export function createApp<Env = unknown>(
 
   // The life cycle, as v4's IBootstrap and IShutdown: bootstrap() in the
   // order instances were made, which puts every dependency before what
-  // needs it; shutdown() in reverse. Only what lives once per application.
-  const finished: Array<[Token, Partial<Shutdown> | null]> = [];
+  // needs it; shutdown() in reverse. Only what lives once per application, and
+  // once for an instance two tokens name: an alias, or one value listed twice.
+  const finished = new Map<Partial<Shutdown> | null, Token>();
   let starting: Promise<void> | undefined;
   let stopping: Promise<void> | undefined;
   let started = false;
   const start = (): Promise<void> =>
     (starting ??= (async (): Promise<void> => {
-      for (const entry of container.singletons) {
+      for (const [token, value] of container.singletons) {
         // serve() of @expressots/micro/node knows this text: it is no failure.
         if (stopping) throw new Error("stop() was called.");
-        const instance = entry[1] as Partial<Bootstrap> | null;
+        const instance = value as Partial<Bootstrap & Shutdown> | null;
+        if (finished.has(instance)) continue;
         if (typeof instance?.bootstrap === "function")
           await instance.bootstrap();
-        // The last first, as stop() goes through them.
-        finished.unshift(entry as [Token, object]);
+        finished.set(instance, token);
       }
       started = true;
     })());
@@ -1050,7 +1051,7 @@ export function createApp<Env = unknown>(
           .catch(() => {});
         const failed: Array<string> = [];
         let cause: unknown;
-        for (const [token, instance] of finished) {
+        for (const [instance, token] of [...finished].reverse()) {
           try {
             if (typeof instance?.shutdown === "function")
               await instance.shutdown();

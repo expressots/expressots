@@ -1,6 +1,7 @@
 /**
  * The life cycle, as v4's `IBootstrap` and `IShutdown`: a provider that
- * lives once per application may have either method.
+ * lives once per application may have either method. Each is called once per
+ * instance, also when two tokens name it.
  */
 
 /**
