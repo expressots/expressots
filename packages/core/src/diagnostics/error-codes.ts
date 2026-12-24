@@ -23,9 +23,9 @@ export const frameworkErrorCodes = {
       "A class asked the container for a dependency that nothing provides.",
   },
   EXP1002: {
-    title: "Constructor parameter type is unknown",
+    title: "Dependencies of a class cannot be read",
     summary:
-      "The container cannot tell what to inject into a constructor parameter.",
+      "The container cannot tell what a class needs: a constructor parameter or property does not say what to inject, the class or one it extends has no decorator, or it takes fewer arguments than the class it extends.",
   },
   EXP1003: {
     title: "Singleton injects a request-scoped provider",
