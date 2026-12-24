@@ -131,7 +131,12 @@ export async function nonOpinionatedProcess(
 							word,
 						),
 					),
-				imports: parts.flatMap((part) => importedBy(part, event?.name)),
+				imports:
+					schematic === "guard"
+						? ["IGuard"]
+						: parts.flatMap((part) =>
+								importedBy(part, event?.name),
+							),
 			});
 			return { files, names: [name] };
 		},
