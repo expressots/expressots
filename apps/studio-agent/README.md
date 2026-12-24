@@ -73,7 +73,7 @@ interface AgentConfig {
   /** Enable request/response recording (default: true) */
   enableRecording: boolean;
 
-  /** Maximum number of recorded exchanges to keep (default: 1000) */
+  /** Number of recorded exchanges to keep (default: 1000), and up to 50 more between two clean-ups */
   maxRecordedExchanges: number;
 
   /** Enable performance profiling (default: true) */
@@ -97,9 +97,26 @@ interface AgentConfig {
   /** Extra browser origins allowed to connect (default: []) */
   allowedOrigins: string[];
 
-  /** Redact credentials in recorded headers, cookies, queries and JSON bodies (default: true) */
+  /** Redact credentials in recorded headers, cookies, queries, JSON bodies and forms (default: true) */
   redactSecrets: boolean;
 }
+```
+
+## Two applications on one machine
+
+Each application needs an agent port of its own. When the port stays taken for
+about four seconds, `start()` rejects with the code `EADDRINUSE`, and the agent
+stops and records nothing. An application started by `bootstrap()` or `serve()`
+logs which port it is and runs on without Studio; when you call `start()`
+yourself, catch the error. A restart by `tsx watch` finds the port free again
+within that time.
+
+Give the second application another port, and open Studio for it on ports of its
+own. Then set the agent URL in Studio's Settings to `ws://localhost:3335`:
+
+```bash
+EXPRESSOTS_STUDIO_PORT=3335   # in the second application's .env
+npx expressots-studio start --agent-port 3335 --port 3343
 ```
 
 ## Tracing
@@ -146,23 +163,35 @@ it only accepts local connections by default.
   may connect. Any other origin has to be listed in
   `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS` (comma-separated).
 - **Redaction.** Before an exchange is recorded, credentials are replaced with
-  `[REDACTED]`: the values of `Authorization`, `Cookie`, `Set-Cookie` and
-  API-key headers, all cookie values, and well-known credential fields in JSON
-  bodies (`password`, `token`, `access_token`, `client_secret`, `apiKey` and
-  similar), in requests and responses. Set `EXPRESSOTS_STUDIO_REDACT=false` to
-  record everything as sent.
-  - **Queries.** The values of query parameters with the same names are blanked,
-    and those of `sig`, `signature`, `X-Amz-Signature` and similar. `code`,
-    `state` and `key` are ordinary words too, so they are blanked only when the
-    value looks generated: 16 characters or more, with a digit. The name stays,
-    and so does an empty value. This applies to the recorded address and query,
-    and to any address in a header (`Referer`, `Location`), in a string of a body
-    (the `instance` of an error) and in a captured log line. What stands in the
-    path itself (`/reset/abc`), and anything else your code logs, is kept.
+  `[REDACTED]`, in requests and responses. Set `EXPRESSOTS_STUDIO_REDACT=false`
+  to record everything as sent. All cookie values are blanked. Elsewhere the name
+  decides, by one rule for headers, JSON bodies, queries and forms, whatever its
+  case and separators:
+
+  | Names                                                                                                                                        | Value                                                                                |
+  | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+  | `authorization`, `cookie`, `jwt`, `passwd`, `pwd`, `otp`, `sig`                                                                              | blanked                                                                              |
+  | ending in `password`, `passphrase`, `passcode`, `secret`, `signature` or `hmac`, also with a number or `confirmation` after it (`password2`) | blanked                                                                              |
+  | ending in `token` (`inviteToken`, `X-CSRF-Token`), `api_key`, `private_key`, `secret_key` or `secret_access_key`                             | blanked                                                                              |
+  | `tokens`                                                                                                                                     | blanked as a whole, a number is kept                                                 |
+  | a token for pages or sync: `pageToken`, `next_token`, `cursorToken`, `continuationToken`, `syncToken`                                        | kept                                                                                 |
+  | amounts: `max_tokens`, `totalTokens`, `tokenCount`, `costPerToken`                                                                           | kept                                                                                 |
+  | `code`, `state`, `key`, `ticket`                                                                                                             | blanked when it looks generated: 16 characters or more without a space, with a digit |
+  - **Queries.** The name stays, and so does an empty value. The rule applies to
+    the recorded address and query, and to any address in a header (`Referer`,
+    `Location`), in a string of a body (the `instance` of an error) and in a
+    captured log line. What stands in the path itself (`/reset/abc`), and
+    anything else your code logs, is kept.
+  - **Forms.** The fields of an `application/x-www-form-urlencoded` body are
+    treated like the parameters of a query, as text or parsed. Of a
+    `multipart/form-data` body the text fields that a parser such as multer put
+    into `req.body` are recorded, by the same names. With `wrapFetch()` such a body is
+    not recorded.
   - **Replay.** A replay leaves out blanked headers and query parameters, and
     sends `[REDACTED]` in the place of a blanked body field.
   - **Earlier versions.** Exchanges and traces recorded by an earlier version are
     cleaned the first time the agent starts.
+
 - **Request bodies.** The parsed request body is recorded once the request has
   been handled, because the agent's middleware runs before the application's
   body parser. Raw buffers are not recorded.
