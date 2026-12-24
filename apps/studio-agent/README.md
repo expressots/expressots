@@ -281,6 +281,7 @@ The agent emits real-time events to connected clients:
 | `request`   | New request recorded  |
 | `metrics`   | Updated metrics       |
 | `structure` | Application structure |
+| `error`     | A message that failed |
 
 ## License
 
