@@ -28,8 +28,6 @@ export interface DescribedApp {
 		validates: Array<string>;
 		guards: Array<string>;
 		schemas?: Partial<Record<Part, Json>>;
-		/** The route's own limit, in bytes; the application's is not listed. */
-		maxBodySize?: number;
 	}>;
 }
 type Route = DescribedApp["routes"][number];
@@ -237,6 +235,15 @@ function hasFile(body: unknown, components: Components, depth = 0): boolean {
 	);
 }
 
+/**
+ * Whether core reads the route's body, and so answers 413 to one over the
+ * limit, which is 1 MiB where nobody sets one: always but for a GET with no
+ * `body` schema. Only `createApp(..., { maxBodySize: 0 })` lifts the limit, and
+ * the description does not have it.
+ */
+const readsBody = ({ method, validates }: Route): boolean =>
+	method !== "GET" || validates.includes("body");
+
 function operation(
 	route: Route,
 	id: string,
@@ -327,7 +334,7 @@ function operation(
 				401: { $ref: "#/components/responses/Unauthorized" },
 				403: { $ref: "#/components/responses/Forbidden" },
 			}),
-			...(route.maxBodySize !== undefined && {
+			...(readsBody(route) && {
 				413: { $ref: "#/components/responses/PayloadTooLarge" },
 			}),
 		},

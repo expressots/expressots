@@ -1,4 +1,5 @@
 import path from "path";
+import { image } from "../images";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -104,7 +105,7 @@ test:
 security:
   stage: security
   image:
-    name: aquasec/trivy:latest
+    name: ${image("aquasec/trivy")}
     entrypoint: [""]
   script:
     - trivy fs --exit-code 0 --severity HIGH,CRITICAL --format json -o trivy-report.json .
@@ -187,19 +188,25 @@ docker:
 
 	// Deploy stage
 	if (deployTarget !== "none") {
-		content += generateGitLabDeployJob(deployTarget, branch);
+		content += generateGitLabDeployJob(deployTarget, branch, nodeVersion);
 	}
 
 	return content;
 }
 
-function generateGitLabDeployJob(target: string, branch: string): string {
+function generateGitLabDeployJob(
+	target: string,
+	branch: string,
+	nodeVersion: string,
+): string {
 	switch (target) {
 		case "kubernetes":
 			return `# Deploy to Kubernetes
 deploy:
   stage: deploy
-  image: bitnami/kubectl:latest
+  image:
+    name: ${image("alpine/kubectl")}
+    entrypoint: [""]
   script:
     - kubectl config set-cluster k8s --server="$KUBE_URL"
     - kubectl config set-credentials gitlab --token="$KUBE_TOKEN"
@@ -220,7 +227,7 @@ deploy:
 			return `# Deploy to Railway
 deploy:
   stage: deploy
-  image: node:20-alpine
+  image: node:${nodeVersion}-alpine
   script:
     - npm install -g @railway/cli
     - railway up

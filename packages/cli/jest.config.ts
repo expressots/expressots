@@ -2,6 +2,10 @@ import type { JestConfigWithTsJest } from "ts-jest";
 
 const config: JestConfigWithTsJest = {
 	testEnvironment: "node",
+	// On GitHub a failed test names itself in the job's annotations.
+	reporters: process.env.GITHUB_ACTIONS
+		? ["default", "github-actions"]
+		: ["default"],
 	roots: ["<rootDir>/src", "<rootDir>/test"],
 	testRegex: ".*\\.spec\\.ts$",
 	testPathIgnorePatterns: ["/node_modules/", "/bin/"],

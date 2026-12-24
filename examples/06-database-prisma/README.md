@@ -15,10 +15,10 @@ cp .env.example .env
 # Give DATABASE_URL a random password of your own
 sed -i.bak "s|replace-me@|$(openssl rand -hex 24)@|" .env && rm .env.bak
 
-docker run --name expressots-postgres \
+docker run --name expressots-06-prisma \
   -e POSTGRES_PASSWORD="$(sed -n 's|^DATABASE_URL=.*://postgres:\(.*\)@.*|\1|p' .env)" \
   -e POSTGRES_DB=expressots \
-  -p 5432:5432 \
+  -p 5434:5432 \
   -d postgres:16
 ```
 

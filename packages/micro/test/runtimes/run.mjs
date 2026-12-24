@@ -15,7 +15,7 @@ import { SKIPS } from "./skips.mjs";
 const HERE = "test/runtimes";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
-/** Against the source, but for shutdown.spec.ts, whose processes run lib/cjs. */
+/** Against the source, but for held-body.spec.ts and shutdown.spec.ts, whose processes run lib/cjs. */
 const SUITES = [
   "test/behaviour.spec.ts",
   "test/middleware.spec.ts",
@@ -27,6 +27,7 @@ const SUITES = [
   "src/node/replaced-globals.spec.ts",
   "src/node/standard.spec.ts",
   "src/node/fallback.spec.ts",
+  "src/node/held-body.spec.ts",
   "src/node/shutdown.spec.ts",
 ];
 /** A v5 application, on the built core, with each kind of decorators. */

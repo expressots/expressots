@@ -392,6 +392,45 @@ describe("serve() around a fallback", () => {
     await exchange(on, "/users/7", { method: "HEAD" });
     expect(recorded).toEqual(['POST /users/ {"a":1}', "HEAD /users/7 "]);
   });
+
+  it("has Studio record what a v4 application answers, which runs no agent, and no other listener", async () => {
+    const recorded: Array<string> = [];
+    type Seen = IncomingMessage & { path: string; query: object; body?: unknown };
+    agentConstructor.mockImplementation(() => ({
+      start: async () => undefined,
+      stop: async () => undefined,
+      wrapFetch: (handler: unknown) => handler,
+      // Reads what the agent's own does: `path` and `query` at once, `body` at the end.
+      createMiddleware: () => (req: Seen, res: ServerResponse, next: () => void) => {
+        const at = `${req.method} ${req.path} ${JSON.stringify(req.query)}`;
+        res.on("finish", () => recorded.push(`${at} ${String(req.body)} ${res.statusCode}`));
+        next();
+      },
+    }));
+    const info = jest.spyOn(console, "info").mockImplementation(() => undefined);
+    const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    // Parses the body as Express does, and fails as an async listener does.
+    const app = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+      let body = "";
+      for await (const chunk of req) body += String(chunk);
+      (req as Seen).body = body;
+      if (req.url === "/broken") throw new Error("v4 broke");
+      res.end(JSON.stringify({ body, own: Object.keys(req).includes("path") }));
+    };
+    const started = Object.assign(app, { [Symbol.for("expressots.micro.stop")]: () => undefined });
+    const studio = { studio: { port: 4998 } };
+    const on = await start(v5(), started as unknown as Fallback, studio);
+    const old = await exchange(on, "/orders?page=2", { ...JSON_POST, body: '{"b":2}' });
+    expect(JSON.parse(old.body)).toEqual({ body: '{"b":2}', own: false });
+    expect((await exchange(on, "/broken")).status).toBe(500);
+    await exchange(on, "/users/7");
+    await new Promise((resolve) => on.close(resolve));
+    const other = await start(v5(), v4, studio);
+    expect((await exchange(other, "/orders")).status).toBe(200);
+    info.mockRestore();
+    error.mockRestore();
+    expect(recorded).toEqual(['POST /orders {"page":"2"} {"b":2} 200', "GET /broken {}  500"]);
+  });
 });
 
 describe("serve() and what stops the fallback", () => {

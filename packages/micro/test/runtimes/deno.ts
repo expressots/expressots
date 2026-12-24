@@ -53,6 +53,6 @@ Object.assign(globalThis, {
   jestMocks: mocks,
   // For behaviour-node.spec.ts, which requires two spec files by a name without ".ts".
   require: (name: string) => specs(`${name}.ts`),
-  // For shutdown.spec.ts, the one file here that reads it.
+  // For held-body.spec.ts and shutdown.spec.ts, which read it.
   __dirname: new URL("../../src/node", import.meta.url).pathname,
 });

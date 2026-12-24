@@ -12,6 +12,7 @@ import {
   decorate,
   inject,
   injectable,
+  multiInject,
   named,
   unmanaged,
 } from "../inversify";
@@ -400,5 +401,189 @@ describe("a property that does not say what to inject", () => {
     expect(thrownBy(() => container.get(Reports)).details.fix).toBe(
       "add @inject(<Type or token>) to property Symbol(clock) of the Base class.",
     );
+  });
+});
+
+describe("a class that takes fewer arguments than its base class", () => {
+  @injectable()
+  class Clock {}
+
+  function errorOf(
+    provider: new (...args: Array<never>) => unknown,
+  ): FrameworkError {
+    const container = new Container();
+    container.bind(Clock).toSelf();
+    container.bind(provider).toSelf();
+    return thrownBy(() => container.get(provider));
+  }
+
+  it("names the parameter that needs @unmanaged()", () => {
+    @injectable()
+    class Base {
+      constructor(public readonly clock: Clock) {}
+    }
+    @injectable()
+    class Report extends Base {
+      constructor() {
+        super(new Clock());
+      }
+    }
+
+    const error = errorOf(Report);
+
+    expect(error).toBeInstanceOf(FrameworkError);
+    expect(error.code).toBe("EXP1002");
+    expect(error.message.split("\n")[0]).toBe(
+      "The number of constructor arguments in the derived class Report " +
+        "must be >= than the number of constructor arguments of its base class.",
+    );
+    expect(error.details).toEqual({
+      requestedBy: "a direct container lookup",
+      why: "the container expects to fill argument 0 of the Base constructor, and the constructor of Report asks it for fewer.",
+      fix: "add @unmanaged() to argument 0 of the Base constructor, which Report gives to super() itself.",
+    });
+  });
+
+  it("names the classes on both sides of the super() call", () => {
+    @injectable()
+    class Base {
+      constructor(
+        public readonly clock: Clock,
+        public readonly other: Clock,
+      ) {}
+    }
+    @injectable()
+    class Middle extends Base {
+      constructor() {
+        super(new Clock(), new Clock());
+      }
+    }
+    @injectable()
+    class Report extends Middle {}
+
+    expect(errorOf(Report).details.fix).toBe(
+      "add @unmanaged() to each parameter of the Base constructor that Middle gives to super() itself (arguments 0, 1).",
+    );
+  });
+
+  it("asks for @inject() when the class has no constructor", () => {
+    @injectable()
+    class Base {
+      constructor(public readonly clock: Clock) {}
+    }
+    @injectable()
+    class Report extends Base {}
+
+    const { details } = errorOf(Report);
+
+    expect(details.why).toContain("Report has no constructor");
+    // @unmanaged() would leave the clock undefined.
+    expect(details.fix).toBe(
+      "add @inject(<Type or token>) to argument 0 of the Base constructor.",
+    );
+  });
+
+  it("works after each fix it names", () => {
+    @injectable()
+    class Marked {
+      constructor(@unmanaged() public readonly clock: Clock) {}
+    }
+    @injectable()
+    class Filling extends Marked {
+      constructor() {
+        super(new Clock());
+      }
+    }
+    @injectable()
+    class Injected {
+      constructor(@inject(Clock) public readonly clock: Clock) {}
+    }
+    @injectable()
+    class Inheriting extends Injected {}
+    const container = new Container();
+    [Clock, Filling, Inheriting].forEach((c) => container.bind(c).toSelf());
+
+    expect(container.get(Filling).clock).toBeInstanceOf(Clock);
+    expect(container.get(Inheriting).clock).toBeInstanceOf(Clock);
+  });
+});
+
+describe("a dependency that two bindings match", () => {
+  const CACHE = Symbol("Cache");
+  @injectable()
+  class Redis {}
+  @injectable()
+  class Memory {}
+  @injectable()
+  class Reports {
+    constructor(@inject(CACHE) public readonly cache: unknown) {}
+  }
+
+  it("says who asked, what matches, and the fix", () => {
+    const container = new Container();
+    container.bind(CACHE).to(Redis);
+    container.bind(CACHE).to(Memory);
+    container.bind(CACHE).toConstantValue({});
+    container.bind(Reports).toSelf();
+
+    const error = thrownBy(() => container.get(Reports));
+
+    expect(error).toBeInstanceOf(FrameworkError);
+    expect(error.code).toBe("EXP1013");
+    expect(error.message.split("\n")[0]).toBe(
+      "Ambiguous match found for serviceIdentifier: Symbol(Cache)",
+    );
+    expect(error.details).toEqual({
+      requestedBy: "Reports (constructor argument 0)",
+      dependencyChain: undefined,
+      why: "3 bindings match, and one is needed: Redis, Memory, a constant value.",
+      fix: 'remove all but one of the bindings, or give each a name of its own with .whenTargetNamed("<name>") and ask for it with @named("<name>") on constructor argument 0 of Reports.',
+    });
+  });
+
+  it("names the lookup to use when the container was asked directly", () => {
+    const container = new Container();
+    container.bind("cache").to(Redis);
+    container.bind("cache").to(Memory);
+
+    const error = thrownBy(() => container.get("cache"));
+
+    expect(error.message).toContain("Registered bindings:\n Redis\n Memory");
+    expect(error.details.fix).toContain(
+      'ask for it with container.getNamed("cache", "<name>").',
+    );
+  });
+
+  it("does not advise names for one class that is bound twice", () => {
+    const container = new Container();
+    container.bind(Redis).toSelf();
+    container.bind(Redis).toSelf();
+
+    const { details } = thrownBy(() => container.get(Redis));
+
+    expect(details.why).toBe("Redis is bound 2 times to the same class.");
+    expect(details.fix).toBe(
+      "remove all but one of the bindings. A class with @provide() needs no bind() in a module.",
+    );
+  });
+
+  it("works after the fix it names, and for one that asks for all", () => {
+    @injectable()
+    class Named {
+      constructor(
+        @inject(CACHE) @named("memory") public readonly cache: unknown,
+        @multiInject("all") public readonly all: Array<unknown>,
+      ) {}
+    }
+    const container = new Container();
+    container.bind(CACHE).to(Redis).whenTargetNamed("redis");
+    container.bind(CACHE).to(Memory).whenTargetNamed("memory");
+    container.bind("all").to(Redis);
+    container.bind("all").to(Memory);
+    container.bind(Named).toSelf();
+
+    expect(container.get(Named).cache).toBeInstanceOf(Memory);
+    expect(container.get(Named).all).toHaveLength(2);
+    expect(container.getNamed(CACHE, "redis")).toBeInstanceOf(Redis);
   });
 });

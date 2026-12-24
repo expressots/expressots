@@ -31,3 +31,5 @@ coverage/
 # Logs
 *.log
 npm-debug.log*
+# ExpressoTS Studio local state (may contain recorded requests)
+.studio/

@@ -231,11 +231,11 @@ export class AppExpress implements Server.IWebServer {
 
   /**
    * Helper function to handle both sync and async method calls.
-   * If the result is a Promise, awaits it; otherwise returns immediately.
+   * If the result has a `then`, awaits it; otherwise returns immediately.
    * @private
    */
   private async handleSyncOrAsync(result: void | Promise<void>): Promise<void> {
-    if (result instanceof Promise) {
+    if (typeof (result as { then?: unknown } | undefined)?.then === "function") {
       return await result;
     }
   }
