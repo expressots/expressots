@@ -36,6 +36,7 @@ export * from "./interceptor-decorators.js";
 // Registry and Executor
 export * from "./interceptor-registry.js";
 export * from "./interceptor-executor.js";
+export { warnOfInterceptors } from "./interceptor-warnings.js";
 
 // Conditional interceptors
 export * from "./conditional-interceptor.js";

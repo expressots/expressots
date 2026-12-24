@@ -32,7 +32,9 @@ import type {
  *
  * @param options - Interceptor options
  * @param options.priority - Execution priority (lower = earlier, wraps later). Default: 100.
- *   It counts after `setupInterceptorsForExpress()`; a `priority` field on the class always does
+ *   It counts for a class the container has when `setupInterceptorsForExpress()` runs with
+ *   `autoDiscover`. A `priority` field on the class always does. The start names a class whose
+ *   number is not read where that can change the order (EXP4017)
  * @returns ClassDecorator
  *
  * @layer internal

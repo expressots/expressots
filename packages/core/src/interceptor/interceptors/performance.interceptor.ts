@@ -64,11 +64,17 @@ export interface PerformanceInterceptorOptions {
 
   /**
    * Not used: a slow call is always logged as a warning.
+   *
+   * @deprecated Has no effect. `slowThreshold` says which calls are slow, and
+   * `slowThreshold: Infinity` logs none of them. Will be removed in 5.0.
    */
   logSlowCalls?: boolean;
 
   /**
    * Not used: only slow calls are logged.
+   *
+   * @deprecated Has no effect. To log every call of a route, name
+   * `LoggingInterceptor` on it. Will be removed in 5.0.
    */
   logAllCalls?: boolean;
 }

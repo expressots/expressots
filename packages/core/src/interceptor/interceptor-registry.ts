@@ -136,6 +136,14 @@ export class InterceptorRegistry {
   }
 
   /**
+   * The instance the registry holds, without creating one.
+   * @internal
+   */
+  created(interceptor: InterceptorClass): IInterceptor | undefined {
+    return this.interceptors.get(interceptor);
+  }
+
+  /**
    * Get all registered interceptors sorted by priority
    * @returns Array of interceptors sorted by priority
    */

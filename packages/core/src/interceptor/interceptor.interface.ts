@@ -241,6 +241,7 @@ export interface ConditionalInterceptorOptions {
 export interface ComposedInterceptor {
   __isComposed: true;
   interceptors: Array<IInterceptor | InterceptorClass>;
+  /** Which function made it. Nothing reads it: both run the same way. */
   mode: "pipe" | "combine";
 }
 

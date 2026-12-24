@@ -17,6 +17,10 @@ import {
   NotFoundError,
   InterceptorExecutor,
   InterceptorRegistry,
+  LoggingInterceptor,
+  PerformanceInterceptor,
+  PerformanceInterceptorService,
+  warnOfInterceptors,
   INTERCEPTOR_METADATA_KEY,
   FrameworkError,
   Logger,
@@ -502,6 +506,7 @@ export class InversifyExpressServer {
 
     const controllers = getControllersFromContainer(this._container, this._forceControllers);
     const guardedRoutes: Array<string> = [];
+    const interceptedRoutes = new Map<string, Array<unknown>>();
 
     controllers.forEach((controller: BaseController) => {
       const controllerMetadata = getControllerMetadata(controller.constructor);
@@ -671,6 +676,18 @@ export class InversifyExpressServer {
       // Bind InterceptorMiddleware if not already bound
       if (!this._container.isBound(InterceptorMiddleware)) {
         this._container.bind(InterceptorMiddleware).toSelf().inSingletonScope();
+      }
+
+      // A route may name these without `builtIn` in the setup. Without the
+      // container they would have no logger, and fail each request.
+      for (const service of [
+        PerformanceInterceptorService,
+        PerformanceInterceptor,
+        LoggingInterceptor,
+      ]) {
+        if (!this._container.isBound(service)) {
+          this._container.bind<unknown>(service).toSelf().inSingletonScope();
+        }
       }
     } catch {
       // Interceptor system initialization failed (non-critical)
