@@ -7,6 +7,9 @@ import { Server as HTTPServer, type RequestListener } from "http";
 // suite — fail for every user.
 import { execFile } from "node:child_process";
 import * as net from "node:net";
+import { constants } from "node:os";
+import { Writable } from "node:stream";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import * as logBuffer from "./log-buffer.js";
 
@@ -86,6 +89,34 @@ import {
 /** Where `serve()` of `@expressots/micro/node` finds what stops its `fallback`. */
 const STOP = Symbol.for("expressots.micro.stop");
 
+/** What `serve()` handles too, so nothing changes hands but the handler. */
+const START_SIGNALS = ["SIGTERM", "SIGINT"] as const;
+
+/** How long after a signal another one is its echo (npm and tsx pass theirs on), in milliseconds. */
+const SIGNAL_ECHO = 200;
+
+/**
+ * On the listener an application has for a signal while it starts: whether it
+ * was stopped cleanly, once it was. It tells the listeners of other
+ * applications, with another copy of this package too, from the user's own.
+ */
+const START_LISTENER = Symbol.for("expressots.adapter-express.start-listener");
+
+interface StartListener {
+  (signal: NodeJS.Signals): void;
+  [START_LISTENER]: Promise<boolean>;
+}
+
+/**
+ * Wait until `stream` has written what it was given. Not with its own `write`:
+ * while an application starts that one only collects, and calls nobody back.
+ */
+const written = (stream: Writable): Promise<void> =>
+  new Promise((resolve) => Writable.prototype.write.call(stream, "", "utf8", () => resolve()));
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 /**
  * Options for `configContainer()`: the container's own, and which
  * controllers the application serves.
@@ -126,10 +157,8 @@ export class AppExpress implements Server.IWebServer {
    * The environment named in startup output.
    *
    * `environment` is set by `bootstrap()`. An app started another way
-   * (`createTestApp`, a direct `listen()`) has none, and `NODE_ENV` then
-   * describes it better than assuming development. This only affects what
-   * is printed: `isDevelopment()` and Express's `env` setting keep using
-   * `environment`.
+   * (`createTestApp`, a direct `listen()`) takes it from `NODE_ENV`. With
+   * `test` this only affects what is printed, see `listen()`.
    */
   private displayEnvironment: string = "development";
   private appContainer: AppContainer;
@@ -148,6 +177,8 @@ export class AppExpress implements Server.IWebServer {
   private portlessStart: Promise<RequestListener> | undefined;
   /** The shutdown a signal or `stop()` began, so its hooks run once. */
   private stopping: Promise<void> | undefined;
+  /** Those `getRequestListener()` has started and nothing has stopped yet. */
+  private static readonly startedWithoutPort = new Set<AppExpress>();
   private bannerGenerator: BannerGenerator | null = null;
   private bannerConfig: BannerConfig | undefined;
   private shutdownHandlers: Map<NodeJS.Signals, () => void> = new Map();
@@ -315,8 +346,11 @@ export class AppExpress implements Server.IWebServer {
    * 2. Call user's serverShutdown hook
    * 3. Close the HTTP server to stop accepting new connections
    *
+   * A step that fails keeps none of the later ones from running.
+   *
    * @param signal - The signal that triggered the shutdown
-   * @returns Promise that resolves when shutdown is complete
+   * @returns Promise that resolves when shutdown is complete, and rejects
+   *   with the first error once every step has run
    * @internal
    */
   private async handleExit(signal?: NodeJS.Signals): Promise<void> {
@@ -324,27 +358,38 @@ export class AppExpress implements Server.IWebServer {
     // misbehaving cleanup hook (OTel exporter, slow DB driver, user
     // shutdown promise that never resolves) to hold the whole exit
     // chain. Each phase gets its own bound — total fits inside the
-    // outer `setShutdownTimeout` watchdog.
+    // watchdog of the signal handler in `listen()`.
     const withTimeout = async <T>(p: Promise<T> | T, ms: number): Promise<void> => {
       const value = Promise.resolve(p).then(() => {});
       const timer = new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
       await Promise.race([value, timer]);
+    };
+    let failed: { error: unknown } | undefined;
+    const attempt = async (step: () => void | Promise<void>, ms: number): Promise<void> => {
+      try {
+        await withTimeout(step(), ms);
+      } catch (error) {
+        // The caller gets the first one.
+        if (failed)
+          this.logger.error(`Error during shutdown: ${messageOf(error)}`, "adapter-express");
+        failed ??= { error };
+      }
     };
 
     // 1. Stop Studio Agent if running. We cap this at 1.5s — the agent
     //    itself caps its websocket drain at 500ms and OpenTelemetry at
     //    500ms, but auto-instrumentations can leave handles around so
     //    the wrapper close still occasionally drags. 1.5s is plenty.
-    await withTimeout(stopStudio(), 1500);
+    await attempt(stopStudio, 1500);
 
     // 2. Execute lifecycle shutdown hooks on all IShutdown providers.
     //    Capped at the user-configured shutdown timeout (default 5s).
     if (this.lifecycleRegistry) {
-      await withTimeout(this.lifecycleRegistry.executeShutdown(signal), this.shutdownTimeout);
+      await attempt(() => this.lifecycleRegistry.executeShutdown(signal), this.shutdownTimeout);
     }
 
     // 3. Call user's serverShutdown hook (also capped).
-    await withTimeout(this.handleSyncOrAsync(this.serverShutdown(signal)), this.shutdownTimeout);
+    await attempt(() => this.serverShutdown(signal), this.shutdownTimeout);
 
     // 4. Gracefully close the HTTP server with aggressive connection
     //    teardown. Order matters: we destroy *all* tracked connections
@@ -386,6 +431,8 @@ export class AppExpress implements Server.IWebServer {
         this.destroyAllConnections();
       });
     }
+
+    if (failed) throw failed.error;
   }
 
   /**
@@ -725,8 +772,13 @@ export class AppExpress implements Server.IWebServer {
    *
    * It runs everything `listen()` runs, `postServerInitialization()` and the
    * providers' `bootstrap()` included, and rejects with the same errors. It
-   * handles no signal, prints no banner and starts no Studio agent: the
-   * server that calls the listener does.
+   * prints no banner, starts no Studio agent and, once started, handles no
+   * signal: the server that calls the listener does.
+   *
+   * On SIGTERM or SIGINT during the start it waits for the start to end, runs
+   * the shutdown hooks and ends the process, and this never resolves. A second
+   * signal ends the process at once. A signal your own code listens for is
+   * yours alone: the start goes on, and nothing is stopped.
    *
    * `serve()` runs {@link stop} by itself when it ends, after the v5
    * application's: on a signal, when its server is closed, or when it fails to
@@ -753,16 +805,103 @@ export class AppExpress implements Server.IWebServer {
   private async startWithoutPort(): Promise<RequestListener> {
     this.stopping = undefined;
     this.isShuttingDown = false;
-    // What bootstrap() would set. Without it Express takes production for
-    // development, and sends stack traces.
-    this.environment ||= (process.env.NODE_ENV || "development") as Env.Environment;
+    this.takeEnvironment();
 
-    await this.prepare(false);
-    this.displayMiddlewareStartupLogs();
-    await this.runStartHooks();
+    let ended!: (how: { error?: unknown }) => void;
+    const starting = new Promise<{ error?: unknown }>((resolve) => (ended = resolve));
+    let stopped!: (clean: boolean | Promise<boolean>) => void;
+    let signalledAt: number | undefined;
+    const onSignal: StartListener = Object.assign(
+      (signal: NodeJS.Signals): void => {
+        const all = process.listeners(signal) as Array<Partial<StartListener>>;
+        if (!all.every((listener) => listener[START_LISTENER])) {
+          // Somebody else's. Gone, so that one which ends the process only when
+          // it is alone, as signal-exit's does, still finds itself alone.
+          process.off(signal, onSignal);
+        } else if (signalledAt === undefined) {
+          signalledAt = performance.now();
+          stopped(this.endDuringStart(signal, starting));
+          // Applications that start together end together.
+          void Promise.all(all.map((listener) => listener[START_LISTENER])).then(async (clean) => {
+            await written(process.stdout);
+            await written(process.stderr);
+            process.exit(clean.every(Boolean) ? 0 : 1);
+          });
+        } else if (performance.now() - signalledAt > SIGNAL_ECHO) {
+          process.exit(128 + constants.signals[signal]);
+        }
+      },
+      { [START_LISTENER]: new Promise<boolean>((resolve) => (stopped = resolve)) },
+    );
+    // First, to see a listener of once() before it is called and gone.
+    for (const signal of START_SIGNALS) process.prependListener(signal, onSignal);
+
+    try {
+      await this.prepare(false);
+      this.displayMiddlewareStartupLogs();
+      await this.runStartHooks();
+      ended({});
+    } catch (error) {
+      ended({ error });
+      throw error;
+    } finally {
+      // Node hands a signal over between two turns of its event loop, and drops
+      // it when nobody listens by then. One that came while the start kept the
+      // thread busy is handed over within these two.
+      await nextTurn();
+      await nextTurn();
+      // The process is ending: what called this must not open a port any more.
+      if (signalledAt !== undefined) await new Promise<never>(() => undefined);
+      for (const signal of START_SIGNALS) process.off(signal, onSignal);
+    }
+    AppExpress.startedWithoutPort.add(this);
     return Object.assign(this.app, {
       [STOP]: (signal?: NodeJS.Signals): Promise<void> => this.stop(signal),
     });
+  }
+
+  /**
+   * Stop on a signal that came during the start of `getRequestListener()`, once
+   * that has ended. Whether all went well: the process is about to end.
+   */
+  private async endDuringStart(
+    signal: NodeJS.Signals,
+    starting: Promise<{ error?: unknown }>,
+  ): Promise<boolean> {
+    // The start holds its output back, and may never come to show it.
+    AppExpress.stopBuffering();
+    AppExpress.flushBufferedLogs();
+    this.logger.info(
+      `${signal}: the application is still starting. It is stopped once it has, or after ` +
+        `${this.shutdownTimeout} ms. A second signal ends the process at once.`,
+      "adapter-express",
+    );
+    // No port is open that would keep the process running until the hooks end.
+    setInterval(() => undefined, 1000);
+    const late = new Promise<undefined>((resolve) => setTimeout(resolve, this.shutdownTimeout));
+    const how = await Promise.race([starting, late]);
+
+    let clean = true;
+    const fail = (message: string): void => {
+      clean = false;
+      this.logger.error(message, "adapter-express");
+    };
+    if (!how) fail(`The start had not ended after ${this.shutdownTimeout} ms.`);
+    else if ("error" in how) fail(`The start failed: ${messageOf(how.error)}`);
+    // Those started before this one end with the process too.
+    const all = new Set([this, ...AppExpress.startedWithoutPort]);
+    for (const end of await Promise.allSettled([...all].map((app) => app.stop(signal)))) {
+      if (end.status === "rejected") fail(`Error during shutdown: ${messageOf(end.reason)}`);
+    }
+    return clean;
+  }
+
+  /**
+   * The environment for everything here and for Express: what `bootstrap()`
+   * set, or `NODE_ENV`'s for an application started another way.
+   */
+  private takeEnvironment(): void {
+    this.environment ||= (process.env.NODE_ENV || "development") as Env.Environment;
   }
 
   /**
@@ -770,7 +909,10 @@ export class AppExpress implements Server.IWebServer {
    * `serverShutdown()`, then the server, if `listen()` opened one. It is what
    * a signal does after `listen()`, without ending the process, for an
    * application started with {@link getRequestListener}. The hooks run once,
-   * however often it is called.
+   * however often it is called, and at once, also while that start still runs.
+   *
+   * Every hook runs and the server is closed even when a hook fails. A
+   * provider's error is logged; with one from `serverShutdown()` it rejects.
    *
    * @param signal - The signal that ends the process, for the hooks.
    * @public API
@@ -781,11 +923,16 @@ export class AppExpress implements Server.IWebServer {
       this.removeShutdownHandlers();
       this.serverInstance = null;
       this.portlessStart = undefined;
+      AppExpress.startedWithoutPort.delete(this);
     }));
   }
 
   /**
-   * Start listening on the given port and environment.
+   * Start listening on the given port.
+   *
+   * Without `bootstrap()` the environment is `NODE_ENV`'s, or `development`
+   * when it is not set. In 4.x it is `development` with `NODE_ENV=test` too.
+   *
    * @param port - The port number to listen on.
    * @param appInfo - Optional message to display the app name and version.
    * @public API
@@ -814,12 +961,15 @@ export class AppExpress implements Server.IWebServer {
 
     // Resolve banner configuration with environment-specific overrides
     this.displayEnvironment = this.environment || process.env.NODE_ENV || "development";
+    // `test` is development here until 5.0, which follows it too: what an
+    // application has behind isDevelopment() would be gone from its tests.
+    if (process.env.NODE_ENV === "test") this.environment ||= "development";
+    this.takeEnvironment();
     const resolvedBannerConfig = resolveBannerConfig(this.bannerConfig, this.displayEnvironment);
 
     // Initialize banner generator with resolved config
     this.bannerGenerator = new BannerGenerator(resolvedBannerConfig);
 
-    this.environment = this.environment || "development";
     this.port = typeof port === "string" ? parseInt(port, 10) : port;
 
     // Started already by getRequestListener(): it only needs the port.
@@ -952,18 +1102,14 @@ export class AppExpress implements Server.IWebServer {
             // ergonomics tight (Ctrl+C is interactive — they want their
             // prompt back now) while still allowing fast hooks to run to
             // completion.
-            //
-            // We expose the cap so apps with legitimately long drains
-            // (e.g. flushing a 50k-message queue) can opt into a longer
-            // timeout via `setShutdownTimeout`.
             const overallCap = this.shutdownTimeout + 3000;
             let forced = false;
             const overallTimer = setTimeout(() => {
               forced = true;
               console.warn(
                 `⚠️  Graceful shutdown exceeded ${overallCap}ms; ` +
-                  `force-exiting. If this happens routinely, raise ` +
-                  `\`setShutdownTimeout\` or audit your IShutdown hooks.`,
+                  `force-exiting. If this happens routinely, look for what takes long ` +
+                  `in your providers' shutdown() and in serverShutdown().`,
               );
               this.destroyAllConnections();
               process.exit(0);
@@ -991,7 +1137,7 @@ export class AppExpress implements Server.IWebServer {
               .catch((error) => {
                 if (forced) return;
                 clearTimeout(overallTimer);
-                this.logger.error(`Error during shutdown: ${error.message}`, "adapter-express");
+                this.logger.error(`Error during shutdown: ${messageOf(error)}`, "adapter-express");
                 process.stderr.write("", () => {
                   process.exit(1);
                 });
