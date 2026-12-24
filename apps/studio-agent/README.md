@@ -73,7 +73,7 @@ interface AgentConfig {
   /** Enable request/response recording (default: true) */
   enableRecording: boolean;
 
-  /** Maximum number of recorded exchanges to keep (default: 1000) */
+  /** Number of recorded exchanges to keep (default: 1000), and up to 50 more between two clean-ups */
   maxRecordedExchanges: number;
 
   /** Enable performance profiling (default: true) */

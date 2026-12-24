@@ -143,6 +143,9 @@ async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
   }
 }
 
+/** The most requests recorded between two clean-ups. */
+const CLEANUP_INTERVAL = 50;
+
 /**
  * Persists request/response/trace exchanges to a local SQLite database
  * so the Studio UI can browse, search, and replay recorded traffic.
@@ -151,7 +154,8 @@ async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
  * runtimes the recorder degrades gracefully: writes become no-ops and
  * reads return empty results, while the rest of Studio keeps working.
  * Storage is bounded; once the exchange count exceeds `maxExchanges`,
- * the oldest entries are deleted.
+ * the oldest entries are deleted, in batches: up to 50 more, or 5 % of the
+ * limit when that is less, are stored in between.
  *
  * Lifecycle: construct, `await initialize()`, check `isAvailable()`,
  * and `close()` on shutdown.
@@ -161,6 +165,8 @@ export class RequestRecorder {
   private dbPath: string;
   private maxExchanges: number;
   private initialized: boolean = false;
+  /** Requests still to come before the next {@link cleanup}. */
+  private untilCleanup: number = 0;
 
   /**
    * Create a recorder.
@@ -168,7 +174,7 @@ export class RequestRecorder {
    * @param dbPath - Path to the SQLite database file. The parent
    *   directory is created on `initialize()`. Default: ".studio/studio.db".
    * @param maxExchanges - Maximum number of recorded requests to keep
-   *   before the oldest are evicted. Default: 1000.
+   *   before the oldest are evicted, give or take a batch. Default: 1000.
    */
   constructor(
     dbPath: string = ".studio/studio.db",
@@ -255,6 +261,9 @@ export class RequestRecorder {
       CREATE INDEX IF NOT EXISTS idx_requests_trace_id ON requests(trace_id);
       CREATE INDEX IF NOT EXISTS idx_requests_path ON requests(path);
       CREATE INDEX IF NOT EXISTS idx_responses_request_id ON responses(request_id);
+      -- A deleted request takes its trace along; without this, SQLite reads
+      -- every stored trace to find it.
+      CREATE INDEX IF NOT EXISTS idx_traces_request_id ON traces(request_id);
     `);
   }
 
@@ -321,8 +330,8 @@ export class RequestRecorder {
       cookies ? JSON.stringify(cookies) : null,
     );
 
-    // Cleanup old entries if needed
-    this.cleanup();
+    if (this.untilCleanup > 0) this.untilCleanup--;
+    else this.cleanup();
 
     return request;
   }
@@ -387,7 +396,9 @@ export class RequestRecorder {
   }
 
   /**
-   * Record (or replace) the OpenTelemetry trace for a trace id.
+   * Record (or replace) the OpenTelemetry trace for a trace id. Nothing is
+   * stored when its request is not, or is no longer: it would never be
+   * shown, nor deleted.
    *
    * @param traceId - Trace id; an existing row with the same id is replaced.
    * @param trace - Complete trace (root span plus children).
@@ -399,15 +410,16 @@ export class RequestRecorder {
 
     const stmt = this.db.prepare(`
       INSERT OR REPLACE INTO traces (trace_id, request_id, data, timestamp)
-      VALUES (?, COALESCE(?, (SELECT id FROM requests WHERE trace_id = ?)), ?, ?)
+      SELECT ?, id, ?, ? FROM requests
+      WHERE id = COALESCE(?, (SELECT id FROM requests WHERE trace_id = ?))
     `);
 
     stmt.run(
       traceId,
-      requestId || null,
-      traceId,
       JSON.stringify(trace),
       Date.now(),
+      requestId || null,
+      traceId,
     );
   }
 
@@ -692,9 +704,17 @@ export class RequestRecorder {
     this.db.exec("DELETE FROM requests");
   }
 
-  /** Cleanup old entries if exceeding max */
+  /**
+   * Cleanup old entries if exceeding max. Up to {@link CLEANUP_INTERVAL}
+   * requests, or a twentieth of the limit when that is less, are recorded
+   * between two runs, so at most that many are stored beyond the limit.
+   */
   private cleanup(): void {
     if (!this.db) return;
+    this.untilCleanup = Math.min(
+      CLEANUP_INTERVAL,
+      Math.floor(this.maxExchanges / 20),
+    );
 
     const countStmt = this.db.prepare("SELECT COUNT(*) as count FROM requests");
     const row = countStmt.get() as SqliteCountRow;
