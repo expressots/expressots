@@ -13,7 +13,7 @@ export interface SourceText {
 const STRING_OR_COMMENT =
 	/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 
-const withoutComments = (text: string): string =>
+export const withoutComments = (text: string): string =>
 	text.replace(STRING_OR_COMMENT, (_, string?: string) => string ?? "");
 
 /**

@@ -276,6 +276,17 @@ Every command names the application: on Fly.io the one in `FLY_APP_NAME`, whatev
 `fly.toml` says; on Railway the service named as in `HEROKU_APP_NAME`, and a second
 run in the same folder goes on with it.
 
+`railway.json` and `render.yaml`, from Docker Compose too, start the application with
+the first of these that there is, and the command says which:
+
+1. the `web` process of `Procfile`, when it moves from Heroku;
+2. the `start` script of `package.json`;
+3. `node` and the compiled entry point, such as `node dist/src/main.js`, as the
+   `Dockerfile` does. `expressots build` resolves the path aliases, so it needs no flag.
+
+The build of `render.yaml` installs the development dependencies too, which
+`expressots build` and `tsc` are among: Render sets `NODE_ENV=production` for it.
+
 ### Moving a v4 project to the v5 API
 
 `expressots upgrade` moves a v4 project to `@expressots/core/next`. Alone, it
