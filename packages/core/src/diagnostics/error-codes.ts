@@ -197,6 +197,21 @@ export const frameworkErrorCodes = {
     summary:
       "The security in the overrides of applyPreset() replaces the preset's and leaves out settings the preset has, such as its rate limit, so they do not apply.",
   },
+  EXP4011: {
+    title: "Package of a security middleware is not installed",
+    summary:
+      "security() or a preset asks for helmet, cors or express-rate-limit, and the package is not installed, so that middleware is not applied.",
+  },
+  EXP4012: {
+    title: "The csrf option does nothing",
+    summary:
+      "security() was given csrf, which the framework does not implement, so requests are not checked for CSRF.",
+  },
+  EXP4013: {
+    title: "Custom scope is shared by the application",
+    summary:
+      'A class is registered with a custom scope, such as @provideInScope(X, "tenant"). It has one instance for the whole application, shared by all requests and all users.',
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

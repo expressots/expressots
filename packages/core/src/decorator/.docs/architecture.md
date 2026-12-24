@@ -38,11 +38,13 @@ graph TD
 **Location**: `scope-binding.ts:65`
 
 **Responsibilities**:
+
 - Request-scoped binding
 - Metadata storage
 - Decorator application
 
 **Key Design**:
+
 - Uses `fluentProvide()` internally
 - Default scope: Request
 - Stores metadata for introspection
@@ -52,10 +54,12 @@ graph TD
 **Location**: `scope-binding.ts:89`
 
 **Responsibilities**:
+
 - Singleton-scoped binding
 - Provider source tracking
 
 **Key Design**:
+
 - Uses `fluentProvide().inSingletonScope()`
 - Supports source parameter
 - Stores "Singleton" in metadata
@@ -65,10 +69,12 @@ graph TD
 **Location**: `scope-binding.ts:116`
 
 **Responsibilities**:
+
 - Transient-scoped binding
 - No caching
 
 **Key Design**:
+
 - Uses `fluentProvide().inTransientScope()`
 - Creates new instance every time
 - Stores "Transient" in metadata
@@ -78,24 +84,30 @@ graph TD
 **Location**: `scope-binding.ts:152`
 
 **Responsibilities**:
+
 - Custom-scoped binding
 - Scope validation
 
 **Key Design**:
+
 - Validates scope name (cannot be built-in)
 - Uses `fluentProvide().inScope(scopeName)`
 - Stores custom scope name in metadata
+- One instance for each scope name, so one for the application, whatever the current tenant or user is
+- Deprecated: `provideSingleton()` is the same without the warning at the start (EXP4013)
 
 ### 5. @Provider()
 
 **Location**: `scope-binding.ts:208`
 
 **Responsibilities**:
+
 - Rich metadata support
 - Scope-based binding application
 - Provider discovery
 
 **Key Design**:
+
 - Stores all metadata in Reflect
 - Applies binding based on scope option
 - Supports discovery and introspection
@@ -113,6 +125,7 @@ Reflect.defineMetadata(METADATA_KEY.providerMeta, options, target);
 ```
 
 **Keys:**
+
 - `scope` - Binding scope
 - `source` - Provider source type
 - `providerMeta` - Full provider options
@@ -136,6 +149,7 @@ Scopes are resolved in this order:
 - `"builtin"` - Framework built-in provider
 
 Used for:
+
 - Provider discovery
 - Health checks
 - Metrics collection
@@ -146,10 +160,7 @@ Used for:
 
 ### Custom Scopes
 
-```typescript
-provideInScope(IService, "custom-scope")
-export class MyService { }
-```
+`@provideInScope(X, "reports")` is deprecated: a custom scope is a name with one instance for the application. Use `@provideSingleton(X)` and pass a tenant's or user's id in each call.
 
 ### Rich Metadata
 
@@ -157,9 +168,9 @@ export class MyService { }
 @Provider({
   name: "My Provider",
   version: "1.0.0",
-  dependencies: ["OtherProvider"]
+  dependencies: ["OtherProvider"],
 })
-export class MyProvider { }
+export class MyProvider {}
 ```
 
 ---
@@ -175,4 +186,3 @@ export class MyProvider { }
 ## See Also
 
 - [Public API](./decorator-public-api.md) - User-facing documentation
-

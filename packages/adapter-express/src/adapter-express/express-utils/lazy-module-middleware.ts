@@ -8,7 +8,7 @@
  */
 
 import { Request, Response, NextFunction, RequestHandler, Router, Express } from "express";
-import { LazyModuleLoader, ILazyModule } from "@expressots/core";
+import { LazyModuleLoader, ILazyModule, Logger } from "@expressots/core";
 
 // ============================================================================
 // Types
@@ -218,14 +218,16 @@ export function createLazyModuleMiddleware(config: LazyModuleMiddlewareConfig): 
       const err = error instanceof Error ? error : new Error(String(error));
       config.onLoadError?.(matchedRoute.moduleName, err);
 
-      console.error(
-        `[Lazy Loading] Failed to load module '${matchedRoute.moduleName}':`,
-        err.message,
+      // The cause names files and packages, so only the log has it.
+      new Logger().error(
+        `${req.method} ${req.baseUrl}${req.path}: failed to load module '${matchedRoute.moduleName}'`,
+        "lazy-loading",
+        err,
       );
 
       res.status(500).json({
         error: "Module Load Failed",
-        message: `Failed to load module for route '${req.path}'. ${err.message}`,
+        message: `Failed to load module for route '${req.path}'.`,
       });
     }
   };

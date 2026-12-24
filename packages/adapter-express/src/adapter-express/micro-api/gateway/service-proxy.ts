@@ -1,3 +1,4 @@
+import { Logger } from "@expressots/core";
 import { Request, Response, NextFunction } from "express";
 import { CircuitBreaker, CircuitBreakerConfig } from "./circuit-breaker.js";
 
@@ -31,6 +32,20 @@ interface ProxyResponse {
 }
 
 /**
+ * An error's text with the text of its causes: `fetch` says "fetch failed",
+ * and only the cause names the refused connection.
+ */
+function describeError(error: unknown): string {
+  const texts: Array<string> = [];
+  let at = error as { message?: string; code?: string; cause?: unknown } | undefined;
+  while (at && texts.length < 5) {
+    texts.push(at.message || at.code || String(at));
+    at = at.cause as typeof at;
+  }
+  return texts.join(": ");
+}
+
+/**
  * ServiceProxy - Proxy requests to other microservices.
  *
  * Features:
@@ -40,6 +55,9 @@ interface ProxyResponse {
  * - Request timeout
  * - Retry support
  * - Optional circuit breaker integration
+ *
+ * A service that cannot be reached is answered with 502, 503 or 504 and a fixed
+ * sentence. Its address and the cause are in the log.
  *
  * @example
  * ```typescript
@@ -60,6 +78,7 @@ export class ServiceProxy {
   private config: Required<Omit<ServiceProxyConfig, "circuitBreaker">> & {
     circuitBreaker?: CircuitBreaker;
   };
+  private readonly logger: Logger = new Logger();
 
   constructor(config: ServiceProxyConfig) {
     this.config = {
@@ -101,30 +120,41 @@ export class ServiceProxy {
         const body = await result.text();
         res.send(body);
       } catch (error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        if (this.config.debug) {
-          console.error(`[Proxy] Error:`, errorMessage);
-        }
+        const { name, message } = Object(error) as Partial<Error>;
+        const failed = `${req.method} ${req.baseUrl}${req.path}: the proxy to ${this.serviceOrigin()}`;
 
-        if (errorMessage === "Circuit breaker is OPEN") {
-          res.status(503).json({
-            error: "Service temporarily unavailable",
-            service: this.config.target,
-          });
-        } else if (error instanceof Error && error.name === "AbortError") {
-          res.status(504).json({
-            error: "Gateway timeout",
-            service: this.config.target,
-          });
+        if (message === "Circuit breaker is OPEN") {
+          // The failures that opened the circuit are logged with their cause.
+          this.logger.warn(`${failed} answered 503: circuit breaker is open`, "service-proxy");
+          res.status(503).json({ error: "Service temporarily unavailable" });
+        } else if (name === "AbortError") {
+          this.logger.error(
+            `${failed} answered 504: no answer within ${this.config.timeout} ms`,
+            "service-proxy",
+            error,
+          );
+          res.status(504).json({ error: "Gateway timeout" });
         } else {
+          this.logger.error(
+            `${failed} answered 502: ${describeError(error)}`,
+            "service-proxy",
+            error,
+          );
           res.status(502).json({
             error: "Bad gateway",
-            message: errorMessage,
-            service: this.config.target,
+            message: "The request could not be passed on to the service.",
           });
         }
       }
     };
+  }
+
+  /** The target for the log, without a user name or password written in it. */
+  private serviceOrigin(): string {
+    const { target } = this.config;
+    const origin = URL.canParse(target) ? new URL(target).origin : "null";
+    // "users:3001" parses too, as a URL of the scheme "users:".
+    return origin === "null" ? "a target that is not an http:// or https:// URL" : origin;
   }
 
   /**

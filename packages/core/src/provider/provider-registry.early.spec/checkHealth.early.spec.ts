@@ -4,13 +4,23 @@ import { interfaces } from "../../di/inversify";
 import { ProviderRegistry } from "../provider-registry";
 import { IProvider, IHealthCheck } from "../provider.interface";
 import { METADATA_KEY } from "../../di/binding-decorator/constants";
+import { Logger } from "../logger/logger.provider";
 import "reflect-metadata";
+
+const FAILED = "The health check failed. The application's log says why.";
+
+/** What the failing check of a test throws. */
+let thrown: unknown;
 
 describe("ProviderRegistry.checkHealth()", () => {
   let mockContainer: interfaces.Container;
   let registry: ProviderRegistry;
+  let logged: jest.SpyInstance;
 
   beforeEach(() => {
+    logged = jest
+      .spyOn(Logger.prototype, "error")
+      .mockImplementation(() => undefined);
     mockContainer = {
       isBound: jest.fn().mockReturnValue(true),
       get: jest.fn(),
@@ -88,6 +98,8 @@ describe("ProviderRegistry.checkHealth()", () => {
 
     // Assert
     expect(dashboard.overall).toBe("unhealthy");
+    expect(dashboard.providers[0].result.message).toBe("Failed");
+    expect(logged).not.toHaveBeenCalled();
   });
 
   it("should handle degraded providers", async () => {
@@ -120,37 +132,56 @@ describe("ProviderRegistry.checkHealth()", () => {
     expect(dashboard.overall).toBe("degraded");
   });
 
-  it("should handle health check failures", async () => {
-    // Arrange
-    class FailingProvider implements IProvider, IHealthCheck {
-      name = "FailingProvider";
-      healthCheck(): Promise<never> {
-        return Promise.reject(new Error("Check failed"));
+  it.each<[string, unknown, () => Promise<never>]>([
+    ["rejects", new Error("Check failed"), () => Promise.reject(thrown)],
+    [
+      "throws",
+      "a text",
+      () => {
+        throw thrown;
+      },
+    ],
+  ])(
+    "should answer a check that %s with a fixed sentence, and log it",
+    async (_how, error, check) => {
+      // Arrange
+      thrown = error;
+      class FailingProvider implements IProvider, IHealthCheck {
+        name = "FailingProvider";
+        healthCheck(): Promise<never> {
+          return check();
+        }
       }
-    }
 
-    const provider = new FailingProvider();
-    (mockContainer.get as jest.Mock).mockReturnValue(provider);
+      const provider = new FailingProvider();
+      (mockContainer.get as jest.Mock).mockReturnValue(provider);
 
-    jest.spyOn(Reflect, "getMetadata").mockImplementation((key, target) => {
-      if (key === METADATA_KEY.provide && target === Reflect) {
-        return [{ implementationType: FailingProvider }];
-      }
-      return undefined;
-    });
-    registry.discover();
+      jest.spyOn(Reflect, "getMetadata").mockImplementation((key, target) => {
+        if (key === METADATA_KEY.provide && target === Reflect) {
+          return [{ implementationType: FailingProvider }];
+        }
+        return undefined;
+      });
+      registry.discover();
 
-    // Act
-    const dashboard = await registry.checkHealth();
+      // Act
+      const dashboard = await registry.checkHealth();
 
-    // Assert
-    expect(dashboard.overall).toBe("unhealthy");
-    const failingProvider = dashboard.providers.find(
-      (p) => p.name === "FailingProvider",
-    );
-    expect(failingProvider?.result.status).toBe("unhealthy");
-    expect(failingProvider?.result.message).toContain("Check failed");
-  });
+      // Assert
+      expect(dashboard.overall).toBe("unhealthy");
+      const failingProvider = dashboard.providers.find(
+        (p) => p.name === "FailingProvider",
+      );
+      expect(failingProvider?.result.status).toBe("unhealthy");
+      expect(failingProvider?.result.message).toBe(FAILED);
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(logged).toHaveBeenCalledWith(
+        "Health check of FailingProvider failed",
+        "provider-registry",
+        thrown,
+      );
+    },
+  );
 
   it("should handle providers that are not health checks", async () => {
     // Arrange
@@ -208,6 +239,7 @@ describe("ProviderRegistry.checkHealth()", () => {
       (p) => p.name === "HealthProvider",
     );
     expect(failedProvider?.result.status).toBe("unhealthy");
+    expect(failedProvider?.result.message).toBe(FAILED);
   });
 
   it("should set checkedAt timestamp", async () => {

@@ -47,12 +47,11 @@ export class DatabaseErrorFilter extends BaseExceptionFilter {
   catch(exception: DatabaseError, context: ExceptionContext): void {
     this.logError(exception, context);
 
-    // Custom handling for database errors
+    // Custom handling for database errors. The message is in the log. The
+    // answer repeats neither it nor the query.
     this.sendErrorResponse(context, 500, {
       error: "Database operation failed",
-      message: exception.message,
       retryable: true,
-      details: exception.details,
     });
   }
 }
@@ -82,13 +81,18 @@ export class AsyncErrorFilter extends BaseExceptionFilter {
 @Catch(Error)
 export class ErrorTransformerFilter extends BaseExceptionFilter {
   catch(exception: Error, context: ExceptionContext): void {
-    // Transform to AppError if needed
+    this.logError(exception, context);
+
+    // An AppError was thrown on purpose: its message is for the client.
+    // Any other error gets a fixed sentence; its message is in the log.
     const appError =
       exception instanceof AppError
         ? exception
-        : new AppError(exception.message, StatusCode.InternalServerError);
+        : new AppError(
+            "An unexpected error occurred.",
+            StatusCode.InternalServerError,
+          );
 
-    this.logError(appError, context);
     this.sendErrorResponse(
       context,
       appError.statusCode,

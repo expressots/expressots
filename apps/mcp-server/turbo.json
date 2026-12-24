@@ -1,0 +1,8 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "dependsOn": ["build", "@expressots/adapter-express#build"]
+    }
+  }
+}
