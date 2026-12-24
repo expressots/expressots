@@ -5,7 +5,6 @@
  */
 
 import * as fs from "node:fs";
-import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -17,11 +16,10 @@ jest.mock("../../src/utils/compiler", () => ({
 import { generateCICD } from "../../src/cicd/form";
 import { containerizeProject } from "../../src/containerize/form";
 
+/** By `requireActual`, as the package brings no types. */
+const { load } = jest.requireActual<{ load(text: string): any }>("js-yaml");
+
 const PACKAGES = path.resolve(__dirname, "../../..");
-/** The CLI has no YAML parser of its own; core tests with this one. */
-const yaml = createRequire(path.join(PACKAGES, "core/package.json"))(
-	"js-yaml",
-) as { load(text: string): any };
 
 let root: string;
 let previous: string;
@@ -54,7 +52,7 @@ const FILES = {
 };
 type Platform = keyof typeof FILES;
 type Command = "cicd" | "containerize";
-type PackageManager = "npm" | "pnpm";
+type PackageManager = "npm" | "pnpm" | "bun";
 const PLATFORMS = Object.keys(FILES) as Array<Platform>;
 const CASES = (["cicd", "containerize"] as const).flatMap((command) =>
 	PLATFORMS.flatMap((platform) =>
@@ -73,10 +71,12 @@ function starter(manager: PackageManager, engines?: string): void {
 	const from = path.join(PACKAGES, "../templates/application");
 	for (const file of ["package.json", "src"])
 		fs.cpSync(path.join(from, file), file, { recursive: true });
-	fs.writeFileSync(
-		manager === "npm" ? "package-lock.json" : "pnpm-lock.yaml",
-		manager === "npm" ? "{}" : "lockfileVersion: '9.0'\n",
-	);
+	const [lockfile, text] = {
+		npm: ["package-lock.json", "{}"],
+		pnpm: ["pnpm-lock.yaml", "lockfileVersion: '9.0'\n"],
+		bun: ["bun.lock", "{}"],
+	}[manager];
+	fs.writeFileSync(lockfile, text);
 	if (engines === undefined) return;
 	const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
 	manifest.engines = { node: engines };
@@ -128,7 +128,7 @@ function jobs(platform: Platform, file: string): Array<string> {
 		return file.split(/\n\s+stage\('/).slice(1);
 	}
 
-	const doc = yaml.load(file);
+	const doc = load(file);
 	/** Sorts by what a job waits for, and fails where nothing orders two. */
 	const chain = (
 		all: Record<string, unknown>,
@@ -237,36 +237,131 @@ describe.each(CASES)("%s, %s, %s", (command, platform, manager) => {
 		);
 		expect(file).not.toMatch(/node:(1\d|2[0-3])\b/);
 	});
+});
 
-	it("installs with the project's package manager, which it sets up", async () => {
-		starter(manager);
-		const file = await generate(command, platform);
+/** The strings that a part of a file holds, in order, but for its titles. */
+function strings(part: unknown): Array<string> {
+	if (typeof part === "string") return [part];
+	if (typeof part !== "object" || part === null) return [];
+	return Object.entries(part)
+		.filter(([key]) => !/^(name|displayName)$/.test(key))
+		.flatMap(([, value]) => strings(value));
+}
 
-		if (manager === "npm") {
-			expect(file).not.toContain("pnpm");
-			return;
-		}
-		const install = "pnpm install --frozen-lockfile";
-		const lines = file.split("\n").filter((line) => line.includes(install));
-		expect(lines.length).toBeGreaterThan(0);
-		if (platform === "github") {
-			// The cache of setup-node asks pnpm for its directory.
-			const setups = file.split("pnpm/action-setup@").length;
-			expect(setups).toBe(file.split("actions/setup-node@").length);
-			expect(file.indexOf("pnpm/action-setup@")).toBeLessThan(
-				file.indexOf("actions/setup-node@"),
-			);
-			return;
-		}
-		for (const line of lines)
-			expect(line).toMatch(
-				/npm install -g pnpm@\d+\.\d+\.\d+ && pnpm install --frozen-lockfile/,
-			);
-		// The user of CircleCI's image may not write the global packages.
-		expect(file.includes("sudo npm install -g pnpm")).toBe(
-			platform === "circleci",
+/** Everything that each job of a file runs, whether or not `main` runs it. */
+function everyJob(platform: Platform, file: string): Record<string, string> {
+	if (platform === "jenkins") {
+		// One agent runs all stages, so what one installs, the next has.
+		expect(file.match(/^\s*agent /gm)).toHaveLength(1);
+		return { Jenkinsfile: file.replace(/^\s*\/\/.*$/gm, "") };
+	}
+	const doc = load(file);
+	let all: Array<[string, Array<unknown>]>;
+	if (platform === "github")
+		all = Object.entries<any>(doc.jobs).map(([name, job]) => [
+			name,
+			job.steps,
+		]);
+	else if (platform === "gitlab")
+		all = Object.entries<any>(doc)
+			.filter(([, job]) => job?.script)
+			.map(([name, job]) => [
+				name,
+				[
+					`image: ${job.image?.name ?? job.image ?? doc.image}`,
+					job.before_script ?? doc.before_script,
+					job.script,
+					job.after_script,
+				],
+			]);
+	else if (platform === "circleci")
+		all = Object.entries<any>(doc.jobs).map(([name, job]) => [
+			name,
+			job.steps.map((step: any) => doc.commands?.[step]?.steps ?? step),
+		]);
+	else if (platform === "bitbucket") {
+		const steps = (part: any): Array<any> =>
+			typeof part !== "object" || part === null
+				? []
+				: part.script
+					? [part]
+					: Object.values(part).flatMap(steps);
+		all = steps(doc.pipelines).map((step, index) => [
+			`${index} ${step.name}`,
+			[
+				`image: ${step.image?.name ?? step.image ?? doc.image}`,
+				step.script,
+				step["after-script"],
+			],
+		]);
+	} else
+		all = doc.stages.flatMap((stage: any) =>
+			stage.jobs.map((job: any) => [
+				job.job ?? job.deployment,
+				job.steps ?? job.strategy,
+			]),
 		);
-	});
+	return Object.fromEntries(
+		all.map(([name, part]) => [name, strings(part).join("\n")]),
+	);
+}
+
+/** A call of a package manager; `setup-node` calls the one that it caches. */
+const CALLS: Record<PackageManager, RegExp> = {
+	npm: /(?<![\w./-])(npm|npx) (?!install -g)[a-z-]/,
+	pnpm: /(?<![\w./-])(pnpm|pnpx) [a-z-]|^pnpm$/m,
+	bun: /(?<![\w./-])(bun|bunx) [a-z-]/,
+};
+/** What brings it. npm comes with Node.js, and so with the image. */
+const SETUP: Record<PackageManager, RegExp> = {
+	npm: /^image: node:/m,
+	pnpm: /npm install -g pnpm@\d+\.\d+\.\d+ |pnpm\/action-setup@/,
+	bun: /npm install -g bun |oven-sh\/setup-bun@/,
+};
+
+describe.each(
+	(["cicd", "containerize"] as const).flatMap((command) =>
+		PLATFORMS.flatMap((platform) =>
+			(["basic", "comprehensive", "security-focused"] as const).map(
+				(strategy) => [command, platform, strategy] as const,
+			),
+		),
+	),
+)("%s, %s, %s", (command, platform, strategy) => {
+	it.each(["npm", "pnpm", "bun"] as const)(
+		"each job sets up %s before it calls it",
+		async (manager) => {
+			starter(manager);
+			const file = await generate(command, platform, {
+				strategy,
+				ciStrategy: strategy,
+				includeE2E: true,
+			});
+			const all = Object.entries(everyJob(platform, file));
+
+			const wrong = all.flatMap(([name, text]) =>
+				(["npm", "pnpm", "bun"] as const)
+					.filter((one) => {
+						const call = text.search(CALLS[one]);
+						if (call < 0) return false;
+						// The hosts and CircleCI's image bring npm.
+						if (one === "npm" && !text.startsWith("image: "))
+							return false;
+						const setup = text.search(SETUP[one]);
+						return setup < 0 || setup > call;
+					})
+					.map((one) => `${name}: ${one}`),
+			);
+			expect(wrong).toEqual([]);
+			expect(all.some(([, text]) => CALLS[manager].test(text))).toBe(
+				true,
+			);
+
+			// The user of CircleCI's image may not write the global packages.
+			if (platform === "circleci")
+				expect(file).not.toMatch(/(?<!sudo )npm install -g/);
+		},
+	);
 });
 
 it("the image installs with the pnpm of the pipeline", async () => {
@@ -274,9 +369,22 @@ it("the image installs with the pnpm of the pipeline", async () => {
 	const file = await generate("containerize", "gitlab");
 	const [, version] = /npm install -g pnpm@(\S+)/.exec(file)!;
 	expect(fs.readFileSync("Dockerfile", "utf8")).toContain(
-		`corepack prepare pnpm@${version} --activate`,
+		`RUN npm install -g pnpm@${version}\n`,
 	);
 });
+
+it.each(["npm", "pnpm", "bun"] as const)(
+	"Node 26, which has no Corepack: no image with %s calls it",
+	async (manager) => {
+		for (const preset of ["standard", "minimal", "dev"]) {
+			starter(manager, "^26");
+			await generate("containerize", "gitlab", { preset });
+			const file = fs.readFileSync("Dockerfile", "utf8");
+			expect(file).toContain("FROM node:26");
+			expect(file).not.toMatch(/corepack (enable|prepare)/);
+		}
+	},
+);
 
 describe("the Node version", () => {
 	it.each([
@@ -305,7 +413,7 @@ it("GitLab: has no stage without a job, for any strategy", async () => {
 	starter("npm");
 	for (const command of ["cicd", "containerize"] as const)
 		for (const strategy of ["basic", "comprehensive", "security-focused"]) {
-			const doc = yaml.load(
+			const doc = load(
 				await generate(command, "gitlab", {
 					strategy,
 					ciStrategy: strategy,
@@ -332,3 +440,24 @@ it.each(["standard", "minimal", "secure", "fast-startup", "multi-arch", "dev"])(
 		expect(after).not.toMatch(/\b(npm|npx|pnpm|yarn|corepack)\b/);
 	},
 );
+
+it("Yarn: Node 26 has none, and Yarn Classic knows no `yarn npm audit`", async () => {
+	starter("npm");
+	fs.rmSync("package-lock.json");
+	fs.writeFileSync("yarn.lock", "");
+	const strategy = "security-focused";
+	const setup = "command -v yarn || npm install -g yarn";
+	const classic = await generate("cicd", "gitlab", { strategy });
+	expect(classic).toContain(`- ${setup} && yarn install --frozen-lockfile`);
+	expect(classic).toContain(`- ${setup} && yarn audit --level high`);
+	await generate("containerize", "gitlab");
+	expect(fs.readFileSync("Dockerfile", "utf8")).toContain(`RUN ${setup}\n`);
+
+	fs.writeFileSync(".yarnrc.yml", "");
+	const berry = await generate("cicd", "gitlab", { strategy });
+	expect(berry).toContain("yarn npm audit --severity high");
+	await generate("containerize", "gitlab");
+	expect(fs.readFileSync("Dockerfile", "utf8")).toContain(
+		"RUN command -v corepack || npm install -g corepack && corepack enable\n",
+	);
+});

@@ -1,5 +1,8 @@
 import fs from "fs";
-import { getCiInstallCommand } from "../utils/package-manager-commands";
+import {
+	getAuditCommand,
+	getCiInstallCommand,
+} from "../utils/package-manager-commands";
 import { action } from "./actions";
 
 /** The pnpm of a project that names none, by the version of its lockfile. */
@@ -37,21 +40,45 @@ export function pnpmVersion(): string {
 }
 
 /**
+ * The command that brings the package manager where Node.js is, none for npm.
+ * An image of Node.js has Yarn Classic before version 26, and has no other.
+ */
+export function packageManagerSetup(packageManager: string): string {
+	switch (packageManager) {
+		case "pnpm":
+			return `npm install -g pnpm@${pnpmVersion()}`;
+		case "yarn":
+			return "command -v yarn || npm install -g yarn";
+		case "bun":
+			return "npm install -g bun";
+		default:
+			return "";
+	}
+}
+
+/**
  * The command that installs the packages of the project on every platform but
- * GitHub, with the package manager first where the image of Node.js has it
- * not. The user of CircleCI's image may not write global packages: `sudo`.
+ * GitHub, with the package manager first. The user of CircleCI's image, which
+ * has Yarn, may not write global packages: `sudo`.
  */
 export function ciInstall(
 	packageManager: string,
 	{ sudo = false } = {},
 ): string {
+	const setup = packageManagerSetup(packageManager);
 	const install = getCiInstallCommand(packageManager);
-	const missing = { bun: "bun", pnpm: `pnpm@${pnpmVersion()}` }[
-		packageManager
-	];
-	return missing
-		? `${sudo ? "sudo " : ""}npm install -g ${missing} && ${install}`
-		: install;
+	if (!setup || (sudo && packageManager === "yarn")) return install;
+	return `${sudo ? "sudo " : ""}${setup} && ${install}`;
+}
+
+/** The audit in a job of its own. It reads the lockfile and installs nothing. */
+export function ciAudit(packageManager: string): string {
+	return [
+		packageManagerSetup(packageManager),
+		getAuditCommand(packageManager),
+	]
+		.filter(Boolean)
+		.join(" && ");
 }
 
 /** The steps that set up Node.js and the package manager on GitHub. */

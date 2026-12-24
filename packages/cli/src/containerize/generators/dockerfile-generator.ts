@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { stdout } from "process";
 import chalk from "chalk";
-import { pnpmVersion } from "../../cicd/package-manager";
+import { packageManagerSetup } from "../../cicd/package-manager";
 import { DEFAULT_NODE } from "../analyzers/node-version";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import { getPresetConfig, type PresetConfig } from "../presets/preset-registry";
@@ -221,9 +221,9 @@ ${getLocalDepsInstallCommand(packageManager)}`
 				analysis?.yarnBerry ?? false,
 			);
 
-	// Make the package manager available (Corepack for pnpm / Yarn
-	// Berry). Bun needs no setup: the base image is oven/bun, and the
-	// CLI build step runs `bunx tsc` (no Node/npm required).
+	// Make the package manager available. Bun needs no setup: the base
+	// image is oven/bun, and the CLI build step runs `bunx tsc` (no
+	// Node/npm required).
 	const pmSetup =
 		packageManager === "bun"
 			? ""
@@ -894,24 +894,24 @@ function getNonRootUserSetup(isAlpine: boolean): string {
 
 /**
  * Returns the Dockerfile setup line(s) required to make the package
- * manager available in the image. The official Node images only bundle
- * npm and Yarn Classic; pnpm and Yarn Berry are provisioned via
- * Corepack, and Bun is installed globally (for Bun-first projects the
- * official `oven/bun` image is a better base).
+ * manager available in the image. Every official Node image has npm, and
+ * npm installs the others: Node 25 dropped Corepack, Node 26 Yarn Classic.
+ * For Bun-first projects the official `oven/bun` image is a better base.
  */
 function getPackageManagerSetup(
 	packageManager: string,
 	yarnBerry: boolean = false,
 ): string {
+	if (packageManager === "yarn" && yarnBerry)
+		return "# Enable Yarn Berry via Corepack, which Node 25 and later do not have\nRUN command -v corepack || npm install -g corepack && corepack enable";
+	const setup = packageManagerSetup(packageManager);
 	switch (packageManager) {
 		case "pnpm":
-			return `# Enable pnpm via Corepack (bundled with Node)\nRUN corepack enable && corepack prepare pnpm@${pnpmVersion()} --activate`;
+			return `# Install pnpm\nRUN ${setup}`;
 		case "yarn":
-			return yarnBerry
-				? "# Enable Yarn Berry via Corepack (bundled with Node)\nRUN corepack enable"
-				: "";
+			return `# Install Yarn, which Node 26 and later do not have\nRUN ${setup}`;
 		case "bun":
-			return "# Install Bun (the Node base image does not ship Bun).\n# Tip: for Bun-first projects, use the official oven/bun image as the base.\nRUN npm install -g bun";
+			return `# Install Bun (the Node base image does not ship Bun).\n# Tip: for Bun-first projects, use the official oven/bun image as the base.\nRUN ${setup}`;
 		default:
 			return "";
 	}

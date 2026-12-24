@@ -132,7 +132,10 @@ export function getAuditCommand(packageManager: string): string {
 		case "pnpm":
 			return "pnpm audit --audit-level high";
 		case "yarn":
-			return "yarn npm audit --severity high";
+			// Yarn Classic, which the images of Node.js have, knows no `yarn npm`.
+			return fs.existsSync(".yarnrc.yml")
+				? "yarn npm audit --severity high"
+				: "yarn audit --level high";
 		case "bun":
 			return "bun audit";
 		default:

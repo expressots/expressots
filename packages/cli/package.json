@@ -87,6 +87,7 @@
 		"globals": "17.15.0",
 		"husky": "9.1.7",
 		"jest": "^30.5.2",
+		"js-yaml": "4.3.2",
 		"lint-staged": "^15.2.10",
 		"prettier": "3.10.3",
 		"ts-jest": "29.4.15",
