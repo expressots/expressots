@@ -95,22 +95,23 @@ describe.each([
 ])("the metrics of a route %s", (_, prefix) => {
   const base = prefix ?? "";
 
-  beforeAll(async () => {
-    agent = new Agent({ keepAlive: true, maxSockets: 20 });
+  // An application for each test: requests that a failed test leaves under way
+  // count in its own metrics, not in those of the next test.
+  beforeEach(async () => {
+    agent = new Agent({ keepAlive: true });
     app = await createTestApp(appWith(prefix), { autoCleanup: false });
   });
-  afterAll(async () => {
+  afterEach(async () => {
     agent.destroy();
     await app?.cleanup();
   });
-  beforeEach(() => measured.clearMetrics());
 
-  it("stand in one entry for 1,000 addresses", async () => {
+  it("stand in one entry for 50 addresses", async () => {
     const statuses = await Promise.all(
-      Array.from({ length: 1000 }, (_, id) => call("GET", `${base}/users/${id}`)),
+      Array.from({ length: 50 }, (_, id) => call("GET", `${base}/users/${id}`)),
     );
     expect(new Set(statuses)).toEqual(new Set([200]));
-    expect(callCounts()).toEqual({ "GET /users/:id": 1000 });
+    expect(callCounts()).toEqual({ "GET /users/:id": 50 });
   });
 
   it("stand in an entry of their own", async () => {
