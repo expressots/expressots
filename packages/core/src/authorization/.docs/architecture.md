@@ -84,29 +84,31 @@ graph TD
 
 **Responsibilities**:
 
-- Request-scoped result caching
-- Cache key management
+- Keep what a cacheable guard answered, for the rest of the same request
 
 **Key Design**:
 
-- Request-scoped (cleared after request)
+- By default `GuardExecutor` keeps the results with the request itself, and they go when it does. It does not call `GuardCache`, nor a class that extends it
+- An `IGuardCache` of the application is asked with a scope that is new for each request. Nothing calls its `clearScope()`, so it must let its entries expire
 - Per-guard cache keys
-- Only caches allowed results
+- Only allowed results are cached
 
-### 4. SecurityContext
+### 4. SecurityContext (deprecated)
 
 **Location**: `services/security-context.ts`
 
 **Responsibilities**:
 
-- Request-scoped security context
-- Scope extraction (tenant, session, etc.)
+- Hold the permissions of one user: what `preload(userId)` loaded from `IPermissionService`, and what `addPermission()` added
 
 **Key Design**:
 
-- Request scope (one per lookup in the container)
-- Extracts scope from request headers/params
-- Provides helper methods
+- A new instance for each lookup in the container, not one per HTTP request
+- Loads once per user. Asked for another user, it drops what it holds and loads again
+- No route or guard of the framework fills it. `RequirePermissions()` asks the principal's `hasPermission()`
+- Instead of it, ask `IPermissionService` with the user's id (and the tenant's), or answer from the principal's `hasPermission()`, loaded in the AuthProvider's `getUser()`
+
+The tenant and the session come from `IScopeExtractor` (`@expressots/adapter-express`), not from this class.
 
 ---
 
@@ -177,7 +179,7 @@ ResourceOwnerGuard
 
 ### Cache Scope
 
-- **Request-scoped**: Cache cleared after request completes
+- **Request-scoped**: A result counts for one request. An `IGuardCache` of the application must let its entries expire
 - **Per-guard**: Each guard has its own cache key
 - **Allow-only**: Only allowed results are cached (security)
 
@@ -186,7 +188,7 @@ ResourceOwnerGuard
 **Default**:
 
 ```typescript
-`${guard.name}:${method}:${path}`;
+`${guard.constructor.name}#${numberOfTheInstance}:${method}:${path}`;
 ```
 
 **Custom**:
@@ -272,7 +274,7 @@ export class MyGuard implements IGuard {
 ### Caching
 
 - Reduces redundant guard executions
-- Request-scoped (no memory leaks)
+- Request-scoped: by default the results go with the request
 - Only caches allowed results
 
 ### Priority Ordering
@@ -293,7 +295,7 @@ export class MyGuard implements IGuard {
 - **GuardRegistry**: `guard-registry.ts`
 - **GuardExecutor**: `guard-executor.ts`
 - **GuardCache**: `services/guard-cache.ts`
-- **SecurityContext**: `services/security-context.ts`
+- **SecurityContext** (deprecated): `services/security-context.ts`
 - **PermissionService**: `services/permission-service.ts`
 
 ---

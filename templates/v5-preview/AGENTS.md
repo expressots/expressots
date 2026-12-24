@@ -27,7 +27,7 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 
 ## Commands
 
-- `npm run dev`, `npm run build`, `npm test` (checks the wiring first, then runs the tests).
+- `npm run dev`, `npm run build`, `npm test` (checks the wiring first, then runs the tests; with Bun `bun run test`, not `bun test`).
 - `npm run check`: loads `src/app.ts` with `.env`, without starting it, and reports a wiring mistake with its EXP code. `npm run inspect` lists routes, guards, public routes and providers (`-- --json` for `describe()`).
 - `npx expressots openapi` writes `openapi.json` from the application; never edit it by hand. `--fail-on-drift openapi.json` checks it in CI.
 - `TS1241` on a route decorator means the handler's type does not fit the route's options. Read the two types after it.

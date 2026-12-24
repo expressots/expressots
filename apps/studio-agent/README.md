@@ -187,14 +187,26 @@ it only accepts local connections by default.
     `multipart/form-data` body the text fields that a parser such as multer put
     into `req.body` are recorded, by the same names. With `wrapFetch()` such a body is
     not recorded.
+  - **JSON that no parser read** is recorded as text, with its fields blanked by
+    the same names.
   - **Replay.** A replay leaves out blanked headers and query parameters, and
-    sends `[REDACTED]` in the place of a blanked body field.
+    sends `[REDACTED]` in the place of a blanked body field, in a form as in JSON.
   - **Earlier versions.** Exchanges and traces recorded by an earlier version are
     cleaned the first time the agent starts.
 
 - **Request bodies.** The parsed request body is recorded once the request has
   been handled, because the agent's middleware runs before the application's
   body parser. Raw buffers are not recorded.
+- **Replays.** A replay sends the recorded request to the application again,
+  once, and waits 30 seconds for the answer. A redirect is shown, not followed.
+  - It goes to the port the application listens on, with the recorded `Host`, so
+    virtual hosts answer as they did. Only while that port is not known does it
+    go to the address in `Host`.
+  - The body is written again in the recorded type: a form as a form, text as that
+    text, JSON as JSON, also with `GET`. A body that was not recorded is not sent.
+  - A `multipart/form-data` request is refused, with the reason: its files are not
+    recorded, and a form without them would fail for another reason than the
+    original. So is XML that a parser turned into an object.
 - **Local state.** The agent writes a `.gitignore` into `.studio/` so the
   recording database is not committed.
 
@@ -269,6 +281,7 @@ The agent emits real-time events to connected clients:
 | `request`   | New request recorded  |
 | `metrics`   | Updated metrics       |
 | `structure` | Application structure |
+| `error`     | A message that failed |
 
 ## License
 

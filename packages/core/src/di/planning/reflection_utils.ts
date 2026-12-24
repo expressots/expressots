@@ -125,7 +125,7 @@ function getTargets(
       metadataReader,
       func,
       constructorArgsMetadata,
-      constructorTargets.length,
+      constructorTargets,
       request,
     );
   }
