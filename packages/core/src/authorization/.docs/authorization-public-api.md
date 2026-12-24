@@ -142,7 +142,7 @@ Decorator to mark a class as a guard (for auto-discovery).
 
 **Options:**
 
-- `priority?: number` - Execution priority (lower = earlier). Default: 100
+- `priority?: number` - Execution priority (lower = earlier). Default: 100. Counts for a guard passed as a class; on an instance set `priority` itself
 - `cacheable?: boolean` - Whether result can be cached. Default: false
 
 **Example:**
@@ -154,7 +154,7 @@ export class MyGuard implements IGuard {}
 
 ### `@UseGuards(...guards)`
 
-Apply guards at controller or method level.
+Apply guards at controller or method level. A route runs both, and all must allow the request.
 
 **Parameters:**
 
@@ -163,9 +163,13 @@ Apply guards at controller or method level.
 **Example:**
 
 ```typescript
-@UseGuards(AuthenticatedGuard, RoleGuard)
-@controller("/users")
-export class UserController {}
+@UseGuards(AuthenticatedGuard)
+@controller("/documents")
+export class DocumentController {
+  @Get("/:id")
+  @UseGuards(ResourceOwnerGuard) // Both must allow the request
+  getDocument(@param("id") id: string) {}
+}
 ```
 
 ### `IGuard` Interface
@@ -405,7 +409,7 @@ export class CompositeGuard implements IGuard {
 
 ## Best Practices
 
-1. **Use Priority Ordering**: Authentication guards (priority 1-10) before authorization (50-100)
+1. **Use Priority Ordering**: Authentication guards (priority 1-10) before authorization (50-100). Of guards passed as instances, and of stacked decorators, put authentication where it runs first: first in the list, lowest in the stack
 2. **Cache Expensive Checks**: Use `cacheable: true` for guards with expensive operations
 3. **Fail Fast**: Return deny early if basic checks fail
 4. **Use Built-in Guards**: Leverage `RequireAuth()`, `RequireRole()`, etc. when possible

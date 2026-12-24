@@ -3,12 +3,9 @@
  *
  * @module interceptor
  *
- * Interceptors provide a powerful way to handle cross-cutting concerns like:
- * - Logging
- * - Caching
- * - Response transformation
- * - Performance tracking
- * - Error handling
+ * Interceptors run code around routes: logging, timing, response headers,
+ * refusing a request by throwing. The route sends its own answer, and its
+ * errors go to the exception filters: see `CallHandler`.
  *
  * @example
  * ```typescript
@@ -17,10 +14,8 @@
  * @provide(MyInterceptor)
  * export class MyInterceptor implements IInterceptor {
  *   async intercept(context: ExecutionContext, next: CallHandler) {
- *     console.log('Before...');
- *     const result = await next.handle();
- *     console.log('After...');
- *     return result;
+ *     console.log(`Before ${context.getHandler()}`);
+ *     return next.handle();
  *   }
  * }
  *

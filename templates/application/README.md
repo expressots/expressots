@@ -91,7 +91,7 @@ npx expressots g service users/create post
 npx expressots g controller users
 npx expressots g usecase users/find
 npx expressots g dto users/create
-npx expressots g interceptor Caching --priority 5
+npx expressots g interceptor Timing --priority 5
 npx expressots g event UserUpdated
 npx expressots g handler EmailNotifier --event UserUpdated
 npx expressots g guard Admin
