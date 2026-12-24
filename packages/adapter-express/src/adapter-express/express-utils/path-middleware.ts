@@ -7,7 +7,7 @@ import {
   type ExpressoMiddleware,
   type FrameworkErrorDetails,
 } from "@expressots/core";
-import type express from "express";
+import express from "express";
 import type { MiddlewareConfig } from "../application-express.types.js";
 
 /** On a handler whose number of parameters does not say that it answers. */
@@ -69,10 +69,24 @@ export function mountPaths(prefix: string | undefined, path: unknown): Array<str
   const joined = joinPrefix(root, own);
   if (root === "/") return [joined];
   // `/api{*rest}` is for `/api` too, which `/api/{*rest}` is not. It comes
-  // first, so that `req.params` stay what they were.
-  if (/^[*{:]/.test(own)) return [...new Set([`${root}${own}`, joined])];
+  // first, so that `req.params` stay what they were. Below `/:tenant` there
+  // is no such path: Express cannot read `/:tenant{*rest}`.
+  if (/^[*{:]/.test(own)) {
+    const direct = `${root}${own}`;
+    return direct !== joined && isReadable(direct) ? [direct, joined] : [joined];
+  }
   const written = joinPrefix("/", own);
   return isBelow(written, root) ? [joined, written] : [joined];
+}
+
+/** Whether Express can read a path. */
+function isReadable(path: string): boolean {
+  try {
+    express.Router().use(path, () => {});
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Whether `path` is `parent` or below it, read by segments as Express does. */

@@ -284,6 +284,25 @@ describe("a path that begins with a pattern", () => {
     expect(unusedPaths()).toEqual([]);
   });
 
+  it.each<[string, Requests]>([
+    ["{*rest}", [["/acme/"], ["/acme/admin"], ["/acme/users/1"]]],
+    ["*rest", [["/acme/admin"], ["/acme/users/1"]]],
+    [":name", [["/acme/admin"], ["/acme/users/1"]]],
+  ])("%s runs once below the prefix /:tenant/", async (path, run) => {
+    await start({ prefix: "/:tenant/", entries: [{ path, middlewares: [plain] }] });
+    for (const [at] of run) expect([at, (await call(at)).ran]).toEqual([at, "function"]);
+    expect(unusedPaths()).toEqual([]);
+  });
+
+  it("stops the start when Express cannot read it by itself", async () => {
+    const error = await start({
+      prefix: "/:tenant",
+      entries: [{ path: "*", middlewares: [plain] }],
+    }).catch((e) => e);
+    expect(error).toBeInstanceOf(FrameworkError);
+    expect(error.message).toContain('Express cannot read the path "*"');
+  });
+
   it(":name runs for one segment below the prefix", async () => {
     await start({ prefix: "/api", entries: [{ path: ":name", middlewares: [plain] }] });
     expect((await call("/api/admin")).ran).toBe("function");

@@ -65,6 +65,17 @@ it.each([
   expect(await ask("/administrator")).toEqual([200, all ? "yes" : null]);
 });
 
+it.each([
+  ["/api", "{*rest}", "/api"],
+  ["/api", "*rest", "/api"],
+  ["/:tenant", "{*rest}", "/acme"],
+  ["/:tenant", "*rest", "/acme"],
+])("with the prefix %s it runs once for all with %s", async (prefix, path, base) => {
+  const ask = await serve(prefix, path);
+  expect(await ask(`${base}/admin`)).toEqual([200, "yes"]);
+  expect((await ask("/elsewhere"))[1]).toBe("yes");
+});
+
 it("refuses a path Express cannot read", async () => {
   await expect(serve(undefined, "/files/*")).rejects.toThrow(FrameworkError);
 });
