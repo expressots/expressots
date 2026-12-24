@@ -31,13 +31,15 @@ export function take(
   errors: Array<FieldError>,
   pending: Array<Promise<void>>,
 ): void {
-  if (isPending(result))
-    pending.push(
-      Promise.resolve(result).then((found) =>
-        take(found, input, part, errors, pending),
-      ),
+  if (isPending(result)) {
+    const taken = Promise.resolve(result).then((found) =>
+      take(found, input, part, errors, pending),
     );
-  else if (!result.issues) input[part] = result.value;
+    // Handled from here on, as the body is read before anybody awaits it.
+    // `taken` itself still fails, which is what the caller is answered with.
+    taken.catch(() => undefined);
+    pending.push(taken);
+  } else if (!result.issues) input[part] = result.value;
   else
     for (const issue of result.issues) {
       const { code, keys } = issue as StandardIssue & {
