@@ -698,11 +698,16 @@ function isResponse(obj: unknown): obj is Response {
 }
 
 /** What the caller reads when the cause of a failed upload is only for the log. */
-const UPLOAD_NOT_SAVED = "The upload could not be saved.";
+const UPLOAD_FAILED = "The upload could not be processed.";
 
 const UPLOAD = Symbol("expressots:upload");
 
-/** What tells where an upload's error comes from. Kept on the request. */
+type UploadPart = "fileFilter" | "storage";
+
+/**
+ * What tells where an upload's error comes from. Kept on the request. Of several
+ * errors in one form multer reports the first, so the first of each is kept.
+ */
 interface UploadState {
   /** Reads the form: multer pipes the request into it. */
   parser?: Writable;
@@ -710,63 +715,137 @@ interface UploadState {
   complaint?: unknown;
   /** What the application's `fileFilter` passed on. */
   refusal?: unknown;
-  /** The field whose file the storage took last, or failed on. */
-  field?: string;
+  /** What the storage failed with, or a `fileFilter` that gave no answer. */
+  failure?: { error: unknown; part: UploadPart; field: string };
+  /** The field whose file the storage took last. */
+  storing?: string;
 }
 
 type UploadRequest = Request & { [UPLOAD]?: UploadState };
 
-/** Remember what the application's `fileFilter` refuses a file with. */
-function watchFileFilter(fileFilter: FileFilter): FileFilter {
-  return (req, file, callback) =>
-    fileFilter(req, file, (error, acceptFile) => {
-      if (error) (req as UploadRequest)[UPLOAD]!.refusal = error;
-      callback(error, acceptFile);
-    });
+type Settle<Result> = (error: Error | null, result?: Result) => void;
+
+function logUploadFailure(
+  req: Request,
+  part: UploadPart,
+  field: string | undefined,
+  error: unknown,
+  note = "",
+): void {
+  new Logger().error(
+    // The caller may choose the field's name, line breaks included.
+    `${req.method} ${req.baseUrl}${req.path}: the ${part} failed for the file in field ${JSON.stringify(field)}${note}`,
+    "file-upload",
+    error,
+  );
 }
 
 /**
- * Remember which field's file a storage takes, and give multer every failure
- * through the callback, once. A storage that throws or rejects would leave the
- * request without an answer.
+ * Run a function of the application that answers through a callback, and settle
+ * once. multer waits for the callback, so an error that is thrown, or that an
+ * async function rejects with, goes there too. After an answer it is only logged.
  */
-function watchStorage(storage: StorageEngine): StorageEngine {
-  const run = <Result>(
-    work: (callback: (error?: Error | null, result?: Result) => void) => unknown,
-    callback: (error?: Error | null, result?: Result) => void,
-  ): void => {
-    let settled = false;
-    const settle = (error?: Error | null, result?: Result): void => {
-      if (settled) return;
-      settled = true;
-      callback(error, result);
-    };
-    const fail = (error?: Error): void =>
-      settle(error || new Error("The storage failed and gave no error."));
-    try {
-      // An engine may be an async function, though its type says `void`.
-      (work(settle) as Promise<unknown> | undefined)?.then?.(undefined, fail);
-    } catch (error) {
-      fail(error as Error);
-    }
+function settleOnce<Result>(
+  part: UploadPart,
+  req: Request,
+  file: MulterFile,
+  work: (settle: Settle<Result>) => unknown,
+  callback: Settle<Result>,
+): void {
+  let settled = false;
+  const settle: Settle<Result> = (error, result) => {
+    if (settled) return;
+    settled = true;
+    callback(error, result);
   };
+  const fail = (thrown: unknown): void => {
+    const error = thrown || new Error(`The ${part} failed and gave no error.`);
+    if (settled) {
+      logUploadFailure(req, part, file.fieldname, error, " after it had called back");
+      return;
+    }
+    (req as UploadRequest)[UPLOAD]!.failure ??= { error, part, field: file.fieldname };
+    settle(error as Error);
+  };
+  try {
+    (work(settle) as Promise<unknown> | undefined)?.then?.(undefined, fail);
+  } catch (error) {
+    fail(error);
+  }
+}
 
+/** Remember what the application's `fileFilter` refuses a file with. */
+function watchFileFilter(fileFilter: FileFilter): FileFilter {
+  return (req, file, callback) =>
+    settleOnce<boolean>(
+      "fileFilter",
+      req,
+      file,
+      (settle) =>
+        fileFilter(req, file, (error, acceptFile) => {
+          if (error) (req as UploadRequest)[UPLOAD]!.refusal ??= error;
+          settle(error, acceptFile);
+        }),
+      (error, acceptFile) => callback(error, acceptFile as boolean),
+    );
+}
+
+/** `destination` and `filename` of multer's disk storage, as it keeps them. */
+type DiskOption = (req: Request, file: MulterFile, callback: Settle<string>) => void;
+type DiskStorage = StorageEngine & { getDestination: DiskOption; getFilename: DiskOption };
+
+/**
+ * multer's disk storage calls the application's `destination` and `filename`
+ * itself, one from the callback of the other, so each is watched on its own.
+ */
+function watchDiskOptions(storage: DiskStorage): DiskStorage {
+  const watch =
+    (option: "getDestination" | "getFilename"): DiskOption =>
+    (req, file, callback) =>
+      settleOnce<string>(
+        "storage",
+        req,
+        file,
+        (settle) => storage[option](req, file, settle),
+        (error, value) => {
+          try {
+            callback(error, value);
+          } catch (thrown) {
+            // multer goes on in this call, and cannot use every path.
+            callback(thrown as Error);
+          }
+        },
+      );
+  return Object.assign(Object.create(storage) as DiskStorage, {
+    getDestination: watch("getDestination"),
+    getFilename: watch("getFilename"),
+  });
+}
+
+/** Remember which file a storage takes, and what it fails with. */
+function watchStorage(storage: StorageEngine): StorageEngine {
   return {
     _handleFile(req, file, callback): void {
       const state = (req as UploadRequest)[UPLOAD]!;
-      state.field = file.fieldname;
-      run<Partial<MulterFile>>(
-        (done) => storage._handleFile(req, file, done),
+      state.storing = file.fieldname;
+      settleOnce<Partial<MulterFile>>(
+        "storage",
+        req,
+        file,
+        (settle) => storage._handleFile(req, file, (error, info) => settle(error ?? null, info)),
         (error, info) => {
-          if (error) state.field = file.fieldname;
+          if (error) state.failure ??= { error, part: "storage", field: file.fieldname };
           callback(error, info);
         },
       );
     },
     _removeFile(req, file, callback): void {
-      run(
-        (done) => storage._removeFile(req, file, done),
-        (error) => callback(error ?? null),
+      settleOnce(
+        "storage",
+        req,
+        file,
+        (settle) => storage._removeFile(req, file, settle),
+        (error) => callback(error),
       );
     },
   };
@@ -774,23 +853,23 @@ function watchStorage(storage: StorageEngine): StorageEngine {
 
 /**
  * Whether the text of an upload's error is written for the caller. Decided by
- * where the error comes from, and an error of unknown origin is not. Marking
- * what a storage calls back with would not do: a storage also passes on the
+ * where the error comes from, and an error of unknown origin is not. What a
+ * storage calls back with does not settle it: a storage also passes on the
  * parser's error when the form breaks off, and multer may see a storage's error
  * on the file's stream before the storage calls back.
  */
 function isForCaller(error: unknown, req: Request, multer: { MulterError?: unknown }): boolean {
-  const { parser, complaint, refusal, field } = (req as UploadRequest)[UPLOAD]!;
+  const { parser, complaint, refusal, failure, storing } = (req as UploadRequest)[UPLOAD]!;
   return (
-    // No storage has taken a file, so only the form or the filter can be at fault.
-    field === undefined ||
     error === refusal ||
     error === complaint ||
     error === parser?.errored ||
     // The connection broke: nobody reads the answer, and nothing is wrong here.
     error === req.errored ||
     error instanceof AppError ||
-    (typeof multer.MulterError === "function" && error instanceof multer.MulterError)
+    (typeof multer.MulterError === "function" && error instanceof multer.MulterError) ||
+    // No part of the application was at work, so only the form can be at fault.
+    (storing === undefined && error !== failure?.error)
   );
 }
 
@@ -798,9 +877,9 @@ function isForCaller(error: unknown, req: Request, multer: { MulterError?: unkno
  * File upload decorator to handle file uploads.
  *
  * An upload that fails is answered with 400 and `{ error }`. The caller reads
- * what multer, the form's parser or your `fileFilter` says. A storage that fails
- * is answered with a fixed sentence, and its error is logged; to tell the caller
- * something from a storage, pass an `AppError` on.
+ * what multer or the form's parser says, and the error your `fileFilter` calls
+ * back with. When the storage fails, or the `fileFilter` throws, the caller reads
+ * a fixed sentence and the error is logged. An `AppError` always keeps its message.
  *
  * This decorator integrates with the global upload configuration
  * set via `Middleware.upload()` in app.ts. If global config exists,
@@ -892,9 +971,12 @@ export function FileUpload(
     }
     // With neither, multer keeps the files in memory, and nothing can fail.
     if (finalMulterOptions.storage || finalMulterOptions.dest) {
-      finalMulterOptions.storage = watchStorage(
-        finalMulterOptions.storage ?? multer.diskStorage({ destination: finalMulterOptions.dest }),
-      );
+      let storage =
+        finalMulterOptions.storage ?? multer.diskStorage({ destination: finalMulterOptions.dest });
+      if (storage._handleFile === multer.diskStorage?.({})._handleFile) {
+        storage = watchDiskOptions(storage as DiskStorage);
+      }
+      finalMulterOptions.storage = watchStorage(storage);
     }
 
     upload = multer(finalMulterOptions);
@@ -922,22 +1004,19 @@ export function FileUpload(
         req.pipe = ((parser: Writable, pipeOptions?: { end?: boolean }) => {
           state.parser = parser;
           // First, for multer may pass the error on as soon as it hears of it.
-          parser.prependListener("error", (error) => (state.complaint = error));
+          parser.prependListener("error", (error) => (state.complaint ??= error));
           return pipe.call(req, parser, pipeOptions);
         }) as typeof pipe;
         multerMiddleware(req, res, (err: any) => {
           if (err) {
             const forCaller = isForCaller(err, req, multer);
             if (!forCaller) {
-              new Logger().error(
-                // The caller may choose the field's name, line breaks included.
-                `${req.method} ${req.baseUrl}${req.path}: the file in field ${JSON.stringify(state.field)} could not be saved`,
-                "file-upload",
-                err,
-              );
+              const { failure, storing } = state;
+              const known = failure?.error === err ? failure : undefined;
+              logUploadFailure(req, known?.part ?? "storage", known?.field ?? storing, err);
             }
             if (!res.headersSent) {
-              res.status(400).json({ error: forCaller ? err.message : UPLOAD_NOT_SAVED });
+              res.status(400).json({ error: forCaller ? err.message : UPLOAD_FAILED });
             }
             resolve(undefined);
             return;
