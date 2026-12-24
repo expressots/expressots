@@ -163,7 +163,8 @@ export async function nonOpinionatedProcess(
 						word,
 						word,
 						method,
-						schematic === "service",
+						// A delete takes no id here, in a service either.
+						false,
 					),
 					method,
 					f.file,
@@ -323,7 +324,8 @@ async function generateController(
 				useCase: anyCaseToCamelCase(className),
 				route,
 				construct: anyCaseToKebabCase(className),
-				method: getHttpMethod(method),
+				// Without one the class is empty, and waits for its routes.
+				method: method ? getHttpMethod(method) : "",
 				schematic: anyCaseToPascalCase(schematic),
 			},
 		},

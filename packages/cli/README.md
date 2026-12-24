@@ -137,6 +137,10 @@ same path. The new one then gets the folders and its own name, and says so:
 `g s user/find get` is `GET /user/find`. A controller whose routes cannot be read, or
 that has none yet, takes its whole prefix.
 
+With `opinionated: false`, `g s` and `g c` write the route of the method you give,
+`@Post("/")` with an `execute()` that returns `"Ok"`; the use case and the DTO stay
+apart. Without a method the controller is an empty class.
+
 A v5 route always has both, `/user/create`. One that the project answers already, with
 the same method, is refused, since the application would not start (`EXP1009`).
 
