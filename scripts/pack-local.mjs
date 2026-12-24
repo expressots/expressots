@@ -5,7 +5,7 @@
  * project can install the framework exactly as customers would:
  *
  *   pnpm pack:local
- *   cd ../my-test-app && npm install <monorepo>/.local-packs/*.tgz
+ *   cd ../my-test-app && npm install "<monorepo>"/.local-packs/*.tgz
  *
  * Installing all tarballs in one command lets the package manager satisfy
  * internal @expressots/* dependencies (workspace:* is rewritten to the
@@ -28,6 +28,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { exec, programFile, quotePath } from "./release/exec.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEST = path.join(ROOT, ".local-packs");
@@ -119,10 +120,8 @@ if (unbuilt.length > 0) {
   process.exit(1);
 }
 
-// Loaded here because the checks above need this file alone (the tests in
-// packages/cli copy only this one). It stops when there is no way to start
-// pnpm, before the tarballs of the last run are deleted.
-const { exec, programFile } = await import("./release/exec.mjs");
+// Stops when there is no way to start pnpm, before the tarballs of the last
+// run are deleted.
 programFile("pnpm");
 
 fs.rmSync(DEST, { recursive: true, force: true });
@@ -155,19 +154,26 @@ console.log(`\n${packed.length} tarball(s) in ${DEST}`);
 if (linkTarget) {
   linkProject(linkTarget);
 } else {
+  const windows = process.platform === "win32";
+  const tarballs = fs.readdirSync(DEST).filter((f) => f.endsWith(".tgz"));
+  // No shell of Windows expands a `*` for the program it starts.
+  const all = windows
+    ? tarballs.map((f) => quotePath(path.join(DEST, f))).join(" ")
+    : `${quotePath(DEST)}/*.tgz`;
   console.log(`\nInstall in a test project with:`);
-  console.log(`  npm install ${DEST}/*.tgz`);
+  console.log(`  npm install ${all}`);
   console.log(`\nOr point an existing project at this build:`);
   console.log(`  pnpm pack:local --link ../my-test-app`);
   console.log(
-    `\nScaffold with the packed CLI (local templates, no GitHub tag needed):`,
+    `\nScaffold with the packed CLI${windows ? " in PowerShell" : ""} (local templates, no GitHub tag needed):`,
   );
-  const cliTgz = fs
-    .readdirSync(DEST)
-    .find((f) => f.startsWith("expressots-cli-"));
+  const cliTgz = tarballs.find((f) => f.startsWith("expressots-cli-"));
   if (cliTgz) {
+    const ref = windows
+      ? `$env:EXPRESSOTS_TEMPLATE_REF="main";`
+      : "EXPRESSOTS_TEMPLATE_REF=main";
     console.log(
-      `  EXPRESSOTS_TEMPLATE_REF=main npx --yes ${path.join(DEST, cliTgz)} new my-test-app`,
+      `  ${ref} npx --yes --package=${quotePath(path.join(DEST, cliTgz))} expressots new my-test-app`,
     );
   }
 }

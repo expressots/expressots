@@ -43,6 +43,8 @@ import { App } from "./app";
 void bootstrap(App);
 ```
 
+Without a `.env` file, as in a container, `bootstrap(App, { envFileConfig: { required: ["DATABASE_URL"], validateFile: false } })` starts when the environment has a value for every `required` variable; without `validateFile: false`, a missing `.env.{environment}` stops the start.
+
 ## Requirements and Packaging
 
 - Node.js 20.19.0 or newer.

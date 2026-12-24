@@ -2,7 +2,7 @@ import type { MigrationOptions } from "../form";
 import type { WrittenFile } from "../../utils/write-file";
 import { findHealthCheck } from "../../containerize/analyzers/health-check";
 import { writeMigrationFiles } from "./write-files";
-import { getPlatformCommands } from "./commands";
+import { getPlatformCommands, printCommands } from "./commands";
 import { migrationScripts } from "./heroku-script";
 
 /**
@@ -39,13 +39,14 @@ export async function generateHerokuToRailway(
 	options: MigrationOptions,
 ): Promise<Array<WrittenFile>> {
 	const health = findHealthCheck();
+	const commands = getPlatformCommands({ fromHeroku: true });
 	const railwayConfig = {
 		$schema: "https://railway.app/railway.schema.json",
 		build: {
 			builder: "NIXPACKS",
 		},
 		deploy: {
-			startCommand: getPlatformCommands().start,
+			startCommand: commands.start,
 			// Without a path, Railway asks nothing of the application.
 			...(health.path && {
 				healthcheckPath: health.path,
@@ -56,7 +57,7 @@ export async function generateHerokuToRailway(
 		},
 	};
 
-	return writeMigrationFiles(
+	const written = await writeMigrationFiles(
 		outputDir,
 		options,
 		{
@@ -78,6 +79,8 @@ export async function generateHerokuToRailway(
 		},
 		health,
 	);
+	printCommands(written, "railway.json", commands);
+	return written;
 }
 
 function generateEnvMapping(): string {

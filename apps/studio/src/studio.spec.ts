@@ -5,7 +5,13 @@ import path from "path";
 // Keep the test light: the agent package boots OpenTelemetry on import and
 // none of the units under test need it.
 vi.mock("@expressots/studio-agent", () => ({
-  StudioAgent: class StudioAgentStub {},
+  StudioAgent: class StudioAgentStub {
+    start(): Promise<void> {
+      return Promise.reject(
+        Object.assign(new Error("in use"), { code: "EADDRINUSE" }),
+      );
+    }
+  },
 }));
 
 import { Studio } from "./studio.js";
@@ -68,6 +74,16 @@ describe("Studio configuration", () => {
 
     expect(studio.isAgentConnected()).toBe(false);
     expect(studio.getAgent()).toBeNull();
+  });
+});
+
+describe("Studio in standalone mode", () => {
+  it("names the port that is taken and the option that changes it", async () => {
+    const studio = new Studio({ agentPort: 4455, standalone: true });
+
+    await expect(studio.start()).rejects.toThrow(
+      /^Port 4455 is taken.*--agent-port/,
+    );
   });
 });
 

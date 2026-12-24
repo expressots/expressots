@@ -2,13 +2,14 @@ import type { MigrationOptions } from "../form";
 import type { WrittenFile } from "../../utils/write-file";
 import { findHealthCheck } from "../../containerize/analyzers/health-check";
 import { writeMigrationFiles } from "./write-files";
-import { getPlatformCommands } from "./commands";
+import { getPlatformCommands, printCommands } from "./commands";
 
 export async function generateComposeToRailway(
 	outputDir: string,
 	options: MigrationOptions,
 ): Promise<Array<WrittenFile>> {
 	const health = findHealthCheck();
+	const commands = getPlatformCommands({ inImage: true });
 	const railwayConfig = {
 		$schema: "https://railway.app/railway.schema.json",
 		build: {
@@ -16,7 +17,7 @@ export async function generateComposeToRailway(
 			dockerfilePath: "Dockerfile",
 		},
 		deploy: {
-			startCommand: getPlatformCommands().start,
+			startCommand: commands.start,
 			// Without a path, Railway asks nothing of the application.
 			...(health.path && {
 				healthcheckPath: health.path,
@@ -27,7 +28,7 @@ export async function generateComposeToRailway(
 		},
 	};
 
-	return writeMigrationFiles(
+	const written = await writeMigrationFiles(
 		outputDir,
 		options,
 		{
@@ -37,6 +38,8 @@ export async function generateComposeToRailway(
 		},
 		health,
 	);
+	printCommands(written, "railway.json", commands);
+	return written;
 }
 
 function generateServiceMapping(): string {

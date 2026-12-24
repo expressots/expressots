@@ -5,6 +5,7 @@ import {
   problemFromError,
   problemInstance,
   sendProblem,
+  setProblemJson,
   getRouteRegistry,
   getErrorHints,
   getDefaultSuggestionsConfig,
@@ -159,6 +160,7 @@ export function micro<TRequest extends express.Request = express.Request>(
   disableBuffering();
 
   const app = express();
+  setProblemJson(app, false);
   const logger = new Logger();
   const globalPrefix = config?.globalPrefix?.replace(/\/$/, "") || "";
   let httpServer: Server;
@@ -460,6 +462,7 @@ export function micro<TRequest extends express.Request = express.Request>(
         errorHandler = null;
         problemJson = handler.problemJson === true;
       }
+      setProblemJson(app, problemJson);
       return microApp;
     },
 
