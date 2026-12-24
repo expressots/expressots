@@ -151,6 +151,7 @@ it("rewrites routes, guards and interceptors whole", () => {
 		"auth-provider src/header-auth.provider.ts:8",
 		"legacy-decorators src/header-auth.provider.ts:8",
 		"auth-provider src/header-auth.provider.ts:15", // isInRole()
+		"auth-provider src/header.authenticator.ts:4", // isAuthenticated()
 		"param-type src/user.controller.ts:30",
 		"param-type src/user.controller.ts:36",
 		"param-type src/user.controller.ts:58",

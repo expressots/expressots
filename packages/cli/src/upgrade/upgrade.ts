@@ -74,6 +74,9 @@ const SHOWN_ERRORS = 5;
 /** The most files named for a package that stays. */
 const SHOWN_USES = 10;
 const AGAIN = "Then run upgrade again.";
+/** v4 asked the principal, v5 takes what `authenticate()` returns for the answer. */
+const NO_CALLER =
+	"authenticate() returns undefined for every caller whom isAuthenticated() answered no for.";
 
 export function upgrade(options: UpgradeOptions): UpgradeReport {
 	return new Upgrade(Project.open(options.cwd), options).run();
@@ -687,7 +690,13 @@ class Upgrade {
 				(guarded
 					? ""
 					: "If these are meant for everyone, take the middleware off their path in v4 first. Else: ") +
-				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp(). Let it inject no v4 class with constructor parameters: until that class moves this is a type error, so write a copy without them, marked @provideSingleton() of v5.',
+				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller.' +
+				(this.plainCaller(
+					this.slices.filter(({ selected }) => selected),
+				)
+					? ` ${NO_CALLER}`
+					: "") +
+				" upgrade finds it and passes it to createApp(). Let it inject no v4 class with constructor parameters: until that class moves this is a type error, so write a copy without them, marked @provideSingleton() of v5.",
 		);
 		this.findings[this.findings.length - 1].about = who;
 	}
@@ -1535,6 +1544,23 @@ class Upgrade {
 	}
 
 	/**
+	 * The guard's question for a caller, where a route that moves depends on
+	 * it and `isAuthenticated()` only looks at who the caller is. Where it
+	 * asks more, `principalRules()` says what to do.
+	 */
+	private plainCaller(moving: ReadonlyArray<Slice>): boolean {
+		if (
+			!this.reading.authProvider ||
+			!moving.some(({ routes }) =>
+				routes.some(({ asksCaller }) => asksCaller),
+			)
+		)
+			return false;
+		const { found, rules } = authRules(this.p);
+		return found > 0 && rules.length === 0;
+	}
+
+	/**
 	 * What v4's `isAuthenticated()` and `isInRole()` ask besides who the
 	 * caller is and the list of roles, where a route that moves depends on
 	 * it. v5 calls neither.
@@ -1978,9 +2004,16 @@ class Upgrade {
 				`v4 signs callers in with ${[...signsIn].join(", ")}, each on routes of its own. v5 has one Authenticator, so a caller of any kind it knows gets in where v4 asked for another: ${shownRoutes(closed)}.`,
 				"If they are one kind of caller, nothing to do. Else return a role for each kind from authenticate(), and put requireRoles() on the routes that are for one.",
 			);
-		for (const { node, message, fix } of this.authenticatorClass
-			? this.principalRules(moving)
-			: [])
+		if (!this.authenticatorClass) return;
+		if (this.plainCaller(moving))
+			report(
+				"changed",
+				"auth-provider",
+				this.authenticatorClass,
+				`v4 refused whom isAuthenticated() refused. v5 lets in every caller ${this.p.name(this.authenticatorClass)} returns.`,
+				NO_CALLER,
+			);
+		for (const { node, message, fix } of this.principalRules(moving))
 			report("changed", "auth-provider", node, message, fix);
 	}
 
