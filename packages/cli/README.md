@@ -164,13 +164,17 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
 
 | Preset         | What the image has                                                                                                     |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `standard`     | Two stages, a user without rights, a health check                                                                      |
-| `minimal`      | Node without npm, and dependencies without type declarations and source maps                                           |
+| `standard`     | Two stages, no npm, a user without rights, a health check                                                              |
+| `minimal`      | Node alone in one layer, and dependencies without type declarations and source maps                                    |
 | `secure`       | No npm, and files the app cannot change; Compose and Kubernetes let it write to `/tmp` alone and take its capabilities |
-| `fast-startup` | The dependencies compiled already. It needs Node 22: a project whose `engines.node` allows it (`>=20`) gets that image |
+| `fast-startup` | The dependencies compiled already, which needs Node 22 or newer                                                        |
 | `multi-arch`   | ARM64 and x86_64, with the `docker buildx` command it prints; the GitHub pipeline builds both                          |
 | `dev`          | One Debian stage with the build tools                                                                                  |
 
+- The images and the pipelines use Node 24, or the version that `engines.node` in
+  `package.json` keeps to, such as 20 for `20.x`. `cicd --node-version` sets another one.
+- An image for production starts with `node`: npm, Yarn and Corepack are not in it, so
+  `docker run <image> npm run …` finds no npm.
 - With `--env development` it writes the development files alone. The production
   `Dockerfile` comes with them for `kubernetes` and `--include-ci`, which use it.
 - With `--env staging` it writes `Dockerfile.staging`, which its Compose file and the
@@ -230,10 +234,12 @@ pipeline. After a change of its scripts, run the command again with `--force`.
   get it. Tests that the coverage runs too are run once.
 - A lockfile has to be committed: the pipeline installs from it. The command says so
   when there is none, or when `.gitignore` lists it.
-- A critical weakness in the image that the run pushed stops the pipeline before a
-  deployment, when a newer version fixes it: on GitHub, and on Azure with `cicd`. The
-  others, and those in the npm of the base image, are listed. The other platforms scan
-  no image.
+- A project with pnpm gets the version that `packageManager` in `package.json` names, or
+  one that reads its lockfile.
+- On every platform, a critical weakness in the image that the run pushed stops the
+  pipeline before a deployment, when a newer version fixes it. The others are listed.
+- The deployment takes the image that the run pushed. Railway, Fly.io, Render and Amazon
+  ECS build or choose their own: a comment in the file says so.
 - The audits and scans of the dependencies stop nothing, and neither does an upload of
   a report that fails. A comment in the file says so.
 

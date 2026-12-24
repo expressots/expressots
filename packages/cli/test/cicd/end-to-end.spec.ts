@@ -159,14 +159,14 @@ it("gives GitLab's job a database that starts, where the project uses PostgreSQL
 
 it("containerize tests the image that the pipeline pushed", async () => {
 	project({ build: "tsc" });
-	expect(await container("github")).not.toMatch(/e2e|outputs:/i);
+	expect(await container("github")).not.toMatch(/e2e/i);
 	expect(output).toMatch(/No end-to-end job.*"test:e2e" script/);
 
 	project({ build: "tsc", "test:e2e": "node e2e.js" });
 	put("src/env.ts", ENV);
 	const file = await container("github");
-	expect(file).toContain("version: ${{ steps.meta.outputs.version }}\n");
-	expect(file).toContain(":${{ needs.build.outputs.version }}\n");
+	expect(file).toContain("digest: ${{ steps.build.outputs.digest }}\n");
+	expect(file).toContain("@${{ needs.build.outputs.digest }}\n");
 	expect(file).toContain('docker run --rm -p 3000:3000 -e API_KEY "$IMAGE" > app.log 2>&1 &\n');
 	expect(file).toContain("          npm run test:e2e\n");
 	const job = file.slice(file.indexOf("\n  e2e:"), file.indexOf("\n  deploy:"));

@@ -1,11 +1,13 @@
 import path from "path";
 import { endToEndScript } from "../end-to-end";
+import { jenkinsImage } from "../image-scan";
+import { otherImage } from "../other-image";
+import { ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
 import { jenkinsCredentials, testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
-	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
@@ -35,9 +37,7 @@ function generateJenkinsContent(options: GeneratorOptions): string {
 		branch,
 	} = options;
 
-	const installCmd = getCiInstallCommand(packageManager, {
-		bootstrapBun: true,
-	});
+	const installCmd = ciInstall(packageManager);
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const auditCmd = getAuditCommand(packageManager);
 
@@ -51,7 +51,6 @@ pipeline {
     environment {
         NODE_VERSION = '${nodeVersion}'
         DOCKER_IMAGE = '${projectName}'
-        DOCKER_TAG = "\${BUILD_NUMBER}"
     }
     
     tools {
@@ -162,32 +161,7 @@ ${jenkinsCredentials(e2e.variables)}            steps {
             }
         }
         
-        stage('Docker Build') {
-            when {
-                branch '${branch}'
-            }
-            steps {
-                script {
-                    docker.build("\${DOCKER_IMAGE}:\${DOCKER_TAG}")
-                    docker.build("\${DOCKER_IMAGE}:latest")
-                }
-            }
-        }
-        
-        stage('Docker Push') {
-            when {
-                branch '${branch}'
-            }
-            steps {
-                script {
-                    docker.withRegistry('https://registry.hub.docker.com', 'docker-hub-credentials') {
-                        docker.image("\${DOCKER_IMAGE}:\${DOCKER_TAG}").push()
-                        docker.image("\${DOCKER_IMAGE}:latest").push()
-                    }
-                }
-            }
-        }
-`;
+${jenkinsImage({ branch, scan: includeSecurity })}`;
 
 	// Deploy stage
 	if (deployTarget !== "none") {
@@ -225,7 +199,7 @@ function generateJenkinsDeployStage(target: string, branch: string): string {
                 withKubeConfig([credentialsId: 'kubeconfig']) {
                     sh '''
                         kubectl set image deployment/expressots-app \\
-                            app=\${DOCKER_IMAGE}:\${DOCKER_TAG}
+                            app=\${IMAGE}
                         kubectl rollout status deployment/expressots-app
                     '''
                 }
@@ -241,7 +215,7 @@ function generateJenkinsDeployStage(target: string, branch: string): string {
             }
             steps {
                 withCredentials([string(credentialsId: 'railway-token', variable: 'RAILWAY_TOKEN')]) {
-                    sh 'npx @railway/cli up'
+${otherImage("railway", "                    ", "//")}                    sh 'npx @railway/cli up'
                 }
             }
         }
@@ -254,7 +228,7 @@ function generateJenkinsDeployStage(target: string, branch: string): string {
                 branch '${branch}'
             }
             steps {
-                echo 'Deploying to ${target}...'
+                echo "Deploying \${env.IMAGE} to ${target}..."
             }
         }
 `;
