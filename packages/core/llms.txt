@@ -95,6 +95,7 @@ every environment, until fixed or marked as meant.
 | EXP4011 | Warning: `security()` or a preset asks for `helmet`, `cors` or `express-rate-limit`, and the package is not installed, so that middleware is not applied | Run the `npm install` of the message, or write `headers: false`, `cors: false` or `rateLimit: false` if you mean it |
 | EXP4012 | Warning: the `csrf` option of `security()` does nothing | Add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header. Then remove `csrf` |
 | EXP4013 | Warning: a class has a custom scope, as in `@provideInScope(X, "tenant")`. It has one instance for the application, shared by all requests and all users | Keep no user's or customer's data in it: pass the id in each call. `@provideSingleton()` is the same without the warning |
+| EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself: `express.Router().use(middleware)` |
 
 ## Error responses (4.4+)
 

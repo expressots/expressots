@@ -28,6 +28,7 @@ import {
 import { SERVERLESS_HOST_SETTING } from "./serverless/serverless-app.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
+import { normalizePrefix } from "../express-utils/path-middleware.js";
 import { thrownError } from "../express-utils/thrown-error.js";
 
 /**
@@ -162,7 +163,8 @@ export function micro<TRequest extends express.Request = express.Request>(
   const app = express();
   setProblemJson(app, false);
   const logger = new Logger();
-  const globalPrefix = config?.globalPrefix?.replace(/\/$/, "") || "";
+  const prefix = normalizePrefix(config?.globalPrefix);
+  const globalPrefix = prefix === "/" ? "" : prefix;
   let httpServer: Server;
   let errorHandler: express.ErrorRequestHandler | null = null;
   let problemJson = false;

@@ -11,6 +11,7 @@ import express from "express";
 import { Server } from "http";
 import { MiddlewareConfig } from "../application-express.types.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
+import { joinPrefix, mountPath, normalizePrefix } from "../express-utils/path-middleware.js";
 import { IIOC, IOC } from "./application-express-micro-container.js";
 import { IRoute, Route } from "./application-express-micro-route.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
@@ -114,14 +115,17 @@ class AppExpressMicro {
       if (typeof entry === "function") {
         this.app.use(entry as express.RequestHandler);
       } else if ((entry as MiddlewareConfig).middlewares) {
-        const { path, middlewares } = entry as MiddlewareConfig;
-        for (const mid of middlewares) {
-          if (path) {
-            this.app.use(path, mid as express.RequestHandler);
-          } else {
-            this.app.use(mid as express.RequestHandler);
-          }
-        }
+        const config = entry as MiddlewareConfig;
+        // As it is written too: that is where all of them ran up to 4.6.0.
+        const at = config.path
+          ? [joinPrefix(this.globalPrefix, config.path), joinPrefix("/", config.path)]
+          : ["/"];
+        mountPath(this.app, [...new Set(at)], config, (middleware) =>
+          this.logger.warn(
+            `Middleware ${middleware?.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
+            "micro",
+          ),
+        );
       }
     }
   }
@@ -194,7 +198,7 @@ class AppExpressMicro {
    * @public API
    */
   public build(): IWebServerMicroAPI {
-    (this.routeManager as Route).setGlobalRoutePrefix(this.globalPrefix);
+    (this.routeManager as Route).setGlobalRoutePrefix(normalizePrefix(this.globalPrefix));
     return this as unknown as IWebServerMicroAPI;
   }
 

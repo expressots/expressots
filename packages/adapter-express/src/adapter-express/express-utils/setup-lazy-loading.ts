@@ -25,6 +25,7 @@ import {
   createRouteMappings,
   LazyRouteMapping,
 } from "./lazy-module-middleware.js";
+import { joinPrefix } from "./path-middleware.js";
 
 // ============================================================================
 // Setup Function
@@ -246,7 +247,7 @@ export function setupLazyLoadingForExpress(
 
     if (options.logLevel !== "none") {
       const routes = routeMappings
-        .map((r) => `${options.globalPrefix || ""}${r.prefix}`)
+        .map((r) => joinPrefix(options.globalPrefix, r.prefix))
         .join(", ");
       console.log(`[Lazy Loading] Auto-load middleware active for routes: ${routes}`);
     }
