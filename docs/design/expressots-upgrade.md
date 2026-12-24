@@ -251,13 +251,18 @@ export class AdminController {
 
 - `RequireRoles` means "any of these" in both. `@UseGuards(A, B)` becomes `guards: [A, B]`, ordered by v4's `priority`.
 - A handler that reads the principal on a route with no guard of its own repeats the controller's there, which types it. `createApp()` runs a repeated built-in guard once.
-- `await user.isInRole("x")` still works. `isAuthenticated()` and `isResourceOwner()` do not exist in v5: `no-v5-form`.
+- `await user.isInRole("x")` still works. `isAuthenticated()` and `isResourceOwner()` do not exist in v5: `no-v5-form`, except for `isAuthenticated()` in a guard, below.
+- In a guard's `canActivate`, `await context.principal.isAuthenticated()` becomes `context.principal !== undefined`, with a `!` before it `=== undefined`, and in an `if` or before a `?` `context.principal` alone. So do a destructured or renamed `principal`, and a call that is returned without `await`. It stays `no-v5-form` where v5 could let in another caller or fail:
+  - v4's method asks more than whether there is a caller, as in `id !== "" && !isLocked`, or `upgrade` cannot follow `getUser()` to the object or class whose method it is. The finding quotes the code and says where the question goes: into `getUser()` and `authenticate()`;
+  - the promise is not awaited (`if (!principal.isAuthenticated())`): in v4 it counts as yes for everybody;
+  - the guard reads the principal where an anonymous caller gets to, since there is none in v5;
+  - the guard lets anonymous callers in and `getUser()` can return `null`, for which v4 refuses.
 - A custom guard class is rewritten if it reads only `principal` and `route.params`: `canActivate` becomes `check`, `GuardResult.allow()` becomes `true`, and it gains a `name`. The same holds for an interceptor that only calls `next.handle()`.
 - Finding `guard-status`: an anonymous caller at a role guard got 403 and gets 401. v4 runs stacked decorators from the lowest up, so this holds also under a `@RequireAuthentication()` written above the role guard.
 
 Found while building it. They were checked by sending the same requests to both versions:
 
-- v4 has a principal for an anonymous caller; v5 has `undefined`. A rewritten guard that reads it starts with `if (!context.principal) return false;`.
+- v4 has a principal for an anonymous caller; v5 has `undefined`. A rewritten guard that reads it starts with `if (!context.principal) return false;`, unless it asks `isAuthenticated()` itself.
 - v4 drops what an interceptor returns, and `next.handle()` gives it nothing; v5 sends what the interceptor returns. So one that returns anything but the value of `next.handle()` is blocked.
 - v4 sorts the controller's and the route's interceptors together by priority; v5 runs the controller's outside. Where that differs, it is blocked.
 - `@query("page") page: string` can be missing in v4 whatever the type says. Its v5 type says so, and a handler that does not allow for it is `type-error`.

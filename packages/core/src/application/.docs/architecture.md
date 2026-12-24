@@ -211,29 +211,24 @@ Up to four .env files are loaded in this order. The last one that sets a variabl
 
 ### Custom Error Classes
 
+Each is a `FrameworkError` with the code `EXP4008`, and names variables, never values.
+
 1. **`EnvFileNotFoundError`**
-   - Location: `bootstrap.ts:346`
    - Triggered: When required .env file missing
-   - Includes: Template content, docs link, helpful commands
+   - Includes: Template content, the required variables without a value, `validateFile: false`
 
 2. **`CIEnvValidationError`**
-   - Location: `bootstrap.ts:368`
    - Triggered: Missing variables in CI/CD
    - Includes: Platform-specific setup hints
 
 3. **`EnvValidationError`**
-   - Location: `bootstrap.ts:398`
    - Triggered: Empty required variables
-   - Includes: Variable names, example values
+   - Includes: Variable names, and the file or `process.env`
 
 ### Error Message Design
 
-All errors follow this pattern:
-
-- ❌ Clear problem statement
-- 💡 Actionable solution
-- 📖 Documentation link
-- 🔍 Debugging hints
+All errors follow the pattern of `FrameworkError`: what is missing on the first line, then
+`Requested by`, `Why`, `Fix` and `Code`. A check run (`expressots check`) reports them as data.
 
 ---
 

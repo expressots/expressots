@@ -32,7 +32,6 @@ const baseOptions = {
 	packageManager: "npm",
 	strategy: "comprehensive",
 	includeSecurity: true,
-	includeE2E: false,
 	includeCoverage: true,
 	deployTarget: "none",
 	branch: "main",
@@ -123,19 +122,6 @@ describe("cicd › generateGitHubActions", () => {
 			"utf-8",
 		);
 		expect(yml).toMatch(/aquasecurity\/trivy-action/);
-	});
-
-	test("E2E job appears when includeE2E is true", async () => {
-		await generateGitHubActions(tmpDir, {
-			...baseOptions,
-			includeE2E: true,
-		});
-		const yml = fs.readFileSync(
-			path.join(tmpDir, ".github", "workflows", "ci.yml"),
-			"utf-8",
-		);
-		expect(yml).toMatch(/^\s*e2e:/m);
-		expect(yml).toMatch(/E2E Tests/);
 	});
 
 	test("kubernetes deploy target injects a deploy job", async () => {
