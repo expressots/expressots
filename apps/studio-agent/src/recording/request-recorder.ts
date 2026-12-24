@@ -148,7 +148,7 @@ async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
  * for credentials. Raise it when the rules change, so that what an earlier
  * version has recorded and deleted since is compacted away once.
  */
-const COMPACTED = 2;
+const COMPACTED = 3;
 
 /** The most requests recorded between two clean-ups. */
 const CLEANUP_INTERVAL = 50;

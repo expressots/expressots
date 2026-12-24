@@ -80,11 +80,12 @@ const CREDENTIAL_NAMES: ReadonlySet<string> = new Set([
 
 /**
  * Endings that mark a credential whatever precedes them, also when a form
- * asks for it twice (`password2`, `password_confirmation`) or a number names
- * its method (`X-Hub-Signature-256`).
+ * asks for it twice (`password2`, `password_confirmation`), or a number or
+ * the digest's name says how it was made (`X-Hub-Signature-256`,
+ * `X-Shopify-Hmac-Sha256`). A digest alone (`contentSha256`) is none.
  */
 const CREDENTIAL_ENDING =
-  /(?:(?:password|passphrase|passcode|secret|signature|hmac)(?:confirm(?:ation)?|\d+)?|(?:api|private|secret|secretaccess)key)$/;
+  /(?:(?:password|passphrase|passcode|secret|signature|hmac)(?:confirm(?:ation)?|\d+)?|(?:signature|hmac)sha(?:1|256|512)|(?:api|private|secret|secretaccess)key)$/;
 
 /**
  * A name that ends in `token` is a credential too, unless this word stands
