@@ -61,17 +61,18 @@ const folders = new WeakMap<StudioAgent, string>();
 async function recordingAgent(
   earlier?: StudioAgent,
 ): Promise<StudioAgent | null> {
-  const dir =
-    (earlier && folders.get(earlier)) ??
-    fs.mkdtempSync(path.join(os.tmpdir(), "studio-replay-"));
+  let dir = earlier && folders.get(earlier);
+  if (!dir) {
+    const created = fs.mkdtempSync(path.join(os.tmpdir(), "studio-replay-"));
+    // Runs after every agent on it has closed: Windows keeps an open file.
+    cleanups.push(() => fs.rmSync(created, { recursive: true, force: true }));
+    dir = created;
+  }
   const agent = new StudioAgent({ port: 0, dbPath: path.join(dir, "s.db") });
   folders.set(agent, dir);
   const { recorder } = agent as unknown as AgentInside;
   await recorder.initialize();
-  cleanups.push(() => {
-    recorder.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
+  cleanups.push(() => recorder.close());
   return recorder.isAvailable() ? agent : null;
 }
 
