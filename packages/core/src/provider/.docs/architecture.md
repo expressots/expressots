@@ -89,17 +89,17 @@ public discover(): void {
 
   for (const metadata of provideMetadata) {
     const target = metadata.implementationType;
-    
+
     // Detect capabilities
     const capabilities = this.detectCapabilities(target);
-    
+
     // Get provider instance (if singleton)
     const providerInstance = this.tryGetInstance(target);
-    
+
     // Extract metadata
     const providerMeta = this.getProviderMetadata(target, providerInstance);
     const decoratorMeta = this.getDecoratorMetadata(target);
-    
+
     // Build ProviderInfo
     const info: ProviderInfo = {
       name: decoratorMeta.name || providerMeta.name || target.name,
@@ -111,7 +111,7 @@ public discover(): void {
       source: this.detectSource(target),
       // ... more metadata
     };
-    
+
     this.providers.set(target, info);
   }
 }
@@ -120,6 +120,7 @@ public discover(): void {
 ### Metadata Extraction
 
 **From Instance (IProvider):**
+
 ```typescript
 private getProviderMetadata(
   target: new (...args: Array<unknown>) => unknown,
@@ -142,6 +143,7 @@ private getProviderMetadata(
 ```
 
 **From Decorator (@Provider):**
+
 ```typescript
 private getDecoratorMetadata(
   target: new (...args: Array<unknown>) => unknown
@@ -165,7 +167,7 @@ private detectCapabilities(
   target: new (...args: Array<unknown>) => unknown
 ): ProviderCapabilities {
   const proto = target.prototype;
-  
+
   return {
     hasBootstrap: typeof proto.bootstrap === "function",
     hasShutdown: typeof proto.shutdown === "function",
@@ -189,7 +191,7 @@ private detectScope(
   if (scopeFromMeta) {
     return scopeFromMeta;
   }
-  
+
   // Try provider options
   const providerMeta = Reflect.getMetadata(
     METADATA_KEY.providerMeta,
@@ -198,7 +200,7 @@ private detectScope(
   if (providerMeta?.scope) {
     return providerMeta.scope;
   }
-  
+
   // Default to Request scope
   return Scope.Request;
 }
@@ -216,7 +218,7 @@ private detectSource(
   if (sourceFromMeta) {
     return sourceFromMeta as ProviderSource;
   }
-  
+
   const providerMeta = Reflect.getMetadata(
     METADATA_KEY.providerMeta,
     target
@@ -224,7 +226,7 @@ private detectSource(
   if (providerMeta?.source) {
     return providerMeta.source;
   }
-  
+
   // Default to user source
   return "user";
 }
@@ -239,7 +241,7 @@ Health checks are executed in parallel for performance:
 ```typescript
 public async checkHealth(): Promise<HealthDashboard> {
   const healthProviders = this.getWithCapability("hasHealthCheck");
-  
+
   // Execute all health checks in parallel
   const results = await Promise.all(
     healthProviders.map(async (provider) => {
@@ -260,22 +262,36 @@ public async checkHealth(): Promise<HealthDashboard> {
           name: provider.name,
           result: {
             status: "unhealthy",
-            message: error.message
+            message: `Health check failed: ${error.message}`
           }
         };
       }
     })
   );
-  
+
   // Determine overall status
   const overall = this.determineOverallStatus(results);
-  
+
   return {
     overall,
     providers: results,
     checkedAt: Date.now()
   };
 }
+```
+
+The `message` of a check that threw is for the application's own use: it can
+name a host or a file. A health route sends the `status`, not the `message`:
+
+```typescript
+const { overall, providers } = await manager.checkHealth();
+res.json({
+  overall,
+  providers: providers.map(({ name, result }) => ({
+    name,
+    status: result.status,
+  })),
+});
 ```
 
 ### Overall Status Determination
@@ -285,15 +301,15 @@ private determineOverallStatus(
   results: Array<{ name: string; result: HealthCheckResult }>
 ): "healthy" | "degraded" | "unhealthy" {
   const statuses = results.map(r => r.result.status);
-  
+
   if (statuses.includes("unhealthy")) {
     return "unhealthy";
   }
-  
+
   if (statuses.includes("degraded")) {
     return "degraded";
   }
-  
+
   return "healthy";
 }
 ```
@@ -308,21 +324,18 @@ Metrics are collected synchronously from all providers:
 public collectMetrics(): MetricsDashboard {
   const metricsProviders = this.getWithCapability("hasMetrics");
   const providers: Record<string, ProviderMetrics> = {};
-  
+
   for (const provider of metricsProviders) {
     try {
       const instance = this.container.get(provider.target);
       if (isMetrics(instance)) {
         providers[provider.name] = instance.getMetrics();
       }
-    } catch (error) {
-      // Log error but continue
-      providers[provider.name] = {
-        error: error.message
-      };
+    } catch {
+      // Skip providers that can't be resolved
     }
   }
-  
+
   return {
     providers,
     collectedAt: Date.now()
@@ -337,6 +350,7 @@ public collectMetrics(): MetricsDashboard {
 **Decision:** Use auto-discovery instead of manual registration.
 
 **Rationale:**
+
 - Reduces boilerplate
 - Consistent with other auto-discovery patterns
 - Less error-prone
@@ -347,6 +361,7 @@ public collectMetrics(): MetricsDashboard {
 **Decision:** Execute health checks in parallel.
 
 **Rationale:**
+
 - Faster overall health check time
 - Independent providers don't block each other
 - Better resource utilization
@@ -356,6 +371,7 @@ public collectMetrics(): MetricsDashboard {
 **Decision:** Cache filtered queries (by scope, capability, source).
 
 **Rationale:**
+
 - Performance: Avoid repeated filtering
 - Memory: Caches are small (arrays of references)
 - Invalidation: Cleared on discovery
@@ -365,6 +381,7 @@ public collectMetrics(): MetricsDashboard {
 **Decision:** Detect capabilities from prototype methods.
 
 **Rationale:**
+
 - No need for explicit capability registration
 - Works with any provider implementation
 - Type-safe with type guards
@@ -374,6 +391,7 @@ public collectMetrics(): MetricsDashboard {
 **Decision:** Track provider source (builtin, user, external).
 
 **Rationale:**
+
 - Better introspection
 - Useful for debugging
 - Enables source-based filtering
@@ -384,4 +402,3 @@ public collectMetrics(): MetricsDashboard {
 - [ProviderManager](../provider-manager.ts) - Manager implementation
 - [Provider Interfaces](../provider.interface.ts) - Interface definitions
 - [DI Container](../di/) - Dependency injection
-
