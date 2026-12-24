@@ -131,7 +131,12 @@ export async function nonOpinionatedProcess(
 							word,
 						),
 					),
-				imports: parts.flatMap((part) => importedBy(part, event?.name)),
+				imports:
+					schematic === "guard"
+						? ["IGuard"]
+						: parts.flatMap((part) =>
+								importedBy(part, event?.name),
+							),
 			});
 			return { files, names: [name] };
 		},
@@ -140,6 +145,7 @@ export async function nonOpinionatedProcess(
 	const className = plan.names[0].name;
 	for (const [i, part] of parts.entries()) {
 		const f = plan.files[i];
+		const word = f.className.toLowerCase();
 		switch (part) {
 			case "usecase":
 				await generateUseCase(
@@ -156,7 +162,15 @@ export async function nonOpinionatedProcess(
 				await generateController(
 					f.outputPath,
 					className,
-					freeRoute(project, f),
+					freeRoute(
+						project,
+						f,
+						word,
+						word,
+						method,
+						// A delete takes no id here, in a service either.
+						false,
+					),
 					method,
 					f.file,
 					f.schematic,
@@ -315,7 +329,8 @@ async function generateController(
 				useCase: anyCaseToCamelCase(className),
 				route,
 				construct: anyCaseToKebabCase(className),
-				method: getHttpMethod(method),
+				// Without one the class is empty, and waits for its routes.
+				method: method ? getHttpMethod(method) : "",
 				schematic: anyCaseToPascalCase(schematic),
 			},
 		},

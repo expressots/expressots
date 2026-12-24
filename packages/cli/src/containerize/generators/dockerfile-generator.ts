@@ -3,18 +3,18 @@ import path from "path";
 import { stdout } from "process";
 import chalk from "chalk";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
-import { getPresetConfig } from "../presets/preset-registry";
-import {
-	loadDockerTemplate,
-	buildDockerVars,
-	logTemplateSource,
-} from "./template-loader";
+import { getPresetConfig, type PresetConfig } from "../presets/preset-registry";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
 import {
 	shouldCopyEnvFiles,
 	getEnvFileForEnvironment,
 } from "../analyzers/bootstrap-analyzer";
-import { writeProjectFile, type WrittenFile } from "./write-file";
+import {
+	findHealthCheck,
+	healthCheckInstruction,
+} from "../analyzers/health-check";
+import { detectEntryPoint } from "../analyzers/entry-point";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 type GeneratorOptions = {
 	environment: string;
@@ -24,68 +24,24 @@ type GeneratorOptions = {
 	[key: string]: any;
 };
 
-/**
- * Detects the entry point path by reading tsconfig.build.json
- * Returns the path relative to /app in the container
- */
-function detectEntryPoint(cwd: string): string {
-	// Try to read tsconfig.build.json first, then tsconfig.json
-	const tsconfigPaths = [
-		path.join(cwd, "tsconfig.build.json"),
-		path.join(cwd, "tsconfig.json"),
-	];
+/** The Dockerfile of an environment, which its compose file builds. */
+export function dockerfileOf(environment: string): string {
+	return environment === "production"
+		? "Dockerfile"
+		: `Dockerfile.${environment}`;
+}
 
-	for (const tsconfigPath of tsconfigPaths) {
-		if (fs.existsSync(tsconfigPath)) {
-			try {
-				// Read and parse tsconfig (handle comments by stripping them)
-				const content = fs.readFileSync(tsconfigPath, "utf-8");
-				// Simple JSON parse (tsconfig may have comments, so we strip them)
-				const cleanContent = content
-					.replace(/\/\*[\s\S]*?\*\//g, "") // Remove block comments
-					.replace(/\/\/.*/g, ""); // Remove line comments
-
-				const tsconfig = JSON.parse(cleanContent);
-				const outDir = tsconfig.compilerOptions?.outDir || "./dist";
-				const rootDir = tsconfig.compilerOptions?.rootDir || "./";
-
-				// Determine the entry point based on rootDir
-				// If rootDir is "." or "./" (project root), output will be dist/src/main.js
-				// If rootDir is "./src" or "src", output will be dist/main.js
-				const normalizedRootDir = rootDir
-					.replace(/^\.\//, "")
-					.replace(/\/$/, "");
-				const normalizedOutDir = outDir
-					.replace(/^\.\//, "")
-					.replace(/\/$/, "");
-
-				if (normalizedRootDir === "" || normalizedRootDir === ".") {
-					// rootDir is project root, so src/ folder is preserved
-					return `${normalizedOutDir}/src/main.js`;
-				} else if (normalizedRootDir === "src") {
-					// rootDir is src/, so main.js is directly in outDir
-					return `${normalizedOutDir}/main.js`;
-				} else {
-					// Custom rootDir, assume src structure is preserved
-					return `${normalizedOutDir}/src/main.js`;
-				}
-			} catch (err) {
-				// Failed to parse, continue to fallback
-			}
-		}
-	}
-
-	// Default fallback for ExpressoTS projects
-	return "dist/src/main.js";
+/** The Dockerfile that a pipeline builds and Kubernetes runs the image of. */
+export function deployedDockerfile(environment: string): string {
+	return dockerfileOf(environment === "staging" ? "staging" : "production");
 }
 
 export async function generateDockerfiles(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
 ): Promise<Array<WrittenFile>> {
-	const cwd = process.cwd();
 	const preset = getPresetConfig(options.preset);
-	const entryPoint = detectEntryPoint(cwd);
+	const entryPoint = detectEntryPoint();
 
 	printSection(
 		`📝 Generating Dockerfile${options.environment !== "all" ? `.${options.environment}` : "s"}`,
@@ -106,38 +62,16 @@ export async function generateDockerfiles(
 	const files: Array<WrittenFile> = [];
 
 	for (const env of environments) {
-		const filename =
-			env === "production" ? "Dockerfile" : `Dockerfile.${env}`;
-		// `staging` is a production-like environment (multi-stage
-		// build, prune dev deps, no source-mount expected) but with a
-		// distinct `NODE_ENV`, so it picks the production template.
-		// Anything not explicitly production-like falls through to dev.
-		const templateType = isProductionLikeEnv(env)
-			? "production"
-			: "development";
-		const vars = buildDockerVars(analysis, entryPoint, {
-			preset,
-			environment: env,
-		});
-
 		files.push(
 			await writeProjectFile(
-				filename,
-				async () => {
-					const result = await loadDockerTemplate(
-						templateType,
-						vars,
-						() =>
-							generateDockerfileContent(
-								env,
-								preset,
-								analysis,
-								entryPoint,
-							),
-					);
-					logTemplateSource(`Dockerfile.${env}`, result.source);
-					return result.content;
-				},
+				dockerfileOf(env),
+				() =>
+					generateDockerfileContent(
+						env,
+						preset,
+						analysis,
+						entryPoint,
+					),
 				{ force, uses: [".dockerignore", "docker-setup.js"] },
 			),
 		);
@@ -159,7 +93,6 @@ export async function generateDockerfiles(
 				"docker-setup.js",
 				() =>
 					generateDockerSetupScriptNode(
-						analysis.localDependencyPaths,
 						analysis.packageManager ?? "npm",
 					),
 				{ force, note: " (for local dependencies)" },
@@ -186,11 +119,11 @@ function isProductionLikeEnv(env: string): boolean {
 
 function generateDockerfileContent(
 	environment: string,
-	preset: any,
+	preset: PresetConfig,
 	analysis: ProjectAnalysis | undefined,
 	entryPoint: string,
 ): string {
-	const nodeVersion = analysis?.nodeVersion || "22";
+	const nodeVersion = nodeVersionFor(preset, environment, analysis);
 	const packageManager = analysis?.packageManager || "npm";
 	const port = analysis?.port || 3000;
 
@@ -215,11 +148,36 @@ function generateDockerfileContent(
 	);
 }
 
+/** The first Node version that keeps compiled code on disk. */
+const COMPILE_CACHE_NODE = 22;
+
+/** The Node version of an image, which is newer where the preset needs it. */
+function nodeVersionFor(
+	preset: PresetConfig,
+	environment: string,
+	analysis?: ProjectAnalysis,
+): string {
+	const version = analysis?.nodeVersion || "22";
+	if (
+		!preset.compileCache ||
+		!isProductionLikeEnv(environment) ||
+		Number(version) >= COMPILE_CACHE_NODE
+	) {
+		return version;
+	}
+	if (analysis?.allowsNewerNode) return String(COMPILE_CACHE_NODE);
+	printWarning(
+		`The fast-startup preset needs Node ${COMPILE_CACHE_NODE}, and engines.node in package.json asks for ${version}: this image starts no faster than the standard one.`,
+		"containerize",
+	);
+	return version;
+}
+
 function generateDevelopmentDockerfile(
 	nodeVersion: string,
 	packageManager: string,
 	port: number,
-	preset: any,
+	preset: PresetConfig,
 	analysis?: ProjectAnalysis,
 ): string {
 	// Bun projects use the official oven/bun image so `bun run dev` works
@@ -230,10 +188,7 @@ function generateDevelopmentDockerfile(
 			: resolveBaseImage(preset, nodeVersion);
 	const hasLocalDeps = analysis?.hasLocalDependencies ?? false;
 	const localDepCopies = hasLocalDeps
-		? generateLocalDependencyCopies(
-				analysis!.localDependencyPaths,
-				packageManager,
-			)
+		? generateLocalDependencyCopies(packageManager)
 		: "";
 
 	// Bootstrap config analysis for env files
@@ -349,7 +304,7 @@ function generateProductionDockerfile(
 	nodeVersion: string,
 	packageManager: string,
 	port: number,
-	preset: any,
+	preset: PresetConfig,
 	analysis: ProjectAnalysis | undefined,
 	entryPoint: string,
 	environment: string = "production",
@@ -360,6 +315,7 @@ function generateProductionDockerfile(
 	// still uses a Node image since the runtime CMD is `node dist/...`.
 	const builderImage =
 		packageManager === "bun" ? "oven/bun:1-alpine" : runtimeImage;
+	const isAlpine = isAlpineImage(runtimeImage);
 	const isMultiStage = preset.multiStage !== false;
 	const hasLocalDeps = analysis?.hasLocalDependencies ?? false;
 
@@ -377,10 +333,7 @@ function generateProductionDockerfile(
 
 	// Generate local dependency copy commands (only if using local file: deps)
 	const localDepCopies = hasLocalDeps
-		? generateLocalDependencyCopies(
-				analysis!.localDependencyPaths,
-				packageManager,
-			)
+		? generateLocalDependencyCopies(packageManager)
 		: "";
 
 	// Package file handling - only use package.docker.json for local deps.
@@ -405,6 +358,10 @@ COPY package*.json ./`;
 
 	// Skip prune for local dependencies as lockfile paths won't resolve.
 	// Otherwise use the package-manager-specific prune equivalent.
+	// The build of several platforms runs once, on the machine's own. What it
+	// makes is JavaScript; the dependencies may have programs, so each
+	// platform installs its own.
+	const installsPerPlatform = preset.platforms !== undefined;
 	const pruneCommand = hasLocalDeps
 		? `# Skip prune for local file dependencies (lockfile paths are from host)
 # Once packages are published, you can re-enable the prune step.`
@@ -429,6 +386,34 @@ ${getPruneCommand(packageManager, analysis?.yarnBerry ?? false)}`;
 		isAlpineImage(builderImage),
 	);
 
+	const manifests = `WORKDIR /app
+${nativeDepsSetup ? `\n${nativeDepsSetup}\n` : ""}
+${pmSetup}
+${localDepCopies}
+
+${packageCopySection}
+${lockfileCopy}
+`;
+	const dependenciesStage = installsPerPlatform
+		? `
+# ============================================
+# Dependencies of the image's own platform
+# ============================================
+FROM ${builderImage} AS dependencies
+
+${manifests}
+${hasLocalDeps ? getLocalDepsInstallCommand(packageManager) : getInstallCommand(packageManager, true, analysis?.yarnBerry ?? false)}
+`
+		: "";
+
+	// Where the app must not change its files, they belong to root. The user
+	// is a number there: Kubernetes cannot tell that a name is not root.
+	const user = preset.locked ? "1001:1001" : "nodejs";
+	const owner =
+		preset.security?.enabled && !preset.locked
+			? "--chown=nodejs:nodejs "
+			: "";
+
 	// Multi-stage build (default for production)
 	return `# Production Dockerfile (Multi-stage)
 # Generated by ExpressoTS CLI
@@ -437,16 +422,9 @@ ${getPruneCommand(packageManager, analysis?.yarnBerry ?? false)}`;
 # ============================================
 # Stage 1: Builder
 # ============================================
-FROM ${builderImage} AS builder
+FROM ${installsPerPlatform ? "--platform=$BUILDPLATFORM " : ""}${builderImage} AS builder
 
-WORKDIR /app
-${nativeDepsSetup ? `\n${nativeDepsSetup}\n` : ""}
-${pmSetup}
-${localDepCopies}
-
-${packageCopySection}
-${lockfileCopy}
-
+${manifests}
 # Install ALL dependencies (including devDependencies for build)
 ${hasLocalDeps ? getLocalDepsInstallCommand(packageManager) : getInstallCommand(packageManager, false, analysis?.yarnBerry ?? false)}
 
@@ -456,44 +434,56 @@ COPY . .
 # Build application
 ${getRunScriptCommand(packageManager, "build")}
 
-${pruneCommand}
-
+${installsPerPlatform ? "" : `${pruneCommand}\n`}${
+		preset.trimDependencies
+			? `
+# Remove type declarations and source maps, which nothing reads at run time
+RUN find node_modules -type f \\( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.map' \\) -delete
+`
+			: ""
+	}${dependenciesStage}${preset.nodeOnly ? getNodeOnlyStage(runtimeImage) : ""}
+# ============================================
+# Stage 2: Production
+# ============================================
+FROM ${preset.nodeOnly ? "scratch\nCOPY --from=runtime / /" : runtimeImage}
 ${
-	preset.security?.enabled
+	preset.locked && isAlpine
 		? `
-# ============================================
-# Stage 2: Production
-# ============================================
-FROM ${runtimeImage}
-
+# Take the fixes that came after the base image
+RUN apk upgrade --no-cache
+`
+		: ""
+}${
+		preset.security?.enabled
+			? `
 # Create non-root user for security
-${getNonRootUserSetup(isAlpineImage(runtimeImage))}
-
+${getNonRootUserSetup(isAlpine)}
+`
+			: ""
+	}
 WORKDIR /app
 
-# Copy necessary files from builder
-COPY --from=builder --chown=nodejs:nodejs /app/dist ./dist
-COPY --from=builder --chown=nodejs:nodejs /app/node_modules ./node_modules
-COPY --from=builder --chown=nodejs:nodejs /app/package*.json ./
-
+# Copy necessary files${preset.locked ? ". They belong to root, so the app cannot change them" : ""}
+COPY --from=builder ${owner}/app/dist ./dist
+COPY --from=${installsPerPlatform ? "dependencies" : "builder"} ${owner}/app/node_modules ./node_modules
+COPY --from=builder ${owner}/app/package*.json ./
+${
+	preset.compileCache
+		? `
+# Load the dependencies once: Node keeps their compiled code for each start.
+# One that does not load without the app is skipped.
+RUN mkdir .compile-cache && chown ${user} .compile-cache
+ENV NODE_COMPILE_CACHE=/app/.compile-cache
+`
+		: ""
+}${
+		preset.security?.enabled
+			? `
 # Switch to non-root user
-USER nodejs
+USER ${user}
 `
-		: `
-# ============================================
-# Stage 2: Production
-# ============================================
-FROM ${runtimeImage}
-
-WORKDIR /app
-
-# Copy necessary files from builder
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/package*.json ./
-`
-}
-
+			: ""
+	}${preset.compileCache ? `RUN node -e "${WARM_UP}" || true\n` : ""}
 # Expose port
 EXPOSE ${port}
 
@@ -519,9 +509,7 @@ ${
 ${
 	preset.healthCheck?.enabled
 		? `# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=40s \\
-  CMD node -e "require('http').get('http://localhost:${port}/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
-`
+${healthCheckInstruction(analysis?.healthCheck ?? findHealthCheck(), port)}`
 		: ""
 }
 
@@ -530,21 +518,42 @@ CMD ["node", "${entryPoint}"]
 `;
 }
 
+/**
+ * Loads each dependency as the project's own files do, which decides what a
+ * package gives them. It stands in double quotes, in a shell.
+ */
+const WARM_UP =
+	"const { type, dependencies = {} } = require('./package.json'); " +
+	"const load = type === 'module' ? (name) => import(name) : async (name) => require(name); " +
+	"Promise.allSettled(Object.keys(dependencies).map(load)).then(() => process.exit())";
+
+/**
+ * The runtime image without what only a build needs. The last stage copies it
+ * as one layer: a file that a layer removes still counts in the one below.
+ */
+function getNodeOnlyStage(runtimeImage: string): string {
+	return `
+# ============================================
+# Node without npm, Yarn and Corepack
+# ============================================
+FROM ${runtimeImage} AS runtime
+RUN rm -rf /usr/local/lib/node_modules /usr/local/include /usr/local/share /opt/yarn* \\
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn*
+`;
+}
+
 function generateSingleStageDockerfile(
 	baseImage: string,
 	packageManager: string,
 	port: number,
-	preset: any,
+	preset: PresetConfig,
 	analysis: ProjectAnalysis | undefined,
 	entryPoint: string,
 	environment: string = "production",
 ): string {
 	const hasLocalDeps = analysis?.hasLocalDependencies ?? false;
 	const localDepCopies = hasLocalDeps
-		? generateLocalDependencyCopies(
-				analysis!.localDependencyPaths,
-				packageManager,
-			)
+		? generateLocalDependencyCopies(packageManager)
 		: "";
 
 	// Package file handling
@@ -897,31 +906,11 @@ function getPackageManagerSetup(
 	}
 }
 
-function generateLocalDependencyCopies(
-	localDependencyPaths: string[],
-	packageManager: string = "npm",
-): string {
-	if (!localDependencyPaths || localDependencyPaths.length === 0) {
-		return "";
-	}
-
-	const setupHint = getRunScriptShellInvocation(
-		packageManager,
-		"docker:setup",
-	);
-
-	return (
-		`
-# Copy local dependencies (these should be in the project directory)
-# Run the setup script first: ${setupHint}` +
-		"\n" +
-		localDependencyPaths
-			.map((depPath) => {
-				const filename = path.basename(depPath);
-				return `COPY ./.docker-deps/${filename} ./.docker-deps/${filename}`;
-			})
-			.join("\n")
-	);
+function generateLocalDependencyCopies(packageManager: string): string {
+	return `
+# Copy local dependencies, which the setup script puts in the project
+# Run it first: ${getRunScriptShellInvocation(packageManager, "docker:setup")}
+COPY .docker-deps/ ./.docker-deps/`;
 }
 
 /**
@@ -1065,74 +1054,127 @@ function getOverridesApplyCode(packageManager: string): {
 	}
 }
 
-function generateDockerSetupScriptNode(
-	localDependencyPaths: string[],
-	packageManager: string = "npm",
-): string {
+function generateDockerSetupScriptNode(packageManager: string): string {
 	const { label: overridesLabel, code: overridesApplyCode } =
 		getOverridesApplyCode(packageManager);
 	return `#!/usr/bin/env node
 // Docker setup script for local dependencies
 // Generated by ExpressoTS CLI
+//
+// Puts every \`file:\` dependency of package.json in .docker-deps, and writes a
+// package.docker.json that names them there. Run it again after a change.
 
-const fs = require('fs');
-const path = require('path');
+// Neither require nor import: this file runs in a CommonJS and in an ES module project.
+const load = (name) => process.getBuiltinModule(name);
+const fs = load('node:fs');
+const os = load('node:os');
+const path = load('node:path');
+const { execFileSync, spawnSync } = load('node:child_process');
 
-console.log('Setting up local dependencies for Docker build...');
-
-// Create .docker-deps directory
 const depsDir = '.docker-deps';
-if (!fs.existsSync(depsDir)) {
-  fs.mkdirSync(depsDir, { recursive: true });
-}
 
-// Copy local dependency files
-${localDependencyPaths
-	.map((depPath) => {
-		const filename = path.basename(depPath);
-		return `console.log('  Copying ${filename}...');
-try {
-  fs.copyFileSync('${depPath.replace(/\\/g, "/")}', path.join(depsDir, '${filename}'));
-} catch (err) {
-  console.error('  Failed to copy ${filename}:', err.message);
-  process.exit(1);
-}`;
-	})
-	.join("\n")}
+// What git ignores in a package's folder, but the built files that its
+// package.json names to run: they are often ignored too.
+const BUILT = /\\.([cm]?js|d\\.[cm]?ts|map|node|wasm)$/;
+const ignoredByGit = (folder, own) => {
+  if (own.files) return []; // npm packs these alone
+  const git = spawnSync(
+    'git',
+    ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'],
+    { cwd: folder, encoding: 'utf-8', maxBuffer: 2 ** 28, env: { ...process.env, LC_ALL: 'C' } },
+  );
+  if (git.error || git.status !== 0) {
+    if (!/not a git repository/.test(git.stderr)) {
+      console.log('    All files are packed: git could not say which it ignores. ' + (git.error?.message || git.stderr));
+    }
+    return [];
+  }
+  const ignored = git.stdout.split('\\0').filter(Boolean);
+  if (ignored.includes('./')) return []; // the folder itself: git says nothing of its files
 
-console.log('  Creating Docker-compatible package.json...');
+  const runs = [];
+  const add = (value) => {
+    if (typeof value === 'string') runs.push(path.posix.normalize(value));
+    else if (value) Object.values(value).forEach(add);
+  };
+  [own.main || 'index.js', own.module, own.browser, own.types, own.typings, own.bin, own.exports, own.imports].forEach(add);
 
-// Read the user's package.json
-const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8'));
-
-// Track all rewritten file: deps so we can force the package manager
-// to use the flattened .docker-deps/ paths for any TRANSITIVE
-// references too. This is critical: published tarballs of local
-// packages bake in their own \`file:../...\` paths (e.g. core's
-// package.json depends on shared via \`file:../shared/...tgz\`).
-// Without overrides (npm/bun) / resolutions (yarn) / pnpm.overrides
-// (pnpm), the manager would try to resolve those original host paths
-// from inside node_modules and fail with ENOENT in the container.
-const overrides = {};
-
-const rewriteFileDeps = (depGroup) => {
-  if (!depGroup) return;
-  Object.keys(depGroup).forEach((key) => {
-    const value = depGroup[key];
-    if (typeof value !== 'string' || !value.startsWith('file:')) return;
-    const filename = value.split('/').pop();
-    // Only rewrite tarball references; directory file: refs are
-    // intentionally left as-is and will surface as a build failure
-    // the user can address (publish or replace with a tarball).
-    if (!filename.endsWith('.tgz')) return;
-    const newPath = 'file:.docker-deps/' + filename;
-    depGroup[key] = newPath;
-    overrides[key] = newPath;
-  });
+  // The whole of an ignored folder with one of them in it; and where they are
+  // ignored one by one, the built files beside and below them.
+  const folders = ignored.filter((entry) => entry.endsWith('/') && runs.some((file) => (file + '/').startsWith(entry)));
+  for (const file of runs) {
+    const isIgnored = file.includes('*') || ignored.includes(file) || ignored.includes(file + '.js');
+    if (isIgnored) folders.push(path.posix.dirname(file) + '/');
+  }
+  const isKept = (entry) =>
+    folders.some((kept) => {
+      const isIn = kept === './' || entry.startsWith(kept);
+      return isIn && (ignored.includes(kept) || BUILT.test(entry));
+    });
+  return ignored.filter((entry) => !isKept(entry));
 };
 
-rewriteFileDeps(pkg.dependencies);
-rewriteFileDeps(pkg.devDependencies);
+// A folder is packed, so that it installs as a published package does. Its
+// .gitignore is left out: npm would leave the built files out for it.
+const LEFT_OUT = /^(node_modules|\\.git|\\.gitignore|\\.env(\\..*)?)$/;
+const packFolder = (name, folder, target) => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'docker-setup-'));
+  try {
+    const copy = path.join(temp, 'package');
+    const own = JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf-8'));
+    const ignored = ignoredByGit(folder, own).filter((entry) => !LEFT_OUT.test(path.basename(entry)));
+    if (ignored.length > 0) {
+      console.log('    Left out, as git ignores them: ' + ignored.slice(0, 5).join(', ') + (ignored.length > 5 ? ' and ' + (ignored.length - 5) + ' more' : ''));
+      console.log('    A package that needs one of them names it in "files" of its package.json.');
+    }
+    const leftOut = new Set(ignored.map((entry) => path.join(folder, entry.replace(/\\/$/, ''))));
+    fs.cpSync(folder, copy, {
+      recursive: true,
+      dereference: true,
+      filter: (file) => file === folder || !(LEFT_OUT.test(path.basename(file)) || leftOut.has(file)),
+    });
+    // npm packs nothing without them, which a private package may lack.
+    fs.writeFileSync(path.join(copy, 'package.json'), JSON.stringify({ name, version: '0.0.0', ...own }));
+    execFileSync('npm', ['pack', '--ignore-scripts', '--loglevel=error', '--pack-destination', '..'], {
+      cwd: copy,
+      stdio: ['ignore', 'ignore', 'inherit'],
+      shell: process.platform === 'win32',
+    });
+    const packed = fs.readdirSync(temp).find((name) => name.endsWith('.tgz'));
+    fs.copyFileSync(path.join(temp, packed), target);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+};
+
+console.log('Setting up local dependencies for Docker build...');
+fs.mkdirSync(depsDir, { recursive: true });
+const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8'));
+
+// Published tarballs of local packages have their own \`file:../...\` paths in
+// them. Without ${overridesLabel}, the package manager would look for those
+// in the container, where they are not.
+const overrides = {};
+
+for (const group of [pkg.dependencies, pkg.devDependencies]) {
+  for (const [name, version] of Object.entries(group || {})) {
+    if (typeof version !== 'string' || !version.startsWith('file:')) continue;
+    const source = path.resolve(version.slice('file:'.length));
+    try {
+      const isFolder = fs.statSync(source).isDirectory();
+      const file = isFolder
+        ? name.replace(/^@/, '').replace(/\\//g, '-') + '.tgz'
+        : path.basename(source);
+      console.log('  Copying ' + file + '...');
+      if (isFolder) packFolder(name, source, path.join(depsDir, file));
+      else fs.copyFileSync(source, path.join(depsDir, file));
+      group[name] = overrides[name] = 'file:' + depsDir + '/' + file;
+    } catch (err) {
+      console.error('  Failed to copy ' + name + ' from ' + source + ':', err.message);
+      process.exit(1);
+    }
+  }
+}
 
 if (Object.keys(overrides).length > 0) {
   ${overridesApplyCode}

@@ -1,5 +1,7 @@
 export {
   checkLimit,
+  heldPromise,
+  isPending,
   micro,
   respond,
   toResponse,
@@ -14,7 +16,7 @@ export {
   type RouteContext,
   type RouteInfo,
 } from "./micro.js";
-export { adapterHooks, ENVIRONMENT } from "./adapter-hooks.js";
+export { adapterHooks, DIRECT, ENVIRONMENT } from "./adapter-hooks.js";
 export { environmentOf, log } from "./log.js";
 export { HttpError, PROBLEM_JSON, type ProblemDocument } from "./problem.js";
 export { joinPath } from "./router.js";

@@ -50,7 +50,7 @@ function makeAnalysis(
 		hasCors: false,
 		estimatedMemory: "256Mi",
 		estimatedCpu: "250m",
-		healthCheckPaths: [],
+		healthCheck: { path: "/health" },
 		port: 3000,
 		hasLocalDependencies: false,
 		localDependencyPaths: [],
@@ -215,4 +215,73 @@ describe("generateCIConfig — non-GitHub platforms", () => {
 		].join("\n");
 		expect(messages).toMatch(/single canonical pipeline config/);
 	});
+});
+
+describe("security scans", () => {
+	const SCANS = /trivy|snyk|audit|security/i;
+	const pipelines = async (
+		options: Partial<Parameters<typeof generateCIConfig>[0]>,
+	) => {
+		const files = await generateCIConfig(
+			{
+				environment: "production",
+				preset: "standard",
+				ciPlatform: "all",
+				force: true,
+				...options,
+			},
+			makeAnalysis(),
+		);
+		return files.map(({ name }): [string, string] => [
+			name,
+			fs.readFileSync(path.join(tmpDir, name), "utf-8"),
+		]);
+	};
+
+	test.each([
+		["comprehensive" as const, false],
+		["security-focused" as const, false],
+		["basic" as const, true],
+	])(
+		"strategy %s with --include-security-scans=%s has none, on any platform",
+		async (ciStrategy, includeSecurityScans) => {
+			for (const [name, text] of await pipelines({
+				ciStrategy,
+				includeSecurityScans,
+			})) {
+				// GitLab lists its stages, with or without a job in them.
+				const jobs = text.replace("  - security\n", "");
+				expect([name, SCANS.exec(jobs)?.[0]]).toEqual([name, undefined]);
+				expect(text).not.toMatch(/needs: .*security/);
+			}
+		},
+	);
+
+	test("the default strategy has them", async () => {
+		const found = (await pipelines({}))
+			.filter(([, text]) => SCANS.test(text))
+			.map(([name]) => name);
+		expect(found).toEqual([
+			".github/workflows/cd-docker.yml",
+			".gitlab-ci.yml",
+			"Jenkinsfile",
+			"azure-pipelines.yml",
+		]);
+	});
+});
+
+test("multi-arch: GitHub builds for both platforms, and the others say they do not", async () => {
+	await generateCIConfig(
+		{ environment: "production", preset: "multi-arch", ciPlatform: "all" },
+		makeAnalysis(),
+	);
+
+	const workflow = fs.readFileSync(
+		path.join(tmpDir, ".github/workflows/cd-docker.yml"),
+		"utf-8",
+	);
+	expect(workflow).toContain("docker/setup-qemu-action@");
+	expect(workflow).toContain("          platforms: linux/amd64,linux/arm64\n");
+	const output = stdoutSpy.mock.calls.map(([text]) => String(text)).join("");
+	expect(output.match(/platform of its machine alone/g)).toHaveLength(5);
 });

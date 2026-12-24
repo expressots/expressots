@@ -1,6 +1,7 @@
 import { Logger } from "@expressots/core";
 import express from "express";
 import { Middleware } from "../express-utils/interfaces.js";
+import { thrownError } from "../express-utils/thrown-error.js";
 
 /**
  * Handler function that can return a value to be sent as response
@@ -159,7 +160,7 @@ export class Route implements IRoute {
           }
         }
       } catch (error) {
-        next(error);
+        next(thrownError(error));
       }
     };
   }

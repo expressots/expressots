@@ -6,7 +6,8 @@
 
 import {
   adapterHooks,
-  clientAddress,
+  CLIENT_ADDRESS,
+  DIRECT,
   ENVIRONMENT,
   EXPLAIN_ERROR,
   PARSED_URL,
@@ -70,7 +71,8 @@ export interface RouteContext<TEnv = unknown> {
    * The request body, read once and parsed by its `Content-Type`: JSON, a
    * form (an object, a repeated field becoming an array), text, or bytes
    * (`Uint8Array`). `undefined` when there is no body. A malformed JSON body
-   * is answered with 400, and one over {@link maxBodySize} with 413.
+   * is answered with 400, and one over {@link maxBodySize} with 413. The
+   * promise can be kept, and awaited after something else.
    */
   body<T = unknown>(): Promise<T>;
   /**
@@ -202,9 +204,9 @@ export interface MicroApp<TEnv = unknown> {
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 type Layer<TEnv> =
-  | { kind: "middleware"; mount: string; middleware: Array<Middleware<TEnv>> }
+  // Only a route has a handler: that tells the two apart.
+  | { mount: string; middleware: Array<Middleware<TEnv>>; handler?: undefined }
   | {
-      kind: "route";
       method: Method;
       compiled: CompiledPath;
       middleware: Array<Middleware<TEnv>>;
@@ -226,6 +228,9 @@ export function respond(
   return hooks ? hooks[RESPOND](body, status, headers) : new Response(body, { status, headers });
 }
 
+/** `Response` as it was when this module was loaded: a library may replace the global one. */
+const LoadedResponse = globalThis.Response;
+
 /**
  * Turn what a handler returned into the response. `status` is the route's
  * own, where it declares one: it holds for everything but a `Response`,
@@ -234,7 +239,7 @@ export function respond(
  * @internal
  */
 export function toResponse(value: unknown, hooks?: AdapterRequest, status?: number): Response {
-  if (value instanceof Response) return value;
+  if (value instanceof LoadedResponse || value instanceof Response) return value;
   status ??= value === undefined ? 204 : 200;
   if (value === undefined || status === 204 || status === 205 || status === 304)
     return respond(null, status, {}, hooks);
@@ -255,6 +260,36 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
     ? Response.json(value)
     : respond(json, status, { "content-type": "application/json" }, hooks);
 }
+
+/**
+ * Whether a value has to be awaited. Told by its `then`, not by class: a
+ * library may have promises of its own, or have replaced the global `Promise`.
+ * Such a value may have no `catch`, and its `then` may return nothing: `await`
+ * it, or give it to `Promise.resolve()`, before anything else.
+ * @internal
+ */
+export const isPending = (value: unknown): value is Promise<unknown> =>
+  typeof (value as { then?: unknown } | null | undefined)?.then === "function";
+
+/**
+ * A promise that whoever gets it may take later: it has a handler from the
+ * start. It still rejects, for whoever awaits it.
+ * @internal
+ */
+export const heldPromise = <T>(promise: Promise<T>): Promise<T> => {
+  promise.catch(() => undefined);
+  return promise;
+};
+
+const afterAwait = async (value: unknown, hooks?: AdapterRequest): Promise<Response> =>
+  toResponse(await value, hooks);
+
+/**
+ * The response to what a handler returned, with no promise where the value is
+ * there already.
+ */
+const answerTo = (value: unknown, hooks?: AdapterRequest): Response | Promise<Response> =>
+  isPending(value) ? afterAwait(value, hooks) : toResponse(value, hooks);
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
 function fieldsOf<T>(source: {
@@ -318,9 +353,9 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
   const reader = body.getReader();
   const chunks: Array<Uint8Array> = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
+  let part;
+  while (!(part = await reader.read()).done) {
+    const { value } = part;
     total += value.byteLength;
     if (limit > 0 && total > limit) {
       await reader.cancel();
@@ -432,23 +467,34 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
    * one that reads neither makes nothing for them.
    */
   class Context implements RouteContext<TEnv> {
-    readonly [REQUEST]: Request;
+    // `declare`: the constructor sets these, so each is written once, not twice.
+    declare readonly [REQUEST]: Request;
+    declare url: URL;
+    declare query: Query;
+    declare env: TEnv;
+    declare waitUntil: RouteContext["waitUntil"];
+    declare body: RouteContext["body"];
     params: Record<string, string> = {};
     state: Record<string, unknown> = {};
     maxBodySize = maxBodySize;
     [BODY_SIZE] = 0;
     constructor(
       request: Request,
-      public url: URL,
-      public query: Query,
-      public env: TEnv,
-      public waitUntil: RouteContext["waitUntil"],
-      public body: RouteContext["body"],
+      url: URL,
+      query: Query,
+      env: TEnv,
+      waitUntil: RouteContext["waitUntil"],
+      body: RouteContext["body"],
     ) {
       this[REQUEST] = request;
+      this.url = url;
+      this.query = query;
+      this.env = env;
+      this.waitUntil = waitUntil;
+      this.body = body;
     }
     get clientAddress(): string | undefined {
-      return clientAddress(this[REQUEST]);
+      return (this[REQUEST] as Partial<AdapterRequest>)[CLIENT_ADDRESS]?.();
     }
     get [ENVIRONMENT](): string | undefined {
       return environment;
@@ -469,7 +515,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       }
       const compiled = compilePath(joinPath(prefix, path));
       const middleware = handlers as Array<Middleware<TEnv>>;
-      stack.push({ kind: "route", method, compiled, middleware, handler });
+      stack.push({ method, compiled, middleware, handler });
       index.addRoute(stack.length - 1, method, compiled.path);
       return app;
     };
@@ -494,7 +540,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
   /** An OPTIONS request no route answers: the methods its path has, as Express answers it. */
   const allowed = (pathname: string): Response | undefined => {
     const methods = stack.flatMap((layer) =>
-      layer.kind === "route" && layer.compiled.regex.test(pathname)
+      layer.handler && layer.compiled.regex.test(pathname)
         ? layer.method === "GET"
           ? ["GET", "HEAD"]
           : layer.method
@@ -541,7 +587,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     }
   };
 
-  const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
+  const direct = (
+    request: Request,
+    env?: unknown,
+    executionContext?: ExecutionContextLike,
+  ): Response | Promise<Response> => {
     const hooks = adapterHooks(request);
     const url = hooks ? hooks[PARSED_URL] : new URL(request.url);
     const pathname = url.pathname;
@@ -561,19 +611,21 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         }
       },
       <T>() =>
-        (body = body
-          ? body.then((value) => {
-              // Read under a middleware's limit, perhaps: this one may be smaller.
-              checkSize(ctx, ctx[BODY_SIZE]);
-              return value;
-            })
-          : readBody(request, ctx, hooks)) as Promise<T>,
+        (body = heldPromise(
+          body
+            ? body.then((value) => {
+                // Read under a middleware's limit, perhaps: this one may be smaller.
+                checkSize(ctx, ctx[BODY_SIZE]);
+                return value;
+              })
+            : readBody(request, ctx, hooks),
+        )) as Promise<T>,
     );
 
     const chain = async (
       middleware: Array<Middleware<TEnv>>,
       index: number,
-      last: () => Promise<Response>,
+      last: () => Response | Promise<Response>,
     ): Promise<Response> => {
       // An error is answered where it is thrown, so the middleware around it
       // gets the response to it from next(), as it gets any other.
@@ -591,10 +643,10 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     // The layers this request can reach, in stack order: every middleware
     // layer, and only the routes for its method whose paths can match.
     const reachable = index.candidates(method, pathname);
-    const dispatch = async (from: number): Promise<Response> => {
+    const dispatch = (from: number): Response | Promise<Response> => {
       for (let position = from; position < reachable.length; position++) {
         const layer = stack[reachable[position]];
-        if (layer.kind === "middleware") {
+        if (!layer.handler) {
           if (!underMount(layer.mount, pathname)) continue;
           return chain(layer.middleware, 0, () => dispatch(position + 1));
         }
@@ -603,9 +655,9 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         ctx.params = params;
         // Before the route's own middleware, which may read the body too.
         ctx.maxBodySize = layer.handler.maxBodySize ?? ctx.maxBodySize;
-        const answer = async (): Promise<Response> =>
-          toResponse(await layer.handler(request, ctx), hooks);
-        return layer.middleware.length === 0 ? answer() : chain(layer.middleware, 0, answer);
+        return layer.middleware.length === 0
+          ? answerTo(layer.handler(request, ctx), hooks)
+          : chain(layer.middleware, 0, () => answerTo(layer.handler(request, ctx), hooks));
       }
       return (
         (method === "OPTIONS" && allowed(pathname)) ||
@@ -614,19 +666,25 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       );
     };
 
-    let response: Response;
+    const failed = (error: unknown): Promise<Response> => answerError(error, request, ctx, hooks);
     try {
-      response = await dispatch(0);
+      const answer = dispatch(0);
+      return isPending(answer) ? answer.catch(failed) : answer;
     } catch (error) {
-      response = await answerError(error, request, ctx, hooks);
+      return failed(error);
     }
+  };
+  const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
+    const response = await direct(request, env, executionContext);
     // An adapter with hooks leaves the body out itself.
-    if (method === "HEAD" && !hooks && response.body !== null) {
+    if (request.method === "HEAD" && !adapterHooks(request) && response.body !== null) {
       void response.body.cancel().catch(() => undefined);
       return new Response(null, response);
     }
     return response;
   };
+
+  DIRECT.set(handler, direct);
 
   const app: MicroApp<TEnv> = {
     get: adder("GET"),
@@ -641,7 +699,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       if (middleware.some((item) => typeof item !== "function")) {
         throw new TypeError("use() takes middleware functions, after an optional path.");
       }
-      stack.push({ kind: "middleware", mount, middleware });
+      stack.push({ mount, middleware });
       index.addMiddleware(stack.length - 1);
       return app;
     },
@@ -651,10 +709,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       return app;
     },
 
-    routes: () =>
-      stack.flatMap((layer) =>
-        layer.kind === "route" ? { method: layer.method, path: layer.compiled.path } : [],
-      ),
+    routes() {
+      return stack.flatMap((layer) =>
+        layer.handler ? { method: layer.method, path: layer.compiled.path } : [],
+      );
+    },
 
     handler: Object.assign(handler, { [ENVIRONMENT]: environment }),
   };

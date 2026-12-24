@@ -4,41 +4,34 @@ import { Logger } from "../../provider/logger/logger.provider.js";
 import type { IPermissionService } from "./permission-service.interface.js";
 
 /**
- * Tenant-scoped permission service
- * Each tenant gets isolated permission cache
- * Note: This is bound manually in setupAuthorization() with tenant scope to allow user overrides
+ * The default permission service: it knows no permissions. Bind your own
+ * `IPermissionService` before setupAuthorization(), which binds this one as a
+ * singleton. All tenants share the instance, so the tenant's id is an argument.
  */
 @injectable()
 export class PermissionService implements IPermissionService {
-  private cache = new Map<string, Array<string>>(); // User ID -> Permissions
+  private warned = false;
 
   constructor(@inject(Logger) private logger?: Logger) {}
 
   /**
-   * Get all permissions for a user
-   * Results are cached per tenant scope
+   * Get all permissions for a user: none, in a new array for each call.
+   * The first call logs that this is not implemented.
    */
   async getPermissions(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     userId: string,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     tenantId?: string,
   ): Promise<Array<string>> {
-    const cacheKey = `${tenantId || "default"}:${userId}`;
-
-    if (this.cache.has(cacheKey)) {
-      return this.cache.get(cacheKey)!;
+    if (!this.warned) {
+      this.warned = true;
+      this.logger?.warn(
+        `PermissionService.getPermissions() is not implemented and finds no permissions: bind your own "IPermissionService" before setupAuthorization().`,
+        "permission-service",
+      );
     }
-
-    // In a real implementation, load from database/repository
-    // For now, return empty array (to be implemented by user)
-    this.logger?.warn(
-      `PermissionService.getPermissions() not implemented. Override with your own implementation.`,
-      "permission-service",
-    );
-
-    const permissions: Array<string> = [];
-    this.cache.set(cacheKey, permissions);
-
-    return permissions;
+    return [];
   }
 
   /**

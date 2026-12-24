@@ -18,6 +18,7 @@ const TYPE = "https://doc.expresso-ts.com/docs/errors/";
 
 interface Answer {
   status: number;
+  headers: Headers;
   contentType: string;
   text: string;
   body: Record<string, unknown>;
@@ -51,6 +52,7 @@ async function serve(
     }
     return {
       status: response.status,
+      headers: response.headers,
       contentType: (response.headers.get("content-type") ?? "").split(";")[0],
       text,
       body: parsed,
@@ -81,6 +83,9 @@ function failingRoutes(app: MicroApp): void {
   app.get("/unexpected", () => {
     throw new Error("database password is hunter2");
   });
+  app.get("/private", () => {
+    throw AppError.unauthorized();
+  });
   app.get("/users/:id", (req) => {
     throw AppError.notFound("User", String(req.params.id));
   });
@@ -110,6 +115,14 @@ describe("micro() with setErrorHandler({ problemJson: true })", () => {
       instance: "/unexpected",
       errorCode: "EXP2002",
     });
+  });
+
+  it("sends the headers of a refusal with a 401", async () => {
+    const answer = await send("GET", "/private");
+
+    expect(answer.status).toBe(401);
+    expect(answer.headers.get("www-authenticate")).toBe("Bearer");
+    expect(answer.headers.get("cache-control")).toBe("no-store");
   });
 
   it("keeps an unexpected error's message out of the response in production", async () => {
@@ -234,6 +247,62 @@ describe("micro() with no error handler", () => {
     expect(answer.status).toBe(404);
     expect(answer.contentType).toBe("application/json");
     expect(answer.body).toMatchObject({ type: `${TYPE}not-found`, errorCode: "EXP2003" });
+  });
+});
+
+describe.each<[string, (app: MicroApp) => void]>([
+  ["no error handler", () => undefined],
+  ["problemJson", (app) => void app.setErrorHandler({ problemJson: true })],
+])("micro(), whatever a route throws and whenever, with %s", (_name, configure) => {
+  let send: Awaited<ReturnType<typeof serve>>;
+
+  beforeAll(async () => {
+    send = await serve((app) => {
+      failingRoutes(app);
+      app.get("/undefined", () => {
+        throw undefined;
+      });
+      app.get("/route", async () => {
+        throw "route";
+      });
+      app.get("/passed-on", (_req, _res, next) => next("route"));
+      app.get("/passed-on", () => ({ from: "the next route" }));
+      app.get("/half", (_req, res) => {
+        res.write("half");
+        throw new Error("too late");
+      });
+      configure(app);
+    });
+  });
+
+  it.each(["/undefined", "/route"])(
+    "answers 500 to what Express takes for go on: %s",
+    async (p) => {
+      expect((await send("GET", p)).body).toMatchObject({
+        status: 500,
+        detail: expect.stringMatching(/ was thrown\. Throw an Error/),
+        errorCode: "EXP2002",
+      });
+    },
+  );
+
+  it("goes on to the next route when a handler calls next with route", async () => {
+    expect((await send("GET", "/passed-on")).body).toEqual({ from: "the next route" });
+  });
+
+  it("ends an answer that fails halfway", async () => {
+    await expect(send("GET", "/half")).rejects.toThrow("terminated");
+  });
+
+  it("answers 400 to a path it cannot decode, and to broken JSON, without quoting them", async () => {
+    const path = await send("GET", "/users/%zz");
+    expect(path.status).toBe(400);
+    expect(path.body.detail).toMatch(/^The path could not be decoded\./);
+
+    const json = await send("POST", "/echo", undefined, "s3cret");
+    expect(json.status).toBe(400);
+    expect(json.body.detail).toMatch(/^The request body could not be parsed\./);
+    expect(json.text).not.toContain("s3cret");
   });
 });
 

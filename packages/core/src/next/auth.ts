@@ -36,7 +36,9 @@ export interface Authenticator<T = unknown> {
   /**
    * The caller, or `undefined` for an anonymous or invalid request. Throw an
    * `AppError` to answer with it; anything else thrown is a 500, so an
-   * outage is never taken for a logged-out caller.
+   * outage is never taken for a logged-out caller. A result with a `then` is
+   * awaited, whichever library's promise it is; one that is no object, such
+   * as `true`, is no caller.
    */
   authenticate(
     request: Request,
@@ -86,8 +88,9 @@ export type GuardInput<T = unknown> = Guard<T> | Class<Guard<T>>;
  * type. The identity's roles are used as they are, not copied.
  */
 export class CallerPrincipal<T> implements Principal<T> {
-  readonly details: T;
-  readonly roles: ReadonlyArray<string>;
+  // `declare`: the constructor sets both, so each is written once per request.
+  declare readonly details: T;
+  declare readonly roles: ReadonlyArray<string>;
   constructor(identity: Identity<T>) {
     this.details = identity.details;
     this.roles = identity.roles ?? NO_ROLES;
@@ -100,16 +103,11 @@ export class CallerPrincipal<T> implements Principal<T> {
 const NO_ROLES: ReadonlyArray<string> = Object.freeze([]);
 
 /** The guards this package builds: the same name always means the same check. */
-const builtIn = new WeakSet<object>();
+export const builtIn = new WeakSet<object>();
 const mark = <T>(guard: Guard<T>): Guard<T> => {
   builtIn.add(guard);
   return guard;
 };
-
-/** Whether a guard is one this package builds, so a repeat of it can be dropped. */
-export function isBuiltInGuard(guard: unknown): guard is Guard {
-  return builtIn.has(guard as object);
-}
 
 /**
  * Any authenticated caller. Types the route's principal as `Principal<T>`.

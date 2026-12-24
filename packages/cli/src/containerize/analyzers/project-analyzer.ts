@@ -6,9 +6,12 @@ import {
 	analyzeBootstrapConfig,
 	type BootstrapConfig,
 } from "./bootstrap-analyzer";
+import { findHealthCheck, type HealthCheck } from "./health-check";
 
 export interface ProjectAnalysis {
 	nodeVersion: string;
+	/** Whether `engines.node` allows every later version too, or is not there. */
+	allowsNewerNode?: boolean;
 	packageManager: "npm" | "pnpm" | "yarn" | "bun";
 	dependencies: string[];
 	devDependencies: string[];
@@ -18,7 +21,8 @@ export interface ProjectAnalysis {
 	hasCors: boolean;
 	estimatedMemory: string;
 	estimatedCpu: string;
-	healthCheckPaths: string[];
+	/** How a platform sees that the application runs. */
+	healthCheck: HealthCheck;
 	port: number;
 	hasLocalDependencies: boolean;
 	localDependencyPaths: string[];
@@ -67,6 +71,9 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 	// valid Docker tag, so we extract the major version. Falls back to the
 	// CLI host's major version when `engines.node` is absent.
 	const nodeVersion = resolveNodeMajor(packageJson.engines?.node);
+	const allowsNewerNode = /^\s*(>=?\s*v?[\d.]+|\*)?\s*$/.test(
+		packageJson.engines?.node ?? "",
+	);
 
 	// Detect package manager and related toolchain metadata
 	const packageManager = detectPackageManager(cwd);
@@ -132,8 +139,7 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 	// Find controllers
 	const controllers = await findControllers(cwd);
 
-	// Detect health check paths
-	const healthCheckPaths = await detectHealthCheckPaths(cwd);
+	const healthCheck = findHealthCheck(cwd);
 
 	// Estimate resources
 	const estimatedMemory = estimateMemoryUsage(dependencies);
@@ -147,6 +153,7 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 
 	return {
 		nodeVersion,
+		allowsNewerNode,
 		packageManager,
 		dependencies,
 		devDependencies,
@@ -156,7 +163,7 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 		hasCors,
 		estimatedMemory,
 		estimatedCpu,
-		healthCheckPaths,
+		healthCheck,
 		port,
 		hasLocalDependencies,
 		localDependencyPaths,
@@ -370,29 +377,6 @@ async function findControllers(cwd: string): Promise<string[]> {
 
 	findControllersRecursive(srcDir);
 	return controllers;
-}
-
-async function detectHealthCheckPaths(cwd: string): Promise<string[]> {
-	const paths: string[] = [];
-	const controllers = await findControllers(cwd);
-
-	for (const controller of controllers) {
-		const content = fs.readFileSync(controller, "utf-8");
-
-		// Look for common health check patterns
-		if (content.includes("/health") || content.includes("health")) {
-			paths.push("/health");
-		}
-		if (content.includes("/ready") || content.includes("readiness")) {
-			paths.push("/ready");
-		}
-		if (content.includes("/live") || content.includes("liveness")) {
-			paths.push("/live");
-		}
-	}
-
-	// Remove duplicates
-	return [...new Set(paths)];
 }
 
 async function detectPort(cwd: string): Promise<number> {

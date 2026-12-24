@@ -61,6 +61,14 @@ export interface CreateTestAppOptions {
   autoCleanup?: boolean;
 
   /**
+   * Have `cleanup()` run the providers' `shutdown()` and the application's
+   * `serverShutdown()` too, and remove its signal handlers. So does a start
+   * that fails. A v5 application's `cleanup()` always does.
+   * @default false, and true from 5.0
+   */
+  shutdown?: boolean;
+
+  /**
    * Port for the test server. A v5 application has none: it is called in process.
    * @default 0 (auto-assign)
    */
@@ -98,7 +106,8 @@ export interface TestAppResult {
   baseUrl: string;
 
   /**
-   * Cleanup function to close the server.
+   * Cleanup function to close the server, and with the `shutdown` option all
+   * that the application opened.
    */
   cleanup: () => Promise<void>;
 }
@@ -144,7 +153,8 @@ export interface ITestApp {
  * Service identifier type (class or symbol).
  */
 export type ServiceIdentifier<T = unknown> =
-  (new (...args: Array<unknown>) => T) | symbol | string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (new (...args: Array<any>) => T) | symbol | string;
 
 /**
  * Configuration for mocking a provider.
@@ -169,7 +179,8 @@ export interface MockProviderConfig<T = unknown> {
   /**
    * Class to use as the mock implementation.
    */
-  useClass?: new (...args: Array<unknown>) => T;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  useClass?: new (...args: Array<any>) => T;
 }
 
 /**
@@ -177,8 +188,8 @@ export interface MockProviderConfig<T = unknown> {
  */
 export interface MockProviderOptions<T> {
   /**
-   * Mock implementations for dependencies.
-   * TypeScript will auto-suggest based on the service's dependencies.
+   * Mock implementations for dependencies, by the name of the class:
+   * `{ UserRepository: { findById: jest.fn() } }`.
    */
   mocks?: MockDependencies<T>;
 
@@ -203,17 +214,18 @@ export interface MockProviderOptions<T> {
 /**
  * Result of mockProvider function.
  */
-export interface MockProviderResult<T> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export interface MockProviderResult<T, D extends Array<any> = Array<any>> {
   /**
    * The mocked service instance.
    */
   service: T;
 
   /**
-   * Access to all mocked dependencies.
-   * TypeScript provides auto-completion for mock methods.
+   * The mocked dependencies, by the name of the class:
+   * `mocks.UserRepository.findById`.
    */
-  mocks: MockDependencies<T>;
+  mocks: MockedDependencies<D>;
 
   /**
    * The DI container used for the mock.
@@ -237,8 +249,31 @@ export interface MockProviderResult<T> {
 }
 
 /**
- * Type helper for mock dependencies.
- * Extracts dependencies from a service class and creates mock types.
+ * The mocks a service made with `mockProvider()` got, from the parameters `D`
+ * of its constructor. A type cannot know the name of a class, so under every
+ * name there are the methods of all the dependencies: a method none of them
+ * has does not compile. Each is `any`: it is a mock function of Jest, of Vitest
+ * or the one you gave.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type MockedDependencies<D extends Array<any>> = Record<
+  string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  unknown extends D[number] ? any : { [K in KeyOfEach<D[number]>]?: any }
+>;
+
+/** The keys of every member of a union, where `keyof` gives the common ones. */
+type KeyOfEach<T> = T extends object ? keyof T : never;
+
+/**
+ * A mock made from a class: it passes for an instance, private members
+ * included, and each method is a mock function too. The `Record` is there so
+ * that it can be assigned to one, which an instance of a class cannot.
+ */
+export type MockedObject<T> = T & MockOf<T> & Record<string, unknown>;
+
+/**
+ * The mocks `mockProvider()` takes, by the name of the class of a dependency.
  */
 export type MockDependencies<T> = {
   [K in keyof ExtractDependencies<T>]?: MockOf<ExtractDependencies<T>[K]>;
@@ -297,7 +332,7 @@ export type HttpMethod =
  *
  * @example
  * ```typescript
- * await request(app)
+ * await request(testApp)
  *   .get("/users/123")
  *   .expectStatus(200)
  *   .expectBody<User>({ id: 123, name: "John" })
@@ -599,7 +634,7 @@ export interface SnapshotOptions {
  *
  * @example
  * ```typescript
- * await snapshotRequest(app)
+ * await snapshotRequest(testApp)
  *   .get("/users")
  *   .expectSnapshot({ ignore: ["createdAt", "updatedAt"] });
  * ```
@@ -670,7 +705,7 @@ export interface SnapshotRequest {
  *
  * @example
  * ```typescript
- * const results = await loadTest(app, {
+ * const results = await loadTest(testApp, {
  *   endpoint: "/users",
  *   method: "GET",
  *   concurrent: 1000,

@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { findRequiredVariables } from "./required-variables";
 
 /**
  * Environment file mapping from bootstrap configuration
@@ -71,6 +72,7 @@ export async function analyzeBootstrapConfig(): Promise<BootstrapConfig> {
 
 	// Parse bootstrap configuration
 	parseBootstrapConfig(content, result);
+	result.requiredVariables = findRequiredVariables(cwd).names;
 
 	// Detect existing env files
 	detectExistingEnvFiles(cwd, result);
@@ -138,16 +140,6 @@ function parseBootstrapConfig(content: string, result: BootstrapConfig): void {
 		);
 		for (const match of envMappings) {
 			result.envFiles[match[1]] = match[2];
-		}
-	}
-
-	// Extract required variables
-	const requiredMatch = content.match(/required\s*:\s*\[([^\]]+)\]/s);
-	if (requiredMatch) {
-		const requiredContent = requiredMatch[1];
-		const variables = requiredContent.matchAll(/["'`]([^"'`]+)["'`]/g);
-		for (const match of variables) {
-			result.requiredVariables.push(match[1]);
 		}
 	}
 
@@ -228,7 +220,7 @@ function evaluateContainerReadiness(result: BootstrapConfig): void {
 	// If there are required variables, they need to be provided
 	if (result.requiredVariables.length > 0) {
 		result.recommendations.push(
-			`Ensure these variables are set in docker-compose: ${result.requiredVariables.join(", ")}`,
+			`Set these variables where the container runs: ${result.requiredVariables.join(", ")}`,
 		);
 	}
 }

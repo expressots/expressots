@@ -11,10 +11,11 @@ import {
 } from "express";
 
 import { injectable } from "../di/inversify.js";
+import { isPromise } from "../di/utils/async.js";
 import defaultErrorHandler, {
   problemErrorHandler,
 } from "../error/error-handler-middleware.js";
-import { problemInstance } from "../error/problem.js";
+import { problemInstance, sendRefusal } from "../error/problem.js";
 import { ErrorHandlerOptions, IMiddleware } from "./middleware-interface.js";
 import { ExceptionHandlerMiddleware } from "../error/exception-handler-middleware.js";
 import { Logger } from "../provider/logger/logger.provider.js";
@@ -32,6 +33,11 @@ import {
   getMiddlewareRegistry,
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
+import { warnOfDroppedSecurity } from "./preset-overrides.js";
+import {
+  warnOfCsrfOption,
+  warnOfMissingPackages,
+} from "./security-warnings.js";
 import { setGlobalUploadConfig } from "./upload-registry.js";
 import type {
   ParseOptions,
@@ -70,6 +76,17 @@ import {
  */
 export type ExpressHandler =
   ErrorRequestHandler | RequestParamHandler | RequestHandler | undefined;
+
+/** The options of `express-rate-limit` that say what a request over the limit gets. */
+interface RateLimitAnswer {
+  message?: unknown;
+  handler?: (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+    options: { statusCode: number; message: string },
+  ) => void;
+}
 
 /**
  * Expresso middleware interface.
@@ -1642,6 +1659,20 @@ export class Middleware implements IMiddleware {
         ? this.getSecurityPreset(config)
         : config || this.getSecurityPreset("standard");
 
+    // First, so that one warning names every package that is missing
+    warnOfMissingPackages(
+      (
+        [
+          ["helmet", secConfig.headers !== false],
+          ["cors", secConfig.cors !== false],
+          ["express-rate-limit", Boolean(secConfig.rateLimit)],
+        ] as const
+      ).flatMap(([name, asked]) =>
+        asked && !isPackageAvailable(name) ? [name] : [],
+      ),
+    );
+    warnOfCsrfOption(secConfig.csrf);
+
     // Helmet/security headers
     if (secConfig.headers !== false) {
       const helmetOpts =
@@ -1667,7 +1698,10 @@ export class Middleware implements IMiddleware {
           ? secConfig.rateLimit
           : { windowMs: 60000, max: 100 };
       this.addBuiltInMiddleware("rateLimit", "security", () =>
-        middlewareResolver("rateLimit", rateLimitOpts),
+        middlewareResolver(
+          "rateLimit",
+          this.withProblemAnswer(rateLimitOpts as RateLimitAnswer),
+        ),
       );
     }
 
@@ -1679,6 +1713,26 @@ export class Middleware implements IMiddleware {
     }
 
     this.bufferStartupLog("Security configured");
+  }
+
+  /**
+   * The options of the rate limit, with an answer for a request over it that
+   * follows `setErrorHandler({ problemJson: true })`. The setting is read at
+   * that request, for it may be made after the limit. A `handler` or a
+   * `message` of the application stays the answer.
+   */
+  private withProblemAnswer(options: RateLimitAnswer): RateLimitAnswer {
+    if (options.handler !== undefined || options.message !== undefined) {
+      return options;
+    }
+    return {
+      ...options,
+      // What the package's own handler does, given the options it resolved.
+      handler: (req, res, _next, { statusCode, message }): void => {
+        if (this.problemJson) sendRefusal(req, res, statusCode, message);
+        else res.status(statusCode).send(message);
+      },
+    };
   }
 
   /**
@@ -1817,23 +1871,21 @@ export class Middleware implements IMiddleware {
 
   /**
    * Enhanced file upload handling.
-   * Configures global upload settings and returns upload handlers.
+   * Returns upload handlers, and sets the limits of every `@FileUpload()`.
    *
-   * When called, this stores the configuration globally so that
-   * @FileUpload decorators can use these settings as defaults.
+   * Every option counts for the handlers this returns. For `@FileUpload()` only
+   * the `limits` do: a limit in the decorator wins over the one of the same name
+   * here. `destination` has no effect on `@FileUpload()` in v4; 5.0 will use it.
    *
    * @param config - Upload configuration
    * @returns Upload handler with single, array, fields, any, none methods
    *
    * @example
    * ```typescript
-   * // In app.ts - configure globally
-   * this.Middleware.upload({
-   *   destination: './uploads',
-   *   limits: { fileSize: 10 * 1024 * 1024 }
-   * });
+   * // In app.ts - limits for every upload
+   * this.Middleware.upload({ limits: { fileSize: 10 * 1024 * 1024 } });
    *
-   * // In controller - @FileUpload uses global config
+   * // In controller - a larger file is answered with 400
    * @FileUpload({ fieldName: 'avatar' })
    * uploadAvatar(req: Request) { }
    * ```
@@ -1841,7 +1893,7 @@ export class Middleware implements IMiddleware {
    * @public API
    */
   public upload(config?: UploadConfig): UploadHandler {
-    // Store configuration globally for @FileUpload decorator
+    // @FileUpload() reads the limits from there
     if (config) {
       setGlobalUploadConfig(config);
       this.bufferStartupLog("Upload configured");
@@ -1857,8 +1909,8 @@ export class Middleware implements IMiddleware {
       multerOpts.fileFilter = (_req, file, cb): void => {
         try {
           const result = userFilter(file as unknown as Express.Multer.File);
-          if (result instanceof Promise) {
-            result
+          if (isPromise(result)) {
+            Promise.resolve(result)
               .then((accepted) => cb(null, accepted))
               .catch((err) => cb(err));
           } else {
@@ -1981,6 +2033,10 @@ export class Middleware implements IMiddleware {
 
   /**
    * Apply a preset configuration.
+   *
+   * `parse` and `logger` in the overrides are merged into the preset's. Any
+   * other category replaces it: a `security` object has to repeat what it
+   * keeps, and EXP4010 warns when it does not.
    */
   public applyPreset(
     preset: string,
@@ -2029,6 +2085,17 @@ export class Middleware implements IMiddleware {
       } else {
         this.security(finalConfig.security);
       }
+    }
+
+    // After security(), so that settings it refuses (EXP4005) come first.
+    const base = config.security === true ? "standard" : config.security;
+    const given = overrides?.security;
+    if (base && given && typeof given === "object") {
+      warnOfDroppedSecurity(
+        preset,
+        typeof base === "string" ? this.getSecurityPreset(base) : base,
+        given,
+      );
     }
 
     if (finalConfig.compress) {
@@ -2170,7 +2237,8 @@ export class Middleware implements IMiddleware {
   }
 
   /**
-   * Merge two configs.
+   * Merge two configs. `parse` and `logger` are merged one level deep; the
+   * rest of the override replaces the base.
    */
   private mergeConfigs(
     base: V4MiddlewareConfig,
@@ -2179,7 +2247,6 @@ export class Middleware implements IMiddleware {
     return {
       ...base,
       ...override,
-      // Deep merge for nested objects
       parse:
         override.parse !== undefined
           ? typeof override.parse === "object" && typeof base.parse === "object"

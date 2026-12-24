@@ -7,11 +7,7 @@ import {
 import { Job, Queue, Worker } from "bullmq";
 import IORedis from "ioredis";
 import { randomUUID } from "node:crypto";
-import {
-    EmailJobPayload,
-    EnqueuedJob,
-    ProcessedJob,
-} from "./queue.types";
+import { EmailJobPayload, EnqueuedJob, ProcessedJob } from "./queue.types";
 
 const EMAIL_QUEUE = "email";
 
@@ -41,7 +37,9 @@ export class QueueProvider implements IBootstrap, IShutdown {
         const redisUrl = process.env.REDIS_URL?.trim();
 
         if (!redisUrl) {
-            this.logger.info("REDIS_URL not set; using in-memory queue fallback");
+            this.logger.info(
+                "REDIS_URL not set; using in-memory queue fallback",
+            );
             this.useRedis = false;
             return;
         }
@@ -49,9 +47,12 @@ export class QueueProvider implements IBootstrap, IShutdown {
         try {
             this.redisConnection = new IORedis(redisUrl, {
                 maxRetriesPerRequest: null,
+                lazyConnect: true,
             });
 
-            await this.redisConnection.ping();
+            // Fails at the first refusal. A command would wait for Redis for
+            // ever, because BullMQ needs maxRetriesPerRequest: null.
+            await this.redisConnection.connect();
 
             this.emailQueue = new Queue(EMAIL_QUEUE, {
                 connection: this.redisConnection,
@@ -60,7 +61,10 @@ export class QueueProvider implements IBootstrap, IShutdown {
             this.emailWorker = new Worker(
                 EMAIL_QUEUE,
                 async (job: Job<EmailJobPayload>) => {
-                    await this.processEmailJob(job.id ?? randomUUID(), job.data);
+                    await this.processEmailJob(
+                        job.id ?? randomUUID(),
+                        job.data,
+                    );
                 },
                 { connection: this.redisConnection.duplicate() },
             );
@@ -71,7 +75,8 @@ export class QueueProvider implements IBootstrap, IShutdown {
             this.logger.warn(
                 `Redis unavailable (${error instanceof Error ? error.message : String(error)}); using in-memory queue fallback`,
             );
-            await this.disposeRedis();
+            this.redisConnection?.disconnect();
+            this.redisConnection = null;
             this.useRedis = false;
         }
     }
@@ -101,12 +106,19 @@ export class QueueProvider implements IBootstrap, IShutdown {
     }
 
     async shutdown(signal?: NodeJS.Signals): Promise<void> {
-        this.logger.info(`Shutting down queue provider (${signal ?? "manual"})`);
+        this.logger.info(
+            `Shutting down queue provider (${signal ?? "manual"})`,
+        );
         await this.disposeRedis();
     }
 
-    private async processEmailJob(id: string, payload: EmailJobPayload): Promise<void> {
-        this.logger.info(`Processing email job ${id} for ${payload.to}: ${payload.subject}`);
+    private async processEmailJob(
+        id: string,
+        payload: EmailJobPayload,
+    ): Promise<void> {
+        this.logger.info(
+            `Processing email job ${id} for ${payload.to}: ${payload.subject}`,
+        );
         this.processedJobs.push({
             id,
             name: EMAIL_QUEUE,

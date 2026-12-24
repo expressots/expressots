@@ -74,6 +74,8 @@ export class Project {
 		requireV5(root);
 		const ts = loadTypeScript(root);
 		const { sourceRoot, entryPoint, preview } = readConfig(ts, root);
+		const manifest = join(root, "package.json");
+		if (existsSync(manifest)) readJson(ts, manifest, ts.sys);
 
 		const parsed = readTsconfig(ts, root);
 		const options: TS.CompilerOptions = {
@@ -105,10 +107,22 @@ export class Project {
 		);
 	}
 
-	/** The first place in the sources that is no TypeScript: what follows it is misread. */
-	syntaxError(): { file: string; line: number; message: string } | undefined {
+	/** Where upgrade looks for the application, in words. */
+	lookedIn(): string {
+		const read = this.files.filter((file) => this.isSource(file)).length;
+		const folder = relative(this.root, join(this.root, this.sourceRoot));
+		return `${folder ? `${folder}/` : "the project's folder"} (${read} file${read === 1 ? "" : "s"})`;
+	}
+
+	/**
+	 * The first place in the sources that is no TypeScript: what follows it is
+	 * misread. With `everywhere`, in any file of the project.
+	 */
+	syntaxError(
+		everywhere = false,
+	): { file: string; line: number; message: string } | undefined {
 		for (const file of this.files) {
-			if (!this.isSource(file)) continue;
+			if (!everywhere && !this.isSource(file)) continue;
 			const [found] = this.program.getSyntacticDiagnostics(file);
 			if (!found) continue;
 			return {
@@ -515,6 +529,33 @@ function dependsOn(root: string, name: string): boolean {
 	return dependencies?.[name] !== undefined;
 }
 
+/** `expressots.config.ts:3`, and what TypeScript says of that place. */
+function wrongAt(ts: TypeScript, found: TS.Diagnostic, name: string): string {
+	const line =
+		found.file && found.start !== undefined
+			? `:${found.file.getLineAndCharacterOfPosition(found.start).line + 1}`
+			: "";
+	return `${name}${line} cannot be read: ${ts.flattenDiagnosticMessageText(found.messageText, " ")}`;
+}
+
+/** A file of JSON, or a refusal that names the line. */
+function readJson(
+	ts: TypeScript,
+	file: string,
+	sys: Pick<TS.ParseConfigHost, "readFile">,
+): unknown {
+	const name = file.slice(dirname(file).length + 1);
+	const { config, error } = ts.readConfigFile(file, (one) =>
+		sys.readFile(one),
+	);
+	if (error)
+		throw new UpgradeError(
+			wrongAt(ts, error, name),
+			`Correct ${name}. Then run upgrade again.`,
+		);
+	return config;
+}
+
 /** The project's files and compiler options. `root` is written with `/`. */
 export function readTsconfig(
 	ts: TypeScript,
@@ -527,14 +568,7 @@ export function readTsconfig(
 			"This project has no tsconfig.json, so its files and types cannot be read.",
 			"Add the tsconfig.json of the application template: https://github.com/expressots/expressots/tree/main/templates/application",
 		);
-	const { config, error } = ts.readConfigFile(tsconfig, (file) =>
-		sys.readFile(file),
-	);
-	if (error)
-		throw new UpgradeError(
-			`tsconfig.json cannot be read: ${ts.flattenDiagnosticMessageText(error.messageText, " ")}`,
-			"Correct tsconfig.json.",
-		);
+	const config = readJson(ts, tsconfig, sys);
 	const parsed = ts.parseJsonConfigFileContent(config, sys, root);
 	if (parsed.fileNames.length === 0)
 		throw new UpgradeError(
@@ -611,11 +645,17 @@ function readConfig(
 	root: string,
 ): { sourceRoot: string; entryPoint: string; preview: string } {
 	const file = join(root, "expressots.config.ts");
-	const source = ts.createSourceFile(
-		file,
-		readFileSync(file, "utf8"),
-		ts.ScriptTarget.Latest,
-	);
+	const text = readFileSync(file, "utf8");
+	// Misread, it could name another folder. Only its syntax is looked at.
+	const [wrong] =
+		ts.transpileModule(text, { fileName: file, reportDiagnostics: true })
+			.diagnostics ?? [];
+	if (wrong)
+		throw new UpgradeError(
+			wrongAt(ts, wrong, "expressots.config.ts"),
+			"Correct expressots.config.ts. Then run upgrade again.",
+		);
+	const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
 	const found = { sourceRoot: "src", entryPoint: "main", preview: "" };
 	const visit = (node: TS.Node): void => {
 		if (

@@ -1,6 +1,5 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
@@ -8,31 +7,20 @@ import {
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateAzureDevOps(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"azure",
-		options.strategy,
-		options,
-		generateAzureContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, PIPELINE_FILES.azure),
+		() => generateAzureContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("Azure DevOps", result.source);
-
-	const filePath = path.join(outputDir, "azure-pipelines.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created azure-pipelines.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateAzureContentEmbedded(options: GeneratorOptions): string {
+function generateAzureContent(options: GeneratorOptions): string {
 	const {
 		projectName,
 		nodeVersion,

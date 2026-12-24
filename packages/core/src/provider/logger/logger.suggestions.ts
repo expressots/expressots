@@ -11,6 +11,7 @@
  */
 
 import { isProductionEnvironment } from "../../error/environment.js";
+import { messageOf } from "../../error/problem.js";
 
 /**
  * Route information for suggestions.
@@ -85,9 +86,10 @@ class RouteRegistry {
   private routes: Array<RouteInfo> = [];
 
   /**
-   * Register a route.
+   * Register a route. The case of the method does not matter.
    */
   register(method: string, path: string, fullPath?: string): void {
+    const normalizedMethod = method.toUpperCase();
     // Normalize path
     const normalizedPath = path.replace(/\/$/, "") || "/";
     const normalizedFullPath = fullPath
@@ -96,12 +98,12 @@ class RouteRegistry {
 
     // Check if route already exists
     const exists = this.routes.some(
-      (r) => r.method === method && r.path === normalizedPath,
+      (r) => r.method === normalizedMethod && r.path === normalizedPath,
     );
 
     if (!exists) {
       this.routes.push({
-        method: method.toUpperCase(),
+        method: normalizedMethod,
         path: normalizedPath,
         fullPath: normalizedFullPath || normalizedPath,
       });
@@ -342,9 +344,13 @@ export function getErrorHints(
     return hints;
   }
 
-  const errorMessage = error.message.toLowerCase();
-  const errorName = error.name.toLowerCase();
-  const stack = error.stack?.toLowerCase() || "";
+  // A handler can throw anything: `throw "text"` has no message and no name.
+  const thrown = error as Partial<Record<keyof Error, unknown>> | null;
+  const errorMessage = messageOf(error).toLowerCase();
+  const errorName =
+    typeof thrown?.name === "string" ? thrown.name.toLowerCase() : "";
+  const stack =
+    typeof thrown?.stack === "string" ? thrown.stack.toLowerCase() : "";
 
   // Database connection errors (only if showErrorHints is enabled)
   if (

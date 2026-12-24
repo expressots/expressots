@@ -1,40 +1,26 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
+import { circleCiNodeImage, image } from "../images";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getCiInstallCommand,
 	getLockfileName,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateCircleCI(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	const circleDir = path.join(outputDir, ".circleci");
-	fs.mkdirSync(circleDir, { recursive: true });
-
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"circleci",
-		options.strategy,
-		options,
-		generateCircleCIContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, PIPELINE_FILES.circleci),
+		() => generateCircleCIContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("CircleCI", result.source);
-
-	const filePath = path.join(circleDir, "config.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created .circleci/config.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateCircleCIContentEmbedded(options: GeneratorOptions): string {
+function generateCircleCIContent(options: GeneratorOptions): string {
 	const {
 		nodeVersion,
 		packageManager,
@@ -69,7 +55,7 @@ orbs:
 executors:
   node-executor:
     docker:
-      - image: cimg/node:${nodeVersion}
+      - image: ${circleCiNodeImage(nodeVersion)}
     working_directory: ~/project
 
 commands:
@@ -130,7 +116,7 @@ jobs:
 	) {
 		content += `  security:
     docker:
-      - image: aquasec/trivy:latest
+      - image: ${image("aquasec/trivy")}
     steps:
       - checkout
       - run:
@@ -270,7 +256,7 @@ function generateCircleCIDeployJob(target: string): string {
 		case "kubernetes":
 			return `  deploy:
     docker:
-      - image: bitnami/kubectl:latest
+      - image: ${image("alpine/kubectl")}
     steps:
       - run:
           name: Deploy to Kubernetes

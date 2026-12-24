@@ -5,10 +5,15 @@ import * as path from "node:path";
 import {
   REDACTED,
   isRedacted,
-  isSensitiveBodyKey,
+  nameKind,
   redactBody,
   redactCookies,
   redactHeaders,
+  redactQuery,
+  redactText,
+  redactTypedBody,
+  redactUrl,
+  withoutRedactedParams,
 } from "./redaction.js";
 import { ensureStudioDirIgnored } from "./studio-dir.js";
 
@@ -78,37 +83,384 @@ describe("redactBody", () => {
     expect(body.password).toBe("secret");
   });
 
-  it.each([
-    "password",
-    "newPassword",
-    "current_password",
-    "access_token",
-    "accessToken",
-    "Refresh-Token",
-    "apiKey",
-    "client_secret",
-    "jwt",
-  ])("treats %s as a credential", (key) => {
-    expect(isSensitiveBodyKey(key)).toBe(true);
-  });
-
-  it.each(["email", "tokenCount", "nextPageToken", "passwordHint", "keyboard"])(
-    "leaves %s alone",
-    (key) => {
-      expect(isSensitiveBodyKey(key)).toBe(false);
-    },
-  );
-
-  it("returns non-JSON bodies untouched", () => {
-    expect(redactBody("password=secret")).toBe("password=secret");
+  it("returns bodies without fields untouched", () => {
+    expect(redactBody("The password is wrong")).toBe("The password is wrong");
     expect(redactBody(undefined)).toBeUndefined();
     expect(redactBody(null)).toBeNull();
     const buffer = Buffer.from("x");
     expect(redactBody(buffer)).toBe(buffer);
   });
 
-  it("keeps an absent credential absent", () => {
-    expect(redactBody({ password: null })).toEqual({ password: null });
+  it("keeps an absent or empty credential as it is", () => {
+    const body = { password: null, token: "" };
+    expect(redactBody(body)).toEqual(body);
+  });
+
+  it("reads an instance the way it is stored", () => {
+    class LoginDto {
+      user = "ada";
+      password = "abc";
+      at = new Date(0);
+    }
+    expect(redactBody({ login: new LoginDto() })).toEqual({
+      login: {
+        user: "ada",
+        password: REDACTED,
+        at: "1970-01-01T00:00:00.000Z",
+      },
+    });
+  });
+});
+
+/*
+ * The rule, name by name. "generated" is blanked only when the value looks
+ * generated, "no count" unless it is a number.
+ */
+const NAMES: ReadonlyArray<
+  ["blanked" | "readable" | "generated" | "no count", ReadonlyArray<string>]
+> = [
+  ["blanked", ["Authorization", "Proxy-Authorization"]],
+  ["blanked", ["Cookie", "Set-Cookie", "jwt", "private_key", "passwd", "pwd"]],
+  ["blanked", ["password", "newPassword", "current_password"]],
+  ["blanked", ["password_confirmation", "passwordConfirm"]],
+  ["blanked", ["confirm_password", "password1", "password2", "newPassword2"]],
+  ["blanked", ["passphrase", "passcode"]],
+  ["blanked", ["client_secret", "webhookSecret"]],
+  ["blanked", ["secretKey", "secret_access_key", "ssh_private_key"]],
+  ["blanked", ["apiKey", "X-API-Key", "maps_api_key"]],
+  ["blanked", ["sig", "signature", "X-Amz-Signature", "hmac", "body_hmac"]],
+  ["blanked", ["X-Hub-Signature-256"]],
+  ["blanked", ["otp", "OTP"]],
+  ["blanked", ["token", "access_token", "accessToken", "Refresh-Token"]],
+  ["blanked", ["inviteToken", "verification_token", "deviceToken"]],
+  ["blanked", ["X-Auth-Token", "X-CSRF-Token", "X-XSRF-TOKEN"]],
+  ["blanked", ["X-Amz-Security-Token", "INVITETOKEN", "resettoken"]],
+  // The word before `token` counts, not the letters.
+  ["blanked", ["developerToken", "developer-token", "asyncToken"]],
+  ["blanked", ["nextRefreshToken", "syncAuthToken", "pageAccessToken"]],
+  ["blanked", ["user[password]", "token[]", "auth.token", "amp;token"]],
+  ["blanked", ["tokens[access]", "auth.tokens.refresh"]],
+
+  ["readable", ["pageToken", "page_token", "nextPageToken", "nextpagetoken"]],
+  ["readable", ["next_token", "NextToken", "prevPageToken", "previousToken"]],
+  ["readable", ["cursorToken", "cursor_token", "paginationToken"]],
+  ["readable", ["continuationToken", "NextContinuationToken"]],
+  ["readable", ["syncToken", "nextSyncToken", "NEXT_SYNC_TOKEN"]],
+  ["readable", ["$skiptoken", "$deltatoken"]],
+  ["readable", ["max_tokens", "maxTokens", "totalTokens", "tokenCount"]],
+  ["readable", ["max_token", "costPerToken", "price_per_token"]],
+  ["readable", ["token_type", "tokenizer", "passwordHint", "otpLength"]],
+  ["readable", ["email", "keyboard", "stateId", "postcode", "ticketId"]],
+  ["readable", ["ticket[title]", "state.name"]],
+  ["readable", ["passwordResetRequired", "password_updated_at"]],
+  ["readable", ["passwordStrength", "secretary", "signatureCount"]],
+  ["readable", ["public_key"]],
+
+  ["generated", ["code", "state", "key", "ticket"]],
+  ["generated", ["code[]", "ticket[0]", "oauth.state"]],
+  ["no count", ["tokens", "tokens[]", "auth[tokens]"]],
+];
+
+describe("the names of credentials", () => {
+  const decisions = NAMES.flatMap(([decision, names]) =>
+    names.map((name) => [name, decision] as const),
+  );
+  const generated = "ST-1856339-aA5Yuvrxzpv8Tau1cYQ7";
+
+  it.each(decisions)("%s: %s", (name, decision) => {
+    // The same in all four places, for a word, a generated value, a number.
+    const type = { "content-type": "application/x-www-form-urlencoded" };
+    for (const value of ["abc", generated, "512"]) {
+      const kept =
+        decision === "blanked" ||
+        (decision === "generated" && value === generated) ||
+        (decision === "no count" && value !== "512")
+          ? REDACTED
+          : value;
+      expect(redactHeaders({ [name]: value })).toEqual({ [name]: kept });
+      expect(redactBody({ [name]: value })).toEqual({ [name]: kept });
+      expect(redactQuery({ [name]: value })).toEqual({ [name]: kept });
+      expect(redactUrl(`/r?${name}=${value}`)).toBe(`/r?${name}=${kept}`);
+      expect(redactTypedBody(`${name}=${value}`, type)).toBe(`${name}=${kept}`);
+    }
+  });
+
+  it("keeps amounts, and blanks a credential that is a number", () => {
+    const usage = { max_tokens: 4096, totalTokens: 812, tokenCount: 3 };
+    expect(redactBody({ usage, otp: 123456 })).toEqual({
+      usage,
+      otp: REDACTED,
+    });
+  });
+
+  it("blanks `tokens` as a whole, but for a count", () => {
+    const pair = { access: "abc", refresh: "def" };
+    expect(
+      redactBody([
+        { tokens: pair },
+        { tokens: "abc" },
+        { tokens: ["abc", pair] },
+        { tokens: 512 },
+      ]),
+    ).toEqual([
+      { tokens: REDACTED },
+      { tokens: REDACTED },
+      { tokens: [REDACTED, REDACTED] },
+      { tokens: 512 },
+    ]);
+  });
+
+  it("keeps the text and the fields of a ticket", () => {
+    const body = {
+      ticket: { id: "7d1c2f0e-1111", title: "Printer on floor 3 is broken" },
+      state: "waiting for approval 2 since Monday",
+    };
+    expect(redactBody(body)).toEqual(body);
+    const url = "/t?ticket=Printer+on+floor+3+is+broken";
+    expect(redactUrl(url)).toBe(url);
+  });
+
+  it("takes linear time on a long name", () => {
+    for (const piece of [
+      "a",
+      "A",
+      "aA",
+      "_",
+      "[",
+      "a.",
+      "0",
+      " ",
+      "password1",
+    ]) {
+      const start = performance.now();
+      nameKind(`${piece.repeat(300_000)}token`);
+      nameKind(`${piece.repeat(300_000)}x`);
+      nameKind(`password${piece.repeat(300_000)}x`);
+      // Quadratic time would take minutes.
+      expect(performance.now() - start).toBeLessThan(5000);
+    }
+  }, 60_000);
+});
+
+describe("redactTypedBody", () => {
+  const form = (body: unknown, type = "application/x-www-form-urlencoded") =>
+    redactTypedBody(body, { "Content-Type": type });
+
+  it.each([
+    ["password=abc", "password=[REDACTED]"],
+    ["user=ada&password=abc&page=2", "user=ada&password=[REDACTED]&page=2"],
+    [
+      "user%5Bpassword%5D=abc&a=%C3%A9",
+      "user%5Bpassword%5D=[REDACTED]&a=%C3%A9",
+    ],
+    ["token=a&token=b", "token=[REDACTED]&token=[REDACTED]"],
+    // Not separators in a form, so the whole value goes.
+    ["password=a#b?c=d=e&x=1", "password=[REDACTED]&x=1"],
+    ["note=a#b?c&next=/r?token=abc", "note=a#b?c&next=/r?token=[REDACTED]"],
+    ["password=&user=ada&token", "password=&user=ada&token"],
+    ["", ""],
+  ])("blanks the fields of the form %s", (body, expected) => {
+    expect(form(body)).toBe(expected);
+    expect(form(expected)).toBe(expected);
+  });
+
+  it("goes by the content type, whatever its case and parameters", () => {
+    const type = "Application/X-WWW-Form-Urlencoded; charset=UTF-8";
+    expect(form("password=abc", type)).toBe("password=[REDACTED]");
+    expect(form("password=abc", "text/plain")).toBe("password=abc");
+    expect(redactTypedBody("password=abc", undefined)).toBe("password=abc");
+  });
+
+  it("reads the text fields a parser made of a multipart form", () => {
+    // multer gives an object without a prototype.
+    const fields = Object.assign(Object.create(null) as object, {
+      user: "ada",
+      password: "abc",
+    });
+    expect(form(fields, "multipart/form-data; boundary=x")).toEqual({
+      user: "ada",
+      password: REDACTED,
+    });
+  });
+
+  it("replaces the text of a multipart form as a whole", () => {
+    const text = '--x\r\nContent-Disposition: form-data; name="a"\r\n\r\n1';
+    expect(form(text, "multipart/form-data; boundary=x")).toBe(REDACTED);
+  });
+
+  it("takes linear time on a long form", () => {
+    for (const piece of ["a", "&", "=", "a=", "&a", "%", "#?", "&token=x"]) {
+      const start = performance.now();
+      form(piece.repeat(200_000));
+      // Quadratic time would take minutes.
+      expect(performance.now() - start).toBeLessThan(5000);
+    }
+  }, 60_000);
+});
+
+describe("redactUrl", () => {
+  it.each([
+    ["/reset?token=abc", "/reset?token=[REDACTED]"],
+    ["/r?a=1&token=abc&b=2#top", "/r?a=1&token=[REDACTED]&b=2#top"],
+    ["https://app.test/r?token=abc", "https://app.test/r?token=[REDACTED]"],
+    ["/r?token=a&token=b", "/r?token=[REDACTED]&token=[REDACTED]"],
+    ["/r?token[]=a&token[0]=b", "/r?token[]=[REDACTED]&token[0]=[REDACTED]"],
+    ["/r?user[password]=a=b?c", "/r?user[password]=[REDACTED]"],
+    ["/r?password[a][b]=abc", "/r?password[a][b]=[REDACTED]"],
+    ["/r?user%5Btoken%5D=abc", "/r?user%5Btoken%5D=[REDACTED]"],
+    ["/r?%74oken=abc", "/r?%74oken=[REDACTED]"],
+    ["/r?ACCESS_TOKEN=abc", "/r?ACCESS_TOKEN=[REDACTED]"],
+    ["/r?token=it's%zz", "/r?token=[REDACTED]"],
+    ["/r?%zz=1&token=abc%&%=1&=2", "/r?%zz=1&token=[REDACTED]&%=1&=2"],
+    ["/r#access_token=abc&type=x", "/r#access_token=[REDACTED]&type=x"],
+    [
+      "/f?X-Amz-Signature=ab&sig=ab",
+      "/f?X-Amz-Signature=[REDACTED]&sig=[REDACTED]",
+    ],
+    ["/f?X-Amz-Security-Token=ab", "/f?X-Amz-Security-Token=[REDACTED]"],
+    ["/in?next=/r?token=abc", "/in?next=/r?token=[REDACTED]"],
+    [
+      "/in?next=%2Fr%3Fid%3D1%26token%3Dabc&x=1",
+      "/in?next=%2Fr%3Fid%3D1%26token%3D%5BREDACTED%5D&x=1",
+    ],
+  ])("blanks the values in %s", (url, expected) => {
+    expect(redactUrl(url)).toBe(expected);
+    expect(redactUrl(expected)).toBe(expected);
+  });
+
+  it.each([
+    "/items",
+    "/token=abc/items?page=2",
+    "/items?token",
+    "/items?token=&password=",
+    "/items?q=what+is+a+token%3F&nextPageToken=abc&tokenCount=3",
+    "/items?caf%C3%A9=%C3%A9&bad=%zz&%E0%A4%A=1",
+    "/in?next=%2Fitems%3Fpage%3D2",
+  ])("keeps %s as it is", (url) => {
+    expect(redactUrl(url)).toBe(url);
+  });
+
+  it.each(["code", "state", "key"])(
+    "blanks %s only when its value looks generated",
+    (name) => {
+      expect(redactUrl(`/cb?${name}=4%2F0AbCdEfGhIjKlMnOp`)).toBe(
+        `/cb?${name}=[REDACTED]`,
+      );
+      for (const word of ["DE", "open", "E11000", "home.header.title"]) {
+        expect(redactUrl(`/cb?${name}=${word}`)).toBe(`/cb?${name}=${word}`);
+      }
+    },
+  );
+
+  it("takes linear time, whatever a long query is made of", () => {
+    const pieces = [
+      "a",
+      "&",
+      "?",
+      "&a",
+      "&a=",
+      "?a=",
+      "=",
+      "%3D",
+      "%",
+      "[",
+      "&token=x",
+    ];
+    for (const piece of pieces) {
+      const url = `/r?${piece.repeat(200_000)}`;
+      const start = performance.now();
+      redactUrl(url);
+      redactText(url);
+      // Quadratic time would take minutes.
+      expect(performance.now() - start).toBeLessThan(5000);
+    }
+  }, 60_000);
+});
+
+describe("redactText", () => {
+  it.each([
+    ["GET /r?token=abc 200 3ms", "GET /r?token=[REDACTED] 200 3ms"],
+    ["{ url: '/r?token=abc', id: 1 }", "{ url: '/r?token=[REDACTED]', id: 1 }"],
+    [
+      '<a href="/r?a=1&amp;token=abc">',
+      '<a href="/r?a=1&amp;token=[REDACTED]">',
+    ],
+    ['{\\"url\\":\\"/r?token=abc\\"}', '{\\"url\\":\\"/r?token=[REDACTED]\\"}'],
+  ])("blanks the address in %s", (text, expected) => {
+    expect(redactText(text)).toBe(expected);
+  });
+
+  it("leaves text without an address alone", () => {
+    const text = "Which token? token=abc is not in an address";
+    expect(redactText(text)).toBe(text);
+  });
+});
+
+describe("redactQuery", () => {
+  it("treats strings, arrays and nested objects as the address", () => {
+    const query = {
+      page: "2",
+      token: ["a", "b"],
+      "user[password]": "a",
+      user: { name: "Ada", password: "a", tags: ["x"] },
+      empty: "",
+      password: "",
+      code: ["DE", "4/0AbCdEfGhIjKlMnOp"],
+      next: "/r?token=abc",
+    };
+    expect(redactQuery<unknown>(query)).toEqual({
+      page: "2",
+      token: REDACTED,
+      "user[password]": REDACTED,
+      user: { name: "Ada", password: REDACTED, tags: ["x"] },
+      empty: "",
+      password: "",
+      code: ["DE", REDACTED],
+      next: "/r?token=[REDACTED]",
+    });
+    expect(query.token).toEqual(["a", "b"]);
+  });
+});
+
+describe("addresses in headers and bodies", () => {
+  it("blanks them in any header and keeps the rest", () => {
+    expect(
+      redactHeaders<unknown>({
+        referer: "https://app.test/r?token=it's",
+        Location: "/r?token=abc",
+        link: ["</r?page=2&token=abc>; rel=next"],
+        "content-length": 12,
+        accept: "*/*",
+      }),
+    ).toEqual({
+      referer: "https://app.test/r?token=[REDACTED]",
+      Location: "/r?token=[REDACTED]",
+      link: ["</r?page=2&token=[REDACTED]>; rel=next"],
+      "content-length": 12,
+      accept: "*/*",
+    });
+  });
+
+  it("blanks them in the strings of a body", () => {
+    expect(redactBody({ instance: "/r?token=abc", code: 1 })).toEqual({
+      instance: "/r?token=[REDACTED]",
+      code: 1,
+    });
+    expect(redactBody("Cannot GET /r?token=abc")).toBe(
+      "Cannot GET /r?token=[REDACTED]",
+    );
+  });
+});
+
+describe("withoutRedactedParams", () => {
+  it.each([
+    ["/r?token=[REDACTED]", "/r"],
+    ["/r?a=1&token=[REDACTED]&b=&token=", "/r?a=1&b=&token="],
+    ["/r?token=[REDACTED]#top", "/r#top"],
+    ["/r?a=[REDACTED]x", "/r?a=[REDACTED]x"],
+    ["/r", "/r"],
+  ])("sends %s as %s", (url, expected) => {
+    expect(withoutRedactedParams(url)).toBe(expected);
   });
 });
 

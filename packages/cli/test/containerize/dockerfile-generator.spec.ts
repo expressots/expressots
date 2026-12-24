@@ -2,31 +2,12 @@
  * Dockerfile generator tests.
  *
  * The generator writes files to `process.cwd()`, so each test runs
- * inside an isolated tmp directory. We bypass the remote-template
- * fetch by mocking `template-loader.loadDockerTemplate` to always
- * call the embedded fallback — that way the assertions cover what
- * the CLI emits when offline / when no remote template overrides
- * the local one.
+ * inside an isolated tmp directory.
  */
 
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-
-jest.mock("../../src/containerize/generators/template-loader", () => {
-	const actual = jest.requireActual(
-		"../../src/containerize/generators/template-loader",
-	);
-	return {
-		...actual,
-		loadDockerTemplate: async (
-			_type: string,
-			_vars: unknown,
-			fallback: () => string,
-		) => ({ content: fallback(), source: "embedded" }),
-		logTemplateSource: jest.fn(),
-	};
-});
 
 import {
 	addDockerScripts,
@@ -87,7 +68,7 @@ function makeAnalysis(
 		hasCors: false,
 		estimatedMemory: "256Mi",
 		estimatedCpu: "250m",
-		healthCheckPaths: [],
+		healthCheck: { path: "/health" },
 		port: 3000,
 		hasLocalDependencies: false,
 		localDependencyPaths: [],
@@ -348,7 +329,6 @@ describe("generateDockerfiles — auxiliary outputs", () => {
 			path.join(tmpDir, "docker-setup.js"),
 			"utf-8",
 		);
-		expect(setupScript).toContain("overrides[key] = newPath");
 		expect(setupScript).toContain("pkg.overrides");
 	});
 

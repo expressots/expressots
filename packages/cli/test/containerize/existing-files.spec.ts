@@ -4,16 +4,9 @@
  */
 
 import * as fs from "node:fs";
+import https from "node:https";
 import * as os from "node:os";
 import * as path from "node:path";
-
-jest.mock("../../src/templates", () => ({
-	// No network: the generators use the templates they have.
-	getTemplateManager: () => ({
-		fetchDockerTemplate: () => Promise.reject(new Error("offline")),
-		fetchKubernetesTemplate: () => Promise.reject(new Error("offline")),
-	}),
-}));
 
 jest.mock("../../src/utils/compiler", () => ({
 	__esModule: true,
@@ -141,7 +134,7 @@ describe.each(TARGETS)("containerize %s", (_, options, files) => {
 		expect(all()).toEqual([...files, "package.json"].sort());
 		for (const name of files) expect(output).toContain(`Created ${name}`);
 		expect(output).not.toContain("Kept");
-		expect(output).not.toContain("--force");
+		expect(output).not.toContain("Files were kept");
 	});
 
 	it("keeps every file that exists, and says how to write it again", async () => {
@@ -216,6 +209,66 @@ describe("the files of --env development", () => {
 	});
 });
 
+describe("the files name each other", () => {
+	/** Every Dockerfile that a compose file or a pipeline names. */
+	const named = () =>
+		all()
+			.filter((name) => /compose|\.yml$|Jenkinsfile/.test(name))
+			.flatMap((name) =>
+				[
+					...text(name).matchAll(
+						/(?:dockerfile: |file: |Dockerfile: '\*\*\/|docker build -f |"-f )(Dockerfile[.\w]*)/g,
+					),
+				].map(([, dockerfile]) => [name, dockerfile]),
+			);
+
+	it.each<[string, Partial<Options>, string]>([
+		["docker staging", { environment: "staging" }, "Dockerfile.staging"],
+		[
+			"compose staging",
+			{ target: "compose", environment: "staging" },
+			"Dockerfile.staging",
+		],
+		["docker production", {}, "Dockerfile"],
+	])("%s: each names the Dockerfile that is there", async (_, options, file) => {
+		await containerize({ ...options, includeCi: true, ciPlatform: "all" });
+
+		expect(all().filter((name) => name.startsWith("Dockerfile"))).toEqual([
+			file,
+		]);
+		const names = named();
+		// Compose, six pipelines, and Jenkins builds twice.
+		expect(names).toHaveLength(8);
+		for (const [, dockerfile] of names) expect(dockerfile).toBe(file);
+	});
+
+	it("development: Compose has its own, and the pipelines production's", async () => {
+		await containerize({
+			environment: "development",
+			includeCi: true,
+			ciPlatform: "all",
+		});
+
+		for (const [name, dockerfile] of named())
+			expect(dockerfile).toBe(
+				name.startsWith("docker-compose")
+					? "Dockerfile.development"
+					: "Dockerfile",
+			);
+	});
+});
+
+it("asks the network for no template", async () => {
+	const get = jest.spyOn(https, "get").mockImplementation(() => {
+		throw new Error("offline");
+	});
+
+	await containerize({ includeCi: true });
+	await containerize({ target: "k8s", force: true });
+
+	expect(get).not.toHaveBeenCalled();
+});
+
 describe("a kept file and a new one that belong together", () => {
 	it.each<[string, string, Partial<Options>]>([
 		["Dockerfile", "docker-compose.yml", {}],
@@ -227,6 +280,11 @@ describe("a kept file and a new one that belong together", () => {
 		],
 		["docker-setup.js", "Dockerfile", { skipCompose: true }],
 		["Dockerfile", "k8s/deployment.yaml", { target: "k8s" }],
+		[
+			"Dockerfile.staging",
+			"docker-compose.staging.yml",
+			{ environment: "staging" },
+		],
 		["k8s/deployment.yaml", "k8s/service.yaml", { target: "k8s" }],
 		[
 			"Dockerfile",

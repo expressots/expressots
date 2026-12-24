@@ -21,6 +21,7 @@ import {
   FrameworkError,
   type FrameworkErrorDetails,
 } from "../diagnostics/framework-error.js";
+import { getRouteRegistry } from "../provider/logger/logger.suggestions.js";
 
 /**
  * What stopped a check run.
@@ -46,6 +47,21 @@ export interface CheckFailure {
 }
 
 /**
+ * A route a check run registered.
+ * @public API
+ */
+export interface CheckedRoute {
+  /** In capitals. `ALL` answers every method. */
+  method: string;
+  /** With the global prefix and the version. */
+  path: string;
+  /** The controller, where one is known to declare the route. */
+  controller?: string;
+  /** Its method that answers. */
+  handler?: string;
+}
+
+/**
  * The outcome of a check run.
  * @public API
  */
@@ -60,8 +76,13 @@ export interface CheckResult {
   providers?: number;
   /** Time the run took, in milliseconds. */
   durationMs?: number;
-  /** Development warnings the run printed. They do not fail it. */
+  /**
+   * The run's warnings that have a code: development warnings, and those
+   * logged in every environment (EXP4010 to EXP4013). They do not fail it.
+   */
   warnings?: Array<PrintedDevWarning>;
+  /** The routes registered, in that order, where `EXPRESSOTS_CHECK_ROUTES` is `1`. */
+  served?: Array<CheckedRoute>;
   /** What stopped the run, when `ok` is false. */
   error?: CheckFailure;
 }
@@ -108,6 +129,54 @@ export function describeCheckFailure(error: unknown): CheckFailure {
   };
 }
 
+/** Where the decorators of adapter-express keep the routes of a controller. */
+export const CONTROLLER_KEY = "inversify-express-utils:controller";
+const METHOD_KEY = "inversify-express-utils:controller-method";
+
+interface RouteMetadata {
+  path: string;
+  version?: string | number;
+}
+type MethodMetadata = RouteMetadata & { method: string; key: string };
+
+/**
+ * The routes in the registry, each with the method that declares it. Two
+ * that declare the same one are not told apart: the route has no handler then.
+ */
+function servedRoutes(): Array<CheckedRoute> {
+  const joined = (...parts: Array<string | number | undefined>): string =>
+    parts.join("/").split("/").filter(Boolean).join("/");
+  const controllers = (Reflect.getMetadata(CONTROLLER_KEY, Reflect) ??
+    []) as Array<RouteMetadata & { target: NewableFunction }>;
+  const declared = controllers.flatMap(({ target, path, version }) => {
+    const own = Reflect.getOwnMetadata(METHOD_KEY, target) ?? [];
+    const inherited =
+      Reflect.getMetadata(METHOD_KEY, Object.getPrototypeOf(target)) ?? [];
+    return [...own, ...inherited].map((one: MethodMetadata) => ({
+      method: one.method.toUpperCase(),
+      path: joined(one.version || version, path, one.path),
+      controller: target.name,
+      handler: one.key,
+    }));
+  });
+  return getRouteRegistry()
+    .getAll()
+    .map(({ method, path, fullPath = path }) => {
+      const [first, ...others] = declared.filter(
+        (one) => one.method === method && one.path === joined(path),
+      );
+      return {
+        method,
+        path: fullPath,
+        ...(first &&
+          others.length === 0 && {
+            controller: first.controller,
+            handler: first.handler,
+          }),
+      };
+    });
+}
+
 let reported = false;
 
 /**
@@ -115,7 +184,8 @@ let reported = false;
  * names. Does nothing when the variable is unset. The first outcome
  * recorded is the one kept: a failure is reported where it is caught, and
  * may be caught again further out. The development warnings printed until
- * then are added to it.
+ * then are added to it, and to a passing one the routes registered, when
+ * `EXPRESSOTS_CHECK_ROUTES` is `1`.
  *
  * @param result - The outcome.
  * @public API
@@ -128,9 +198,14 @@ export function reportCheckResult(result: CheckResult): void {
   if (!file) return;
   const warnings = printedDevWarnings();
   try {
+    const isAsked = process.env.EXPRESSOTS_CHECK_ROUTES === "1";
     fs.writeFileSync(
       file,
-      JSON.stringify(warnings.length > 0 ? { ...result, warnings } : result),
+      JSON.stringify({
+        ...result,
+        ...(warnings.length > 0 && { warnings }),
+        ...(result.ok && isAsked && { served: servedRoutes() }),
+      }),
     );
   } catch {
     // Whoever asked for the file finds it missing and says so; the exit

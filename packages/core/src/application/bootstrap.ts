@@ -82,8 +82,8 @@ export interface EnvironmentFileConfig {
    *
    * @default `.env.{currentEnvironment}` (convention-based)
    *
-   * **Runtime behavior:** Only the file for the CURRENT environment (from `currentEnvironment`)
-   * will be loaded at runtime. The mapping allows you to use custom file names.
+   * **Runtime behavior:** The name mapped to `currentEnvironment` replaces `.env.{env}`, the
+   * last of the files loaded: see `currentEnvironment` for the order.
    *
    * **Template creation:** If `autoCreateTemplate: true` and `files` mapping is provided,
    * templates will be created for ALL mapped environments, not just the current one.
@@ -114,6 +114,9 @@ export interface EnvironmentFileConfig {
    * **Behavior:**
    * - `true`: Throws `EnvFileNotFoundError` if file is missing
    * - `false`: Silently skips missing files (logs warning)
+   *
+   * **With `required`:** `validateFile: false` starts without the file when `process.env` has
+   * a value for every `required` variable.
    *
    * @example
    * ```typescript
@@ -183,7 +186,8 @@ export interface EnvironmentFileConfig {
    * **Validation behavior:**
    * - These are **always validated**, even if `validateValues` is `false`
    * - Validated from `process.env` in CI mode
-   * - Validated from .env file in local mode
+   * - Validated from `process.env` in local mode too, after the .env files are loaded: with
+   *   `validateFile: false` it starts without a file when every variable has a value there
    * - When auto-creating templates, these variables are added as empty placeholders
    *
    * @example
@@ -251,17 +255,18 @@ export interface EnvironmentFileConfig {
  * Options for {@link loadEnvSync}.
  *
  * `loadEnvSync()` is the recommended way to populate `process.env` before
- * `bootstrap()` runs. Call it at the top of `src/main.ts` (or your config
- * module) so every subsequent `Env.*` builder, `defineConfig()` call, and
- * DI binding can read the loaded values.
+ * `bootstrap()` runs. Call it in a file of its own, `src/env.ts`, and make
+ * that the first import of `src/main.ts`: every file loaded after it sees the
+ * values, also in a constant at its top. A call below the imports of `main.ts`
+ * runs after those files, which is too late for such a constant.
  *
  * ### File-loading order (last wins)
  *
  * | Step | File | Purpose |
  * |------|------|---------|
  * | 1 | `.env` | Shared defaults (committed) |
- * | 2 | `.env.local` | Local-only overrides (gitignored) |
- * | 3 | `.env.{env}.local` | Per-environment local override |
+ * | 2 | `.env.local` | Local values, `.env.{env}` beats them (gitignored) |
+ * | 3 | `.env.{env}.local` | Local values for one environment, `.env.{env}` beats them |
  * | 4 | `.env.{env}` | Per-environment values (highest priority) |
  *
  * `{env}` is resolved from `process.env.NODE_ENV` (defaults to `"development"`).
@@ -351,16 +356,24 @@ export interface LoadEnvSyncOptions {
  *
  * @example Zero-config (recommended for most apps)
  * ```typescript
- * // src/main.ts
- * import { bootstrap, loadEnvSync } from "@expressots/core";
- * import { App } from "./app";
+ * // src/env.ts
+ * import { loadEnvSync } from "@expressots/core";
  *
  * loadEnvSync();          // .env + .env.development (or .env.production, etc.)
+ * ```
+ * ```typescript
+ * // src/main.ts
+ * import "./env"; // stays first, with the empty line: loads .env before any other file
+ *
+ * import { bootstrap } from "@expressots/core";
+ * import { App } from "./app";
+ *
  * void bootstrap(App);
  * ```
  *
  * @example Custom file mapping
  * ```typescript
+ * // src/env.ts
  * loadEnvSync({
  *   files: {
  *     development: ".env",
@@ -374,10 +387,8 @@ export interface LoadEnvSyncOptions {
  *
  * @example With defineConfig()
  * ```typescript
- * // src/config.ts
- * import { defineConfig, Env, loadEnvSync } from "@expressots/core";
- *
- * loadEnvSync({ files: { production: ".env.prod" } });
+ * // src/config.ts: main.ts imports "./env" first, so the values are loaded
+ * import { defineConfig, Env } from "@expressots/core";
  *
  * export const appConfig = defineConfig({
  *   server: { port: Env.port("PORT", { default: 3000 }) },
@@ -606,11 +617,13 @@ export interface BootstrapOptions {
    *
    * @default process.env.NODE_ENV ?? "development"
    *
-   * **This determines which .env file to load:**
+   * **This determines the `{env}` file to load:**
    * - If `envFileConfig.files` is provided, uses the mapping
    * - Otherwise, uses convention: `.env.{currentEnvironment}`
    *
-   * **Only ONE file is loaded** - the file corresponding to this environment.
+   * Up to four files are loaded, and the last one that sets a variable wins: `.env`,
+   * `.env.local`, `.env.{env}.local`, `.env.{env}`. A value in a file also replaces a
+   * variable already set in the environment, except `NODE_ENV`.
    *
    * @example
    * ```typescript
@@ -792,6 +805,13 @@ function getPlatformHint(platform: string, missing: Array<string>): string {
 }
 
 /**
+ * The way out for an application that has no .env file on purpose.
+ * @private
+ */
+const NO_FILE_HINT =
+  "💡 No file on purpose (container, platform variables)? Set validateFile: false in envFileConfig: `required` is then checked in process.env.";
+
+/**
  * Custom error for missing environment file.
  * @private
  */
@@ -804,6 +824,8 @@ class EnvFileNotFoundError extends Error {
 
 💡 Create ${fileName} with:
 ${template}
+
+${NO_FILE_HINT}
 
 📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
 🔍 Check existing files: ls -la .env*
@@ -848,15 +870,15 @@ ${platformHint}
  * @private
  */
 class EnvValidationError extends Error {
-  constructor(missing: Array<string>, fileName: string) {
+  constructor(missing: Array<string>, fileName: string, fileExists: boolean) {
     super(
       `
 ❌ Environment validation failed
 
-Missing values in ${fileName}:
+Missing values in ${fileExists ? fileName : `process.env (there is no ${fileName})`}:
 ${missing.map((key) => `   • ${key} (required but empty)`).join("\n")}
 
-💡 Add values to ${fileName}:
+💡 ${fileExists ? `Add values to ${fileName}` : `Set them where the application is started, or create ${fileName} with`}:
 ${missing.map((key) => `   ${key}=your-value-here`).join("\n")}
 
 📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
@@ -929,7 +951,7 @@ function validateEnvVariablesFromProcessEnv(required: ReadonlyArray<string>): {
 
 /**
  * Validate environment variables from file.
- * @param fileName - Environment file name
+ * @param fileName - Environment file name (the file exists)
  * @param required - Required variable names (if empty, validates all in file)
  * @returns Validation result
  * @private
@@ -939,10 +961,6 @@ function validateEnvVariablesFromFile(
   required?: ReadonlyArray<string>,
 ): { valid: boolean; missing: Array<string> } {
   const missing: Array<string> = [];
-
-  if (!fs.existsSync(fileName)) {
-    return { valid: false, missing: required ? [...required] : [] };
-  }
 
   try {
     const fileContent = fs.readFileSync(fileName, "utf-8");
@@ -1074,7 +1092,7 @@ async function loadAndValidateEnvironment(
   }
 
   // 🎯 STEP 2: Determine and load the file for the current environment
-  // Only ONE file is loaded at runtime - the file for the current environment
+  // It is loaded last, after the optional files below, so its values win
   const envFileName =
     envFileConfig.files?.[currentEnvironment] ?? `.env.${currentEnvironment}`;
 
@@ -1120,7 +1138,7 @@ async function loadAndValidateEnvironment(
 
       if (missingFiles.length > 1) {
         throw new Error(
-          `❌ Missing required environment files:\n${missingFiles.map((f) => `   • ${f}`).join("\n")}\n\n💡 Create these files or set autoCreateTemplate: true to auto-generate them.\n📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration`,
+          `❌ Missing required environment files:\n${missingFiles.map((f) => `   • ${f}`).join("\n")}\n\n💡 Create these files or set autoCreateTemplate: true to auto-generate them.\n${NO_FILE_HINT}\n📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration`,
         );
       } else {
         throw new EnvFileNotFoundError(envFileName, currentEnvironment);
@@ -1141,12 +1159,17 @@ async function loadAndValidateEnvironment(
     validateValues ||
     (envFileConfig.required && envFileConfig.required.length > 0)
   ) {
-    const validationResult = validateEnvVariablesFromFile(
-      envFileName,
-      envFileConfig.required,
-    );
+    // Without the file (`validateFile: false`), the values come from process.env
+    const fileExists = fs.existsSync(envFileName);
+    const validationResult = fileExists
+      ? validateEnvVariablesFromFile(envFileName, envFileConfig.required)
+      : validateEnvVariablesFromProcessEnv(envFileConfig.required ?? []);
     if (!validationResult.valid) {
-      throw new EnvValidationError(validationResult.missing, envFileName);
+      throw new EnvValidationError(
+        validationResult.missing,
+        envFileName,
+        fileExists,
+      );
     }
   }
 
@@ -1343,10 +1366,11 @@ export async function bootstrap(
  *
  * @example
  * ```typescript
- * import { bootstrap, loadEnvSync } from "@expressots/core";
+ * import "./env"; // optional, first: a file that calls loadEnvSync()
+ *
+ * import { bootstrap } from "@expressots/core";
  * import { App } from "./app";
  *
- * loadEnvSync();           // optional: load .env files first
  * await bootstrap(App);    // starts on PORT from .env or 3000
  * ```
  *

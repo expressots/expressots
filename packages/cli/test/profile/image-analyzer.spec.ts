@@ -14,7 +14,8 @@ const IMAGE = "my app; $(touch injected) & co";
 let root: string;
 let programs: StandIns;
 
-const profile = () => programs.cli(root, "profile", "image", IMAGE).output;
+const profile = (...options: string[]) =>
+	programs.cli(root, "profile", "image", IMAGE, ...options).output;
 
 beforeEach(() => {
 	root = fs.mkdtempSync(path.join(os.tmpdir(), "ex-cli-image-"));
@@ -71,10 +72,64 @@ it("reads the image from docker and its weaknesses from trivy", () => {
 	]);
 });
 
-it("works without trivy", () => {
-	programs.add("docker", `console.log("1024 2026-01-02 linux amd64");`);
+describe("without a scan", () => {
+	beforeEach(() =>
+		programs.add("docker", `console.log("1024 2026-01-02 linux amd64");`),
+	);
+	const FAILS = `if (args[0] === "image") process.exit(1);`;
 
-	expect(profile()).toContain("No vulnerabilities found");
+	it.each([
+		["trivy is not installed", undefined, "trivy.dev"],
+		["trivy fails", FAILS, "trivy failed: trivy exited with code 1"],
+	])("says so when %s", (_, trivy, reason) => {
+		if (trivy) programs.add("trivy", trivy);
+
+		const output = profile();
+
+		expect(output).toContain("was not scanned for vulnerabilities");
+		expect(output).toContain(reason);
+		expect(output).not.toMatch(/✓|No .*vulnerabilities found/);
+	});
+
+	it("has no list of vulnerabilities in JSON, which stands alone", () => {
+		const report = JSON.parse(profile("--format", "json"));
+
+		expect(report).toMatchObject({
+			size: "1 KB",
+			os: "linux",
+			scan: {
+				scanned: false,
+				reason: expect.stringContaining("not installed"),
+				fix: expect.stringContaining("Install trivy"),
+			},
+		});
+		expect(JSON.stringify(report)).not.toContain("vulnerabilities\":");
+	});
+});
+
+it("says that a scan found nothing, and what it looked for", () => {
+	programs.add("docker", `console.log("1024 2026-01-02 linux amd64");`);
+	programs.add("trivy", `if (args[0] === "image") console.log("{}");`);
+
+	expect(profile()).toContain("No high or critical vulnerabilities found");
+	expect(JSON.parse(profile("--format", "json")).scan).toEqual({
+		scanned: true,
+		severities: ["high", "critical"],
+		vulnerabilities: [],
+	});
+});
+
+it("runs no trivy with --include-security=false, and has no size with --include-size=false", () => {
+	programs.add("docker", `console.log("1024 2026-01-02 linux amd64");`);
+	programs.add("trivy", `console.log("{}");`);
+
+	const output = profile("--include-security=false", "--include-size=false");
+
+	expect(output).toContain("OS/Arch: linux/amd64");
+	expect(output).not.toMatch(/vulnerabilit|Size:/i);
+	expect(programs.calls().map(({ program }) => program)).not.toContain(
+		"trivy",
+	);
 });
 
 it("names the image when docker does not know it", () => {

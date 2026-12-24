@@ -270,21 +270,29 @@ describe("operations", () => {
 		).toEqual(json);
 	});
 
-	it("declares 413 on a route with a limit of its own", () => {
-		const document = build(
-			route({ path: "/a", method: "POST", maxBodySize: 1024 }),
-			route({ path: "/b", method: "POST", handler: "b" }),
-		);
-		const responses = (path: string) => document.paths[path].post.responses;
-		expect(responses("/a")[413]).toEqual({
-			$ref: "#/components/responses/PayloadTooLarge",
-		});
-		expect(document.components.responses.PayloadTooLarge.content).toEqual({
+	it("declares 413 where the route reads a body, and nowhere else", () => {
+		const lists413 = (over: Partial<Route>): boolean =>
+			"413" in
+			build(route(over)).paths["/"][(over.method ?? "GET").toLowerCase()]
+				.responses;
+		const body = object({ a: text });
+		for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+			expect([method, lists413({ method })]).toEqual([method, true]);
+			expect(lists413({ method, schemas: { body } })).toBe(true);
+		}
+		expect(lists413({})).toBe(false);
+		expect(lists413({ schemas: { query: body } })).toBe(false);
+		// Workers hand over the body of a GET.
+		expect(lists413({ schemas: { body } })).toBe(true);
+
+		expect(
+			build(route({ method: "POST" })).components.responses
+				.PayloadTooLarge.content,
+		).toEqual({
 			"application/problem+json": {
 				schema: { $ref: "#/components/schemas/Problem" },
 			},
 		});
-		expect(responses("/b")).not.toHaveProperty("413");
 	});
 });
 
@@ -553,6 +561,13 @@ describe("expressots openapi, end to end", () => {
 			"/api/users/{id}",
 		]);
 		expect(written).not.toContain("root-admin");
+		// No route here sets maxBodySize: the limit is the default one.
+		expect(document.paths["/api/users"].post.responses).toHaveProperty(
+			"413",
+		);
+		expect(
+			document.paths["/api/users/{id}"].get.responses,
+		).not.toHaveProperty("413");
 
 		const again = run(["--title", "Users"]);
 		expect(again.status).toBe(0);

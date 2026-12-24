@@ -171,4 +171,19 @@ describe("AppExpress.handleSyncOrAsync()", () => {
 
     expect(resolved).toBe(true);
   });
+
+  it("awaits a hook's result whose promise is another library's", async () => {
+    const appExpress = new AppExpress();
+    const failing = {
+      then: (_: unknown, reject: (error: Error) => void) => reject(new Error("no database")),
+    };
+
+    await expect(
+      (
+        appExpress as unknown as {
+          handleSyncOrAsync: (result: unknown) => Promise<void>;
+        }
+      ).handleSyncOrAsync(failing),
+    ).rejects.toThrow("no database");
+  });
 });

@@ -46,7 +46,8 @@ function collect(
   exception: Error,
   found: Array<IExceptionFilter>,
 ): void {
-  let type: unknown = exception.constructor;
+  // What was thrown can be any value, an object without a class included.
+  let type: unknown = (exception as Error | null | undefined)?.constructor;
   while (type !== Error && isConstructor(type)) {
     append(filters.get(type), found);
     type = Object.getPrototypeOf(type);
@@ -79,6 +80,8 @@ export class ExceptionFilterRegistry {
   private filters: FiltersByType = new Map();
   /** The framework's, asked last. */
   private builtInFilters: FiltersByType = new Map();
+  /** The class each filter was found by. */
+  private classes = new Map<IExceptionFilter, NewableFunction>();
   private initialized = false;
 
   constructor(
@@ -125,6 +128,7 @@ export class ExceptionFilterRegistry {
             }
           }
 
+          this.classes.set(filterInstance, filter);
           const builtIn = Reflect.hasOwnMetadata(FILTER_MARK.builtIn, filter);
           const onRoute = Reflect.hasOwnMetadata(FILTER_MARK.onRoute, filter);
 
@@ -171,6 +175,16 @@ export class ExceptionFilterRegistry {
   }
 
   /**
+   * The class a filter was found by. A `@UseFilters()` makes an instance of
+   * its own, so the class says that both are the same filter. One that was
+   * given to {@link registerFilter} is only itself.
+   * @internal
+   */
+  classOf(filter: IExceptionFilter): NewableFunction | undefined {
+    return this.classes.get(filter);
+  }
+
+  /**
    * Manually register a filter for specific exception types
    * Useful for programmatic registration. It is asked before the
    * framework's filters, on every route.
@@ -192,6 +206,7 @@ export class ExceptionFilterRegistry {
   clear(): void {
     this.filters.clear();
     this.builtInFilters.clear();
+    this.classes.clear();
     this.initialized = false;
   }
 }

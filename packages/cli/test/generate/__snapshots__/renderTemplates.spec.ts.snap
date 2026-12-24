@@ -8,6 +8,19 @@ export class User {}
 "
 `;
 
+exports[`generate templates nonopinionated renders controller.tpl with a method 1`] = `
+"import { controller, Post } from "@expressots/adapter-express";
+
+@controller("/user")
+export class User {
+    @Post("/")
+    execute() {
+        return "Ok";
+    }
+}
+"
+`;
+
 exports[`generate templates nonopinionated renders dto.tpl 1`] = `
 "export interface IUserRequest {}
 
@@ -136,47 +149,20 @@ export class UserEvent {
 `;
 
 exports[`generate templates opinionated renders guard.tpl (v4) 1`] = `
-"import { provide } from "@expressots/core";
-import { Request, Response, NextFunction } from "express";
+"import { type GuardContext, type IGuard, provide } from "@expressots/core";
 
 /**
- * User Guard
- *
- * Usage:
- * @controller("/protected")
- * @Use(UserGuard)
- * export class ProtectedController { }
+ * Attach it with @UseGuards(UserGuard), in an application that calls
+ * setupAuthorizationForExpress() in configureServices().
  */
 @provide(UserGuard)
-export class UserGuard {
-    /**
-     * Check if the request is authorized
-     */
-    canActivate(req: Request, res: Response, next: NextFunction): void {
-        // TODO: Implement authorization logic
-        const isAuthorized = this.checkAuthorization(req);
-
-        if (!isAuthorized) {
-            res.status(401).json({ message: "Unauthorized" });
-            return;
-        }
-
-        next();
-    }
-
-    private checkAuthorization(req: Request): boolean {
-        // Example: Check for authorization header
-        const authHeader = req.headers.authorization;
-
-        if (!authHeader) {
-            return false;
-        }
-
-        // TODO: Validate token/credentials
-        return true;
+export class UserGuard implements IGuard {
+    async canActivate(context: GuardContext): Promise<boolean> {
+        // TODO: it refuses all. Return true for who may pass, as in
+        // context.principal.isInRole("admin").
+        return false;
     }
 }
-
 "
 `;
 

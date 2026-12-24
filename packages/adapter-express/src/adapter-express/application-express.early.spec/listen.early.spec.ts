@@ -217,7 +217,7 @@ describe("AppExpress.listen() method", () => {
         message: expect.stringContaining("Port 3000 is in use by process 4242."),
       });
       await expect(appExpress.listen(3000)).rejects.toThrow(
-        /Fix: stop that process, or start on another port, for example PORT=3001\./,
+        /Fix: stop that process, or start on another port: change PORT in \.env, or set it in the shell when no \.env file has it, for example PORT=3001\./,
       );
     });
 

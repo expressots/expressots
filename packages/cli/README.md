@@ -77,8 +77,9 @@ application to find those.
 warnings that have a code, such as `EXP3001` for `@validatedBody()` without a
 schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
-and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. In a v4 project this needs
-`@expressots/core` 4.6 or later.
+and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4013`, about
+what a v4 application runs without or shares, are always listed. In a v4 project
+this needs `@expressots/core` 4.6 or later.
 
 ### Checking a v5 preview project
 
@@ -96,6 +97,27 @@ another application. Test files and controllers still on v4 are left out. Routes
 that change data and have no guard, in an application with `authenticate`, are
 under `warnings` too, without a code.
 
+### Checking a project on v4 and v5
+
+After `expressots upgrade --write` has moved some modules, v4's application answers
+behind v5's. `expressots check` then checks both halves in one run: v5's from
+`src/app.ts`, and v4's from `src/main.ts`, which stops where it calls
+`getRequestListener()`, before a port opens. A `main.ts` without that call is not
+run, and `check` says that the v4 half is not covered.
+
+The exit code is 1 if either half fails, and the message says which one. With
+`--json`, `ok` is both, the counts are v5's, `v4` has v4's own (`ok`, `controllers`,
+`routes`, `providers`, `warnings`), and `error.half` is `"v4"`, `"v5"` or `"both"`, as
+for a syntax error in a file both load. While `src/app.ts` does not load, v4's half
+cannot be checked: `v4.error.name` is then `NotChecked`.
+
+`expressots inspect` lists v4's routes after v5's; with `--json` they are in
+`v4.routes`, as `{ method, path, controller, handler }`. v5 is asked first: where one of
+its routes takes the requests of a v4 route, `answeredBy` names it. Without `controller`,
+two controllers declare that route. If the v4 half does not start, v5's routes are
+listed, `v4.error` says why, and the exit code is 1. An `@expressots/core` older than the
+CLI does not list v4's routes, and `inspect` says so.
+
 ### Names of generated classes
 
 A class is named after the last word: `expressots g s user-create` writes
@@ -109,6 +131,20 @@ command that works: when `src/health.controller.ts` has `HealthController`,
 `g c health` is refused and names `g controller app/health`. Events and configs keep
 the name you gave, or are refused.
 
+A v4 route is the feature's: `g s user/create post` is `POST /user` and
+`g s user/list get` is `GET /user`. (With `opinionated: false` it is the resource's own
+name, `/create`.) It is taken when another controller answers the same method on the
+same path. The new one then gets the folders and its own name, and says so:
+`g s user/find get` is `GET /user/find`. A controller whose routes cannot be read, or
+that has none yet, takes its whole prefix.
+
+With `opinionated: false`, `g s` and `g c` write the route of the method you give,
+`@Post("/")` with an `execute()` that returns `"Ok"`; the use case and the DTO stay
+apart. Without a method the controller is an empty class.
+
+A v5 route always has both, `/user/create`. One that the project answers already, with
+the same method, is refused, since the application would not start (`EXP1009`).
+
 ### Guidance for AI coding tools
 
 `expressots llms` prints the `llms.txt` of the installed `@expressots/core`
@@ -121,15 +157,63 @@ project it prints the v5 API alone, and names the file that has v4's.
 are missing and leaves those that exist as they are, whatever is in them: Docker,
 Compose, Kubernetes and the pipelines of `--include-ci`. It lists both, and exits
 with 0 also when there was nothing to write. `--force` writes all of them again, and
-your changes in them are lost.
+your changes in them are lost. `expressots cicd` and `expressots migrate`, with
+`init` or `generate`, treat their files in the same way.
+
+`--preset` changes the image of production and staging:
+
+| Preset         | What the image has                                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `standard`     | Two stages, a user without rights, a health check                                                                      |
+| `minimal`      | Node without npm, and dependencies without type declarations and source maps                                           |
+| `secure`       | No npm, and files the app cannot change; Compose and Kubernetes let it write to `/tmp` alone and take its capabilities |
+| `fast-startup` | The dependencies compiled already. It needs Node 22: a project whose `engines.node` allows it (`>=20`) gets that image |
+| `multi-arch`   | ARM64 and x86_64, with the `docker buildx` command it prints; the GitHub pipeline builds both                          |
+| `dev`          | One Debian stage with the build tools                                                                                  |
 
 - With `--env development` it writes the development files alone. The production
   `Dockerfile` comes with them for `kubernetes` and `--include-ci`, which use it.
+- With `--env staging` it writes `Dockerfile.staging`, which its Compose file and the
+  pipelines build.
+- `--include-security-scans=false`, or `--ci-strategy basic`, leaves the scans out of
+  the pipelines.
 - When a file is kept and one that belongs to it is new, such as a compose file and
   its Dockerfile, it says that they may not fit. It merges nothing.
 - A project with local packages (`file:`) gets `docker:setup` in its `package.json`,
   and `docker:build` and `docker:run` when there is a `Dockerfile`. A script that
   exists with another command stays, unless `--force`.
+- The health check asks for the project's own health route, such as
+  `GET /api/health`: `containerize`, `migrate` and `profile optimize` read it, with
+  the global prefix, from the source, and run none of it. When there is none, when it
+  has guards, or when its prefix is worked out at run time, they ask no path and only
+  see whether the port is open. The command says which of the two it wrote.
+- The Compose file asks for each variable that the application needs, as
+  `API_KEY: ${API_KEY:?set API_KEY}`: `docker compose up` stops and names the one that
+  is missing. In development it is `${API_KEY:-}`, and the application says so itself.
+  The command reads the names from the source, and runs none of it: the schema of
+  `defineEnv()` in v5, and `envFileConfig.required` of `bootstrap()` in v4. A value of
+  a `.env` file or a default is never written. What it cannot read, such as a schema
+  that a function makes, it leaves out and names in its output.
+- With a database, the Compose file of production and staging asks for
+  `POSTGRES_PASSWORD`, in the shell or in `.env`, and only the application reaches the
+  database and Redis. The password is a part of `DATABASE_URL`, so use letters and
+  digits only: `openssl rand -hex 24`. Development starts with nothing set, and has
+  their ports on `127.0.0.1`, for tools on the same machine.
+- PostgreSQL keeps the password that its volume was first started with. After you set
+  another one, or write an older file again with `--force`, give it to the database:
+
+  ```bash
+  docker compose up -d db
+  docker compose exec db psql -U postgres -c "ALTER USER postgres PASSWORD 'the new one'"
+  ```
+
+  When a Compose file is kept, the command names the lines that a new one has in
+  another way.
+- In the GitHub pipelines, `cicd`'s too, every action that is not GitHub's own
+  `actions/*` is named by the commit of a released version. In those of the other
+  platforms, Trivy and kubectl are images at a version and its digest; the official
+  images, such as `node`, are at a major version. `cicd validate` checks
+  the files that both commands write, in `--output-dir` when it is given.
 
 ### Development in Docker
 
@@ -142,9 +226,34 @@ Both exit with 1 when Docker is not running. When `Dockerfile.development` or
 lacks, replaces no file, and lists what it created and kept; `container-dev`
 exits with 1 and names the command that creates them.
 
-In a project with local packages (`file:` or `link:`), `dev -c` runs its
-`docker-setup.js` before the first build, which makes `package.docker.json` and
-`.docker-deps`. It runs no script that is a link out of the project's folder.
+In a project with local packages (`file:` or `link:`), `dev -c` and
+`container-dev start -c` run its `docker-setup.js` before every build: with `-b`, the
+first time, and when an image is missing. The script makes `package.docker.json` and
+`.docker-deps`, from tarballs and from folders. They run no script that is a link out
+of the project's folder.
+
+Of a folder it packs the `files` of its `package.json`. Without them, it packs
+everything but `node_modules`, `.env` files and, in a git repository, what git ignores.
+Built files that git ignores stay when `main`, `exports`, `bin` or `types` name one of
+them. The script lists what it left out; a package that needs it names it in `files`.
+
+`expressots dev` runs the project with the `tsx` in its `node_modules`, or the one on
+PATH, and names the command that installs it when there is neither.
+
+### Checking a Dockerfile or an image
+
+`expressots profile container` scores a Dockerfile (`-f`), `report` gives the same as
+`--format json|html` too, to `--output <file>`, `optimize` suggests changes, and
+`image <name>` reads a built image. `--include-security=false` and
+`--include-size=false` leave those findings out, and out of the score; for an image,
+the `trivy` scan and the size. `--severity` is the least severe finding that
+`container` and `report` show.
+
+`image` looks for high and critical vulnerabilities with
+[trivy](https://trivy.dev/docs/latest/getting-started/installation/). Without it, it
+says that the image was not scanned. `--format json` has the same in `scan`:
+`scanned: false` with a `reason`, or `scanned: true` with the `vulnerabilities`. The
+score of `container` and `report` is of the Dockerfile alone, and they say so.
 
 ### OpenAPI
 
@@ -163,8 +272,10 @@ In a v5 preview project the document comes from the application itself
   what JSON Schema cannot say, such as a `refine()`, and the command lists it. The
   checks valibot runs after a `transform()` are not marked.
 - A body with a file (`z.file()`), or a list of them, among its fields is
-  `multipart/form-data`; any other is `application/json`. A route with its own
-  `maxBodySize` lists 413.
+  `multipart/form-data`; any other is `application/json`.
+- Every route that reads a body lists 413: a POST, PUT, PATCH or DELETE, and a GET
+  with a `body` schema. The limit is 1 MiB where you set none. An application with
+  `maxBodySize: 0` has none, and its routes list 413 all the same.
 - `"x-guarded": true` marks a route with guards, `security: []` one open to anyone.
   Role names are never written. The scheme callers sign in with is not known: add
   yours to the document, or to a copy. The drift check ignores it and keeps it;
@@ -190,6 +301,17 @@ wrong, never what is in it. An application that Heroku says has none is deployed
 Every command names the application: on Fly.io the one in `FLY_APP_NAME`, whatever
 `fly.toml` says; on Railway the service named as in `HEROKU_APP_NAME`, and a second
 run in the same folder goes on with it.
+
+`railway.json` and `render.yaml`, from Docker Compose too, start the application with
+the first of these that there is, and the command says which:
+
+1. the `web` process of `Procfile`, when it moves from Heroku;
+2. the `start` script of `package.json`;
+3. `node` and the compiled entry point, such as `node dist/src/main.js`, as the
+   `Dockerfile` does. `expressots build` resolves the path aliases, so it needs no flag.
+
+The build of `render.yaml` installs the development dependencies too, which
+`expressots build` and `tsc` are among: Render sets `NODE_ENV=production` for it.
 
 ### Moving a v4 project to the v5 API
 
@@ -371,8 +493,9 @@ Install the project's packages first: `unresolved-import` blocks every module
 while an import leads nowhere, because `upgrade` reads types to find problems.
 
 Exit status: `0` nothing is left to do by hand, `1` something is blocked, `2`
-the command could not run, as with uncommitted changes, a syntax error or a failing
-`check`.
+the command could not run, as with uncommitted changes, a syntax error (it names the
+file and line), a project in which it finds no module (it says where it looked) or a
+failing `check`.
 With `1`, `--write` may still have moved the modules that were ready: `written`
 lists the files. With `2`, no file has changed.
 

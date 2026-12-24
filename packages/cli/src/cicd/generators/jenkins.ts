@@ -1,37 +1,25 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateJenkinsfile(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"jenkins",
-		options.strategy,
-		options,
-		generateJenkinsContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, PIPELINE_FILES.jenkins),
+		() => generateJenkinsContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("Jenkins", result.source);
-
-	const filePath = path.join(outputDir, "Jenkinsfile");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created Jenkinsfile`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateJenkinsContentEmbedded(options: GeneratorOptions): string {
+function generateJenkinsContent(options: GeneratorOptions): string {
 	const {
 		projectName,
 		nodeVersion,

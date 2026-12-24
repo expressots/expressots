@@ -108,11 +108,12 @@ export function defineController<
         method: route.method,
         path: route.path,
         options: Object.freeze({ ...route.options }),
-        call: (instance: unknown, input: Input) =>
-          (route.handler as (input: Input, deps: unknown) => unknown)(
+        call(instance: unknown, input: Input) {
+          return (route.handler as (input: Input, deps: unknown) => unknown)(
             input,
             instance,
-          ),
+          );
+        },
       }),
   );
   const source = callerLocation();
@@ -125,13 +126,16 @@ export function defineController<
     interceptors: Object.freeze([...(spec.interceptors ?? [])]),
     provider: Object.freeze({
       token: token(name),
-      useFactory: () =>
-        Object.fromEntries(deps.map(([key, dep]) => [key, inject(dep)])),
+      useFactory() {
+        return Object.fromEntries(deps.map(([key, dep]) => [key, inject(dep)]));
+      },
       scope: spec.scope ?? "application",
     }),
     routes: Object.freeze(routes),
     source,
-    check: () => checkNames(spec, SPEC_NAMES, name),
+    check() {
+      checkNames(spec, SPEC_NAMES, name);
+    },
   });
   if (spec.scope === undefined) inferredScope.add(record);
   return record;

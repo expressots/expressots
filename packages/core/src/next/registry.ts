@@ -31,18 +31,6 @@ export const provideScopes = new WeakMap<object, Scope>();
 export const provideAliases = new Map<Token, Class>();
 
 /**
- * The record for a token nobody lists: a class marked with `@provide()` or
- * a sibling, or the class bound to it with `@provide(token)`. This is v4's
- * auto-binding: a provider needs no module to list it.
- */
-export function providedRecord(token: Token): ProviderRecord | undefined {
-  const cls =
-    provideAliases.get(token) ??
-    (provideScopes.has(token) ? (token as Class) : undefined);
-  return cls && providerRecord({ provide: token, useClass: cls });
-}
-
-/**
  * A provider as a module lists it, as a record. A class listed without
  * `@provide()` is provided as `@provide()` would: once per request.
  */
@@ -113,15 +101,14 @@ export function createModule(
   const controllers: Array<ControllerRecord> = [];
   const providers: Array<ProviderRecord> = [];
   const listeners: Array<ListenerRecord> = [];
-  for (const entry of entries) {
-    if (typeof entry === "function") {
-      const record = controllerRecords.get(entry);
-      if (record) controllers.push(record);
-      else providers.push(providerRecord(entry));
-    } else if ("routes" in entry && "prefix" in entry && "provider" in entry)
+  for (const listed of entries) {
+    // A decorated controller is the record its decorator made.
+    const entry = controllerRecords.get(listed) ?? listed;
+    if (typeof entry === "function" || "provide" in entry)
+      providers.push(providerRecord(entry));
+    else if ("routes" in entry && "prefix" in entry && "provider" in entry)
       controllers.push(entry);
     else if ("event" in entry && "call" in entry) listeners.push(entry);
-    else if ("provide" in entry) providers.push(providerRecord(entry));
     else {
       throw new TypeError(
         "createModule() lists controllers, providers, event handlers and on() listeners; this entry is none of them.",
@@ -149,7 +136,7 @@ export function combineModules(
     name: `combineModules(${modules.map((record) => record.name).join(", ")})`,
     controllers: Object.freeze([]),
     providers: Object.freeze([]),
-    imports: Object.freeze([...modules]),
+    imports: Object.freeze(modules),
   });
 }
 
@@ -162,9 +149,6 @@ const OWN_FRAME = /\/core\/(?:src|lib\/\w+)\/next\/(?!.*\.spec\.)/;
 const FRAME =
   /at (?:.+? \((?=.*\)$)|async )?(?:.*:\/\/(?:\/(?=\w:))?)?((?:\w:)?[^:]+):(\d+):/;
 
-/** On Windows a file URL has "/", and a path and `cwd()` have "\". */
-const withSlashes = (text: string): string => text.replace(/\\/g, "/");
-
 /**
  * The file and line that called into this package, from a stack trace
  * taken once, when a class or record is defined. The file is relative to the
@@ -173,8 +157,11 @@ const withSlashes = (text: string): string => text.replace(/\\/g, "/");
  */
 export function callerLocation(): SourceLocation | undefined {
   const { process } = globalThis as { process?: { cwd?: () => string } };
-  const cwd = withSlashes(`${process?.cwd?.()}/`);
-  for (const line of withSlashes(`${new Error().stack}`).split("\n")) {
+  // On Windows a file URL has "/", and a path and `cwd()` have "\".
+  const [cwd, stack] = [`${process?.cwd?.()}/`, `${new Error().stack}`].map(
+    (text) => text.replace(/\\/g, "/"),
+  );
+  for (const line of stack.split("\n")) {
     const [, file, at] = (!OWN_FRAME.test(line) && FRAME.exec(line)) || [];
     if (file)
       return {

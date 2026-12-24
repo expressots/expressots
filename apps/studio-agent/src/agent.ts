@@ -11,6 +11,7 @@
 import { Server as SocketIOServer, type Socket } from "socket.io";
 import { createServer, Server as HttpServer } from "http";
 import { StudioTracer } from "./instrumentation/tracer.js";
+import { openServerSpan, untraced } from "./instrumentation/server-span.js";
 import { RouteScanner } from "./discovery/route-scanner.js";
 import { RequestRecorder } from "./recording/request-recorder.js";
 import {
@@ -33,9 +34,13 @@ import {
 } from "./access/access-policy.js";
 import {
   isRedacted,
-  redactBody,
   redactCookies,
   redactHeaders,
+  redactQuery,
+  redactText,
+  redactTypedBody,
+  redactUrl,
+  withoutRedactedParams,
 } from "./access/redaction.js";
 import * as fs from "node:fs";
 import type { FSWatcher } from "node:fs";
@@ -198,6 +203,8 @@ export class StudioAgent {
   private responseTimes: number[] = [];
   private startTime: number = Date.now();
   private isRunning: boolean = false;
+  /** Set once everything is torn down: requests then pass unrecorded. */
+  private released: boolean = false;
   private srcWatcher: FSWatcher | null = null;
   private rescanTimer: NodeJS.Timeout | null = null;
   /**
@@ -258,7 +265,10 @@ export class StudioAgent {
       );
     }
 
-    this.logCapture = new LogCapture(1000);
+    this.logCapture = new LogCapture(
+      1000,
+      this.config.redactSecrets ? redactText : undefined,
+    );
 
     this.tracer = new StudioTracer(this.config.serviceName);
     this.scanner = new RouteScanner();
@@ -291,12 +301,17 @@ export class StudioAgent {
    * engines. Idempotent: calling it while already running is a no-op.
    *
    * @returns Resolves once the WebSocket server is listening.
+   * @throws When it cannot listen, also not after a few tries: everything
+   *   is released, and the application's requests pass unrecorded. For a
+   *   port that is taken the error has the code `EADDRINUSE`, and prints as
+   *   one line that says what to set.
    */
   async start(): Promise<void> {
     if (this.isRunning) {
       console.warn("StudioAgent is already running");
       return;
     }
+    this.released = false;
 
     // Initialize recorder. Best-effort: request recording is backed by
     // Node's built-in `node:sqlite` (Node >=22.5). On older runtimes the
@@ -311,7 +326,7 @@ export class StudioAgent {
           const cleaned = this.recorder.redactStoredCredentials();
           if (cleaned > 0) {
             console.warn(
-              `[studio-agent] Removed credentials from ${cleaned} previously recorded request/response entries.`,
+              `[studio-agent] Removed credentials from ${cleaned} previously recorded entries.`,
             );
           }
         }
@@ -330,9 +345,19 @@ export class StudioAgent {
       }
     }
 
-    // Start tracer
-    await this.tracer.start((trace) => this.handleTrace(trace));
+    try {
+      // Start tracer
+      await this.tracer.start((trace) => this.handleTrace(trace));
 
+      await untraced(() => this.startServices());
+    } catch (error) {
+      await this.release();
+      throw error;
+    }
+  }
+
+  /** Everything `start()` starts after the tracer. */
+  private async startServices(): Promise<void> {
     // Scan for routes
     await this.scanRoutes();
 
@@ -363,7 +388,7 @@ export class StudioAgent {
       // Each new log line is a potential signal for the posture
       // analyzer (e.g. it may reveal a leaked secret). Cheap to
       // debounce; the engine collapses bursts.
-      this.securityEngine?.scheduleRefresh();
+      untraced(() => this.securityEngine?.scheduleRefresh());
     });
 
     this.startSecurityEngine();
@@ -615,6 +640,12 @@ export class StudioAgent {
     // Mark stopped up-front so concurrent stop() calls bail and the
     // host's shutdown hook isn't held waiting on a duplicate teardown.
     this.isRunning = false;
+    await this.release();
+  }
+
+  /** Give back all that `start()` took, as far as it came. */
+  private async release(): Promise<void> {
+    this.released = true;
 
     await this.shutdownWebSocketServer();
 
@@ -1316,7 +1347,7 @@ export class StudioAgent {
     this.httpServer.on("error", (err) => {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "EADDRINUSE") {
-        // Surfaced so `start()` can retry / degrade gracefully.
+        // `listenWithRetry()` handles it.
         return;
       }
       console.warn(
@@ -1785,10 +1816,9 @@ export class StudioAgent {
    * process before the previous run has released the agent port. We
    * retry a few times with exponential-ish backoff before giving up.
    *
-   * On final failure throws an `Error` whose `.code` is preserved so
-   * the integration layer (`@expressots/adapter-express`) can decide
-   * whether to surface it; today it just logs a warning and the host
-   * app keeps running (Studio is opt-in dev tooling).
+   * On final failure it throws. The integration layer
+   * (`@expressots/adapter-express`, micro's `serve()`) logs the error and
+   * the host app keeps running (Studio is opt-in dev tooling).
    */
   private async listenWithRetry(
     server: HttpServer,
@@ -1805,13 +1835,9 @@ export class StudioAgent {
         return;
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
-        if (code !== "EADDRINUSE" || i === attempts) {
-          throw err;
-        }
+        if (code !== "EADDRINUSE") throw err;
+        if (i === attempts) throw portTaken(host, port);
         // Hot-reload race — port hasn't been released yet. Wait and retry.
-        console.warn(
-          `[studio-agent] Port ${port} busy (attempt ${i}/${attempts}); retrying in ${delay}ms…`,
-        );
         await new Promise<void>((r) => setTimeout(r, delay));
         delay = Math.min(delay * 2, 2000);
       }
@@ -1840,41 +1866,50 @@ export class StudioAgent {
     });
   }
 
+  /** Whether a request that arrives now is recorded. */
+  private isRecording(): boolean {
+    return this.config.enableRecording && !this.released;
+  }
+
   /** Handle incoming trace */
   private handleTrace(trace: TraceInfo): void {
     // When recording is enabled the middleware already updates metrics
     // and endpoint stats for this request; only count here when the
     // middleware path is inactive to avoid double-counting.
-    if (!this.config.enableRecording) {
+    const { rootSpan } = trace;
+    const urlPath = rootSpan.attributes["url.path"];
+    if (
+      !this.config.enableRecording &&
+      rootSpan.kind === "SERVER" &&
+      typeof urlPath === "string"
+    ) {
       this.metrics.requestCount++;
-      this.responseTimes.push(trace.duration);
+      this.responseTimes.push(rootSpan.duration);
 
       if (this.responseTimes.length > 1000) {
         this.responseTimes = this.responseTimes.slice(-1000);
       }
 
-      if (trace.rootSpan.status === "ERROR") {
+      const isError =
+        Number(rootSpan.attributes["http.response.status_code"]) >= 400;
+      if (isError) {
         this.metrics.errorCount++;
       }
 
-      const httpMethod = trace.rootSpan.attributes["http.method"] as string;
-      const httpPath =
-        (trace.rootSpan.attributes["http.target"] as string) ||
-        (trace.rootSpan.attributes["http.route"] as string);
-
-      if (httpMethod && httpPath) {
-        const isError = trace.rootSpan.status === "ERROR";
-        this.updateEndpointStats(
-          httpMethod as HttpMethod,
-          httpPath,
-          trace.duration,
-          isError,
-        );
-      }
+      this.updateEndpointStats(
+        rootSpan.attributes["http.request.method"] as HttpMethod,
+        urlPath,
+        rootSpan.duration,
+        isError,
+      );
     }
 
     if (this.config.enableRecording) {
-      this.recorder.recordTrace(trace.traceId, trace);
+      try {
+        this.recorder.recordTrace(trace.traceId, trace);
+      } catch (error) {
+        console.error("[Studio] Error recording a trace:", error);
+      }
     }
 
     this.broadcast("trace", trace);
@@ -1967,7 +2002,10 @@ export class StudioAgent {
       >;
       const host =
         recordedHeaders["host"] || recordedHeaders["Host"] || "localhost";
-      const recordedUrl = exchange.request.url || exchange.request.path || "/";
+      // A blanked parameter is left out, like a blanked header below.
+      const recordedUrl = withoutRedactedParams(
+        exchange.request.url || exchange.request.path || "/",
+      );
       const targetUrl = /^https?:\/\//i.test(recordedUrl)
         ? recordedUrl
         : `http://${host}${recordedUrl.startsWith("/") ? "" : "/"}${recordedUrl}`;
@@ -1996,13 +2034,15 @@ export class StudioAgent {
       }
 
       const replayStart = Date.now();
-      const response = await fetch(targetUrl, {
-        method: exchange.request.method,
-        headers: replayHeaders,
-        body: exchange.request.body
-          ? JSON.stringify(exchange.request.body)
-          : undefined,
-      });
+      const response = await untraced(() =>
+        fetch(targetUrl, {
+          method: exchange.request.method,
+          headers: replayHeaders,
+          body: exchange.request.body
+            ? JSON.stringify(exchange.request.body)
+            : undefined,
+        }),
+      );
 
       const responseBody = await response.text();
       const replayDuration = Date.now() - replayStart;
@@ -2024,7 +2064,7 @@ export class StudioAgent {
           string,
           string
         >;
-        parsedBody = redactBody(parsedBody);
+        parsedBody = redactTypedBody(parsedBody, replayResponseHeaders);
       }
 
       socket.emit("message", {
@@ -2124,12 +2164,14 @@ export class StudioAgent {
     const start = Date.now();
 
     try {
-      const response = await fetch(target, {
-        method,
-        headers,
-        body: hasBody ? (params?.body ?? undefined) : undefined,
-        signal: controller.signal,
-      });
+      const response = await untraced(() =>
+        fetch(target, {
+          method,
+          headers,
+          body: hasBody ? (params?.body ?? undefined) : undefined,
+          signal: controller.signal,
+        }),
+      );
 
       const responseBody = await response.text();
       reply({
@@ -2192,11 +2234,10 @@ export class StudioAgent {
 
   /** Broadcast message to all connected clients */
   private broadcast<T>(type: string, data: T): void {
-    if (this.io) {
-      this.io.emit(
-        "message",
-        this.createMessage(this.asMessageType(type), data),
-      );
+    const { io } = this;
+    if (io) {
+      const message = this.createMessage(this.asMessageType(type), data);
+      untraced(() => io.emit("message", message));
     }
   }
 
@@ -2429,7 +2470,7 @@ export class StudioAgent {
       redact
         ? (redactHeaders(exchange.headers) as Record<string, string>)
         : exchange.headers,
-      redact ? redactBody(exchange.body) : exchange.body,
+      redact ? redactTypedBody(exchange.body, exchange.headers) : exchange.body,
       duration,
       traceId,
     );
@@ -2464,7 +2505,7 @@ export class StudioAgent {
     // New exchange = potential signal for the posture analyzer
     // (new route, new header pattern, error leakage, …). Cheap
     // to debounce; the engine collapses bursts.
-    this.securityEngine?.scheduleRefresh();
+    untraced(() => this.securityEngine?.scheduleRefresh());
   }
 
   /**
@@ -2472,6 +2513,8 @@ export class StudioAgent {
    * with `@expressots/micro`: wrap its fetch handler, and serve the wrapped
    * one. It works on any server, since it sees only the `Request` and the
    * `Response`.
+   *
+   * Every request also becomes a trace, recorded or not.
    *
    * A JSON, form or text request body up to 1 MiB is read from a copy, so
    * the handler still reads it. A response micro builds from a plain value
@@ -2488,28 +2531,31 @@ export class StudioAgent {
   wrapFetch<Rest extends Array<unknown>>(
     handler: (request: Request, ...rest: Rest) => Promise<Response>,
   ): (request: Request, ...rest: Rest) => Promise<Response> {
-    return async (request, ...rest) => {
-      if (!this.config.enableRecording) return handler(request, ...rest);
-
+    const recorded = async (
+      spanTraceId: string | undefined,
+      url: URL,
+      request: Request,
+      ...rest: Rest
+    ): Promise<Response> => {
       const startTime = Date.now();
-      const url = new URL(request.url);
       const headers: Record<string, string> = {};
       request.headers.forEach((value, name) => {
         headers[name] = value;
       });
+      const redact = this.config.redactSecrets;
+      const search = redact ? redactUrl(url.search) : url.search;
       const query: Record<string, string> = {};
-      url.searchParams.forEach((value, name) => {
+      new URLSearchParams(search).forEach((value, name) => {
         query[name] = name in query ? `${query[name]}, ${value}` : value;
       });
-      const traceId = headers["x-trace-id"] ?? "";
-      const redact = this.config.redactSecrets;
+      const traceId = spanTraceId ?? headers["x-trace-id"] ?? "";
       const cookies = cookiesOf(headers.cookie);
       const requestBody = textOfRequest(request, headers);
 
       const recorded = this.recorder.recordRequest(
         request.method.toUpperCase() as HttpMethod,
         url.pathname,
-        url.pathname + url.search,
+        url.pathname + search,
         redact ? (redactHeaders(headers) as Record<string, string>) : headers,
         query,
         undefined,
@@ -2530,7 +2576,9 @@ export class StudioAgent {
       ): void => {
         try {
           if (bodyOfRequest !== undefined) {
-            recorded.body = redact ? redactBody(bodyOfRequest) : bodyOfRequest;
+            recorded.body = redact
+              ? redactTypedBody(bodyOfRequest, headers)
+              : bodyOfRequest;
             this.recorder.updateRequestBody(recorded.id, recorded.body);
           }
           this.finishExchange({
@@ -2568,9 +2616,7 @@ export class StudioAgent {
 
       const duration = Date.now() - startTime;
       const responseHeaders: Record<string, string> = {};
-      const light = (response as unknown as Record<symbol, unknown>)[
-        MICRO_LIGHT_PARTS
-      ] as [string | null, number, Record<string, string>] | undefined;
+      const light = lightParts(response);
       if (light) {
         // micro's own response to a plain value: read as it is, so the
         // response is written without becoming a Fetch Response.
@@ -2609,15 +2655,34 @@ export class StudioAgent {
       );
       return response;
     };
+
+    return async (request, ...rest) => {
+      const url = new URL(request.url);
+      const span = openServerSpan(request.method, url.pathname);
+      const answer = (): Promise<Response> =>
+        this.isRecording()
+          ? recorded(span?.traceId, url, request, ...rest)
+          : handler(request, ...rest);
+      if (!span) return answer();
+      try {
+        const response = await span.run(answer);
+        span.end(lightParts(response)?.[1] ?? response.status);
+        return response;
+      } catch (error) {
+        span.end(500);
+        throw error;
+      }
+    };
   }
 
   /**
-   * Create the Express middleware that powers request/response recording.
+   * Create the Express middleware that powers tracing and request/response
+   * recording.
    *
    * The middleware records each request and its response into the
    * recorder, updates metrics and endpoint statistics, and runs the
    * downstream handler chain inside the log-capture and DI-resolution
-   * tracking scopes. When recording is disabled it passes through.
+   * tracking scopes. When recording is disabled it only traces.
    *
    * The Studio API Client never calls the app directly from the browser;
    * requests are proxied through the agent (see `proxyApiRequest`), so no
@@ -2636,10 +2701,13 @@ export class StudioAgent {
       query: Record<string, string>;
       body: unknown;
       cookies?: Record<string, string>;
+      baseUrl?: string;
+      route?: { path?: unknown };
     };
     type MiddlewareResponse = {
       end: (...args: unknown[]) => unknown;
-      on: (event: "finish", listener: () => void) => void;
+      on: (event: "finish" | "close", listener: () => void) => void;
+      headersSent?: boolean;
       statusCode: number;
       statusMessage?: string;
       getHeaders: () => Record<string, string | string[] | number | undefined>;
@@ -2674,25 +2742,40 @@ export class StudioAgent {
       res: MiddlewareResponse,
       next: MiddlewareNext,
     ) => {
-      if (!this.config.enableRecording) {
-        return next();
+      const span = openServerSpan(req.method, req.path);
+      if (span) {
+        const { path } = req;
+        res.on("finish", () =>
+          span.end(res.statusCode, matchedRoute(req, path)),
+        );
+        // The client went away: there may be no answer to report.
+        res.on("close", () =>
+          span.end(res.headersSent ? res.statusCode : undefined),
+        );
+      }
+      const proceed = span ? () => span.run(next) : next;
+
+      if (!this.isRecording()) {
+        return proceed();
       }
 
       const startTime = Date.now();
-      const traceId = (req.headers["x-trace-id"] as string) || "";
+      const traceId =
+        span?.traceId ?? ((req.headers["x-trace-id"] as string) || "");
 
       // Record request
       const redact = this.config.redactSecrets;
+      const address = req.originalUrl || req.url;
       const requestHeaders = normalizeHeaders(req.headers);
       const recordedRequest = this.recorder.recordRequest(
         req.method as HttpMethod,
         req.path,
-        req.originalUrl || req.url,
+        redact ? redactUrl(address) : address,
         redact
           ? (redactHeaders(requestHeaders) as Record<string, string>)
           : requestHeaders,
-        req.query || {},
-        redact ? redactBody(req.body) : req.body,
+        redact ? redactQuery(req.query || {}) : req.query || {},
+        redact ? redactTypedBody(req.body, req.headers) : req.body,
         redact ? redactCookies(req.cookies) : req.cookies,
         traceId,
       );
@@ -2736,7 +2819,9 @@ export class StudioAgent {
             recordedRequest.body === undefined &&
             hasRecordableBody(req.body)
           ) {
-            recordedRequest.body = redact ? redactBody(req.body) : req.body;
+            recordedRequest.body = redact
+              ? redactTypedBody(req.body, req.headers)
+              : req.body;
             this.recorder.updateRequestBody(
               recordedRequest.id,
               recordedRequest.body,
@@ -2774,21 +2859,62 @@ export class StudioAgent {
           const { resolved } = this.introspector!.runWithRequest(
             scopedTraceId,
             () => {
-              next();
+              proceed();
               return undefined;
             },
           );
           resolvedRef = resolved;
         });
       } else {
-        runner(() => next());
+        runner(proceed);
       }
     };
   }
 }
 
+/**
+ * Why the agent did not start, for the host's log. The host prints the whole
+ * error, and where in Node it was thrown helps nobody: so it has no stack,
+ * and its code does not show.
+ */
+function portTaken(host: string, port: number): Error {
+  const error = new Error(
+    `Port ${port} on ${host} is taken, probably by the Studio agent of another application. ` +
+      "This application runs on without Studio. To have both, set EXPRESSOTS_STUDIO_PORT, " +
+      "or the Studio port given in the code, to a free port.",
+  );
+  error.stack = error.message;
+  return Object.defineProperty(error, "code", { value: "EADDRINUSE" });
+}
+
 /** micro's light response parts, shared through the global symbol registry. */
 const MICRO_LIGHT_PARTS = Symbol.for("expressots.micro.lightParts");
+
+/** What micro's response to a plain value is made of: body, status, headers. */
+function lightParts(
+  response: Response,
+): [string | null, number, Record<string, string>] | undefined {
+  return (response as unknown as Record<symbol, unknown>)[MICRO_LIGHT_PARTS] as
+    [string | null, number, Record<string, string>] | undefined;
+}
+
+/**
+ * The pattern of the route Express matched, `/users/:id`, or `undefined`.
+ * Express drops the prefix of a mounted router once an error leaves it, so
+ * a pattern with fewer segments than the path is not used.
+ */
+function matchedRoute(
+  req: { baseUrl?: string; route?: { path?: unknown } },
+  path: string,
+): string | undefined {
+  const pattern = req.route?.path;
+  if (typeof pattern !== "string") return undefined;
+  const route =
+    `${req.baseUrl ?? ""}${pattern}`.replace(/(.)\/+$/, "$1") || "/";
+  const segments = (value: string): number =>
+    value.split("/").filter(Boolean).length;
+  return segments(route) === segments(path) ? route : undefined;
+}
 
 /** The largest request or response body {@link StudioAgent.wrapFetch} keeps. */
 const RECORDED_BODY_LIMIT = 1024 * 1024;

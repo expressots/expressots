@@ -156,4 +156,10 @@ describe("CORS credentials", () => {
       /list the allowed origins: .*Code: EXP4005/s,
     );
   });
+
+  it("are refused with a fix that keeps a preset's rate limit", () => {
+    expect(() => withCors({ origin: true, credentials: true })).toThrow(
+      /overrides of a preset.* add rateLimit: \{ windowMs: 60_000, max: 100 \}/,
+    );
+  });
 });

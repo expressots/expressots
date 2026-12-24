@@ -8,7 +8,7 @@
  * it. Everything that answers for the framework builds its body here.
  */
 
-import type { Response } from "express";
+import type { Application, Request, Response } from "express";
 import { AppError, type ProblemDetails } from "./app-error.js";
 import { errorTypeUri, errorTypeUriForStatus } from "./error-type.js";
 
@@ -104,6 +104,8 @@ export interface ProblemOptions {
 }
 
 interface ErrorLike {
+  name?: unknown;
+  type?: unknown;
   message?: unknown;
   stack?: unknown;
   status?: unknown;
@@ -152,10 +154,73 @@ function isMeantForClient(error: unknown, status: number): boolean {
   return carriesStatus && status < 500 && like.expose !== false;
 }
 
-function messageOf(error: unknown): string {
+/**
+ * The message of whatever was thrown: an Error's, or the text itself of a
+ * `throw "text"`. Empty for a value that says nothing.
+ * @internal
+ */
+export function messageOf(error: unknown): string {
   const message = (error as ErrorLike | null)?.message;
   if (typeof message === "string") return message;
   return typeof error === "string" ? error : "";
+}
+
+/**
+ * `String(value)`, for a thrown value that may refuse to become one.
+ * @internal
+ */
+export function textOf(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return `a thrown ${typeof value}`;
+  }
+}
+
+/**
+ * What the client is told when the body parser cannot read a body, by the
+ * `type` of its error. The parser's own messages quote what was sent.
+ */
+const UNREADABLE_BODY = new Map<unknown, string>([
+  [
+    "entity.parse.failed",
+    "The request body could not be parsed. Send a body that is valid for its Content-Type, such as a JSON object or array for application/json.",
+  ],
+  [
+    "charset.unsupported",
+    "The charset in the Content-Type is not supported. Send the body in UTF-8.",
+  ],
+  [
+    "encoding.unsupported",
+    "The Content-Encoding is not supported. Send the body without compression.",
+  ],
+]);
+
+/**
+ * Whether this is the router's error for a path parameter that cannot be
+ * decoded, as in `/users/%zz`. It carries a status, and no `expose`.
+ * @internal
+ */
+export function isUndecodablePath(error: unknown): boolean {
+  const like = (error ?? {}) as ErrorLike;
+  return (
+    like.name === "URIError" &&
+    like.status === 400 &&
+    messageOf(error).startsWith("Failed to decode param")
+  );
+}
+
+/**
+ * What the client is told about a request that could not be read, when the
+ * error's own message quotes a piece of it. `undefined` for any other error.
+ * @internal
+ */
+export function unreadableRequest(error: unknown): string | undefined {
+  if (isUndecodablePath(error)) {
+    return "The path could not be decoded. Percent-encode its parameters as UTF-8, a % as %25.";
+  }
+  if (error instanceof AppError || statusOfError(error) >= 500) return;
+  return UNREADABLE_BODY.get((error as ErrorLike).type);
 }
 
 /**
@@ -165,7 +230,9 @@ function messageOf(error: unknown): string {
  * - `title` is the status's reason phrase, the same for every occurrence.
  * - `detail` is the error's message when it was meant for the client. For
  *   an unexpected error it is a fixed sentence, unless
- *   {@link ProblemOptions.exposeUnexpected} is set.
+ *   {@link ProblemOptions.exposeUnexpected} is set. A body or a path that
+ *   could not be read has a fixed sentence too, and no stack trace: the
+ *   parser's message quotes what was sent.
  * - `errorCode` is the error's own code when it has one, and `EXP2002`
  *   for an unexpected error.
  *
@@ -192,7 +259,8 @@ export function problemFromError(
 ): ProblemDetails {
   const status = statusOfError(error);
   const meantForClient = isMeantForClient(error, status);
-  const message = messageOf(error);
+  const unreadable = unreadableRequest(error);
+  const message = unreadable ?? messageOf(error);
   const appError = error instanceof AppError ? error : undefined;
 
   const problem: ProblemDetails = {
@@ -223,7 +291,7 @@ export function problemFromError(
   if (appError?.validationErrors)
     problem.validationErrors = appError.validationErrors;
 
-  if (options.includeStack) {
+  if (options.includeStack && !unreadable) {
     const stack = (error as ErrorLike | null)?.stack;
     if (typeof stack === "string" && stack.length > 0) {
       problem.stack = stack.split("\n").slice(0, STACK_LINES);
@@ -245,14 +313,37 @@ function frameworkCodeOf(error: unknown): string | undefined {
 }
 
 /**
+ * Set the headers a refusal carries: `Cache-Control: no-store` on a 401 and
+ * a 403, so nothing keeps the answer for the next caller, and the scheme to
+ * sign in with on a 401. A header that is already set stays.
+ *
+ * @param res - The response, before it is sent.
+ * @param status - Its status. Any other than 401 and 403 changes nothing.
+ * @internal
+ */
+export function setRefusalHeaders(res: Response, status: number): void {
+  if (status !== 401 && status !== 403) return;
+  // A response written by hand for a unit test may have no headers.
+  if (res.headersSent || typeof res.setHeader !== "function") return;
+  if (status === 401 && !res.getHeader("WWW-Authenticate")) {
+    res.setHeader("WWW-Authenticate", "Bearer");
+  }
+  if (!res.getHeader("Cache-Control")) {
+    res.setHeader("Cache-Control", "no-store");
+  }
+}
+
+/**
  * Send a problem document: its `status` as the response status, and
- * `application/problem+json` as the media type.
+ * `application/problem+json` as the media type. A 401 and a 403 get the
+ * headers of a refusal, unless the response has them.
  *
  * @param res - The response.
  * @param problem - The document.
  * @public API
  */
 export function sendProblem(res: Response, problem: ProblemDetails): void {
+  setRefusalHeaders(res, problem.status);
   res.status(problem.status).type(PROBLEM_JSON).json(problem);
 }
 
@@ -268,4 +359,61 @@ export function problemInstance(url: string | undefined): string | undefined {
   if (!url) return undefined;
   const end = url.search(/[?#]/);
   return end === -1 ? url : url.slice(0, end);
+}
+
+/**
+ * The Express setting that says whether an application answers errors with
+ * problem documents. A decorator or a middleware made at import finds the
+ * application that handles the request in `req.app`, and asks it.
+ */
+const PROBLEM_JSON_SETTING = "expressots:problem-json";
+
+/**
+ * Note on an application whether it asked for problem documents. A "no" is
+ * noted too: a mounted application would otherwise have its parent's setting.
+ *
+ * @param app - The Express application.
+ * @param enabled - Whether problem documents were asked for.
+ * @internal
+ */
+export function setProblemJson(app: Application, enabled: boolean): void {
+  app.set(PROBLEM_JSON_SETTING, enabled);
+}
+
+/**
+ * Whether the application that handles the request asked for problem
+ * documents with `setErrorHandler({ problemJson: true })`.
+ *
+ * @param req - The request.
+ * @internal
+ */
+export function wantsProblemJson(req: Request): boolean {
+  // A request written by hand for a unit test may have no application.
+  return req.app?.get?.(PROBLEM_JSON_SETTING) === true;
+}
+
+/**
+ * Answer a request the framework refuses with a problem document.
+ *
+ * @param req - The request. Its path becomes `instance`.
+ * @param res - The response.
+ * @param status - An error status.
+ * @param detail - What the client is told.
+ * @param members - Members to add, or to set instead of the status's own.
+ * @param oldMembers - What the answer held before it was a problem document,
+ *   so a client that reads it keeps working in 4.x. 5.0 drops this parameter,
+ *   and with it these members of all refusals.
+ * @internal
+ */
+export function sendRefusal(
+  req: Request,
+  res: Response,
+  status: number,
+  detail: string,
+  members?: Partial<ProblemDetails>,
+  oldMembers?: Record<string, unknown>,
+): void {
+  const instance = problemInstance(req.originalUrl || req.url);
+  const problem = problemFromError(new AppError(detail, status), { instance });
+  sendProblem(res, { ...problem, ...members, ...oldMembers });
 }

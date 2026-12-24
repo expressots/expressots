@@ -77,6 +77,80 @@ describe("RequestRecorder.redactStoredCredentials", () => {
     });
   });
 
+  it("replaces the credentials of stored queries, and those in stored traces", (ctx) => {
+    if (!recorder.isAvailable()) return ctx.skip();
+    const span = {
+      traceId: "t1",
+      spanId: "s1",
+      name: "GET",
+      kind: "SERVER" as const,
+      startTime: 1,
+      endTime: 2,
+      duration: 1,
+      status: "OK" as const,
+      attributes: {
+        "http.target": "/reset?token=SECRET-QUERY",
+        "url.query": "token=SECRET-QUERY",
+        "http.status_code": 200,
+      },
+      events: [],
+    };
+    const { id } = recorder.recordRequest(
+      "GET",
+      "/reset",
+      "/reset?token=SECRET-QUERY&page=2",
+      { referer: "http://app.test/reset?token=SECRET-QUERY" },
+      { token: "SECRET-QUERY", page: "2" },
+      undefined,
+      undefined,
+      "t1",
+    );
+    recorder.recordTrace("t1", {
+      traceId: "t1",
+      rootSpan: span,
+      spans: [span],
+      startTime: 1,
+      endTime: 2,
+      duration: 1,
+    });
+
+    expect(recorder.redactStoredCredentials()).toBe(2);
+    expect(recorder.redactStoredCredentials()).toBe(0);
+
+    const exchange = recorder.getExchange(id);
+    expect(exchange?.request).toMatchObject({
+      url: `/reset?token=${REDACTED}&page=2`,
+      query: { token: REDACTED, page: "2" },
+      headers: { referer: `http://app.test/reset?token=${REDACTED}` },
+    });
+    expect(exchange?.trace?.spans[0].attributes).toEqual({
+      "http.target": "/reset",
+      "http.status_code": 200,
+    });
+    expect(JSON.stringify(exchange)).not.toContain("SECRET-");
+  });
+
+  it("replaces the credentials of stored forms", (ctx) => {
+    if (!recorder.isAvailable()) return ctx.skip();
+    const headers = { "content-type": "application/x-www-form-urlencoded" };
+    const { id } = recorder.recordRequest(
+      "POST",
+      "/login",
+      "/login",
+      headers,
+      {},
+      "user=ada&password=SECRET-FORM",
+    );
+    recorder.recordResponse(id, 200, "OK", headers, "access_token=SECRET-FORM");
+
+    expect(recorder.redactStoredCredentials()).toBe(2);
+    expect(recorder.redactStoredCredentials()).toBe(0);
+
+    const exchange = recorder.getExchange(id);
+    expect(exchange?.request.body).toBe(`user=ada&password=${REDACTED}`);
+    expect(exchange?.response?.body).toBe(`access_token=${REDACTED}`);
+  });
+
   it("changes nothing on a second run", (ctx) => {
     if (!recorder.isAvailable()) return ctx.skip();
     recordUnredacted();
@@ -85,9 +159,22 @@ describe("RequestRecorder.redactStoredCredentials", () => {
     expect(recorder.redactStoredCredentials()).toBe(0);
   });
 
-  it("leaves no trace of the credentials in the database files", (ctx) => {
-    if (!recorder.isAvailable()) return ctx.skip();
-    recordUnredacted();
+  it.each([
+    ["stored", () => undefined],
+    ["deleted since", (id: string) => recorder.deleteExchange(id)],
+    [
+      "deleted since the previous rules",
+      (id: string) => {
+        recorder.deleteExchange(id);
+        const { db } = recorder as unknown as {
+          db: { exec(sql: string): void };
+        };
+        db.exec("PRAGMA user_version = 1");
+      },
+    ],
+  ])("leaves no trace of credentials %s in the database files", (_, then) => {
+    if (!recorder.isAvailable()) return;
+    then(recordUnredacted());
 
     recorder.redactStoredCredentials();
     recorder.close();

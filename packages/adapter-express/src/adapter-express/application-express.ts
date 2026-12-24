@@ -36,6 +36,7 @@ import {
   describeCheckFailure,
   isCheckRun,
   reportCheckResult,
+  warnOfCustomScopes,
 } from "@expressots/core";
 
 /**
@@ -230,11 +231,11 @@ export class AppExpress implements Server.IWebServer {
 
   /**
    * Helper function to handle both sync and async method calls.
-   * If the result is a Promise, awaits it; otherwise returns immediately.
+   * If the result has a `then`, awaits it; otherwise returns immediately.
    * @private
    */
   private async handleSyncOrAsync(result: void | Promise<void>): Promise<void> {
-    if (result instanceof Promise) {
+    if (typeof (result as { then?: unknown } | undefined)?.then === "function") {
       return await result;
     }
   }
@@ -609,6 +610,9 @@ export class AppExpress implements Server.IWebServer {
 
     await this.handleSyncOrAsync(this.configureServices());
 
+    // The application has registered everything it registers.
+    warnOfCustomScopes(this.appContainer.Container);
+
     const sortedMiddlewarePipeline = (this.Middleware as Middleware).getMiddlewarePipeline();
     const pipeline = sortedMiddlewarePipeline.map((entry) => entry.middleware);
 
@@ -859,7 +863,7 @@ export class AppExpress implements Server.IWebServer {
         holders.length > 0 ? ` by process ${holders.join(", ")}` : " by another process";
       throw new FrameworkError(`Port ${this.port} is in use${heldBy}.`, "EXP4001", {
         why: `outside development the framework does not stop another process to take its port, and this is ${this.displayEnvironment}.`,
-        fix: `stop that process, or start on another port, for example PORT=${this.port + 1}.`,
+        fix: `stop that process, or start on another port: change PORT in .env, or set it in the shell when no .env file has it, for example PORT=${this.port + 1}.`,
       });
     }
     if (!portAvailable) {
@@ -2198,7 +2202,7 @@ export class AppExpress implements Server.IWebServer {
   /**
    * Display middleware startup logs after the banner.
    *
-   * Warnings (e.g. missing optional packages like `helmet`) are always surfaced
+   * Warnings (e.g. missing optional packages like `compression`) are always surfaced
    * so the developer can act on them. Informational entries (e.g. "Security
    * configured", "Applied preset: api") are demoted to `debug` since the
    * dashboard already shows the active middleware count; set `LOG_LEVEL=DEBUG`

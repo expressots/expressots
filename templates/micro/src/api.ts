@@ -1,5 +1,10 @@
 import { micro, validateBody } from "@expressots/adapter-express";
+import { loadEnvSync } from "@expressots/core";
 import { z } from "zod";
+
+// Loads `.env` when this file is started, and not when a test imports `app`.
+// Stays above the first line that reads process.env.
+if (require.main === module) loadEnvSync();
 
 /** What POST /echo accepts. */
 const EchoSchema = z.object({

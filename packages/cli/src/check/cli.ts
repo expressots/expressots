@@ -16,6 +16,13 @@ import { existsSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve } from "path";
 import Compiler from "../utils/compiler";
 import { RUNTIMES, RUNTIME_ENV, resolveRuntime } from "../utils/runtime";
+import {
+	bothHalves,
+	findV4Start,
+	isNotChecked,
+	notStarted,
+	ofHalf,
+} from "./both-halves";
 import { runCheck, supportsCheckRuns, type CheckOutcome } from "./run-check";
 import {
 	findControllers,
@@ -83,18 +90,24 @@ export function buildV5LoadCommand(
 		const bunArgs = envFile === ".env" ? [] : envArgs;
 		return { command: "bun", args: [...bunArgs, loader, appFile, mode] };
 	}
-	// The project's own tsx, so a global `expressots` works outside npm
-	// scripts too; else whatever tsx is on PATH.
+	return {
+		command: localTsx(cwd),
+		args: [...envArgs, loader, appFile, mode],
+	};
+}
+
+/**
+ * The project's own tsx, so a global `expressots` works outside npm scripts
+ * too; else whatever tsx is on PATH.
+ */
+function localTsx(cwd: string): string {
 	const local = join(
 		cwd,
 		"node_modules",
 		".bin",
 		process.platform === "win32" ? "tsx.cmd" : "tsx",
 	);
-	return {
-		command: existsSync(local) ? local : "tsx",
-		args: [...envArgs, loader, appFile, mode],
-	};
+	return existsSync(local) ? local : "tsx";
 }
 
 /** The app file to load: `--app`, else `<sourceRoot>/app.ts`. */
@@ -164,6 +177,43 @@ export async function loadV5App(
 }
 
 /**
+ * Load a v5 application and, in a project on both versions, check what is
+ * still on v4 at the same time: from `main.ts`, in the project's root, where
+ * it finds its `.env` as in `dev`.
+ */
+export async function withV4Half(
+	v5Half: Promise<CheckOutcome>,
+	options: { runtime?: string; timeout?: number },
+	/** Whether to ask v4 for its routes, as `inspect` does. */
+	withRoutes = false,
+): Promise<CheckOutcome> {
+	const root = projectRoot(process.cwd()) ?? process.cwd();
+	const { sourceRoot, entryPoint } = await Compiler.loadConfig();
+	const start = findV4Start(root, sourceRoot, entryPoint);
+	const [v5, v4] = await Promise.all([
+		v5Half,
+		start?.isEntry
+			? checkV4(options, {
+					root,
+					sourceRoot,
+					entryPoint,
+					showOutput: false,
+					withRoutes,
+				})
+			: undefined,
+	]);
+	if (v4) return bothHalves(v5, v4);
+	const { notCovered, ...outcome } = v5;
+	const why = notStarted(notCovered, start, `${sourceRoot}/${entryPoint}.ts`);
+	// Which half is a question only where there are two.
+	if (!start && outcome.error) {
+		outcome.error = { ...outcome.error };
+		delete outcome.error.half;
+	}
+	return why ? { ...outcome, notCovered: why } : outcome;
+}
+
+/**
  * Load a v5 application, and compare the controllers it lists with those in
  * the source files: under `sourceRoot`, or beside an app file kept elsewhere.
  */
@@ -226,17 +276,18 @@ const DEFAULT_TIMEOUT_SECONDS = 60;
 
 /**
  * The program and arguments that start the application once, with no
- * watcher: `tsx` for Node, as `dev` uses, or Bun.
+ * watcher: the project's `tsx` for Node, or Bun.
  */
 export function buildCheckCommand(
 	runtime: "node" | "bun",
 	sourceRoot: string,
 	entryPoint: string,
+	cwd: string = process.cwd(),
 ): { command: string; args: Array<string> } {
 	const entry = `./${sourceRoot}/${entryPoint}.ts`;
 	return runtime === "bun"
 		? { command: "bun", args: [entry] }
-		: { command: "tsx", args: [entry] };
+		: { command: localTsx(cwd), args: [entry] };
 }
 
 /** The lines shown to a person for an outcome that did not pass. */
@@ -251,14 +302,31 @@ export function describeFailure(outcome: CheckOutcome): Array<string> {
 }
 
 async function check(options: CheckCommandOptions): Promise<CheckOutcome> {
-	const cwd = process.cwd();
+	const { preview, entryPoint, sourceRoot } = await Compiler.loadConfig();
+	// A v5 project: load the app, and main.ts only for a v4 half.
+	if (preview === "v5") return withV4Half(checkV5(options), options);
+	return checkV4(options, {
+		root: process.cwd(),
+		sourceRoot,
+		entryPoint,
+		// With --json the only thing printed is the result.
+		showOutput: !options.json,
+	});
+}
 
-	// A v5 project: load the app, never main.ts.
-	if ((await Compiler.loadConfig()).preview === "v5") {
-		return checkV5(options);
-	}
-
-	if (!supportsCheckRuns(cwd)) {
+/** Start v4's application as a check run. */
+async function checkV4(
+	options: { runtime?: string; timeout?: number },
+	project: {
+		root: string;
+		sourceRoot: string;
+		entryPoint: string;
+		showOutput: boolean;
+		withRoutes?: boolean;
+	},
+): Promise<CheckOutcome> {
+	const { root, sourceRoot, entryPoint, ...rest } = project;
+	if (!supportsCheckRuns(root)) {
 		return {
 			ok: false,
 			error: {
@@ -271,27 +339,75 @@ async function check(options: CheckCommandOptions): Promise<CheckOutcome> {
 		};
 	}
 
-	const { entryPoint, sourceRoot } = await Compiler.loadConfig();
 	const runtime = resolveRuntime(options.runtime);
 	const { command, args } = buildCheckCommand(
 		runtime,
 		sourceRoot,
 		entryPoint,
+		root,
 	);
 
 	return runCheck({
 		command,
 		args,
-		cwd,
+		cwd: root,
 		timeoutMs: (options.timeout ?? DEFAULT_TIMEOUT_SECONDS) * 1000,
-		// With --json the only thing printed is the result.
-		showOutput: !options.json,
+		...rest,
 	});
+}
+
+/** The line shown to a person when the v4 half passes. */
+function describeV4Pass(outcome: CheckOutcome): string {
+	const count = (n: number | undefined, word: string): string =>
+		`${n ?? 0} ${word}${n === 1 ? "" : "s"}`;
+	return `Check passed in ${outcome.durationMs ?? 0} ms: ${count(outcome.controllers, "controller")}, ${count(outcome.routes, "route")}, ${count(outcome.providers, "provider")}.`;
+}
+
+const printFailure = (lines: ReadonlyArray<string>): void =>
+	lines.forEach((line, i) => console.error(i === 0 ? chalk.red(line) : line));
+
+const printWarnings = (outcome: CheckOutcome): void => {
+	for (const warning of outcome.warnings ?? [])
+		describeWarning(warning).forEach((line, i) =>
+			console.log(i === 0 ? chalk.yellow(line) : line),
+		);
+};
+
+/** Print the outcome of a v5 project, half by half where it has two. */
+function printV5(outcome: CheckOutcome): void {
+	const { v4, error } = outcome;
+	// Its counts are there only when the v5 application was built.
+	const isV5Built = outcome.modules !== undefined;
+	const passed = (line: string, half: "v4" | "v5"): void =>
+		console.log(chalk.green(`\u2714 ${v4 ? ofHalf(line, half) : line}`));
+	if (isV5Built) {
+		passed(describeV5Pass(outcome), "v5");
+		if (outcome.notCovered) console.log(chalk.yellow(outcome.notCovered));
+		printWarnings(outcome);
+	} else {
+		const [first, ...rest] = describeV5Failure(outcome);
+		printFailure([v4 ? ofHalf(first, error?.half) : first, ...rest]);
+		if (outcome.notCovered) console.error(chalk.yellow(outcome.notCovered));
+	}
+	if (!v4) return;
+	if (v4.ok) {
+		passed(describeV4Pass(v4), "v4");
+		printWarnings(v4);
+	} else if (!isV5Built && (error?.half === "v4" || isNotChecked(v4))) {
+		if (error?.half !== "both")
+			console.error(
+				`The ${error?.half === "v4" ? "v5" : "v4"} half was not checked: it loads what failed. Correct that first.`,
+			);
+	} else {
+		const [first, ...rest] = describeFailure(isV5Built ? outcome : v4);
+		printFailure([ofHalf(first, "v4"), ...rest]);
+	}
 }
 
 /** What a passing check says, and what it does not. */
 const COVERAGE = [
 	"Covered: the application is built, so every module, route and dependency resolves.",
+	"In a project on v4 and v5 both halves, and a failure says which one it is in.",
 	"In a v5 preview project also the variables of defineEnv(), and controllers in no module (a warning).",
 	"",
 	"Not covered: no provider's bootstrap() runs, so a wrong secret or an unreachable database passes.",
@@ -346,21 +462,7 @@ export const checkCommand = (): CommandModule<object, CheckCommandOptions> => {
 				process.stdout.write(`${JSON.stringify(outcome)}\n`);
 			} else if (v5) {
 				// v4's framework prints its own outcome; v5's is printed here.
-				if (outcome.ok) {
-					console.log(
-						chalk.green(`\u2714 ${describeV5Pass(outcome)}`),
-					);
-					if (outcome.notCovered)
-						console.log(chalk.yellow(outcome.notCovered));
-					for (const warning of outcome.warnings ?? [])
-						describeWarning(warning).forEach((line, i) =>
-							console.log(i === 0 ? chalk.yellow(line) : line),
-						);
-				} else {
-					describeV5Failure(outcome).forEach((line, i) =>
-						console.error(i === 0 ? chalk.red(line) : line),
-					);
-				}
+				printV5(outcome);
 			} else if (!outcome.ok) {
 				// A failure the framework reported was already printed by
 				// the application itself; anything else is explained here.

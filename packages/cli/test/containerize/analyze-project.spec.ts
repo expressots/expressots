@@ -54,18 +54,19 @@ function writeBaseProject(extra: Record<string, unknown> = {}): void {
 	fs.writeFileSync(
 		path.join(tmpDir, "src", "health.controller.ts"),
 		`
-import { Controller } from "@expressots/core";
-@Controller("/health")
+import { controller, Get } from "@expressots/adapter-express";
+@controller("/health")
 export class HealthController {
-  get() { return "/health"; }
+  @Get("/") get() { return "up"; }
 }
+export const HealthModule = CreateModule([HealthController]);
 `,
 	);
 	fs.writeFileSync(
 		path.join(tmpDir, "src", "main.ts"),
 		`
 import { bootstrap } from "@expressots/core";
-bootstrap({
+bootstrap(App, {
   envFileConfig: {
     skipFileLoading: true,
     files: { development: ".env.development" },
@@ -108,7 +109,7 @@ describe("analyzeProject", () => {
 		expect(analysis.localDependencyPaths).toContain("../packages/local-pkg");
 		expect(analysis.hasNativeDependencies).toBe(true);
 		expect(analysis.controllers.length).toBe(1);
-		expect(analysis.healthCheckPaths).toContain("/health");
+		expect(analysis.healthCheck).toEqual({ path: "/health" });
 		expect(analysis.port).toBe(3000);
 		expect(analysis.bootstrapConfig.skipFileLoading).toBe(true);
 		expect(analysis.bootstrapConfig.requiredVariables).toContain(

@@ -5,6 +5,9 @@ node_modules/
 dist/
 *.tsbuildinfo
 
+# Files the example receives
+uploads/
+
 # Environment files (except examples)
 .env
 .env.local
@@ -31,3 +34,5 @@ coverage/
 # Logs
 *.log
 npm-debug.log*
+# ExpressoTS Studio local state (may contain recorded requests)
+.studio/

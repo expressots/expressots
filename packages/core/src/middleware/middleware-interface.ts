@@ -54,10 +54,14 @@ export interface ErrorHandlerOptions {
    *
    * With it on, every failure the framework answers has one shape: an
    * error a handler throws, an error no exception filter handled, a
-   * request for a route that does not exist, and a request that fails
-   * validation. The document keeps `code` and `error` as extra members,
-   * so a client that reads them keeps working; the media type is what
-   * changes.
+   * request for a route that does not exist, a request that fails
+   * validation (`ValidateDTO` included) or is over the rate limit of
+   * `security()`, an upload `@FileUpload()` refuses, and a format content
+   * negotiation cannot write. The document of an error keeps `code` and
+   * `error` as extra members, so a client that reads them keeps working;
+   * the media type is what changes. An upload, a 406 and `ValidateDTO`
+   * keep their old members in the same way, all but the `errorCode` of
+   * `ValidateDTO`, which is `EXP3003`.
    *
    * It has no effect together with `errorHandler`: a custom handler
    * writes its own response.
@@ -249,6 +253,10 @@ export interface IMiddleware {
    * 🌟 Enhanced file upload handling.
    * Replaces: setupMulter
    *
+   * Every option counts for the handlers this returns. For `@FileUpload()` only
+   * the `limits` do: a limit in the decorator wins over the one of the same name
+   * here. `destination` has no effect on `@FileUpload()` in v4; 5.0 will use it.
+   *
    * @param config - Upload configuration
    * @returns Upload handler with single, array, fields, any, none methods
    *
@@ -386,7 +394,9 @@ export interface IMiddleware {
    * 🌟 Apply a preset configuration (v4 enhanced).
    *
    * @param preset - Preset name (built-in or custom)
-   * @param overrides - Optional overrides for the preset
+   * @param overrides - Optional overrides for the preset. `parse` and `logger`
+   *   are merged into the preset's; any other category replaces it, so a
+   *   `security` object repeats what it keeps (EXP4010 warns when it does not)
    *
    * @example Built-in preset
    * ```typescript
@@ -397,7 +407,10 @@ export interface IMiddleware {
    * ```typescript
    * this.Middleware.usePreset('api', {
    *   logger: { implementation: 'pino' },
-   *   security: { rateLimit: { max: 200 } }
+   *   security: {
+   *     cors: { origin: ['https://app.example.com'] },
+   *     rateLimit: { windowMs: 60_000, max: 200 }
+   *   }
    * });
    * ```
    *
