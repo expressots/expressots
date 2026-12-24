@@ -209,11 +209,11 @@ services.Middleware.add(new AuthMiddleware());
 
 ### Middleware Configuration
 
-Add middleware for specific routes:
+Add middleware for a path and everything below it. The global prefix is put before the path:
 
 ```typescript
 services.Middleware.add({
-  path: "/api",
+  path: "/users",
   middlewares: [authMiddleware, rateLimiter],
 });
 ```

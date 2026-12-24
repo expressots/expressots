@@ -69,7 +69,7 @@ await bootstrap(App); // App extends AppExpress
 
 A framework error or development warning ends with a `Code: EXPnnnn` line, with
 a `Fix:` line above it. Development warnings are off in production and with
-`EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4013 are logged at every start, in
+`EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4014 are logged at every start, in
 every environment, until fixed or marked as meant.
 
 | Code | What happened | Fix |

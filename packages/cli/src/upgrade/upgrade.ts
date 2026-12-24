@@ -1835,15 +1835,23 @@ class Upgrade {
 		{ path }: Opening,
 		moving: ReadonlyArray<Slice>,
 	): Array<Route> {
-		// Express answers a path and all below it.
-		const at = path && joinPath(this.reading.prefix, path);
+		const { prefix } = this.reading;
+		// A path that repeats the prefix is mounted as written too.
+		const at = path
+			? [
+					joinPath(prefix, path),
+					...(startsWithPath(path, prefix) ? [path] : []),
+				]
+			: ["/"];
 		return moving
 			.flatMap(({ routes }) => routes)
-			.filter(
-				(route) =>
-					!at ||
-					overlaps(at, route.path) ||
-					overlaps(joinPath(at, "*rest"), route.path),
+			.filter((route) =>
+				// Express answers a path and all below it.
+				at.some(
+					(one) =>
+						overlaps(one, route.path) ||
+						overlaps(joinPath(one, "*rest"), route.path),
+				),
 			);
 	}
 
@@ -2298,6 +2306,12 @@ function keysWhere<K, V>(
 	test: (value: V) => boolean,
 ): Array<K> {
 	return [...map].filter(([, value]) => test(value)).map(([key]) => key);
+}
+
+/** Whether a path is this one or below it: `/api/x` for `/api`, not `/apiary`. */
+function startsWithPath(path: string, start: string): boolean {
+	const read = (one: string): string => `${joinPath(one)}/`.toLowerCase();
+	return read(path).startsWith(read(start));
 }
 
 /** Whether every path of `other` is one `path` answers: `/users/:id` covers `/users/export`. */

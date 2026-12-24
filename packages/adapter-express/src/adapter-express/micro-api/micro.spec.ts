@@ -63,8 +63,8 @@ describe("micro()", () => {
     expect(hasHello).toBe(true);
   });
 
-  it("supports a global prefix when configured", () => {
-    const prefixed = micro({ showBanner: false, globalPrefix: "/api" });
+  it.each(["/api", "/api/", "api"])("supports the global prefix %s", (globalPrefix) => {
+    const prefixed = micro({ showBanner: false, globalPrefix });
     prefixed.get("/users", () => []);
 
     const stack = getStack(prefixed.getApp());

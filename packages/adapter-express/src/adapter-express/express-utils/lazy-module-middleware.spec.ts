@@ -55,3 +55,32 @@ describe("a lazy module that cannot be loaded", () => {
     expect(onLoadError).toHaveBeenCalledWith("AdminModule", expect.any(Error));
   });
 });
+
+describe("the module of a path", () => {
+  it.each([
+    [undefined, "/admin", ["/admin", "/Admin/users"], ["/administrator", "/"]],
+    ["/", "/admin", ["/admin", "/admin/"], ["/administrator"]],
+    ["/api/", "admin", ["/api/admin", "/api/admin/users"], ["/api/administrator", "/admin"]],
+    ["/api", "/", ["/api", "/api/users"], ["/apiary", "/"]],
+  ])("with the prefix %s and %s", async (globalPrefix, prefix, loads, passes) => {
+    const loader = new LazyModuleLoader();
+    const isLoaded = jest.spyOn(loader, "isLoaded").mockReturnValue(true);
+    const route = { prefix, moduleName: "AdminModule", loaded: false };
+    const middleware = createLazyModuleMiddleware({
+      routes: [route],
+      loader,
+      globalPrefix,
+    });
+    const asked = async (path: string): Promise<boolean> => {
+      isLoaded.mockClear();
+      await middleware({ path } as express.Request, {} as express.Response, () => {});
+      return isLoaded.mock.calls.length > 0;
+    };
+
+    for (const path of passes) expect([path, await asked(path)]).toEqual([path, false]);
+    for (const path of loads) {
+      route.loaded = false;
+      expect([path, await asked(path)]).toEqual([path, true]);
+    }
+  });
+});
