@@ -8,6 +8,7 @@ import type { Class, Classes } from "./classes";
 import { InterceptorSetup } from "./interceptor-setup";
 import { type Project, UNKNOWN } from "./project";
 import { type CallerReading, readGuard } from "./signed-in";
+import type { TypeScript } from "./typescript";
 
 export interface GuardUse {
 	/** The decorator that names it. */
@@ -20,7 +21,11 @@ export interface GuardUse {
 	named?: TS.Expression;
 	class?: Class;
 	priority: number;
+	unclear?: Unclear;
 }
+
+/** What gives a class a priority the code does not tell: a field or an accessor, or the options of its decorator. */
+type Unclear = "field" | "decorator";
 
 export interface InterceptorUse {
 	named: TS.Expression;
@@ -28,6 +33,7 @@ export interface InterceptorUse {
 	priority: number;
 	/** v4 counts the priority of the decorator in one case and not in another. */
 	depends?: "call" | "list";
+	unclear?: Unclear;
 }
 
 /** What v4 sorts a guard or an interceptor without a priority as. */
@@ -52,15 +58,9 @@ export class Chain {
 		];
 	}
 
-	/**
-	 * The guard v4 asks before it asks who the caller is: an anonymous one
-	 * it refuses gets 403 there. v5 always answers 401.
-	 */
-	beforeCaller(owner: Class, member: TS.Node): GuardUse | undefined {
-		const [first] = [...this.listed(owner), ...this.listed(member)].sort(
-			byPriority,
-		);
-		return first?.kind === "auth" ? undefined : first;
+	/** The guards of a route as v4 runs them: it sorts the controller's and the route's together. */
+	asked(targets: ReadonlyArray<TS.Node>): Array<GuardUse> {
+		return targets.flatMap((one) => this.listed(one)).sort(byPriority);
 	}
 
 	private listed(target: TS.Node): Array<GuardUse> {
@@ -69,7 +69,7 @@ export class Chain {
 		const add = (
 			arg: TS.Expression,
 			at: TS.Decorator,
-			priority?: number,
+			isCombined = false,
 		): void => {
 			const named = p.classOf(arg);
 			if (named) {
@@ -79,7 +79,9 @@ export class Chain {
 					args: [],
 					named: arg,
 					class: named,
-					priority: priority ?? this.guardPriority(named),
+					...(isCombined
+						? { priority: V4_PRIORITY }
+						: this.guardPriority(named)),
 				});
 				return;
 			}
@@ -87,7 +89,7 @@ export class Chain {
 			const call = p.v4Call(arg);
 			// A combination runs its guards one after another, in one place.
 			if (call === "combineGuards")
-				for (const one of args) add(one, at, V4_PRIORITY);
+				for (const one of args) add(one, at, true);
 			else if (call === "RequireAuth" || call === "RequireRole")
 				found.push({
 					at,
@@ -175,30 +177,52 @@ export class Chain {
 		return this.p.v4(target, ...names).reverse();
 	}
 
-	/** `@Guard()` sets a priority over the field, also when it names none. */
-	private guardPriority(node: Class): number {
+	/**
+	 * v4 makes a guard and then writes the number of `@Guard()` into it, 100
+	 * where that names none. Only what the class does after that counts more.
+	 */
+	private guardPriority(node: Class): Pick<GuardUse, "priority" | "unclear"> {
 		const [guard] = this.p.v4(node, "Guard");
-		return guard
-			? (priorityOf(this.p.literal(guard.args[0])) ?? V4_PRIORITY)
-			: (this.fieldPriority(node) ?? V4_PRIORITY);
+		if (!guard) return known(this.priorityField(node), "field");
+		if (
+			[node, ...this.classes.bases(node)].some(
+				(owner) => this.setsPriority(owner) === "later",
+			)
+		)
+			return { priority: V4_PRIORITY, unclear: "field" };
+		return known(this.optionsPriority(guard.args[0]), "decorator");
 	}
 
 	/** What v4 sorts an interceptor as: its field, or what the decorator says where that counts. */
 	private sortedAs(
 		node: Class,
-	): Pick<InterceptorUse, "priority" | "depends"> {
-		const field = this.interceptorField(node);
-		if (typeof field === "number") return { priority: field };
+	): Pick<InterceptorUse, "priority" | "depends" | "unclear"> {
+		const field = this.priorityField(node);
+		if (field !== undefined) return known(field, "field");
 		const [interceptor] = this.p.v4(node, "Interceptor");
-		const priority =
-			interceptor && priorityOf(this.p.literal(interceptor.args[0]));
-		if (priority === undefined || priority === V4_PRIORITY)
-			return { priority: V4_PRIORITY };
+		const sorted = known(
+			interceptor && this.optionsPriority(interceptor.args[0]),
+			"decorator",
+		);
+		if (sorted.priority === V4_PRIORITY && !sorted.unclear) return sorted;
+		// Where v4 does not count it, it changes no order.
 		const counts = this.decoratorCounts(node);
-		if (counts === "yes") return { priority };
+		if (counts === "yes") return sorted;
 		return counts === "no"
 			? { priority: V4_PRIORITY }
-			: { priority, depends: counts };
+			: { ...sorted, depends: counts };
+	}
+
+	/** The number in `{ priority: 5 }`: `UNKNOWN` where the code does not tell it. */
+	private optionsPriority(options: TS.Expression | undefined): Priority {
+		const value = this.p.literal(options);
+		if (value === UNKNOWN) return UNKNOWN;
+		const { priority } = (value ?? {}) as { priority?: unknown };
+		return priority === undefined || priority === null
+			? undefined
+			: typeof priority === "number"
+				? priority
+				: UNKNOWN;
 	}
 
 	/** See `interceptor-setup.ts`. */
@@ -207,67 +231,66 @@ export class Chain {
 	}
 
 	/**
-	 * The `priority` an interceptor has as an object, its own or a base's:
-	 * `UNKNOWN` where it is no number in the code.
+	 * The `priority` a guard or an interceptor has as an object, its own or a
+	 * base's: `UNKNOWN` where it is no number in the code.
 	 */
-	interceptorField(node: Class): number | undefined | typeof UNKNOWN {
-		const { p } = this;
-		const { ts } = p;
+	private priorityField(node: Class): Priority {
+		const { ts } = this.p;
 		let isDeclared = false;
-		const seen = new Set<Class>();
-		let next: Class | undefined = node;
-		while (next && !seen.has(next)) {
-			const owner: Class = next;
-			seen.add(owner);
-			next = this.classes.baseOf(owner);
-			let isSet = false;
-			p.walk(owner, (child) => {
-				isSet ||=
-					(ts.isPropertyAccessExpression(child) &&
-						child.expression.kind === ts.SyntaxKind.ThisKeyword &&
-						child.name.text === "priority" &&
-						ts.isBinaryExpression(child.parent) &&
-						child.parent.left === child &&
-						child.parent.operatorToken.kind ===
-							ts.SyntaxKind.EqualsToken) ||
-					(ts.isParameterPropertyDeclaration(child, child.parent) &&
-						child.name.getText() === "priority") ||
-					(ts.isAccessor(child) &&
-						child.name.getText() === "priority");
-				return !isSet;
-			});
-			if (isSet) return UNKNOWN;
-			const field = this.priorityField(owner);
-			if (
-				!field ||
-				field.modifiers?.some(
-					({ kind }) => kind === ts.SyntaxKind.StaticKeyword,
-				)
-			)
-				continue;
+		for (const owner of [node, ...this.classes.bases(node)]) {
+			if (this.setsPriority(owner)) return UNKNOWN;
+			const field = owner.members.find(
+				(member): member is TS.PropertyDeclaration =>
+					ts.isPropertyDeclaration(member) &&
+					member.name.getText() === "priority" &&
+					!member.modifiers?.some(
+						({ kind }) => kind === ts.SyntaxKind.StaticKeyword,
+					),
+			);
+			if (!field) continue;
 			if (!field.initializer) {
 				isDeclared = true;
 				continue;
 			}
-			const value = p.literal(field.initializer);
+			const value = this.p.literal(field.initializer);
 			// Declared again without a value: the target decides if that empties it.
 			return typeof value === "number" && !isDeclared ? value : UNKNOWN;
 		}
 		return undefined;
 	}
 
-	private fieldPriority(node: Class): number | undefined {
-		const value = this.p.literal(this.priorityField(node)?.initializer);
-		return typeof value === "number" ? value : undefined;
-	}
-
-	priorityField(node: Class): TS.PropertyDeclaration | undefined {
-		const { ts } = this.p;
-		return node.members.find(
-			(member): member is TS.PropertyDeclaration =>
-				ts.isPropertyDeclaration(member) &&
-				member.name.getText() === "priority",
-		);
+	/**
+	 * Whether a class gives its `priority` in code: while it is made, or
+	 * after that too, by an accessor or in a method.
+	 */
+	private setsPriority(owner: Class): "made" | "later" | undefined {
+		const { p } = this;
+		const { ts } = p;
+		let found: "made" | "later" | undefined;
+		p.walk(owner, (child) => {
+			if (ts.isAccessor(child) && child.name.getText() === "priority")
+				found = "later";
+			else if (
+				ts.isParameterPropertyDeclaration(child, child.parent) &&
+				child.name.getText() === "priority"
+			)
+				found ??= "made";
+			else if (
+				ts.isPropertyAccessExpression(child) &&
+				child.expression.kind === ts.SyntaxKind.ThisKeyword &&
+				child.name.text === "priority" &&
+				isWritten(ts, child)
+			) {
+				let around: TS.Node = child.parent;
+				while (around !== owner && !ts.isFunctionLike(around))
+					around = around.parent;
+				if (around === owner || ts.isConstructorDeclaration(around))
+					found ??= "made";
+				else found = "later";
+			}
+			return found !== "later";
+		});
+		return found;
 	}
 
 	/** What a guard does with an anonymous caller, where it asks `isAuthenticated()` itself. */
@@ -310,7 +333,28 @@ export class Chain {
 const byPriority = (a: { priority: number }, b: { priority: number }): number =>
 	a.priority - b.priority;
 
-function priorityOf(options: unknown): number | undefined {
-	const value = (options as { priority?: unknown } | undefined)?.priority;
-	return typeof value === "number" ? value : undefined;
+/** A priority as the code tells it. Without one it is v4's own. */
+type Priority = number | undefined | typeof UNKNOWN;
+
+function known(
+	priority: Priority,
+	by: Unclear,
+): { priority: number; unclear?: Unclear } {
+	return priority === UNKNOWN
+		? { priority: V4_PRIORITY, unclear: by }
+		: { priority: priority ?? V4_PRIORITY };
+}
+
+/** `this.priority = 5`, `+= 5`, `++`. */
+function isWritten(ts: TypeScript, node: TS.Expression): boolean {
+	const { parent } = node;
+	const { SyntaxKind } = ts;
+	return ts.isBinaryExpression(parent)
+		? parent.left === node &&
+				parent.operatorToken.kind >= SyntaxKind.FirstAssignment &&
+				parent.operatorToken.kind <= SyntaxKind.LastAssignment
+		: (ts.isPrefixUnaryExpression(parent) ||
+				ts.isPostfixUnaryExpression(parent)) &&
+				(parent.operator === SyntaxKind.PlusPlusToken ||
+					parent.operator === SyntaxKind.MinusMinusToken);
 }

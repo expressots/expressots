@@ -378,7 +378,7 @@ class Upgrade {
 
 	/** Findings for a module, or for all of them (`"*"`). */
 	private reporter(module: string | undefined, slice?: Slice): Report {
-		return (level, rule, at, message, fix) => {
+		return (level, rule, at, message, fix, about) => {
 			this.findings.push({
 				level,
 				rule,
@@ -389,6 +389,7 @@ class Upgrade {
 					level === "blocked" && !fix.includes("run upgrade again")
 						? `${fix} ${AGAIN}`
 						: fix,
+				...(about ? { about } : {}),
 			});
 			if (level !== "blocked") return;
 			if (slice) slice.blocked = true;
@@ -697,8 +698,8 @@ class Upgrade {
 					? ` ${NO_CALLER}`
 					: "") +
 				" upgrade finds it and passes it to createApp(). Let it inject no v4 class with constructor parameters: until that class moves this is a type error, so write a copy without them, marked @provideSingleton() of v5.",
+			who,
 		);
-		this.findings[this.findings.length - 1].about = who;
 	}
 
 	// ── Settling ───────────────────────────────────────────────────────

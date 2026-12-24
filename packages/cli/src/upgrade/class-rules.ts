@@ -4,7 +4,7 @@
  */
 
 import type TS from "typescript";
-import { Chain } from "./chain";
+import { Chain, type GuardUse, type InterceptorUse } from "./chain";
 import type { Class, Classes, Token } from "./classes";
 import { keeps } from "./classes";
 import { handlersIn, keptOnRoute, slug, whyAuth } from "./express";
@@ -30,6 +30,8 @@ export type Report = (
 	at: TS.Node | { file: string; line: number },
 	message: string,
 	fix: string,
+	/** How the message starts, where findings that go on alike are told together. */
+	about?: string,
 ) => void;
 
 export interface Route {
@@ -196,7 +198,8 @@ export class ClassRules {
 			routes.push(...this.otherRoutes(node, member, prefix));
 			if (served.length === 0) continue;
 			this.wrapped(node, member, handler, told, report);
-			this.refusal(node, member, told, report);
+			this.guardOrder(node, member, handler, told, report);
+			this.behindGuards(node, member, served[0].node, report);
 			const value = member.parameters.find((one) =>
 				p
 					.v4(one, "query")
@@ -1280,6 +1283,127 @@ export class ClassRules {
 			this.interceptorList(args, report);
 	}
 
+	/**
+	 * The guards of a route: v4 sorts the controller's and the route's
+	 * together by priority. v5 asks for the caller, then runs the
+	 * controller's, then the route's, as they are written.
+	 */
+	private guardOrder(
+		owner: Class,
+		member: TS.MethodDeclaration,
+		handler: string,
+		told: Set<TS.Node>,
+		report: Report,
+	): void {
+		const { p, chain } = this;
+		const asked = chain.asked(this.targets(owner, member));
+		if (this.unclear(asked, "Guard", handler, told, report)) return;
+		this.refusal(owner, member, told, report);
+		const outer = chain.guards(owner);
+		const inverted = chain
+			.guards(member)
+			.filter(({ kind }) => kind === "class")
+			.flatMap((one) => {
+				const behind = outer.find(
+					(other) =>
+						other.kind !== "auth" && other.priority > one.priority,
+				);
+				return behind &&
+					!outer.some((other) => other.class === one.class)
+					? [{ one, behind }]
+					: [];
+			});
+		for (const { one, behind } of inverted) {
+			if (told.has(one.named!)) continue;
+			told.add(one.named!);
+			const other = behind.class
+				? p.name(behind.class)
+				: "the role guard";
+			report(
+				"changed",
+				"guard-status",
+				one.at!,
+				`${p.name(one.class!)} (priority ${one.priority}) ran before ${other} (${behind.priority}) of the controller. v5 asks the controller's guards first: the same callers get in, and ${p.name(one.class!)} no longer sees those ${other} refuses.`,
+				"If it has to see them, for a log or a count, put both guards on the route: @UseGuards() keeps the order of the priorities there.",
+			);
+		}
+	}
+
+	/**
+	 * Say which priorities the code does not tell, where another guard or
+	 * interceptor is there to run before or after. Once for a controller.
+	 */
+	private unclear(
+		uses: ReadonlyArray<GuardUse | InterceptorUse>,
+		decorator: "Guard" | "Interceptor",
+		handler: string,
+		told: Set<TS.Node>,
+		report: Report,
+	): boolean {
+		const { p } = this;
+		const found = uses.filter(
+			(one) =>
+				one.unclear && uses.some((other) => other.class !== one.class),
+		);
+		for (const { class: node, unclear } of found) {
+			if (told.has(node!)) continue;
+			told.add(node!);
+			const name = p.name(node!);
+			const isDecorated = p.v4(node!, decorator).length > 0;
+			report(
+				"blocked",
+				"unknown-code",
+				node!,
+				unclear === "decorator"
+					? `The priority in @${decorator}() of ${name} is not a number in the code, so its order on ${handler} is not known.`
+					: `The \`priority\` of ${name} is not a number in the code, so its order on ${handler} is not known.`,
+				unclear === "decorator"
+					? `Write the number there, as in @${decorator}({ priority: 10 }).`
+					: decorator === "Guard" && isDecorated
+						? "Write the number v4 sorts it by in the decorator, as in @Guard({ priority: 10 }), and take away what sets it in the class."
+						: "Write the number in the field, as in priority = 10. Nothing else may set it.",
+			);
+		}
+		return found.length > 0;
+	}
+
+	/**
+	 * v4 runs the interceptors around the guards, v5 behind them. The message
+	 * names no route, so the report says it once for all of them.
+	 */
+	private behindGuards(
+		owner: Class,
+		member: TS.MethodDeclaration,
+		at: TS.Node,
+		report: Report,
+	): void {
+		const { p, chain } = this;
+		const uses = [
+			...chain.interceptors(owner),
+			...chain.interceptors(member),
+		];
+		if (
+			uses.length === 0 ||
+			chain.asked(this.targets(owner, member)).length === 0
+		)
+			return;
+		const names = (some: typeof uses): string =>
+			[...new Set(some.map((one) => p.name(one.class)))].join(", ");
+		const refusing = uses.filter((one) => {
+			const method = this.classes.method(one.class, "intercept");
+			return method?.body && readIntercept(p, method).refuses;
+		});
+		const about = names(uses);
+		report(
+			"changed",
+			"express-interceptor",
+			at,
+			`${about} ran before the guards in v4. v5 runs the guards first, so an interceptor no longer sees the callers they refuse: its log or count misses them.${refusing.length > 0 ? " Where it throws before next.handle(), these callers get the guard's 401 or 403 instead of its error." : ""}`,
+			"If they have to be seen, do it in a middleware, which v5 runs before the guards: middleware: [count] in the route's options, or in createApp() for every route.",
+			about,
+		);
+	}
+
 	/** A route whose first guard is not the one that asks for a caller. */
 	private refusal(
 		owner: Class,
@@ -1288,9 +1412,17 @@ export class ClassRules {
 		report: Report,
 	): void {
 		const { p, chain } = this;
-		const first = chain.beforeCaller(owner, member);
-		if (!first?.at || told.has(first.at)) return;
+		const asked = chain.asked([owner, member]);
+		const [first] = asked;
+		if (!first?.at || first.kind === "auth" || told.has(first.at)) return;
 		told.add(first.at);
+		// Those v5 asks after it knows who is calling.
+		const auth = asked.findIndex(({ kind }) => kind === "auth");
+		const late = new Set(
+			asked
+				.slice(0, Math.max(auth, 0))
+				.flatMap((one) => (one.class ? [p.name(one.class)] : [])),
+		);
 		const reader = [owner, member]
 			.flatMap((target) => chain.guards(target))
 			.find(
@@ -1303,7 +1435,7 @@ export class ClassRules {
 			"changed",
 			"guard-status",
 			first.at,
-			`An anonymous caller refused here got 403 and will get 401.${reader ? ` ${p.name(reader.class!)} reads the caller, so it will refuse every anonymous one.` : ""}`,
+			`An anonymous caller refused here got 403 and will get 401.${late.size > 0 ? ` v5 asks who is calling first, so ${[...late].join(" and ")} no longer ${late.size > 1 ? "see" : "sees"} a caller who is not signed in.` : ""}${reader ? ` ${p.name(reader.class!)} reads the caller, so it will refuse every anonymous one.` : ""}`,
 			`To answer 401 already in v4, write @RequireAuthentication() below it${first.priority < 100 ? ` and take the priority ${first.priority} away` : ""}: the lowest guard runs first.`,
 		);
 	}
@@ -1327,17 +1459,7 @@ export class ClassRules {
 		const at = (own[0] ?? outer[0])?.named;
 		if (all.length < 2 || told.has(at)) return;
 		told.add(at);
-		const unknown = all.find(
-			(one) => chain.interceptorField(one.class) === UNKNOWN,
-		);
-		if (unknown)
-			return report(
-				"blocked",
-				"unknown-code",
-				unknown.class,
-				`The \`priority\` of ${p.name(unknown.class)} is not a number in the code, so its order on ${handler} is not known.`,
-				"Write the number in the field, as in priority = 10.",
-			);
+		if (this.unclear(all, "Interceptor", handler, told, report)) return;
 		const [order, other] = chain.orders(owner, member);
 		if (other) {
 			const list = (uses: typeof order): string =>
@@ -1428,7 +1550,6 @@ export class ClassRules {
 					? `Write canActivate(context: GuardContext), and return true or false. ${fix}`
 					: "Write canActivate(context: GuardContext) in the class itself.",
 			);
-		this.annotationPriority(node, "Guard", report);
 		if (this.classes.method(node, "check"))
 			report(
 				"blocked",
@@ -1591,9 +1712,6 @@ export class ClassRules {
 				`${name} is used as an interceptor and has no intercept() of its own.`,
 				"Write intercept(context, next) in the class itself.",
 			);
-		// Where v4 does not count it, it changes no order.
-		if (this.chain.decoratorCounts(node) !== "no")
-			this.annotationPriority(node, "Interceptor", report);
 		const [context, next] = method.parameters;
 		const read = context && this.uses(context, method)[0];
 		const other =
@@ -1643,31 +1761,6 @@ export class ClassRules {
 				`${name}.intercept catches errors. v4 never gave it the handler's; v5 will, so what it does with an error runs for those too. The caller gets the same answer.`,
 				"Check that it may run for every error of a handler: a log or a count gets more entries.",
 			);
-	}
-
-	/** `@Guard({ priority: 5 })`: v5 has no priorities, so the order is written out. */
-	private annotationPriority(
-		node: Class,
-		decorator: string,
-		report: Report,
-	): void {
-		for (const { args, node: at } of this.p.v4(node, decorator)) {
-			const options = this.p.literal(args[0]);
-			if (options === undefined) continue;
-			if (
-				typeof options === "object" &&
-				options !== null &&
-				!Object.values(options).includes(UNKNOWN)
-			)
-				continue;
-			report(
-				"blocked",
-				"unknown-code",
-				at,
-				`The options of @${decorator}() on ${this.p.name(node)} are not written in the code, so its order is not known.`,
-				`Write the priority out, as in @${decorator}({ priority: 10 }).`,
-			);
-		}
 	}
 
 	// ── Providers, injection and lifetimes ─────────────────────────────

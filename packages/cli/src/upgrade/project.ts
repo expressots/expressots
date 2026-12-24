@@ -481,6 +481,12 @@ export class Project {
 		node = this.valueOf(node);
 		if (ts.isStringLiteralLike(node)) return node.text;
 		if (ts.isNumericLiteral(node)) return Number(node.text);
+		if (
+			ts.isPrefixUnaryExpression(node) &&
+			node.operator === ts.SyntaxKind.MinusToken &&
+			ts.isNumericLiteral(node.operand)
+		)
+			return -Number(node.operand.text);
 		if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
 		if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
 		if (node.kind === ts.SyntaxKind.NullKeyword) return null;
