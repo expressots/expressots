@@ -13,6 +13,8 @@ sed -i.bak "s|^DB_PASSWORD=.*|DB_PASSWORD=$(openssl rand -hex 24)|" .env && rm .
 docker compose up -d
 ```
 
+Postgres and Redis listen on this machine only (`127.0.0.1`).
+
 Run the API locally against the compose services:
 
 ```bash
@@ -28,12 +30,13 @@ curl http://localhost:3000/api/health
 
 ## Docker image
 
-Build and run the API container:
+With the compose services up, build the image and run the API container on their network, where Postgres is reached by its service name:
 
 ```bash
 docker build -t expressots-docker-compose .
 docker run --rm -p 3000:3000 \
-  -e DB_HOST=host.docker.internal \
+  --network expressots-docker-compose \
+  -e DB_HOST=postgres \
   -e DB_PORT=5432 \
   -e DB_NAME=expressots \
   -e DB_USER=postgres \
@@ -41,13 +44,11 @@ docker run --rm -p 3000:3000 \
   expressots-docker-compose
 ```
 
-On Linux you may need `--add-host=host.docker.internal:host-gateway`.
-
 ## Environment
 
 | Variable      | Default      | Description                                       |
 | ------------- | ------------ | ------------------------------------------------- |
-| `DB_HOST`     | _(unset)_    | Postgres host (`localhost` when using compose)    |
+| `DB_HOST`     | _(unset)_    | `localhost`; `postgres` for the API container     |
 | `DB_PORT`     | `5432`       | Postgres port                                     |
 | `DB_NAME`     | `expressots` | Database name                                     |
 | `DB_USER`     | `postgres`   | Database user                                     |

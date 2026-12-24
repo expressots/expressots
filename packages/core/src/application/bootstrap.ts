@@ -8,6 +8,7 @@ import {
   isCheckRun,
   reportCheckResult,
 } from "./check-run.js";
+import { FrameworkError } from "../diagnostics/framework-error.js";
 import fs from "fs";
 import path from "path";
 
@@ -712,36 +713,26 @@ const CI_PLATFORM_MAP: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * Platform-specific hint generators (memoized functions).
+ * Where a CI platform keeps its variables, and how one reaches the run.
  * @private
  */
-const PLATFORM_HINTS: ReadonlyMap<string, (missingVars: string) => string> =
-  new Map([
-    [
-      "GitHub Actions",
-      (missingVars: string): string => `
-🔧 GitHub Actions Setup:
-   - Go to: Settings → Secrets and variables → Actions
-   - Add repository secrets for: ${missingVars}
-   - Use: \${{ secrets.VARIABLE_NAME }} in workflow files`,
-    ],
-    [
-      "GitLab CI",
-      (missingVars: string): string => `
-🔧 GitLab CI Setup:
-   - Go to: Settings → CI/CD → Variables
-   - Add CI/CD variables for: ${missingVars}
-   - Use: $VARIABLE_NAME in .gitlab-ci.yml`,
-    ],
-    [
-      "Jenkins",
-      (missingVars: string): string => `
-🔧 Jenkins Setup:
-   - Configure: Manage Jenkins → Credentials
-   - Add credentials for: ${missingVars}
-   - Use: env.VARIABLE_NAME in pipeline`,
-    ],
-  ]);
+const PLATFORM_HINTS: ReadonlyMap<string, (name: string) => string> = new Map([
+  [
+    "GitHub Actions",
+    (name: string): string =>
+      `under Settings → Secrets and variables → Actions, and pass each to the step in the workflow file: env: ${name}: \${{ secrets.${name} }}`,
+  ],
+  [
+    "GitLab CI",
+    (name: string): string =>
+      `under Settings → CI/CD → Variables ($${name} in .gitlab-ci.yml)`,
+  ],
+  [
+    "Jenkins",
+    (name: string): string =>
+      `under Manage Jenkins → Credentials (env.${name} in the pipeline)`,
+  ],
+]);
 
 /**
  * Detect if running in CI/CD environment.
@@ -786,118 +777,104 @@ function detectCIPlatform(): string {
 }
 
 /**
- * Get platform-specific setup hints using memoized functions.
- *
- * @param platform - CI platform name
- * @param missing - Missing variable names
- * @returns Setup hint string
- * @private
- * @performance Uses pre-constructed Map for O(1) lookup
- */
-function getPlatformHint(platform: string, missing: Array<string>): string {
-  const missingVars = missing.join(", ");
-  const hintFn = PLATFORM_HINTS.get(platform);
-
-  return (
-    hintFn?.(missingVars) ||
-    `Configure secrets in your CI/CD platform for: ${missingVars}`
-  );
-}
-
-/**
- * The way out for an application that has no .env file on purpose.
+ * The file the application needs is not there. Names it, the variables that
+ * have no value without it, and the way out for an application that has no
+ * file on purpose.
  * @private
  */
-const NO_FILE_HINT =
-  "💡 No file on purpose (container, platform variables)? Set validateFile: false in envFileConfig: `required` is then checked in process.env.";
-
-/**
- * Custom error for missing environment file.
- * @private
- */
-class EnvFileNotFoundError extends Error {
-  constructor(fileName: string, environment: string) {
-    const template = getEnvTemplate(environment);
+class EnvFileNotFoundError extends FrameworkError {
+  constructor(
+    fileName: string,
+    environment: string,
+    /** Files of other environments that are missing too. */
+    others: ReadonlyArray<string>,
+    missing: ReadonlyArray<string>,
+  ) {
+    const template = [
+      "PORT=3000",
+      `NODE_ENV=${environment}`,
+      ...missing
+        .filter((key) => key !== "PORT" && key !== "NODE_ENV")
+        .map((key) => `${key}=<value>`),
+    ].join(", ");
     super(
-      `
-❌ Missing required environment file: ${fileName}
-
-💡 Create ${fileName} with:
-${template}
-
-${NO_FILE_HINT}
-
-📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
-🔍 Check existing files: ls -la .env*
-    `.trim(),
+      others.length > 0
+        ? `Missing required environment files: ${[`${fileName} (for ${environment})`, ...others].join(", ")}`
+        : `Missing required environment file: ${fileName}`,
+      "EXP4008",
+      {
+        requestedBy: "bootstrap() (envFileConfig)",
+        why:
+          `The environment is "${environment}", so the start needs ${fileName}.` +
+          (missing.length > 0
+            ? ` Required and without a value: ${missing.join(", ")}.`
+            : ""),
+        fix:
+          `create ${fileName} with one line for each of ${template}` +
+          (others.length > 0
+            ? ", or set autoCreateTemplate: true to write a template of every file"
+            : "") +
+          ". No file on purpose (container, platform variables)? Set validateFile: false in envFileConfig: `required` is then checked in process.env.",
+      },
     );
     this.name = "EnvFileNotFoundError";
   }
 }
 
 /**
- * Custom error for CI/CD environment validation.
+ * Required variables have no value where no .env file is read: in CI, or
+ * with `skipFileLoading`.
  * @private
  */
-class CIEnvValidationError extends Error {
-  constructor(missing: Array<string>, environment: string) {
-    const ciPlatform = detectCIPlatform();
-    const platformHint = getPlatformHint(ciPlatform, missing);
-
+class CIEnvValidationError extends FrameworkError {
+  constructor(missing: ReadonlyArray<string>, environment: string) {
+    const names = missing.join(", ");
+    const hint = PLATFORM_HINTS.get(detectCIPlatform());
     super(
-      `
-❌ CI/CD Environment Validation Failed
-
-Missing required environment variables in ${environment}:
-${missing.map((key) => `   • ${key}`).join("\n")}
-
-${platformHint}
-
-💡 Action Required:
-   1. Add missing variables to your CI/CD platform secrets
-   2. Ensure variables are available in ${environment} environment
-   3. Check variable names match exactly (case-sensitive)
-
-📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
-    `.trim(),
+      `CI/CD Environment Validation Failed. Missing values in process.env: ${names}`,
+      "EXP4008",
+      {
+        requestedBy: `bootstrap() (envFileConfig.required, environment "${environment}")`,
+        why: "No .env.{environment} file is read in CI, or with ciMode or skipFileLoading. An empty value counts as missing, and names are case-sensitive.",
+        fix: hint
+          ? `add ${names} ${hint(missing[0])}.`
+          : `set ${names} where the application is started, or in the secrets of the CI/CD platform.`,
+      },
     );
     this.name = "CIEnvValidationError";
   }
 }
 
 /**
- * Custom error for environment variable validation.
+ * Variables have no value after the .env files were read.
  * @private
  */
-class EnvValidationError extends Error {
-  constructor(missing: Array<string>, fileName: string, fileExists: boolean) {
+class EnvValidationError extends FrameworkError {
+  constructor(
+    missing: ReadonlyArray<string>,
+    fileName: string,
+    fileExists: boolean,
+    /** The option that asked for the values. */
+    option: "required" | "validateValues",
+  ) {
+    const lines = missing.map((key) => `${key}=<value>`).join(", ");
     super(
-      `
-❌ Environment validation failed
-
-Missing values in ${fileExists ? fileName : `process.env (there is no ${fileName})`}:
-${missing.map((key) => `   • ${key} (required but empty)`).join("\n")}
-
-💡 ${fileExists ? `Add values to ${fileName}` : `Set them where the application is started, or create ${fileName} with`}:
-${missing.map((key) => `   ${key}=your-value-here`).join("\n")}
-
-📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
-    `.trim(),
+      `Environment validation failed. Missing values in ${fileExists ? fileName : `process.env (there is no ${fileName})`}: ${missing.join(", ")}`,
+      "EXP4008",
+      {
+        requestedBy: `bootstrap() (envFileConfig.${option})`,
+        why:
+          "An empty value counts as missing" +
+          (fileExists
+            ? `, and a line in ${fileName} replaces a value set outside it.`
+            : "."),
+        fix: fileExists
+          ? `add values to ${fileName}: ${lines}.`
+          : `set them where the application is started, or create ${fileName} with ${lines}.`,
+      },
     );
     this.name = "EnvValidationError";
   }
-}
-
-/**
- * Get environment template content.
- * @param environment - Environment name
- * @returns Template string
- * @private
- */
-function getEnvTemplate(environment: string): string {
-  return `PORT=3000
-NODE_ENV=${environment}
-# Add your environment variables here`;
 }
 
 /**
@@ -1128,21 +1105,16 @@ async function loadAndValidateEnvironment(
       config({ path: envFileName });
       result.loaded.push(envFileName);
     } else if (validateFile) {
-      // Throw helpful error - but only if autoCreate is false
-      // Provide helpful message about all missing files if files mapping exists
-      const missingFiles = envFileConfig.files
-        ? Object.entries(envFileConfig.files)
-            .filter(([, fileName]) => !fs.existsSync(fileName))
-            .map(([envName, fileName]) => `${fileName} (for ${envName})`)
-        : [envFileName];
-
-      if (missingFiles.length > 1) {
-        throw new Error(
-          `❌ Missing required environment files:\n${missingFiles.map((f) => `   • ${f}`).join("\n")}\n\n💡 Create these files or set autoCreateTemplate: true to auto-generate them.\n${NO_FILE_HINT}\n📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration`,
-        );
-      } else {
-        throw new EnvFileNotFoundError(envFileName, currentEnvironment);
-      }
+      const others = Object.entries(envFileConfig.files ?? {})
+        .filter(([, file]) => file !== envFileName && !fs.existsSync(file))
+        .map(([envName, file]) => `${file} (for ${envName})`);
+      throw new EnvFileNotFoundError(
+        envFileName,
+        currentEnvironment,
+        others,
+        validateEnvVariablesFromProcessEnv(envFileConfig.required ?? [])
+          .missing,
+      );
     } else {
       result.warnings.push(`⚠️  ${envFileName} not found (optional)`);
     }
@@ -1169,6 +1141,7 @@ async function loadAndValidateEnvironment(
         validationResult.missing,
         envFileName,
         fileExists,
+        envFileConfig.required?.length ? "required" : "validateValues",
       );
     }
   }
@@ -1280,6 +1253,24 @@ function transformConfigToOptions(config: BootstrapConfig): BootstrapOptions {
 }
 
 /**
+ * Log why the start failed, and in a check run end it: the failure is the
+ * answer the run was started for. It is recorded, and the process stops with
+ * the status a tool reads, instead of leaving the caller to print the same
+ * error again as an unhandled rejection.
+ * @private
+ */
+function reportBootstrapFailure(error: unknown): void {
+  new Logger().error(
+    `Bootstrap failed: ${error instanceof Error ? error.message : String(error)}`,
+    "bootstrap",
+  );
+  if (isCheckRun()) {
+    reportCheckResult({ ok: false, error: describeCheckFailure(error) });
+    process.exit(1);
+  }
+}
+
+/**
  * Start the application with explicit options.
  *
  * Use this overload when you need to control the port, app metadata,
@@ -1385,8 +1376,6 @@ export async function bootstrap(
   AppClass: new () => IWebServer,
   optionsOrConfig?: BootstrapOptions | BootstrapConfig,
 ): Promise<IWebServerPublic> {
-  let logger: Logger | undefined;
-
   // Note: bootstrap() does NOT resolve path aliases. In dev, tsx resolves
   // tsconfig `paths` natively; in production, `expressots build` rewrites
   // aliases to relative paths in the emitted output. Advanced setups can
@@ -1395,47 +1384,44 @@ export async function bootstrap(
 
   // STEP 0: Load .env files FIRST (before config resolution)
   // This ensures config reads from .env files when it resolves
-  let envFileConfig: EnvironmentFileConfig | undefined;
   let currentEnvironment: string;
   let envResult: EnvironmentResult;
+  let options: BootstrapOptions | undefined;
 
-  if (isBootstrapConfig(optionsOrConfig)) {
-    // Extract envFileConfig from config structure (static values, no resolution needed)
-    envFileConfig = optionsOrConfig.bootstrap?.envFileConfig;
+  try {
+    if (isBootstrapConfig(optionsOrConfig)) {
+      // Determine environment: Use NODE_ENV first, then fallback to config
+      // We load .env files first to minimize impact of config resolution
+      currentEnvironment = process.env.NODE_ENV ?? "development";
 
-    // Determine environment: Use NODE_ENV first, then fallback to config
-    // We load .env files first to minimize impact of config resolution
-    currentEnvironment = process.env.NODE_ENV ?? "development";
+      // Load .env files BEFORE config resolution (envFileConfig is static)
+      envResult = await loadAndValidateEnvironment(
+        currentEnvironment,
+        optionsOrConfig.bootstrap?.envFileConfig,
+      );
 
-    // Load .env files BEFORE config resolution
-    envResult = await loadAndValidateEnvironment(
-      currentEnvironment,
-      envFileConfig,
-    );
+      // Now transform config (it will read from loaded .env files)
+      // This may trigger config resolution, but .env files are already loaded
+      options = transformConfigToOptions(optionsOrConfig);
+    } else {
+      // BootstrapOptions - no config to resolve
+      currentEnvironment =
+        optionsOrConfig?.currentEnvironment ??
+        process.env.NODE_ENV ??
+        "development";
 
-    // Now transform config (it will read from loaded .env files)
-    // This may trigger config resolution, but .env files are already loaded
-  } else {
-    // BootstrapOptions - no config to resolve
-    currentEnvironment =
-      optionsOrConfig?.currentEnvironment ??
-      process.env.NODE_ENV ??
-      "development";
-    envFileConfig = optionsOrConfig?.envFileConfig;
-
-    // Load .env files
-    envResult = await loadAndValidateEnvironment(
-      currentEnvironment,
-      envFileConfig,
-    );
+      // Load .env files
+      envResult = await loadAndValidateEnvironment(
+        currentEnvironment,
+        optionsOrConfig?.envFileConfig,
+      );
+      options = optionsOrConfig;
+    }
+  } catch (error) {
+    // Outside a check run the rejection is the one message about it.
+    if (isCheckRun()) reportBootstrapFailure(error);
+    throw error;
   }
-
-  // Transform config to BootstrapOptions if needed (after .env files are loaded)
-  const options: BootstrapOptions | undefined = isBootstrapConfig(
-    optionsOrConfig,
-  )
-    ? transformConfigToOptions(optionsOrConfig)
-    : optionsOrConfig;
 
   try {
     // Show helpful feedback
@@ -1512,21 +1498,7 @@ export async function bootstrap(
 
     return webServer;
   } catch (error) {
-    // Lazy logger initialization - only create if error occurs
-    if (!logger) {
-      logger = new Logger();
-    }
-    logger.error(
-      `Bootstrap failed: ${error instanceof Error ? error.message : String(error)}`,
-      "bootstrap",
-    );
-    if (isCheckRun()) {
-      // The failure is the answer the run was started for. Record it and
-      // stop here, with the status a tool reads, instead of leaving the
-      // caller to print the same error again as an unhandled rejection.
-      reportCheckResult({ ok: false, error: describeCheckFailure(error) });
-      process.exit(1);
-    }
+    reportBootstrapFailure(error);
     throw error;
   }
 }
