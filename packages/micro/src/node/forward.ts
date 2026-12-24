@@ -1,7 +1,10 @@
+import { heldPromise, isPending } from "../micro.js";
+
 /**
  * Forward every property of `real`'s prototype that `light` does not define
  * itself to the object `toReal` builds, so the light object behaves as the
- * real one in everything it does not do faster.
+ * real one in everything it does not do faster. The promise of a body's
+ * reader, such as `json()`, can be awaited later, as `ctx.body()`'s can.
  *
  * @param listed - `for...in` lists what it lists of the real one.
  */
@@ -22,7 +25,8 @@ export function forward(
         writable: true,
         value(this: object, ...args: Array<unknown>) {
           const target = toReal(this) as Record<PropertyKey, (...a: Array<unknown>) => unknown>;
-          return target[name as string](...args);
+          const result = target[name as string](...args);
+          return isPending(result) ? heldPromise(result) : result;
         },
       });
     } else if (descriptor.get) {

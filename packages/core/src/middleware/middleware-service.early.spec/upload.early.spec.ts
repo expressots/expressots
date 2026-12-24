@@ -141,6 +141,26 @@ describe("Middleware.upload() upload method", () => {
         }),
       );
     });
+
+    it.each([true, false])(
+      "should give multer what another library's promise gives: %s",
+      async (accepted) => {
+        const thenable = {
+          then: (resolve: (value: boolean) => void) => resolve(accepted),
+        };
+        middleware.upload({
+          fileFilter: () => thenable as unknown as Promise<boolean>,
+        });
+        const { fileFilter } = (middlewareResolver as jest.Mock).mock
+          .calls[0][1];
+
+        const given = await new Promise((resolve) =>
+          fileFilter({}, {}, (...args: Array<unknown>) => resolve(args)),
+        );
+
+        expect(given).toEqual([null, accepted]);
+      },
+    );
   });
 
   describe("Edge Cases", () => {

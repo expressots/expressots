@@ -27,6 +27,8 @@ export interface InterceptorContext {
 /**
  * Runs around a route's handler: before it, after it, and around what it
  * throws. Call `next()` to go on; what it returns is the handler's result.
+ * Return or await `next()`, at once or later: an error of the handler is not
+ * seen otherwise.
  * @public API
  */
 export interface Interceptor {
