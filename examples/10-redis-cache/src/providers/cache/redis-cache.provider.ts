@@ -34,6 +34,9 @@ export class RedisCacheProvider implements IBootstrap, IShutdown {
         try {
             this.client = new IORedis(redisUrl, {
                 lazyConnect: true,
+                commandTimeout: 2000,
+                // How long a lost connection may hold the process.
+                disconnectTimeout: 500,
                 // One attempt at the start, reconnects once it has worked.
                 retryStrategy: (times) =>
                     this.useRedis ? Math.min(times * 50, 2000) : null,
@@ -46,7 +49,7 @@ export class RedisCacheProvider implements IBootstrap, IShutdown {
             this.logger.warn(
                 `Redis unavailable (${error instanceof Error ? error.message : String(error)}); using in-memory cache fallback`,
             );
-            await this.disconnectRedis();
+            this.disconnectRedis();
             this.useRedis = false;
         }
     }
@@ -113,15 +116,13 @@ export class RedisCacheProvider implements IBootstrap, IShutdown {
 
     async shutdown(signal?: NodeJS.Signals): Promise<void> {
         this.logger.info(`Shutting down cache provider (${signal ?? "manual"})`);
-        await this.disconnectRedis();
+        this.disconnectRedis();
         this.memory.clear();
     }
 
-    private async disconnectRedis(): Promise<void> {
-        // After a failed start the connection has ended: quit() would throw.
-        if (this.client && this.client.status !== "end") {
-            await this.client.quit();
-        }
+    private disconnectRedis(): void {
+        // Not quit(): it waits for an answer, and Redis may be gone.
+        this.client?.disconnect();
         this.client = null;
     }
 }
