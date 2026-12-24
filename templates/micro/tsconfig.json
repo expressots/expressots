@@ -45,6 +45,11 @@
         // Type Definitions
         "types": ["node", "jest"]
     },
-    "include": ["src/**/*.ts", "test/**/*.ts", "expressots.config.ts"],
+    "include": [
+        "src/**/*.ts",
+        "test/**/*.ts",
+        "examples",
+        "expressots.config.ts"
+    ],
     "exclude": ["node_modules", "dist"]
 }
