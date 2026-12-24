@@ -3,6 +3,7 @@
  * name or a version stays one argument, whatever characters it has.
  */
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 /**
@@ -10,8 +11,9 @@ import path from "node:path";
  *
  * On Windows npm and pnpm are .cmd files, which only a shell can start. All
  * they do is start node with a script, so that is done here directly: npm's
- * script is installed next to node, and `pnpm release` passes pnpm's own file
- * in npm_execpath (a script, or pnpm.exe). git and gh are .exe files.
+ * script is installed next to node, and pnpm passes its own file (a script, or
+ * pnpm.exe) in npm_execpath to a script of package.json. yarn and bun are
+ * searched on PATH. git and gh are .exe files.
  */
 export function programFile(
   program,
@@ -19,6 +21,7 @@ export function programFile(
     platform = process.platform,
     node = process.execPath,
     execpath = process.env.npm_execpath ?? "",
+    searchPath = process.env.PATH ?? "",
   } = {},
 ) {
   if (platform !== "win32") return [program];
@@ -30,11 +33,36 @@ export function programFile(
   if (program === "pnpm") {
     if (!/pnpm[^\\/]*$/i.test(execpath))
       throw new Error(
-        "On Windows the release finds pnpm only when pnpm starts it: pnpm release",
+        "On Windows this script finds pnpm only when pnpm starts it: pnpm try-v5, pnpm pack:local or pnpm release",
       );
     return /\.[cm]?js$/i.test(execpath) ? [node, execpath] : [execpath];
   }
+  if (program === "yarn" || program === "bun")
+    return findOnPath(program, searchPath, node);
   return [program];
+}
+
+/**
+ * A program that is an .exe file, or a .cmd file that starts one file next to
+ * it with all arguments: `"%~dp0\node_modules\yarn\bin\yarn.js" %*`. npm, pnpm,
+ * corepack and yarn's installer all write that line.
+ */
+function findOnPath(program, searchPath, node) {
+  for (const dir of searchPath.split(path.delimiter).filter(Boolean)) {
+    const exe = path.join(dir, `${program}.exe`);
+    if (fs.existsSync(exe)) return [exe];
+    const cmd = path.join(dir, `${program}.cmd`);
+    if (!fs.existsSync(cmd)) continue;
+    const [, target] =
+      fs.readFileSync(cmd, "utf8").match(/"%(?:~dp0|dp0%)\\([^"]+)"\s+%\*/) ??
+      [];
+    if (!target) continue;
+    const file = path.join(dir, ...target.split("\\"));
+    return /\.[cm]?js$/i.test(file) ? [node, file] : [file];
+  }
+  throw new Error(
+    `On Windows no ${program} on PATH starts without a shell. Install it: npm install --global ${program}`,
+  );
 }
 
 /** `execFileSync` for a program by name. Throws when the program fails. */

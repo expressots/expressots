@@ -1,8 +1,13 @@
 /**
  * ExpressoTS v4 Upload Configuration Registry
  *
- * Singleton registry for global upload configuration.
- * Used by @FileUpload decorator to get default settings.
+ * Keeps what `Middleware.upload()` was given. `@FileUpload()` takes the `limits`
+ * from here, at the request, and nothing else in v4: 5.0 will use the
+ * `destination` too.
+ *
+ * There is one configuration for the process. With several applications in one
+ * process, as in tests, the last call to `Middleware.upload()` sets the limits of
+ * all of them; `clearGlobalUploadConfig()` removes them.
  *
  * @module upload-registry
  * @public API
@@ -29,7 +34,7 @@ export function setGlobalUploadConfig(config: UploadConfig): void {
 
 /**
  * Get the global upload configuration.
- * Used by @FileUpload decorator to get default settings.
+ * `@FileUpload()` takes its `limits`.
  *
  * @returns The global upload config or null if not set
  * @public API

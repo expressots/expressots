@@ -8,7 +8,7 @@
  *
  * @example
  * ```typescript
- * await request(app)
+ * await request(testApp)
  *   .get("/users/123")
  *   .expectStatus(200)
  *   .expectBody<User>({ id: 123, name: "John" })
@@ -465,7 +465,7 @@ export function createFluentRequest(baseUrl: string): FluentRequestBuilder {
  * @example
  * ```typescript
  * // With app
- * const response = await request(app).get("/users").execute();
+ * const response = await request(testApp).get("/users").execute();
  *
  * // With URL
  * const response = await request("http://localhost:3000").get("/users").execute();

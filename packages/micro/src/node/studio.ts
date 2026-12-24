@@ -10,6 +10,7 @@
 import { log } from "../log.js";
 import type { FetchHandler } from "../micro.js";
 import { compilePath, type CompiledPath } from "../router.js";
+import type { Fallback } from "./fallback.js";
 
 /**
  * Options of the Studio agent, for {@link ServeOptions.studio}.
@@ -25,6 +26,8 @@ export interface StudioOptions {
 /** What `serve()` needs from a started agent. */
 export interface StudioSession {
   wrap<TEnv>(handler: FetchHandler<TEnv>): FetchHandler<TEnv>;
+  /** Record what a fallback answers, its body as its own parser read it. */
+  wrapFallback(fallback: Fallback): Fallback;
   listening(port: number): void;
   stop(): Promise<void>;
 }
@@ -33,6 +36,7 @@ interface AgentLike {
   start(): Promise<void>;
   stop(): Promise<void>;
   wrapFetch<TEnv>(handler: FetchHandler<TEnv>): FetchHandler<TEnv>;
+  createMiddleware?(): (req: object, res: object, next: () => void) => void;
   updateRuntimeInfo?(patch: { appPort?: number }): void;
 }
 
@@ -116,6 +120,22 @@ export async function startStudio(
   log(environment, "info", `Studio agent listening on ws://${host}:${port}`);
   return {
     wrap: (handler) => agent.wrapFetch(handler),
+    wrapFallback: (fallback): Fallback => {
+      const record = agent.createMiddleware?.();
+      if (!record) return fallback;
+      return (req, res) => {
+        const [path, query] = (req.url ?? "/").split("?", 2);
+        // What Express adds to a request, which the agent reads before Express
+        // has it. On an object of its own: Express's `path` has to stay live.
+        const seen = Object.create(req, {
+          path: { value: path },
+          query: { value: Object.fromEntries(new URLSearchParams(query)) },
+        }) as object;
+        let result: unknown;
+        record(seen, res, () => (result = fallback(req, res)));
+        return result as void; // a promise, where the listener is async
+      };
+    },
     listening: (appPort) => agent.updateRuntimeInfo?.({ appPort }),
     stop: () => agent.stop(),
   };
@@ -123,7 +143,8 @@ export async function startStudio(
 
 /**
  * A handler that records only the requests a route answers. The others go
- * to `plain`, their body unread, for `serve()`'s fallback.
+ * to `plain`, their body unread, for `serve()`'s fallback: `wrap()` copies the
+ * body before the handler runs, and the fallback would find none.
  */
 export function onlyRoutes<TEnv>(
   routes: (() => Array<{ method: string; path: string }>) | undefined,

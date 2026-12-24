@@ -165,8 +165,8 @@ export interface AgentConfig {
   allowedOrigins: string[];
   /**
    * Replace credential headers (`Authorization`, `Cookie`, `Set-Cookie`,
-   * API-key headers) and cookie values with a placeholder before an
-   * exchange is recorded. Defaults to `true`; `EXPRESSOTS_STUDIO_REDACT=false`
+   * API-key headers), cookie values and the credentials in queries and JSON
+   * bodies with a placeholder before an exchange is recorded. Defaults to `true`; `EXPRESSOTS_STUDIO_REDACT=false`
    * turns it off, which is what replaying authenticated requests needs.
    */
   redactSecrets: boolean;

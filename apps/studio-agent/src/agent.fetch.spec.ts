@@ -103,6 +103,32 @@ describe("StudioAgent.wrapFetch", () => {
     expect(JSON.stringify(exchange)).not.toContain("SECRET-");
   });
 
+  it("blanks the credentials of a query, in the address and parsed", async (ctx) => {
+    const setup = await recordingAgent();
+    if (!setup) return ctx.skip();
+    let seen = "";
+    const handler = setup.agent.wrapFetch(async (request: Request) => {
+      seen = request.url;
+      return new Response(null, {
+        status: 302,
+        headers: { location: "/login#access_token=SECRET-b" },
+      });
+    });
+    const url = "http://app.test/cb?token=SECRET-a&token=SECRET-b&page=2";
+
+    await handler(new Request(url));
+
+    expect(seen).toBe(url);
+    const [exchange] = await exchanges(setup.recorder);
+    expect(exchange.request).toMatchObject({
+      url: `/cb?token=${REDACTED}&token=${REDACTED}&page=2`,
+      query: { token: `${REDACTED}, ${REDACTED}`, page: "2" },
+    });
+    expect(exchange.response?.headers.location).toBe(
+      `/login#access_token=${REDACTED}`,
+    );
+  });
+
   it("reads micro's light response without turning it into a Response", async (ctx) => {
     const setup = await recordingAgent();
     if (!setup) return ctx.skip();

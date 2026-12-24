@@ -36,7 +36,7 @@ const profileCommand = (): CommandModule<CommandModuleArgs, any> => {
 
 			yargs.option("format", {
 				choices: ["text", "json", "html"] as const,
-				describe: "Output format of report",
+				describe: "Output format of report; json for image too",
 				type: "string",
 				default: "text",
 			});
@@ -55,7 +55,7 @@ const profileCommand = (): CommandModule<CommandModuleArgs, any> => {
 			});
 
 			yargs.option("output", {
-				describe: "Output file of report, with --format json or html",
+				describe: "Output file, with --format json or html",
 				type: "string",
 				alias: "o",
 			});

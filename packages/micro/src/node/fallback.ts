@@ -27,6 +27,12 @@ const STOP = Symbol.for("expressots.micro.stop");
 /** Stops a fallback, once; `false` when that failed. */
 export type StopFallback = (signal?: NodeJS.Signals) => Promise<boolean>;
 
+/**
+ * Whether a fallback is a v4 application started by `getRequestListener()`,
+ * which starts no Studio agent. Any other listener may have one of its own.
+ */
+export const isV4 = (fallback: Fallback): boolean => STOP in fallback;
+
 /** What stops a fallback, when it carries that. */
 export function stopperOf(
   fallback: Fallback | undefined,

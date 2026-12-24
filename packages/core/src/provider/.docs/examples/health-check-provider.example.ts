@@ -14,8 +14,10 @@ import {
   IProvider,
   IHealthCheck,
   HealthCheckResult,
+  Logger,
+  inject,
   provideSingleton,
-} from "../index";
+} from "@expressots/core";
 
 // Example 1: Database provider with health check
 @provideSingleton(DatabaseProvider)
@@ -23,6 +25,8 @@ export class DatabaseProvider implements IProvider, IHealthCheck {
   readonly name = "Database Provider";
   private connected: boolean = true;
   private connectionCount: number = 5;
+
+  constructor(@inject(Logger) private logger: Logger) {}
 
   async healthCheck(): Promise<HealthCheckResult> {
     const start = Date.now();
@@ -40,10 +44,16 @@ export class DatabaseProvider implements IProvider, IHealthCheck {
         },
       };
     } catch (error) {
+      // The error can name a host or a user: it goes to the log
+      this.logger.error(
+        "Health check of the database failed",
+        this.name,
+        error,
+      );
       return {
         status: "unhealthy",
         latency: Date.now() - start,
-        message: error instanceof Error ? error.message : "Unknown error",
+        message: "The database does not answer",
       };
     }
   }
@@ -88,6 +98,8 @@ export class ExternalServiceProvider implements IProvider, IHealthCheck {
   readonly name = "External Service Provider";
   private isAvailable: boolean = true;
 
+  constructor(@inject(Logger) private logger: Logger) {}
+
   async healthCheck(): Promise<HealthCheckResult> {
     const start = Date.now();
 
@@ -112,10 +124,16 @@ export class ExternalServiceProvider implements IProvider, IHealthCheck {
         },
       };
     } catch (error) {
+      // The error can name a host or a user: it goes to the log
+      this.logger.error(
+        "Health check of the external service failed",
+        this.name,
+        error,
+      );
       return {
         status: "unhealthy",
         latency: Date.now() - start,
-        message: error instanceof Error ? error.message : "Unknown error",
+        message: "The external service does not answer",
       };
     }
   }
