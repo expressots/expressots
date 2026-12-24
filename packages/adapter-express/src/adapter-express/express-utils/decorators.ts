@@ -892,7 +892,7 @@ function isForCaller(error: unknown, req: Request, multer: { MulterError?: unkno
  *
  * An upload that fails is answered with 400 and `{ error }`, or with a problem
  * document whose `detail` is the same text when the application called
- * `setErrorHandler({ problemJson: true })`. The caller reads
+ * `setErrorHandler({ problemJson: true })`; it has `error` too in 4.x. The caller reads
  * what multer or the form's parser says, and the error your `fileFilter` calls
  * back with. When the storage fails, or the `fileFilter` throws, the caller reads
  * a fixed sentence and the error is logged. An `AppError` always keeps its message.
@@ -1010,7 +1010,7 @@ export function FileUpload(
       return new Promise((resolve, reject) => {
         const answer = (error: string): void => {
           if (!res.headersSent) {
-            if (wantsProblemJson(req)) sendRefusal(req, res, 400, error);
+            if (wantsProblemJson(req)) sendRefusal(req, res, 400, error, {}, { error });
             else res.status(400).json({ error });
           }
           resolve(undefined);

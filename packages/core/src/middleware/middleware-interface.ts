@@ -59,7 +59,9 @@ export interface ErrorHandlerOptions {
    * `security()`, an upload `@FileUpload()` refuses, and a format content
    * negotiation cannot write. The document of an error keeps `code` and
    * `error` as extra members, so a client that reads them keeps working;
-   * the media type is what changes.
+   * the media type is what changes. An upload, a 406 and `ValidateDTO`
+   * keep their old members in the same way, all but the `errorCode` of
+   * `ValidateDTO`, which is `EXP3003`.
    *
    * It has no effect together with `errorHandler`: a custom handler
    * writes its own response.

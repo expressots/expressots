@@ -182,12 +182,19 @@ export class ContentNegotiationService {
     if (!result) {
       if (this.options.strictMode) {
         const message = "The requested content type is not supported";
+        const body = { error: "Not Acceptable", message };
         if (wantsProblemJson(req)) {
-          sendRefusal(req, res, 406, message, {
-            availableTypes: this.getOfferedTypes(availableTypes),
-          });
+          const offered = this.getOfferedTypes(availableTypes);
+          sendRefusal(
+            req,
+            res,
+            406,
+            message,
+            { availableTypes: offered },
+            body,
+          );
         } else {
-          res.status(406).json({ error: "Not Acceptable", message });
+          res.status(406).json(body);
         }
         return true;
       }

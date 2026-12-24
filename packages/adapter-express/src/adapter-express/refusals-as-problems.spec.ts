@@ -37,6 +37,8 @@ import { AppExpress } from "./application-express";
 import { Accept } from "./express-utils/content-negotiation-decorators";
 import { controller, FileUpload, Get, Post } from "./express-utils/decorators";
 import { validatedBody } from "./express-utils/validation-decorators";
+import { createMicroAPI } from "./micro-api/application-express-micro";
+import { micro } from "./micro-api/micro";
 
 const SECRET = "connect ECONNREFUSED 10.0.0.7:9000";
 const AVATAR = { fieldName: "avatar" };
@@ -257,6 +259,7 @@ describe.each([
       status: 400,
       detail: "File too large",
       instance: "/large",
+      error: "File too large",
     });
     expect(logged).not.toHaveBeenCalled();
   });
@@ -268,6 +271,7 @@ describe.each([
       status: 400,
       detail: "The upload could not be processed.",
       instance: "/broken-storage",
+      error: "The upload could not be processed.",
     });
     expect(logged).toHaveBeenCalledTimes(1);
     expect(logged.mock.calls[0][2].message).toBe(SECRET);
@@ -293,17 +297,22 @@ describe.each([
 
   it("names the formats a route offers in a 406", async () => {
     const app = await ask();
-    const refused = { type: "about:blank", title: "Not Acceptable", status: 406 };
+    const refused = {
+      type: "about:blank",
+      title: "Not Acceptable",
+      status: 406,
+      detail: FORMAT_REFUSED,
+      error: "Not Acceptable",
+      message: FORMAT_REFUSED,
+    };
     expect(await problem(app, "/users", asImage)).toEqual({
       ...refused,
-      detail: FORMAT_REFUSED,
       instance: "/users",
       availableTypes: expect.arrayContaining(["application/json", "text/csv", "text/plain"]),
     });
     // The route names application/pdf too, and no formatter writes it.
     expect(await problem(app, "/report", asImage)).toEqual({
       ...refused,
-      detail: FORMAT_REFUSED,
       instance: "/report",
       availableTypes: ["text/csv"],
     });
@@ -315,6 +324,8 @@ describe.each([
     expect(document).toEqual({
       ...(await problem(app, "/validated", invalid)),
       instance: "/users",
+      errorMessage: "Bad Request",
+      DTO: expect.any(Array),
     });
     expect(document).toMatchObject({
       type: VALIDATION,
@@ -330,6 +341,23 @@ describe.each([
 });
 
 describe("with problemJson", () => {
+  it.each<[string, string, RequestInit]>([
+    ...refusals,
+    ["an upload whose storage failed", "/broken-storage", upload],
+    ["a list ValidateDTO refuses", "/users", json([{}])],
+  ])("keeps every old member of the answer to %s", async (_name, path, init) => {
+    const { body } = await send(await start(), path, init);
+    const { errorCode, ...old } = JSON.parse(body) as Record<string, unknown>;
+    const document = await problem(await start({ problemJson: true }), path, init);
+
+    expect(Object.keys(old)).not.toHaveLength(0);
+    for (const [member, value] of Object.entries(old)) {
+      expect([member, document[member]]).toEqual([member, value]);
+    }
+    // The one name that means something else now.
+    expect(document.errorCode).toBe(errorCode === undefined ? undefined : "EXP3003");
+  });
+
   it("answers ValidateDTO with 400 for a body that is a list", async () => {
     const app = await start({ problemJson: true });
     expect(await problem(app, "/users", json([{}]))).toMatchObject({
@@ -408,5 +436,63 @@ describe("two applications in one process", () => {
     } finally {
       await new Promise((done) => server.close(done));
     }
+  });
+});
+
+describe("ValidateDTO in an application without controllers", () => {
+  const created = (_req: Request, res: express.Response) => void res.json({ created: true });
+  const servers: Array<Server> = [];
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((s) => new Promise((done) => s.close(done))));
+  });
+
+  const kinds: Array<[string, (problemJson?: boolean) => Promise<Server>]> = [
+    [
+      "micro()",
+      async (problemJson) => {
+        const app = micro({ showBanner: false }).post("/users", ValidateDTO(CreateUser), created);
+        if (problemJson) app.setErrorHandler({ problemJson });
+        await app.listen(0);
+        return app.getHttpServer()!;
+      },
+    ],
+    [
+      "createMicroAPI()",
+      async (problemJson) => {
+        const api = createMicroAPI();
+        const app = api.build();
+        app.Middleware.parse();
+        app.Route.post("/users", created, ValidateDTO(CreateUser));
+        if (problemJson) app.Middleware.setErrorHandler({ problemJson });
+        await app.listen(0);
+        return api.getHttpServer();
+      },
+    ],
+  ];
+
+  it.each(kinds)("follows the setting of %s", async (_name, serve) => {
+    const ask = async (problemJson?: boolean) => {
+      const server = await serve(problemJson);
+      servers.push(server);
+      const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      return send({ baseUrl }, "/users", invalid);
+    };
+    // An application class answers with the same bytes, asked for or not.
+    for (const problemJson of [false, true]) {
+      expect(await ask(problemJson)).toEqual(
+        await send(await start({ problemJson }), "/users", invalid),
+      );
+    }
+  });
+
+  it("stops when micro() is given a handler of the application", async () => {
+    const app = micro({ showBanner: false }).post("/users", ValidateDTO(CreateUser), created);
+    app.setErrorHandler({ problemJson: true });
+    app.setErrorHandler((_error, _req, res) => void res.status(500).end());
+    await app.listen(0);
+    servers.push(app.getHttpServer()!);
+    const { port } = app.getHttpServer()!.address() as AddressInfo;
+    const { headers } = await send({ baseUrl: `http://127.0.0.1:${port}` }, "/users", invalid);
+    expect(headers["content-type"]).toBe("application/json; charset=utf-8");
   });
 });

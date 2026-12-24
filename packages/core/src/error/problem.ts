@@ -400,6 +400,9 @@ export function wantsProblemJson(req: Request): boolean {
  * @param status - An error status.
  * @param detail - What the client is told.
  * @param members - Members to add, or to set instead of the status's own.
+ * @param oldMembers - What the answer held before it was a problem document,
+ *   so a client that reads it keeps working in 4.x. 5.0 drops this parameter,
+ *   and with it these members of all refusals.
  * @internal
  */
 export function sendRefusal(
@@ -408,8 +411,9 @@ export function sendRefusal(
   status: number,
   detail: string,
   members?: Partial<ProblemDetails>,
+  oldMembers?: Record<string, unknown>,
 ): void {
   const instance = problemInstance(req.originalUrl || req.url);
   const problem = problemFromError(new AppError(detail, status), { instance });
-  sendProblem(res, { ...problem, ...members });
+  sendProblem(res, { ...problem, ...members, ...oldMembers });
 }
