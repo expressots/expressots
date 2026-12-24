@@ -37,17 +37,18 @@ import { ProviderOptions } from "../decorator/scope-binding.js";
  *
  * @example
  * ```typescript
- * const registry = new ProviderRegistry(container);
- * registry.discover();
+ * // In the `App` class: the registry is not in the container
+ * // unless the application binds it.
+ * this.Provider.discover();
  *
  * // Get all providers
- * const providers = registry.getAll();
+ * const providers = this.Provider.getAll();
  *
  * // Get health dashboard
- * const health = await registry.getHealthDashboard();
+ * const health = await this.Provider.checkHealth();
  *
  * // Get metrics dashboard
- * const metrics = registry.getMetricsDashboard();
+ * const metrics = this.Provider.collectMetrics();
  * ```
  *
  * **Features:**

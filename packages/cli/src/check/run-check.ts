@@ -60,7 +60,8 @@ export interface CheckOutcome {
 	served?: Array<V4Route>;
 	/**
 	 * What is worth a look and does not fail the check. The framework's own
-	 * development warnings are here for --json: the application prints them.
+	 * warnings are here for --json, since the application prints them:
+	 * development warnings, and in v4 those logged in every environment.
 	 */
 	warnings?: Array<CheckWarning>;
 	/** v5: what the loader tells `check`, which does not print it. */

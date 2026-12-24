@@ -21,6 +21,8 @@ curl http://localhost:3000/api/cache/session
 curl http://localhost:3000/api/health
 ```
 
+`value` is a string, and `ttlSeconds` a whole number above 0, or left out: the entry then stays. Any other body answers 400.
+
 With Redis, set `REDIS_URL=redis://localhost:6379` in `.env`.
 
 ## Tests
@@ -31,7 +33,7 @@ npm test
 
 ## Related examples
 
-| Example | Topic |
-| --- | --- |
-| [09-message-queue](../09-message-queue/) | BullMQ jobs |
+| Example                                    | Topic                       |
+| ------------------------------------------ | --------------------------- |
+| [09-message-queue](../09-message-queue/)   | BullMQ jobs                 |
 | [12-docker-compose](../12-docker-compose/) | Postgres + Redis via Docker |

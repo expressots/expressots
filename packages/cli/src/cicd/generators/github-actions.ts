@@ -1,4 +1,6 @@
 import path from "path";
+import { PIPELINE_FILES } from "../pipeline-files";
+import { action } from "../actions";
 import {
 	getCiInstallCommand,
 	getRunScriptCommand,
@@ -26,7 +28,7 @@ export async function generateGitHubActions(
 	options: GeneratorOptions,
 ): Promise<WrittenFile> {
 	return writeProjectFile(
-		path.join(outputDir, ".github/workflows/ci.yml"),
+		path.join(outputDir, PIPELINE_FILES.github),
 		() => generateWorkflowContent(options),
 		{ force: options.force },
 	);
@@ -59,7 +61,7 @@ function generateWorkflowContent(options: GeneratorOptions): string {
 	const setupSteps =
 		packageManager === "bun"
 			? `      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: ${action("oven-sh/setup-bun")}
         with:
           bun-version: latest`
 			: `      - name: Setup Node.js
@@ -129,7 +131,7 @@ ${setupSteps}
         run: ${testCmd} -- --coverage
       
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: ${action("codecov/codecov-action")}
         with:
           token: \${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
@@ -153,7 +155,7 @@ ${setupSteps}
       - uses: actions/checkout@v4
       
       - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+        uses: ${action("aquasecurity/trivy-action")}
         with:
           scan-type: 'fs'
           scan-ref: '.'
@@ -161,7 +163,7 @@ ${setupSteps}
           output: 'trivy-results.sarif'
       
       - name: Upload Trivy scan results
-        uses: github/codeql-action/upload-sarif@v3
+        uses: ${action("github/codeql-action/upload-sarif")}
         if: always()
         with:
           sarif_file: 'trivy-results.sarif'
@@ -170,7 +172,7 @@ ${setupSteps}
 		if (strategy === "security-focused") {
 			workflow += `      
       - name: Run Snyk security scan
-        uses: snyk/actions/node@master
+        uses: ${action("snyk/actions/node")}
         continue-on-error: true
         env:
           SNYK_TOKEN: \${{ secrets.SNYK_TOKEN }}
@@ -178,7 +180,7 @@ ${setupSteps}
           args: --severity-threshold=high
       
       - name: OWASP Dependency Check
-        uses: dependency-check/Dependency-Check_Action@main
+        uses: ${action("dependency-check/Dependency-Check_Action")}
         with:
           project: '${projectName}'
           path: '.'
@@ -256,10 +258,10 @@ ${setupSteps}
       - uses: actions/checkout@v4
       
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: ${action("docker/setup-buildx-action")}
       
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: ${action("docker/login-action")}
         with:
           registry: \${{ env.REGISTRY }}
           username: \${{ github.actor }}
@@ -267,7 +269,7 @@ ${setupSteps}
       
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: ${action("docker/metadata-action")}
         with:
           images: \${{ env.REGISTRY }}/\${{ env.IMAGE_NAME }}
           tags: |
@@ -276,7 +278,7 @@ ${setupSteps}
             type=raw,value=latest,enable={{is_default_branch}}
       
       - name: Build and push
-        uses: docker/build-push-action@v5
+        uses: ${action("docker/build-push-action")}
         with:
           context: .
           push: true
@@ -290,14 +292,14 @@ ${setupSteps}
 	if (includeSecurity) {
 		workflow += `      
       - name: Scan container for vulnerabilities
-        uses: aquasecurity/trivy-action@master
+        uses: ${action("aquasecurity/trivy-action")}
         with:
           image-ref: \${{ env.REGISTRY }}/\${{ env.IMAGE_NAME }}:latest
           format: 'sarif'
           output: 'container-scan.sarif'
       
       - name: Upload container scan results
-        uses: github/codeql-action/upload-sarif@v3
+        uses: ${action("github/codeql-action/upload-sarif")}
         if: always()
         with:
           sarif_file: 'container-scan.sarif'
@@ -330,7 +332,7 @@ function generateDeployJob(target: string, options: GeneratorOptions): string {
       - uses: actions/checkout@v4
       
       - name: Set up kubectl
-        uses: azure/setup-kubectl@v3
+        uses: ${action("azure/setup-kubectl")}
       
       - name: Configure kubectl
         run: |
@@ -393,7 +395,7 @@ function generateDeployJob(target: string, options: GeneratorOptions): string {
       - uses: actions/checkout@v4
       
       - name: Setup Fly CLI
-        uses: superfly/flyctl-actions/setup-flyctl@master
+        uses: ${action("superfly/flyctl-actions/setup-flyctl")}
       
       - name: Deploy to Fly.io
         run: flyctl deploy --remote-only
@@ -411,7 +413,7 @@ function generateDeployJob(target: string, options: GeneratorOptions): string {
     environment: production
     steps:
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: ${action("aws-actions/configure-aws-credentials")}
         with:
           aws-access-key-id: \${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: \${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -435,12 +437,12 @@ function generateDeployJob(target: string, options: GeneratorOptions): string {
     environment: production
     steps:
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: ${action("google-github-actions/auth")}
         with:
           credentials_json: \${{ secrets.GCP_CREDENTIALS }}
       
       - name: Deploy to Cloud Run
-        uses: google-github-actions/deploy-cloudrun@v2
+        uses: ${action("google-github-actions/deploy-cloudrun")}
         with:
           service: expressots-app
           image: \${{ env.REGISTRY }}/\${{ env.IMAGE_NAME }}:\${{ github.sha }}

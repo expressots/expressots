@@ -11,5 +11,6 @@ export {
 export {
   devWarning,
   devWarningsEnabled,
+  startupWarning,
   type DevWarningText,
 } from "./dev-warning.js";

@@ -546,6 +546,61 @@ class Own {
 		]);
 	});
 
+	it.each(["service", "controller"])(
+		"nonopinionated: g %s: the new controller counts for its method",
+		async (schematic) => {
+			setup("nonopinionated");
+			for (const [folder, method] of [
+				["user", "post"],
+				["bill", "get"],
+				["cart", "put"],
+				["item", "patch"],
+				["shop", "delete"],
+			]) {
+				await g(`${schematic} ${folder}/create ${method}`);
+				const written = read(`src/${folder}/create.controller.ts`);
+				const verb = method[0].toUpperCase() + method.slice(1);
+				expect(written).toContain(
+					`import { controller, ${verb} } from "@expressots/adapter-express";
+
+@controller("/create")
+`,
+				);
+				expect(written).toContain(`
+    @${verb}("/")
+    execute() {
+        return "Ok";
+    }
+}
+`);
+			}
+			expect(said()).toEqual([]);
+			// Neither has an id in its path.
+			await g(`${schematic} mail/create delete`);
+			expect(said()).toEqual([
+				"src/shop/create.controller.ts has the route /create: this one is /mail/create",
+			]);
+			expect(typeErrors()).toEqual([]);
+		},
+		60_000,
+	);
+
+	it("nonopinionated: without a method the class is empty, and takes its prefix", async () => {
+		setup("nonopinionated");
+		await g("service user/create");
+		expect(read("src/user/create.controller.ts")).toBe(
+			`import { controller } from "@expressots/adapter-express";
+
+@controller("/create")
+export class UserCreateController {}
+`,
+		);
+		await g("service bill/create post");
+		expect(said()).toEqual([
+			"src/user/create.controller.ts has the route /create: this one is /bill/create",
+		]);
+	});
+
 	it.each([
 		["another path", `@Get("/me") me() {}`, "get", false],
 		["a path left out", "@Get() all() {}", "get", true],

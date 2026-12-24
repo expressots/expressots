@@ -114,16 +114,11 @@ write_main() {
   cp "$TEMPLATES/application/src/env.ts" "$TEMPLATES/application/src/main.ts" "$dir/src/"
 }
 
+# Writes the variables every example has, then each further argument as a line.
 write_env_example() {
   local dir="$1"
-  local extra="${2:-}"
-  cat > "$dir/.env.example" <<EOF
-APP_NAME=expressots-example
-PORT=3000
-NODE_ENV=development
-LOG_LEVEL=INFO
-${extra}
-EOF
+  shift
+  printf '%s\n' PORT=3000 NODE_ENV=development LOG_LEVEL=INFO "$@" > "$dir/.env.example"
 }
 
 # Application-based examples
@@ -133,11 +128,23 @@ write_env_example "$ROOT/01-starter-api"
 
 copy_application_base "$ROOT/02-jwt-authentication" "expressots-jwt-authentication" "JWT authentication with AuthProvider and guards"
 write_main "$ROOT/02-jwt-authentication"
-write_env_example "$ROOT/02-jwt-authentication" "JWT_SECRET=replace-me\nDEMO_PASSWORD="
+write_env_example "$ROOT/02-jwt-authentication" \
+  "# Signs the tokens. The application refuses to start until this is a random" \
+  "# value of at least 32 bytes: openssl rand -base64 48" \
+  "JWT_SECRET=replace-me" \
+  "# Password of the demo account, demo@expressots.dev." \
+  "# The account is created only when this is set: openssl rand -hex 16" \
+  "DEMO_PASSWORD="
 
 copy_application_base "$ROOT/03-authorization-rbac" "expressots-authorization-rbac" "Role and permission based authorization"
 write_main "$ROOT/03-authorization-rbac"
-write_env_example "$ROOT/03-authorization-rbac" "JWT_SECRET=replace-me\nDEMO_PASSWORD="
+write_env_example "$ROOT/03-authorization-rbac" \
+  "# Signs the tokens. The application refuses to start until this is a random" \
+  "# value of at least 32 bytes: openssl rand -base64 48" \
+  "JWT_SECRET=replace-me" \
+  "# Password of the demo accounts, admin@ and viewer@expressots.dev." \
+  "# They are created only when this is set: openssl rand -hex 16" \
+  "DEMO_PASSWORD="
 
 copy_application_base "$ROOT/04-database-inmemory" "expressots-database-inmemory" "InMemoryDBProvider repository pattern"
 write_main "$ROOT/04-database-inmemory"
@@ -145,11 +152,19 @@ write_env_example "$ROOT/04-database-inmemory"
 
 copy_application_base "$ROOT/05-database-postgres" "expressots-database-postgres" "PostgreSQL provider with IBootstrap lifecycle"
 write_main "$ROOT/05-database-postgres"
-write_env_example "$ROOT/05-database-postgres" "DB_HOST=localhost\nDB_PORT=5432\nDB_NAME=expressots\nDB_USER=postgres\nDB_PASSWORD="
+write_env_example "$ROOT/05-database-postgres" \
+  "DB_HOST=localhost" \
+  "DB_PORT=5432" \
+  "DB_NAME=expressots" \
+  "DB_USER=postgres" \
+  "# The application refuses to start until this is set: openssl rand -hex 24" \
+  "DB_PASSWORD="
 
 copy_application_base "$ROOT/06-database-prisma" "expressots-database-prisma" "Prisma ORM integration"
 write_main "$ROOT/06-database-prisma"
-write_env_example "$ROOT/06-database-prisma" "DATABASE_URL=postgresql://postgres:replace-me@localhost:5432/expressots"
+write_env_example "$ROOT/06-database-prisma" \
+  "# Replace replace-me with the password of the database user: openssl rand -hex 24" \
+  "DATABASE_URL=postgresql://postgres:replace-me@localhost:5432/expressots"
 
 copy_application_base "$ROOT/07-file-upload" "expressots-file-upload" "File uploads with @FileUpload decorator"
 write_main "$ROOT/07-file-upload"
@@ -161,11 +176,15 @@ write_env_example "$ROOT/08-events"
 
 copy_application_base "$ROOT/09-message-queue" "expressots-message-queue" "BullMQ message queue provider"
 write_main "$ROOT/09-message-queue"
-write_env_example "$ROOT/09-message-queue" "REDIS_URL=redis://localhost:6379"
+write_env_example "$ROOT/09-message-queue" \
+  '# Without it, jobs run in memory. With Redis, remove the `#`:' \
+  "# REDIS_URL=redis://localhost:6379"
 
 copy_application_base "$ROOT/10-redis-cache" "expressots-redis-cache" "Redis cache provider with health checks"
 write_main "$ROOT/10-redis-cache"
-write_env_example "$ROOT/10-redis-cache" "REDIS_URL=redis://localhost:6379"
+write_env_example "$ROOT/10-redis-cache" \
+  '# Without it, the cache is kept in memory. With Redis, remove the `#`:' \
+  "# REDIS_URL=redis://localhost:6379"
 
 copy_application_base "$ROOT/11-testing" "expressots-testing" "Unit, integration, and load testing patterns"
 write_main "$ROOT/11-testing"
@@ -173,7 +192,14 @@ write_env_example "$ROOT/11-testing"
 
 copy_application_base "$ROOT/12-docker-compose" "expressots-docker-compose" "Docker Compose multi-service development"
 write_main "$ROOT/12-docker-compose"
-write_env_example "$ROOT/12-docker-compose" "DB_HOST=postgres\nDB_PORT=5432\nDB_NAME=expressots\nDB_USER=postgres\nDB_PASSWORD=\nREDIS_URL=redis://redis:6379"
+write_env_example "$ROOT/12-docker-compose" \
+  "DB_HOST=localhost" \
+  "DB_PORT=5432" \
+  "DB_NAME=expressots" \
+  "DB_USER=postgres" \
+  "# The application refuses to start until this is set: openssl rand -hex 24" \
+  "DB_PASSWORD=" \
+  "REDIS_URL=redis://localhost:6379"
 
 copy_micro_base "$ROOT/13-micro-api" "expressots-micro-api" "Micro API lightweight services"
 write_env_example "$ROOT/13-micro-api"

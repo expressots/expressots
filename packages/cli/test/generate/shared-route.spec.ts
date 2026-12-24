@@ -1,7 +1,8 @@
 /**
  * Two generated controllers of one feature share a route in v4, `POST /user`
  * and `GET /user`. A real application answers both over HTTP, and a guard on
- * one of them says nothing about the other.
+ * one of them says nothing about the other. Without a layout two features do,
+ * `POST /create` and `GET /create`.
  */
 
 import * as fs from "node:fs";
@@ -139,3 +140,52 @@ it.each([
 	},
 	120_000,
 );
+
+it("without a layout, two features answer one path", async () => {
+	const root = project(
+		{
+			"src/app.ts": appWith(
+				"[CreateModule([UserCreateController, BillCreateController, CreateController])]",
+				{
+					before: `import { UserCreateController } from "./user/create.controller";
+import { BillCreateController } from "./bill/create.controller";
+import { CreateController } from "./shop/create.controller";`,
+				},
+			),
+		},
+		undefined,
+		undefined,
+		true,
+	);
+	process.chdir(root);
+	loadConfigMock.mockResolvedValue({
+		sourceRoot: "src",
+		opinionated: false,
+		scaffoldPattern: "kebab-case",
+	});
+	for (const [schematic, target, method] of [
+		["service", "user/create", "post"],
+		["service", "bill/create", "get"],
+		["controller", "shop/create", "delete"],
+	])
+		await createTemplate({ schematic, path: target, method });
+	process.chdir(originalCwd);
+	expect(
+		build(root, { noImplicitAny: true, strictPropertyInitialization: true }),
+	).toEqual([]);
+
+	const found = await answers(
+		root,
+		["POST", "GET", "DELETE", "PUT"].map((method) => ({
+			method,
+			path: "/api/create",
+		})),
+	);
+	expect(found.map(({ status, body }) => [status, body])).toEqual([
+		[201, "Ok"],
+		[200, "Ok"],
+		// The adapter's answer to every DELETE.
+		[204, ""],
+		[404, expect.anything()],
+	]);
+}, 120_000);

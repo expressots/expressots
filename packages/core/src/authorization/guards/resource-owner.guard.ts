@@ -3,6 +3,7 @@ import { injectable } from "../../di/inversify.js";
 import type { IGuard, GuardContext } from "../guard.interface.js";
 import { GuardResult } from "../guard.interface.js";
 import { AppError } from "../../error/app-error.js";
+import { refuse } from "../refuse.js";
 
 /**
  * Guard that requires resource ownership
@@ -40,7 +41,11 @@ export class ResourceOwnerGuard implements IGuard {
     const isOwner = await context.principal.isResourceOwner(resourceId);
 
     if (!isOwner) {
-      return GuardResult.deny(AppError.forbidden("Not resource owner"));
+      return refuse(
+        context,
+        "ResourceOwnerGuard",
+        `not the owner of the resource in '${this.resourceIdParam}'`,
+      );
     }
 
     return GuardResult.allow();

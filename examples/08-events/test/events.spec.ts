@@ -4,10 +4,18 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "@jest/globals";
+import {
+    afterAll,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+} from "@jest/globals";
 import { App } from "../src/app";
 import { UserCreatedEvent } from "../src/events/user-created.event";
 import { WelcomeEmailHandler } from "../src/events/welcome-email.handler";
+import { UserService } from "../src/users/user.service";
 
 setupExpressoTSMatchers();
 
@@ -56,5 +64,28 @@ describe("Events", () => {
             userId: response.body.id,
             email: "ada@example.com",
         });
+    });
+
+    it("keeps the user after the request", async () => {
+        const { body } = await testApp.request
+            .post("/api/users")
+            .send({ email: "ada@example.com" })
+            .execute();
+
+        expect(testApp.container.get(UserService).findById(body.id)).toEqual(
+            body,
+        );
+    });
+
+    it("answers 400 without an email address, and emits nothing", async () => {
+        for (const body of [{}, { email: { not: "a string" } }]) {
+            await testApp.request
+                .post("/api/users")
+                .send(body)
+                .expectStatus(400)
+                .execute();
+        }
+
+        expect(WelcomeEmailHandler.lastHandled).toBeNull();
     });
 });

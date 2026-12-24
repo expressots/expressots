@@ -9,6 +9,11 @@ import {
 	shouldCopyEnvFiles,
 	getEnvFileForEnvironment,
 } from "../analyzers/bootstrap-analyzer";
+import {
+	findHealthCheck,
+	healthCheckInstruction,
+} from "../analyzers/health-check";
+import { readProjectLayout } from "../analyzers/source-reader";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 type GeneratorOptions = {
@@ -32,10 +37,12 @@ export function deployedDockerfile(environment: string): string {
 }
 
 /**
- * Detects the entry point path by reading tsconfig.build.json
+ * Detects the entry point path by reading tsconfig.build.json and
+ * expressots.config.ts
  * Returns the path relative to /app in the container
  */
 function detectEntryPoint(cwd: string): string {
+	const { sourceRoot, entryPoint } = readProjectLayout(cwd);
 	// Try to read tsconfig.build.json first, then tsconfig.json
 	const tsconfigPaths = [
 		path.join(cwd, "tsconfig.build.json"),
@@ -68,13 +75,13 @@ function detectEntryPoint(cwd: string): string {
 
 				if (normalizedRootDir === "" || normalizedRootDir === ".") {
 					// rootDir is project root, so src/ folder is preserved
-					return `${normalizedOutDir}/src/main.js`;
-				} else if (normalizedRootDir === "src") {
+					return `${normalizedOutDir}/${sourceRoot}/${entryPoint}.js`;
+				} else if (normalizedRootDir === sourceRoot) {
 					// rootDir is src/, so main.js is directly in outDir
-					return `${normalizedOutDir}/main.js`;
+					return `${normalizedOutDir}/${entryPoint}.js`;
 				} else {
 					// Custom rootDir, assume src structure is preserved
-					return `${normalizedOutDir}/src/main.js`;
+					return `${normalizedOutDir}/${sourceRoot}/${entryPoint}.js`;
 				}
 			} catch (err) {
 				// Failed to parse, continue to fallback
@@ -83,7 +90,7 @@ function detectEntryPoint(cwd: string): string {
 	}
 
 	// Default fallback for ExpressoTS projects
-	return "dist/src/main.js";
+	return `dist/${sourceRoot}/${entryPoint}.js`;
 }
 
 export async function generateDockerfiles(
@@ -560,9 +567,7 @@ ${
 ${
 	preset.healthCheck?.enabled
 		? `# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=40s \\
-  CMD node -e "require('http').get('http://localhost:${port}/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
-`
+${healthCheckInstruction(analysis?.healthCheck ?? findHealthCheck(), port)}`
 		: ""
 }
 
@@ -1122,26 +1127,72 @@ const load = (name) => process.getBuiltinModule(name);
 const fs = load('node:fs');
 const os = load('node:os');
 const path = load('node:path');
-const { execFileSync } = load('node:child_process');
+const { execFileSync, spawnSync } = load('node:child_process');
 
 const depsDir = '.docker-deps';
 
+// What git ignores in a package's folder, but the built files that its
+// package.json names to run: they are often ignored too.
+const BUILT = /\\.([cm]?js|d\\.[cm]?ts|map|node|wasm)$/;
+const ignoredByGit = (folder, own) => {
+  if (own.files) return []; // npm packs these alone
+  const git = spawnSync(
+    'git',
+    ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'],
+    { cwd: folder, encoding: 'utf-8', maxBuffer: 2 ** 28, env: { ...process.env, LC_ALL: 'C' } },
+  );
+  if (git.error || git.status !== 0) {
+    if (!/not a git repository/.test(git.stderr)) {
+      console.log('    All files are packed: git could not say which it ignores. ' + (git.error?.message || git.stderr));
+    }
+    return [];
+  }
+  const ignored = git.stdout.split('\\0').filter(Boolean);
+  if (ignored.includes('./')) return []; // the folder itself: git says nothing of its files
+
+  const runs = [];
+  const add = (value) => {
+    if (typeof value === 'string') runs.push(path.posix.normalize(value));
+    else if (value) Object.values(value).forEach(add);
+  };
+  [own.main || 'index.js', own.module, own.browser, own.types, own.typings, own.bin, own.exports, own.imports].forEach(add);
+
+  // The whole of an ignored folder with one of them in it; and where they are
+  // ignored one by one, the built files beside and below them.
+  const folders = ignored.filter((entry) => entry.endsWith('/') && runs.some((file) => (file + '/').startsWith(entry)));
+  for (const file of runs) {
+    const isIgnored = file.includes('*') || ignored.includes(file) || ignored.includes(file + '.js');
+    if (isIgnored) folders.push(path.posix.dirname(file) + '/');
+  }
+  const isKept = (entry) =>
+    folders.some((kept) => {
+      const isIn = kept === './' || entry.startsWith(kept);
+      return isIn && (ignored.includes(kept) || BUILT.test(entry));
+    });
+  return ignored.filter((entry) => !isKept(entry));
+};
+
 // A folder is packed, so that it installs as a published package does. Its
-// .gitignore is left out: it often names the built files.
+// .gitignore is left out: npm would leave the built files out for it.
 const LEFT_OUT = /^(node_modules|\\.git|\\.gitignore|\\.env(\\..*)?)$/;
 const packFolder = (name, folder, target) => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'docker-setup-'));
   try {
     const copy = path.join(temp, 'package');
+    const own = JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf-8'));
+    const ignored = ignoredByGit(folder, own).filter((entry) => !LEFT_OUT.test(path.basename(entry)));
+    if (ignored.length > 0) {
+      console.log('    Left out, as git ignores them: ' + ignored.slice(0, 5).join(', ') + (ignored.length > 5 ? ' and ' + (ignored.length - 5) + ' more' : ''));
+      console.log('    A package that needs one of them names it in "files" of its package.json.');
+    }
+    const leftOut = new Set(ignored.map((entry) => path.join(folder, entry.replace(/\\/$/, ''))));
     fs.cpSync(folder, copy, {
       recursive: true,
       dereference: true,
-      filter: (file) => file === folder || !LEFT_OUT.test(path.basename(file)),
+      filter: (file) => file === folder || !(LEFT_OUT.test(path.basename(file)) || leftOut.has(file)),
     });
     // npm packs nothing without them, which a private package may lack.
-    const manifest = path.join(copy, 'package.json');
-    const own = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
-    fs.writeFileSync(manifest, JSON.stringify({ name, version: '0.0.0', ...own }));
+    fs.writeFileSync(path.join(copy, 'package.json'), JSON.stringify({ name, version: '0.0.0', ...own }));
     execFileSync('npm', ['pack', '--ignore-scripts', '--loglevel=error', '--pack-destination', '..'], {
       cwd: copy,
       stdio: ['ignore', 'ignore', 'inherit'],

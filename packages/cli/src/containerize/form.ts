@@ -25,6 +25,7 @@ import {
 } from "./generators/ci-generator";
 import { getPresetConfig } from "./presets/preset-registry";
 import { printOutcome, type WrittenFile } from "../utils/write-file";
+import { findHealthCheck, printHealthCheck } from "./analyzers/health-check";
 import { shouldCopyEnvFiles } from "./analyzers/bootstrap-analyzer";
 
 type ContainerizeOptions = {
@@ -89,6 +90,14 @@ export const writeContainerFiles = async (
 	} else if (options.target === "compose" || !options.skipCompose) {
 		files.push(...(await generateDockerCompose(options, analysis)));
 	}
+
+	// The preset without a check has none in its Dockerfile.
+	const checked = getPresetConfig(options.preset).healthCheck?.enabled;
+	printHealthCheck(
+		files.filter(({ name }) => checked || name.startsWith("k8s/")),
+		analysis?.healthCheck ?? findHealthCheck(),
+		"containerize",
+	);
 
 	// Step 3: Generate CI/CD config (if requested)
 	if (options.includeCi) {
