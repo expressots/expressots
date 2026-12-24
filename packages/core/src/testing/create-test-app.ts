@@ -45,7 +45,29 @@ interface HTTPServer {
   address: () => { port: number } | null;
   close: (callback?: (err?: Error) => void) => void;
   closeIdleConnections?: () => void;
+  closeAllConnections?: () => void;
+  listening?: boolean;
   destroy?: () => void;
+}
+
+/** The parts of an application that closing one uses, if it has them. */
+interface Closable {
+  close?: () => Promise<void>;
+  getHttpServer?: () => Promise<HTTPServer>;
+  stop?: () => Promise<void>;
+}
+
+/** Close a server that still listens, with the connections to it. */
+async function closeServer(server: HTTPServer | null): Promise<void> {
+  if (!server || server.listening === false) return;
+  await new Promise<void>((resolve) => {
+    const timeout = setTimeout(resolve, 5000);
+    server.close(() => {
+      clearTimeout(timeout);
+      resolve();
+    });
+    server.closeAllConnections?.();
+  });
 }
 
 /**
@@ -56,10 +78,13 @@ class TestApp implements ITestApp {
   private _container: Container;
   private overrides: Map<ServiceIdentifier, unknown> = new Map();
   private logger?: Logger;
+  private stopping?: Promise<void>;
 
   constructor(
     private appInstance: IWebServerBuilder,
     container: Container,
+    /** The `shutdown` option: whether closing stops the application too. */
+    private readonly shutdown = false,
   ) {
     this._container = container;
   }
@@ -83,30 +108,16 @@ class TestApp implements ITestApp {
    * Handles cleanup of both the app instance and the underlying HTTP server.
    */
   async close(): Promise<void> {
+    if (this.shutdown) return (this.stopping ??= this.stop());
+
     // First, try to close via app instance if it has close method
-    const app = this.appInstance as IWebServerBuilder & {
-      close?: () => Promise<void>;
-      getHttpServer?: () => Promise<HTTPServer>;
-    };
+    const app = this.appInstance as IWebServerBuilder & Closable;
     if (app && typeof app.close === "function") {
       await app.close();
       return;
     }
 
-    // Get the HTTP server from the app instance if available
-    let httpServer: HTTPServer | null = null;
-    if (app && typeof app.getHttpServer === "function") {
-      try {
-        httpServer = (await app.getHttpServer()) as HTTPServer;
-      } catch {
-        // Server might not be initialized, try fallback
-      }
-    }
-
-    // Fallback: use stored server reference
-    if (!httpServer && this.server) {
-      httpServer = this.server as HTTPServer;
-    }
+    const httpServer = await this.findServer();
 
     // Close the HTTP server
     if (httpServer && typeof httpServer.close === "function") {
@@ -136,6 +147,57 @@ class TestApp implements ITestApp {
         });
       });
     }
+  }
+
+  /**
+   * Close the application and stop it as a signal does: the providers'
+   * `shutdown()`, `serverShutdown()`, the server, and its signal handlers go.
+   * It rejects if `serverShutdown()` does, once the server is closed; `stop()`
+   * leaves it open then. An error in a `shutdown()` is logged with the name of
+   * its provider.
+   */
+  private async stop(): Promise<void> {
+    const app = this.appInstance as IWebServerBuilder & Closable;
+    const server = await this.findServer();
+    try {
+      await app.close?.();
+    } finally {
+      try {
+        await app.stop?.();
+      } finally {
+        await closeServer(server);
+      }
+    }
+  }
+
+  /**
+   * Close what a start that failed left open. It never rejects: the error of
+   * the start is the one the caller gets.
+   */
+  async abandon(): Promise<void> {
+    const server = await this.findServer();
+    try {
+      if (this.shutdown) await this.close();
+      else await (this.appInstance as IWebServerBuilder & Closable).close?.();
+      await closeServer(server);
+    } catch (error) {
+      console.error("Closing the application that did not start failed", error);
+      await closeServer(server).catch(() => undefined);
+    }
+  }
+
+  /** The HTTP server, if there is one yet. */
+  private async findServer(): Promise<HTTPServer | null> {
+    const app = this.appInstance as IWebServerBuilder & Closable;
+    if (app && typeof app.getHttpServer === "function") {
+      try {
+        const server = await app.getHttpServer();
+        if (server) return server;
+      } catch {
+        // Server might not be initialized, try fallback
+      }
+    }
+    return (this.server as HTTPServer | undefined) ?? null;
   }
 
   /**
@@ -209,7 +271,14 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  *
  * @param AppClass - The application class to test, or a v5 application
  * @param options - Optional configuration
- * @returns Test app result with app, container, and request builder
+ * @returns Test app result with app, container, and request builder. If the
+ * start fails, for example in a provider's `bootstrap()`, it closes the
+ * server and rejects with that error.
+ *
+ * `cleanup()` closes the server. With `shutdown: true` it stops the application
+ * as a signal does: it runs the providers' `shutdown()` and `serverShutdown()`
+ * too, so a pool or a timer of the application does not keep the test process
+ * open. 5.0 does so by default.
  *
  * @example
  * ```typescript
@@ -222,6 +291,9 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  *     { provide: UserService, useValue: mockUserService }
  *   ]
  * });
+ *
+ * // Close what the providers opened too
+ * const { request, cleanup } = await createTestApp(App, { shutdown: true });
  *
  * // With custom environment
  * const { app, request } = await createTestApp(App, {
@@ -309,6 +381,8 @@ export async function createTestApp<T extends IWebServer>(
   }
   process.env.NODE_ENV = "test";
 
+  // Set once the application starts: what to close if that fails.
+  let started: TestApp | undefined;
   try {
     // Create the app instance using AppFactory
     const appInstance = await AppFactory.create(AppClass);
@@ -325,8 +399,15 @@ export async function createTestApp<T extends IWebServer>(
       appWithContainer._container ||
       getContainerFromApp(appInstance);
 
+    if (options.shutdown && !(appInstance as Closable).stop) {
+      throw new Error(
+        "createTestApp() cannot take { shutdown: true }: the application has no stop(). " +
+          "Fix: update @expressots/adapter-express to 4.6.0 or later, whose AppExpress has it.",
+      );
+    }
+
     // Create test app wrapper
-    const testApp = new TestApp(appInstance, container);
+    const testApp = new TestApp(appInstance, container, options.shutdown);
 
     // Apply mock providers
     if (options.mockProviders && options.mockProviders.length > 0) {
@@ -335,6 +416,7 @@ export async function createTestApp<T extends IWebServer>(
 
     // Start the server on a random port
     const port = options.port ?? 0;
+    started = testApp;
     await appInstance.listen(port, {
       appName: "Test App",
       appVersion: "1.0.0",
@@ -391,9 +473,7 @@ export async function createTestApp<T extends IWebServer>(
 
     const baseUrl = `http://localhost:${actualPort}`;
 
-    // Create cleanup function
-    const cleanup = async (): Promise<void> => {
-      // Restore environment
+    const restoreEnv = (): void => {
       Object.keys(options.env || {}).forEach((key) => {
         if (originalEnv[key] !== undefined) {
           process.env[key] = originalEnv[key];
@@ -401,15 +481,28 @@ export async function createTestApp<T extends IWebServer>(
           delete process.env[key];
         }
       });
+    };
 
-      // Close the app
-      await testApp.close();
-
-      // Remove from active apps
+    const removeFromActive = (): void => {
       const index = activeTestApps.indexOf(testApp);
       if (index > -1) {
         activeTestApps.splice(index, 1);
       }
+    };
+
+    // Create cleanup function
+    let cleaning: Promise<void> | undefined;
+    const cleanup = async (): Promise<void> => {
+      if (options.shutdown) {
+        // Once, and with the environment still there for the shutdown hooks.
+        return (cleaning ??= testApp.close().finally(() => {
+          restoreEnv();
+          removeFromActive();
+        }));
+      }
+      restoreEnv();
+      await testApp.close();
+      removeFromActive();
     };
 
     // Set up auto-cleanup if enabled
@@ -430,6 +523,11 @@ export async function createTestApp<T extends IWebServer>(
       cleanup,
     };
   } catch (error) {
+    if (started) {
+      const index = activeTestApps.indexOf(started);
+      if (index > -1) activeTestApps.splice(index, 1);
+      await started.abandon();
+    }
     // Restore environment on error
     process.env = originalEnv;
     throw error;

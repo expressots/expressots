@@ -5,15 +5,79 @@ import { TargetTypeEnum } from "../constants/literal_types.js";
 import * as METADATA_KEY from "../constants/metadata_keys.js";
 import { interfaces } from "../interfaces/interfaces.js";
 import { getFunctionName } from "../utils/serialization.js";
+import { describeRequester } from "./describe_request.js";
 import { Metadata } from "./metadata.js";
 import { Target } from "./target.js";
 
+// `request` is the request that `func` is built for. Only an error reads it.
 function getDependencies(
   metadataReader: interfaces.MetadataReader,
   func: NewableFunction,
+  request: interfaces.Request,
 ): Array<interfaces.Target> {
   const constructorName = getFunctionName(func);
-  return getTargets(metadataReader, constructorName, func, false);
+  return getTargets(
+    metadataReader,
+    constructorName,
+    func,
+    false,
+    request,
+    func,
+  );
+}
+
+function getBaseClass(func: NewableFunction): NewableFunction {
+  return Object.getPrototypeOf(func.prototype).constructor;
+}
+
+// Not getFunctionName: for a class without a name it returns the source code.
+function getClassName(func: NewableFunction): string {
+  return func.name || "<anonymous>";
+}
+
+/**
+ * The error for a class without a decorator: `provider` itself, or a class
+ * it extends.
+ */
+function missingInjectableError(
+  func: NewableFunction,
+  provider: NewableFunction,
+  request: interfaces.Request,
+): FrameworkError {
+  const name = getClassName(func);
+  const missing = `${ERROR_MSGS.MISSING_INJECTABLE_ANNOTATION} ${name}.`;
+  const requestedBy = describeRequester(request.parentRequest, request.target);
+
+  if (func === provider) {
+    return new FrameworkError(missing, "EXP1002", {
+      requestedBy,
+      why: `${name} is bound in the container, but the class has no decorator, so the container cannot tell what its constructor needs.`,
+      // Not @provide(): the class is bound already, and would be bound twice.
+      fix: `add @injectable() to the ${name} class.`,
+    });
+  }
+
+  let child = provider;
+  while (getBaseClass(child) !== func) {
+    child = getBaseClass(child);
+  }
+  const providerName = getClassName(provider);
+  const childName = getClassName(child);
+  // Without @unmanaged(), the container counts these parameters as its own.
+  const unmanaged =
+    func.length > 0
+      ? " and @unmanaged() to each constructor parameter that super() fills"
+      : "";
+
+  return new FrameworkError(
+    `${providerName} extends ${name}, which the container cannot read. ${missing}`,
+    "EXP1002",
+    {
+      requestedBy,
+      why: `the container reads the constructor of every class a provider extends, and ${name} has no decorator. It is the class after "extends" in ${childName}; a library's build can shorten the name.`,
+      fix: `if ${name} is your own class, add @injectable() to it${unmanaged}. If it comes from a library, hold it in a field of ${childName} (private readonly inner = new ${name}(...)) instead of extending it.`,
+    },
+  );
 }
 
 function getTargets(
@@ -21,6 +85,8 @@ function getTargets(
   constructorName: string,
   func: NewableFunction,
   isBaseClass: boolean,
+  request: interfaces.Request,
+  provider: NewableFunction,
 ): Array<interfaces.Target> {
   const metadata = metadataReader.getConstructorMetadata(func);
 
@@ -29,8 +95,7 @@ function getTargets(
 
   // All types resolved must be annotated with @injectable
   if (serviceIdentifiers === undefined) {
-    const msg = `${ERROR_MSGS.MISSING_INJECTABLE_ANNOTATION} ${constructorName}.`;
-    throw new Error(msg);
+    throw missingInjectableError(func, provider, request);
   }
 
   // User generated annotations
@@ -59,6 +124,7 @@ function getTargets(
     metadataReader,
     func,
     constructorName,
+    request,
   );
 
   const targets = [...constructorTargets, ...propertyTargets];
@@ -153,24 +219,41 @@ function getConstructorArgsAsTargets(
   return targets;
 }
 
-function _getServiceIdentifierForProperty(
-  inject: string | symbol | unknown,
-  multiInject: object | unknown,
+/** The error for a property with @named(), @tagged() or @optional() alone. */
+function missingPropertyInjectError(
+  metadataReader: interfaces.MetadataReader,
+  func: NewableFunction,
   propertyName: string | symbol,
   className: string,
-): unknown {
-  const serviceIdentifier = inject || multiInject;
-  if (serviceIdentifier === undefined) {
-    const msg = `${ERROR_MSGS.MISSING_INJECTABLE_ANNOTATION} for property ${String(propertyName)} in class ${className}.`;
-    throw new Error(msg);
+  request: interfaces.Request,
+): FrameworkError {
+  // A class without decorated properties reads those of the class it extends,
+  // so go up to the class that declares this one.
+  const metadata = metadataReader.getPropertiesMetadata(func);
+  let owner = func;
+  let base = getBaseClass(func);
+  while (metadataReader.getPropertiesMetadata(base) === metadata) {
+    owner = base;
+    base = getBaseClass(base);
   }
-  return serviceIdentifier;
+  const property = String(propertyName);
+
+  return new FrameworkError(
+    `${ERROR_MSGS.MISSING_INJECTABLE_ANNOTATION} for property ${property} in class ${className}.`,
+    "EXP1002",
+    {
+      requestedBy: describeRequester(request.parentRequest, request.target),
+      why: "the property has a decorator such as @named() or @optional(), but none that says what to inject.",
+      fix: `add @inject(<Type or token>) to property ${property} of the ${getClassName(owner)} class.`,
+    },
+  );
 }
 
 function getClassPropsAsTargets(
   metadataReader: interfaces.MetadataReader,
   constructorFunc: NewableFunction,
   constructorName: string,
+  request: interfaces.Request,
 ): Array<interfaces.Target> {
   const classPropsMetadata =
     metadataReader.getPropertiesMetadata(constructorFunc);
@@ -191,12 +274,16 @@ function getClassPropsAsTargets(
     const identifier = metadata.targetName || key;
 
     // Take types to be injected from user-generated metadata
-    const serviceIdentifier = _getServiceIdentifierForProperty(
-      metadata.inject,
-      metadata.multiInject,
-      key,
-      constructorName,
-    );
+    const serviceIdentifier = metadata.inject || metadata.multiInject;
+    if (serviceIdentifier === undefined) {
+      throw missingPropertyInjectError(
+        metadataReader,
+        constructorFunc,
+        key,
+        constructorName,
+        request,
+      );
+    }
 
     // The property target
     const target = new Target(
@@ -218,6 +305,7 @@ function getClassPropsAsTargets(
       metadataReader,
       baseConstructor,
       constructorName,
+      request,
     );
 
     targets = [...targets, ...baseTargets];
@@ -229,6 +317,8 @@ function getClassPropsAsTargets(
 function getBaseClassDependencyCount(
   metadataReader: interfaces.MetadataReader,
   func: NewableFunction,
+  request: interfaces.Request,
+  provider: NewableFunction = func,
 ): number {
   const baseConstructor = Object.getPrototypeOf(func.prototype).constructor;
 
@@ -241,6 +331,8 @@ function getBaseClassDependencyCount(
       baseConstructorName,
       baseConstructor,
       true,
+      request,
+      provider,
     );
 
     // get unmanaged metadata
@@ -259,7 +351,12 @@ function getBaseClassDependencyCount(
     if (dependencyCount > 0) {
       return dependencyCount;
     } else {
-      return getBaseClassDependencyCount(metadataReader, baseConstructor);
+      return getBaseClassDependencyCount(
+        metadataReader,
+        baseConstructor,
+        request,
+        provider,
+      );
     }
   } else {
     return 0;

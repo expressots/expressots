@@ -1,7 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Application, Request, Response } from "express";
 import type { IRenderService } from "../render-interface.js";
 import { Logger } from "../../provider/logger/logger.provider.js";
+
+/** What a request that failed is answered with. The error is in the log. */
+const VIEW_DEBUGGER_FAILED =
+  "The view debugger could not answer. The application's log says why.";
 
 /**
  * View Debugger
@@ -81,8 +84,8 @@ export class ViewDebugger {
       };
 
       res.json(data);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
+    } catch (error: unknown) {
+      this.answerFailure(res, "GET /__views", error);
     }
   }
 
@@ -101,9 +104,8 @@ export class ViewDebugger {
 
       res.setHeader("Content-Type", "text/html");
       res.send(this.wrapPreview(view, html));
-    } catch (error: any) {
-      res.status(500).json({
-        error: error.message,
+    } catch (error: unknown) {
+      this.answerFailure(res, "GET /__views/preview/:view", error, {
         view: this.resolveViewParam(req.params.view),
       });
     }
@@ -139,8 +141,8 @@ export class ViewDebugger {
         files: matchingFiles,
         engine: this.renderService.getActiveEngine().name,
       });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
+    } catch (error: unknown) {
+      this.answerFailure(res, "GET /__views/info/:view", error);
     }
   }
 
@@ -150,9 +152,23 @@ export class ViewDebugger {
   private handleMetricsEndpoint(req: Request, res: Response): void {
     try {
       res.json(this.renderService.getMetrics());
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
+    } catch (error: unknown) {
+      this.answerFailure(res, "GET /__views/metrics", error);
     }
+  }
+
+  /**
+   * Answer a request that failed with a fixed sentence, and log the error
+   * with the route it happened in.
+   */
+  private answerFailure(
+    res: Response,
+    route: string,
+    error: unknown,
+    members: Record<string, unknown> = {},
+  ): void {
+    this.logger.error(`${route} failed`, "view-debugger", error);
+    res.status(500).json({ error: VIEW_DEBUGGER_FAILED, ...members });
   }
 
   /**

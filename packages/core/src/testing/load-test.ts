@@ -12,7 +12,7 @@
  *
  * @example
  * ```typescript
- * const results = await loadTest(app, {
+ * const results = await loadTest(testApp, {
  *   endpoint: "/users",
  *   concurrent: 1000,
  *   duration: "10s",
@@ -257,7 +257,7 @@ async function executeRequest(
  * @example
  * ```typescript
  * // Basic load test
- * const results = await loadTest(app, {
+ * const results = await loadTest(testApp, {
  *   endpoint: "/users",
  *   concurrent: 100,
  *   duration: "30s"
@@ -267,7 +267,7 @@ async function executeRequest(
  * console.log(`P95: ${results.p95ResponseTime}ms`);
  *
  * // With assertions
- * const results = await loadTest(app, {
+ * const results = await loadTest(testApp, {
  *   endpoint: "/api/data",
  *   concurrent: 500,
  *   duration: "1m",
@@ -537,7 +537,7 @@ export async function benchmark(
  *
  * @example
  * ```typescript
- * const result = await stressTest(app, {
+ * const result = await stressTest(testApp, {
  *   endpoint: "/api/data",
  *   startConcurrent: 10,
  *   stepSize: 10,
