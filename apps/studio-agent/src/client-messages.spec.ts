@@ -135,28 +135,44 @@ class Progress {
 }
 
 /**
- * Loading these two is most of the work of a start. They trace requests, and
- * the application serves none.
+ * More than four fifths of what a start would load. These packages trace
+ * requests, and the application serves none.
  */
 const STAND_INS: Record<string, string> = {
   "@opentelemetry/sdk-node":
     "export class NodeSDK { start() {} async shutdown() {} }",
   "@opentelemetry/auto-instrumentations-node":
     "export const getNodeAutoInstrumentations = () => [];",
+  "@opentelemetry/resources":
+    "export const resourceFromAttributes = (attributes) => ({ attributes });",
+  "@opentelemetry/core": `
+    export const RPCType = { HTTP: "http" };
+    export const getRPCMetadata = () => undefined;
+    export const setRPCMetadata = (context) => context;
+    export const suppressTracing = (context) => context;`,
 };
 
 const compiledTo = fs.mkdtempSync(path.join(os.tmpdir(), "studio-agent-"));
 afterAll(() => fs.promises.rm(compiledTo, { recursive: true, force: true }));
 
+// The one that vite brings, which it does not export.
+const compiler = createRequire(createRequire(import.meta.url).resolve("vite"))(
+  "esbuild",
+);
+
 /**
  * Compile the agent and all it uses to one file, for every application here.
  */
-async function compileAgent(): Promise<string> {
+async function compileAgent(progress: Progress): Promise<string> {
   const outfile = path.join(compiledTo, "agent.mjs");
-  // The compiler that vite brings, which it does not export.
-  const { resolve } = createRequire(import.meta.url);
-  const { build } = createRequire(resolve("vite"))("esbuild");
-  await build({
+  const began = Date.now();
+  progress.step("starting the compiler");
+  // Its process runs when it answers.
+  await compiler.transform("");
+  const startMs = Date.now() - began;
+  progress.step("compiling the agent");
+  const { metafile } = await compiler.build({
+    metafile: true,
     stdin: {
       contents: `
         export { StudioAgent } from "./agent.ts";
@@ -176,14 +192,14 @@ async function compileAgent(): Promise<string> {
     plugins: [
       {
         name: "stand-ins",
-        setup(compiler: any): void {
+        setup(build: any): void {
           const namespace = "stand-in";
-          compiler.onResolve(
+          build.onResolve(
             { filter: /^@opentelemetry\// },
             ({ path }: { path: string }) =>
               Object.hasOwn(STAND_INS, path) ? { path, namespace } : undefined,
           );
-          compiler.onLoad(
+          build.onLoad(
             { filter: /./, namespace },
             ({ path }: { path: string }) => ({ contents: STAND_INS[path] }),
           );
@@ -191,20 +207,27 @@ async function compileAgent(): Promise<string> {
       },
     ],
   });
+  const read = Object.values<{ bytes: number }>(metafile.inputs);
+  const kilobytes = read.reduce((sum, { bytes }) => sum + bytes, 0) / 1024;
+  console.log(
+    `The compiler started in ${startMs} ms and compiled the agent in ` +
+      `${Date.now() - began - startMs} ms: ${read.length} files, ${Math.round(kilobytes)} KB`,
+  );
   return outfile;
 }
 
 // While this file loads, as the specs do that import the agent: a test's time
 // is for its messages. A Windows machine that was busy with the tests of the
 // other packages took over 50 s for this, which is half a second elsewhere.
-const compiling = Date.now();
-const stillCompiling = setInterval(
-  () => console.warn(`Still compiling the agent: ${Date.now() - compiling} ms`),
-  30_000,
-);
-const agentFile = await compileAgent().finally(() =>
-  clearInterval(stillCompiling),
-);
+const compilation = new Progress();
+const agentFile = await within(300_000, compileAgent(compilation))
+  .catch((error: unknown) => {
+    // No hook runs when a file cannot be loaded.
+    fs.rmSync(compiledTo, { recursive: true, force: true });
+    throw compilation.failure(error);
+  })
+  // Its process, also when it does not answer.
+  .finally(() => compiler.stop());
 
 async function startApplication(
   mode?: "failing",
