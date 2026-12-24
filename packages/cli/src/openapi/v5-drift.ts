@@ -35,8 +35,30 @@ const byHand = (security: unknown): boolean =>
 		return names.length !== 1 || !isOwnScheme(names[0]);
 	});
 
-/** One line per difference, in the words of the committed document's reader. */
-export function diffV5Documents(committed: Json, current: Json): Array<string> {
+/** Whether this `security` is, to the letter, what the command writes for a registered scheme. */
+function isOwn(security: unknown, document: Json): boolean {
+	if (!Array.isArray(security) || security.length !== 1) return false;
+	if (byHand(security)) return false;
+	const [name] = Object.keys(entries(security[0]));
+	const written = entries(entries(document.components).securitySchemes)[name];
+	const own = { type: "http", scheme: name.slice(0, -"Auth".length) };
+	return (
+		canonical(security) === canonical([{ [name]: [] }]) &&
+		canonical(written) === canonical(own)
+	);
+}
+
+/**
+ * One line per difference, in the words of the committed document's reader.
+ *
+ * @param scheme - The scheme the application's 401 names, as it describes
+ *   itself. A core older than 4.6.1 does not say.
+ */
+export function diffV5Documents(
+	committed: Json,
+	current: Json,
+	scheme?: string,
+): Array<string> {
 	const lines: Array<string> = [];
 	const compare = (
 		before: Map<string, unknown>,
@@ -54,13 +76,18 @@ export function diffV5Documents(committed: Json, current: Json): Array<string> {
 	const before = operations(committed);
 	const after = operations(current);
 	// A scheme written by hand on a guarded route stays. The command writes
-	// none there where it does not know the scheme, and else its own. The name
+	// none there where the scheme is not registered, and else its own. The name
 	// of its own says all there is in `components.securitySchemes`, which is
-	// not compared for that reason.
+	// not compared for that reason. One it wrote before the authenticator named
+	// a scheme that is not registered is out of date.
 	for (const [name, now] of after) {
 		const then = before.get(name);
 		if (!then?.security || !now["x-guarded"]) continue;
-		if (!now.security || byHand(then.security)) {
+		if (
+			now.security
+				? byHand(then.security)
+				: !scheme || !isOwn(then.security, committed)
+		) {
 			const { security: _, ...rest } = then;
 			before.set(name, {
 				...rest,

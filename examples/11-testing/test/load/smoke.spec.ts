@@ -4,7 +4,6 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
-import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { App } from "../../src/app";
 
 setupExpressoTSMatchers();

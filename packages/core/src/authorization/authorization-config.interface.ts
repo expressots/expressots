@@ -17,8 +17,9 @@ export interface AuthorizationConfig {
    * Meant to turn the caching of guard results on or off. It has no effect:
    * the guard alone decides.
    *
-   * @deprecated Remove it. A result is cached only for a guard whose
-   * `@Guard()` says `cacheable: true`.
+   * @deprecated Remove it. Set `cacheable: true` in the `@Guard()` of a guard
+   * you pass as a class. A guard you pass as an instance needs a `cacheable`
+   * property.
    */
   enableCaching?: boolean;
 

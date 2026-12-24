@@ -145,7 +145,11 @@ const SPECS: CommandHelpSpec[] = [
 						"kubernetes, ecs, cloudrun, railway, render, fly, none · default: none",
 					),
 					o("-b, --branch", "Trigger branch", "default: main"),
-					o("--node-version", "Node.js version", "default: 20"),
+					o(
+						"--node-version",
+						"Node.js version",
+						"default: 24, or what engines.node asks for",
+					),
 					o("-o, --output-dir", "Output directory"),
 					o(
 						"--force",
@@ -327,7 +331,7 @@ const SPECS: CommandHelpSpec[] = [
 					),
 					o(
 						"--include-security-scans",
-						"Security scanning (Trivy, Snyk); a critical weakness of the pushed image stops GitHub's pipeline",
+						"Security scanning (Trivy, Snyk); a critical weakness of the pushed image stops the pipeline",
 						"default: true",
 					),
 					o(

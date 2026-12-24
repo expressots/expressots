@@ -4,14 +4,6 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
-import {
-    afterAll,
-    beforeAll,
-    beforeEach,
-    describe,
-    expect,
-    it,
-} from "@jest/globals";
 import { App } from "../src/app";
 import { UserCreatedEvent } from "../src/events/user-created.event";
 import { WelcomeEmailHandler } from "../src/events/welcome-email.handler";

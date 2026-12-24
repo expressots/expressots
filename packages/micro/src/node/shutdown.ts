@@ -2,7 +2,7 @@
  * Stopping on a signal: what a container's SIGTERM and a terminal's Ctrl+C
  * mean to a server. No new request is accepted, the ones in progress are
  * answered, the application is stopped, and the process ends. While the
- * application still starts, it is stopped once it has, and no port is opened.
+ * application still starts, it is stopped at once, and no port is opened.
  */
 
 import type { Server, ServerResponse } from "node:http";
@@ -18,15 +18,16 @@ export interface ShutdownOptions {
   /**
    * How long requests in progress may take to finish, in milliseconds; what
    * is left is cut off. The application's `stop()`, and what stops the
-   * `fallback` after it, then have as long again, together. While the
-   * application starts, its `start()` has this time to finish instead.
+   * `fallback` after it, then have as long again, together. On a signal
+   * during the start `stop()` is called at once, and this is the time for
+   * everything: what still starts, `stop()` and the `fallback`.
    * Defaults to 10 000. Keep twice this below what the platform waits before
    * it kills the process: 30 seconds on Kubernetes, 10 for `docker stop`.
    */
   timeout?: number;
 }
 
-const DEFAULT_TIMEOUT = 10_000;
+export const DEFAULT_TIMEOUT = 10_000;
 const SIGNALS = ["SIGTERM", "SIGINT"] as const;
 
 /**
@@ -91,7 +92,7 @@ function onSignal(signal: NodeJS.Signals): void {
 }
 
 /** Resolves to `undefined` when `promise` takes longer than `ms`. */
-function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+export function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: NodeJS.Timeout;
   const late = new Promise<undefined>((resolve) => (timer = setTimeout(resolve, ms, undefined)));
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
@@ -117,15 +118,19 @@ async function stopWithin(
 ): Promise<boolean> {
   const stopped = await within(stop(), timeout);
   if (stopped === undefined) {
-    log(environment, "error", `${slow()} took longer than ${timeout} ms.`);
+    const what = slow();
+    const fix = what.endsWith("start()")
+      ? " Give a bootstrap() that can hang a time limit of its own."
+      : "";
+    log(environment, "error", `${what} took longer than ${timeout} ms.${fix}`);
   }
   return stopped === true;
 }
 
 /**
  * Run `start`, and have a signal during it stop what has started and end the
- * process. The signal cannot interrupt a `bootstrap()`, so the start is waited
- * for, as long as requests in progress would be, and then stopped.
+ * process. `stop` is called at once: it can keep what has not started from
+ * starting, and waits for what is. One timeout bounds all of it.
  *
  * @returns What `start` gives, and what ends the handling of signals: call it
  *   once {@link finishOnSignal} has taken over, or the start has failed.
@@ -141,27 +146,12 @@ export function startOnSignal<T>(
     log(
       environment,
       "info",
-      `${signal}: the application is still starting. It is stopped once it has, or after ${timeout} ms. ` +
+      `${signal}: the application is still starting. It is stopped now, within ${timeout} ms. ` +
         "A second signal ends the process at once.",
     );
-    const begun = await within(
-      started.then(
-        () => true,
-        () => false, // serve() logs why
-      ),
-      timeout,
-    );
-    if (begun === undefined) {
-      log(
-        environment,
-        "error",
-        `The application's start() took longer than ${timeout} ms. Its stop() is called now.`,
-      );
-    }
-    return (await stopWithin(stop, timeout, environment, slow)) && begun === true;
+    return stopWithin(stop, timeout, environment, slow);
   }, false);
-  const started = start();
-  return { started, release };
+  return { started: start(), release };
 }
 
 /**

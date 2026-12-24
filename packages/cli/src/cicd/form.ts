@@ -3,6 +3,7 @@ import path from "path";
 import chalk from "chalk";
 import inquirer from "inquirer";
 import type { CIPlatform, CIStrategy } from "./cli";
+import { DEFAULT_NODE } from "../containerize/analyzers/node-version";
 import {
 	analyzeProject,
 	type ProjectAnalysis,
@@ -35,7 +36,8 @@ export interface CICDOptions {
 	dockerRegistry?: string;
 	deployTarget: string;
 	branch: string;
-	nodeVersion: string;
+	/** Without it, what the project allows. */
+	nodeVersion?: string;
 	outputDir?: string;
 	/** Write files that exist again. Without it they stay as they are. */
 	force?: boolean;
@@ -386,7 +388,8 @@ async function generatePlatformConfig(
 
 	const generatorOptions = {
 		projectName: path.basename(process.cwd()),
-		nodeVersion: options.nodeVersion || analysis?.nodeVersion || "20",
+		nodeVersion:
+			options.nodeVersion || analysis?.nodeVersion || DEFAULT_NODE,
 		packageManager: analysis?.packageManager || "npm",
 		strategy: options.strategy,
 		includeSecurity: options.includeSecurity,
