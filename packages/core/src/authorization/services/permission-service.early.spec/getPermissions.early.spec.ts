@@ -14,47 +14,62 @@ describe("PermissionService.getPermissions() getPermissions method", () => {
     service = new PermissionService(mockLogger);
   });
 
-  describe("Happy Path", () => {
-    it("should return cached permissions when available", async () => {
-      // Arrange
-      const userId = "user123";
-      const tenantId = "tenant1";
-      const permissions = ["read", "write"];
-      (service as any).cache.set(`${tenantId}:${userId}`, permissions);
+  it("should return an empty array and log a warning that names the fix", async () => {
+    // Act
+    const result = await service.getPermissions("user123", "tenant1");
 
-      // Act
-      const result = await service.getPermissions(userId, tenantId);
+    // Assert
+    expect(result).toEqual([]);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'bind your own "IPermissionService" before setupAuthorization()',
+      ),
+      "permission-service",
+    );
+  });
 
-      // Assert
-      expect(result).toEqual(permissions);
-      expect(mockLogger.warn).not.toHaveBeenCalled();
-    });
+  it("should return an empty array when tenantId is not provided", async () => {
+    expect(await service.getPermissions("user123")).toEqual([]);
+  });
 
-    it("should return empty array and log warning when not implemented", async () => {
-      // Arrange
-      const userId = "user123";
-      const tenantId = "tenant1";
+  it("should work without a logger", async () => {
+    expect(await new PermissionService().getPermissions("user123")).toEqual([]);
+  });
 
-      // Act
-      const result = await service.getPermissions(userId, tenantId);
+  it("should warn once and keep nothing for many different users", async () => {
+    // Act
+    const results: Array<Array<string>> = [];
+    for (let i = 0; i < 1000; i++) {
+      results.push(await service.getPermissions(`user${i}`, `tenant${i % 7}`));
+    }
 
-      // Assert
-      expect(result).toEqual([]);
-      expect(mockLogger.warn).toHaveBeenCalled();
-      expect((service as any).cache.has(`${tenantId}:${userId}`)).toBe(true);
-    });
+    // Assert
+    expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+    expect(new Set(results).size).toBe(1000);
+    // Nothing the instance holds is a collection that could grow
+    const held = Object.values(service).filter((v) => v !== mockLogger);
+    expect(held.filter((v) => typeof v === "object")).toEqual([]);
+  });
 
-    it("should use default tenant when tenantId is not provided", async () => {
-      // Arrange
-      const userId = "user123";
+  it("should not let one caller change what another gets", async () => {
+    // Arrange
+    const first = await service.getPermissions("user123", "tenant1");
+    first.push("admin");
 
-      // Act
-      const result = await service.getPermissions(userId);
+    // Act & Assert
+    expect(await service.getPermissions("user123", "tenant1")).toEqual([]);
+    expect(await service.hasPermission("user123", "admin", "tenant1")).toBe(
+      false,
+    );
+  });
 
-      // Assert
-      expect(result).toEqual([]);
-      expect((service as any).cache.has(`default:${userId}`)).toBe(true);
-    });
+  it("should warn once per instance", async () => {
+    // Act
+    await service.getPermissions("user123");
+    await new PermissionService(mockLogger).getPermissions("user123");
+
+    // Assert
+    expect(mockLogger.warn).toHaveBeenCalledTimes(2);
   });
 });
 
