@@ -31,6 +31,7 @@ import { LogCapture, type LogEntry } from "./logging/log-capture.js";
 import { SecurityEngine } from "./security/index.js";
 import { CoverageEngine } from "./coverage/index.js";
 import { buildOpenApiDocument, diffOpenApiSpec } from "./openapi/index.js";
+import { readCommittedSpec } from "./openapi/committed-spec.js";
 import { resolveInstallId } from "./identity/install-id.js";
 import {
   booleanField,
@@ -446,7 +447,7 @@ export class StudioAgent {
       if (this.rescanTimer) clearTimeout(this.rescanTimer);
       this.rescanTimer = setTimeout(() => {
         this.rescanTimer = null;
-        void this.scanRoutes();
+        void guarded("scanning the routes", () => this.scanRoutes());
       }, debounceMs);
     };
 
@@ -1548,7 +1549,7 @@ export class StudioAgent {
         "get_openapi_drift",
         (params: {
           spec?: Record<string, unknown>;
-          specPath?: string;
+          specPath?: unknown;
           apiVersion?: string | number;
         }) => {
           socket.emit("message", {
@@ -2154,41 +2155,29 @@ export class StudioAgent {
 
   /**
    * Compare a committed OpenAPI document against the live app. The
-   * committed spec is supplied either inline (`spec`) or as a path the
-   * agent reads from disk (`specPath`, defaulting to `./openapi.json`).
-   * File reads are best-effort and read-only.
+   * committed spec is supplied either inline (`spec`) or as the path of a
+   * file inside the project folder (`specPath`, defaulting to
+   * `./openapi.json`).
    */
-  private buildOpenApiDrift(params?: {
+  private buildOpenApiDrift(params: {
     spec?: Record<string, unknown>;
-    specPath?: string;
+    specPath?: unknown;
     apiVersion?: string | number;
-  }): ReturnType<typeof diffOpenApiSpec> | { error: string } {
-    let committed: Record<string, unknown> | null = params?.spec ?? null;
-
-    if (!committed) {
-      const specPath = path.resolve(
-        process.cwd(),
-        params?.specPath ?? "openapi.json",
+  }): ReturnType<typeof diffOpenApiSpec> {
+    const committed =
+      params.spec ??
+      readCommittedSpec(
+        params.specPath === undefined
+          ? "openapi.json"
+          : textField(params, "specPath"),
       );
-      try {
-        committed = JSON.parse(fs.readFileSync(specPath, "utf-8")) as Record<
-          string,
-          unknown
-        >;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return {
-          error: `Could not read committed spec at ${specPath}: ${message}`,
-        };
-      }
-    }
 
     const exchanges = this.recorder.getRecentExchanges(
       this.config.maxRecordedExchanges,
       0,
     );
     return diffOpenApiSpec(committed, this.routes, exchanges, {
-      apiVersion: params?.apiVersion,
+      apiVersion: params.apiVersion,
     });
   }
 
@@ -2205,6 +2194,28 @@ export class StudioAgent {
     return type as WSMessageType;
   }
 
+  /** Tell the clients the metrics and the runtime details of this moment. */
+  private sendMetrics(): void {
+    // Calculate percentiles
+    if (this.responseTimes.length > 0) {
+      const sorted = [...this.responseTimes].sort((a, b) => a - b);
+      const len = sorted.length;
+
+      this.metrics.avgResponseTime = sorted.reduce((a, b) => a + b, 0) / len;
+      this.metrics.p50ResponseTime = sorted[Math.floor(len * 0.5)] || 0;
+      this.metrics.p95ResponseTime = sorted[Math.floor(len * 0.95)] || 0;
+      this.metrics.p99ResponseTime = sorted[Math.floor(len * 0.99)] || 0;
+    }
+
+    // Broadcast metrics
+    this.broadcast("metrics", this.getMetrics());
+    // Piggyback runtime info on the metrics tick so the Status page's
+    // uptime counter and memory chip stay in sync without a separate
+    // timer. The payload is small (~600 B JSON) so the extra traffic is
+    // negligible.
+    this.broadcast("runtime", this.getRuntimeInfo());
+  }
+
   /** Start metrics collection interval */
   private startMetricsCollection(): void {
     // Reuse an existing timer rather than stacking duplicates if the host
@@ -2213,26 +2224,10 @@ export class StudioAgent {
       clearInterval(this.metricsTimer);
       this.metricsTimer = null;
     }
-    this.metricsTimer = setInterval(() => {
-      // Calculate percentiles
-      if (this.responseTimes.length > 0) {
-        const sorted = [...this.responseTimes].sort((a, b) => a - b);
-        const len = sorted.length;
-
-        this.metrics.avgResponseTime = sorted.reduce((a, b) => a + b, 0) / len;
-        this.metrics.p50ResponseTime = sorted[Math.floor(len * 0.5)] || 0;
-        this.metrics.p95ResponseTime = sorted[Math.floor(len * 0.95)] || 0;
-        this.metrics.p99ResponseTime = sorted[Math.floor(len * 0.99)] || 0;
-      }
-
-      // Broadcast metrics
-      this.broadcast("metrics", this.getMetrics());
-      // Piggyback runtime info on the metrics tick so the Status page's
-      // uptime counter and memory chip stay in sync without a separate
-      // timer. The payload is small (~600 B JSON) so the extra traffic is
-      // negligible.
-      this.broadcast("runtime", this.getRuntimeInfo());
-    }, 5000);
+    this.metricsTimer = setInterval(
+      () => void guarded("sending the metrics", () => this.sendMetrics()),
+      5000,
+    );
     // Don't keep the event loop alive solely for metrics broadcasting;
     // the agent is observability infrastructure, not application logic.
     this.metricsTimer.unref?.();
