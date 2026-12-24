@@ -88,6 +88,9 @@ interface AgentConfig {
   /** Express app instance for runtime route scanning */
   expressApp?: any;
 
+  /** Port the application listens on. Replays and the API client send to it. */
+  appPort?: number;
+
   /** Interface the WebSocket server binds to (default: '127.0.0.1') */
   host: string;
 
@@ -201,8 +204,10 @@ it only accepts local connections by default.
 - **Replays.** A replay sends the recorded request to the application again,
   once, and waits 30 seconds for the answer. A redirect is shown, not followed.
   - It goes to the port the application listens on, with the recorded `Host`, so
-    virtual hosts answer as they did. Only while that port is not known does it
-    go to the address in `Host`.
+    virtual hosts answer as they did. The ExpressoTS adapters and `serve()` tell
+    the agent the port. An agent you build yourself takes `appPort`, else the port
+    that requests come in on (Express, Bun), else `PORT`. While none of them is
+    known, as on Deno without `PORT`, the replay is refused with that reason.
   - The body is written again in the recorded type: a form as a form, text as that
     text, JSON as JSON, also with `GET`. A body that was not recorded is not sent.
   - A `multipart/form-data` request is refused, with the reason: its files are not

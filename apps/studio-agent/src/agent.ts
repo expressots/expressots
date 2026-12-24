@@ -221,6 +221,8 @@ export class StudioAgent {
   private isRunning: boolean = false;
   /** Set once everything is torn down: requests then pass unrecorded. */
   private released: boolean = false;
+  /** The port the last request came in on, while the host gave none. */
+  private seenPort: number | undefined;
   private srcWatcher: FSWatcher | null = null;
   private rescanTimer: NodeJS.Timeout | null = null;
   /**
@@ -1938,6 +1940,19 @@ export class StudioAgent {
     }
   }
 
+  /**
+   * Where a replay goes: the port the host gave, the one that requests came
+   * in on, or `PORT`.
+   */
+  private replayPort(): number | undefined {
+    return (
+      this.config.appPort ||
+      this.seenPort ||
+      Number(process.env.PORT) ||
+      undefined
+    );
+  }
+
   /** Replay a recorded request */
   private async replayRequest(
     exchangeId: string,
@@ -1958,7 +1973,7 @@ export class StudioAgent {
       const answer = await untraced(() =>
         replay(
           exchange.request,
-          this.config.appPort,
+          this.replayPort(),
           AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         ),
       );
@@ -2543,6 +2558,7 @@ export class StudioAgent {
 
     return async (request, ...rest) => {
       const url = new URL(request.url);
+      if (!this.config.appPort) this.seenPort = portOf(rest[0]);
       const span = openServerSpan(request.method, url.pathname);
       const answer = (): Promise<Response> =>
         this.isRecording()
@@ -2588,6 +2604,7 @@ export class StudioAgent {
       cookies?: Record<string, string>;
       baseUrl?: string;
       route?: { path?: unknown };
+      socket?: { localPort?: number };
     };
     type MiddlewareResponse = {
       end: (...args: unknown[]) => unknown;
@@ -2629,6 +2646,7 @@ export class StudioAgent {
       res: MiddlewareResponse,
       next: MiddlewareNext,
     ) => {
+      if (!this.config.appPort) this.seenPort = req.socket?.localPort;
       const span = openServerSpan(req.method, req.path);
       if (span) {
         const { path } = req;
@@ -2776,6 +2794,14 @@ function portTaken(host: string, port: number): Error {
 
 /** micro's light response parts, shared through the global symbol registry. */
 const MICRO_LIGHT_PARTS = Symbol.for("expressots.micro.lightParts");
+
+/** The port of the server that Bun hands to a fetch handler. */
+function portOf(server: unknown): number | undefined {
+  const { port, requestIP } = (server ?? {}) as Record<string, unknown>;
+  return typeof requestIP === "function" && typeof port === "number"
+    ? port
+    : undefined;
+}
 
 /** What micro's response to a plain value is made of: body, status, headers. */
 function lightParts(

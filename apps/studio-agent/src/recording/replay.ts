@@ -17,10 +17,9 @@ export interface ReplayAnswer {
  * Send a recorded request again, once: a redirect is an answer like any
  * other, and is not followed.
  *
- * It goes to `appPort` on this machine, with the recorded `Host`, so that an
- * application that tells its hosts apart answers for the same one. The
- * address in that `Host` is used only when the port is not known: behind a
- * mapped port or a proxy, the application does not listen there.
+ * It goes to `appPort` on this machine, and nowhere else, with the recorded
+ * `Host`, so that an application that tells its hosts apart answers for the
+ * same one. While the port is not known, nothing is sent.
  *
  * `node:http` and not `fetch`, which sends a `Host` of its own and refuses a
  * body with `GET` and `HEAD`.
@@ -34,6 +33,11 @@ export async function replay(
 ): Promise<ReplayAnswer> {
   const { headers: resent, body, refused } = resendOf(recorded);
   if (refused) throw new Error(refused);
+  if (!appPort) {
+    throw new Error(
+      "The port of the application is not known, so nothing was sent: give the Studio agent the port as its `appPort` option, or set the PORT variable.",
+    );
+  }
 
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(resent)) {
@@ -47,9 +51,7 @@ export async function replay(
   const bytes = body === undefined ? undefined : Buffer.from(body);
   if (bytes) headers["content-length"] = String(bytes.length);
 
-  const target = new URL(
-    `http://${appPort ? `localhost:${appPort}` : host || "localhost"}`,
-  );
+  const target = new URL(`http://localhost:${appPort}`);
   return new Promise((resolve, reject) => {
     const request = httpRequest(
       target,
