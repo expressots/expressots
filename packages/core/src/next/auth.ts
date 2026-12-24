@@ -36,7 +36,9 @@ export interface Authenticator<T = unknown> {
   /**
    * The caller, or `undefined` for an anonymous or invalid request. Throw an
    * `AppError` to answer with it; anything else thrown is a 500, so an
-   * outage is never taken for a logged-out caller.
+   * outage is never taken for a logged-out caller. A result with a `then` is
+   * awaited, whichever library's promise it is; one that is no object, such
+   * as `true`, is no caller.
    */
   authenticate(
     request: Request,

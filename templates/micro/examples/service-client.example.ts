@@ -43,6 +43,15 @@ const analyticsService = new ServiceClient({
     circuitBreaker: false,
 });
 
+/**
+ * What the client gets when a service failed: a fixed sentence. The message
+ * of the error can name a host or a table, so it goes to the log.
+ */
+function serviceFailed(service: string, error: unknown): { error: string } {
+    console.error(`The ${service} failed:`, error);
+    return { error: `The ${service} could not answer` };
+}
+
 // Get user by ID
 app.get("/users/:id", async (req) => {
     try {
@@ -57,7 +66,7 @@ app.get("/users/:id", async (req) => {
         if ((error as Error).message.includes("Circuit breaker is OPEN")) {
             return { error: "User service temporarily unavailable" };
         }
-        return { error: (error as Error).message };
+        return serviceFailed("user service", error);
     }
 });
 
@@ -72,7 +81,7 @@ app.post("/users", async (req) => {
         const user = await userService.post<User>("/api/users", req.body);
         return user;
     } catch (error) {
-        return { error: (error as Error).message };
+        return serviceFailed("user service", error);
     }
 });
 
@@ -114,7 +123,7 @@ app.post("/orders", async (req) => {
 
         return { order, user };
     } catch (error) {
-        return { error: (error as Error).message };
+        return serviceFailed("order or user service", error);
     }
 });
 
@@ -137,15 +146,18 @@ app.get("/users/:id/with-auth", async (req) => {
             id: string;
             name: string;
         }
-        const user = await userService.get<User>(`/api/users/${req.params.id}`, {
-            headers: {
-                Authorization: `Bearer ${req.headers.authorization}`,
-                "X-Request-ID": `req-${Date.now()}`,
+        const user = await userService.get<User>(
+            `/api/users/${req.params.id}`,
+            {
+                headers: {
+                    Authorization: `Bearer ${req.headers.authorization}`,
+                    "X-Request-ID": `req-${Date.now()}`,
+                },
             },
-        });
+        );
         return user;
     } catch (error) {
-        return { error: (error as Error).message };
+        return serviceFailed("user service", error);
     }
 });
 
@@ -165,7 +177,7 @@ app.get("/users", async (req) => {
         });
         return result;
     } catch (error) {
-        return { error: (error as Error).message };
+        return serviceFailed("user service", error);
     }
 });
 

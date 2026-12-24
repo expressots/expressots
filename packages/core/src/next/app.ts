@@ -11,6 +11,8 @@ import {
   DIRECT,
   ENVIRONMENT,
   environmentOf,
+  heldPromise,
+  isPending,
   joinPath,
   log,
   micro,
@@ -683,14 +685,16 @@ export function createApp<Env = unknown>(
             index === interceptors.length
               ? Promise.resolve().then(() => route.call(instance, args))
               : Promise.resolve(
-                  interceptors[index].intercept(context, () => next(index + 1)),
+                  interceptors[index].intercept(context, () =>
+                    heldPromise(next(index + 1)),
+                  ),
                 );
           result = next(0);
         }
         return status === undefined
           ? result
-          : result instanceof Promise
-            ? result.then((value) =>
+          : isPending(result)
+            ? Promise.resolve(result).then((value) =>
                 toResponse(value, adapterHooks(input.request), status),
               )
             : toResponse(result, adapterHooks(input.request), status);
@@ -758,9 +762,15 @@ export function createApp<Env = unknown>(
         input: RouteInput,
         identity: ReturnType<Authenticator["authenticate"]>,
       ): unknown => {
-        if (identity instanceof Promise)
-          return identity.then((found) => identify(ctx, input, found));
-        const principal = identity ? new CallerPrincipal(identity) : undefined;
+        if (isPending(identity))
+          return Promise.resolve(identity).then((found) =>
+            identify(ctx, input, found),
+          );
+        // Only an object says who is calling: `true` or a string is no caller.
+        const principal =
+          identity && typeof identity === "object"
+            ? new CallerPrincipal(identity)
+            : undefined;
         input.principal = principal;
         const context = {
           request: input.request,

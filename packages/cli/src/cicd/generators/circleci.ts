@@ -1,4 +1,5 @@
 import path from "path";
+import { circleCiNodeImage, image } from "../images";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getCiInstallCommand,
@@ -54,7 +55,7 @@ orbs:
 executors:
   node-executor:
     docker:
-      - image: cimg/node:${nodeVersion}
+      - image: ${circleCiNodeImage(nodeVersion)}
     working_directory: ~/project
 
 commands:
@@ -115,7 +116,7 @@ jobs:
 	) {
 		content += `  security:
     docker:
-      - image: aquasec/trivy:latest
+      - image: ${image("aquasec/trivy")}
     steps:
       - checkout
       - run:
@@ -255,7 +256,7 @@ function generateCircleCIDeployJob(target: string): string {
 		case "kubernetes":
 			return `  deploy:
     docker:
-      - image: bitnami/kubectl:latest
+      - image: ${image("alpine/kubectl")}
     steps:
       - run:
           name: Deploy to Kubernetes
