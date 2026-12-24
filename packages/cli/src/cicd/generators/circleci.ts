@@ -278,6 +278,15 @@ function generateCircleCIDeployJob(target: string): string {
     docker:
       - image: ${image("alpine/kubectl")}
     steps:
+      # KUBE_CONFIG, an environment variable of the project, has the kubeconfig
+      # in base64
+      - run:
+          name: Configure kubectl
+          command: |
+            ${checkVariables(["KUBE_CONFIG"], "the environment variables of the project").join("\n            ")}
+            umask 077
+            mkdir -p ~/.kube
+            echo "$KUBE_CONFIG" | base64 -d > ~/.kube/config
       - run:
           name: Deploy to Kubernetes
           command: |

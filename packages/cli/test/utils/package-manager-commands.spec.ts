@@ -19,6 +19,7 @@ import {
 	getLockfileName,
 	getRemovePackageArgs,
 	getRunScriptCommand,
+	isYarnBerry,
 } from "../../src/utils/package-manager-commands";
 
 let tmpDir: string;
@@ -115,6 +116,40 @@ describe("CI command helpers", () => {
 		expect(getAuditCommand("pnpm")).toBe("pnpm audit --audit-level high");
 		expect(getAuditCommand("yarn")).toBe("yarn audit --level high");
 		expect(getAuditCommand("bun")).toBe("bun audit");
+	});
+
+	test.each([
+		["npm", "npm audit --audit-level=moderate"],
+		["pnpm", "pnpm audit --audit-level=moderate"],
+		["yarn", "yarn audit --level moderate"],
+		["bun", "bun audit --audit-level=moderate"],
+	])("getAuditCommand gives %s the level that is asked for", (pm, audit) => {
+		expect(getAuditCommand(pm, "moderate")).toBe(audit);
+	});
+
+	test.each([
+		["nothing", undefined, undefined, false],
+		["packageManager yarn 1", "yarn@1.22.22+sha512.abc", undefined, false],
+		["packageManager yarn 4", "yarn@4.9.2", undefined, true],
+		["packageManager yarn 10", "yarn@10.0.0", undefined, true],
+		["another packageManager", "pnpm@10.0.0", undefined, false],
+		[".yarnrc.yml", undefined, "nodeLinker: node-modules\n", true],
+		// Yarn 1 starts the Yarn of `yarnPath`, whatever package.json names.
+		[
+			"yarnPath and yarn 1",
+			"yarn@1.22.22",
+			"nodeLinker: pnp\nyarnPath: a.cjs\n",
+			true,
+		],
+		["a .yarnrc.yml and yarn 1", "yarn@1.22.22", "", false],
+	])("isYarnBerry: %s", (_, packageManager, yarnrc, expected) => {
+		fs.writeFileSync(
+			path.join(tmpDir, "package.json"),
+			JSON.stringify({ packageManager }),
+		);
+		if (yarnrc !== undefined)
+			fs.writeFileSync(path.join(tmpDir, ".yarnrc.yml"), yarnrc);
+		expect(isYarnBerry(tmpDir)).toBe(expected);
 	});
 
 	test("getLockfileName maps each pm to its lockfile", () => {
