@@ -191,7 +191,6 @@ function unitTest(
   ].filter((line) => line !== undefined);
 
   return `import { mockProvider } from "@expressots/core/testing";
-import { beforeEach, describe, expect, it } from "@jest/globals";
 ${[...new Set(imports)].join("\n")}
 
 describe("${className}", () => {
@@ -234,8 +233,7 @@ const APP_LIFECYCLE = `    let testApp: TestAppResult;
     });
 `;
 
-const TEST_APP_IMPORTS = `import { createTestApp, type TestAppResult } from "@expressots/core/testing";
-import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";`;
+const TEST_APP_IMPORTS = `import { createTestApp, type TestAppResult } from "@expressots/core/testing";`;
 
 function integrationTest(
   { className, methods }: TargetClass,

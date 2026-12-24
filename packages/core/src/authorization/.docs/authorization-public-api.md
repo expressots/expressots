@@ -143,7 +143,7 @@ Decorator to mark a class as a guard (for auto-discovery).
 **Options:**
 
 - `priority?: number` - Execution priority (lower = earlier). Default: 100. Counts for a guard passed as a class; on an instance set `priority` itself
-- `cacheable?: boolean` - Whether result can be cached. Default: false
+- `cacheable?: boolean` - Whether result can be cached. Default: false. Counts for a guard passed as a class; on an instance set `cacheable` itself
 
 **Example:**
 
@@ -401,7 +401,7 @@ export class CompositeGuard implements IGuard {
 
 **Solutions**:
 
-1. Set `cacheable: true` in `@Guard()` options
+1. Set `cacheable: true` in `@Guard()` options. Counts for a guard passed as a class; on an instance set `cacheable` itself
 2. Check cache key is consistent
 3. Verify guard returns `GuardResult.allow()` (only allowed results are cached)
 

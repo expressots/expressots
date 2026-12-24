@@ -26,10 +26,11 @@ const WITHOUT_EFFECT = {
   enablePreloading:
     "load permissions in your AuthProvider's getUser(), and answer for them in the principal's hasPermission()",
   enableCaching:
-    "a result is cached only for a guard whose @Guard() says cacheable: true",
+    "set cacheable: true in the @Guard() of a guard you pass as a class, and as a property of one you pass as an instance",
   scopeExtractors:
     "bind your own IScopeExtractor before setupAuthorizationForExpress()",
-  defaultGuardPriority: "set priority in the @Guard() of each guard",
+  defaultGuardPriority:
+    "set priority in the @Guard() of a guard you pass as a class, and as a property of one you pass as an instance",
 } satisfies Partial<Record<keyof AuthorizationConfig, string>>;
 
 /** Whether the warning below was printed: it is printed once per process. */
