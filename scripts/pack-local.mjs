@@ -24,27 +24,10 @@
  * A private package is packed only when that project lists it: this is how
  * to try one that is not on npm yet, such as @expressots/auth.
  */
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-
-/**
- * Run a command with an argv array and fail like execSync would. Windows
- * package-manager shims are .cmd files, which need the shell to launch; the
- * argv is still passed as a list, not interpolated into a command string.
- */
-function run(file, args, options) {
-  const result = spawnSync(file, args, {
-    ...options,
-    shell: process.platform === "win32",
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0)
-    throw new Error(`${file} ${args.join(" ")} exited with ${result.status}`);
-  return result;
-}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEST = path.join(ROOT, ".local-packs");
@@ -136,6 +119,12 @@ if (unbuilt.length > 0) {
   process.exit(1);
 }
 
+// Loaded here because the checks above need this file alone (the tests in
+// packages/cli copy only this one). It stops when there is no way to start
+// pnpm, before the tarballs of the last run are deleted.
+const { exec, programFile } = await import("./release/exec.mjs");
+programFile("pnpm");
+
 fs.rmSync(DEST, { recursive: true, force: true });
 fs.mkdirSync(DEST, { recursive: true });
 
@@ -152,9 +141,7 @@ for (const group of groups) {
       console.log(`  skip ${pkg.name} (private)`);
       continue;
     }
-    // Argument array, no shell: DEST comes from the environment/argv and
-    // must never be interpreted as shell syntax.
-    run("pnpm", ["pack", "--pack-destination", DEST], {
+    exec("pnpm", ["pack", "--pack-destination", DEST], {
       cwd: pkgDir,
       stdio: ["ignore", "ignore", "inherit"],
     });
@@ -218,9 +205,7 @@ function buildTarballMap() {
 
     const linkedName = `${withoutExt}-linked-${hash}.tgz`;
     const linkedPath = path.join(DEST, linkedName);
-    if (!fs.existsSync(linkedPath)) {
-      fs.copyFileSync(source, linkedPath);
-    }
+    fs.copyFileSync(source, linkedPath);
 
     map.set(packageName, `file:${linkedPath}`);
   }
@@ -260,14 +245,24 @@ function detectPackageManager(dir, pkg) {
   return "npm";
 }
 
+/** The text of a file, or undefined when there is no such file. */
+function readIfPresent(file) {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
 function linkProject(dir) {
   const manifestPath = path.join(dir, "package.json");
-  if (!fs.existsSync(manifestPath)) {
+  const raw = readIfPresent(manifestPath);
+  if (raw === undefined) {
     console.error(`\n  --link: no package.json in ${dir}`);
     process.exit(1);
   }
 
-  const raw = fs.readFileSync(manifestPath, "utf8");
   let pkg;
   try {
     pkg = JSON.parse(raw);
@@ -337,8 +332,10 @@ function linkProject(dir) {
   console.log(`\nInstalling with ${packageManager}...`);
 
   try {
-    run(packageManager, ["install"], { cwd: dir, stdio: "inherit" });
-  } catch {
+    exec(packageManager, ["install"], { cwd: dir, stdio: "inherit" });
+  } catch (error) {
+    // No exit status: it did not start, and only the message says why.
+    if (error.status == null) console.error(`\n  ${error.message}`);
     console.error(
       `\n  ${packageManager} install failed. Fix the errors above and rerun.`,
     );
@@ -351,9 +348,7 @@ function linkProject(dir) {
 
 function writePnpmOverrides(dir, overrides) {
   const workspacePath = path.join(dir, "pnpm-workspace.yaml");
-  const existing = fs.existsSync(workspacePath)
-    ? fs.readFileSync(workspacePath, "utf8")
-    : "";
+  const existing = readIfPresent(workspacePath) ?? "";
 
   // Replace a previous block rather than appending a second `overrides:` key,
   // which would make the YAML invalid.
@@ -361,10 +356,11 @@ function writePnpmOverrides(dir, overrides) {
     /^overrides:\n(?:[ \t]+.*\n?)*/m,
     "",
   );
+  // JSON strings are YAML strings: they escape the `\` of a Windows path.
   const block = [
     "overrides:",
     ...Object.entries(overrides).map(
-      ([name, spec]) => `  "${name}": "${spec}"`,
+      ([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}`,
     ),
     "",
   ].join("\n");
