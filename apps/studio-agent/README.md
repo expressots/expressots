@@ -97,7 +97,7 @@ interface AgentConfig {
   /** Extra browser origins allowed to connect (default: []) */
   allowedOrigins: string[];
 
-  /** Redact credentials in recorded headers, cookies and JSON bodies (default: true) */
+  /** Redact credentials in recorded headers, cookies, queries and JSON bodies (default: true) */
   redactSecrets: boolean;
 }
 ```
@@ -113,8 +113,8 @@ also with `enableRecording: false`. Its root is a `SERVER` span:
   OpenTelemetry has to patch, such as a database driver, gives spans only when
   it is loaded after the agent has started. A driver imported at the top of a
   file is loaded before, so its queries do not appear.
-- A trace is shown one second after its last span, and what a request leaves
-  running after that is not added to it.
+- A trace is sent one second after its last span, as a `trace` event, and what a
+  request leaves running after that is not added to it.
 - A `traceparent` header is not followed: each request starts its own trace.
 - Query strings, headers, cookies, bodies, credentials in a URL and the messages
   of errors are left out, whatever `redactSecrets` says. The text of an SQL query is kept, without its
@@ -149,10 +149,20 @@ it only accepts local connections by default.
   `[REDACTED]`: the values of `Authorization`, `Cookie`, `Set-Cookie` and
   API-key headers, all cookie values, and well-known credential fields in JSON
   bodies (`password`, `token`, `access_token`, `client_secret`, `apiKey` and
-  similar), in requests and responses. Exchanges recorded by an earlier
-  version are cleaned the first time the agent starts. Replaying a recorded
-  request therefore sends it without those values. Set
-  `EXPRESSOTS_STUDIO_REDACT=false` to record everything as sent.
+  similar), in requests and responses. Set `EXPRESSOTS_STUDIO_REDACT=false` to
+  record everything as sent.
+  - **Queries.** The values of query parameters with the same names are blanked,
+    and those of `sig`, `signature`, `X-Amz-Signature` and similar. `code`,
+    `state` and `key` are ordinary words too, so they are blanked only when the
+    value looks generated: 16 characters or more, with a digit. The name stays,
+    and so does an empty value. This applies to the recorded address and query,
+    and to any address in a header (`Referer`, `Location`), in a string of a body
+    (the `instance` of an error) and in a captured log line. What stands in the
+    path itself (`/reset/abc`), and anything else your code logs, is kept.
+  - **Replay.** A replay leaves out blanked headers and query parameters, and
+    sends `[REDACTED]` in the place of a blanked body field.
+  - **Earlier versions.** Exchanges and traces recorded by an earlier version are
+    cleaned the first time the agent starts.
 - **Request bodies.** The parsed request body is recorded once the request has
   been handled, because the agent's middleware runs before the application's
   body parser. Raw buffers are not recorded.

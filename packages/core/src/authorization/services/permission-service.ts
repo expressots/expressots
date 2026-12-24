@@ -4,9 +4,9 @@ import { Logger } from "../../provider/logger/logger.provider.js";
 import type { IPermissionService } from "./permission-service.interface.js";
 
 /**
- * Tenant-scoped permission service
- * Each tenant gets isolated permission cache
- * Note: This is bound manually in setupAuthorization() with tenant scope to allow user overrides
+ * The default permission service: it knows no permissions. Bind your own
+ * `IPermissionService` before setupAuthorization(), which binds this one as a
+ * singleton. All tenants share the instance, so the tenant's id is an argument.
  */
 @injectable()
 export class PermissionService implements IPermissionService {
@@ -16,7 +16,7 @@ export class PermissionService implements IPermissionService {
 
   /**
    * Get all permissions for a user
-   * Results are cached per tenant scope
+   * Results are cached by tenant ID and user ID
    */
   async getPermissions(
     userId: string,

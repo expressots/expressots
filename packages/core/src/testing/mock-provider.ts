@@ -4,7 +4,7 @@
  * @module testing
  *
  * Provides intelligent mocking with auto-discovery of dependencies
- * and TypeScript auto-completion for all mock methods.
+ * and TypeScript auto-completion of their method names.
  *
  * @example
  * ```typescript
@@ -26,6 +26,8 @@ import {
   MockProviderOptions,
   MockProviderResult,
   MockDependencies,
+  MockedDependencies,
+  MockedObject,
   ServiceIdentifier,
   MockFunction,
 } from "./testing.interfaces.js";
@@ -156,7 +158,8 @@ function createMockFunction<
  * Create a mock object for a class, auto-mocking all methods.
  */
 function createAutoMock<T>(
-  classRef: new (...args: Array<unknown>) => T,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  classRef: new (...args: Array<any>) => T,
   framework: TestFramework,
 ): Partial<T> {
   const mock: Partial<T> = {};
@@ -182,7 +185,8 @@ function createAutoMock<T>(
  * This uses the Inversify metadata to get constructor parameter types.
  */
 function extractDependencies(
-  classRef: new (...args: Array<unknown>) => unknown,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  classRef: new (...args: Array<any>) => unknown,
 ): Array<ServiceIdentifier> {
   const dependencies: Array<ServiceIdentifier> = [];
 
@@ -209,7 +213,7 @@ function extractDependencies(
  *
  * This function provides:
  * - Auto-discovery of dependencies
- * - TypeScript auto-completion for mock methods
+ * - TypeScript auto-completion of the dependencies' method names
  * - Automatic mock creation for unspecified dependencies
  * - Easy mock verification
  *
@@ -238,10 +242,11 @@ function extractDependencies(
  * expect(mocks.UserRepository.findById).toHaveBeenCalledWith("123");
  * ```
  */
-export function mockProvider<T>(
-  serviceClass: new (...args: Array<unknown>) => T,
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function mockProvider<T, D extends Array<any> = Array<any>>(
+  serviceClass: new (...args: D) => T,
   options: MockProviderOptions<T> = {},
-): MockProviderResult<T> {
+): MockProviderResult<T, D> {
   const {
     mocks = {} as MockDependencies<T>,
     additionalBindings = [],
@@ -353,7 +358,7 @@ export function mockProvider<T>(
 
   return {
     service,
-    mocks: mockObjects as MockDependencies<T>,
+    mocks: mockObjects as MockedDependencies<D>,
     container,
     resetAllMocks,
     clearAllMocks,
@@ -387,11 +392,10 @@ export function createMock<
  * ```
  */
 export function createMockObject<T>(
-  classRef: new (...args: Array<unknown>) => T,
-): MockDependencies<typeof classRef> {
-  return createAutoMock(classRef, detectTestFramework()) as MockDependencies<
-    typeof classRef
-  >;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  classRef: new (...args: Array<any>) => T,
+): MockedObject<T> {
+  return createAutoMock(classRef, detectTestFramework()) as MockedObject<T>;
 }
 
 /**

@@ -23,6 +23,11 @@ import {
   isMetrics,
 } from "./provider.interface.js";
 import { ProviderOptions } from "../decorator/scope-binding.js";
+import { Logger } from "./logger/logger.provider.js";
+
+/** The `message` of a check that threw. The error is in the log. */
+const HEALTH_CHECK_FAILED =
+  "The health check failed. The application's log says why.";
 
 /**
  * Registry for auto-discovering and managing providers.
@@ -86,6 +91,7 @@ export class ProviderRegistry {
     ProviderInfo
   > = new Map();
   private discovered: boolean = false;
+  private readonly logger: Logger = new Logger();
 
   // Caches for filtered queries (invalidated on discover)
   private cacheByScope: Map<string, Array<ProviderInfo>> = new Map();
@@ -400,6 +406,10 @@ export class ProviderRegistry {
 
   /**
    * Run health checks on all IHealthCheck providers in parallel.
+   *
+   * A check that throws makes its provider `unhealthy`, with a fixed
+   * `message`; the log has the provider and the error. A `message` the
+   * provider returns itself is kept.
    * @returns Health dashboard with all results
    */
   public async checkHealth(): Promise<HealthDashboard> {
@@ -418,11 +428,16 @@ export class ProviderRegistry {
             return { name: providerInfo.name, result };
           }
         } catch (error) {
+          this.logger.error(
+            `Health check of ${providerInfo.name} failed`,
+            "provider-registry",
+            error,
+          );
           return {
             name: providerInfo.name,
             result: {
               status: "unhealthy",
-              message: `Health check failed: ${error instanceof Error ? error.message : String(error)}`,
+              message: HEALTH_CHECK_FAILED,
               checkedAt: Date.now(),
             },
           };

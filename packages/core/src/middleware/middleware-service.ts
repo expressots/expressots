@@ -33,6 +33,10 @@ import {
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
 import { warnOfDroppedSecurity } from "./preset-overrides.js";
+import {
+  warnOfCsrfOption,
+  warnOfMissingPackages,
+} from "./security-warnings.js";
 import { setGlobalUploadConfig } from "./upload-registry.js";
 import type {
   ParseOptions,
@@ -1643,6 +1647,20 @@ export class Middleware implements IMiddleware {
         ? this.getSecurityPreset(config)
         : config || this.getSecurityPreset("standard");
 
+    // First, so that one warning names every package that is missing
+    warnOfMissingPackages(
+      (
+        [
+          ["helmet", secConfig.headers !== false],
+          ["cors", secConfig.cors !== false],
+          ["express-rate-limit", Boolean(secConfig.rateLimit)],
+        ] as const
+      ).flatMap(([name, asked]) =>
+        asked && !isPackageAvailable(name) ? [name] : [],
+      ),
+    );
+    warnOfCsrfOption(secConfig.csrf);
+
     // Helmet/security headers
     if (secConfig.headers !== false) {
       const helmetOpts =
@@ -1818,23 +1836,21 @@ export class Middleware implements IMiddleware {
 
   /**
    * Enhanced file upload handling.
-   * Configures global upload settings and returns upload handlers.
+   * Returns upload handlers, and sets the limits of every `@FileUpload()`.
    *
-   * When called, this stores the configuration globally so that
-   * @FileUpload decorators can use these settings as defaults.
+   * Every option counts for the handlers this returns. For `@FileUpload()` only
+   * the `limits` do: a limit in the decorator wins over the one of the same name
+   * here. `destination` has no effect on `@FileUpload()` in v4; 5.0 will use it.
    *
    * @param config - Upload configuration
    * @returns Upload handler with single, array, fields, any, none methods
    *
    * @example
    * ```typescript
-   * // In app.ts - configure globally
-   * this.Middleware.upload({
-   *   destination: './uploads',
-   *   limits: { fileSize: 10 * 1024 * 1024 }
-   * });
+   * // In app.ts - limits for every upload
+   * this.Middleware.upload({ limits: { fileSize: 10 * 1024 * 1024 } });
    *
-   * // In controller - @FileUpload uses global config
+   * // In controller - a larger file is answered with 400
    * @FileUpload({ fieldName: 'avatar' })
    * uploadAvatar(req: Request) { }
    * ```
@@ -1842,7 +1858,7 @@ export class Middleware implements IMiddleware {
    * @public API
    */
   public upload(config?: UploadConfig): UploadHandler {
-    // Store configuration globally for @FileUpload decorator
+    // @FileUpload() reads the limits from there
     if (config) {
       setGlobalUploadConfig(config);
       this.bufferStartupLog("Upload configured");
@@ -1985,7 +2001,7 @@ export class Middleware implements IMiddleware {
    *
    * `parse` and `logger` in the overrides are merged into the preset's. Any
    * other category replaces it: a `security` object has to repeat what it
-   * keeps, and EXP4010 warns in development when it does not.
+   * keeps, and EXP4010 warns when it does not.
    */
   public applyPreset(
     preset: string,

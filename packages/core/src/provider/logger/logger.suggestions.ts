@@ -86,9 +86,10 @@ class RouteRegistry {
   private routes: Array<RouteInfo> = [];
 
   /**
-   * Register a route.
+   * Register a route. The case of the method does not matter.
    */
   register(method: string, path: string, fullPath?: string): void {
+    const normalizedMethod = method.toUpperCase();
     // Normalize path
     const normalizedPath = path.replace(/\/$/, "") || "/";
     const normalizedFullPath = fullPath
@@ -97,12 +98,12 @@ class RouteRegistry {
 
     // Check if route already exists
     const exists = this.routes.some(
-      (r) => r.method === method && r.path === normalizedPath,
+      (r) => r.method === normalizedMethod && r.path === normalizedPath,
     );
 
     if (!exists) {
       this.routes.push({
-        method: method.toUpperCase(),
+        method: normalizedMethod,
         path: normalizedPath,
         fullPath: normalizedFullPath || normalizedPath,
       });

@@ -19,20 +19,21 @@
  * @example
  * ```typescript
  * // Zero-config test setup
- * import { createTestApp } from "@expressots/core/testing";
+ * import { createTestApp, type TestAppResult } from "@expressots/core/testing";
  *
  * describe("UserController", () => {
- *   let app, request;
+ *   let testApp: TestAppResult;
  *
  *   beforeAll(async () => {
- *     ({ app, request } = await createTestApp(App));
+ *     testApp = await createTestApp(App, { autoCleanup: false });
  *   });
+ *   afterAll(() => testApp.cleanup());
  *
  *   test("GET /users returns user list", async () => {
- *     const response = await request
+ *     const response = await testApp.request
  *       .get("/users")
  *       .expectStatus(200)
- *       .expectBody((body) => body.length > 0)
+ *       .expectBody<Array<User>>((body) => body.length > 0)
  *       .expectTime({ lessThan: 100 })
  *       .execute();
  *
@@ -67,7 +68,7 @@
  * import { loadTest } from "@expressots/core/testing";
  *
  * test("handles 1000 concurrent requests", async () => {
- *   const results = await loadTest(app, {
+ *   const results = await loadTest(testApp, {
  *     endpoint: "/users",
  *     concurrent: 1000,
  *     duration: "10s",

@@ -261,7 +261,7 @@ export interface EnvironmentFileConfig {
  * | Step | File | Purpose |
  * |------|------|---------|
  * | 1 | `.env` | Shared defaults (committed) |
- * | 2 | `.env.local` | Local-only overrides (gitignored) |
+ * | 2 | `.env.local` | Local values, `.env.{env}` beats them (gitignored) |
  * | 3 | `.env.{env}.local` | Per-environment local override |
  * | 4 | `.env.{env}` | Per-environment values (highest priority) |
  *

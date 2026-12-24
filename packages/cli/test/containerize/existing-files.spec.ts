@@ -134,7 +134,7 @@ describe.each(TARGETS)("containerize %s", (_, options, files) => {
 		expect(all()).toEqual([...files, "package.json"].sort());
 		for (const name of files) expect(output).toContain(`Created ${name}`);
 		expect(output).not.toContain("Kept");
-		expect(output).not.toContain("--force");
+		expect(output).not.toContain("Files were kept");
 	});
 
 	it("keeps every file that exists, and says how to write it again", async () => {

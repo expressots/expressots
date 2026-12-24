@@ -6,6 +6,8 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import * as fs from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { StudioAgent } from "./agent.js";
@@ -129,5 +131,100 @@ describe("StudioAgent request recording", () => {
       ok: true,
       access_token: "SECRET-JWT",
     });
+  });
+});
+
+/** Run one GET through the middleware; the answer repeats its address. */
+function simulateGet(agent: StudioAgent, url: string, host: string): void {
+  const finishListeners: Array<() => void> = [];
+  const [urlPath, search] = url.split("?");
+  const res = {
+    statusCode: 404,
+    end: (..._args: unknown[]): unknown => undefined,
+    on: (_event: "finish" | "close", listener: () => void): void => {
+      finishListeners.push(listener);
+    },
+    getHeaders: () => ({ location: url }),
+  };
+  agent.createMiddleware()(
+    {
+      method: "GET",
+      path: urlPath,
+      url,
+      headers: { host, referer: `http://${host}${url}` },
+      query: Object.fromEntries(new URLSearchParams(search)),
+      body: undefined,
+    },
+    res,
+    () => res.end(JSON.stringify({ instance: url })),
+  );
+  for (const listener of finishListeners) listener();
+}
+
+describe("StudioAgent and the query of a request", () => {
+  const url = "/reset?token=SECRET-a&page=2&password=";
+
+  it("keeps its credentials nowhere: address, headers, answer, database", async (ctx) => {
+    const setup = await recordingAgent();
+    if (!setup) return ctx.skip();
+    const sent: unknown[] = [];
+    (setup.agent as unknown as { io: unknown }).io = {
+      emit: (_event: string, message: unknown) => sent.push(message),
+    };
+
+    simulateGet(setup.agent, url, "app.test");
+
+    const [exchange] = setup.recorder.getRecentExchanges(1);
+    const blanked = `/reset?token=${REDACTED}&page=2&password=`;
+    expect(exchange.request).toMatchObject({
+      path: "/reset",
+      url: blanked,
+      query: { token: REDACTED, page: "2", password: "" },
+      headers: { referer: `http://app.test${blanked}` },
+    });
+    expect(exchange.response).toMatchObject({
+      headers: { location: blanked },
+      body: { instance: blanked },
+    });
+    expect(sent.length).toBeGreaterThan(0);
+    expect(JSON.stringify([sent, exchange])).not.toContain("SECRET-");
+  });
+
+  it("keeps the query as sent when redaction is turned off", async (ctx) => {
+    const setup = await recordingAgent({ redactSecrets: false });
+    if (!setup) return ctx.skip();
+
+    simulateGet(setup.agent, url, "app.test");
+
+    const [exchange] = setup.recorder.getRecentExchanges(1);
+    expect(exchange.request).toMatchObject({
+      url,
+      query: { token: "SECRET-a" },
+    });
+  });
+
+  it("leaves a blanked parameter out of a replay", async (ctx) => {
+    const setup = await recordingAgent();
+    if (!setup) return ctx.skip();
+    const seen: Array<string | undefined> = [];
+    const server = createServer((req, res) => {
+      seen.push(req.url);
+      res.end("{}");
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    cleanups.push(() => server.close());
+    const { port } = server.address() as AddressInfo;
+    simulateGet(setup.agent, url, `127.0.0.1:${port}`);
+    const [{ id }] = setup.recorder.getRecentExchanges(1);
+
+    await (
+      setup.agent as unknown as {
+        replayRequest(id: string, socket: unknown): Promise<void>;
+      }
+    ).replayRequest(id, { emit: () => undefined });
+
+    expect(seen).toEqual(["/reset?page=2&password="]);
   });
 });

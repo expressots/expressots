@@ -65,8 +65,14 @@ export class LogCapture {
   private listeners = new Set<(entry: LogEntry) => void>();
   private installed = false;
 
-  /** @param maxBuffer - Maximum buffered entries before the oldest are dropped. Default: 1000. */
-  constructor(maxBuffer = 1000) {
+  /**
+   * @param maxBuffer - Maximum buffered entries before the oldest are dropped. Default: 1000.
+   * @param clean - Applied to every message before it is kept or sent.
+   */
+  constructor(
+    maxBuffer = 1000,
+    private readonly clean: (message: string) => string = (message) => message,
+  ) {
     this.maxBuffer = maxBuffer;
   }
 
@@ -180,7 +186,7 @@ export class LogCapture {
       // garbage. The terminal still sees the colored output because the
       // wrapper invokes the original `console[level]` with the untouched
       // args before this hook fires.
-      message: stripAnsi(formatArgs(args)),
+      message: this.clean(stripAnsi(formatArgs(args))),
       timestamp: Date.now(),
       traceId: ctx?.traceId,
     };
