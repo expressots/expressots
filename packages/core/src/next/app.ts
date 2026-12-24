@@ -111,6 +111,8 @@ export interface CreateAppOptions {
 export interface AppDescription {
   version: 1;
   prefix: string;
+  /** The application's `maxBodySize`, which a route's own replaces. */
+  maxBodySize?: number;
   modules: Array<{
     name: string;
     controllers: Array<string>;
@@ -148,6 +150,8 @@ export interface AppDescription {
   middleware: Array<string>;
   /** The provider named in `authenticate`, if any. */
   authenticator?: string;
+  /** What a 401 says in `WWW-Authenticate`: the authenticator's `scheme`. */
+  scheme: string;
   /** Who reacts to which event, in the order they run. */
   listeners: Array<{ event: string; listener: string; priority: number }>;
 }
@@ -913,6 +917,7 @@ export function createApp<Env = unknown>(
       return {
         version: 1,
         prefix: options.prefix ?? "",
+        maxBodySize: options.maxBodySize,
         modules: [...modules].map((record) => ({
           name: record.name,
           controllers: record.controllers.map(nameOf),
@@ -969,6 +974,7 @@ export function createApp<Env = unknown>(
           })),
         edges: [...container.edges.values()],
         authenticator: options.authenticate?.name,
+        scheme,
         listeners: [...listenerList],
         middleware: outer.map(nameOf),
       };

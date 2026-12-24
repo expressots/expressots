@@ -649,6 +649,28 @@ describe("stopping a v5 application", () => {
 });
 
 describe("the v5 data API", () => {
+  it("describes the application's body limit, its authenticator and the scheme of a 401", () => {
+    class Tokens {
+      readonly scheme = 'Basic realm="api"';
+      authenticate(): undefined {
+        return undefined;
+      }
+    }
+    const plain = createApp(AppModule).describe();
+    expect(plain.maxBodySize).toBeUndefined();
+    expect(plain.authenticator).toBeUndefined();
+    expect(plain.scheme).toBe("Bearer");
+    const set = createApp(AppModule, {
+      maxBodySize: 0,
+      authenticate: Tokens,
+    }).describe();
+    expect(set).toMatchObject({
+      maxBodySize: 0,
+      authenticator: "Tokens",
+      scheme: 'Basic realm="api"',
+    });
+  });
+
   it("describes the application, with names and never a provider's value", () => {
     const app = createApp(AppModule, { prefix: "/api" });
     const description = app.describe();
