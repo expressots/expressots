@@ -97,7 +97,7 @@ interface AgentConfig {
   /** Extra browser origins allowed to connect (default: []) */
   allowedOrigins: string[];
 
-  /** Redact credentials in recorded headers, cookies, queries and JSON bodies (default: true) */
+  /** Redact credentials in recorded headers, cookies, queries, JSON bodies and forms (default: true) */
   redactSecrets: boolean;
 }
 ```
@@ -159,6 +159,11 @@ it only accepts local connections by default.
     and to any address in a header (`Referer`, `Location`), in a string of a body
     (the `instance` of an error) and in a captured log line. What stands in the
     path itself (`/reset/abc`), and anything else your code logs, is kept.
+  - **Forms.** The fields of an `application/x-www-form-urlencoded` body are
+    treated like the parameters of a query, as text or parsed. Of a
+    `multipart/form-data` body the text fields that a parser such as multer put
+    into `req.body` are recorded, by the same names. With `wrapFetch()` such a body is
+    not recorded.
   - **Replay.** A replay leaves out blanked headers and query parameters, and
     sends `[REDACTED]` in the place of a blanked body field.
   - **Earlier versions.** Exchanges and traces recorded by an earlier version are

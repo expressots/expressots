@@ -8,10 +8,10 @@ import * as path from "path";
 import { randomUUID } from "crypto";
 import { ensureStudioDirIgnored } from "../access/studio-dir.js";
 import {
-  redactBody,
   redactCookies,
   redactHeaders,
   redactQuery,
+  redactTypedBody,
   redactUrl,
 } from "../access/redaction.js";
 import { keptTrace } from "../instrumentation/kept-attributes.js";
@@ -734,7 +734,7 @@ export class RequestRecorder {
    *
    * New exchanges are redacted before they reach the recorder; this
    * covers the ones written by a version that did not redact, or redacted
-   * less. Values in headers, cookies, queries and JSON bodies are replaced
+   * less. Values in headers, cookies, queries, JSON bodies and forms are replaced
    * in place, stored traces lose the attributes that are not kept any more,
    * then the database is compacted so the previous values do not linger in the write-ahead log or in
    * freed pages. Safe to call on every start: once everything is
@@ -757,11 +757,15 @@ export class RequestRecorder {
 
     let rewritten = 0;
 
-    // A stored body is JSON text; one that is not an object or array
-    // comes back from `redactBody` unchanged.
-    const cleanBody = (json: string | null): string | null => {
+    // A stored body is JSON text, a string when it was not JSON.
+    const cleanBody = (
+      json: string | null,
+      headers: Record<string, unknown> | undefined,
+    ): string | null => {
       const body = parse<unknown>(json);
-      return body === undefined ? json : JSON.stringify(redactBody(body));
+      return body === undefined
+        ? json
+        : JSON.stringify(redactTypedBody(body, headers));
     };
 
     const requests = db
@@ -786,7 +790,7 @@ export class RequestRecorder {
       const nextCookies = cookies
         ? JSON.stringify(redactCookies(cookies))
         : row.cookies;
-      const nextBody = cleanBody(row.body);
+      const nextBody = cleanBody(row.body, headers);
       const nextUrl = redactUrl(row.url);
       const query = parse<Record<string, unknown>>(row.query);
       const nextQuery = query ? JSON.stringify(redactQuery(query)) : row.query;
@@ -820,7 +824,7 @@ export class RequestRecorder {
       const nextHeaders = headers
         ? JSON.stringify(redactHeaders(headers))
         : row.headers;
-      const nextBody = cleanBody(row.body);
+      const nextBody = cleanBody(row.body, headers);
       if (nextHeaders !== row.headers || nextBody !== row.body) {
         updateResponse.run(nextHeaders, nextBody, row.id);
         rewritten++;

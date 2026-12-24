@@ -34,11 +34,11 @@ import {
 } from "./access/access-policy.js";
 import {
   isRedacted,
-  redactBody,
   redactCookies,
   redactHeaders,
   redactQuery,
   redactText,
+  redactTypedBody,
   redactUrl,
   withoutRedactedParams,
 } from "./access/redaction.js";
@@ -2046,7 +2046,7 @@ export class StudioAgent {
           string,
           string
         >;
-        parsedBody = redactBody(parsedBody);
+        parsedBody = redactTypedBody(parsedBody, replayResponseHeaders);
       }
 
       socket.emit("message", {
@@ -2452,7 +2452,7 @@ export class StudioAgent {
       redact
         ? (redactHeaders(exchange.headers) as Record<string, string>)
         : exchange.headers,
-      redact ? redactBody(exchange.body) : exchange.body,
+      redact ? redactTypedBody(exchange.body, exchange.headers) : exchange.body,
       duration,
       traceId,
     );
@@ -2558,7 +2558,9 @@ export class StudioAgent {
       ): void => {
         try {
           if (bodyOfRequest !== undefined) {
-            recorded.body = redact ? redactBody(bodyOfRequest) : bodyOfRequest;
+            recorded.body = redact
+              ? redactTypedBody(bodyOfRequest, headers)
+              : bodyOfRequest;
             this.recorder.updateRequestBody(recorded.id, recorded.body);
           }
           this.finishExchange({
@@ -2755,7 +2757,7 @@ export class StudioAgent {
           ? (redactHeaders(requestHeaders) as Record<string, string>)
           : requestHeaders,
         redact ? redactQuery(req.query || {}) : req.query || {},
-        redact ? redactBody(req.body) : req.body,
+        redact ? redactTypedBody(req.body, req.headers) : req.body,
         redact ? redactCookies(req.cookies) : req.cookies,
         traceId,
       );
@@ -2799,7 +2801,9 @@ export class StudioAgent {
             recordedRequest.body === undefined &&
             hasRecordableBody(req.body)
           ) {
-            recordedRequest.body = redact ? redactBody(req.body) : req.body;
+            recordedRequest.body = redact
+              ? redactTypedBody(req.body, req.headers)
+              : req.body;
             this.recorder.updateRequestBody(
               recordedRequest.id,
               recordedRequest.body,

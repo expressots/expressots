@@ -11,6 +11,7 @@ import {
   redactHeaders,
   redactQuery,
   redactText,
+  redactTypedBody,
   redactUrl,
   withoutRedactedParams,
 } from "./redaction.js";
@@ -103,8 +104,8 @@ describe("redactBody", () => {
     },
   );
 
-  it("returns non-JSON bodies untouched", () => {
-    expect(redactBody("password=secret")).toBe("password=secret");
+  it("returns bodies without fields untouched", () => {
+    expect(redactBody("The password is wrong")).toBe("The password is wrong");
     expect(redactBody(undefined)).toBeUndefined();
     expect(redactBody(null)).toBeNull();
     const buffer = Buffer.from("x");
@@ -114,6 +115,62 @@ describe("redactBody", () => {
   it("keeps an absent credential absent", () => {
     expect(redactBody({ password: null })).toEqual({ password: null });
   });
+});
+
+describe("redactTypedBody", () => {
+  const form = (body: unknown, type = "application/x-www-form-urlencoded") =>
+    redactTypedBody(body, { "Content-Type": type });
+
+  it.each([
+    ["password=abc", "password=[REDACTED]"],
+    ["user=ada&password=abc&page=2", "user=ada&password=[REDACTED]&page=2"],
+    [
+      "user%5Bpassword%5D=abc&a=%C3%A9",
+      "user%5Bpassword%5D=[REDACTED]&a=%C3%A9",
+    ],
+    ["token=a&token=b", "token=[REDACTED]&token=[REDACTED]"],
+    // Not separators in a form, so the whole value goes.
+    ["password=a#b?c=d=e&x=1", "password=[REDACTED]&x=1"],
+    ["note=a#b?c&next=/r?token=abc", "note=a#b?c&next=/r?token=[REDACTED]"],
+    ["password=&user=ada&token", "password=&user=ada&token"],
+    ["", ""],
+  ])("blanks the fields of the form %s", (body, expected) => {
+    expect(form(body)).toBe(expected);
+    expect(form(expected)).toBe(expected);
+  });
+
+  it("goes by the content type, whatever its case and parameters", () => {
+    const type = "Application/X-WWW-Form-Urlencoded; charset=UTF-8";
+    expect(form("password=abc", type)).toBe("password=[REDACTED]");
+    expect(form("password=abc", "text/plain")).toBe("password=abc");
+    expect(redactTypedBody("password=abc", undefined)).toBe("password=abc");
+  });
+
+  it("reads the text fields a parser made of a multipart form", () => {
+    // multer gives an object without a prototype.
+    const fields = Object.assign(Object.create(null) as object, {
+      user: "ada",
+      password: "abc",
+    });
+    expect(form(fields, "multipart/form-data; boundary=x")).toEqual({
+      user: "ada",
+      password: REDACTED,
+    });
+  });
+
+  it("replaces the text of a multipart form as a whole", () => {
+    const text = '--x\r\nContent-Disposition: form-data; name="a"\r\n\r\n1';
+    expect(form(text, "multipart/form-data; boundary=x")).toBe(REDACTED);
+  });
+
+  it("takes linear time on a long form", () => {
+    for (const piece of ["a", "&", "=", "a=", "&a", "%", "#?", "&token=x"]) {
+      const start = performance.now();
+      form(piece.repeat(200_000));
+      // Quadratic time would take minutes.
+      expect(performance.now() - start).toBeLessThan(5000);
+    }
+  }, 60_000);
 });
 
 describe("redactUrl", () => {

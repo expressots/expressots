@@ -189,10 +189,13 @@ const MAX_NESTED_URLS = 3;
 const PAIR_IN_URL = /([?&#])([^?&#=]*)=([^&#]*)/g;
 const PAIR_IN_TEXT = /([?&#])([^?&#=\s"'`<>\\]*)=([^&#\s"'`<>\\]*)/g;
 
+/** In a form only `&` separates: `?` and `#` belong to the value. */
+const PAIR_IN_FORM = /(^|&)([^&=]*)=([^&]*)/g;
+
 function redactPairs(text: string, pair: RegExp, nested: number): string {
   // Most strings hold no `=`, and looking for one costs next to nothing.
   if (!text.includes("=")) return text;
-  const start = text.search(/[?#]/);
+  const start = pair === PAIR_IN_FORM ? 0 : text.search(/[?#]/);
   if (start === -1) return text;
   return (
     text.slice(0, start) +
@@ -233,6 +236,11 @@ export function redactUrl(url: string): string {
 /** Text with the addresses in it treated like {@link redactUrl} does. */
 export function redactText(text: string): string {
   return redactPairs(text, PAIR_IN_TEXT, 0);
+}
+
+/** The text of an `application/x-www-form-urlencoded` body, treated alike. */
+function redactForm(text: string): string {
+  return redactPairs(text, PAIR_IN_FORM, 0);
 }
 
 /**
@@ -296,10 +304,10 @@ const MAX_BODY_DEPTH = 32;
 
 /**
  * Copy of a parsed JSON body with credential values replaced, at any
- * depth. Only plain objects and arrays are walked; the fields of a string
- * body (form data, text) cannot be told apart reliably, so they stay. An
- * address in any string, such as the `instance` of an error, is treated
- * like {@link redactText} does.
+ * depth. Only plain objects and arrays are walked. An address in any
+ * string, such as the `instance` of an error, is treated like
+ * {@link redactText} does. The text of a form needs its content type, see
+ * {@link redactTypedBody}.
  */
 export function redactBody(body: unknown, depth: number = 0): unknown {
   if (typeof body === "string") return redactText(body);
@@ -321,4 +329,32 @@ export function redactBody(body: unknown, depth: number = 0): unknown {
         : redactBody(value, depth + 1);
   }
   return out;
+}
+
+/**
+ * {@link redactBody} for a body whose headers are known. A form recorded as
+ * text is told by its content type: the values of its fields are replaced
+ * like those of a query. The text of a `multipart/form-data` body, which
+ * may hold files, is replaced as a whole; one that a parser has read is an
+ * object, and treated as such.
+ */
+export function redactTypedBody(
+  body: unknown,
+  headers: Record<string, unknown> | undefined,
+): unknown {
+  if (typeof body !== "string") return redactBody(body);
+  const type = mediaType(headers);
+  if (type === "multipart/form-data") return REDACTED;
+  return type === "application/x-www-form-urlencoded"
+    ? redactForm(body)
+    : redactBody(body);
+}
+
+function mediaType(headers: Record<string, unknown> = {}): string {
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === "content-type") {
+      return String(value).split(";", 1)[0].trim().toLowerCase();
+    }
+  }
+  return "";
 }
