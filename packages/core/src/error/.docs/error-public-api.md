@@ -426,11 +426,14 @@ Transform errors before sending response:
 @Catch(Error)
 export class ErrorTransformerFilter extends BaseExceptionFilter {
   catch(exception: Error, context: ExceptionContext): void {
-    // Transform to AppError if needed
+    this.logError(exception, context);
+
+    // An AppError was thrown on purpose: its message is for the client.
+    // Any other error gets a fixed sentence; its message is in the log.
     const appError =
       exception instanceof AppError
         ? exception
-        : new AppError(exception.message, 500);
+        : new AppError("An unexpected error occurred.", 500);
 
     this.sendErrorResponse(
       context,
