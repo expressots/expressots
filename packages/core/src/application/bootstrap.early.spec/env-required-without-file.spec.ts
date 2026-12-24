@@ -105,8 +105,12 @@ describe("`required` without a .env file", () => {
 
       const error = await refusal({ required: ["FIRST"], validateFile: false });
 
-      expect(error.message).toContain("Missing values in .env.production:");
-      expect(error.message).toContain("Add values to .env.production:");
+      expect(error.message).toContain(
+        "Missing values in .env.production: FIRST\n",
+      );
+      expect(error.message).toContain(
+        "add values to .env.production: FIRST=<value>.",
+      );
     });
   });
 
