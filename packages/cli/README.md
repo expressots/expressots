@@ -307,13 +307,16 @@ In a v5 preview project the document comes from the application itself
   checks valibot runs after a `transform()` are not marked.
 - A body with a file (`z.file()`), or a list of them, among its fields is
   `multipart/form-data`; any other is `application/json`.
-- Every route that reads a body lists 413: a POST, PUT, PATCH or DELETE, and a GET
-  with a `body` schema. The limit is 1 MiB where you set none. An application with
-  `maxBodySize: 0` has none, and its routes list 413 all the same.
+- Every route that reads a body lists 400, which malformed JSON gets without a schema
+  too, and 413: a POST, PUT, PATCH or DELETE, and a GET with a `body` schema. The
+  limit is 1 MiB where you set none. With `createApp(..., { maxBodySize: 0 })` only
+  the routes that set their own list 413.
 - `"x-guarded": true` marks a route with guards, `security: []` one open to anyone.
-  Role names are never written. The scheme callers sign in with is not known: add
-  yours to the document, or to a copy. The drift check ignores it and keeps it;
-  writing the document again replaces the file.
+  Role names are never written. A guarded route's `security` names the scheme its 401
+  does: your authenticator's `scheme`, or `Bearer`. One that is
+  [not registered](https://www.iana.org/assignments/http-authschemes), as `Cookie`, is
+  not written: add yours to the document, or to a copy. The drift check ignores a
+  scheme you added; writing the document again replaces the file.
 - Response bodies are not declared in v5, so they are not described.
 - A schema that holds a secret from the environment stops the command.
 - While some modules are still on v4, the document has the v5 routes only. The
