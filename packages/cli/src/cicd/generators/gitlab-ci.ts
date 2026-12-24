@@ -1,6 +1,7 @@
 import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { image } from "../images";
+import { testStep } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -31,6 +32,7 @@ function generateGitLabContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -81,7 +83,7 @@ test:
   stage: test
   script:
     - ${installCmd}
-    - ${testCmd}${includeCoverage ? ` --coverage` : ""}
+    - ${testStep.list("gitlab", test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
   ${
 		includeCoverage
 			? `coverage: '/All files[^|]*\\|[^|]*\\s+([\\d\\.]+)/'

@@ -215,6 +215,22 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   images, such as `node`, are at a major version. `cicd validate` checks
   the files that both commands write, in `--output-dir` when it is given.
 
+### Tests in CI
+
+When the project's `test` script runs `expressots check`, as in a new v5 project, the
+tests need the variables that the application requires. The pipelines of `cicd` and of
+`containerize --include-ci` then take them from the secrets of the platform, for the
+step that runs the tests alone.
+
+- Both commands list the variables. No value is written to a file or printed.
+- Make values for tests, not those of production: a test job runs the code of every
+  branch.
+- The job stops before the tests and names a variable that has no value; Jenkins names
+  the credential that it does not find.
+- Pull requests from forks get no secrets on GitHub, GitLab, CircleCI and Azure, nor do
+  those of Dependabot on GitHub. Their test job fails, and its message says so. For
+  Dependabot, add the same names to the Dependabot secrets of the repository.
+
 ### End-to-end tests in CI
 
 `expressots cicd generate <platform> --include-e2e` adds a job that starts the

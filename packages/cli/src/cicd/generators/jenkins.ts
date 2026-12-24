@@ -1,5 +1,6 @@
 import path from "path";
 import { endToEndScript } from "../end-to-end";
+import { jenkinsCredentials } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -28,6 +29,7 @@ function generateJenkinsContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -84,8 +86,8 @@ pipeline {
         }
         
         stage('Test') {
-            steps {
-                sh '${testCmd}${includeCoverage ? " --coverage" : ""}'
+${jenkinsCredentials(test?.variables)}            steps {
+                sh '${test?.known ?? ""}${testCmd}${includeCoverage ? " --coverage" : ""}'
             }
 `;
 
@@ -138,14 +140,7 @@ pipeline {
 	if (e2e) {
 		content += `        
         stage('E2E Tests') {
-${
-	e2e.variables.length > 0
-		? `            // Credentials of the kind "Secret text", with these IDs
-            environment {
-${e2e.variables.map((name) => `                ${name} = credentials('${name}')\n`).join("")}            }
-`
-		: ""
-}            steps {
+${jenkinsCredentials(e2e.variables)}            steps {
                 script {
                     sh '${buildCmd}'
                     sh '''

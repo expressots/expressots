@@ -1,6 +1,7 @@
 import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { circleCiNodeImage, image } from "../images";
+import { testStep } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getCiInstallCommand,
@@ -28,6 +29,7 @@ function generateCircleCIContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -89,7 +91,7 @@ jobs:
       - install-deps
       - run:
           name: Run tests
-          command: ${testCmd}${includeCoverage ? ` --coverage` : ""}
+          ${testStep.circleci(test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
 `;
 
 	if (includeCoverage) {

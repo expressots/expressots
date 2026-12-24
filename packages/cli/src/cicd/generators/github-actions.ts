@@ -2,6 +2,7 @@ import path from "path";
 import { PIPELINE_FILES } from "../pipeline-files";
 import { action } from "../actions";
 import { checkVariables, endToEndScript, type EndToEnd } from "../end-to-end";
+import { testStep, type TestJob } from "../test-job";
 import {
 	getCiInstallCommand,
 	getRunScriptCommand,
@@ -16,6 +17,8 @@ export interface GeneratorOptions {
 	includeSecurity: boolean;
 	/** The end-to-end job, if there is one. */
 	e2e?: EndToEnd;
+	/** What the `test` script needs, if it loads the application. */
+	test?: TestJob;
 	includeCoverage: boolean;
 	dockerRegistry?: string;
 	deployTarget: string;
@@ -44,6 +47,7 @@ function generateWorkflowContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
+		test,
 		includeCoverage,
 		dockerRegistry,
 		deployTarget,
@@ -121,15 +125,13 @@ ${setupSteps}
         run: ${installCmd}
       
       - name: Run tests
-        run: ${testCmd}
-`;
+        ${testStep.github(test, testCmd)}`;
 
 	// Add coverage if enabled
 	if (includeCoverage) {
 		workflow += `      
       - name: Run tests with coverage
-        run: ${testCmd} -- --coverage
-      
+        ${testStep.github(test, `${testCmd} -- --coverage`, false)}      
       - name: Upload coverage to Codecov
         uses: ${action("codecov/codecov-action")}
         with:

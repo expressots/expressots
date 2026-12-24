@@ -16,6 +16,14 @@ import {
 } from "../../cicd/end-to-end";
 import { circleCiNodeImage, image } from "../../cicd/images";
 import {
+	findTestJob,
+	jenkinsCredentials,
+	printUnread,
+	TEST_VALUES,
+	testStep,
+	type TestJob,
+} from "../../cicd/test-job";
+import {
 	GITHUB_DOCKER_PIPELINE,
 	PIPELINE_FILES,
 } from "../../cicd/pipeline-files";
@@ -69,6 +77,7 @@ const PLATFORMS: Record<
 		content: (
 			options: GeneratorOptions,
 			analysis?: ProjectAnalysis,
+			test?: TestJob,
 		) => string;
 	}
 > = {
@@ -111,6 +120,7 @@ export async function generateCIConfig(
 			? (Object.keys(PLATFORMS) as Array<keyof typeof PLATFORMS>)
 			: [platform];
 	const files: Array<WrittenFile> = [];
+	const test = findTestJob(analysis);
 	for (const each of targets) {
 		if (each !== "github") {
 			printSinglePipelinePlatformWarning(each);
@@ -124,7 +134,7 @@ export async function generateCIConfig(
 		const { file, content } = PLATFORMS[each];
 		const written = await writeProjectFile(
 			file,
-			() => content(options, analysis),
+			() => content(options, analysis, test),
 			{
 				force: options.force,
 				uses: [deployedDockerfile(options.environment)],
@@ -139,6 +149,8 @@ export async function generateCIConfig(
 		)
 			printEndToEnd(findEndToEnd(analysis));
 	}
+	if (test && files.some(({ result }) => result !== "kept"))
+		printTestJob(test);
 	return files;
 }
 
@@ -172,11 +184,22 @@ function printEndToEnd(e2e: EndToEnd | undefined): void {
 	}
 }
 
+/** Say what the test job needs. */
+function printTestJob({ variables, unread }: TestJob): void {
+	if (variables.length > 0) {
+		printBullet(
+			`Secrets of the test job, which the application requires: ${variables.join(", ")}. ${TEST_VALUES}`,
+		);
+	}
+	printUnread(unread, "containerize");
+}
+
 // ==================== GITHUB ACTIONS ====================
 
 function generateGitHubActionsWorkflow(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const includeSecurityScans = scansSecurity(options);
 	const e2e =
@@ -256,8 +279,7 @@ jobs:
         run: ${getInstallCommand(packageManager)}
 
       - name: Run unit tests
-        run: ${packageManager} run test
-
+        ${testStep.github(test, `${packageManager} run test`)}
       - name: Generate coverage report
         run: ${packageManager} run coverage || echo "No coverage script"
         continue-on-error: true
@@ -471,6 +493,7 @@ ${e2e.variables.map((name) => `          ${name}: \${{ secrets.${name} }}\n`).jo
 function generateGitLabCIConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -512,7 +535,7 @@ test:
   stage: test
   script:
     - ${getInstallCommand(packageManager)}
-    - ${packageManager} run test
+    - ${testStep.list("gitlab", test, `${packageManager} run test`)}
     - ${packageManager} run coverage || true
   coverage: '/Statements\\s*:\\s*(\\d+\\.\\d+)%/'
   artifacts:
@@ -589,6 +612,7 @@ deploy:
 function generateCircleCIConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -626,7 +650,7 @@ jobs:
           pkg-manager: ${packageManager}
       - run:
           name: Run tests
-          command: ${packageManager} run test
+          ${testStep.circleci(test, `${packageManager} run test`)}
       - run:
           name: Generate coverage
           command: ${packageManager} run coverage || true
@@ -690,6 +714,7 @@ workflows:
 function generateJenkinsfileConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -727,8 +752,8 @@ pipeline {
         }
         
         stage('Test') {
-            steps {
-                sh '${packageManager} run test'
+${jenkinsCredentials(test?.variables)}            steps {
+                sh '${test?.known ?? ""}${packageManager} run test'
                 sh '${packageManager} run coverage || true'
             }
             post {
@@ -812,6 +837,7 @@ ${
 function generateBitbucketPipelinesConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -840,7 +866,7 @@ definitions:
           - npm-cache
         script:
           - ${getInstallCommand(packageManager)}
-          - ${packageManager} run test
+          - ${testStep.list("bitbucket", test, `${packageManager} run test`)}
           - ${packageManager} run coverage || true
         artifacts:
           - coverage/**
@@ -892,6 +918,7 @@ pipelines:
 function generateAzureDevOpsConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -962,9 +989,7 @@ stages:
           - script: ${getInstallCommand(azurePackageManager)}
             displayName: 'Install dependencies'
           
-          - script: ${azurePackageManager} run test
-            displayName: 'Run tests'
-          
+          - ${testStep.azure(test, `${azurePackageManager} run test`)}          
           - script: ${azurePackageManager} run coverage || true
             displayName: 'Generate coverage'
           

@@ -1,5 +1,6 @@
 import path from "path";
 import { endToEndScript } from "../end-to-end";
+import { checkAzureVariables, testStep } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -29,6 +30,7 @@ function generateAzureContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -111,9 +113,7 @@ stages:
           - script: ${installCmd}
             displayName: 'Install dependencies'
           
-          - script: ${testCmd}${includeCoverage ? " --coverage --coverageReporters=cobertura" : ""}
-            displayName: 'Run tests'
-`;
+          - ${testStep.azure(test, `${testCmd}${includeCoverage ? " --coverage --coverageReporters=cobertura" : ""}`)}`;
 
 	if (includeCoverage) {
 		content += `          
@@ -168,10 +168,9 @@ stages:
 		const script = [
 			// A script goes on after a command that fails.
 			"set -e",
-			// Azure leaves the text $(NAME) for a variable that is not set.
-			...e2e.variables.map(
-				(name) =>
-					`case "$${name}" in ""|\\$\\(*) echo "${name} is not set. Add it to the variables of the pipeline."; exit 1 ;; esac`,
+			...checkAzureVariables(
+				e2e.variables,
+				"the variables of the pipeline",
 			),
 			...endToEndScript(e2e),
 		];
