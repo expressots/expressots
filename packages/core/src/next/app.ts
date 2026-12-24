@@ -838,6 +838,16 @@ export function createApp<Env = unknown>(
         // Only an object says who is calling: `true` or a string is no caller.
         let principal: Principal | undefined;
         if (identity && typeof identity === "object") {
+          // One without `details` is a mistake: `{}`, a Response, a bare user.
+          if (!("details" in identity))
+            throw new FrameworkError(
+              `${authenticatorName} gave an object without details.`,
+              "EXP4016",
+              {
+                why: "that is no caller.",
+                fix: "Return { details, roles }, or undefined for no caller.",
+              },
+            );
           principal = new CallerPrincipal(identity as Identity);
           if (
             !quiet &&

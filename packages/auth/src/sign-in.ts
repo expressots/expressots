@@ -218,9 +218,15 @@ export class SignIn {
         : { details: profile };
       if (!result) throw refused("This account may not sign in here.", 403);
       if (result instanceof LoadedResponse || result instanceof Response) return result;
+      if (!("details" in result))
+        throw new FrameworkError("onSignIn gave an object without details.", "EXP4016", {
+          why: "that is no caller.",
+          fix: "Return { details, roles }, or undefined to refuse the sign-in.",
+        });
       const session = await this.cookies.sign(
         "session",
-        { details: result.details, roles: result.roles },
+        // JSON drops `undefined`, and a session without details is no caller.
+        { details: result.details ?? null, roles: result.roles },
         this.maxAge,
       );
       if (!session)
