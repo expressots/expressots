@@ -8,7 +8,7 @@
  * it. Everything that answers for the framework builds its body here.
  */
 
-import type { Response } from "express";
+import type { Application, Request, Response } from "express";
 import { AppError, type ProblemDetails } from "./app-error.js";
 import { errorTypeUri, errorTypeUriForStatus } from "./error-type.js";
 
@@ -359,4 +359,61 @@ export function problemInstance(url: string | undefined): string | undefined {
   if (!url) return undefined;
   const end = url.search(/[?#]/);
   return end === -1 ? url : url.slice(0, end);
+}
+
+/**
+ * The Express setting that says whether an application answers errors with
+ * problem documents. A decorator or a middleware made at import finds the
+ * application that handles the request in `req.app`, and asks it.
+ */
+const PROBLEM_JSON_SETTING = "expressots:problem-json";
+
+/**
+ * Note on an application whether it asked for problem documents. A "no" is
+ * noted too: a mounted application would otherwise have its parent's setting.
+ *
+ * @param app - The Express application.
+ * @param enabled - Whether problem documents were asked for.
+ * @internal
+ */
+export function setProblemJson(app: Application, enabled: boolean): void {
+  app.set(PROBLEM_JSON_SETTING, enabled);
+}
+
+/**
+ * Whether the application that handles the request asked for problem
+ * documents with `setErrorHandler({ problemJson: true })`.
+ *
+ * @param req - The request.
+ * @internal
+ */
+export function wantsProblemJson(req: Request): boolean {
+  // A request written by hand for a unit test may have no application.
+  return req.app?.get?.(PROBLEM_JSON_SETTING) === true;
+}
+
+/**
+ * Answer a request the framework refuses with a problem document.
+ *
+ * @param req - The request. Its path becomes `instance`.
+ * @param res - The response.
+ * @param status - An error status.
+ * @param detail - What the client is told.
+ * @param members - Members to add, or to set instead of the status's own.
+ * @param oldMembers - What the answer held before it was a problem document,
+ *   so a client that reads it keeps working in 4.x. 5.0 drops this parameter,
+ *   and with it these members of all refusals.
+ * @internal
+ */
+export function sendRefusal(
+  req: Request,
+  res: Response,
+  status: number,
+  detail: string,
+  members?: Partial<ProblemDetails>,
+  oldMembers?: Record<string, unknown>,
+): void {
+  const instance = problemInstance(req.originalUrl || req.url);
+  const problem = problemFromError(new AppError(detail, status), { instance });
+  sendProblem(res, { ...problem, ...members, ...oldMembers });
 }

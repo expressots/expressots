@@ -61,7 +61,8 @@ a `Fix:` line above it.
 | Code    | What happened                                                          | Fix                                                                      |
 | ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | EXP1001 | A class asked the container for a dependency nothing provides          | Put `@provide(X)` on the class, or bind it in a module                   |
-| EXP1002 | The container cannot tell what to inject into a constructor parameter  | Add `@inject(X)` to the parameter                                        |
+| EXP1002 | A parameter has no `@inject(X)`, or a class or its base no decorator   | Add `@inject(X)` or `@injectable()`, as the `Fix:` line says             |
+| EXP1013 | Two or more bindings match one dependency                              | Remove one, or name each and ask with `@named("<name>")`                 |
 | EXP2001 | `@body()` is `undefined` although the request carried a body           | Call `this.Middleware.parse()` in `configureServices()`                  |
 | EXP2002 | A handler threw an error that nothing caught                           | Fix the error named in the response's `detail`                           |
 | EXP2003 | No route matches the request's method and path                         | Check the path, the method and the global prefix                         |
@@ -74,6 +75,7 @@ a `Fix:` line above it.
 | EXP4002 | A `@controller` class is in no module; in v5 a warning from `check`    | Add it to a module given to `configContainer()`, or `createApp()` in v5  |
 | EXP4004 | A route declares a guard and authorization is not set up               | Call `setupAuthorizationForExpress()` in `configureServices()`           |
 | EXP4005 | CORS allows credentials for any origin                                 | List the allowed origins in `cors.origin`                                |
+| EXP4008 | A required environment variable or its `.env` file is missing          | Set the variables it names, in the file or the platform, as `Fix:` says  |
 | EXP4009 | Two decorators register one class, e.g. `@provide` and `@controller`   | Remove the one it names: `@controller()` alone is enough                 |
 | EXP4010 | `security` in `applyPreset()` overrides drops the preset's rate limit  | Add `rateLimit: { windowMs: 60_000, max: 100 }`, or `false` if meant     |
 | EXP4011 | `helmet`, `cors` or `express-rate-limit` is asked for, not installed   | Install it, or write `headers`, `cors` or `rateLimit: false` if meant    |

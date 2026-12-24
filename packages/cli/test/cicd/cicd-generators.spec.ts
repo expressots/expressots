@@ -31,7 +31,6 @@ const baseOptions: GeneratorOptions = {
 	packageManager: "npm",
 	strategy: "comprehensive",
 	includeSecurity: true,
-	includeE2E: false,
 	includeCoverage: true,
 	deployTarget: "none",
 	branch: "main",
