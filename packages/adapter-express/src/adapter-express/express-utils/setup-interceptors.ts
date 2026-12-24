@@ -31,17 +31,12 @@ export type BuiltInInterceptor = "performance" | "logging" | "timeout";
  */
 export interface InterceptorSystemOptions {
   /**
-   * Enable and configure built-in interceptors.
-   * Set to true to enable with defaults, or provide configuration object.
+   * The built-in interceptors the container creates. A route runs one only if
+   * it, or its controller, names it: `@UseInterceptors(LoggingInterceptor)`.
    *
-   * @example
-   * ```typescript
-   * {
-   *   performance: true,  // Enable with defaults
-   *   logging: { logResponse: true },  // Enable with custom config
-   *   timeout: { defaultTimeout: 5000 }
-   * }
-   * ```
+   * Performance and timeout need a route without a guard. `defaultTimeout` is
+   * not used: name `new TimeoutInterceptor({ timeout: 5000 })` on the route,
+   * which needs no entry here.
    */
   builtIn?: {
     performance?: boolean;
@@ -56,14 +51,14 @@ export interface InterceptorSystemOptions {
    *
    * @example
    * ```typescript
-   * customInterceptors: [CacheInterceptor, AuditInterceptor]
+   * customInterceptors: [HeadersInterceptor, AuditInterceptor]
    * ```
    */
   customInterceptors?: Array<InterceptorClass>;
 
   /**
    * Auto-discover interceptors from the container.
-   * When true, scans the container for @UseInterceptor decorated controllers/methods.
+   * When true, reads the `@Interceptor()` priority of every class bound in it.
    * @default true
    */
   autoDiscover?: boolean;
@@ -96,9 +91,11 @@ export interface InterceptorSystemSetupResult {
  *
  * This function:
  * 1. Registers all interceptor infrastructure (InterceptorRegistry, InterceptorExecutor)
- * 2. Optionally enables built-in interceptors (Performance, Logging, Timeout)
- * 3. Registers custom interceptor classes
+ * 2. Binds the built-in interceptors named in `builtIn`
+ * 3. Binds custom interceptor classes
  * 4. Initializes the interceptor registry
+ *
+ * It applies none of them: a route runs those its `@UseInterceptors()` names.
  *
  * @param container - The DI container
  * @param options - Configuration options for the interceptor system
@@ -115,12 +112,8 @@ export interface InterceptorSystemSetupResult {
  *
  *     // Full setup with custom interceptors
  *     setupInterceptorsForExpress(this.config.Container, {
- *       builtIn: {
- *         performance: true,
- *         logging: true,
- *         timeout: { defaultTimeout: 5000 }
- *       },
- *       customInterceptors: [CacheInterceptor, AuditInterceptor]
+ *       builtIn: { performance: true, logging: true },
+ *       customInterceptors: [HeadersInterceptor, AuditInterceptor]
  *     });
  *   }
  * }
