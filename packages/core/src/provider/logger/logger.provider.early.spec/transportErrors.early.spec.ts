@@ -61,6 +61,31 @@ describe("Logger log() - transport error handling", () => {
     );
   });
 
+  it("should handle the error of a transport whose promise is another library's", async () => {
+    const error = new Error("Async transport error");
+    const thenable = {
+      then: (_: unknown, reject: (error: Error) => void) => reject(error),
+    };
+    logger.configure({
+      transports: [
+        {
+          name: "thenable-transport",
+          enabled: true,
+          level: LogLevel.DEBUG,
+          log: () => thenable as unknown as Promise<void>,
+        },
+      ],
+    });
+
+    logger.info("Test message");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      "[Logger] Transport thenable-transport failed:",
+      error,
+    );
+  });
+
   it("should continue logging to other transports when one fails", () => {
     // Arrange
     const failingTransport = {

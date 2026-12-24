@@ -68,6 +68,8 @@ it("is healthy", async () => {
 });
 ```
 
+`cleanup()` closes the server. With `createTestApp(App, { shutdown: true })` it also runs the providers' `shutdown()` and `serverShutdown()`, so a database pool or a timer does not keep Jest open; 5.0 does this by default.
+
 It takes a v5 application too, `createTestApp(app)` with the `app` from `createApp()` in `@expressots/core/next` and no `autoCleanup` to turn off: the same requests and assertions, answered in process with no port, from the client address 127.0.0.1. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A v5 `@POST` answers 200 unless its route names a `status`, where v4 answers 201, and every error is a problem document.
 
 ## Environment Variables (v5 preview)

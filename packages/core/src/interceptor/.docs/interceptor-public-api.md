@@ -7,7 +7,13 @@
 Create interceptors for cross-cutting concerns:
 
 ```typescript
-import { IInterceptor, ExecutionContext, CallHandler, Interceptor, provide } from "@expressots/core";
+import {
+  IInterceptor,
+  ExecutionContext,
+  CallHandler,
+  Interceptor,
+  provide,
+} from "@expressots/core";
 
 @Interceptor({ priority: 1 })
 @provide(LoggingInterceptor)
@@ -15,14 +21,14 @@ export class LoggingInterceptor implements IInterceptor {
   async intercept(context: ExecutionContext, next: CallHandler) {
     const request = context.getRequest();
     const startTime = Date.now();
-    
+
     console.log(`[${request.method}] ${request.path}`);
-    
+
     const result = await next.handle();
-    
+
     const duration = Date.now() - startTime;
     console.log(`Completed in ${duration}ms`);
-    
+
     return result;
   }
 }
@@ -43,6 +49,7 @@ export class UserController {
 ### Interceptor Pattern
 
 Interceptors implement AOP (Aspect-Oriented Programming) for cross-cutting concerns:
+
 - **Logging**: Log requests and responses
 - **Caching**: Cache responses
 - **Performance**: Measure execution time
@@ -72,12 +79,12 @@ export class MyInterceptor implements IInterceptor {
   async intercept(context: ExecutionContext, next: CallHandler) {
     // Before handler execution
     console.log("Before handler");
-    
+
     const result = await next.handle();
-    
+
     // After handler execution
     console.log("After handler");
-    
+
     return result;
   }
 }
@@ -89,13 +96,13 @@ Control execution order with priorities (lower = earlier, wraps later):
 
 ```typescript
 @Interceptor({ priority: 1 })
-export class FirstInterceptor {}  // Runs first (outermost)
+export class FirstInterceptor {} // Runs first (outermost)
 
 @Interceptor({ priority: 2 })
-export class SecondInterceptor {}  // Runs second
+export class SecondInterceptor {} // Runs second
 
 @Interceptor({ priority: 100 })
-export class LastInterceptor {}  // Runs last (default, innermost)
+export class LastInterceptor {} // Runs last (default, innermost)
 ```
 
 ### Transforming Responses
@@ -107,12 +114,12 @@ Interceptors can transform responses:
 export class ResponseTransformer implements IInterceptor {
   async intercept(context: ExecutionContext, next: CallHandler) {
     const result = await next.handle();
-    
+
     // Transform response
     return {
       data: result,
       timestamp: Date.now(),
-      version: "1.0"
+      version: "1.0",
     };
   }
 }
@@ -128,24 +135,24 @@ async intercept(context: ExecutionContext, next: CallHandler) {
   const request = context.getRequest();
   const method = request.method;
   const path = request.path;
-  
+
   // Get response
   const response = context.getResponse();
-  
+
   // Get container
   const container = context.getContainer();
-  
+
   // Get scoped service
   const userService = context.getScoped(UserService);
-  
+
   // Get controller and handler info
   const controllerClass = context.getClass();
   const handlerName = context.getHandler();
-  
+
   // Get route info
   const route = context.getRoute();
   // { path, method, params, query }
-  
+
   // Store custom data
   context.setData("startTime", Date.now());
   const startTime = context.getData<number>("startTime");
@@ -162,7 +169,7 @@ import { whenInterceptor } from "@expressots/core";
 // Conditional interceptor
 const conditionalLogging = whenInterceptor(
   (context) => context.getRequest().path.startsWith("/api"),
-  new LoggingInterceptor()
+  new LoggingInterceptor(),
 );
 
 @UseInterceptors(conditionalLogging)
@@ -177,7 +184,7 @@ const conditional = whenInterceptor({
   condition: (context) => {
     return context.getRequest().headers["x-debug"] === "true";
   },
-  interceptor: new DebugInterceptor()
+  interceptor: new DebugInterceptor(),
 });
 ```
 
@@ -192,7 +199,7 @@ import { pipeInterceptors } from "@expressots/core";
 const pipeline = pipeInterceptors(
   LoggingInterceptor,
   CachingInterceptor,
-  PerformanceInterceptor
+  PerformanceInterceptor,
 );
 
 @UseInterceptors(pipeline)
@@ -207,10 +214,7 @@ Execute interceptors in parallel:
 ```typescript
 import { combineInterceptors } from "@expressots/core";
 
-const combined = combineInterceptors(
-  LoggingInterceptor,
-  MetricsInterceptor
-);
+const combined = combineInterceptors(LoggingInterceptor, MetricsInterceptor);
 ```
 
 ## Built-in Interceptors
@@ -280,17 +284,17 @@ app.useGlobalInterceptors(LoggingInterceptor);
 @Interceptor({ priority: 20 })
 export class CacheInterceptor implements IInterceptor {
   private cache = new Map<string, any>();
-  
+
   async intercept(context: ExecutionContext, next: CallHandler) {
     const key = context.getRequest().url;
-    
+
     if (this.cache.has(key)) {
       return this.cache.get(key);
     }
-    
+
     const result = await next.handle();
     this.cache.set(key, result);
-    
+
     return result;
   }
 }
@@ -301,17 +305,17 @@ export class CacheInterceptor implements IInterceptor {
 ```typescript
 @Interceptor({ priority: 1 })
 export class ErrorInterceptor implements IInterceptor {
+  constructor(@inject(Logger) private logger: Logger) {}
+
   async intercept(context: ExecutionContext, next: CallHandler) {
     try {
       return await next.handle();
     } catch (error) {
-      // Transform error
-      const response = context.getResponse();
-      response.status(500).json({
-        error: "Internal Server Error",
-        message: error.message
-      });
-      throw error;
+      // An AppError was thrown on purpose: its message is for the client
+      if (error instanceof AppError) throw error;
+      // Any other message can name a table or a file: it goes to the log
+      this.logger.error("Request failed", "ErrorInterceptor", error);
+      throw new AppError("The request could not be completed.", 500);
     }
   }
 }
@@ -322,21 +326,19 @@ export class ErrorInterceptor implements IInterceptor {
 ```typescript
 @Interceptor({ priority: 10 })
 export class AuthInterceptor implements IInterceptor {
-  constructor(
-    @inject(AuthService) private authService: AuthService
-  ) {}
-  
+  constructor(@inject(AuthService) private authService: AuthService) {}
+
   async intercept(context: ExecutionContext, next: CallHandler) {
     const request = context.getRequest();
     const token = request.headers.authorization;
-    
+
     if (!token) {
       throw new UnauthorizedError();
     }
-    
+
     const user = await this.authService.validateToken(token);
     context.setData("user", user);
-    
+
     return next.handle();
   }
 }
@@ -349,9 +351,11 @@ export class AuthInterceptor implements IInterceptor {
 Interface for interceptors.
 
 **Methods:**
+
 - `intercept(context: ExecutionContext, next: CallHandler): Promise<T>` - Intercept execution
 
 **Properties:**
+
 - `priority?: number` - Execution priority (default: 100)
 
 ### `ExecutionContext`
@@ -359,6 +363,7 @@ Interface for interceptors.
 Provides access to request context.
 
 **Methods:**
+
 - `getRequest(): Request` - Get Express request
 - `getResponse(): Response` - Get Express response
 - `getContainer(): Container` - Get DI container
@@ -374,6 +379,7 @@ Provides access to request context.
 Handler for continuing execution.
 
 **Methods:**
+
 - `handle(): Promise<T>` - Execute next interceptor or handler
 
 ### `@Interceptor(options)`
@@ -381,6 +387,7 @@ Handler for continuing execution.
 Decorator to configure interceptor.
 
 **Options:**
+
 - `priority: number` - Execution priority
 
 ### `@UseInterceptors(...interceptors)`
@@ -388,6 +395,7 @@ Decorator to configure interceptor.
 Decorator to apply interceptors to controller or method.
 
 **Parameters:**
+
 - `...interceptors`: Interceptor classes or instances
 
 ### `whenInterceptor(condition, interceptor)`
@@ -395,6 +403,7 @@ Decorator to apply interceptors to controller or method.
 Create conditional interceptor.
 
 **Parameters:**
+
 - `condition`: Condition function
 - `interceptor`: Interceptor to conditionally execute
 
@@ -403,6 +412,7 @@ Create conditional interceptor.
 Create piped interceptor chain.
 
 **Parameters:**
+
 - `...interceptors`: Interceptors to pipe
 
 ### `combineInterceptors(...interceptors)`
@@ -410,6 +420,7 @@ Create piped interceptor chain.
 Create combined interceptor (parallel execution).
 
 **Parameters:**
+
 - `...interceptors`: Interceptors to combine
 
 ## Troubleshooting
@@ -444,7 +455,7 @@ Create combined interceptor (parallel execution).
 ---
 
 **See Also:**
+
 - [Architecture Guide](./architecture.md) - Internal implementation
 - [Examples](./examples/) - Code examples
 - [Middleware](../middleware/.docs/) - Middleware system
-

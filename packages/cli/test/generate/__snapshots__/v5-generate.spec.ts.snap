@@ -293,7 +293,9 @@ export class OrderPlaced {
 export const ownerGuard: Guard = {
     name: "ownerGuard",
     check(context) {
-        return context.principal !== undefined;
+        // TODO: it refuses all. Return true for who may pass, as in
+        // context.principal?.isInRole("admin") === true.
+        return false;
     },
 };
 ",

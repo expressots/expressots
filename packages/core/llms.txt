@@ -34,8 +34,9 @@ await bootstrap(App); // App extends AppExpress
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,
   then `await request.get("/path").expectStatus(200).execute()`, and `cleanup()`
-  in `afterAll`. A v5 `app` from `createApp()` works the same, with no port
-  and no `autoCleanup` to pass.
+  in `afterAll`. With `shutdown: true` `cleanup()` also runs the providers'
+  `shutdown()` and `serverShutdown()` (default in 5.0). A v5 `app` from
+  `createApp()` works the same, with no port and no `autoCleanup` to pass.
 
 ## Check your work (4.4+)
 
@@ -74,7 +75,7 @@ every environment, until fixed or marked as meant.
 | Code | What happened | Fix |
 | --- | --- | --- |
 | EXP1001 | A class asked the container for a dependency nothing provides | Put `@provide(X)` on the class, or bind it in a module, and make sure its file is imported before the application starts |
-| EXP1002 | The container cannot tell what to inject into a constructor parameter | Add `@inject(X)` to the parameter |
+| EXP1002 | The container cannot tell what to inject into a constructor parameter, or a class or its base class has no decorator | Add `@inject(X)` to the parameter. For a class, follow the `Fix:` line: `@injectable()` on your own, a field instead of `extends` for one from a library |
 | EXP2001 | `@body()` is `undefined` although the request carried a body | Call `this.Middleware.parse()` in `configureServices()`, or add a parser for the content type |
 | EXP2002 | A handler threw an error nothing caught. With no error handler registered, the response is a problem document outside production and Express's HTML page in production | Fix the error named in the response's `detail`, and call `this.Middleware.setErrorHandler({ problemJson: true })` so every environment answers the same way |
 | EXP2003 | No route matches the request's method and path | Check the path, the method and the global prefix. Outside production the response lists close matches in `suggestions` |
@@ -118,7 +119,8 @@ every environment, until fixed or marked as meant.
 - A body or a path that cannot be read has a fixed `detail`; the parser's
   message is not sent.
 - With no error handler registered, the same document is sent outside
-  production only. Production then answers with Express's HTML page.
+  production only. Production then answers with Express's HTML page, and a
+  function deployed without `NODE_ENV` with the document, without a `stack`.
 - An application built with `micro()` has no decorators. There it is
   `app.setErrorHandler({ problemJson: true })`, and a body is validated by
   middleware in front of the handler:

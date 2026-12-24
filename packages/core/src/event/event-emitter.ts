@@ -23,6 +23,7 @@
  */
 
 import { Container, inject, injectable, optional } from "../di/inversify.js";
+import { isPromise } from "../di/utils/async.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { EventFlowTracker } from "./event-flow-tracker.js";
 import { EventRecorder } from "./event-recorder.js";
@@ -319,7 +320,7 @@ export class EventEmitter implements IEventEmitter {
   ): Promise<boolean> {
     try {
       const result = condition.condition(event);
-      return result instanceof Promise ? await result : result;
+      return isPromise(result) ? await result : result;
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       this.logger?.error(`Condition evaluation failed: ${err.message}`);
@@ -345,8 +346,8 @@ export class EventEmitter implements IEventEmitter {
 
       const result = fn();
 
-      if (result instanceof Promise) {
-        result
+      if (isPromise(result)) {
+        Promise.resolve(result)
           .then((value) => {
             clearTimeout(timeoutId);
             resolve(value);

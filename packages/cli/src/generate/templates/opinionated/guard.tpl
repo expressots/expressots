@@ -1,41 +1,14 @@
-import { provide } from "@expressots/core";
-import { Request, Response, NextFunction } from "express";
+import { type GuardContext, type IGuard, provide } from "@expressots/core";
 
 /**
- * {{className}} Guard
- *
- * Usage:
- * @controller("/protected")
- * @Use({{className}}Guard)
- * export class ProtectedController { }
+ * Attach it with @UseGuards({{className}}Guard), in an application that calls
+ * setupAuthorizationForExpress() in configureServices().
  */
 @provide({{className}}Guard)
-export class {{className}}Guard {
-    /**
-     * Check if the request is authorized
-     */
-    canActivate(req: Request, res: Response, next: NextFunction): void {
-        // TODO: Implement authorization logic
-        const isAuthorized = this.checkAuthorization(req);
-
-        if (!isAuthorized) {
-            res.status(401).json({ message: "Unauthorized" });
-            return;
-        }
-
-        next();
-    }
-
-    private checkAuthorization(req: Request): boolean {
-        // Example: Check for authorization header
-        const authHeader = req.headers.authorization;
-
-        if (!authHeader) {
-            return false;
-        }
-
-        // TODO: Validate token/credentials
-        return true;
+export class {{className}}Guard implements IGuard {
+    async canActivate(context: GuardContext): Promise<boolean> {
+        // TODO: it refuses all. Return true for who may pass, as in
+        // context.principal.isInRole("admin").
+        return false;
     }
 }
-

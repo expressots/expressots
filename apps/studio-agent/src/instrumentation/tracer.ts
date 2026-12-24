@@ -6,13 +6,8 @@ import { NodeSDK } from "@opentelemetry/sdk-node";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import {
-  ATTR_EXCEPTION_MESSAGE,
-  ATTR_EXCEPTION_STACKTRACE,
   ATTR_SERVICE_NAME,
   ATTR_SERVICE_VERSION,
-  ATTR_URL_FULL,
-  ATTR_URL_QUERY,
-  ATTR_USER_AGENT_ORIGINAL,
 } from "@opentelemetry/semantic-conventions";
 import { SpanProcessor, ReadableSpan, Span } from "@opentelemetry/sdk-trace";
 import {
@@ -21,67 +16,13 @@ import {
   SpanKind,
   SpanStatusCode,
   ProxyTracerProvider,
-  type Attributes,
   type TracerProvider,
 } from "@opentelemetry/api";
+import { keptAttributes } from "./kept-attributes.js";
 import type { SpanInfo, TraceInfo } from "../types/index.js";
 
 /** Most spans kept for one trace; a request that never ends stays bounded. */
 const MAX_SPANS_PER_TRACE = 1000;
-
-/**
- * Attributes that hold a query string, a header, or an error's message,
- * which can repeat a value of the request: never kept.
- */
-const DROPPED_ATTRIBUTES: ReadonlySet<string> = new Set([
-  ATTR_URL_QUERY,
-  ATTR_USER_AGENT_ORIGINAL,
-  ATTR_EXCEPTION_MESSAGE,
-  ATTR_EXCEPTION_STACKTRACE,
-  "http.user_agent",
-]);
-
-/** Attributes that hold a URL: kept without its credentials and query. */
-const URL_ATTRIBUTES: ReadonlySet<string> = new Set([
-  ATTR_URL_FULL,
-  "http.url",
-  "http.target",
-]);
-
-function isDropped(key: string): boolean {
-  return (
-    DROPPED_ATTRIBUTES.has(key) ||
-    key.startsWith("http.request.header.") ||
-    key.startsWith("http.response.header.")
-  );
-}
-
-function bareUrl(url: string): string {
-  const end = url.search(/[?#]/);
-  return (end === -1 ? url : url.slice(0, end)).replace(
-    /^([a-z][a-z\d+.-]*:\/\/)[^/]*@/i,
-    "$1",
-  );
-}
-
-/** What Studio keeps of a span's or an event's attributes. */
-function keptAttributes(
-  all: Attributes = {},
-): Record<string, string | number | boolean> {
-  const kept: Record<string, string | number | boolean> = {};
-  for (const [key, value] of Object.entries(all)) {
-    if (value === undefined || isDropped(key)) continue;
-    if (typeof value === "string") {
-      kept[key] = URL_ATTRIBUTES.has(key) ? bareUrl(value) : value;
-    } else {
-      kept[key] =
-        typeof value === "number" || typeof value === "boolean"
-          ? value
-          : String(value);
-    }
-  }
-  return kept;
-}
 
 /** A trace that is still being collected. */
 interface PendingTrace {

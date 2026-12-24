@@ -1,23 +1,19 @@
 import { spawn } from "child_process";
-import {
-	promises as fs,
-	readFileSync,
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	realpathSync,
-} from "fs";
+import { promises as fs, readFileSync, existsSync, mkdirSync } from "fs";
 import os from "os";
 import path, { join } from "path";
 import chalk from "chalk";
 import { CommandModule } from "yargs";
 import { printError, printInfo, printSuccess } from "../utils/cli-ui";
 import { runDockerCompose, spawnDockerCompose } from "../dev/compose";
+import { prepareLocalPackages } from "../dev/local-packages";
 import Compiler from "../utils/compiler";
 import {
 	detectPackageManagerOrDefault,
+	getAddPackageArgs,
 	getExecCommand,
 } from "../utils/package-manager-commands";
+import { findLocalBin } from "../utils/local-bin";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { getDescendantPids, waitForPidsToExit } from "../utils/process-tree";
 import {
@@ -652,10 +648,6 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 	const cwd = process.cwd();
 	const composeDevFile = join(cwd, "docker-compose.development.yml");
 	const dockerfileDevFile = join(cwd, "Dockerfile.development");
-	const dockerSetupFile = join(cwd, "docker-setup.js");
-	const dockerDepsDir = join(cwd, ".docker-deps");
-	const packageDockerJson = join(cwd, "package.docker.json");
-	const localPackages = hasLocalPackages(cwd);
 
 	// Check if Docker is running
 	if (!isDockerRunning()) {
@@ -789,52 +781,16 @@ async function runContainerDev(options: ContainerDevOptions): Promise<void> {
 		console.log(chalk.gray("   (Bootstrap analysis skipped)"));
 	}
 
-	// Step 2: Before the first build and every --build, run the docker-setup.js
-	// of a project with local packages, so that no image has an old copy. It
-	// makes package.docker.json and .docker-deps.
-	if (localPackages && existsSync(dockerSetupFile)) {
-		const needsSetup =
-			options.build ||
-			!existsSync(packageDockerJson) ||
-			!existsSync(dockerDepsDir) ||
-			isDirEmpty(dockerDepsDir);
-
-		if (needsSetup && !isInFolder(dockerSetupFile, cwd)) {
-			console.log(
-				chalk.yellow(
-					"⚠️  docker-setup.js leads out of the project, so it was not run. Run it yourself if you trust it: node docker-setup.js",
-				),
-			);
-		} else if (needsSetup) {
-			console.log(chalk.yellow("📦 Setting up local dependencies..."));
-			try {
-				const setupResult = safeSpawnSync(
-					process.execPath,
-					["docker-setup.js"],
-					{
-						cwd,
-						stdio: "inherit",
-						encoding: "utf-8",
-					},
-				);
-				if (setupResult.error) throw setupResult.error;
-				if (setupResult.status !== 0) {
-					throw new Error(`exited with code ${setupResult.status}`);
-				}
-				console.log();
-			} catch (error) {
-				console.log(
-					chalk.red("❌ Failed to setup local dependencies."),
-				);
-				console.log(
-					chalk.gray(
-						"   Fix the cause above, or see it again with: node docker-setup.js. If an older CLI wrote the script, delete it and run: expressots containerize docker development. Delete the script if your Dockerfile.development needs neither package.docker.json nor .docker-deps.",
-					),
-				);
-				process.exitCode = 1;
-				return;
-			}
-		}
+	// Step 2: Pack the local packages for the build
+	if (
+		!prepareLocalPackages({
+			cwd,
+			composeFile: composeDevFile,
+			build: options.build,
+		})
+	) {
+		process.exitCode = 1;
+		return;
 	}
 
 	// Step 3: Start the containers
@@ -897,37 +853,6 @@ function isDockerRunning(): boolean {
 	return !result.error && result.status === 0;
 }
 
-/** Whether a package of the project is a file or a folder of this machine. */
-function hasLocalPackages(cwd: string): boolean {
-	try {
-		const { dependencies, devDependencies } = JSON.parse(
-			readFileSync(join(cwd, "package.json"), "utf-8"),
-		);
-		return Object.values({ ...dependencies, ...devDependencies }).some(
-			(version) => /^(file|link):/.test(String(version)),
-		);
-	} catch {
-		return false;
-	}
-}
-
-/** Whether a file is in a folder, also after its links are followed. */
-function isInFolder(file: string, folder: string): boolean {
-	return realpathSync(file).startsWith(realpathSync(folder) + path.sep);
-}
-
-/**
- * Check if directory is empty
- */
-function isDirEmpty(dir: string): boolean {
-	try {
-		const files = readdirSync(dir);
-		return files.length === 0;
-	} catch {
-		return true;
-	}
-}
-
 /**
  * Create an environment template file
  */
@@ -949,6 +874,15 @@ async function createEnvTemplate(
 	const template = [...commonVars, ...requiredVars].join("\n");
 
 	await fs.writeFile(filePath, template, "utf-8");
+}
+
+/** What to do where neither the project nor PATH has `tsx`. */
+function tsxMissing(): Error {
+	const packageManager = detectPackageManagerOrDefault();
+	const add = getAddPackageArgs(packageManager, { dev: true }).join(" ");
+	return new Error(
+		`tsx, which runs the project in development, is not installed. Install the project's packages, or add it: ${packageManager} ${add} tsx`,
+	);
 }
 
 /**
@@ -986,12 +920,15 @@ export const runCommand = async ({
 						process.cwd(),
 					);
 				} else {
+					// The project's own, else the one on PATH.
 					await execCmd(
-						"tsx",
+						findLocalBin("tsx") ?? "tsx",
 						await buildDevArgs(),
 						process.cwd(),
 						buildDevEnv(),
-					);
+					).catch((error: NodeJS.ErrnoException) => {
+						throw error.code === "ENOENT" ? tsxMissing() : error;
+					});
 				}
 				break;
 			}

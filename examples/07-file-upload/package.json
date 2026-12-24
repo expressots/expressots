@@ -23,7 +23,7 @@
         "@expressots/core": "4.6.0",
         "@expressots/shared": "4.6.0",
         "express": "5.2.1",
-        "multer": "^2.0.1"
+        "multer": "^2.5.0"
     },
     "devDependencies": {
         "@types/multer": "^1.4.12",
