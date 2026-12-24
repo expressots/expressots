@@ -77,8 +77,9 @@ application to find those.
 warnings that have a code, such as `EXP3001` for `@validatedBody()` without a
 schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
-and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. In a v4 project this needs
-`@expressots/core` 4.6 or later.
+and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4013`, about
+what a v4 application runs without or shares, are always listed. In a v4 project
+this needs `@expressots/core` 4.6 or later.
 
 ### Checking a v5 preview project
 
@@ -96,6 +97,27 @@ another application. Test files and controllers still on v4 are left out. Routes
 that change data and have no guard, in an application with `authenticate`, are
 under `warnings` too, without a code.
 
+### Checking a project on v4 and v5
+
+After `expressots upgrade --write` has moved some modules, v4's application answers
+behind v5's. `expressots check` then checks both halves in one run: v5's from
+`src/app.ts`, and v4's from `src/main.ts`, which stops where it calls
+`getRequestListener()`, before a port opens. A `main.ts` without that call is not
+run, and `check` says that the v4 half is not covered.
+
+The exit code is 1 if either half fails, and the message says which one. With
+`--json`, `ok` is both, the counts are v5's, `v4` has v4's own (`ok`, `controllers`,
+`routes`, `providers`, `warnings`), and `error.half` is `"v4"`, `"v5"` or `"both"`, as
+for a syntax error in a file both load. While `src/app.ts` does not load, v4's half
+cannot be checked: `v4.error.name` is then `NotChecked`.
+
+`expressots inspect` lists v4's routes after v5's; with `--json` they are in
+`v4.routes`, as `{ method, path, controller, handler }`. v5 is asked first: where one of
+its routes takes the requests of a v4 route, `answeredBy` names it. Without `controller`,
+two controllers declare that route. If the v4 half does not start, v5's routes are
+listed, `v4.error` says why, and the exit code is 1. An `@expressots/core` older than the
+CLI does not list v4's routes, and `inspect` says so.
+
 ### Names of generated classes
 
 A class is named after the last word: `expressots g s user-create` writes
@@ -108,6 +130,20 @@ With no folder left to put in front, nothing is written, and the message has a
 command that works: when `src/health.controller.ts` has `HealthController`,
 `g c health` is refused and names `g controller app/health`. Events and configs keep
 the name you gave, or are refused.
+
+A v4 route is the feature's: `g s user/create post` is `POST /user` and
+`g s user/list get` is `GET /user`. (With `opinionated: false` it is the resource's own
+name, `/create`.) It is taken when another controller answers the same method on the
+same path. The new one then gets the folders and its own name, and says so:
+`g s user/find get` is `GET /user/find`. A controller whose routes cannot be read, or
+that has none yet, takes its whole prefix.
+
+With `opinionated: false`, `g s` and `g c` write the route of the method you give,
+`@Post("/")` with an `execute()` that returns `"Ok"`; the use case and the DTO stay
+apart. Without a method the controller is an empty class.
+
+A v5 route always has both, `/user/create`. One that the project answers already, with
+the same method, is refused, since the application would not start (`EXP1009`).
 
 ### Guidance for AI coding tools
 
@@ -420,8 +456,9 @@ Install the project's packages first: `unresolved-import` blocks every module
 while an import leads nowhere, because `upgrade` reads types to find problems.
 
 Exit status: `0` nothing is left to do by hand, `1` something is blocked, `2`
-the command could not run, as with uncommitted changes, a syntax error or a failing
-`check`.
+the command could not run, as with uncommitted changes, a syntax error (it names the
+file and line), a project in which it finds no module (it says where it looked) or a
+failing `check`.
 With `1`, `--write` may still have moved the modules that were ready: `written`
 lists the files. With `2`, no file has changed.
 

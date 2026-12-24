@@ -132,14 +132,15 @@ class Upgrade {
 				`${this.at(core)} imports "${core.text}", and its types are not there, so upgrade cannot read this project.`,
 				"Install the project's packages (npm install). If the package is linked from a checkout, build it there. Then run upgrade again.",
 			);
-		const wrong = this.p.syntaxError();
+		const done = this.v5Modules();
+		const app = this.appClass();
+		// Outside the sources only where nothing is found in them.
+		const wrong = this.p.syntaxError(!app && done.length === 0);
 		if (wrong)
 			throw new UpgradeError(
 				`${wrong.file}:${wrong.line} is not valid TypeScript, so upgrade cannot read this project. ${wrong.message}`,
 				"Correct it, so that the project compiles. Then run upgrade again.",
 			);
-		const done = this.v5Modules();
-		const app = this.appClass();
 		if (!app && done.length === 0 && unresolved.length > 0)
 			throw new UpgradeError(
 				`No class here extends AppExpress, but ${this.at(unresolved[0])} imports "${unresolved[0].text}", which is not there.`,
@@ -147,7 +148,7 @@ class Upgrade {
 			);
 		if (!app && done.length === 0)
 			throw new UpgradeError(
-				"No class here extends AppExpress, so this is not a v4 application upgrade can read.",
+				`No class here extends AppExpress, so this is not a v4 application upgrade can read. It looked in ${this.p.lookedIn()}.`,
 				"An application made with micro() or createMicroAPI() has no modules to move. Otherwise check sourceRoot in expressots.config.ts and include in tsconfig.json.",
 			);
 		for (const from of unresolved)
@@ -170,12 +171,28 @@ class Upgrade {
 				old.message,
 				`${old.fix}.`,
 			);
+		if (app) this.foundNone(app, done);
 		this.select(done);
 		if (app) {
 			this.prove(app);
 			this.projectFiles(app);
 		} else if (this.ownFiles.hasAdapter) this.moveFiles();
 		return this.report(done);
+	}
+
+	/** No module and nothing that says why: not a project that is done. */
+	private foundNone(app: Class, done: ReadonlyArray<ModuleReport>): void {
+		if (
+			this.slices.length > 0 ||
+			done.length > 0 ||
+			this.reading.v5 ||
+			this.findings.some(({ level }) => level === "blocked")
+		)
+			return;
+		throw new UpgradeError(
+			`upgrade found no module: configContainer() of ${this.p.name(app)}, ${this.at(app)}, lists none, and no createModule() of v5 is in ${this.p.lookedIn()}.`,
+			"List the modules in it: this.configContainer([UserModule, …]). If they are in another folder, check sourceRoot in expressots.config.ts and include in tsconfig.json. Then run upgrade again.",
+		);
 	}
 
 	private at(node: TS.Node): string {
@@ -718,7 +735,9 @@ class Upgrade {
 		if (wrong.length > 0)
 			throw new UpgradeError(
 				`This application has no module ${wrong.join(", ")}.`,
-				`Name one of: ${names.join(", ")}.`,
+				names.length > 0
+					? `Name one of: ${names.join(", ")}.`
+					: "upgrade found none at all. Run expressots upgrade without a name: it says what is in the way.",
 			);
 		for (const slice of this.slices)
 			slice.selected = modules.includes(slice.name);
@@ -1975,7 +1994,7 @@ class Upgrade {
 			app,
 			[
 				`${name} keeps ${this.staying()} on v4, behind the v5 application: one port, and serve() stops both.`,
-				`expressots check, inspect and openapi, and Studio, cover the v5 routes, not those of ${name}.`,
+				`expressots check and inspect cover both halves; openapi and Studio cover the v5 routes, not those of ${name}.`,
 				!v5 && "v4's start banner goes.",
 				"OPTIONS on a path of a v5 route names the methods v5 has there.",
 				middleware.has("cors") &&

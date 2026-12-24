@@ -184,7 +184,7 @@ Override application version.
 Current environment name.
 
 - **Default**: `process.env.NODE_ENV ?? "development"`
-- **Determines**: Which .env file to load
+- **Determines**: `{env}` in the files loaded, `.env`, `.env.local`, `.env.{env}.local`, `.env.{env}`: the last one that sets a variable wins
 - **Values**: `"development" | "production" | "staging" | "test" | "local" | string`
 
 #### `envFileConfig?: EnvironmentFileConfig`

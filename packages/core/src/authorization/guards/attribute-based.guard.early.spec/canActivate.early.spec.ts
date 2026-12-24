@@ -71,7 +71,7 @@ describe("AttributeBasedGuard.canActivate() canActivate method", () => {
       expect(result.allowed).toBe(false);
       expect(result.error).toBeInstanceOf(AppError);
       expect(result.error?.statusCode).toBe(StatusCode.Forbidden);
-      expect(result.error?.message).toBe("Policy evaluation failed");
+      expect(result.error?.message).toBe("Access denied");
     });
 
     it("should handle synchronous policy function", async () => {
@@ -121,7 +121,7 @@ describe("AttributeBasedGuard.canActivate() canActivate method", () => {
       // Assert
       expect(result).toBeInstanceOf(GuardResult);
       expect(result.allowed).toBe(false);
-      expect(result.error?.message).toContain("Policy evaluation error");
+      expect(result.error?.message).toBe("Access denied");
     });
 
     it("should use anonymous when user details are missing", async () => {

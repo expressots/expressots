@@ -10,6 +10,7 @@ export const TEST_DEMO_PASSWORD = randomBytes(16).toString("hex");
 
 export function signTestToken(
     details: Partial<UserDetails> & { id: string },
+    audience = "access",
 ): string {
     const payload: UserDetails = {
         id: details.id,
@@ -18,5 +19,8 @@ export function signTestToken(
         permissions: details.permissions ?? ["profile:read"],
     };
 
-    return jwt.sign(payload, TEST_JWT_SECRET, { expiresIn: "15m" });
+    return jwt.sign(payload, TEST_JWT_SECRET, {
+        ...(audience && { audience }),
+        expiresIn: "15m",
+    });
 }

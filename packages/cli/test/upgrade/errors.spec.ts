@@ -174,10 +174,48 @@ export const DoneModule = createModule([]);
 	expect(formatReport(report)[0]).toMatch(/^Nothing was changed: no module/);
 });
 
+it("refuses where it finds no module, and says where it looked", () => {
+	const root = project({ "src/app.ts": appWith("[]") });
+	const { message, fix } = failure(root);
+	expect(message).toBe(
+		"upgrade found no module: configContainer() of App, src/app.ts:4, lists none, and no createModule() of v5 is in src/ (2 files).",
+	);
+	expect(fix).toContain("this.configContainer([UserModule, …])");
+	expect(failure(root, { modules: ["UserModule"] }).message).toBe(message);
+});
+
+it("finds a syntax error outside sourceRoot, where nothing is in it", () => {
+	const root = project({
+		"test/app.ts": appWith("[]").replace("export class", "export clas"),
+	});
+	fs.writeFileSync(path.join(root, "src/main.ts"), "export const a = 1;\n");
+	expect(failure(root).message).toMatch(
+		/^test\/app\.ts:4 is not valid TypeScript, /,
+	);
+	fs.unlinkSync(path.join(root, "test/app.ts"));
+	expect(failure(root).message).toContain("It looked in src/ (1 file).");
+});
+
+it("needs a config and a package.json it can read, and names the line", () => {
+	const root = fixture("preset");
+	const manifest = path.join(root, "package.json");
+	const good = fs.readFileSync(manifest, "utf8");
+	fs.writeFileSync(manifest, '{\n  "name": \n');
+	expect(failure(root).message).toMatch(/^package\.json:\d cannot be read: /);
+	fs.writeFileSync(manifest, good);
+	fs.writeFileSync(
+		path.join(root, "expressots.config.ts"),
+		'export default {\n  sourceRoot "src",\n};\n',
+	);
+	expect(failure(root).message).toMatch(
+		/^expressots\.config\.ts:2 cannot be read: /,
+	);
+});
+
 it("needs a tsconfig.json it can read", () => {
 	const root = fixture("preset");
 	fs.writeFileSync(path.join(root, "tsconfig.json"), "{ nope");
-	expect(failure(root).message).toContain("tsconfig.json cannot be read");
+	expect(failure(root).message).toContain("tsconfig.json:1 cannot be read");
 	fs.unlinkSync(path.join(root, "tsconfig.json"));
 	expect(failure(root).message).toContain("has no tsconfig.json");
 });

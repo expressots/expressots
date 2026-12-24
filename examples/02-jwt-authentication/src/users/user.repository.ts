@@ -1,4 +1,4 @@
-import { provide } from "@expressots/core";
+import { AppError, provideSingleton, StatusCode } from "@expressots/core";
 import * as bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 
@@ -10,7 +10,7 @@ export interface StoredUser {
     permissions: Array<string>;
 }
 
-@provide(UserRepository)
+@provideSingleton(UserRepository)
 export class UserRepository {
     private readonly users = new Map<string, StoredUser>();
 
@@ -43,14 +43,16 @@ export class UserRepository {
         roles?: Array<string>;
         permissions?: Array<string>;
     }): Promise<StoredUser> {
+        // Before the check, so that nothing waits between the check and set().
+        const passwordHash = await bcrypt.hash(input.password, 10);
         if (this.users.has(input.email)) {
-            throw new Error("Email already registered");
+            throw new AppError("Email already registered", StatusCode.Conflict);
         }
 
         const user: StoredUser = {
             id: randomUUID(),
             email: input.email,
-            passwordHash: await bcrypt.hash(input.password, 10),
+            passwordHash,
             roles: input.roles ?? ["user"],
             permissions: input.permissions ?? ["profile:read"],
         };

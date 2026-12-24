@@ -9,6 +9,7 @@
 // SDK is started once for the whole file.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { trace as openTelemetry } from "@opentelemetry/api";
 import { StudioTracer } from "./tracer.js";
 import type { TraceInfo } from "../types/index.js";
 
@@ -93,5 +94,64 @@ describe("StudioTracer", () => {
     const trace = await traceNamed("payment");
 
     expect(trace.spans[0].status).toBe("ERROR");
+  });
+
+  it("keeps no query, header or URL credentials of any instrumentation", async () => {
+    await tracer.createSpan("scrubbed", () => undefined, {
+      "url.full": "https://ada:SECRET-pw@api.test/items?key=SECRET-key",
+      "http.target": "/items?key=SECRET-key",
+      "url.query": "key=SECRET-key",
+      "user_agent.original": "SECRET-agent",
+      "http.request.header.x_api_key": "SECRET-key",
+      "url.path": "/items",
+    });
+
+    const trace = await traceNamed("scrubbed");
+
+    expect(trace.rootSpan.attributes).toEqual({
+      "url.full": "https://api.test/items",
+      "http.target": "/items",
+      "url.path": "/items",
+    });
+  });
+
+  it("keeps the type of a recorded exception, not its message", async () => {
+    await tracer.createSpan("failed", () => {
+      openTelemetry
+        .getActiveSpan()
+        ?.recordException(new TypeError('invalid input: "SECRET-value"'));
+    });
+
+    const trace = await traceNamed("failed");
+
+    expect(trace.rootSpan.events).toMatchObject([
+      { name: "exception", attributes: { "exception.type": "TypeError" } },
+    ]);
+    expect(JSON.stringify(trace)).not.toContain("SECRET-");
+  });
+
+  it("drops a span that ends after its trace was delivered", async () => {
+    let late: Promise<unknown> = Promise.resolve();
+    await tracer.createSpan("answered", () => {
+      late = tracer.createSpan(
+        "background",
+        () => new Promise((resolve) => setTimeout(resolve, 1200)),
+      );
+    });
+    const trace = await traceNamed("answered");
+    await late;
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+
+    expect(traces.filter((t) => t.traceId === trace.traceId)).toEqual([trace]);
+    expect(trace.spans).toHaveLength(1);
+  });
+
+  // Last: it stops the tracer the other tests share.
+  it("records again after a stop and a start in the same process", async () => {
+    await tracer.stop();
+    await tracer.start((trace) => traces.push(trace));
+    await tracer.createSpan("restarted", () => undefined);
+
+    expect((await traceNamed("restarted")).spans).toHaveLength(1);
   });
 });

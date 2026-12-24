@@ -86,12 +86,7 @@ export interface ParseOptions {
  * @public API
  */
 export type LoggerImplementation =
-  | "morgan"
-  | "pino"
-  | "winston"
-  | "bunyan"
-  | "console"
-  | "auto";
+  "morgan" | "pino" | "winston" | "bunyan" | "console" | "auto";
 
 /**
  * Morgan-specific options.
@@ -160,10 +155,7 @@ export interface MiddlewareLoggerConfig {
    * The type depends on the implementation chosen.
    */
   options?:
-    | MorganLoggerOptions
-    | PinoLoggerOptions
-    | WinstonLoggerOptions
-    | unknown;
+    MorganLoggerOptions | PinoLoggerOptions | WinstonLoggerOptions | unknown;
 
   /**
    * Custom logger middleware.
@@ -204,14 +196,16 @@ export type SecurityPreset =
   | "relaxed"; // Development-friendly
 
 /**
- * CSRF protection configuration.
+ * Settings of the `csrf` option, which does nothing (EXP4012).
+ *
+ * @deprecated Nothing reads it. See {@link SecurityConfig.csrf}.
  */
 export interface CsrfConfig {
-  /** Enable CSRF protection */
+  /** `false` ends the warning. Nothing else reads it. */
   enabled?: boolean;
-  /** Cookie name for CSRF token */
+  /** Not read. */
   cookie?: string | boolean;
-  /** Ignored methods */
+  /** Not read. */
   ignoreMethods?: Array<string>;
 }
 
@@ -219,10 +213,7 @@ export interface CsrfConfig {
  * Rate limiting strategy.
  */
 export type RateLimitStrategy =
-  | "fixed-window"
-  | "sliding-window"
-  | "token-bucket"
-  | "leaky-bucket";
+  "fixed-window" | "sliding-window" | "token-bucket" | "leaky-bucket";
 
 /**
  * Enhanced rate limit configuration.
@@ -275,8 +266,12 @@ export interface SecurityConfig {
   rateLimit?: boolean | EnhancedRateLimitConfig;
 
   /**
-   * CSRF protection.
-   * @default false
+   * Does nothing: ExpressoTS has no CSRF protection of its own, and the start
+   * says so (EXP4012).
+   *
+   * @deprecated Add a CSRF package with `this.Middleware.addMiddleware()`, or
+   * set cookies with `SameSite` and check the `Origin` header of requests that
+   * change data.
    */
   csrf?: boolean | CsrfConfig;
 
@@ -432,12 +427,7 @@ export interface SessionConfig {
  * Storage provider type.
  */
 export type StorageProvider =
-  | "disk"
-  | "memory"
-  | "s3"
-  | "gcs"
-  | "azure"
-  | "cloudinary";
+  "disk" | "memory" | "s3" | "gcs" | "azure" | "cloudinary";
 
 /**
  * Configuration for the upload() method.

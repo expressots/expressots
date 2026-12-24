@@ -1,7 +1,12 @@
 import { StatusCode } from "../status-code.js";
 import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
-import { messageOf } from "../problem.js";
+import {
+  isUndecodablePath,
+  messageOf,
+  problemFromError,
+  unreadableRequest,
+} from "../problem.js";
 import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 import { errorTypeUri } from "../error-type.js";
 
@@ -19,14 +24,26 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
   catch(exception: Error, context: ExceptionContext): void {
     this.logError(exception, context);
 
+    if (isUndecodablePath(exception)) {
+      const { path } = context.request;
+      const problem = problemFromError(exception, { instance: path });
+      this.sendErrorResponse(context, problem.status, problem);
+      return;
+    }
+
     // Don't expose internal errors in production
     const isDevelopment =
       process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
 
+    // The parser's message, and the stack that holds it, quote the body.
+    const unreadable = unreadableRequest(exception);
+
     const response: Record<string, unknown> = {
       type: errorTypeUri("internal-server-error"),
       title: isDevelopment
-        ? (exception?.message ?? (messageOf(exception) || UNEXPECTED_ERROR))
+        ? (unreadable ??
+          exception?.message ??
+          (messageOf(exception) || UNEXPECTED_ERROR))
         : UNEXPECTED_ERROR,
       status: StatusCode.InternalServerError,
       instance: context.request.path,
@@ -34,7 +51,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
     };
 
     // Include stack trace in development mode
-    if (isDevelopment && exception?.stack) {
+    if (isDevelopment && !unreadable && exception?.stack) {
       response.stack = exception.stack;
     }
 

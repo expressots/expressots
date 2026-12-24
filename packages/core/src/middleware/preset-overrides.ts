@@ -1,4 +1,5 @@
-import { devWarning } from "../diagnostics/dev-warning.js";
+import { startupWarning } from "../diagnostics/dev-warning.js";
+import { listNames } from "../utils/list-names.js";
 import type { SecurityConfig } from "./middleware-config.js";
 
 /** A setting of a preset's `security` that overrides without it drop. */
@@ -49,9 +50,9 @@ const SETTINGS: ReadonlyArray<DroppedSetting> = [
 ];
 
 /**
- * Warn, in development, when the `security` in a preset's overrides leaves
- * out settings the preset has (EXP4010). It replaces the preset's `security`
- * as a whole, so they no longer apply.
+ * Warn, in every environment, when the `security` in a preset's overrides
+ * leaves out settings the preset has (EXP4010). It replaces the preset's
+ * `security` as a whole, so they no longer apply.
  *
  * @param preset - The preset's name.
  * @param base - The preset's own security settings.
@@ -68,12 +69,12 @@ export function warnOfDroppedSecurity(
   );
   if (dropped.length === 0) return;
 
-  devWarning(
+  startupWarning(
     "EXP4010",
     () => ({
-      summary: `The overrides of the "${preset}" preset drop its ${list(dropped.map(({ name }) => name))}.`,
+      summary: `The overrides of the "${preset}" preset drop its ${listNames(dropped.map(({ name }) => name))}.`,
       details: {
-        why: `security in the overrides replaces the preset's as a whole, so ${list(dropped.map(({ now }) => now))}.`,
+        why: `security in the overrides replaces the preset's as a whole, so ${listNames(dropped.map(({ now }) => now))}.`,
         fix: `add to that security ${dropped
           .map(({ key, meant }) => {
             const value = asSource(base[key]);
@@ -85,14 +86,6 @@ export function warnOfDroppedSecurity(
     }),
     preset,
   );
-}
-
-/** `a`, `a and b`, `a, b and c`. */
-function list(items: Array<string>): string {
-  const last = items[items.length - 1];
-  return items.length < 2
-    ? last
-    : `${items.slice(0, -1).join(", ")} and ${last}`;
 }
 
 /**

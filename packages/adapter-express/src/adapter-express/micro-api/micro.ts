@@ -27,6 +27,7 @@ import {
 import { SERVERLESS_HOST_SETTING } from "./serverless/serverless-app.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
+import { thrownError } from "../express-utils/thrown-error.js";
 
 /**
  * Minimal configuration for micro API
@@ -236,7 +237,7 @@ export function micro<TRequest extends express.Request = express.Request>(
           }
         }
       } catch (error) {
-        next(error);
+        next(thrownError(error));
       }
     };
   };
