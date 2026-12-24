@@ -15,8 +15,15 @@ import {
 	generateBitbucketPipelines,
 	generateAzureDevOps,
 } from "./generators";
+import { findEndToEnd, NO_END_TO_END, type EndToEnd } from "./end-to-end";
+import {
+	findTestJob,
+	printUnread,
+	TEST_VALUES,
+	type TestJob,
+} from "./test-job";
 import { GITHUB_DOCKER_PIPELINE, PIPELINE_FILES } from "./pipeline-files";
-import { printSection } from "../utils/cli-ui";
+import { printSection, printWarning } from "../utils/cli-ui";
 import { printOutcome, type WrittenFile } from "../utils/write-file";
 
 export interface CICDOptions {
@@ -206,13 +213,25 @@ async function generatePlatforms(
 	analysis: ProjectAnalysis,
 ): Promise<void> {
 	const files: Array<WrittenFile> = [];
+	const e2e = options.includeE2E ? findEndToEnd(analysis) : undefined;
+	const test = findTestJob(analysis);
 	for (const platform of platforms) {
-		files.push(await generatePlatformConfig(platform, options, analysis));
+		files.push(
+			await generatePlatformConfig(
+				platform,
+				options,
+				analysis,
+				e2e,
+				test,
+			),
+		);
 	}
 
 	printOutcome(files, "CI/CD configuration", "cicd");
 	if (files.some(({ result }) => result !== "kept")) {
-		printNextSteps(options);
+		if (options.includeE2E && !e2e) printWarning(NO_END_TO_END, "cicd");
+		printUnread(test?.unread ?? [], "cicd");
+		printNextSteps(options, e2e?.variables, test?.variables);
 	}
 	console.log();
 }
@@ -356,6 +375,8 @@ async function generatePlatformConfig(
 	platform: CIPlatform,
 	options: CICDOptions,
 	analysis: ProjectAnalysis,
+	e2e?: EndToEnd,
+	test?: TestJob,
 ): Promise<WrittenFile> {
 	const outputDir = options.outputDir || "";
 
@@ -365,7 +386,8 @@ async function generatePlatformConfig(
 		packageManager: analysis?.packageManager || "npm",
 		strategy: options.strategy,
 		includeSecurity: options.includeSecurity,
-		includeE2E: options.includeE2E,
+		e2e,
+		test,
 		includeCoverage: options.includeCoverage,
 		dockerRegistry: options.dockerRegistry,
 		deployTarget: options.deployTarget,
@@ -393,7 +415,11 @@ async function generatePlatformConfig(
 /**
  * Print next steps after generation
  */
-function printNextSteps(options: CICDOptions): void {
+function printNextSteps(
+	options: CICDOptions,
+	forEndToEnd: Array<string> = [],
+	forTests: Array<string> = [],
+): void {
 	console.log(chalk.bold("\n📖 Next Steps:\n"));
 
 	console.log(chalk.white("1. Review generated configuration files"));
@@ -425,9 +451,17 @@ function printNextSteps(options: CICDOptions): void {
 		secrets.push("FLY_API_TOKEN - Fly.io API token");
 	}
 
+	const required = new Set([...forTests, ...forEndToEnd]);
+	for (const name of required) {
+		secrets.push(
+			`${name} - The application requires it: a value for the ${forTests.includes(name) ? "" : "end-to-end "}tests`,
+		);
+	}
+
 	for (const secret of secrets) {
 		console.log(chalk.gray(`   • ${secret}`));
 	}
+	if (required.size > 0) console.log(chalk.gray(`\n   ${TEST_VALUES}`));
 
 	console.log(chalk.white("\n3. Commit and push to trigger the pipeline"));
 

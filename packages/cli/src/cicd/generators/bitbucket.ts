@@ -1,5 +1,7 @@
 import path from "path";
+import { checkVariables, endToEndScript } from "../end-to-end";
 import { image } from "../images";
+import { testStep } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -26,7 +28,8 @@ function generateBitbucketContent(options: GeneratorOptions): string {
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -38,8 +41,6 @@ function generateBitbucketContent(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `# Bitbucket Pipelines
@@ -69,7 +70,7 @@ definitions:
           - node
         script:
           - ${installCmd}
-          - ${testCmd}${includeCoverage ? " --coverage" : ""}
+          - ${testStep.list("bitbucket", test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
 `;
 
 	if (includeCoverage) {
@@ -122,7 +123,11 @@ definitions:
 	}
 
 	// E2E step
-	if (includeE2E) {
+	if (e2e) {
+		const script = [
+			...checkVariables(e2e.variables, "the repository variables"),
+			...endToEndScript(e2e),
+		];
 		content += `    - step: &e2e
         name: E2E Tests
         caches:
@@ -131,9 +136,7 @@ definitions:
         script:
           - ${installCmd}
           - ${buildCmd}
-          - ${startCmd} &
-          - sleep 10
-          - ${e2eCmd}
+          - ${script.join("\n          - ")}
 
 `;
 	}
@@ -174,7 +177,7 @@ definitions:
 `;
 	}
 
-	if (includeE2E) {
+	if (e2e) {
 		content += `      - step: *e2e
 `;
 	}

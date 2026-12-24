@@ -320,13 +320,14 @@ export async function initializeStudio(
       return false;
     }
 
-    // Friendlier message for the most common failure mode: hot-reload
-    // race left the port in TIME_WAIT.
     if (errorCode === "EADDRINUSE") {
+      // The agent says itself what happened and what to set. One up to 4.6.0
+      // gives Node's error, which says neither.
       logger().warn(
-        `Studio Agent could not bind its WebSocket port ` +
-          `(${errorMessage}). The host app will continue without Studio. ` +
-          `If this happened during hot-reload, the next restart should recover.`,
+        errorMessage.includes("EXPRESSOTS_STUDIO_PORT")
+          ? errorMessage
+          : `Studio's port is taken (${errorMessage}), probably by the Studio agent of another application. ` +
+              `This application runs on without Studio. To have both, set EXPRESSOTS_STUDIO_PORT to a free port.`,
       );
       return false;
     }

@@ -18,10 +18,10 @@ import type {
  *
  * @example
  * ```typescript
- * // Only cache when x-cache header is present
+ * // Only audit writes
  * @Get("/data")
  * @UseInterceptors(
- *   whenInterceptor(ctx => ctx.getRequest().headers['x-cache'] === 'true', CacheInterceptor),
+ *   whenInterceptor(ctx => ctx.getRequest().method !== "GET", AuditInterceptor),
  *   LoggingInterceptor
  * )
  * getData() {}
@@ -80,11 +80,10 @@ export function whenInterceptor(
  *
  * @example
  * ```typescript
- * // Skip caching for authenticated requests
+ * // Do not log health checks
  * @Get("/data")
  * @UseInterceptors(
- *   unlessInterceptor(ctx => ctx.getRequest().headers['authorization'], CacheInterceptor),
- *   LoggingInterceptor
+ *   unlessInterceptor(ctx => ctx.getRequest().path === "/health", LoggingInterceptor)
  * )
  * getData() {}
  * ```

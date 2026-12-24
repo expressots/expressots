@@ -24,6 +24,8 @@ const MAX_PENDING = 6000;
 /** The scheme a 401 names: a session cookie is what is missing. */
 export const SCHEME = "Cookie";
 const SESSION = cookieName("session");
+/** `Response` as it was when this module was loaded: a library may replace the global one. */
+const LoadedResponse = globalThis.Response;
 
 /** What the browser carries to the provider and back, signed. */
 interface Pending {
@@ -215,7 +217,7 @@ export class SignIn {
         ? await this.handler.handle(profile, { claims, request, env })
         : { details: profile };
       if (!result) throw refused("This account may not sign in here.", 403);
-      if (result instanceof Response) return result;
+      if (result instanceof LoadedResponse || result instanceof Response) return result;
       const session = await this.cookies.sign(
         "session",
         { details: result.details, roles: result.roles },

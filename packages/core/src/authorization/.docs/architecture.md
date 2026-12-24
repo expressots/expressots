@@ -154,7 +154,7 @@ The tenant and the session come from `IScopeExtractor` (`@expressots/adapter-exp
 
 ## Priority System
 
-Guards execute in priority order:
+Guards execute in priority order, those of the controller and the method sorted together. With equal priority the controller's run first, then the method's. The priority in `@Guard()` counts for a guard passed as a class; an instance has its `priority` property, or 100.
 
 - **1-10**: Authentication guards (must run first)
 - **50-100**: Authorization guards (roles, permissions)

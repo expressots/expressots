@@ -25,7 +25,7 @@ export interface TimeoutOptions {
 }
 
 /**
- * Built-in timeout interceptor to prevent long-running requests.
+ * Built-in timeout interceptor: answers 408 when the handler takes too long.
  *
  * @layer public
  * @audience application-developers
@@ -33,7 +33,9 @@ export interface TimeoutOptions {
  * @difficulty beginner
  *
  * @summary Quick Start
- * Use TimeoutInterceptor to automatically timeout slow requests.
+ * Use TimeoutInterceptor on routes without a guard. On a route with one, its
+ * own or its controller's, it has no effect: `next.handle()` is done before the
+ * handler has run. The handler is not stopped: it runs on after the 408.
  *
  * @example
  * ```typescript
