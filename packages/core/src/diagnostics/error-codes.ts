@@ -221,6 +221,11 @@ export const frameworkErrorCodes = {
     summary:
       "this.Middleware.add() was given a path that no route of the application has, so its middleware runs for none of them. A path Express cannot read refuses the start.",
   },
+  EXP4015: {
+    title: "createTestApp() cannot do what an option asks",
+    summary:
+      "shutdown: true was given for an application without stop(). As a warning: skipModules or enableLogging was given, which do nothing.",
+  },
   EXP4017: {
     title: "Interceptor does not run as written",
     summary:

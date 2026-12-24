@@ -9,12 +9,14 @@
  * @example
  * ```typescript
  * describe("UserController", () => {
- *   const { app, container, request } = await createTestApp(App);
- *
- *   test("GET /users returns user list", async () => {
- *     const response = await request.get("/users");
- *     expect(response.status).toBe(200);
+ *   let test: TestAppResult;
+ *   beforeAll(async () => {
+ *     test = await createTestApp(App, { autoCleanup: false });
  *   });
+ *   afterAll(() => test.cleanup());
+ *
+ *   it("returns the user list", () =>
+ *     test.request.get("/users").expectStatus(200).execute());
  * });
  * ```
  */
@@ -37,6 +39,11 @@ import { createFluentRequest } from "./fluent-request.js";
 import type { App } from "../next/app.js";
 import { createV5TestApp, isV5App } from "./v5-test-app.js";
 import { Logger } from "../provider/logger/logger.provider.js";
+import {
+  devWarningsEnabled,
+  startupWarning,
+} from "../diagnostics/dev-warning.js";
+import { FrameworkError } from "../diagnostics/framework-error.js";
 
 /**
  * HTTP Server interface for cleanup.
@@ -359,6 +366,8 @@ export async function createTestApp<T extends IWebServer>(
   AppClass: IWebServerConstructor<T> | App<never>,
   options: CreateTestAppOptions = {},
 ): Promise<TestAppResult> {
+  warnOfOptionsWithoutEffect(options);
+
   if (isV5App(AppClass)) {
     const result = await createV5TestApp(AppClass, options);
     const { app } = result;
@@ -400,9 +409,14 @@ export async function createTestApp<T extends IWebServer>(
       getContainerFromApp(appInstance);
 
     if (options.shutdown && !(appInstance as Closable).stop) {
-      throw new Error(
-        "createTestApp() cannot take { shutdown: true }: the application has no stop(). " +
-          "Fix: update @expressots/adapter-express to 4.6.0 or later, whose AppExpress has it.",
+      throw new FrameworkError(
+        "createTestApp() cannot take { shutdown: true }: the application has no stop().",
+        "EXP4015",
+        {
+          requestedBy: AppClass.name,
+          why: "with this option cleanup() stops the application through its stop().",
+          fix: "update @expressots/adapter-express to 4.6.0 or later, whose AppExpress has it, and to the version of @expressots/core.",
+        },
       );
     }
 
@@ -527,10 +541,42 @@ export async function createTestApp<T extends IWebServer>(
       const index = activeTestApps.indexOf(started);
       if (index > -1) activeTestApps.splice(index, 1);
       await started.abandon();
+    } else {
+      // AppExpress holds back all output from its constructor to listen(). It
+      // would hold back this error too: Jest then says "1 failed" and no more.
+      (AppClass as { disableBuffering?: () => void }).disableBuffering?.();
     }
     // Restore environment on error
     process.env = originalEnv;
     throw error;
+  }
+}
+
+/** The options that do nothing, and what to do instead. */
+const WITHOUT_EFFECT = {
+  skipModules: {
+    why: "the application loads all its modules.",
+    fix: "remove it. To keep a dependency out of the test, replace its provider: mockProviders: [{ provide, useValue }].",
+  },
+  enableLogging: {
+    why: "requests are logged by the application's own middleware.",
+    fix: "remove it. To log requests in tests, call this.Middleware.logger({ disableInTest: false }) in configureServices(), or in v5 put requestLog() in the middleware of createApp().",
+  },
+} as const;
+
+/** Say, once per process, that an option the test sets does nothing. */
+function warnOfOptionsWithoutEffect(options: CreateTestAppOptions): void {
+  for (const name of ["skipModules", "enableLogging"] as const) {
+    if (options[name] === undefined || !devWarningsEnabled()) continue;
+    // Not devWarning(): Jest loads that anew for every test file.
+    startupWarning(
+      "EXP4015",
+      () => ({
+        summary: `The ${name} option of createTestApp() does nothing.`,
+        details: WITHOUT_EFFECT[name],
+      }),
+      name,
+    );
   }
 }
 

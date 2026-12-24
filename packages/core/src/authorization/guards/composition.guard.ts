@@ -13,7 +13,7 @@ import { toGuardResult } from "../to-guard-result.js";
  *   @UseGuards(
  *     combineGuards(
  *       RequireAuth(),
- *       RequireRoles("admin"),
+ *       RequireRole("admin"),
  *       RequirePermission("sensitive:read")
  *     )
  *   )
