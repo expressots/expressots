@@ -1,0 +1,40 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+const provide_when_on_syntax_js_1 = __importDefault(require("./provide_when_on_syntax.js"));
+const provide_when_syntax_js_1 = __importDefault(require("./provide_when_syntax.js"));
+const provide_on_syntax_js_1 = __importDefault(require("./provide_on_syntax.js"));
+const provide_done_syntax_js_1 = __importDefault(require("./provide_done_syntax.js"));
+class ProvideInSyntax {
+    constructor(bindingInSyntax, provideDoneSyntax) {
+        this._bindingInSyntax = bindingInSyntax;
+        this._provideDoneSyntax = provideDoneSyntax;
+    }
+    inSingletonScope() {
+        const bindingWhenOnSyntax = (bind, target) => this._bindingInSyntax(bind, target).inSingletonScope();
+        const inDoneSyntax = new provide_done_syntax_js_1.default(bindingWhenOnSyntax);
+        const provideWhenSyntax = new provide_when_syntax_js_1.default(bindingWhenOnSyntax, inDoneSyntax);
+        const provideOnSyntax = new provide_on_syntax_js_1.default(bindingWhenOnSyntax, inDoneSyntax);
+        return new provide_when_on_syntax_js_1.default(provideWhenSyntax, provideOnSyntax);
+    }
+    inTransientScope() {
+        const bindingWhenOnSyntax = (bind, target) => this._bindingInSyntax(bind, target).inTransientScope();
+        const inDoneSyntax = new provide_done_syntax_js_1.default(bindingWhenOnSyntax);
+        const provideWhenSyntax = new provide_when_syntax_js_1.default(bindingWhenOnSyntax, inDoneSyntax);
+        const provideOnSyntax = new provide_on_syntax_js_1.default(bindingWhenOnSyntax, inDoneSyntax);
+        return new provide_when_on_syntax_js_1.default(provideWhenSyntax, provideOnSyntax);
+    }
+    inScope(scope) {
+        const bindingWhenOnSyntax = (bind, target) => this._bindingInSyntax(bind, target).inScope(scope);
+        const inDoneSyntax = new provide_done_syntax_js_1.default(bindingWhenOnSyntax);
+        const provideWhenSyntax = new provide_when_syntax_js_1.default(bindingWhenOnSyntax, inDoneSyntax);
+        const provideOnSyntax = new provide_on_syntax_js_1.default(bindingWhenOnSyntax, inDoneSyntax);
+        return new provide_when_on_syntax_js_1.default(provideWhenSyntax, provideOnSyntax);
+    }
+    done(force) {
+        return this._provideDoneSyntax.done(force);
+    }
+}
+exports.default = ProvideInSyntax;

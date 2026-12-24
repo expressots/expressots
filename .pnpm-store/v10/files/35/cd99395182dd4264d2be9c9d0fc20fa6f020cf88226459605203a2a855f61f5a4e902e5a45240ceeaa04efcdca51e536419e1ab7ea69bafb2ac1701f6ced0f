@@ -1,0 +1,169 @@
+/**
+ * @file logger.redaction.ts
+ * @description Automatic sensitive data redaction for logs
+ * @module @expressots/core/provider/logger
+ *
+ * Features:
+ * - Pattern-based field name redaction
+ * - Regex-based value redaction (credit cards, SSN, tokens)
+ * - Partial redaction (show last N characters)
+ * - Deep object scanning with circular reference handling
+ * - Fully configurable patterns and behavior
+ *
+ * @example
+ * ```typescript
+ * const redactor = new Redactor();
+ *
+ * // Redacts password field
+ * redactor.redact({ password: "secret123" });
+ * // Result: { password: "••••••••" }
+ *
+ * // Partial redaction for credit cards
+ * redactor.redact({ card: "4532015112830366" });
+ * // Result: { card: "••••••••••••0366" }
+ * ```
+ */
+/**
+ * Configuration for sensitive data redaction.
+ * @public API
+ */
+export interface RedactionConfig {
+    /** Enable/disable redaction globally */
+    enabled: boolean;
+    /** Replacement string for redacted values */
+    replacement: string;
+    /** Field name patterns to redact (case-insensitive) */
+    fieldPatterns: Array<string>;
+    /** Regex patterns to detect and redact in values */
+    valuePatterns: Array<RedactionPattern>;
+    /** Enable partial redaction (show last N chars) */
+    partialRedaction: boolean;
+    /** Number of characters to reveal at end (for partial redaction) */
+    revealLastChars: number;
+    /** Maximum object depth to scan (prevent infinite recursion) */
+    maxDepth: number;
+    /** Fields to never redact (whitelist) */
+    whitelist: Array<string>;
+}
+/**
+ * A regex pattern with optional partial redaction settings.
+ * @public API
+ */
+export interface RedactionPattern {
+    /** Name of the pattern (for debugging/configuration) */
+    name: string;
+    /** Regex pattern to match */
+    pattern: RegExp;
+    /** Override partial redaction for this pattern */
+    partialRedaction?: boolean;
+    /** Override reveal count for this pattern */
+    revealLastChars?: number;
+    /** Custom replacement for this pattern */
+    replacement?: string;
+}
+/**
+ * Default field name patterns that indicate sensitive data.
+ * Case-insensitive matching.
+ */
+export declare const DEFAULT_FIELD_PATTERNS: Array<string>;
+/**
+ * Default regex patterns for detecting sensitive values.
+ * These patterns match common formats regardless of field name.
+ */
+export declare const DEFAULT_VALUE_PATTERNS: Array<RedactionPattern>;
+/**
+ * Get default redaction configuration.
+ */
+export declare function getDefaultRedactionConfig(): RedactionConfig;
+/**
+ * Redactor class for automatic sensitive data redaction.
+ * @public API
+ *
+ * @example
+ * ```typescript
+ * const redactor = new Redactor();
+ *
+ * // Basic usage
+ * const safe = redactor.redact(sensitiveObject);
+ *
+ * // Custom configuration
+ * const customRedactor = new Redactor({
+ *   fieldPatterns: ['mySecretField'],
+ *   partialRedaction: true,
+ *   revealLastChars: 4,
+ * });
+ * ```
+ */
+export declare class Redactor {
+    private config;
+    private fieldPatternSet;
+    constructor(config?: Partial<RedactionConfig>);
+    /**
+     * Update redaction configuration.
+     * @param config - Partial configuration to merge
+     */
+    configure(config: Partial<RedactionConfig>): void;
+    /**
+     * Add custom field patterns to redact.
+     * @param patterns - Field name patterns to add
+     */
+    addFieldPatterns(...patterns: Array<string>): void;
+    /**
+     * Add custom value patterns to redact.
+     * @param patterns - Regex patterns to add
+     */
+    addValuePatterns(...patterns: Array<RedactionPattern>): void;
+    /**
+     * Add fields to whitelist (never redact).
+     * @param fields - Field names to whitelist
+     */
+    addWhitelist(...fields: Array<string>): void;
+    /**
+     * Redact sensitive data from an object or value.
+     * Creates a deep copy with sensitive data replaced.
+     *
+     * @param value - The value to redact
+     * @returns A new value with sensitive data redacted
+     */
+    redact<T>(value: T): T;
+    /**
+     * Redact a string value using regex patterns.
+     * @param value - String to redact
+     * @returns Redacted string
+     */
+    redactString(value: string): string;
+    /**
+     * Check if a field name should be redacted.
+     * @param fieldName - Field name to check
+     * @returns true if field should be redacted
+     */
+    shouldRedactField(fieldName: string): boolean;
+    /**
+     * Internal recursive redaction method.
+     */
+    private redactValue;
+    /**
+     * Create a redacted value string with optional partial reveal.
+     */
+    private createRedactedValue;
+    /**
+     * Apply a regex pattern to redact values in a string.
+     */
+    private applyValuePattern;
+}
+/**
+ * Get or create the global redactor instance.
+ */
+export declare function getGlobalRedactor(): Redactor;
+/**
+ * Configure the global redactor.
+ * @param config - Configuration to apply
+ */
+export declare function configureGlobalRedactor(config: Partial<RedactionConfig>): void;
+/**
+ * Redact sensitive data using the global redactor.
+ * Convenience function for quick redaction.
+ * @param value - Value to redact
+ * @returns Redacted value
+ */
+export declare function redact<T>(value: T): T;

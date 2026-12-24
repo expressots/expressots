@@ -1,0 +1,191 @@
+"use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || function (mod) {
+    if (mod && mod.__esModule) return mod;
+    var result = {};
+    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+    __setModuleDefault(result, mod);
+    return result;
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.HandlebarsAdapter = void 0;
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const path = __importStar(require("path"));
+const fs = __importStar(require("fs"));
+const base_adapter_js_1 = require("./base-adapter.js");
+/**
+ * Default Handlebars configuration.
+ */
+const HBS_DEFAULTS = {
+    viewEngine: "hbs",
+    viewsDir: path.join(process.cwd(), "views"),
+    partialsDir: path.join(process.cwd(), "views", "partials"),
+};
+/**
+ * Handlebars Engine Adapter
+ *
+ * @description Adapter for the Handlebars template engine.
+ * Provides logic-less templates with partials and helpers support.
+ *
+ * @example
+ * ```typescript
+ * this.Middleware.render({
+ *   engine: 'hbs',
+ *   viewsDir: 'src/views',
+ *   hbsOptions: {
+ *     partialsDir: 'src/views/partials',
+ *     helpers: {
+ *       formatDate: (date) => date.toLocaleDateString()
+ *     }
+ *   }
+ * });
+ * ```
+ *
+ * @public API
+ */
+class HandlebarsAdapter extends base_adapter_js_1.BaseEngineAdapter {
+    constructor() {
+        super(...arguments);
+        this.name = "hbs";
+        this.extensions = [".hbs", ".handlebars"];
+        this.packageName = "hbs";
+        this.supportsStreaming = false;
+        this.supportsSSR = false;
+        this.hbs = null;
+        this.options = HBS_DEFAULTS;
+    }
+    /**
+     * Initialize and configure the Handlebars engine.
+     *
+     * @param app - Express application instance
+     * @param options - Handlebars configuration options
+     */
+    async setup(app, options = {}) {
+        // Merge with defaults
+        this.options = {
+            ...HBS_DEFAULTS,
+            ...options,
+        };
+        // Resolve HBS package
+        this.hbs = this.resolvePackage("hbs");
+        // Register partials directory
+        const partialsDir = this.options.partialsDir || HBS_DEFAULTS.partialsDir;
+        if (partialsDir && fs.existsSync(partialsDir)) {
+            this.hbs.registerPartials(partialsDir);
+        }
+        // Register custom helpers
+        if (this.options.helpers) {
+            for (const [name, fn] of Object.entries(this.options.helpers)) {
+                this.hbs.registerHelper(name, fn);
+            }
+        }
+        // Configure Express
+        app.set("view engine", this.options.viewEngine || "hbs");
+        const viewsDir = this.options.viewsDir || HBS_DEFAULTS.viewsDir;
+        this.setViewsDir(viewsDir);
+        app.set("views", viewsDir);
+        this.isInitialized = true;
+        this.logger.info("Handlebars engine initialized", "render-engine");
+    }
+    /**
+     * Render a view to string.
+     *
+     * @param view - View name or path (without extension)
+     * @param data - Data to pass to the template
+     * @returns Rendered HTML string
+     */
+    async render(view, data) {
+        if (!this.hbs) {
+            throw new Error("Handlebars engine not initialized. Call setup() first.");
+        }
+        const viewPath = this.resolveViewPath(view);
+        // Check cache
+        const cacheKey = viewPath;
+        const shouldCache = process.env.NODE_ENV === "production";
+        if (shouldCache && this.hasCachedView(cacheKey)) {
+            const compiled = this.getCachedView(cacheKey);
+            return compiled(data);
+        }
+        // Read template
+        const template = await fs.promises.readFile(viewPath, "utf-8");
+        // Compile template using handlebars
+        const handlebars = this.hbs.handlebars || this.hbs;
+        const compiled = handlebars.compile(template);
+        // Cache if in production
+        if (shouldCache) {
+            this.cacheView(cacheKey, compiled);
+        }
+        return compiled(data);
+    }
+    /**
+     * Register a helper function.
+     *
+     * @param name - Helper name
+     * @param fn - Helper function
+     */
+    registerHelper(name, fn) {
+        if (this.hbs) {
+            this.hbs.registerHelper(name, fn);
+        }
+    }
+    /**
+     * Register a partial template.
+     *
+     * @param name - Partial name
+     * @param template - Partial template string
+     */
+    registerPartial(name, template) {
+        if (this.hbs) {
+            const handlebars = this.hbs.handlebars || this.hbs;
+            handlebars.registerPartial(name, template);
+        }
+    }
+    /**
+     * Resolve the full path to a view file.
+     *
+     * @param view - View name or path
+     * @returns Full path to the view file
+     */
+    resolveViewPath(view) {
+        const viewsDir = this.getViewsDir();
+        const dir = Array.isArray(viewsDir) ? viewsDir[0] : viewsDir;
+        // Try .hbs extension first, then .handlebars
+        for (const ext of [".hbs", ".handlebars"]) {
+            const viewWithExt = view.endsWith(ext) ? view : `${view}${ext}`;
+            const fullPath = path.join(dir, viewWithExt);
+            if (fs.existsSync(fullPath)) {
+                return fullPath;
+            }
+        }
+        // Return .hbs path if not found (for error handling)
+        return path.join(dir, `${view}.hbs`);
+    }
+    /**
+     * Handle hot reload.
+     */
+    onHotReload() {
+        super.onHotReload();
+        // Re-register partials
+        const partialsDir = this.options.partialsDir;
+        if (partialsDir && fs.existsSync(partialsDir) && this.hbs) {
+            this.hbs.registerPartials(partialsDir);
+        }
+        this.logger.info("Handlebars templates reloaded", "render-engine");
+    }
+}
+exports.HandlebarsAdapter = HandlebarsAdapter;

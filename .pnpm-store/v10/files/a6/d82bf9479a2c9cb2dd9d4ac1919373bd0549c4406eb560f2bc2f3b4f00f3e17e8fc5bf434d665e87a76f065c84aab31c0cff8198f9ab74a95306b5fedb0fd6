@@ -1,0 +1,30 @@
+import createLucideIcon from '../createLucideIcon.mjs';
+
+const __iconData = {
+  name: "lasso-select",
+  size: 24,
+  node: [
+    ["path", { d: "M7 22a5 5 0 0 1-2-4", key: "umushi" }],
+    ["path", { d: "M7 16.93c.96.43 1.96.74 2.99.91", key: "ybbtv3" }],
+    [
+      "path",
+      {
+        d: "M3.34 14A6.8 6.8 0 0 1 2 10c0-4.42 4.48-8 10-8s10 3.58 10 8a7.2 7.2 0 0 1-.33 2",
+        key: "m27q2s"
+      }
+    ],
+    ["path", { d: "M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4", key: "tnhm5i" }],
+    [
+      "path",
+      {
+        d: "M14.33 22h-.09a.35.35 0 0 1-.24-.32v-10a.34.34 0 0 1 .33-.34c.08 0 .15.03.21.08l7.34 6a.33.33 0 0 1-.21.59h-4.49l-2.57 3.85a.35.35 0 0 1-.28.14",
+        key: "m3u7ex"
+      }
+    ]
+  ]
+};
+__iconData.node;
+const LassoSelect = createLucideIcon(__iconData);
+
+export { __iconData, LassoSelect as default };
+//# sourceMappingURL=lasso-select.mjs.map

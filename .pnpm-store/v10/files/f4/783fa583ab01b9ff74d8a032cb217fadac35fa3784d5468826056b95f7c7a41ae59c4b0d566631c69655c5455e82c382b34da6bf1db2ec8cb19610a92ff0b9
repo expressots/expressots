@@ -1,0 +1,56 @@
+import { ILogTransport } from "./transport.interface.js";
+import { LogEntry } from "../utils/log-entry.js";
+import { LogLevel } from "../utils/log-levels.js";
+import { Redactor } from "../logger.redaction.js";
+/**
+ * Console transport for logging to stdout/stderr.
+ * @public API
+ */
+export declare class ConsoleTransport implements ILogTransport {
+    readonly name = "Console";
+    level: LogLevel;
+    enabled: boolean;
+    private readonly structured;
+    private readonly colors;
+    private readonly pretty;
+    private readonly redact;
+    private readonly redactor?;
+    /**
+     * Create a console transport.
+     * @param options - Transport options
+     */
+    constructor(options?: {
+        level?: LogLevel;
+        enabled?: boolean;
+        structured?: boolean;
+        colors?: boolean;
+        pretty?: boolean;
+        /** Enable automatic sensitive data redaction (default: true for production) */
+        redact?: boolean;
+        /** Custom redactor instance */
+        redactor?: Redactor;
+    });
+    /**
+     * Create a console transport optimized for development.
+     *
+     * Colors are auto-detected: they're emitted when stdout is a TTY
+     * (your terminal) and disabled when stdout is piped or captured by
+     * a cloud log collector (Azure App Service, AWS CloudWatch, Heroku,
+     * Docker, Kubernetes, etc.). Respects the standard `NO_COLOR` and
+     * `FORCE_COLOR` environment variables.
+     *
+     * @param redact - Enable redaction (default: false for development)
+     * @returns ConsoleTransport configured for development
+     * @public API
+     */
+    static forDevelopment(redact?: boolean): ConsoleTransport;
+    /**
+     * Create a console transport optimized for production.
+     * @param redact - Enable redaction (default: true for production)
+     * @returns ConsoleTransport configured for production
+     * @public API
+     */
+    static forProduction(redact?: boolean): ConsoleTransport;
+    log(entry: LogEntry): void;
+    flush(): Promise<void>;
+}

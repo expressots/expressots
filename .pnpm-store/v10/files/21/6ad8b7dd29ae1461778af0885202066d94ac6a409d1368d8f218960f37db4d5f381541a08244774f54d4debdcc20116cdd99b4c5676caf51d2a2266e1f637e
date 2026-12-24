@@ -1,0 +1,19 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Pattern = void 0;
+/**
+ * Enum representing different string patterns.
+ *
+ * - LOWER_CASE: Represents strings in all lowercase letters. E.g. "hello"
+ * - KEBAB_CASE: Represents strings separated by hyphens. E.g. "hello-world"
+ * - PASCAL_CASE: Represents strings where the first letter of each word is capitalized. E.g. "HelloWorld"
+ * - CAMEL_CASE: Represents strings where the first letter of the first word is lowercase and the first letter of subsequent words are capitalized. E.g. "helloWorld"
+ * @public API
+ */
+var Pattern;
+(function (Pattern) {
+    Pattern["LOWER_CASE"] = "lowercase";
+    Pattern["KEBAB_CASE"] = "kebab-case";
+    Pattern["PASCAL_CASE"] = "PascalCase";
+    Pattern["CAMEL_CASE"] = "camelCase";
+})(Pattern || (exports.Pattern = Pattern = {}));

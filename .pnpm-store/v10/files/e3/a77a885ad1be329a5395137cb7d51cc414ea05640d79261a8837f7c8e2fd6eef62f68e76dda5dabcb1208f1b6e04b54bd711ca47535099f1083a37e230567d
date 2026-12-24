@@ -1,0 +1,86 @@
+import ProvideOnSyntax from "./provide_on_syntax.js";
+import ProvideDoneSyntax from "./provide_done_syntax.js";
+class ProvideWhenSyntax {
+    _bindingWhenSyntax;
+    _provideDoneSyntax;
+    constructor(bindingWhenSyntax, provideDoneSyntax) {
+        this._bindingWhenSyntax = bindingWhenSyntax;
+        this._provideDoneSyntax = provideDoneSyntax;
+    }
+    when(constraint) {
+        const bindingOnSyntax = (bind, target) => {
+            return this._bindingWhenSyntax(bind, target).when(constraint);
+        };
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenTargetNamed(name) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenTargetNamed(name);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenTargetTagged(tag, value) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenTargetTagged(tag, value);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenInjectedInto(parent) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenInjectedInto(parent);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenParentNamed(name) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenParentNamed(name);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenParentTagged(tag, value) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenParentTagged(tag, value);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenAnyAncestorIs(ancestor) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenAnyAncestorIs(ancestor);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenNoAncestorIs(ancestor) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenNoAncestorIs(ancestor);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenAnyAncestorNamed(name) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenAnyAncestorNamed(name);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenAnyAncestorTagged(tag, value) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenAnyAncestorTagged(tag, value);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenNoAncestorNamed(name) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenNoAncestorNamed(name);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenNoAncestorTagged(tag, value) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenNoAncestorTagged(tag, value);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenAnyAncestorMatches(constraint) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenAnyAncestorMatches(constraint);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    whenNoAncestorMatches(constraint) {
+        const bindingOnSyntax = (bind, target) => this._bindingWhenSyntax(bind, target).whenNoAncestorMatches(constraint);
+        const whenDoneSyntax = new ProvideDoneSyntax(bindingOnSyntax);
+        return new ProvideOnSyntax(bindingOnSyntax, whenDoneSyntax);
+    }
+    done(force) {
+        return this._provideDoneSyntax.done(force);
+    }
+}
+export default ProvideWhenSyntax;

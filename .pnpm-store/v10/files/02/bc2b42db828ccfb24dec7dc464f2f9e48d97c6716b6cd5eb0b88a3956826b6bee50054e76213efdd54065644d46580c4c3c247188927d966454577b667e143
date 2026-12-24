@@ -1,0 +1,42 @@
+import type { IInterceptor, ExecutionContext, CallHandler } from "../interceptor.interface.js";
+/**
+ * Configuration for timeout interceptor
+ */
+export interface TimeoutOptions {
+    /**
+     * Timeout in milliseconds
+     * @default 30000
+     */
+    timeout?: number;
+    /**
+     * Custom error message
+     */
+    message?: string;
+}
+/**
+ * Built-in timeout interceptor to prevent long-running requests.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept timeout-interceptor
+ * @difficulty beginner
+ *
+ * @summary Quick Start
+ * Use TimeoutInterceptor to automatically timeout slow requests.
+ *
+ * @example
+ * ```typescript
+ * @Get("/slow-operation")
+ * @UseInterceptors(new TimeoutInterceptor({ timeout: 5000 }))
+ * slowOperation() {}
+ * ```
+ *
+ * @public API
+ */
+export declare class TimeoutInterceptor implements IInterceptor {
+    readonly priority = 2;
+    private timeout;
+    private message;
+    constructor(options?: TimeoutOptions);
+    intercept<T>(_context: ExecutionContext, next: CallHandler<T>): Promise<T>;
+}

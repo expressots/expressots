@@ -1,0 +1,16 @@
+"use strict";
+/**
+ * Storage Module Exports
+ * @module db-in-memory/storage
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.EntityValidationError = exports.MaxRecordsExceededError = exports.EntityAlreadyExistsError = exports.EntityNotFoundError = exports.UniqueConstraintError = exports.IdGenerator = exports.IndexManager = exports.MemoryStore = void 0;
+var memory_store_js_1 = require("./memory-store.js");
+Object.defineProperty(exports, "MemoryStore", { enumerable: true, get: function () { return memory_store_js_1.MemoryStore; } });
+Object.defineProperty(exports, "IndexManager", { enumerable: true, get: function () { return memory_store_js_1.IndexManager; } });
+Object.defineProperty(exports, "IdGenerator", { enumerable: true, get: function () { return memory_store_js_1.IdGenerator; } });
+Object.defineProperty(exports, "UniqueConstraintError", { enumerable: true, get: function () { return memory_store_js_1.UniqueConstraintError; } });
+Object.defineProperty(exports, "EntityNotFoundError", { enumerable: true, get: function () { return memory_store_js_1.EntityNotFoundError; } });
+Object.defineProperty(exports, "EntityAlreadyExistsError", { enumerable: true, get: function () { return memory_store_js_1.EntityAlreadyExistsError; } });
+Object.defineProperty(exports, "MaxRecordsExceededError", { enumerable: true, get: function () { return memory_store_js_1.MaxRecordsExceededError; } });
+Object.defineProperty(exports, "EntityValidationError", { enumerable: true, get: function () { return memory_store_js_1.EntityValidationError; } });

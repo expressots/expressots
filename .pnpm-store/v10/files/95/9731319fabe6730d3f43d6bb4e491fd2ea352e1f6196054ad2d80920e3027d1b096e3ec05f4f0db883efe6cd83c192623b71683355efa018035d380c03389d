@@ -1,0 +1,5 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Console = void 0;
+var console_js_1 = require("./console.js");
+Object.defineProperty(exports, "Console", { enumerable: true, get: function () { return console_js_1.Console; } });

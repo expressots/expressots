@@ -1,0 +1,18 @@
+import * as METADATA_KEY from "../constants/metadata_keys.js";
+class Metadata {
+    key;
+    value;
+    constructor(key, value) {
+        this.key = key;
+        this.value = value;
+    }
+    toString() {
+        if (this.key === METADATA_KEY.NAMED_TAG) {
+            return `named: ${String(this.value).toString()} `;
+        }
+        else {
+            return `tagged: { key:${this.key.toString()}, value: ${String(this.value)} }`;
+        }
+    }
+}
+export { Metadata };

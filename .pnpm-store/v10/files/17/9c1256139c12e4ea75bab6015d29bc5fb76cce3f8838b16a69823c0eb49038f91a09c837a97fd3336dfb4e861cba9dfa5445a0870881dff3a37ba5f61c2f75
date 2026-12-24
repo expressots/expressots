@@ -1,0 +1,27 @@
+interface Keygrip {
+    /**
+     * Signs the provided data and returns the signature as a string.
+     * @param data Data to be signed.
+     * @returns Signature string.
+     */
+    sign(data: any): string;
+    /**
+     * Verifies the provided data against a given digest (signature).
+     * @param data Data to be verified.
+     * @param digest Signature to verify against.
+     * @returns True if the verification is successful, otherwise false.
+     */
+    verify(data: any, digest: string): boolean;
+    /**
+     * Retrieves the index of the provided data in relation to a given digest (signature).
+     * @param data Data to find the index for.
+     * @param digest Signature to search for.
+     * @returns Index of the data, or -1 if not found.
+     */
+    index(data: any, digest: string): number;
+}
+interface KeygripFunction {
+    new (keys: ReadonlyArray<string>, algorithm?: string, encoding?: string): Keygrip;
+    (keys: ReadonlyArray<string>, algorithm?: string, encoding?: string): Keygrip;
+}
+export { KeygripFunction as Keygrip };

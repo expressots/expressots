@@ -1,0 +1,3 @@
+import { interfaces } from "../interfaces/interfaces.js";
+declare function resolveInstance<T>(binding: interfaces.Binding<T>, constr: interfaces.Newable<T>, childRequests: Array<interfaces.Request>, resolveRequest: interfaces.ResolveRequestHandler): T | Promise<T>;
+export { resolveInstance };

@@ -1,0 +1,26 @@
+import { AcceptHeaderEntry } from "../interfaces/content-negotiation.interface.js";
+/**
+ * Parser for Accept headers with quality value support (RFC 7231).
+ */
+export declare class AcceptHeaderParser {
+    /**
+     * Parses an Accept header string into an array of AcceptHeaderEntry objects.
+     * Supports quality values, wildcards, and parameters.
+     * @param acceptHeader - The Accept header value (e.g., "application/json;q=0.9, application/xml;q=0.8")
+     * @returns Array of parsed accept header entries, sorted by quality (highest first)
+     */
+    static parse(acceptHeader: string | undefined): Array<AcceptHeaderEntry>;
+    /**
+     * Parses a single Accept header entry.
+     * @param entry - The entry string (e.g., "application/json;q=0.9;version=1.0")
+     * @returns Parsed entry or undefined if invalid
+     */
+    private static parseEntry;
+    /**
+     * Finds the best matching content type from Accept header entries.
+     * @param entries - Parsed Accept header entries
+     * @param availableTypes - Array of available content types
+     * @returns Best matching content type, or undefined if no match
+     */
+    static findBestMatch(entries: Array<AcceptHeaderEntry>, availableTypes: Array<string>): string | undefined;
+}

@@ -1,0 +1,124 @@
+/**
+ * @file logger.grouping.ts
+ * @description Log grouping and noise reduction system
+ * @module @expressots/core/provider/logger
+ *
+ * Features:
+ * - String similarity detection for grouping similar logs
+ * - Time window grouping for repeated logs
+ * - Configurable thresholds and windows
+ * - Grouped output formatting
+ */
+import { LogEntry } from "./utils/log-entry.js";
+/**
+ * Configuration for log grouping.
+ * @public API
+ */
+export interface GroupingConfig {
+    /** Enable log grouping (default: true in dev, false in prod) */
+    enabled: boolean;
+    /** Similarity threshold for grouping (0-1, default: 0.8 = 80%) */
+    similarityThreshold: number;
+    /** Time window in milliseconds (default: 5000ms = 5 seconds) */
+    timeWindow: number;
+    /** Minimum occurrences to group (default: 3) */
+    minOccurrences: number;
+    /** Consider context when grouping (default: true) */
+    considerContext: boolean;
+    /** Maximum groups to track (default: 100) */
+    maxGroups: number;
+}
+/**
+ * Default grouping configuration.
+ * @returns Default config
+ * @public API
+ */
+export declare function getDefaultGroupingConfig(): GroupingConfig;
+/**
+ * Grouped log entry representing multiple similar logs.
+ * @public API
+ */
+export interface GroupedLogEntry {
+    /** Representative log entry (first occurrence) */
+    representative: LogEntry;
+    /** Number of times this log appeared */
+    count: number;
+    /** First occurrence timestamp */
+    firstOccurrence: Date;
+    /** Last occurrence timestamp */
+    lastOccurrence: Date;
+    /** All unique log entries in this group (for expansion) */
+    entries: Array<LogEntry>;
+    /** Group key (normalized message + context) */
+    groupKey: string;
+}
+/**
+ * Calculate similarity between two strings (0-1).
+ * @param str1 - First string
+ * @param str2 - Second string
+ * @returns Similarity score (0 = completely different, 1 = identical)
+ * @public API
+ */
+export declare function calculateSimilarity(str1: string, str2: string): number;
+/**
+ * Log grouping manager.
+ * Groups similar logs within time windows to reduce noise.
+ * @public API
+ */
+export declare class LogGroupingManager {
+    private config;
+    private groups;
+    private lastCleanup;
+    private readonly cleanupInterval;
+    constructor(config?: Partial<GroupingConfig>);
+    /**
+     * Update grouping configuration.
+     * @param config - Partial configuration to merge
+     */
+    configure(config: Partial<GroupingConfig>): void;
+    /**
+     * Process a log entry and determine if it should be grouped.
+     * @param entry - Log entry to process
+     * @returns Grouped entry if grouped, or original entry if not grouped
+     */
+    processEntry(entry: LogEntry): LogEntry | GroupedLogEntry;
+    /**
+     * Find a similar group using string similarity.
+     * @param entry - Log entry to match
+     * @returns Similar group if found, null otherwise
+     */
+    private findSimilarGroup;
+    /**
+     * Create a new group for a log entry.
+     * @param groupKey - Group key
+     * @param entry - First log entry in group
+     */
+    private createNewGroup;
+    /**
+     * Clean up groups that are outside the time window.
+     */
+    private cleanupOldGroups;
+    /**
+     * Flush all pending groups.
+     * Useful when shutting down or switching modes.
+     * @returns Array of grouped entries that should be logged
+     */
+    flush(): Array<GroupedLogEntry>;
+    /**
+     * Reset all groups.
+     */
+    reset(): void;
+    /**
+     * Get current group statistics.
+     * @returns Statistics about current groups
+     */
+    getStats(): {
+        totalGroups: number;
+        groups: Array<{
+            key: string;
+            count: number;
+            firstOccurrence: Date;
+            lastOccurrence: Date;
+        }>;
+    };
+}

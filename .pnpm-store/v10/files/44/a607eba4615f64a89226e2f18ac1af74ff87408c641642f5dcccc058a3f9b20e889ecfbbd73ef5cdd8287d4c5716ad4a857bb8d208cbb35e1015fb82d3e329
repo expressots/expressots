@@ -1,0 +1,1 @@
+{"version":3,"file":"LoggerProvider.d.cts","names":["ILoggerOptions","ILogger","ILoggerProvider"],"sources":["../src/LoggerProvider.ts"],"mappings":";;qBA2Ba,0BAA0BE;UAC7B;mBACS;EAEL,YAAA,SAAQ;;;;EA0Bb,UACL,cACA,kBACA,UAAUF,gBACTC;;;;;;EAuCI,WAAW,UAAU,oBAAoB;;;;;;;EAezC,YAAY;UAQX"}

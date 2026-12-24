@@ -1,0 +1,77 @@
+{
+  "name": "@opentelemetry/instrumentation-memcached",
+  "version": "0.70.0",
+  "description": "OpenTelemetry instrumentation for `memcached` database client for memcached",
+  "main": "./dist/index.cjs",
+  "types": "./dist/index.d.cts",
+  "exports": {
+    ".": {
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      },
+      "default": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/open-telemetry/opentelemetry-js-contrib.git",
+    "directory": "packages/instrumentation-memcached"
+  },
+  "scripts": {
+    "clean": "rimraf dist build",
+    "compile": "tsdown",
+    "compile:with-dependencies": "nx run-many -t compile -p @opentelemetry/instrumentation-memcached",
+    "prepublishOnly": "npm run compile",
+    "tdd": "npm test -- --watch --watch-files \"**/*.ts\"",
+    "test": "nyc mocha 'test/**/*.test.ts'",
+    "test:debug": "cross-env RUN_MEMCACHED_TESTS=true mocha --inspect-brk --no-timeouts 'test/**/*.test.ts'",
+    "test:with-services-env": "cross-env NODE_OPTIONS='-r dotenv/config' DOTENV_CONFIG_PATH=../../test/test-services.env npm test",
+    "//todo": "echo \"add test-all-versions\"",
+    "test-services:ls": "echo memcached",
+    "test-services:start": "cd ../.. && npm run test-services:start memcached",
+    "test-services:stop": "cd ../.. && npm run test-services:stop memcached",
+    "version:update": "node ../../scripts/version-update.js"
+  },
+  "keywords": [
+    "instrumentation",
+    "memcached",
+    "nodejs",
+    "opentelemetry",
+    "profiling",
+    "tracing"
+  ],
+  "author": "OpenTelemetry Authors",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "files": [
+    "README.md",
+    "LICENSE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@opentelemetry/api": "^1.10.0"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/context-async-hooks": "^3.0.0",
+    "@opentelemetry/contrib-test-utils": "^0.74.0",
+    "@opentelemetry/sdk-trace": "^3.0.0",
+    "memcached": "2.2.2"
+  },
+  "dependencies": {
+    "@opentelemetry/instrumentation": "^0.303.0",
+    "@opentelemetry/semantic-conventions": "^1.33.0",
+    "@types/memcached": "^2.2.6"
+  },
+  "homepage": "https://github.com/open-telemetry/opentelemetry-js-contrib/tree/main/packages/instrumentation-memcached#readme",
+  "gitHead": "9d8032a2f65aef1b9fb8150ca3e8f62d394aa0ee"
+}

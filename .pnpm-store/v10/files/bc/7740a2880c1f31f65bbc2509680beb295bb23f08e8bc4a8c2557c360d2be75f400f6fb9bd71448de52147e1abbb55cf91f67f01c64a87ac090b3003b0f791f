@@ -1,0 +1,2 @@
+declare function tagged<T>(metadataKey: string | number | symbol, metadataValue: T | unknown): ParameterDecorator;
+export { tagged };

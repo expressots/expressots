@@ -1,0 +1,91 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.getDefaultBannerConfig = getDefaultBannerConfig;
+exports.resolveBannerConfig = resolveBannerConfig;
+exports.detectFeaturesStatus = detectFeaturesStatus;
+exports.formatMemory = formatMemory;
+/**
+ * Get default banner configuration.
+ * @param environment - Current environment
+ * @returns Default banner config
+ * @public API
+ */
+function getDefaultBannerConfig(environment) {
+    const isDev = environment === "development" || !environment;
+    return {
+        style: isDev ? "full" : "compact",
+        showMetrics: true,
+        showFeatures: false, // Disabled by default - user can enable
+        showConfig: true,
+        showPerformance: true,
+        showHealth: true,
+        showResources: false, // Disabled by default - user can enable
+        showMiddlewarePipeline: false, // Disabled by default - user can enable
+        showProviderRegistry: false, // Disabled by default - user can enable
+        maxMiddlewareDisplay: 6,
+        maxProviderDisplay: 5,
+        showInEnvironments: ["development", "production", "staging", "test"],
+        suppressLogsUntilBanner: true,
+    };
+}
+/**
+ * Merge banner configuration with environment-specific overrides.
+ * @param config - User config
+ * @param environment - Current environment
+ * @returns Merged configuration
+ * @public API
+ */
+function resolveBannerConfig(config, environment) {
+    const defaults = getDefaultBannerConfig(environment);
+    const baseConfig = { ...defaults, ...config };
+    // Apply environment-specific overrides
+    if (config?.environment) {
+        const envConfig = environment === "production"
+            ? config.environment.production
+            : config.environment.development;
+        if (envConfig) {
+            return { ...baseConfig, ...envConfig };
+        }
+    }
+    return baseConfig;
+}
+/**
+ * Detect framework features status.
+ * @param options - Feature detection options
+ * @returns Features status
+ * @public API
+ */
+function detectFeaturesStatus(options) {
+    return {
+        contentNegotiation: options?.hasContentNegotiation ?? false,
+        smartValidation: options?.hasSmartValidation ?? false,
+        authorization: options?.hasAuthorization ?? false,
+        exceptionFilters: options?.hasExceptionFilters ?? false,
+        gracefulShutdown: options?.hasGracefulShutdown ?? true, // Always enabled
+        lifecycleHooks: options?.hasLifecycleHooks ?? false,
+        customScopes: options?.hasCustomScopes ?? false,
+        apiVersioning: options?.hasApiVersioning ?? false,
+        globalRoutePrefix: options?.hasGlobalRoutePrefix ?? false,
+        errorHandler: options?.hasErrorHandler ?? false,
+        requestLogging: options?.hasRequestLogging ?? false,
+        interceptors: options?.hasInterceptors ?? false,
+        eventSystem: options?.hasEventSystem ?? false,
+        lazyLoading: options?.hasLazyLoading ?? false,
+        enhancedConfiguration: options?.hasEnhancedConfiguration ?? false,
+    };
+}
+/**
+ * Format memory usage.
+ * @param bytes - Memory in bytes
+ * @returns Formatted string (e.g., "45MB")
+ * @public API
+ */
+function formatMemory(bytes) {
+    if (bytes < 1024) {
+        return `${bytes}B`;
+    }
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(1)}KB`;
+    }
+    return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}

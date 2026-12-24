@@ -1,0 +1,15 @@
+import { AppError, } from "./app-error.js";
+import { StatusCode } from "./status-code.js";
+/**
+ * ValidationError - Specific error type for validation failures
+ */
+export class ValidationError extends AppError {
+    errors;
+    constructor(errors) {
+        super("Validation failed", StatusCode.UnprocessableEntity, undefined, {
+            type: "https://expressots.dev/errors/validation-failed",
+            validationErrors: errors,
+        });
+        this.errors = errors;
+    }
+}

@@ -1,0 +1,16 @@
+import { interfaces } from "../interfaces/interfaces.js";
+declare class Lookup<T> implements interfaces.Lookup<T> {
+    private _map;
+    constructor();
+    getMap(): Map<interfaces.ServiceIdentifier, Array<T>>;
+    add(serviceIdentifier: interfaces.ServiceIdentifier, value: T): void;
+    get(serviceIdentifier: interfaces.ServiceIdentifier): Array<T>;
+    remove(serviceIdentifier: interfaces.ServiceIdentifier): void;
+    removeIntersection(lookup: interfaces.Lookup<T>): void;
+    removeByCondition(condition: (item: T) => boolean): Array<T>;
+    hasKey(serviceIdentifier: interfaces.ServiceIdentifier): boolean;
+    clone(): interfaces.Lookup<T>;
+    traverse(func: (key: interfaces.ServiceIdentifier, value: Array<T>) => void): void;
+    private _setValue;
+}
+export { Lookup };

@@ -1,0 +1,56 @@
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+import { injectable } from "../../di/inversify.js";
+import { inject } from "../../di/annotation/inject.js";
+import { Logger } from "../../provider/logger/logger.provider.js";
+/**
+ * Tenant-scoped permission service
+ * Each tenant gets isolated permission cache
+ * Note: This is bound manually in setupAuthorization() with tenant scope to allow user overrides
+ */
+let PermissionService = class PermissionService {
+    logger;
+    cache = new Map(); // User ID -> Permissions
+    constructor(logger) {
+        this.logger = logger;
+    }
+    /**
+     * Get all permissions for a user
+     * Results are cached per tenant scope
+     */
+    async getPermissions(userId, tenantId) {
+        const cacheKey = `${tenantId || "default"}:${userId}`;
+        if (this.cache.has(cacheKey)) {
+            return this.cache.get(cacheKey);
+        }
+        // In a real implementation, load from database/repository
+        // For now, return empty array (to be implemented by user)
+        this.logger?.warn(`PermissionService.getPermissions() not implemented. Override with your own implementation.`, "permission-service");
+        const permissions = [];
+        this.cache.set(cacheKey, permissions);
+        return permissions;
+    }
+    /**
+     * Check if user has specific permission
+     */
+    async hasPermission(userId, permission, tenantId) {
+        const permissions = await this.getPermissions(userId, tenantId);
+        return permissions.includes(permission);
+    }
+};
+PermissionService = __decorate([
+    injectable(),
+    __param(0, inject(Logger)),
+    __metadata("design:paramtypes", [Logger])
+], PermissionService);
+export { PermissionService };

@@ -1,0 +1,17 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.injectBase = injectBase;
+const error_msgs_js_1 = require("../constants/error_msgs.js");
+const metadata_js_1 = require("../planning/metadata.js");
+const decorator_utils_js_1 = require("./decorator_utils.js");
+function injectBase(metadataKey) {
+    return (serviceIdentifier) => {
+        return (target, targetKey, indexOrPropertyDescriptor) => {
+            if (serviceIdentifier === undefined) {
+                const className = typeof target === "function" ? target.name : target.constructor.name;
+                throw new Error((0, error_msgs_js_1.UNDEFINED_INJECT_ANNOTATION)(className));
+            }
+            return (0, decorator_utils_js_1.createTaggedDecorator)(new metadata_js_1.Metadata(metadataKey, serviceIdentifier))(target, targetKey, indexOrPropertyDescriptor);
+        };
+    };
+}

@@ -1,0 +1,15 @@
+/* eslint-disable @typescript-eslint/explicit-function-return-type */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import ProvideInWhenOnSyntax from "../syntax/provide_in_when_on_syntax.js";
+import ProvideWhenSyntax from "../syntax/provide_when_syntax.js";
+import ProvideOnSyntax from "../syntax/provide_on_syntax.js";
+import ProvideInSyntax from "../syntax/provide_in_syntax.js";
+import ProvideDoneSyntax from "../syntax/provide_done_syntax.js";
+function fluentProvide(serviceIdentifier) {
+    const bindingWhenOnSyntax = (bind, target) => bind(serviceIdentifier).to(target);
+    const bindingConstraintFunction = (bind, target) => bindingWhenOnSyntax(bind, target)._binding;
+    const provideDoneSyntax = new ProvideDoneSyntax(bindingConstraintFunction);
+    const provideInWhenOnSyntax = new ProvideInWhenOnSyntax(new ProvideInSyntax((bind, target) => bindingWhenOnSyntax(bind, target), provideDoneSyntax), new ProvideWhenSyntax(bindingWhenOnSyntax, provideDoneSyntax), new ProvideOnSyntax(bindingWhenOnSyntax, provideDoneSyntax));
+    return provideInWhenOnSyntax;
+}
+export default fluentProvide;

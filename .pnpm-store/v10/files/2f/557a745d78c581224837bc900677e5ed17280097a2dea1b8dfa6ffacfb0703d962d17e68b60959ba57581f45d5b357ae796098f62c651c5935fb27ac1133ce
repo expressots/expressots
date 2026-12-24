@@ -1,0 +1,16 @@
+/**
+ * Marks a constructor parameter for injection.
+ * @param serviceIdentifier The service identifier
+ * @return The decorator function
+ * @example
+ * ```typescript
+ * class Engine {}
+ *
+ * class Car {
+ *  constructor(@inject(Engine) engine: Engine) {}
+ * }
+ * ```
+ * @public API
+ */
+declare const inject: <T = unknown>(serviceIdentifier: import("./lazy_service_identifier.js").ServiceIdentifierOrFunc<T>) => (target: import("./decorator_utils.js").DecoratorTarget, targetKey?: string | symbol, indexOrPropertyDescriptor?: number | TypedPropertyDescriptor<T>) => void;
+export { inject };

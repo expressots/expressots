@@ -1,0 +1,74 @@
+import type { ViewInfo } from "../render-config.js";
+import type { EngineRegistry } from "../render-registry.js";
+/**
+ * View Scanner
+ *
+ * @description Scans directories for view files and provides information about them.
+ *
+ * @public API
+ */
+export declare class ViewScanner {
+    private registry;
+    /**
+     * Set the engine registry for extension mapping.
+     *
+     * @param registry - Engine registry instance
+     */
+    setRegistry(registry: EngineRegistry): void;
+    /**
+     * Scan a directory for view files.
+     *
+     * @param viewsDir - Directory to scan
+     * @param recursive - Whether to scan subdirectories
+     * @returns Array of view file paths
+     */
+    scanDirectory(viewsDir: string, recursive?: boolean): Promise<Array<string>>;
+    /**
+     * Scan multiple directories for view files.
+     *
+     * @param viewsDirs - Directories to scan
+     * @param recursive - Whether to scan subdirectories
+     * @returns Array of view file paths
+     */
+    scanDirectories(viewsDirs: Array<string>, recursive?: boolean): Promise<Array<string>>;
+    /**
+     * Get detailed information about view files.
+     *
+     * @param viewsDir - Directory to scan
+     * @returns Array of view information
+     */
+    getViewInfo(viewsDir: string): Promise<Array<ViewInfo>>;
+    /**
+     * Check if a file extension is a view file.
+     *
+     * @param extension - File extension
+     * @returns Whether it's a view file
+     */
+    private isViewFile;
+    /**
+     * Map a file extension to an engine type.
+     *
+     * @param extension - File extension
+     * @returns Engine type
+     */
+    private mapExtensionToEngine;
+    /**
+     * Check if any view files exist in common directories.
+     *
+     * @returns Object mapping directory names to whether they contain views
+     */
+    findViewDirectories(): Promise<Record<string, boolean>>;
+    /**
+     * Get extensions found in a directory.
+     *
+     * @param viewsDir - Directory to scan
+     * @returns Array of unique extensions
+     */
+    getExtensions(viewsDir: string): Promise<Array<string>>;
+}
+/**
+ * Get the view scanner singleton.
+ *
+ * @returns View scanner instance
+ */
+export declare function getViewScanner(): ViewScanner;

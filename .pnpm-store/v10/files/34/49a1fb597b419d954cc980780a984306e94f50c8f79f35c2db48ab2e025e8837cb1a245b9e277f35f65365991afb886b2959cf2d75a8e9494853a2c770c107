@@ -1,0 +1,13 @@
+/**
+ * Enhanced Configuration System - Interfaces
+ *
+ * @module config
+ *
+ * Type-safe configuration with:
+ * - Full TypeScript inference
+ * - Multi-environment support
+ * - Secret management
+ * - Helpful validation errors
+ * - Zero-config defaults
+ */
+export {};

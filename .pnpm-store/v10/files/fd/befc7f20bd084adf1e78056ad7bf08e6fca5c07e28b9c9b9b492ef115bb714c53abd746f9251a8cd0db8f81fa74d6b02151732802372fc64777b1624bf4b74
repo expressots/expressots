@@ -1,0 +1,184 @@
+/**
+ * Custom Matchers for Jest/Vitest
+ *
+ * @module testing
+ *
+ * Extends Jest/Vitest with ExpressoTS-specific matchers.
+ *
+ * @example
+ * ```typescript
+ * // Setup in test/setup.ts
+ * import { setupExpressoTSMatchers } from "@expressots/core/testing";
+ * setupExpressoTSMatchers();
+ *
+ * // Use in tests
+ * expect(response).toHaveStatus(200);
+ * expect(response).toHaveBody({ id: 1 });
+ * expect(response).toRespondWithin(100);
+ * ```
+ */
+import { FluentResponse } from "./testing.interfaces.js";
+/**
+ * Matcher result interface compatible with Jest/Vitest.
+ */
+interface MatcherResult {
+    pass: boolean;
+    message: () => string;
+}
+/**
+ * Custom matchers for ExpressoTS responses.
+ */
+export declare const expressoTSMatchers: {
+    /**
+     * Assert response has specific status code.
+     *
+     * @example
+     * expect(response).toHaveStatus(200);
+     * expect(response).toHaveStatus(201);
+     */
+    toHaveStatus(received: FluentResponse, expected: number): MatcherResult;
+    /**
+     * Assert response is successful (2xx).
+     *
+     * @example
+     * expect(response).toBeSuccessful();
+     */
+    toBeSuccessful(received: FluentResponse): MatcherResult;
+    /**
+     * Assert response is a redirect (3xx).
+     *
+     * @example
+     * expect(response).toBeRedirect();
+     */
+    toBeRedirect(received: FluentResponse): MatcherResult;
+    /**
+     * Assert response is a client error (4xx).
+     *
+     * @example
+     * expect(response).toBeClientError();
+     */
+    toBeClientError(received: FluentResponse): MatcherResult;
+    /**
+     * Assert response is a server error (5xx).
+     *
+     * @example
+     * expect(response).toBeServerError();
+     */
+    toBeServerError(received: FluentResponse): MatcherResult;
+    /**
+     * Assert response has specific body content.
+     *
+     * @example
+     * expect(response).toHaveBody({ id: 1, name: "John" });
+     * expect(response).toHaveBody((body) => body.id > 0);
+     */
+    toHaveBody(received: FluentResponse, expected: unknown | ((body: unknown) => boolean)): MatcherResult;
+    /**
+     * Assert response has specific header.
+     *
+     * @example
+     * expect(response).toHaveHeader("content-type", "application/json");
+     * expect(response).toHaveHeader("x-custom-header");
+     */
+    toHaveHeader(received: FluentResponse, header: string, value?: string | RegExp): MatcherResult;
+    /**
+     * Assert response content type.
+     *
+     * @example
+     * expect(response).toHaveContentType("application/json");
+     * expect(response).toHaveContentType(/json/);
+     */
+    toHaveContentType(received: FluentResponse, expected: string | RegExp): MatcherResult;
+    /**
+     * Assert response time is within threshold.
+     *
+     * @example
+     * expect(response).toRespondWithin(100); // Less than 100ms
+     */
+    toRespondWithin(received: FluentResponse, maxMs: number): MatcherResult;
+    /**
+     * Assert response has JSON body.
+     *
+     * @example
+     * expect(response).toBeJSON();
+     */
+    toBeJSON(received: FluentResponse): MatcherResult;
+    /**
+     * Assert response body has property.
+     *
+     * @example
+     * expect(response).toHaveBodyProperty("user.id");
+     * expect(response).toHaveBodyProperty("user.name", "John");
+     */
+    toHaveBodyProperty(received: FluentResponse, path: string, value?: unknown): MatcherResult;
+    /**
+     * Assert response body is an array.
+     *
+     * @example
+     * expect(response).toHaveBodyArray();
+     * expect(response).toHaveBodyArray(3); // Array with length 3
+     */
+    toHaveBodyArray(received: FluentResponse, length?: number): MatcherResult;
+    /**
+     * Assert response body matches JSON schema (basic validation).
+     *
+     * @example
+     * expect(response).toMatchSchema({
+     *   type: "object",
+     *   properties: {
+     *     id: { type: "number" },
+     *     name: { type: "string" }
+     *   }
+     * });
+     */
+    toMatchSchema(received: FluentResponse, schema: JSONSchema): MatcherResult;
+};
+/**
+ * Setup ExpressoTS matchers for Jest/Vitest.
+ *
+ * @example
+ * ```typescript
+ * // In test/setup.ts or jest.setup.ts
+ * import { setupExpressoTSMatchers } from "@expressots/core/testing";
+ * setupExpressoTSMatchers();
+ * ```
+ */
+export declare function setupExpressoTSMatchers(): void;
+/**
+ * Extend Jest/Vitest expect interface.
+ */
+declare global {
+    namespace jest {
+        interface Matchers<R> {
+            toHaveStatus(status: number): R;
+            toBeSuccessful(): R;
+            toBeRedirect(): R;
+            toBeClientError(): R;
+            toBeServerError(): R;
+            toHaveBody(expected: unknown | ((body: unknown) => boolean)): R;
+            toHaveHeader(header: string, value?: string | RegExp): R;
+            toHaveContentType(expected: string | RegExp): R;
+            toRespondWithin(maxMs: number): R;
+            toBeJSON(): R;
+            toHaveBodyProperty(path: string, value?: unknown): R;
+            toHaveBodyArray(length?: number): R;
+            toMatchSchema(schema: JSONSchema): R;
+        }
+    }
+}
+/**
+ * Basic JSON Schema type.
+ */
+interface JSONSchema {
+    type?: "string" | "number" | "boolean" | "object" | "array" | "null";
+    properties?: Record<string, JSONSchema>;
+    items?: JSONSchema;
+    required?: Array<string>;
+    enum?: Array<unknown>;
+    minimum?: number;
+    maximum?: number;
+    minLength?: number;
+    maxLength?: number;
+    pattern?: string;
+}
+export {};

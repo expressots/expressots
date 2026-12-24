@@ -1,0 +1,9 @@
+"use strict";
+/**
+ * Validation System Interfaces
+ * @module @expressots/core/validation
+ *
+ * ExpressoTS Smart Validation System - Pluggable adapter architecture
+ * supporting multiple validation libraries (class-validator, Zod, Yup, etc.)
+ */
+Object.defineProperty(exports, "__esModule", { value: true });

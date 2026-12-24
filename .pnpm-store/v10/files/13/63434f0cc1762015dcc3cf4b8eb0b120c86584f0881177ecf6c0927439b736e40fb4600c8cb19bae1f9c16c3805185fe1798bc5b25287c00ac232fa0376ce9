@@ -1,0 +1,10 @@
+import { BaseExceptionFilter } from "../base-exception-filter.js";
+import type { ExceptionContext } from "../exception-filter.interface.js";
+import { ValidationError } from "../validation.error.js";
+/**
+ * Built-in exception filter for ValidationError instances.
+ * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [ValidationErrorFilter] })`.
+ */
+export declare class ValidationErrorFilter extends BaseExceptionFilter {
+    catch(exception: ValidationError, context: ExceptionContext): void;
+}

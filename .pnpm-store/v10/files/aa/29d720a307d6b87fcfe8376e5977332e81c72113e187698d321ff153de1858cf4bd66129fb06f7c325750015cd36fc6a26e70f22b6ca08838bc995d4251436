@@ -1,0 +1,30 @@
+/**
+ * JSON formatter for content negotiation.
+ * Formats data as JSON with pretty printing support.
+ */
+export class JsonFormatter {
+    prettyPrint = false;
+    constructor(prettyPrint = false) {
+        this.prettyPrint = prettyPrint;
+    }
+    canFormat(contentType) {
+        return (contentType === "application/json" ||
+            contentType === "application/*" ||
+            contentType === "*/*");
+    }
+    format(data) {
+        if (this.prettyPrint) {
+            return JSON.stringify(data, null, 2);
+        }
+        return JSON.stringify(data);
+    }
+    getContentType() {
+        return "application/json";
+    }
+    getSupportedTypes() {
+        return ["application/json"];
+    }
+    getPriority() {
+        return 1.0; // Highest priority for JSON
+    }
+}

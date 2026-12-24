@@ -1,0 +1,10 @@
+import { envDetector } from "./EnvDetector.cjs";
+import { resourceAttributesEnvDetector } from "./ResourceAttributesEnvDetector.cjs";
+import { serviceNameEnvDetector } from "./ServiceNameEnvDetector.cjs";
+import { hostDetector } from "./platform/node/HostDetector.cjs";
+import { osDetector } from "./platform/node/OSDetector.cjs";
+import { processDetector } from "./platform/node/ProcessDetector.cjs";
+import { serviceInstanceIdDetector } from "./platform/node/ServiceInstanceIdDetector.cjs";
+import "./platform/node/index.cjs";
+import "./NoopDetector.cjs";
+export { envDetector, hostDetector, osDetector, processDetector, resourceAttributesEnvDetector, serviceInstanceIdDetector, serviceNameEnvDetector };

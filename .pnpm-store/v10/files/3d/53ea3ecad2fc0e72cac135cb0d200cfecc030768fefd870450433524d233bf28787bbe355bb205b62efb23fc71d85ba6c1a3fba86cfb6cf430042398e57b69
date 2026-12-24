@@ -1,0 +1,49 @@
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.RequireAuth = exports.AuthenticatedGuard = void 0;
+const guard_decorators_js_1 = require("../guard-decorators.js");
+const inversify_js_1 = require("../../di/inversify.js");
+const guard_interface_js_1 = require("../guard.interface.js");
+const app_error_js_1 = require("../../error/app-error.js");
+/**
+ * Guard that requires authentication
+ * Checks if principal is authenticated
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/users")
+ * export class UserController {
+ *   @Get("/profile")
+ *   @UseGuards(AuthenticatedGuard)
+ *   getProfile(@principal() principal: Principal) {
+ *     return principal.details;
+ *   }
+ * }
+ * ```
+ * Note: Guards are instantiated dynamically by GuardRegistry, not via DI
+ */
+let AuthenticatedGuard = class AuthenticatedGuard {
+    async canActivate(context) {
+        const isAuthenticated = await context.principal.isAuthenticated();
+        if (!isAuthenticated) {
+            return guard_interface_js_1.GuardResult.deny(app_error_js_1.AppError.unauthorized("Authentication required"));
+        }
+        return guard_interface_js_1.GuardResult.allow();
+    }
+};
+exports.AuthenticatedGuard = AuthenticatedGuard;
+exports.AuthenticatedGuard = AuthenticatedGuard = __decorate([
+    (0, guard_decorators_js_1.Guard)({ priority: 1, cacheable: true }),
+    (0, inversify_js_1.injectable)()
+], AuthenticatedGuard);
+/**
+ * Factory function for convenience
+ */
+const RequireAuth = () => new AuthenticatedGuard();
+exports.RequireAuth = RequireAuth;

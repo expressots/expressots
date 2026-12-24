@@ -1,0 +1,35 @@
+import { Request, Response, NextFunction } from "express";
+import { interfaces } from "../di/inversify.js";
+import { ExceptionFilterRegistry } from "./exception-filter-registry.js";
+/**
+ * Enhanced error handler middleware that integrates with exception filters
+ * Supports route-specific filters, exception type filters, and fallback handling
+ */
+export declare class ExceptionHandlerMiddleware {
+    private registry?;
+    private container?;
+    private logger?;
+    private showStackTrace;
+    constructor(container?: interfaces.Container, registry?: ExceptionFilterRegistry, showStackTrace?: boolean);
+    /**
+     * Express error handler middleware function
+     */
+    handle: (error: Error, req: Request, res: Response, next: NextFunction) => Promise<void>;
+    /**
+     * Get route-specific exception filters
+     * Extracts method-level filters (highest priority) and controller-level filters
+     */
+    private getRouteFilters;
+    /**
+     * Instantiate an exception filter, trying container first, then direct instantiation
+     */
+    private instantiateFilter;
+    /**
+     * Execute exception filters in order
+     */
+    private executeFilters;
+    /**
+     * Default error handler (fallback)
+     */
+    private defaultHandler;
+}

@@ -1,0 +1,123 @@
+import { Logger } from "./logger.provider.js";
+/**
+ * Health status data.
+ * @public API
+ */
+export interface HealthStatus {
+    /** Overall health status */
+    status: "healthy" | "degraded" | "unhealthy";
+    /** Application uptime in milliseconds */
+    uptime: number;
+    /** Uptime formatted as human-readable string */
+    uptimeFormatted: string;
+    /** Memory usage in bytes */
+    memoryUsage: number;
+    /** Memory usage formatted (e.g., "45MB") */
+    memoryUsageFormatted: string;
+    /** Memory usage percentage (heap used / heap total) */
+    memoryUsagePercent: number;
+    /** CPU usage percentage (if available) */
+    cpuUsage?: number;
+    /** External service statuses */
+    services?: Record<string, ServiceStatus>;
+    /** Timestamp of health check */
+    timestamp: number;
+}
+/**
+ * External service status.
+ * @public API
+ */
+export interface ServiceStatus {
+    /** Service name */
+    name: string;
+    /** Service status: 'healthy', 'degraded', 'unhealthy' */
+    status: "healthy" | "degraded" | "unhealthy";
+    /** Response time in milliseconds (if applicable) */
+    responseTime?: number;
+    /** Error message if unhealthy */
+    error?: string;
+    /** Last checked timestamp */
+    lastChecked: number;
+}
+/**
+ * Health check configuration.
+ * @public API
+ */
+export interface HealthConfig {
+    /** Enable periodic health logging */
+    enabled?: boolean;
+    /** Interval between health checks in milliseconds (default: 60000 = 60s) */
+    interval?: number;
+    /** Memory usage threshold percentage (default: 80) */
+    memoryThreshold?: number;
+    /** CPU usage threshold percentage (default: 90) */
+    cpuThreshold?: number;
+    /** Enable alert logging when thresholds are exceeded */
+    alertsEnabled?: boolean;
+    /** Custom health check functions for external services */
+    serviceChecks?: Array<() => Promise<ServiceStatus>>;
+    /** Log level for health status logs (default: 'info') */
+    logLevel?: "info" | "debug";
+    /** Log level for alerts (default: 'warn') */
+    alertLogLevel?: "warn" | "error";
+}
+/**
+ * Get default health configuration.
+ * @param environment - Current environment
+ * @returns Default health config
+ * @public API
+ */
+export declare function getDefaultHealthConfig(environment?: string): Required<Omit<HealthConfig, "serviceChecks">>;
+/**
+ * Format uptime as human-readable string.
+ * @param ms - Milliseconds
+ * @returns Formatted string (e.g., "2h 30m 15s")
+ * @public API
+ */
+export declare function formatUptime(ms: number): string;
+/**
+ * Collect current health status.
+ * @param serviceChecks - Optional service check functions
+ * @returns Health status
+ * @public API
+ */
+export declare function collectHealthStatus(serviceChecks?: Array<() => Promise<ServiceStatus>>): Promise<HealthStatus>;
+/**
+ * Health monitor for periodic health checks and alerts.
+ * @public API
+ */
+export declare class HealthMonitor {
+    private logger;
+    private config;
+    private intervalId;
+    private startTime;
+    private lastCpuUsage;
+    private lastCpuCheck;
+    /**
+     * Create a new health monitor.
+     * @param logger - Logger instance
+     * @param config - Health configuration
+     */
+    constructor(logger: Logger, config?: Partial<HealthConfig>);
+    /**
+     * Start periodic health monitoring.
+     */
+    start(): void;
+    /**
+     * Stop periodic health monitoring.
+     */
+    stop(): void;
+    /**
+     * Perform a health check and log results.
+     */
+    private checkHealth;
+    /**
+     * Check health thresholds and log alerts if exceeded.
+     */
+    private checkThresholds;
+    /**
+     * Get current health status (without logging).
+     * @returns Current health status
+     */
+    getCurrentHealth(): Promise<HealthStatus>;
+}

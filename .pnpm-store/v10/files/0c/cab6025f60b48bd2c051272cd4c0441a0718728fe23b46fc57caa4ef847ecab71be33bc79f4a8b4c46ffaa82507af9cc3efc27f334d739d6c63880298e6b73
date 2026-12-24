@@ -1,0 +1,18 @@
+import { IDataProvider, IDataTable, IEntity, IRepository } from "./db-in-memory.interface.js";
+/**
+ * Base repository class using the repository pattern.
+ * @template T - The type of entity to be stored in the repository.
+ * @public API
+ */
+export declare class BaseRepository<T extends IEntity> implements IRepository<T> {
+    protected dataTable: IDataTable<T>;
+    protected entityName: string;
+    constructor(dataProvider: IDataProvider, tableName: string);
+    create(item: T): Promise<T>;
+    update(item: T): Promise<T>;
+    delete(id: string): Promise<boolean>;
+    find(id: string): Promise<T>;
+    findAll(): Promise<Array<T>>;
+    query(predicate: (item: T) => boolean): Promise<Array<T>>;
+    transaction(actions: () => Promise<void>): Promise<void>;
+}

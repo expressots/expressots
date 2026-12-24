@@ -1,0 +1,60 @@
+import { interfaces } from "../../di/interfaces/interfaces.js";
+import { IContentFormatter } from "../interfaces/content-negotiation.interface.js";
+/**
+ * Registry for managing content formatters with DI support and caching.
+ */
+export declare class FormatterRegistry {
+    private formatters;
+    private formatterClasses;
+    private cacheEnabled;
+    private container?;
+    constructor(container?: interfaces.Container);
+    /**
+     * Registers a formatter class.
+     * @param formatterClass - The formatter class constructor
+     */
+    register(formatterClass: new () => IContentFormatter): void;
+    /**
+     * Registers multiple formatter classes.
+     * @param formatterClasses - Array of formatter class constructors
+     */
+    registerAll(formatterClasses: Array<new () => IContentFormatter>): void;
+    /**
+     * Gets a formatter for the given content type.
+     * @param contentType - The content type to get a formatter for
+     * @returns The formatter instance, or undefined if not found
+     */
+    getFormatter(contentType: string): IContentFormatter | undefined;
+    /**
+     * Finds a formatter that can handle the given content type (supports wildcards).
+     * @param contentType - The content type to find a formatter for
+     * @returns The formatter instance, or undefined if not found
+     */
+    findFormatter(contentType: string): IContentFormatter | undefined;
+    /**
+     * Gets all registered formatters.
+     * @returns Array of formatter instances
+     */
+    getAllFormatters(): Array<IContentFormatter>;
+    /**
+     * Checks if a formatter is registered for the given content type.
+     * @param contentType - The content type to check
+     * @returns True if a formatter is registered
+     */
+    hasFormatter(contentType: string): boolean;
+    /**
+     * Enables or disables formatter caching.
+     * @param enabled - Whether to enable caching
+     */
+    setCacheEnabled(enabled: boolean): void;
+    /**
+     * Clears the formatter cache.
+     */
+    clearCache(): void;
+    /**
+     * Creates a formatter instance, trying DI container first, then direct instantiation.
+     * @param formatterClass - The formatter class constructor
+     * @returns Formatter instance
+     */
+    private createFormatterInstance;
+}

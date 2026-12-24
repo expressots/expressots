@@ -1,0 +1,25 @@
+/**
+ * Container introspection helpers.
+ *
+ * Centralises the (currently unavoidable) reach into the vendored
+ * Inversify `_bindingDictionary._map`. Concentrating it in one file means
+ * the rest of the framework no longer accesses Inversify internals
+ * directly, and the day we replace or upgrade the DI internals there is
+ * exactly one file to update.
+ *
+ * @public API (advanced) - intentionally exported so user code, the
+ * adapter, and the metrics collector can introspect bindings without
+ * each importing private internals.
+ */
+import type { interfaces } from "./inversify.js";
+/**
+ * Visit every binding in the container, including duplicates registered
+ * for the same service identifier. Returns the total count visited.
+ */
+export declare function forEachBinding(container: interfaces.Container, visit: (binding: interfaces.Binding<unknown>, serviceIdentifier: unknown) => void): number;
+/**
+ * Returns every implementation type currently bound in the container
+ * that is a real constructor function. Filters out factory and value
+ * bindings.
+ */
+export declare function getBoundImplementations(container: interfaces.Container): Array<NewableFunction>;

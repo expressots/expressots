@@ -1,0 +1,1 @@
+{"version":3,"file":"TracerProvider.d.mts","names":["ApiTracer","ApiTracerProvider"],"sources":["../src/TracerProvider.ts"],"mappings":";;;;;;qBAwCa,0BAA0BC;mBACpB;mBACA;mBACA;mBACA;EAEL,YAAA,UAAS;EAkCrB,UACE,cACA,kBACA;IAAY;MACXD;EAeH,WAAW,UAAU,oBAAoB;EAiDzC,YAAY;GAIX,eACC,eACA,SAAS,mCACT,SAAS"}

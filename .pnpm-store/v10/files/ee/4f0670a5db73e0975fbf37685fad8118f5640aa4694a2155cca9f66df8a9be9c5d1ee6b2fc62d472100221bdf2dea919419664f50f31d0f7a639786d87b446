@@ -1,0 +1,9 @@
+/**
+ * ExpressoTS v4 Middleware Configuration Types
+ *
+ * This file contains all type definitions for the unified middleware system.
+ *
+ * @module middleware-config
+ * @public API
+ */
+export {};

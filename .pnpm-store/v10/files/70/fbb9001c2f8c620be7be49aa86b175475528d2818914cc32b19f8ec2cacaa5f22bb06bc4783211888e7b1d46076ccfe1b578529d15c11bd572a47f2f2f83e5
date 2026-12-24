@@ -1,0 +1,153 @@
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+import { injectable } from "../di/inversify.js";
+import { AppError, } from "./app-error.js";
+import { StatusCode } from "./status-code.js";
+/**
+ * Error reporting utility with helper methods for common error scenarios.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept error-reporting
+ * @difficulty beginner
+ *
+ * @summary Quick Start
+ * Use Report to create standardized application errors.
+ *
+ * @example
+ * ```typescript
+ * @inject(Report) private report: Report;
+ *
+ * // Create error
+ * throw this.report.error("Something went wrong", 500, "MyService");
+ *
+ * // Use helper methods
+ * throw this.report.badRequest("Invalid input");
+ * throw this.report.notFound("User", "123");
+ * ```
+ *
+ * @layer internal
+ * @audience framework-developers
+ *
+ * **Internal Architecture**
+ *
+ * Report provides:
+ * - Standardized error creation
+ * - Helper methods for common HTTP errors
+ * - AppError factory
+ * - Service identification
+ *
+ * **Design Decisions**
+ * - Injectable service (can be injected anywhere)
+ * - Helper methods for common scenarios
+ * - Wraps AppError creation
+ *
+ * @see {@link AppError} for error class
+ *
+ * @public API
+ */
+let Report = class Report {
+    name = "Report Provider";
+    version = "4.0.0";
+    author = "Richard Zampieri";
+    repo = "https://github.com/expressots/expressots";
+    static stack;
+    /**
+     * The Error method is responsible for generating a standardized error object,
+     * logging the error, and then throwing it for further handling.
+     * The error thrown is of the custom type AppError, which extends the built-in Error class.
+     *
+     * @param error - An instance of Error or a string that describes the error.
+     * @param statusCode - The HTTP status code associated with the error (default is 500).
+     * @param service - The service name associated with the error. If not specified,
+     *                  it defaults to the name of the calling function.
+     * @param options - Additional error metadata options.
+     *
+     * @throws An object of the custom type AppError, which includes details about the error.
+     */
+    error(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    error, statusCode, service, options) {
+        let message = "";
+        if (error == null) {
+            // error is null or undefined
+            message = "";
+        }
+        else if (typeof error === "string") {
+            message = error;
+        }
+        else if (error instanceof Error) {
+            message = error.message;
+        }
+        else if (typeof error === "object" && "message" in error) {
+            message = error.message;
+        }
+        else {
+            message = String(error);
+        }
+        return new AppError(message, statusCode, service, options);
+    }
+    /**
+     * Creates a BadRequest (400) error
+     * @param message - Error message
+     * @param details - Additional error details
+     */
+    badRequest(message, details) {
+        return AppError.badRequest(message, details);
+    }
+    /**
+     * Creates a NotFound (404) error
+     * @param resource - Resource name that was not found
+     * @param id - Optional resource ID
+     */
+    notFound(resource, id) {
+        return AppError.notFound(resource, id);
+    }
+    /**
+     * Creates an Unauthorized (401) error
+     * @param message - Error message (default: "Unauthorized")
+     */
+    unauthorized(message = "Unauthorized") {
+        return AppError.unauthorized(message);
+    }
+    /**
+     * Creates a Forbidden (403) error
+     * @param message - Error message (default: "Forbidden")
+     */
+    forbidden(message = "Forbidden") {
+        return AppError.forbidden(message);
+    }
+    /**
+     * Creates an UnprocessableEntity (422) validation error
+     * @param errors - Array of validation errors
+     */
+    validationFailed(errors) {
+        return AppError.validationFailed(errors);
+    }
+    /**
+     * Creates a Conflict (409) error
+     * @param message - Error message
+     * @param details - Additional error details
+     */
+    conflict(message, details) {
+        return AppError.conflict(message, details);
+    }
+    /**
+     * Creates an InternalServerError (500) error
+     * @param message - Error message (default: "Internal Server Error")
+     * @param service - Service identifier
+     */
+    internalServerError(message = "Internal Server Error", service) {
+        return new AppError(message, StatusCode.InternalServerError, service, {
+            type: "https://expressots.dev/errors/internal-server-error",
+        });
+    }
+};
+Report = __decorate([
+    injectable()
+], Report);
+export { Report };

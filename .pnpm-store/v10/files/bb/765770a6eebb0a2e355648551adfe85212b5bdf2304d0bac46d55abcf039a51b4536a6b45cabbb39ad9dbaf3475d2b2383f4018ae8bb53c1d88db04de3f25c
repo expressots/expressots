@@ -1,0 +1,109 @@
+/**
+ * Event Emitter Service
+ *
+ * @module event
+ *
+ * Type-safe event emitter with support for:
+ * - Priority-based handler execution
+ * - Conditional handlers
+ * - Async handlers with retry
+ * - Event recording and flow tracking
+ *
+ * @example
+ * ```typescript
+ * @inject(EventEmitter)
+ * private eventEmitter: EventEmitter;
+ *
+ * async createUser(data: CreateUserDto) {
+ *   const user = await this.userRepo.create(data);
+ *   await this.eventEmitter.emit(new UserCreatedEvent(user.id, user.email));
+ *   return user;
+ * }
+ * ```
+ */
+import { Container } from "../di/inversify.js";
+import { Logger } from "../provider/logger/logger.provider.js";
+import { EventFlowTracker } from "./event-flow-tracker.js";
+import { EventRecorder } from "./event-recorder.js";
+import { EventRegistry } from "./event-registry.js";
+import { EventClass, EventSystemConfig, IEventEmitter } from "./event.interfaces.js";
+/**
+ * Event emitter service.
+ *
+ * Dispatches events to registered handlers with full type safety.
+ *
+ * NOTE: This class uses @injectable() instead of @provide() because
+ * it must be registered as a Singleton by the application to ensure
+ * the same instance is used throughout the request lifecycle.
+ */
+export declare class EventEmitter implements IEventEmitter {
+    private registry;
+    private container;
+    private recorder?;
+    private flowTracker?;
+    private logger?;
+    private config;
+    private currentCorrelationId?;
+    constructor(registry: EventRegistry, container: Container, recorder?: EventRecorder | undefined, flowTracker?: EventFlowTracker | undefined, logger?: Logger | undefined);
+    /**
+     * Configure the event emitter.
+     */
+    configure(config: Partial<EventSystemConfig>): void;
+    /**
+     * Set correlation ID for tracking.
+     */
+    setCorrelationId(id: string): void;
+    /**
+     * Emit an event to all registered handlers.
+     * Waits for sync handlers, fires async handlers in background.
+     */
+    emit<T>(event: T): Promise<void>;
+    /**
+     * Emit an event and wait for ALL handlers (including async).
+     */
+    emitAndWait<T>(event: T): Promise<void>;
+    /**
+     * Emit multiple events in sequence.
+     */
+    emitMany<T>(events: Array<T>): Promise<void>;
+    /**
+     * Check if there are any handlers for an event type.
+     */
+    hasHandlers<T>(eventClass: EventClass<T>): boolean;
+    /**
+     * Get the number of handlers for an event type.
+     */
+    handlerCount<T>(eventClass: EventClass<T>): number;
+    /**
+     * Execute a single handler.
+     */
+    private executeHandler;
+    /**
+     * Evaluate a condition.
+     */
+    private evaluateCondition;
+    /**
+     * Execute a function with timeout.
+     */
+    private executeWithTimeout;
+    /**
+     * Calculate backoff delay.
+     */
+    private calculateBackoffDelay;
+    /**
+     * Sleep for a duration.
+     */
+    private sleep;
+    /**
+     * Handle an error.
+     */
+    private handleError;
+    /**
+     * Format results for recording.
+     */
+    private formatResultsForRecording;
+}
+/**
+ * Create a standalone event emitter (for testing).
+ */
+export declare function createEventEmitter(registry: EventRegistry, container: Container, recorder?: EventRecorder, flowTracker?: EventFlowTracker): EventEmitter;

@@ -1,0 +1,207 @@
+"use strict";
+/**
+ * Event Registry
+ *
+ * @module event
+ *
+ * Central registry for event handlers with auto-discovery support.
+ */
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.EventRegistry = void 0;
+exports.createEventRegistry = createEventRegistry;
+const inversify_js_1 = require("../di/inversify.js");
+const container_introspection_js_1 = require("../di/container-introspection.js");
+const event_decorators_js_1 = require("./event-decorators.js");
+/**
+ * Event registry implementation.
+ *
+ * Manages registration and discovery of event handlers.
+ *
+ * NOTE: This class uses @injectable() instead of @provide() because
+ * it must be registered as a Singleton by the application to ensure
+ * all components share the same registry instance. The @provide decorator
+ * would auto-register it with a different scope, causing multiple instances.
+ */
+let EventRegistry = class EventRegistry {
+    constructor() {
+        /**
+         * Map of event class to handlers.
+         */
+        this.handlers = new Map();
+        /**
+         * Set of all registered handler classes.
+         */
+        this.handlerClasses = new Set();
+    }
+    /**
+     * Register a handler for an event.
+     */
+    register(eventClass, handlerClass, options = {}) {
+        if (!this.handlers.has(eventClass)) {
+            this.handlers.set(eventClass, []);
+        }
+        // Check if already registered
+        const existing = this.handlers.get(eventClass);
+        if (existing.some((h) => h.handlerClass === handlerClass)) {
+            return; // Already registered
+        }
+        // Get condition from decorator if present
+        const condition = (0, event_decorators_js_1.getEventCondition)(handlerClass);
+        // Merge options with decorator options
+        const decoratorOptions = (0, event_decorators_js_1.getEventOptions)(handlerClass) || {};
+        const mergedOptions = {
+            priority: 100,
+            async: false,
+            retry: 0,
+            timeout: 30000,
+            retryDelay: 1000,
+            backoff: "fixed",
+            ...decoratorOptions,
+            ...options,
+        };
+        const handler = {
+            handlerClass,
+            eventClass,
+            options: mergedOptions,
+            condition,
+        };
+        existing.push(handler);
+        this.handlerClasses.add(handlerClass);
+        // Sort by priority (lower = higher priority)
+        existing.sort((a, b) => (a.options.priority || 100) - (b.options.priority || 100));
+    }
+    /**
+     * Register a handler for multiple events.
+     */
+    registerMultiple(eventClasses, handlerClass, options = {}) {
+        for (const eventClass of eventClasses) {
+            this.register(eventClass, handlerClass, options);
+        }
+        // Store the event classes array on the first handler entry
+        if (eventClasses.length > 0) {
+            const handlers = this.handlers.get(eventClasses[0]);
+            if (handlers) {
+                const handler = handlers.find((h) => h.handlerClass === handlerClass);
+                if (handler) {
+                    handler.eventClasses = eventClasses;
+                }
+            }
+        }
+    }
+    /**
+     * Get all handlers for an event class.
+     */
+    getHandlers(eventClass) {
+        return (this.handlers.get(eventClass) || []);
+    }
+    /**
+     * Get all registered handlers.
+     */
+    getAllHandlers() {
+        const all = [];
+        for (const handlers of this.handlers.values()) {
+            all.push(...handlers);
+        }
+        return all;
+    }
+    /**
+     * Check if a handler is registered.
+     */
+    hasHandler(eventClass, handlerClass) {
+        const handlers = this.handlers.get(eventClass);
+        return handlers?.some((h) => h.handlerClass === handlerClass) || false;
+    }
+    /**
+     * Unregister a handler.
+     */
+    unregister(eventClass, handlerClass) {
+        const handlers = this.handlers.get(eventClass);
+        if (handlers) {
+            const index = handlers.findIndex((h) => h.handlerClass === handlerClass);
+            if (index !== -1) {
+                handlers.splice(index, 1);
+                this.handlerClasses.delete(handlerClass);
+            }
+        }
+    }
+    /**
+     * Clear all handlers.
+     */
+    clear() {
+        this.handlers.clear();
+        this.handlerClasses.clear();
+    }
+    /**
+     * Auto-discover and register handlers from container.
+     *
+     * This scans all bound services in the container and registers
+     * any that are decorated with @OnEvent or @OnEvents.
+     */
+    discoverHandlers(container) {
+        let discovered = 0;
+        (0, container_introspection_js_1.forEachBinding)(container, (binding) => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const target = binding.implementationType;
+            if (!target || typeof target !== "function") {
+                return;
+            }
+            if (!(0, event_decorators_js_1.isEventHandler)(target)) {
+                return;
+            }
+            const eventClasses = (0, event_decorators_js_1.getEventClasses)(target);
+            const eventClass = (0, event_decorators_js_1.getEventClass)(target);
+            if (eventClasses && eventClasses.length > 0) {
+                this.registerMultiple(eventClasses, target, (0, event_decorators_js_1.getEventOptions)(target) || {});
+                discovered++;
+            }
+            else if (eventClass) {
+                this.register(eventClass, target, (0, event_decorators_js_1.getEventOptions)(target) || {});
+                discovered++;
+            }
+        });
+        return discovered;
+    }
+    /**
+     * Get handler classes for dependency resolution.
+     */
+    getHandlerClasses() {
+        return Array.from(this.handlerClasses);
+    }
+    /**
+     * Get all registered event classes.
+     */
+    getEventClasses() {
+        return Array.from(this.handlers.keys());
+    }
+    /**
+     * Get statistics about registered handlers.
+     */
+    getStatistics() {
+        const handlersPerEvent = {};
+        for (const [eventClass, handlers] of this.handlers.entries()) {
+            const name = eventClass.name || "UnknownEvent";
+            handlersPerEvent[name] = handlers.length;
+        }
+        return {
+            totalHandlers: this.handlerClasses.size,
+            totalEvents: this.handlers.size,
+            handlersPerEvent,
+        };
+    }
+};
+exports.EventRegistry = EventRegistry;
+exports.EventRegistry = EventRegistry = __decorate([
+    (0, inversify_js_1.injectable)()
+], EventRegistry);
+/**
+ * Create a standalone event registry (for testing).
+ */
+function createEventRegistry() {
+    return new EventRegistry();
+}

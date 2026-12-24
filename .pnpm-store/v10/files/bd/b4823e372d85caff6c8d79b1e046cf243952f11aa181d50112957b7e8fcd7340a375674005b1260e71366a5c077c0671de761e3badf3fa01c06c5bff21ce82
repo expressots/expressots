@@ -1,0 +1,12 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.GUARD_METADATA_KEY = void 0;
+/**
+ * Metadata keys for guard system
+ * These are used by the guard decorators and registry
+ */
+exports.GUARD_METADATA_KEY = {
+    guard: "expressots:guard",
+    controllerGuards: "expressots:controller-guards",
+    methodGuards: "expressots:method-guards",
+};

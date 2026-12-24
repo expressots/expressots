@@ -1,0 +1,405 @@
+/**
+ * Schema Decorators for ExpressoTS In-Memory Database
+ *
+ * Decorators for defining entity schemas, indexes, relations,
+ * and other metadata for the in-memory database.
+ *
+ * @module db-in-memory/schema
+ */
+import "reflect-metadata";
+// ═══════════════════════════════════════════════════════════════════════════
+// METADATA KEYS
+// ═══════════════════════════════════════════════════════════════════════════
+export const DB_METADATA_KEYS = {
+    entity: "expressots:db:entity",
+    primaryKey: "expressots:db:primaryKey",
+    index: "expressots:db:index",
+    unique: "expressots:db:unique",
+    autoGenerate: "expressots:db:autoGenerate",
+    timestamps: "expressots:db:timestamps",
+    softDelete: "expressots:db:softDelete",
+    default: "expressots:db:default",
+    relation: "expressots:db:relation",
+    nullable: "expressots:db:nullable",
+};
+/**
+ * Marks a class as a database entity.
+ *
+ * @param options - Entity configuration options
+ * @returns Class decorator
+ *
+ * @example
+ * ```typescript
+ * @Entity({ name: "users", timestamps: true })
+ * class User {
+ *   @PrimaryKey()
+ *   @AutoGenerate("uuid")
+ *   id!: string;
+ *
+ *   @Index()
+ *   @Unique()
+ *   email!: string;
+ *
+ *   name!: string;
+ * }
+ * ```
+ * @public API
+ */
+export function Entity(options = {}) {
+    return function (target) {
+        const opts = typeof options === "string" ? { name: options } : options;
+        const metadata = {
+            name: opts.name || target.name.toLowerCase(),
+            validate: opts.validate ?? false,
+            softDelete: opts.softDelete ?? false,
+            timestamps: opts.timestamps ?? true,
+            target: target,
+        };
+        Reflect.defineMetadata(DB_METADATA_KEYS.entity, metadata, target);
+        // Register with schema registry
+        SchemaRegistry.register(target, metadata);
+    };
+}
+// ═══════════════════════════════════════════════════════════════════════════
+// FIELD DECORATORS
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * Marks a field as the primary key.
+ *
+ * @example
+ * ```typescript
+ * @PrimaryKey()
+ * id!: string;
+ * ```
+ * @public API
+ */
+export function PrimaryKey() {
+    return function (target, propertyKey) {
+        const existing = Reflect.getMetadata(DB_METADATA_KEYS.primaryKey, target.constructor) ||
+            [];
+        existing.push(propertyKey);
+        Reflect.defineMetadata(DB_METADATA_KEYS.primaryKey, existing, target.constructor);
+    };
+}
+/**
+ * Marks a field for auto-generation.
+ *
+ * @param strategy - The generation strategy (uuid, cuid, increment, ulid)
+ *
+ * @example
+ * ```typescript
+ * @AutoGenerate("uuid")
+ * id!: string;
+ * ```
+ * @public API
+ */
+export function AutoGenerate(strategy) {
+    return function (target, propertyKey) {
+        const existing = Reflect.getMetadata(DB_METADATA_KEYS.autoGenerate, target.constructor) ||
+            {};
+        existing[propertyKey] = strategy;
+        Reflect.defineMetadata(DB_METADATA_KEYS.autoGenerate, existing, target.constructor);
+    };
+}
+/**
+ * Marks a field as indexed for faster lookups.
+ *
+ * @param options - Index configuration
+ *
+ * @example
+ * ```typescript
+ * @Index()
+ * email!: string;
+ *
+ * @Index({ composite: ["firstName", "lastName"] })
+ * firstName!: string;
+ * ```
+ * @public API
+ */
+export function Index(options = {}) {
+    return function (target, propertyKey) {
+        const existing = Reflect.getMetadata(DB_METADATA_KEYS.index, target.constructor) || [];
+        existing.push({
+            field: propertyKey,
+            name: options.name || `idx_${String(propertyKey)}`,
+            composite: options.composite,
+        });
+        Reflect.defineMetadata(DB_METADATA_KEYS.index, existing, target.constructor);
+    };
+}
+/**
+ * Marks a field as unique.
+ *
+ * @example
+ * ```typescript
+ * @Unique()
+ * email!: string;
+ * ```
+ * @public API
+ */
+export function Unique() {
+    return function (target, propertyKey) {
+        const existing = Reflect.getMetadata(DB_METADATA_KEYS.unique, target.constructor) || [];
+        existing.push(propertyKey);
+        Reflect.defineMetadata(DB_METADATA_KEYS.unique, existing, target.constructor);
+    };
+}
+/**
+ * Marks a field as nullable.
+ *
+ * @example
+ * ```typescript
+ * @Nullable()
+ * middleName?: string;
+ * ```
+ * @public API
+ */
+export function Nullable() {
+    return function (target, propertyKey) {
+        const existing = Reflect.getMetadata(DB_METADATA_KEYS.nullable, target.constructor) || [];
+        existing.push(propertyKey);
+        Reflect.defineMetadata(DB_METADATA_KEYS.nullable, existing, target.constructor);
+    };
+}
+/**
+ * Sets a default value for a field.
+ *
+ * @param value - Default value or factory function
+ *
+ * @example
+ * ```typescript
+ * @Default(true)
+ * isActive!: boolean;
+ *
+ * @Default(() => new Date())
+ * createdAt!: Date;
+ * ```
+ * @public API
+ */
+export function Default(value) {
+    return function (target, propertyKey) {
+        const existing = Reflect.getMetadata(DB_METADATA_KEYS.default, target.constructor) || {};
+        existing[propertyKey] = value;
+        Reflect.defineMetadata(DB_METADATA_KEYS.default, existing, target.constructor);
+    };
+}
+/**
+ * Defines a one-to-many relation.
+ *
+ * @param target - Factory function returning the related entity class
+ * @param foreignKey - The foreign key field on the related entity
+ *
+ * @example
+ * ```typescript
+ * @HasMany(() => Post, "authorId")
+ * posts?: Post[];
+ * ```
+ * @public API
+ */
+export function HasMany(target, foreignKey) {
+    return function (targetObj, propertyKey) {
+        addRelationMetadata(targetObj, propertyKey, {
+            type: "hasMany",
+            target,
+            foreignKey,
+            field: propertyKey,
+        });
+    };
+}
+/**
+ * Defines a one-to-one relation.
+ *
+ * @param target - Factory function returning the related entity class
+ * @param foreignKey - The foreign key field
+ *
+ * @example
+ * ```typescript
+ * @HasOne(() => Profile, "userId")
+ * profile?: Profile;
+ * ```
+ * @public API
+ */
+export function HasOne(target, foreignKey) {
+    return function (targetObj, propertyKey) {
+        addRelationMetadata(targetObj, propertyKey, {
+            type: "hasOne",
+            target,
+            foreignKey,
+            field: propertyKey,
+        });
+    };
+}
+/**
+ * Defines a belongs-to relation (inverse of HasMany/HasOne).
+ *
+ * @param target - Factory function returning the related entity class
+ * @param foreignKey - The foreign key field on this entity
+ *
+ * @example
+ * ```typescript
+ * @BelongsTo(() => User, "authorId")
+ * author?: User;
+ *
+ * authorId!: string;
+ * ```
+ * @public API
+ */
+export function BelongsTo(target, foreignKey) {
+    return function (targetObj, propertyKey) {
+        addRelationMetadata(targetObj, propertyKey, {
+            type: "belongsTo",
+            target,
+            foreignKey,
+            field: propertyKey,
+        });
+    };
+}
+/**
+ * Defines a many-to-many relation.
+ *
+ * @param target - Factory function returning the related entity class
+ * @param through - The join table/collection name
+ *
+ * @example
+ * ```typescript
+ * @ManyToMany(() => Tag, "post_tags")
+ * tags?: Tag[];
+ * ```
+ * @public API
+ */
+export function ManyToMany(target, through) {
+    return function (targetObj, propertyKey) {
+        addRelationMetadata(targetObj, propertyKey, {
+            type: "manyToMany",
+            target,
+            foreignKey: "",
+            field: propertyKey,
+            through,
+        });
+    };
+}
+/**
+ * Helper to add relation metadata.
+ * @internal
+ */
+function addRelationMetadata(target, propertyKey, metadata) {
+    const existing = Reflect.getMetadata(DB_METADATA_KEYS.relation, target.constructor) || [];
+    existing.push(metadata);
+    Reflect.defineMetadata(DB_METADATA_KEYS.relation, existing, target.constructor);
+}
+// ═══════════════════════════════════════════════════════════════════════════
+// SCHEMA REGISTRY
+// ═══════════════════════════════════════════════════════════════════════════
+/**
+ * Schema Registry for storing and retrieving entity metadata.
+ * @public API
+ */
+export class SchemaRegistry {
+    static entities = new Map();
+    static entityByName = new Map();
+    /**
+     * Register an entity with the schema registry.
+     * @internal
+     */
+    static register(target, metadata) {
+        this.entities.set(target, metadata);
+        this.entityByName.set(metadata.name, target);
+    }
+    /**
+     * Get entity metadata by class.
+     * @param target - Entity class
+     * @returns Entity metadata or undefined
+     * @public API
+     */
+    static getMetadata(target) {
+        return this.entities.get(target);
+    }
+    /**
+     * Get entity class by name.
+     * @param name - Entity name
+     * @returns Entity class or undefined
+     * @public API
+     */
+    static getByName(name) {
+        return this.entityByName.get(name);
+    }
+    /**
+     * Get all registered entities.
+     * @returns Array of entity metadata
+     * @public API
+     */
+    static getAll() {
+        return Array.from(this.entities.values());
+    }
+    /**
+     * Get index metadata for an entity.
+     * @param target - Entity class
+     * @returns Array of index metadata
+     * @public API
+     */
+    static getIndexes(target) {
+        return Reflect.getMetadata(DB_METADATA_KEYS.index, target) || [];
+    }
+    /**
+     * Get unique field metadata for an entity.
+     * @param target - Entity class
+     * @returns Array of unique field names
+     * @public API
+     */
+    static getUniqueFields(target) {
+        return Reflect.getMetadata(DB_METADATA_KEYS.unique, target) || [];
+    }
+    /**
+     * Get auto-generate metadata for an entity.
+     * @param target - Entity class
+     * @returns Object mapping field names to generation strategies
+     * @public API
+     */
+    static getAutoGenerateFields(target) {
+        return Reflect.getMetadata(DB_METADATA_KEYS.autoGenerate, target) || {};
+    }
+    /**
+     * Get default values for an entity.
+     * @param target - Entity class
+     * @returns Object mapping field names to default values/factories
+     * @public API
+     */
+    static getDefaults(target) {
+        return Reflect.getMetadata(DB_METADATA_KEYS.default, target) || {};
+    }
+    /**
+     * Get relation metadata for an entity.
+     * @param target - Entity class
+     * @returns Array of relation metadata
+     * @public API
+     */
+    static getRelations(target) {
+        return Reflect.getMetadata(DB_METADATA_KEYS.relation, target) || [];
+    }
+    /**
+     * Get primary key field names for an entity.
+     * @param target - Entity class
+     * @returns Array of primary key field names
+     * @public API
+     */
+    static getPrimaryKeys(target) {
+        return Reflect.getMetadata(DB_METADATA_KEYS.primaryKey, target) || [];
+    }
+    /**
+     * Get nullable field names for an entity.
+     * @param target - Entity class
+     * @returns Array of nullable field names
+     * @public API
+     */
+    static getNullableFields(target) {
+        return Reflect.getMetadata(DB_METADATA_KEYS.nullable, target) || [];
+    }
+    /**
+     * Clear all registered entities (useful for testing).
+     * @public API
+     */
+    static clear() {
+        this.entities.clear();
+        this.entityByName.clear();
+    }
+}

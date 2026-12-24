@@ -1,0 +1,91 @@
+/**
+ * Registry for managing custom scope stores in dependency injection.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept scope-management
+ * @difficulty advanced
+ *
+ * @summary Quick Start
+ * Manages custom scope stores for multi-tenant or transaction-scoped services.
+ * Typically used internally by the framework.
+ *
+ * @example
+ * ```typescript
+ * const registry = new ScopeRegistry();
+ * const tenantScope = registry.getScopeStore("tenant");
+ * tenantScope.set(bindingId, instance);
+ * ```
+ *
+ * @layer internal
+ * @audience framework-developers
+ *
+ * **Internal Architecture**
+ *
+ * ScopeRegistry maintains separate stores for each custom scope:
+ * - Each scope has its own Map of binding IDs to instances
+ * - Instances are cached per scope value
+ * - Used by InversifyJS container for custom scope resolution
+ *
+ * **Use Cases**
+ * - Multi-tenant applications (tenant scope)
+ * - Transaction management (transaction scope)
+ * - Workflow orchestration (workflow scope)
+ *
+ * @see {@link provideInScope} for registering services with custom scopes
+ *
+ * @public API
+ */
+export declare class ScopeRegistry {
+    private stores;
+    /**
+     * Get or create a scope store for the given scope name.
+     *
+     * @layer public
+     * @audience application-developers
+     *
+     * @param scopeName - The name of the custom scope (e.g., "tenant", "transaction")
+     * @returns The scope store Map for the given scope name
+     *
+     * @example
+     * ```typescript
+     * const registry = new ScopeRegistry();
+     * const tenantScope = registry.getScopeStore("tenant");
+     * // Use tenantScope to store/retrieve instances
+     * ```
+     *
+     * @public API
+     */
+    getScopeStore(scopeName: string): Map<number, unknown>;
+    /**
+     * Check if a scope store exists for the given scope name.
+     * @param scopeName - The name of the custom scope
+     * @returns True if the scope store exists, false otherwise
+     */
+    hasScope(scopeName: string): boolean;
+    /**
+     * Clear all instances from a specific scope store.
+     * @param scopeName - The name of the custom scope to clear
+     */
+    clearScope(scopeName: string): void;
+    /**
+     * Remove a scope store entirely.
+     * @param scopeName - The name of the custom scope to remove
+     */
+    removeScope(scopeName: string): void;
+    /**
+     * Clear all scope stores.
+     */
+    clearAll(): void;
+    /**
+     * Get all registered scope names.
+     * @returns Array of scope names
+     */
+    getScopeNames(): Array<string>;
+}
+/**
+ * Global scope registry instance.
+ * This is used by the container to manage custom scopes.
+ * @internal
+ */
+export declare const globalScopeRegistry: ScopeRegistry;

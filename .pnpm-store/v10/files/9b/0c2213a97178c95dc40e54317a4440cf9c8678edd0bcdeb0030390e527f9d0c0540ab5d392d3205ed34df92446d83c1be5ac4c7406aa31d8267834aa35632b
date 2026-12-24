@@ -1,0 +1,12 @@
+// src/semconv.ts
+/**
+* The name of the runtime of this process.
+*
+* @example OpenJDK Runtime Environment
+*
+* @experimental This attribute is experimental and is subject to breaking changes in minor releases of `@opentelemetry/semantic-conventions`.
+*/
+const ATTR_PROCESS_RUNTIME_NAME = "process.runtime.name";
+export { ATTR_PROCESS_RUNTIME_NAME };
+
+//# sourceMappingURL=semconv.mjs.map

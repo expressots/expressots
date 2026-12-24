@@ -1,0 +1,74 @@
+import { ILogTransport } from "./transport.interface.js";
+import { LogEntry } from "../utils/log-entry.js";
+import { LogLevel } from "../utils/log-levels.js";
+/**
+ * HTTP transport options.
+ * @public API
+ */
+export interface HttpTransportOptions {
+    /** HTTP endpoint URL to send logs to */
+    endpoint: string;
+    /** Minimum log level */
+    level?: LogLevel;
+    /** Whether transport is enabled */
+    enabled?: boolean;
+    /** Number of logs to batch before sending (default: 10) */
+    batchSize?: number;
+    /** Maximum time to wait before flushing batch in milliseconds (default: 5000) */
+    flushInterval?: number;
+    /** Maximum number of retries on failure (default: 3) */
+    maxRetries?: number;
+    /** Delay between retries in milliseconds (default: 1000) */
+    retryDelay?: number;
+    /** Custom headers to include in requests */
+    headers?: Record<string, string>;
+    /** HTTP method to use (default: POST) */
+    method?: "POST" | "PUT" | "PATCH";
+    /** Timeout for HTTP requests in milliseconds (default: 10000) */
+    timeout?: number;
+}
+/**
+ * HTTP transport for sending logs to remote endpoints with batching and retry.
+ * @public API
+ */
+export declare class HttpTransport implements ILogTransport {
+    readonly name = "Http";
+    level: LogLevel;
+    enabled: boolean;
+    private readonly endpoint;
+    private readonly batchSize;
+    private readonly flushInterval;
+    private readonly maxRetries;
+    private readonly retryDelay;
+    private readonly headers;
+    private readonly method;
+    private readonly timeout;
+    private buffer;
+    private flushTimer;
+    private isFlushing;
+    constructor(options: HttpTransportOptions);
+    /**
+     * Create an HTTP transport with default settings.
+     * @param endpoint - HTTP endpoint URL
+     * @param options - Additional options
+     * @returns HttpTransport instance
+     * @public API
+     */
+    static create(endpoint: string, options?: Omit<HttpTransportOptions, "endpoint">): HttpTransport;
+    /**
+     * Create an HTTP transport with batching enabled.
+     * @param endpoint - HTTP endpoint URL
+     * @param batchSize - Number of logs per batch
+     * @param options - Additional options
+     * @returns HttpTransport instance
+     * @public API
+     */
+    static withBatching(endpoint: string, batchSize?: number, options?: Omit<HttpTransportOptions, "endpoint" | "batchSize">): HttpTransport;
+    log(entry: LogEntry): Promise<void>;
+    flush(): Promise<void>;
+    close(): Promise<void>;
+    private scheduleFlush;
+    private cancelFlushTimer;
+    private sendBatch;
+    private delay;
+}

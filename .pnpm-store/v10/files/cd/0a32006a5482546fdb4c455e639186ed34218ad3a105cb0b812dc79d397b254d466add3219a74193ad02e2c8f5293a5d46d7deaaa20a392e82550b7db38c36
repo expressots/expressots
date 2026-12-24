@@ -1,0 +1,35 @@
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.NotFoundFilter = void 0;
+const status_code_js_1 = require("../status-code.js");
+const base_exception_filter_js_1 = require("../base-exception-filter.js");
+const exception_filter_decorators_js_1 = require("../exception-filter-decorators.js");
+const not_found_error_js_1 = require("../not-found.error.js");
+/**
+ * Built-in exception filter for NotFoundError instances.
+ * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [NotFoundFilter] })`.
+ */
+let NotFoundFilter = class NotFoundFilter extends base_exception_filter_js_1.BaseExceptionFilter {
+    catch(exception, context) {
+        this.logError(exception, context);
+        const response = {
+            type: "https://expressots.dev/errors/not-found",
+            title: exception.message || "Resource not found",
+            status: status_code_js_1.StatusCode.NotFound,
+            instance: context.request.path,
+            timestamp: new Date().toISOString(),
+            ...(exception.details && { detail: exception.details }),
+        };
+        this.sendErrorResponse(context, status_code_js_1.StatusCode.NotFound, response);
+    }
+};
+exports.NotFoundFilter = NotFoundFilter;
+exports.NotFoundFilter = NotFoundFilter = __decorate([
+    (0, exception_filter_decorators_js_1.Catch)(not_found_error_js_1.NotFoundError)
+], NotFoundFilter);
