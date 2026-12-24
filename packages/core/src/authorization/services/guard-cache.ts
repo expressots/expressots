@@ -4,7 +4,7 @@ import type { IGuardCache } from "./guard-cache.interface.js";
 
 /**
  * Implementation of guard result caching
- * Caches results per scope (request, tenant, etc.)
+ * Caches results per scope, which is one request's alone
  * Note: This is bound manually in setupAuthorization() to allow user overrides
  */
 @injectable()

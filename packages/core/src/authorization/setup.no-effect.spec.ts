@@ -56,7 +56,8 @@ describe("setupAuthorization() with options that have no effect", () => {
       "hasPermission()",
       "cacheable: true",
       "IScopeExtractor",
-      "set priority",
+      "@Guard() of a guard you pass as a class",
+      "as a property of one you pass as an instance",
     ])
       expect(logged[0][0]).toContain(instead);
   });
