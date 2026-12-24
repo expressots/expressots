@@ -103,7 +103,9 @@ After `expressots upgrade --write` has moved some modules, v4's application answ
 behind v5's. `expressots check` then checks both halves in one run: v5's from
 `src/app.ts`, and v4's from `src/main.ts`, which stops where it calls
 `getRequestListener()`, before a port opens. A `main.ts` without that call is not
-run, and `check` says that the v4 half is not covered.
+run, and `check` says that the v4 half is not covered. One that has the call and does
+not get to it in the check run, since it stands under a condition, fails the v4 half:
+call `getRequestListener()` in every run.
 
 The exit code is 1 if either half fails, and the message says which one. With
 `--json`, `ok` is both, the counts are v5's, `v4` has v4's own (`ok`, `controllers`,
@@ -370,7 +372,13 @@ What the code becomes:
   asks only whether there is a caller. A question you move into `getUser()` belongs in
   `authenticate()` too, as does the look at the id: `upgrade` cannot check that. A guard
   that reads the caller and does not ask refuses an anonymous one first, with 401. An
-  interceptor class moves if it returns what `next.handle()` gives.
+  interceptor class moves if it calls `next.handle()` once and returns what it gives.
+  v5 gives it the handler's errors, which v4 never did, so a `catch` around the call
+  must end in `throw error`; it is named, since its code now runs for those too.
+- Interceptors keep v4's order. v4 counts `@Interceptor({ priority })` only where the
+  project calls `setupInterceptorsForExpress()`, and a `priority` field always. Where the
+  code does not say whether the call runs, and the order depends on it,
+  `express-interceptor` blocks and gives both orders.
 - An application with an authenticator denies by default, with
   `guards: [requireAuth()]`, and each route v4 left open says `public: true`.
 - `package.json` gets `@expressots/micro` and loses the Express packages nothing
@@ -453,7 +461,9 @@ More that v5 would do without a word is named:
 - `auth-provider` quotes an `isAuthenticated()` that asks more than who the caller is,
   and an `isInRole()` that is more than a look in the list of roles. v5 calls neither:
   whom your `Authenticator` returns is signed in, with the roles it returns. For a
-  suspended caller return `undefined`; no roles would still sign them in.
+  suspended caller return `undefined`; no roles would still sign them in. Where
+  `isAuthenticated()` only looks at who the caller is, it reminds you once that
+  `authenticate()` returns `undefined` for every caller it answered no for.
 - `auth-provider` also names a `getUser()` that throws or answers itself, with the open
   routes: v4 refused that caller there too, and v5 asks nobody on a route with
   `public: true`. What must be refused on such a route goes in its own
