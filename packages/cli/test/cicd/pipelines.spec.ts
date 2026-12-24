@@ -59,7 +59,7 @@ beforeEach(() => {
 	previous = process.cwd();
 	root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ex-cli-pipe-")));
 	process.chdir(root);
-	fs.writeFileSync("package.json", '{ "name": "app" }');
+	fs.writeFileSync("package.json", '{ "name": "app", "scripts": { "test": "jest" } }');
 	output = "";
 	const keep = (text: unknown) => {
 		output += `${text}\n`;
@@ -122,7 +122,7 @@ const images = (): string[] =>
 			...fs
 				.readFileSync(name, "utf8")
 				.matchAll(
-					/(?:\bimage:(?:\s+name:)?|docker run [^\n]*:\/project"|^ +- (?=(?:docker|postgres):))\s*([^\s$'"{]+)/gm,
+					/(?:\bimage:(?:\s+name:)?|docker run [^\n]*:\/(?:project"|root\/\.cache)|^ +- (?=(?:docker|postgres):))\s*([^\s$'"{]+)/gm,
 				),
 		].map(([, image]) => image),
 	);
@@ -148,6 +148,7 @@ it.each(PLATFORMS)("runs no image of others at a tag that moves: %s", async (pla
 			gitlab: ["alpine/kubectl", "aquasec/trivy"],
 			circleci: ["alpine/kubectl", "aquasec/trivy"],
 			bitbucket: ["aquasec/trivy"],
+			azure: ["aquasec/trivy"],
 		}[platform as string] ?? [],
 	);
 });

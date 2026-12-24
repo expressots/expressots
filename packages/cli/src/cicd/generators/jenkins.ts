@@ -1,6 +1,7 @@
 import path from "path";
 import { endToEndScript } from "../end-to-end";
-import { jenkinsCredentials } from "../test-job";
+import { INFORMATIVE } from "../project-checks";
+import { jenkinsCredentials, testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -29,8 +30,7 @@ function generateJenkinsContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
-		test,
-		includeCoverage,
+		checks,
 		deployTarget,
 		branch,
 	} = options;
@@ -38,9 +38,7 @@ function generateJenkinsContent(options: GeneratorOptions): string {
 	const installCmd = getCiInstallCommand(packageManager, {
 		bootstrapBun: true,
 	});
-	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
-	const lintCmd = getRunScriptCommand(packageManager, "lint");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `// Jenkinsfile
@@ -79,23 +77,27 @@ pipeline {
             }
         }
         
-        stage('Lint') {
+${
+	checks.lint
+		? `        stage('Lint') {
             steps {
-                sh '${lintCmd}'
+                sh '${checks.lint}'
             }
         }
         
-        stage('Test') {
-${jenkinsCredentials(test?.variables)}            steps {
-                sh '${test?.known ?? ""}${testCmd}${includeCoverage ? " --coverage" : ""}'
-            }
+`
+		: ""
+}        stage('Test') {
+${jenkinsCredentials(checks.job?.variables)}            steps {
+${testSteps.jenkins(checks.tests)}            }
 `;
 
-	if (includeCoverage) {
+	if (checks.coverage) {
 		content += `            post {
                 always {
+                    // A report that is missing does not stop the pipeline.
                     publishHTML(target: [
-                        allowMissing: false,
+                        allowMissing: true,
                         alwaysLinkToLastBuild: true,
                         keepAll: true,
                         reportDir: 'coverage/lcov-report',
@@ -119,12 +121,12 @@ ${jenkinsCredentials(test?.variables)}            steps {
         stage('Security Scan') {
             steps {
                 script {
-                    // Run dependency audit
+                    // Run dependency audit. ${INFORMATIVE}
                     sh '${auditCmd} || true'
                     
-                    // Run Trivy if available
+                    // Run Trivy if available. ${INFORMATIVE}
                     sh '''
-                        if command -v trivy &> /dev/null; then
+                        if command -v trivy > /dev/null 2>&1; then
                             trivy fs --exit-code 0 --severity HIGH,CRITICAL .
                         else
                             echo "Trivy not installed, skipping filesystem scan"
