@@ -1,7 +1,8 @@
 import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { image } from "../images";
-import { testStep } from "../test-job";
+import { INFORMATIVE } from "../project-checks";
+import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -32,8 +33,7 @@ function generateGitLabContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
-		test,
-		includeCoverage,
+		checks,
 		deployTarget,
 		branch,
 	} = options;
@@ -41,9 +41,7 @@ function generateGitLabContent(options: GeneratorOptions): string {
 	const installCmd = getCiInstallCommand(packageManager, {
 		bootstrapBun: true,
 	});
-	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
-	const lintCmd = getRunScriptCommand(packageManager, "lint");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `# GitLab CI/CD Pipeline
@@ -52,8 +50,7 @@ function generateGitLabContent(options: GeneratorOptions): string {
 
 image: node:${nodeVersion}-alpine
 
-stages:
-  - lint
+stages:${checks.lint ? "\n  - lint" : ""}
   - test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? "\n  - security" : ""}${e2e ? "\n  - e2e" : ""}
   - build
   - docker${deployTarget !== "none" ? "\n  - deploy" : ""}
@@ -68,24 +65,28 @@ cache:
     - .npm/
     - node_modules/
 
-# Lint Stage
+${
+	checks.lint
+		? `# Lint Stage
 lint:
   stage: lint
   script:
     - ${installCmd}
-    - ${lintCmd}
+    - ${checks.lint}
   only:
     - ${branch}
     - merge_requests
 
-# Test Stage
+`
+		: ""
+}# Test Stage
 test:
   stage: test
   script:
     - ${installCmd}
-    - ${testStep.list("gitlab", test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
+    - ${testSteps.list("gitlab", checks.tests)}
   ${
-		includeCoverage
+		checks.coverage
 			? `coverage: '/All files[^|]*\\|[^|]*\\s+([\\d\\.]+)/'
   artifacts:
     reports:
@@ -112,6 +113,7 @@ security:
     name: ${image("aquasec/trivy")}
     entrypoint: [""]
   script:
+    # ${INFORMATIVE}
     - trivy fs --exit-code 0 --severity HIGH,CRITICAL --format json -o trivy-report.json .
   artifacts:
     reports:
@@ -128,6 +130,7 @@ security:
   image: node:${nodeVersion}
   script:
     - ${auditCmd}
+  # ${INFORMATIVE}
   allow_failure: true
   only:
     - ${branch}
