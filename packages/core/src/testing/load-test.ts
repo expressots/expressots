@@ -121,7 +121,7 @@ function calculateDistribution(times: Array<number>): ResponseTimeDistribution {
  */
 function verifyAssertions(
   assertions: LoadTestAssertions,
-  results: Partial<LoadTestResults>,
+  results: LoadTestResults,
 ): Array<{ assertion: string; expected: unknown; actual: unknown }> {
   const failures: Array<{
     assertion: string;
@@ -130,7 +130,7 @@ function verifyAssertions(
   }> = [];
 
   if (assertions.maxErrorRate !== undefined) {
-    if ((results.errorRate || 0) > assertions.maxErrorRate) {
+    if (results.errorRate > assertions.maxErrorRate) {
       failures.push({
         assertion: "maxErrorRate",
         expected: assertions.maxErrorRate,
@@ -140,7 +140,7 @@ function verifyAssertions(
   }
 
   if (assertions.minThroughput !== undefined) {
-    if ((results.throughput || 0) < assertions.minThroughput) {
+    if (results.throughput < assertions.minThroughput) {
       failures.push({
         assertion: "minThroughput",
         expected: assertions.minThroughput,
@@ -149,33 +149,19 @@ function verifyAssertions(
     }
   }
 
-  if (assertions.maxP95 !== undefined) {
-    if ((results.p95ResponseTime || 0) > assertions.maxP95) {
-      failures.push({
-        assertion: "maxP95",
-        expected: assertions.maxP95,
-        actual: results.p95ResponseTime,
-      });
-    }
-  }
-
-  if (assertions.maxP99 !== undefined) {
-    if ((results.p99ResponseTime || 0) > assertions.maxP99) {
-      failures.push({
-        assertion: "maxP99",
-        expected: assertions.maxP99,
-        actual: results.p99ResponseTime,
-      });
-    }
-  }
-
-  if (assertions.maxAverage !== undefined) {
-    if ((results.averageResponseTime || 0) > assertions.maxAverage) {
-      failures.push({
-        assertion: "maxAverage",
-        expected: assertions.maxAverage,
-        actual: results.averageResponseTime,
-      });
+  const responseTimes = [
+    ["maxP95", results.p95ResponseTime],
+    ["maxP99", results.p99ResponseTime],
+    ["maxAverage", results.averageResponseTime],
+  ] as const;
+  for (const [assertion, measured] of responseTimes) {
+    const expected = assertions[assertion];
+    if (expected === undefined) continue;
+    // Without a successful request the times are 0, but nobody measured them.
+    if (results.successfulRequests === 0) {
+      failures.push({ assertion, expected, actual: "no successful request" });
+    } else if (measured > expected) {
+      failures.push({ assertion, expected, actual: measured });
     }
   }
 
@@ -251,6 +237,8 @@ async function executeRequest(
  * Built-in load testing with percentile metrics. Every worker whose ramp-up
  * delay ends within the duration sends at least one request, and the first
  * worker always does, so a result never stands for a run without requests.
+ * Response times are those of successful requests. When none succeeded they
+ * are 0, and `maxP95`, `maxP99` and `maxAverage` fail.
  *
  * @param appOrUrl - Test app or base URL
  * @param options - Load test options
@@ -468,15 +456,19 @@ export async function loadTest(
     `   Throughput:        ${loadTestResults.throughput.toFixed(1)} req/s`,
   );
   console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
-  console.log(`   Response Times:`);
-  console.log(
-    `   ├─ Average:        ${loadTestResults.averageResponseTime.toFixed(1)}ms`,
-  );
-  console.log(`   ├─ Min:            ${minResponseTime}ms`);
-  console.log(`   ├─ Max:            ${maxResponseTime}ms`);
-  console.log(`   ├─ Median:         ${medianResponseTime}ms`);
-  console.log(`   ├─ P95:            ${p95ResponseTime}ms`);
-  console.log(`   └─ P99:            ${p99ResponseTime}ms`);
+  if (successfulRequests === 0) {
+    console.log(`   Response Times:    none, no request succeeded`);
+  } else {
+    console.log(`   Response Times:`);
+    console.log(
+      `   ├─ Average:        ${loadTestResults.averageResponseTime.toFixed(1)}ms`,
+    );
+    console.log(`   ├─ Min:            ${minResponseTime}ms`);
+    console.log(`   ├─ Max:            ${maxResponseTime}ms`);
+    console.log(`   ├─ Median:         ${medianResponseTime}ms`);
+    console.log(`   ├─ P95:            ${p95ResponseTime}ms`);
+    console.log(`   └─ P99:            ${p99ResponseTime}ms`);
+  }
   console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
 
   if (loadTestResults.failedAssertions.length > 0) {
@@ -548,7 +540,8 @@ export async function benchmark(
  *
  * @param appOrUrl - Test app or base URL
  * @param options - Stress test options
- * @returns Maximum sustainable load
+ * @returns Maximum sustainable load. `breakingPoint` is the first load that
+ * failed, or `Infinity` when every step passed
  *
  * @example
  * ```typescript
@@ -605,7 +598,7 @@ export async function stressTest(
   // A step without workers sends nothing, so it cannot pass or fail.
   let currentConcurrent = startConcurrent === 0 ? stepSize : startConcurrent;
   let lastPassingConcurrent = 0;
-  let breakingPoint = maxConcurrent;
+  let breakingPoint = Infinity;
 
   console.log(`\n🔥 Stress Test: Finding breaking point`);
   console.log(`   Start: ${currentConcurrent} concurrent`);
@@ -650,7 +643,9 @@ export async function stressTest(
   console.log(
     `   Maximum sustainable load: ${lastPassingConcurrent} concurrent`,
   );
-  console.log(`   Breaking point: ${breakingPoint} concurrent`);
+  console.log(
+    `   Breaking point: ${breakingPoint === Infinity ? "not reached" : `${breakingPoint} concurrent`}`,
+  );
 
   return {
     maxConcurrent: lastPassingConcurrent,
