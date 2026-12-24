@@ -5,6 +5,9 @@
  * calls before it listens.
  */
 
+// For `new Error(message, { cause })`, which the CommonJS build's ES2021 lacks.
+/// <reference lib="es2022.error" />
+
 import {
   adapterHooks,
   checkLimit,
@@ -30,6 +33,7 @@ import {
   type Guard,
   type GuardContext,
   type GuardInput,
+  type Identity,
   type Principal,
 } from "./auth.js";
 import { Container, scopeOf } from "./container.js";
@@ -107,6 +111,8 @@ export interface CreateAppOptions {
 export interface AppDescription {
   version: 1;
   prefix: string;
+  /** The application's `maxBodySize`, which a route's own replaces. */
+  maxBodySize?: number;
   modules: Array<{
     name: string;
     controllers: Array<string>;
@@ -144,6 +150,8 @@ export interface AppDescription {
   middleware: Array<string>;
   /** The provider named in `authenticate`, if any. */
   authenticator?: string;
+  /** What a 401 says in `WWW-Authenticate`: the authenticator's `scheme`. */
+  scheme: string;
   /** Who reacts to which event, in the order they run. */
   listeners: Array<{ event: string; listener: string; priority: number }>;
 }
@@ -167,7 +175,19 @@ export interface App<Env = unknown> {
   describe(options?: { schemas?: SchemaConverter }): AppDescription;
   /** Run the providers' `bootstrap()`, once, dependencies first. `serve()` calls it before listening. */
   start(): Promise<void>;
-  /** Run the providers' `shutdown()`, in reverse. `serve()` calls it when the server closes. */
+  /**
+   * Run the `shutdown()` of every provider the start got past, in reverse and
+   * once, however often this is called. One whose `bootstrap()` failed or never
+   * ran is left out. One that throws does not keep the others from stopping:
+   * this then rejects, naming each that failed, with the first error as `cause`.
+   *
+   * During the start, the `bootstrap()` that is running ends, no other is
+   * called, `start()` rejects, and what had started stops. (So a `bootstrap()`
+   * must not wait for this.) Before any start there is nothing to stop, and the
+   * application does not start any more. `serve()` calls this when the server
+   * closes, and `createTestApp()`, which always starts the application, at its
+   * cleanup.
+   */
   stop(): Promise<void>;
 }
 
@@ -362,7 +382,7 @@ export function createApp<Env = unknown>(
   options: CreateAppOptions = {},
 ): App<Env> {
   checkNames(options, APP_NAMES, "createApp()");
-  const { environment } = options;
+  const { environment, middleware: outer = [] } = options;
   // Modules in the order their providers are listed: imports first, each once.
   const modules: Array<ModuleRecord> = [];
   const visiting = new Set<unknown>();
@@ -634,14 +654,13 @@ export function createApp<Env = unknown>(
         },
       );
 
-  // In development, a write route nobody guards is worth a word, when the
-  // application authenticates at all: it is the mistake of adding an
-  // endpoint and forgetting who may call it.
-  if (
-    authenticator &&
-    !production &&
-    process?.env?.EXPRESSOTS_DEV_WARNINGS !== "off"
-  ) {
+  // Warnings are for development. The one about roles comes once.
+  let quiet = production || process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
+
+  // A write route nobody guards is worth a word, when the application
+  // authenticates at all: it is the mistake of adding an endpoint and
+  // forgetting who may call it.
+  if (authenticator && !quiet) {
     const open = routes
       .filter(
         ({ route, guards }) =>
@@ -662,9 +681,9 @@ export function createApp<Env = unknown>(
     ...options,
     globalPrefix: options.prefix,
   });
-  if (options.middleware?.length) router.use(...options.middleware);
+  if (outer.length > 0) router.use(...outer);
 
-  const known = new Set(container.created);
+  const known = new Set(container.singletons.values());
   for (const entry of controllers) {
     // Frozen: a handler that keeps a caller's data on the controller would
     // hand it to the next caller, so that throws instead. A freeze is one
@@ -794,17 +813,28 @@ export function createApp<Env = unknown>(
       const identify = (
         ctx: RouteContext<Env>,
         input: RouteInput,
-        identity: ReturnType<Authenticator["authenticate"]>,
+        identity: unknown,
       ): unknown => {
         if (isPending(identity))
           return Promise.resolve(identity).then((found) =>
             identify(ctx, input, found),
           );
         // Only an object says who is calling: `true` or a string is no caller.
-        const principal =
-          identity && typeof identity === "object"
-            ? new CallerPrincipal(identity)
-            : undefined;
+        let principal: Principal | undefined;
+        if (identity && typeof identity === "object") {
+          principal = new CallerPrincipal(identity as Identity);
+          if (
+            !quiet &&
+            (identity as Identity).roles &&
+            (identity as Identity).roles !== principal.roles
+          ) {
+            quiet = true;
+            console.warn(
+              `[expressots] ${nameOf(options.authenticate!)} gave roles that are no array.\n` +
+                "  Fix: return an array.",
+            );
+          }
+        }
         input.principal = principal;
         const context = {
           request: input.request,
@@ -833,11 +863,12 @@ export function createApp<Env = unknown>(
           return result;
         });
       };
-      const register = router[route.method.toLowerCase() as "get"] as (
-        path: string,
-        ...handlers: Array<unknown>
-      ) => unknown;
-      register(
+      (
+        router[route.method.toLowerCase() as "get"] as (
+          path: string,
+          ...handlers: Array<unknown>
+        ) => unknown
+      )(
         `${entry.prefix}/${route.path}`,
         ...middleware,
         Object.assign(handler, { maxBodySize }),
@@ -848,21 +879,22 @@ export function createApp<Env = unknown>(
   // The life cycle, as v4's IBootstrap and IShutdown: bootstrap() in the
   // order instances were made, which puts every dependency before what
   // needs it; shutdown() in reverse. Only what lives once per application.
-  const runHooks = async (
-    hook: "bootstrap" | "shutdown",
-    instances: ReadonlyArray<unknown>,
-  ): Promise<void> => {
-    for (const instance of instances) {
-      const method = (instance as Partial<Bootstrap & Shutdown> | null)?.[hook];
-      if (typeof method === "function") await method.call(instance);
-    }
-  };
+  const finished: Array<[Token, Partial<Shutdown> | null]> = [];
   let starting: Promise<void> | undefined;
+  let stopping: Promise<void> | undefined;
   let started = false;
   const start = (): Promise<void> =>
-    (starting ??= runHooks("bootstrap", container.created).then(() => {
+    (starting ??= (async (): Promise<void> => {
+      for (const entry of container.singletons) {
+        if (stopping) throw new Error("stop() was called.");
+        const instance = entry[1] as Partial<Bootstrap> | null;
+        if (typeof instance?.bootstrap === "function")
+          await instance.bootstrap();
+        // The last first, as stop() goes through them.
+        finished.unshift(entry as [Token, object]);
+      }
       started = true;
-    }));
+    })());
 
   // What answers once bootstrap() has failed: the application's middleware,
   // so a browser can read the answer, around a 503.
@@ -887,7 +919,7 @@ export function createApp<Env = unknown>(
                   ? `: ${error instanceof Error ? error.message : String(error)}`
                   : ". The error is in its log.";
               down = micro<Env>({ environment }).use(
-                ...(options.middleware ?? []),
+                ...outer,
                 (_request, ctx) =>
                   problem(
                     undefined,
@@ -919,6 +951,7 @@ export function createApp<Env = unknown>(
       return {
         version: 1,
         prefix: options.prefix ?? "",
+        maxBodySize: options.maxBodySize,
         modules: [...modules].map((record) => ({
           name: record.name,
           controllers: record.controllers.map(nameOf),
@@ -926,28 +959,29 @@ export function createApp<Env = unknown>(
           imports: record.imports.map(nameOf),
           source: record.source,
         })),
-        routes: routes.map(({ entry, route, path, guards, interceptors }) => ({
-          method: route.method,
-          path,
-          controller: entry.name,
-          handler: route.name,
-          status: route.options.status ?? 200,
-          validates: PART_NAMES.filter((part) => route.options[part]),
-          scope: perRequest.has(entry) ? "request" : "application",
-          guards: guards.map(nameOf),
-          interceptors: interceptors.map(nameOf),
-          public: route.options.public === true,
-          ...(schemas && {
-            schemas: Object.fromEntries(
-              PART_NAMES.filter((part) => route.options[part]).map((part) => [
-                part,
-                schemas(route.options[part]!),
-              ]),
-            ),
-          }),
-          maxBodySize: route.options.maxBodySize,
-          source: entry.source,
-        })),
+        routes: routes.map(({ entry, route, path, guards, interceptors }) => {
+          const { options: own } = route;
+          const validates = PART_NAMES.filter((part) => own[part]);
+          return {
+            method: route.method,
+            path,
+            controller: entry.name,
+            handler: route.name,
+            status: own.status ?? 200,
+            validates,
+            scope: perRequest.has(entry) ? "request" : "application",
+            guards: guards.map(nameOf),
+            interceptors: interceptors.map(nameOf),
+            public: own.public === true,
+            ...(schemas && {
+              schemas: Object.fromEntries(
+                validates.map((part) => [part, schemas(own[part]!)]),
+              ),
+            }),
+            maxBodySize: own.maxBodySize,
+            source: entry.source,
+          };
+        }),
         providers: [
           ...providers.values(),
           ...container.provided.map((record) => ({
@@ -973,16 +1007,36 @@ export function createApp<Env = unknown>(
             module: owner,
           })),
         edges: [...container.edges.values()],
-        ...(options.authenticate && {
-          authenticator: options.authenticate.name,
-        }),
+        authenticator: options.authenticate?.name,
+        scheme,
         listeners: [...listenerList],
-        middleware: (options.middleware ?? []).map(nameOf),
+        middleware: outer.map(nameOf),
       };
     },
     start,
     stop() {
-      return runHooks("shutdown", [...container.created].reverse());
+      return (stopping ??= (async (): Promise<void> => {
+        // Read a tick later: a bootstrap() that calls this may run before
+        // `starting` is set. Who called start() has its error.
+        await Promise.resolve()
+          .then(() => starting)
+          .catch(() => {});
+        const failed: Array<string> = [];
+        let cause: unknown;
+        for (const [token, instance] of finished) {
+          try {
+            if (typeof instance?.shutdown === "function")
+              await instance.shutdown();
+          } catch (error) {
+            cause ??= error;
+            failed.push(nameOf(token));
+          }
+        }
+        if (failed.length > 0)
+          throw new Error(`shutdown() failed: ${failed.join(", ")}.`, {
+            cause,
+          });
+      })());
     },
     [PARTS]: () => ({ container, createApp, root, options }),
   });

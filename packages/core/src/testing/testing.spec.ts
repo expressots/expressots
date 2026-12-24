@@ -880,6 +880,7 @@ describe("Custom Matchers", () => {
 // ============================================================================
 
 import { loadTest, benchmark, stressTest } from "./load-test";
+import { closeInProcess, openInProcess } from "./in-process";
 
 describe("Load Test Utilities", () => {
   describe("benchmark", () => {
@@ -921,6 +922,189 @@ describe("Load Test Utilities", () => {
 
       // Default iterations is 1000
       expect(callCount.value).toBe(1000);
+    });
+  });
+
+  describe("loadTest and stressTest on a process that pauses", () => {
+    let baseUrl: string;
+    let requests: number;
+    let status: number;
+    let log: jest.SpyInstance;
+
+    beforeEach(() => {
+      requests = 0;
+      status = 200;
+      baseUrl = openInProcess(() => {
+        requests++;
+        return new Response(null, { status });
+      });
+      log = jest.spyOn(console, "log").mockImplementation(() => undefined);
+      // The process pauses for 60 ms before every look at the clock.
+      let now = 0;
+      jest.spyOn(Date, "now").mockImplementation(() => (now += 60));
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      closeInProcess(baseUrl);
+    });
+
+    const run = (
+      options: Partial<Parameters<typeof loadTest>[1]> = {},
+    ): ReturnType<typeof loadTest> =>
+      loadTest(baseUrl, {
+        endpoint: "/",
+        concurrent: 5,
+        duration: "50ms",
+        warmupRequests: 0,
+        ...options,
+      });
+
+    it("sends one request per worker when the pause outlasts the duration", async () => {
+      const results = await run();
+      expect(results.totalRequests).toBe(5);
+      expect(requests).toBe(5);
+      expect(results.errorRate).toBe(0);
+    });
+
+    it("reports a failing endpoint in spite of the pause", async () => {
+      status = 500;
+      const results = await run({ assertions: { maxErrorRate: 0 } });
+      expect(results.errorRate).toBe(1);
+      expect(results.assertionsPassed).toBe(false);
+    });
+
+    it("sends nothing from a worker whose ramp-up delay ends after the duration", async () => {
+      // The delays are 0, 1, 2 and 3 ms: two of them end within 2 ms.
+      const results = await run({
+        concurrent: 4,
+        duration: "2ms",
+        rampUp: "4ms",
+      });
+      expect(results.totalRequests).toBe(2);
+    });
+
+    it("sends one request from the first worker when the duration is 0", async () => {
+      jest.spyOn(Date, "now").mockReturnValue(0);
+      const results = await run({ duration: "0s" });
+      expect(results.totalRequests).toBe(1);
+      expect(results.throughput).toBe(1000);
+    });
+
+    it.each([0, -1, 0.5, NaN])(
+      "refuses concurrent: %p, which would send nothing",
+      async (concurrent) => {
+        await expect(run({ concurrent, warmupRequests: 1 })).rejects.toThrow(
+          `loadTest() needs at least 1 concurrent worker, got ${concurrent}. Set \`concurrent\` to 1 or more.`,
+        );
+        expect(requests).toBe(0);
+        expect(log).not.toHaveBeenCalled();
+      },
+    );
+
+    const printed = (): string => log.mock.calls.flat().join("\n");
+
+    it("fails every response time assertion when no request succeeded", async () => {
+      status = 500;
+      const results = await run({
+        assertions: { maxP95: 200, maxP99: 300, maxAverage: 100 },
+      });
+      const actual = "no successful request";
+      expect(results.assertionsPassed).toBe(false);
+      expect(results.failedAssertions).toEqual([
+        { assertion: "maxP95", expected: 200, actual },
+        { assertion: "maxP99", expected: 300, actual },
+        { assertion: "maxAverage", expected: 100, actual },
+      ]);
+      expect(printed()).toContain("maxP95: expected 200, got no successful");
+      expect(printed()).toContain("Response Times:    none, no request");
+      expect(printed()).not.toMatch(/\b0(\.0)?ms/);
+    });
+
+    it("compares the response times when one request succeeded", async () => {
+      let answered = 0;
+      const mixed = openInProcess(
+        () => new Response(null, { status: answered++ ? 500 : 200 }),
+      );
+      const results = await loadTest(mixed, {
+        endpoint: "/",
+        concurrent: 2,
+        duration: "50ms",
+        warmupRequests: 0,
+        assertions: { maxP95: 1000, maxP99: 1, maxAverage: 1000 },
+      });
+      closeInProcess(mixed);
+      expect(results.successfulRequests).toBe(1);
+      expect(results.failedAssertions).toEqual([
+        { assertion: "maxP99", expected: 1, actual: results.p99ResponseTime },
+      ]);
+      expect(printed()).toContain(`P95:            ${results.p95ResponseTime}`);
+    });
+
+    it("breaks stressTest() on a response time alone when no request succeeded", async () => {
+      status = 500;
+      const result = await stressTest(baseUrl, {
+        endpoint: "/",
+        startConcurrent: 1,
+        stepSize: 1,
+        maxConcurrent: 2,
+        stepDuration: "50ms",
+        thresholds: { maxP95: 1000 },
+      });
+      expect(result.maxConcurrent).toBe(0);
+      expect(result.breakingPoint).toBe(1);
+    });
+
+    it("names no breaking point when every step of stressTest() passed", async () => {
+      const options = {
+        endpoint: "/",
+        startConcurrent: 2,
+        stepSize: 2,
+        maxConcurrent: 5,
+        stepDuration: "50ms",
+        thresholds: { maxErrorRate: 0 },
+      };
+      const passed = await stressTest(baseUrl, options);
+      expect(passed.maxConcurrent).toBe(4);
+      expect(passed.breakingPoint).toBe(Infinity);
+      expect(printed()).toContain("Breaking point: not reached");
+
+      // The last step fails: that one is a breaking point.
+      const failed = await stressTest(baseUrl, {
+        ...options,
+        maxConcurrent: 2,
+        thresholds: { minThroughput: Infinity },
+      });
+      expect(failed.breakingPoint).toBe(2);
+      expect(printed()).toContain("Breaking point: 2 concurrent");
+    });
+
+    it("finds the breaking point of a failing endpoint in stressTest()", async () => {
+      status = 500;
+      const result = await stressTest(baseUrl, {
+        endpoint: "/",
+        startConcurrent: 1,
+        stepSize: 1,
+        maxConcurrent: 3,
+        stepDuration: "50ms",
+      });
+      expect(result.maxConcurrent).toBe(0);
+      expect(result.breakingPoint).toBe(1);
+      expect(result.results).toHaveLength(1);
+      expect(result.results[0].metrics.errorRate).toBe(1);
+    });
+
+    it("starts stressTest() at the first step that sends requests", async () => {
+      const result = await stressTest(baseUrl, {
+        endpoint: "/",
+        startConcurrent: 0,
+        stepSize: 2,
+        maxConcurrent: 4,
+        stepDuration: "50ms",
+        thresholds: { maxErrorRate: 0 },
+      });
+      expect(result.results.map((step) => step.concurrent)).toEqual([2, 4]);
+      expect(result.maxConcurrent).toBe(4);
     });
   });
 });

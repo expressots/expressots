@@ -5,9 +5,15 @@ import { TargetTypeEnum } from "../constants/literal_types.js";
 import * as METADATA_KEY from "../constants/metadata_keys.js";
 import { interfaces } from "../interfaces/interfaces.js";
 import { getFunctionName } from "../utils/serialization.js";
+import {
+  getBaseClass,
+  getClassName,
+  getConstructorOwner,
+} from "./class_info.js";
 import { describeRequester } from "./describe_request.js";
 import { Metadata } from "./metadata.js";
 import { Target } from "./target.js";
+import { warnUndecoratedParameters } from "./undecorated_parameter.js";
 
 // `request` is the request that `func` is built for. Only an error reads it.
 function getDependencies(
@@ -24,15 +30,6 @@ function getDependencies(
     request,
     func,
   );
-}
-
-function getBaseClass(func: NewableFunction): NewableFunction {
-  return Object.getPrototypeOf(func.prototype).constructor;
-}
-
-// Not getFunctionName: for a class without a name it returns the source code.
-function getClassName(func: NewableFunction): string {
-  return func.name || "<anonymous>";
 }
 
 /**
@@ -118,6 +115,20 @@ function getTargets(
     constructorArgsMetadata,
     iterations,
   );
+
+  // Only then can a parameter be left out for an inherited @unmanaged().
+  if (
+    !isBaseClass &&
+    (constructorTargets.length < iterations || hasUserDeclaredUnknownInjections)
+  ) {
+    warnUndecoratedParameters(
+      metadataReader,
+      func,
+      constructorArgsMetadata,
+      constructorTargets,
+      request,
+    );
+  }
 
   // Target instances that represent properties to be injected
   const propertyTargets = getClassPropsAsTargets(
@@ -363,6 +374,58 @@ function getBaseClassDependencyCount(
   }
 }
 
+/**
+ * The error for a provider that takes fewer arguments from the container than
+ * a class it extends needs.
+ */
+function tooFewArgumentsError(
+  metadataReader: interfaces.MetadataReader,
+  provider: NewableFunction,
+  request: interfaces.Request,
+): FrameworkError {
+  // The class that getBaseClassDependencyCount() stopped at.
+  let base = provider;
+  let targets: Array<interfaces.Target>;
+  do {
+    base = getBaseClass(base);
+    targets = getTargets(
+      metadataReader,
+      getFunctionName(base),
+      base,
+      true,
+      request,
+      provider,
+    );
+  } while (targets.length === 0);
+
+  const baseName = getClassName(base);
+  const indexes = targets
+    .filter((target) => target.type === TargetTypeEnum.ConstructorArgument)
+    .map((target) => target.index);
+  const isOne = indexes.length === 1;
+  const args = `argument${isOne ? "" : "s"} ${indexes.join(", ")}`;
+
+  const owner = getConstructorOwner(provider, base);
+  const ownerName = getClassName(owner);
+  const inheritsConstructor = owner === base;
+
+  return new FrameworkError(
+    ERROR_MSGS.ARGUMENTS_LENGTH_MISMATCH(getFunctionName(provider)),
+    "EXP1002",
+    {
+      requestedBy: describeRequester(request.parentRequest, request.target),
+      why: inheritsConstructor
+        ? `${getClassName(provider)} has no constructor, so it uses the one of ${baseName}, and the container can read its parameters there only when each has a decorator.`
+        : `the container expects to fill ${args} of the ${baseName} constructor, and the constructor of ${ownerName} asks it for fewer.`,
+      fix: inheritsConstructor
+        ? `add @inject(<Type or token>) to ${args} of the ${baseName} constructor.`
+        : isOne
+          ? `add @unmanaged() to ${args} of the ${baseName} constructor, which ${ownerName} gives to super() itself.`
+          : `add @unmanaged() to each parameter of the ${baseName} constructor that ${ownerName} gives to super() itself (${args}).`,
+    },
+  );
+}
+
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 function formatTargetMetadata(targetMetadata: Array<interfaces.Metadata>) {
   // Create map from array of metadata for faster access to metadata
@@ -380,4 +443,4 @@ function formatTargetMetadata(targetMetadata: Array<interfaces.Metadata>) {
   };
 }
 
-export { getDependencies, getBaseClassDependencyCount, getFunctionName };
+export { getDependencies, getBaseClassDependencyCount, tooFewArgumentsError };

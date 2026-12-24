@@ -46,6 +46,7 @@ describe("Middleware.security() security method", () => {
       expect(middlewareResolver).toHaveBeenCalledWith("rateLimit", {
         windowMs: 60000,
         max: 100,
+        handler: expect.any(Function),
       });
       expect(middleware.getMiddlewarePipeline().length).toBe(3);
     });
@@ -61,6 +62,7 @@ describe("Middleware.security() security method", () => {
       expect(middlewareResolver).toHaveBeenCalledWith("rateLimit", {
         windowMs: 60000,
         max: 60,
+        handler: expect.any(Function),
       });
     });
 
@@ -111,6 +113,7 @@ describe("Middleware.security() security method", () => {
       expect(middlewareResolver).toHaveBeenCalledWith("rateLimit", {
         windowMs: 30000,
         max: 50,
+        handler: expect.any(Function),
       });
     });
 

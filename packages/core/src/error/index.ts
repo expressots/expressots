@@ -12,9 +12,12 @@ export {
   problemInstance,
   problemFromError,
   sendProblem,
+  sendRefusal,
+  setProblemJson,
   setRefusalHeaders,
   statusOfError,
   statusTitle,
+  wantsProblemJson,
   type ProblemOptions,
 } from "./problem.js";
 export { Report } from "./report.js";

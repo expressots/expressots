@@ -19,6 +19,10 @@ import {
   requireAuth,
   requireRoles,
   token,
+  type Authenticator,
+  type Guard,
+  type Identity,
+  type Interceptor,
   type Principal,
   type RouteOptions,
 } from "./index";
@@ -109,6 +113,59 @@ export const DataGuarded = defineController("/data-guarded", {
         // @ts-expect-error no guard: the principal may be undefined
         principal.details,
     ),
+  }),
+});
+
+// What has a `then` is awaited, so its type is enough: no Promise of this realm
+// is needed. An ORM's query is such a value.
+type Same<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+    ? true
+    : false;
+const same = <A, B>(_: Same<A, B>): void => undefined;
+declare const later: <T>(value: T) => PromiseLike<T>;
+
+export class LaterAuth implements Authenticator<Account> {
+  authenticate(): PromiseLike<Identity<Account> | undefined> {
+    return later({ details: { name: "Ada" } });
+  }
+}
+export class WrongAuth implements Authenticator<Account> {
+  // @ts-expect-error what it settles with is still checked
+  authenticate(): PromiseLike<string> {
+    return later("Ada");
+  }
+}
+export const laterGuard: Guard<Account> = {
+  name: "later",
+  check: ({ principal }) => later(principal?.details.name === "Ada"),
+};
+export class LaterInterceptor implements Interceptor {
+  intercept(_: unknown, next: () => Promise<unknown>): PromiseLike<unknown> {
+    return next();
+  }
+}
+
+@controller("/later", { interceptors: [LaterInterceptor] })
+export class Later {
+  @GET("/", { guards: [laterGuard] })
+  find({ principal }: { principal: Principal<Account> }): PromiseLike<string> {
+    return later(principal.details.name);
+  }
+}
+
+export const DataLater = defineController("/data-later", {
+  routes: (route) => ({
+    guarded: route.GET("/", { guards: [laterGuard] }, ({ principal }) => {
+      same<typeof principal, Principal<Account>>(true);
+      return later(principal.details.name);
+    }),
+    open: route.POST("/", { body: Body }, ({ principal, body }) => {
+      same<typeof principal, Principal | undefined>(true);
+      same<typeof body, { name: string }>(true);
+      // @ts-expect-error and `same` tells types apart
+      same<typeof body, { name: number }>(true);
+    }),
   }),
 });
 
