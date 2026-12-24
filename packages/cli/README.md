@@ -367,9 +367,10 @@ What the code becomes:
   `guard-status` name each answer that will differ.
 - A guard class moves if it reads only the caller and the path. In it,
   `await principal.isAuthenticated()` becomes `principal !== undefined`, if v4's method
-  asks only whether there is a caller. A guard that reads the caller and does not ask
-  refuses an anonymous one first, with 401. An interceptor class moves if it returns
-  what `next.handle()` gives.
+  asks only whether there is a caller. A question you move into `getUser()` belongs in
+  `authenticate()` too, as does the look at the id: `upgrade` cannot check that. A guard
+  that reads the caller and does not ask refuses an anonymous one first, with 401. An
+  interceptor class moves if it returns what `next.handle()` gives.
 - An application with an authenticator denies by default, with
   `guards: [requireAuth()]`, and each route v4 left open says `public: true`.
 - `package.json` gets `@expressots/micro` and loses the Express packages nothing
