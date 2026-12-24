@@ -3,14 +3,6 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
-import {
-    afterAll,
-    afterEach,
-    beforeAll,
-    describe,
-    expect,
-    it,
-} from "@jest/globals";
 import { App } from "../src/app";
 import { QueueProvider } from "../src/providers/queue/queue.provider";
 

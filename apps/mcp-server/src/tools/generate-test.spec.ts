@@ -63,7 +63,8 @@ describe("generateTest", () => {
       'it.todo("createOrder()")',
       'it.todo("listOrders()")',
     ]);
-    expect(content).toContain('from "@jest/globals"');
+    // Jest's globals: a project declares @types/jest, not @jest/globals.
+    expect(content).not.toContain("@jest/globals");
     expect(result.summary).toBe(
       "Generated unit tests for OrderService: 1 to run, 2 it.todo to write",
     );

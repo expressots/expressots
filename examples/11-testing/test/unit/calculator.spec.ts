@@ -1,4 +1,3 @@
-import { describe, expect, it } from "@jest/globals";
 import { CalculatorService } from "../../src/calculator/calculator.service";
 
 describe("CalculatorService (unit)", () => {

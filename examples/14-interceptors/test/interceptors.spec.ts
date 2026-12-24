@@ -3,7 +3,6 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "@jest/globals";
 import { App } from "../src/app";
 import { LoggingInterceptor } from "../src/interceptors/logging.interceptor";
 import { TimingInterceptor } from "../src/interceptors/timing.interceptor";
