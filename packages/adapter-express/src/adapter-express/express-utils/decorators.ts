@@ -725,19 +725,26 @@ type UploadRequest = Request & { [UPLOAD]?: UploadState };
 
 type Settle<Result> = (error: Error | null, result?: Result) => void;
 
-function logUploadFailure(
-  req: Request,
-  part: UploadPart,
-  field: string | undefined,
-  error: unknown,
-  note = "",
-): void {
-  new Logger().error(
-    // The caller may choose the field's name, line breaks included.
-    `${req.method} ${req.baseUrl}${req.path}: the ${part} failed for the file in field ${JSON.stringify(field)}${note}`,
-    "file-upload",
-    error,
-  );
+/** `what` begins with the part that failed: "the storage failed for …". */
+function logUploadFailure(req: Request, what: string, error: unknown): void {
+  new Logger().error(`${req.method} ${req.baseUrl}${req.path}: ${what}`, "file-upload", error);
+}
+
+// The caller may choose the field's name, line breaks included.
+const failedFor = (part: UploadPart, field: string | undefined): string =>
+  `the ${part} failed for the file in field ${JSON.stringify(field)}`;
+
+/** Limits by name: a later source wins, and one that is not set leaves the name as it was. */
+function mergeLimits(req: Request, ...sources: Array<unknown>): MulterLimits {
+  const limits: Record<string, unknown> = {};
+  for (const source of sources) {
+    // multer takes a function of the request too, though the types here do not.
+    const given: unknown = typeof source === "function" ? source(req) : source;
+    for (const [name, limit] of Object.entries(given ?? {})) {
+      if (limit !== undefined && limit !== null) limits[name] = limit;
+    }
+  }
+  return limits as MulterLimits;
 }
 
 /**
@@ -761,7 +768,7 @@ function settleOnce<Result>(
   const fail = (thrown: unknown): void => {
     const error = thrown || new Error(`The ${part} failed and gave no error.`);
     if (settled) {
-      logUploadFailure(req, part, file.fieldname, error, " after it had called back");
+      logUploadFailure(req, `${failedFor(part, file.fieldname)} after it had called back`, error);
       return;
     }
     (req as UploadRequest)[UPLOAD]!.failure ??= { error, part, field: file.fieldname };
@@ -881,31 +888,29 @@ function isForCaller(error: unknown, req: Request, multer: { MulterError?: unkno
  * back with. When the storage fails, or the `fileFilter` throws, the caller reads
  * a fixed sentence and the error is logged. An `AppError` always keeps its message.
  *
- * This decorator integrates with the global upload configuration
- * set via `Middleware.upload()` in app.ts. If global config exists,
- * it will be used as defaults, with local options taking precedence.
+ * The `limits` given to `Middleware.upload()` in app.ts count here too. A limit
+ * given here wins over the global one of the same name. Nothing else is taken
+ * from there: `destination` will be from 5.0 on, and until then a decorator
+ * without `dest` or `storage` keeps its files in memory (`req.file.buffer`).
  *
  * @param options - Field configuration (fieldName, maxCount, none, any)
- * @param multerOptions - Optional multer options (overrides global config)
+ * @param multerOptions - Optional multer options
  * @default { none: true }
  * @returns MethodDecorator
  *
  * @example
  * ```typescript
- * // In app.ts - configure globally (optional)
- * this.Middleware.upload({
- *   destination: './uploads',
- *   limits: { fileSize: 10 * 1024 * 1024 }
- * });
+ * // In app.ts - limits for every upload (optional)
+ * this.Middleware.upload({ limits: { fileSize: 10 * 1024 * 1024 } });
  *
- * // In controller - uses global config automatically
+ * // In controller - a file over 10 MB is answered with 400 "File too large"
  * @Post('avatar')
  * @FileUpload({ fieldName: 'avatar' })
  * uploadAvatar(req: Request) {
  *   return req.file;
  * }
  *
- * // Override global config for specific endpoint
+ * // Another limit for one endpoint
  * @Post('document')
  * @FileUpload({ fieldName: 'doc' }, { limits: { fileSize: 50 * 1024 * 1024 } })
  * uploadDocument(req: Request) {
@@ -921,50 +926,22 @@ export function FileUpload(
 ): MethodDecorator {
   const multer = packageResolver("multer");
   /* eslint-disable @typescript-eslint/no-explicit-any */
-  let upload: RequestHandler;
+  let receive: RequestHandler;
+  let build: (limits?: MulterLimits) => RequestHandler;
   let method: "single" | "array" | "fields" | "none" | "any" = "none";
+  const localLimits = multerOptions?.limits;
+  /** The global limits in `receive`. */
+  let builtWith: MulterLimits | undefined;
 
   if (multer) {
     if (options === undefined) {
       options = { none: true };
     }
 
-    // Get global upload configuration (set via Middleware.upload())
-    const globalConfig = getGlobalUploadConfig();
-
-    // Build final multer options, merging global config with local options
-    // Local options always take precedence over global config
     const finalMulterOptions: MulterOptions = {};
-
-    // Apply global config as defaults
-    if (globalConfig) {
-      if (globalConfig.destination) {
-        finalMulterOptions.dest = globalConfig.destination;
-      }
-      if (globalConfig.limits) {
-        finalMulterOptions.limits = globalConfig.limits;
-      }
-    }
-
-    // Apply local options (overrides global)
-    if (multerOptions) {
-      if (multerOptions.dest) {
-        finalMulterOptions.dest = multerOptions.dest;
-      }
-      if (multerOptions.limits) {
-        // Merge limits - local takes precedence
-        finalMulterOptions.limits = {
-          ...finalMulterOptions.limits,
-          ...multerOptions.limits,
-        };
-      }
-      if (multerOptions.storage) {
-        finalMulterOptions.storage = multerOptions.storage;
-      }
-      if (multerOptions.fileFilter) {
-        finalMulterOptions.fileFilter = multerOptions.fileFilter;
-      }
-    }
+    if (multerOptions?.dest) finalMulterOptions.dest = multerOptions.dest;
+    if (multerOptions?.storage) finalMulterOptions.storage = multerOptions.storage;
+    if (multerOptions?.fileFilter) finalMulterOptions.fileFilter = multerOptions.fileFilter;
 
     if (finalMulterOptions.fileFilter) {
       finalMulterOptions.fileFilter = watchFileFilter(finalMulterOptions.fileFilter);
@@ -979,9 +956,33 @@ export function FileUpload(
       finalMulterOptions.storage = watchStorage(storage);
     }
 
-    upload = multer(finalMulterOptions);
     method = inferMulterMethod(options);
+    build = (limits): RequestHandler =>
+      getMulterMiddleware(
+        multer(limits ? { ...finalMulterOptions, limits } : finalMulterOptions),
+        options,
+        method,
+      );
+    // Built here, so a wrong option of this decorator fails at the start.
+    receive = build(typeof localLimits === "function" ? undefined : localLimits);
   }
+
+  /**
+   * The application configures its uploads after this controller is imported, so
+   * the global limits are read at the request. multer is built again only when
+   * they are others than before.
+   */
+  const receiverFor = (req: Request): RequestHandler => {
+    const globalLimits = getGlobalUploadConfig()?.limits;
+    if (typeof globalLimits === "function" || typeof localLimits === "function") {
+      return build(mergeLimits(req, globalLimits, localLimits));
+    }
+    if (globalLimits !== builtWith) {
+      receive = build(mergeLimits(req, globalLimits, localLimits));
+      builtWith = globalLimits;
+    }
+    return receive;
+  };
 
   return function (
     target: object,
@@ -998,7 +999,22 @@ export function FileUpload(
       const res = (args.find(isResponse) as Response | undefined) ?? (req?.res as Response);
 
       return new Promise((resolve, reject) => {
-        const multerMiddleware: RequestHandler = getMulterMiddleware(upload, options, method);
+        const answer = (error: string): void => {
+          if (!res.headersSent) res.status(400).json({ error });
+          resolve(undefined);
+        };
+        let multerMiddleware = receive;
+        try {
+          if (multer) multerMiddleware = receiverFor(req);
+        } catch (error) {
+          logUploadFailure(
+            req,
+            "the limits given to Middleware.upload() or @FileUpload() cannot be used",
+            error,
+          );
+          answer(UPLOAD_FAILED);
+          return;
+        }
         const state: UploadState = ((req as UploadRequest)[UPLOAD] = {});
         const pipe = req.pipe;
         req.pipe = ((parser: Writable, pipeOptions?: { end?: boolean }) => {
@@ -1013,12 +1029,13 @@ export function FileUpload(
             if (!forCaller) {
               const { failure, storing } = state;
               const known = failure?.error === err ? failure : undefined;
-              logUploadFailure(req, known?.part ?? "storage", known?.field ?? storing, err);
+              logUploadFailure(
+                req,
+                failedFor(known?.part ?? "storage", known?.field ?? storing),
+                err,
+              );
             }
-            if (!res.headersSent) {
-              res.status(400).json({ error: forCaller ? err.message : UPLOAD_FAILED });
-            }
-            resolve(undefined);
+            answer(forCaller ? err.message : UPLOAD_FAILED);
             return;
           }
 
