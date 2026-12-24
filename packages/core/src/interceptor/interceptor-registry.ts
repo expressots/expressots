@@ -7,6 +7,11 @@ import type {
   InterceptorClass,
   InterceptorMetadata,
 } from "./interceptor.interface.js";
+import { LoggingInterceptor } from "./interceptors/logging.interceptor.js";
+import {
+  PerformanceInterceptor,
+  PerformanceInterceptorService,
+} from "./interceptors/performance.interceptor.js";
 
 /**
  * Registry for auto-discovering and resolving interceptors
@@ -123,7 +128,7 @@ export class InterceptorRegistry {
 
     // Create new instance (for interceptors not in container)
     try {
-      const instance = new interceptor();
+      const instance = this.createBuiltIn(interceptor) ?? new interceptor();
       this.interceptors.set(interceptor, instance);
       return instance;
     } catch (error) {
@@ -133,6 +138,50 @@ export class InterceptorRegistry {
       );
       throw new Error(`Cannot resolve interceptor: ${interceptor.name}`);
     }
+  }
+
+  /**
+   * A built-in the container has no binding for, with what it asks for. It is
+   * not bound: a binding of the framework's would make a later `bind()` by the
+   * application ambiguous.
+   */
+  private createBuiltIn(interceptor: unknown): IInterceptor | undefined {
+    if (
+      interceptor !== LoggingInterceptor &&
+      interceptor !== PerformanceInterceptor
+    ) {
+      return undefined;
+    }
+    const serviceId = interceptor as interfaces.ServiceIdentifier;
+    if (this.container.isBound(serviceId)) return undefined;
+
+    const logger = this.fromContainer(Logger) ?? this.logger;
+    return interceptor === LoggingInterceptor
+      ? new LoggingInterceptor(logger)
+      : new PerformanceInterceptor(
+          logger,
+          this.fromContainer(PerformanceInterceptorService) ??
+            new PerformanceInterceptorService(),
+        );
+  }
+
+  /** Undefined for what the container does not have or cannot create. */
+  private fromContainer<T>(type: interfaces.Newable<T>): T | undefined {
+    try {
+      return this.container.isBound(type)
+        ? this.container.get(type)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The instance the registry holds, without creating one.
+   * @internal
+   */
+  created(interceptor: InterceptorClass): IInterceptor | undefined {
+    return this.interceptors.get(interceptor);
   }
 
   /**

@@ -7,6 +7,7 @@ import {
   LoggingInterceptor,
   TimeoutInterceptor,
   IInterceptor,
+  startupWarning,
 } from "@expressots/core";
 
 /**
@@ -31,17 +32,26 @@ export type BuiltInInterceptor = "performance" | "logging" | "timeout";
  */
 export interface InterceptorSystemOptions {
   /**
-   * The built-in interceptors the container creates. A route runs one only if
+   * The built-in interceptors to bind and create now. A route runs one only if
    * it, or its controller, names it: `@UseInterceptors(LoggingInterceptor)`.
+   * That is enough: a route may name one that has no entry here.
    *
-   * Performance and timeout need a route without a guard. `defaultTimeout` is
-   * not used: name `new TimeoutInterceptor({ timeout: 5000 })` on the route,
-   * which needs no entry here.
+   * Performance and timeout need a route without a guard. For your own timeout,
+   * name `new TimeoutInterceptor({ timeout: 5000 })` on the route.
    */
   builtIn?: {
     performance?: boolean;
     logging?: boolean;
-    timeout?: boolean | { defaultTimeout?: number };
+    timeout?:
+      | boolean
+      | {
+          /**
+           * @deprecated Has no effect, and the start says so (EXP4017): name
+           * `new TimeoutInterceptor({ timeout: 5000 })` on the route instead.
+           * Will be removed in 5.0.
+           */
+          defaultTimeout?: number;
+        };
   };
 
   /**
@@ -163,13 +173,6 @@ export function setupInterceptorsForExpress(
     }
   }
 
-  if (config.builtIn?.timeout) {
-    if (!container.isBound(TimeoutInterceptor)) {
-      container.bind(TimeoutInterceptor).toSelf().inSingletonScope();
-      interceptorsRegistered++;
-    }
-  }
-
   // Register custom interceptors
   if (config.customInterceptors && config.customInterceptors.length > 0) {
     for (const interceptorClass of config.customInterceptors) {
@@ -191,9 +194,38 @@ export function setupInterceptorsForExpress(
     interceptorsRegistered = registry.getAll().length;
   }
 
+  const timeout = config.builtIn?.timeout;
+  if (timeout) {
+    // After initialize(), which would keep it: a rebind() by the application
+    // before the first request still counts.
+    if (!container.isBound(TimeoutInterceptor)) {
+      // Not toSelf(): the container has nothing for the options it can take.
+      container.bind(TimeoutInterceptor).toConstantValue(new TimeoutInterceptor());
+      interceptorsRegistered++;
+    }
+    if (typeof timeout === "object" && timeout.defaultTimeout !== undefined) {
+      warnOfDefaultTimeout(timeout.defaultTimeout);
+    }
+  }
+
   return {
     registry,
     executor,
     interceptorsRegistered,
   };
+}
+
+/** Say, in every environment, that `defaultTimeout` limits no route (EXP4017). */
+function warnOfDefaultTimeout(defaultTimeout: number): void {
+  startupWarning(
+    "EXP4017",
+    () => ({
+      summary: `defaultTimeout: ${defaultTimeout} in setupInterceptorsForExpress() has no effect: no route gets this limit.`,
+      details: {
+        why: "a route has a limit only if it names a TimeoutInterceptor, and nothing gives that one this number. Named as a class, it waits 30000 ms.",
+        fix: `put @UseInterceptors(new TimeoutInterceptor({ timeout: ${defaultTimeout} })) on each route without a guard that needs the limit, and remove defaultTimeout.`,
+      },
+    }),
+    "defaultTimeout",
+  );
 }

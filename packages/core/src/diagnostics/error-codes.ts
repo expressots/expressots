@@ -232,6 +232,11 @@ export const frameworkErrorCodes = {
       "authenticate() returned an error, or an object that has no details, so it does not say who is calling, and the request is refused with a 500. Throw the error, do not return it.",
     preview: true,
   },
+  EXP4017: {
+    title: "Interceptor does not run as written",
+    summary:
+      "A setting of an interceptor has no effect: defaultTimeout of setupInterceptorsForExpress(), the priority in @Interceptor(), or what the constructor of a class outside the container asks for. Or none runs: creating what runs them failed.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**
