@@ -83,6 +83,20 @@ describe("RouteRegistry", () => {
       const routes = registry.getAll();
       expect(routes).toHaveLength(1);
     });
+
+    it("should keep one route for a method in upper and in lower case", () => {
+      const registry = getRouteRegistry();
+
+      registry.register("get", "/api/users");
+      registry.register("get", "/api/users");
+      registry.register("GET", "/api/users");
+      registry.register("post", "/api/users");
+
+      expect(registry.getAll().map((route) => route.method)).toEqual([
+        "GET",
+        "POST",
+      ]);
+    });
   });
 
   describe("getAll()", () => {

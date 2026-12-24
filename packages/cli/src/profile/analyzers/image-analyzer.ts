@@ -6,8 +6,24 @@ export interface ImageAnalysis {
 	created: string;
 	os: string;
 	architecture: string;
-	vulnerabilities: Vulnerability[];
+	scan: VulnerabilityScan;
 }
+
+/**
+ * What is known of the vulnerabilities. Without a scan there is no list, as
+ * an empty one says that the image has none.
+ */
+export type VulnerabilityScan =
+	| {
+			scanned: true;
+			/** The least severe ones that trivy was asked for. */
+			severities: ["high", "critical"];
+			vulnerabilities: Vulnerability[];
+	  }
+	| { scanned: false; reason: string; fix?: string };
+
+const INSTALL_TRIVY =
+	"Install trivy, and run this again: https://trivy.dev/docs/latest/getting-started/installation/";
 
 export interface Vulnerability {
 	id: string;
@@ -74,49 +90,69 @@ export async function analyzeImage(
 		throw new Error(`Failed to inspect image: ${imageName}`);
 	}
 
-	// Try to scan for vulnerabilities using Trivy if available
-	const vulnerabilities: Vulnerability[] = [];
-	const image = { size, layers, created, os, architecture, vulnerabilities };
-	if (!scan) return image;
+	return {
+		size,
+		layers,
+		created,
+		os,
+		architecture,
+		scan: scan
+			? scanImage(imageName)
+			: {
+					scanned: false,
+					reason: "--include-security=false leaves the scan out.",
+				},
+	};
+}
 
+/** Ask trivy for the vulnerabilities of an image. */
+function scanImage(imageName: string): VulnerabilityScan {
 	try {
-		// Check if Trivy is available
 		outputOf("trivy", ["--version"]);
-
-		// Run Trivy scan
-		const trivyOutput = outputOf("trivy", [
-			"image",
-			"--format",
-			"json",
-			"--severity",
-			"HIGH,CRITICAL",
-			imageName,
-		]);
-
-		const trivyResult = JSON.parse(trivyOutput);
-		if (trivyResult.Results) {
-			for (const result of trivyResult.Results) {
-				if (result.Vulnerabilities) {
-					for (const vuln of result.Vulnerabilities) {
-						vulnerabilities.push({
-							id: vuln.VulnerabilityID,
-							severity: vuln.Severity?.toLowerCase() || "unknown",
-							description:
-								vuln.Title ||
-								vuln.Description ||
-								"No description",
-							package: vuln.PkgName,
-							fixedVersion: vuln.FixedVersion,
-						});
-					}
-				}
-			}
-		}
 	} catch {
-		// Trivy not available or scan failed, skip vulnerability scanning
+		return {
+			scanned: false,
+			reason: "trivy, which looks for vulnerabilities, is not installed.",
+			fix: INSTALL_TRIVY,
+		};
 	}
 
-	return image;
+	try {
+		const report = JSON.parse(
+			outputOf("trivy", [
+				"image",
+				"--format",
+				"json",
+				"--severity",
+				"HIGH,CRITICAL",
+				imageName,
+			]),
+		);
+		const vulnerabilities: Vulnerability[] = [];
+		for (const result of report.Results ?? []) {
+			for (const vuln of result.Vulnerabilities ?? []) {
+				vulnerabilities.push({
+					id: vuln.VulnerabilityID,
+					severity: vuln.Severity?.toLowerCase() || "unknown",
+					description:
+						vuln.Title || vuln.Description || "No description",
+					package: vuln.PkgName,
+					fixedVersion: vuln.FixedVersion,
+				});
+			}
+		}
+		return {
+			scanned: true,
+			severities: ["high", "critical"],
+			vulnerabilities,
+		};
+	} catch (error) {
+		return {
+			scanned: false,
+			reason: `trivy failed: ${error instanceof Error ? error.message : String(error)}.`,
+			fix: "See why with: trivy image <image-name>",
+		};
+	}
 }
 
 /**

@@ -432,6 +432,16 @@ describe("the life of a v5 test application", () => {
     await test.request.get("/api/users").expectStatus(200).execute();
   });
 
+  it("shuts down what a failed start left, with `shutdown: true`", async () => {
+    const failing = { env: { V5_TEST_SECRET: "short" } };
+    await expect(open(failing)).rejects.toThrow("Set V5_TEST_SECRET");
+    expect(log).toEqual([]);
+    await expect(open({ ...failing, shutdown: true })).rejects.toThrow(
+      "Set V5_TEST_SECRET",
+    );
+    expect(log).toEqual(["shutdown"]);
+  });
+
   it("sets env before the providers are made, and puts it back", async () => {
     const test = await open({ env: { V5_TEST_SECRET: "given" } });
     await test.request

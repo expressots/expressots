@@ -104,13 +104,10 @@ app.Route.get("/health", (_req, res) => {
     });
 });
 
-app.Middleware.setErrorHandler((err, req, res, _next) => {
-    logger.error(`Unhandled error on ${req.method} ${req.path}`, err);
-    res.status(500).json({
-        error: err.message,
-        path: req.path,
-    });
-});
+// A problem document for every error a route throws. An AppError keeps its
+// status and message. Any other error is logged, and in production the client
+// gets a 500 with a fixed sentence.
+app.Middleware.setErrorHandler({ problemJson: true });
 
 app.listen(3000, {
     appName: "Full DI API Example",

@@ -77,8 +77,9 @@ application to find those.
 warnings that have a code, such as `EXP3001` for `@validatedBody()` without a
 schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
-and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. In a v4 project this needs
-`@expressots/core` 4.6 or later.
+and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4013`, about
+what a v4 application runs without or shares, are always listed. In a v4 project
+this needs `@expressots/core` 4.6 or later.
 
 ### Checking a v5 preview project
 
@@ -181,6 +182,14 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
 - A project with local packages (`file:`) gets `docker:setup` in its `package.json`,
   and `docker:build` and `docker:run` when there is a `Dockerfile`. A script that
   exists with another command stays, unless `--force`.
+- The health check asks for the project's own health route, such as
+  `GET /api/health`: `containerize`, `migrate` and `profile optimize` read it, with
+  the global prefix, from the source, and run none of it. When there is none, when it
+  has guards, or when its prefix is worked out at run time, they ask no path and only
+  see whether the port is open. The command says which of the two it wrote.
+- In the GitHub pipelines, `cicd`'s too, every action that is not GitHub's own
+  `actions/*` is named by the commit of a released version. `cicd validate` checks
+  the files that both commands write, in `--output-dir` when it is given.
 
 ### Development in Docker
 
@@ -193,11 +202,19 @@ Both exit with 1 when Docker is not running. When `Dockerfile.development` or
 lacks, replaces no file, and lists what it created and kept; `container-dev`
 exits with 1 and names the command that creates them.
 
-In a project with local packages (`file:` or `link:`), `dev -c` runs its
-`docker-setup.js` before the first build and with every `-b`. The script makes
-`package.docker.json` and `.docker-deps`, from tarballs and from folders: of a folder
-it packs everything, also what git ignores, but `node_modules` and `.env` files. `dev`
-runs no script that is a link out of the project's folder.
+In a project with local packages (`file:` or `link:`), `dev -c` and
+`container-dev start -c` run its `docker-setup.js` before every build: with `-b`, the
+first time, and when an image is missing. The script makes `package.docker.json` and
+`.docker-deps`, from tarballs and from folders. They run no script that is a link out
+of the project's folder.
+
+Of a folder it packs the `files` of its `package.json`. Without them, it packs
+everything but `node_modules`, `.env` files and, in a git repository, what git ignores.
+Built files that git ignores stay when `main`, `exports`, `bin` or `types` name one of
+them. The script lists what it left out; a package that needs it names it in `files`.
+
+`expressots dev` runs the project with the `tsx` in its `node_modules`, or the one on
+PATH, and names the command that installs it when there is neither.
 
 ### Checking a Dockerfile or an image
 
@@ -207,6 +224,12 @@ runs no script that is a link out of the project's folder.
 `--include-size=false` leave those findings out, and out of the score; for an image,
 the `trivy` scan and the size. `--severity` is the least severe finding that
 `container` and `report` show.
+
+`image` looks for high and critical vulnerabilities with
+[trivy](https://trivy.dev/docs/latest/getting-started/installation/). Without it, it
+says that the image was not scanned. `--format json` has the same in `scan`:
+`scanned: false` with a `reason`, or `scanned: true` with the `vulnerabilities`. The
+score of `container` and `report` is of the Dockerfile alone, and they say so.
 
 ### OpenAPI
 

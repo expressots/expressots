@@ -1,5 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { safeCorsOptions } from "./safe-cors-options.js";
+import {
+  forgetMissingPackages,
+  isProtectionPackage,
+  warnOfMissingPackages,
+} from "./security-warnings.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import type { ExpressHandler } from "./middleware-service.js";
 
@@ -247,8 +252,12 @@ function middlewareResolver(
 
   // Check installation status first (cached)
   if (!isPackageInstalled(packageName)) {
-    // Buffer warning for display after banner instead of immediate log
-    bufferStartupWarning(`${packageName} not installed`);
+    if (isProtectionPackage(packageName)) {
+      warnOfMissingPackages([packageName]);
+    } else {
+      // Shown after the banner, in development
+      bufferStartupWarning(`${packageName} not installed`);
+    }
     return null;
   }
 
@@ -351,6 +360,7 @@ function getRegisteredMiddleware(): Array<RegisteredMiddlewareName> {
 function clearMiddlewareCache(): void {
   moduleCache.clear();
   installStatusCache.clear();
+  forgetMissingPackages();
 }
 
 /**
