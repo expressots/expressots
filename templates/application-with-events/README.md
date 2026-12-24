@@ -69,15 +69,13 @@ jest.config.ts                         # Jest + alias mapping
 
 `src/env.ts` calls `loadEnvSync()` (no arguments, convention by default), and `main.ts` imports it first: a constant at the top of any file, as `const SECRET = process.env.JWT_SECRET`, sees the values. Keep it the first import, with an empty line after it, so that "organize imports" leaves it there. On every boot:
 
-1. `.env` is loaded first as the base.
-2. `.env.${NODE_ENV}` is layered on top when present (e.g. `.env.production`, `.env.test`).
-3. `.env.local` and `.env.${NODE_ENV}.local` are loaded last for machine-only overrides; both are gitignored.
+| `NODE_ENV`               | Files loaded, where present (the last one that sets a variable wins) |
+| ------------------------ | -------------------------------------------------------------------- |
+| `development` or not set | `.env`, `.env.local`, `.env.development.local`, `.env.development`   |
+| `production`             | `.env`, `.env.local`, `.env.production.local`, `.env.production`     |
+| `test`                   | `.env`, `.env.local`, `.env.test.local`, `.env.test`                 |
 
-| `NODE_ENV`    | Files loaded (in order)                                    |
-| ------------- | ---------------------------------------------------------- |
-| `development` | `.env` then `.env.local`                                   |
-| `production`  | `.env` then `.env.production` then `.env.production.local` |
-| `test`        | `.env` then `.env.test` then `.env.test.local`             |
+A value in a file also replaces a variable that is already set in the environment, except `NODE_ENV`: a variable set on the server does not take effect while a `.env` file there sets it too.
 
 A `NODE_ENV` the process was started with wins over one in these files. Started without one, such as with a plain `node dist/src/main.js`, the application runs as in development: the Studio agent starts and records request bodies.
 
@@ -108,7 +106,7 @@ npx expressots g service users/create post
 npx expressots g controller users
 npx expressots g usecase users/find
 npx expressots g dto users/create
-npx expressots g interceptor Caching --priority 5
+npx expressots g interceptor Timing --priority 5
 npx expressots g event UserUpdated
 npx expressots g handler EmailNotifier --event UserUpdated
 npx expressots g guard Admin

@@ -1,4 +1,5 @@
 import { provideSingleton } from "../../decorator/scope-binding.js";
+import { isPromise } from "../../di/utils/async.js";
 import { IProvider } from "../provider-manager.js";
 import { LogLevel, parseLogLevel, shouldLog } from "./utils/log-levels.js";
 import { logFormatFromEnv } from "./utils/log-format.js";
@@ -629,9 +630,9 @@ class Logger implements IProvider {
       if (transport.enabled) {
         try {
           const result = transport.log(entry);
-          if (result instanceof Promise) {
+          if (isPromise(result)) {
             // Fire and forget for async transports
-            result.catch((err) => {
+            Promise.resolve(result).catch((err) => {
               // Silently fail to avoid log loops
               console.error(
                 `[Logger] Transport ${transport.name} failed:`,

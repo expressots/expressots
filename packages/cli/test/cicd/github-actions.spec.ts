@@ -11,22 +11,6 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-jest.mock("../../src/cicd/generators/template-loader", () => {
-	const actual = jest.requireActual(
-		"../../src/cicd/generators/template-loader",
-	);
-	return {
-		...actual,
-		loadCICDTemplate: async (
-			_platform: string,
-			_strategy: string,
-			options: unknown,
-			fallback: (opts: unknown) => string,
-		) => ({ content: fallback(options), source: "embedded" }),
-		logTemplateSource: jest.fn(),
-	};
-});
-
 import { generateGitHubActions } from "../../src/cicd/generators/github-actions";
 
 let tmpDir: string;
@@ -48,7 +32,6 @@ const baseOptions = {
 	packageManager: "npm",
 	strategy: "comprehensive",
 	includeSecurity: true,
-	includeE2E: false,
 	includeCoverage: true,
 	deployTarget: "none",
 	branch: "main",
@@ -139,19 +122,6 @@ describe("cicd › generateGitHubActions", () => {
 			"utf-8",
 		);
 		expect(yml).toMatch(/aquasecurity\/trivy-action/);
-	});
-
-	test("E2E job appears when includeE2E is true", async () => {
-		await generateGitHubActions(tmpDir, {
-			...baseOptions,
-			includeE2E: true,
-		});
-		const yml = fs.readFileSync(
-			path.join(tmpDir, ".github", "workflows", "ci.yml"),
-			"utf-8",
-		);
-		expect(yml).toMatch(/^\s*e2e:/m);
-		expect(yml).toMatch(/E2E Tests/);
 	});
 
 	test("kubernetes deploy target injects a deploy job", async () => {

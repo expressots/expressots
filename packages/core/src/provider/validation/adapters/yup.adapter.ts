@@ -28,6 +28,7 @@
  * ```
  */
 
+import { validatorFault } from "../validator-fault.js";
 import {
   IValidationAdapter,
   ValidationFieldError,
@@ -56,6 +57,19 @@ interface YupValidationError {
   type?: string;
   value?: unknown;
   inner?: Array<YupValidationError>;
+}
+
+/**
+ * Where yup's own message for a wrong type goes on to quote the value:
+ * "age must be a `number` type, but the final value was: `NaN` (cast from…".
+ */
+const QUOTED_VALUE =
+  /(?:, but the final value was|\. The validated value was| for value): `[^]*$/;
+
+/** An issue's message without the value. */
+function withoutValue({ type, message }: YupValidationError): string {
+  if (message === undefined) return "Validation failed";
+  return type === "typeError" ? message.replace(QUOTED_VALUE, "") : message;
 }
 
 /**
@@ -107,6 +121,9 @@ export class YupValidatorAdapter implements IValidationAdapter<YupLikeSchema> {
       return { success: true, data: validated };
     } catch (error) {
       const yupError = error as YupValidationError;
+      if (yupError?.name !== "ValidationError") {
+        return { success: false, errors: [validatorFault(error)] };
+      }
       // yup batches per-field issues into `inner` when abortEarly is false,
       // and emits a single message otherwise.
       const issues =
@@ -136,7 +153,7 @@ export class YupValidatorAdapter implements IValidationAdapter<YupLikeSchema> {
   ): Array<ValidationFieldError> {
     return issues.map((issue) => ({
       path: issue.path ?? "",
-      message: issue.message ?? "Validation failed",
+      message: withoutValue(issue),
       code: issue.type ?? "validation_error",
       received: issue.value,
     }));

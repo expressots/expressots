@@ -16,114 +16,72 @@ export interface PresetConfig {
 	 */
 	baseVariant?: "alpine" | "debian";
 	multiStage?: boolean;
-	security?: {
-		enabled: boolean;
-		nonRootUser?: boolean;
-	};
-	healthCheck?: {
-		enabled: boolean;
-		interval?: string;
-	};
-	optimization?: {
-		layerCaching?: boolean;
-		minimalDependencies?: boolean;
-	};
+	security?: { enabled: boolean };
+	healthCheck?: { enabled: boolean };
+	/** The image has Node alone, without npm, Yarn and Corepack. */
+	nodeOnly?: boolean;
+	/** Dependencies go without the files that only an editor or debugger reads. */
+	trimDependencies?: boolean;
+	/** The app can change nothing but /tmp, and has no Linux capability. */
+	locked?: boolean;
+	/** The image has the dependencies compiled already. */
+	compileCache?: boolean;
+	/** The platforms the image is for; without it, that of the build machine. */
+	platforms?: string;
 }
+
+/** What a preset changes is in the Dockerfile of production and staging. */
+const production = {
+	multiStage: true,
+	security: { enabled: true },
+	healthCheck: { enabled: true },
+};
 
 const presets: Record<string, PresetConfig> = {
 	standard: {
+		...production,
 		name: "Standard",
 		description: "Balanced configuration for most applications",
-		multiStage: true,
-		security: {
-			enabled: true,
-			nonRootUser: true,
-		},
-		healthCheck: {
-			enabled: true,
-			interval: "30s",
-		},
 	},
 
 	minimal: {
+		...production,
 		name: "Minimal",
-		description: "Smallest possible image size (<100MB)",
-		baseVariant: "alpine",
-		multiStage: true,
-		security: {
-			enabled: true,
-			nonRootUser: true,
-		},
-		healthCheck: {
-			enabled: true,
-			interval: "30s",
-		},
-		optimization: {
-			layerCaching: true,
-			minimalDependencies: true,
-		},
+		description: "Smallest image: Node without npm, trimmed dependencies",
+		nodeOnly: true,
+		trimDependencies: true,
 	},
 
 	secure: {
+		...production,
 		name: "Secure",
-		description: "Security-hardened configuration",
-		baseVariant: "alpine",
-		multiStage: true,
-		security: {
-			enabled: true,
-			nonRootUser: true,
-		},
-		healthCheck: {
-			enabled: true,
-			interval: "30s",
-		},
-		optimization: {
-			layerCaching: true,
-		},
+		description:
+			"Read-only app without npm, capabilities or a way to gain rights",
+		nodeOnly: true,
+		locked: true,
 	},
 
 	"fast-startup": {
+		...production,
 		name: "Fast Startup",
-		description: "Optimized for quick cold starts",
-		baseVariant: "alpine",
-		multiStage: true,
-		security: {
-			enabled: true,
-			nonRootUser: true,
-		},
-		healthCheck: {
-			enabled: true,
-		},
-		optimization: {
-			layerCaching: true,
-			minimalDependencies: true,
-		},
+		description: "Dependencies compiled in the image (Node 22 or later)",
+		compileCache: true,
 	},
 
 	dev: {
 		name: "Development",
-		description: "Development environment with hot reload",
+		description: "Single-stage Debian image with the build tools",
 		baseVariant: "debian",
 		multiStage: false,
-		security: {
-			enabled: false,
-		},
-		healthCheck: {
-			enabled: false,
-		},
+		security: { enabled: false },
+		healthCheck: { enabled: false },
 	},
 
 	"multi-arch": {
+		...production,
 		name: "Multi-Architecture",
-		description: "Supports both ARM64 and x86_64",
-		baseVariant: "alpine",
-		multiStage: true,
-		security: {
-			enabled: true,
-		},
-		healthCheck: {
-			enabled: true,
-		},
+		description: "One image for ARM64 and x86_64, built with buildx",
+		platforms: "linux/amd64,linux/arm64",
 	},
 };
 

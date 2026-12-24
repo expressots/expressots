@@ -43,6 +43,8 @@ import { App } from "./app";
 void bootstrap(App);
 ```
 
+Without a `.env` file, as in a container, `bootstrap(App, { envFileConfig: { required: ["DATABASE_URL"], validateFile: false } })` starts when the environment has a value for every `required` variable; without `validateFile: false`, a missing `.env.{environment}` stops the start.
+
 ## Requirements and Packaging
 
 - Node.js 20.19.0 or newer.
@@ -65,6 +67,8 @@ it("is healthy", async () => {
   await test.request.get("/health").expectStatus(200).execute();
 });
 ```
+
+`cleanup()` closes the server. With `createTestApp(App, { shutdown: true })` it also runs the providers' `shutdown()` and `serverShutdown()`, so a database pool or a timer does not keep Jest open; 5.0 does this by default.
 
 It takes a v5 application too, `createTestApp(app)` with the `app` from `createApp()` in `@expressots/core/next` and no `autoCleanup` to turn off: the same requests and assertions, answered in process with no port, from the client address 127.0.0.1. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A v5 `@POST` answers 200 unless its route names a `status`, where v4 answers 201, and every error is a problem document.
 
@@ -94,7 +98,7 @@ export const ENV = token<typeof env>("ENV");
 
 ## The Application as Data (v5 preview)
 
-`app.describe()` gives a v5 application as data. `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from `@expressots/core/next`, adds the JSON Schema of each route's `body`, `params`, `query` and `headers`: what the route accepts, from the schema's own Standard JSON Schema support (zod 4.6 has it). `"x-incomplete"` marks what JSON Schema cannot say. A bundle carries the converter only if it imports it. It holds the values written in the schemas, defaults included, so do not serve it if one of them is a secret. `expressots openapi` writes an OpenAPI 3.1 document from it.
+`app.describe()` gives a v5 application as data: its routes and providers, its `prefix`, `maxBodySize` and `authenticator`, and the `scheme` a 401 names. `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from `@expressots/core/next`, adds the JSON Schema of each route's `body`, `params`, `query` and `headers`: what the route accepts, from the schema's own Standard JSON Schema support (zod 4.6 has it). `"x-incomplete"` marks what JSON Schema cannot say. A bundle carries the converter only if it imports it. It holds the values written in the schemas, defaults included, so do not serve it if one of them is a secret. `expressots openapi` writes an OpenAPI 3.1 document from it.
 
 ## Uploads and Cookies (v5 preview)
 

@@ -53,9 +53,17 @@ export class StreamingRenderer {
       // Handle stream events
       stream.on("error", (error: Error) => {
         this.logger.error(`Streaming error: ${error.message}`, "streaming");
-        if (!res.headersSent) {
-          res.status(500).send("Render error");
+        // The answer is complete already: there is nothing to break off.
+        if (res.writableEnded) return;
+        if (res.headersSent) {
+          // `pipe()` does not end a response when its source fails. Close
+          // the connection, so the client sees that the page broke off.
+          res.destroy();
+          return;
         }
+        // `send()` sets the length of its text, which excludes chunks.
+        res.removeHeader("Transfer-Encoding");
+        res.status(500).send("Render error");
       });
 
       // Pipe the stream to response

@@ -16,7 +16,7 @@
 ## Features
 
 - **Route Discovery**: Automatically scans your ExpressoTS application to discover all routes, controllers, and services
-- **OpenTelemetry Tracing**: Full distributed tracing with automatic instrumentation
+- **OpenTelemetry Tracing**: One trace for every request the agent sees, with the calls made while answering it
 - **Request Recording**: Record and replay HTTP requests for debugging
 - **WebSocket Communication**: Real-time updates to Studio UI
 - **Metrics Collection**: P50/P95/P99 latency, error rates, and more
@@ -25,6 +25,14 @@
 
 ```bash
 npm install @expressots/studio-agent
+```
+
+Use Node 22.15 or later: that is what the OpenTelemetry packages support. On
+Node 20 npm prints a warning and pnpm installs, but Yarn 1 refuses. There, put
+this line in the project's `.yarnrc`:
+
+```
+--install.ignore-engines true
 ```
 
 ## Quick Start
@@ -41,7 +49,8 @@ const agent = new StudioAgent({
 // Start the agent
 await agent.start();
 
-// Use the middleware (optional, for request recording)
+// Use the middleware, before any other: it traces and records each request.
+// With a fetch handler, serve `agent.wrapFetch(handler)` instead.
 app.use(agent.createMiddleware());
 
 // Get discovered routes
@@ -64,13 +73,13 @@ interface AgentConfig {
   /** Enable request/response recording (default: true) */
   enableRecording: boolean;
 
-  /** Maximum number of recorded exchanges to keep (default: 1000) */
+  /** Number of recorded exchanges to keep (default: 1000), and up to 50 more between two clean-ups */
   maxRecordedExchanges: number;
 
   /** Enable performance profiling (default: true) */
   enableProfiling: boolean;
 
-  /** Sample rate for tracing 0-1 (default: 1.0) */
+  /** Not applied: every request is traced */
   traceSampleRate: number;
 
   /** Custom service name (default: 'expressots-app') */
@@ -88,10 +97,49 @@ interface AgentConfig {
   /** Extra browser origins allowed to connect (default: []) */
   allowedOrigins: string[];
 
-  /** Redact credentials in recorded headers, cookies and JSON bodies (default: true) */
+  /** Redact credentials in recorded headers, cookies, queries, JSON bodies and forms (default: true) */
   redactSecrets: boolean;
 }
 ```
+
+## Two applications on one machine
+
+Each application needs an agent port of its own. When the port stays taken for
+about four seconds, `start()` rejects with the code `EADDRINUSE`, and the agent
+stops and records nothing. An application started by `bootstrap()` or `serve()`
+logs which port it is and runs on without Studio; when you call `start()`
+yourself, catch the error. A restart by `tsx watch` finds the port free again
+within that time.
+
+Give the second application another port, and open Studio for it on ports of its
+own. Then set the agent URL in Studio's Settings to `ws://localhost:3335`:
+
+```bash
+EXPRESSOTS_STUDIO_PORT=3335   # in the second application's .env
+npx expressots-studio start --agent-port 3335 --port 3343
+```
+
+## Tracing
+
+Every request that passes `createMiddleware()` or `wrapFetch()` gives one trace,
+also with `enableRecording: false`. Its root is a `SERVER` span:
+
+- method, path, status code and duration, and the route's pattern when Express
+  matched one. A 5xx has the status `ERROR`.
+- Calls made while answering are its children. `fetch` always is. A module that
+  OpenTelemetry has to patch, such as a database driver, gives spans only when
+  it is loaded after the agent has started. A driver imported at the top of a
+  file is loaded before, so its queries do not appear.
+- A trace is sent one second after its last span, as a `trace` event, and what a
+  request leaves running after that is not added to it.
+- A `traceparent` header is not followed: each request starts its own trace.
+- Query strings, headers, cookies, bodies, credentials in a URL and the messages
+  of errors are left out, whatever `redactSecrets` says. The text of an SQL query is kept, without its
+  parameter values, so a value written into the SQL itself is visible.
+- When the application has registered an OpenTelemetry SDK of its own before the
+  agent starts, the spans go to that SDK and Studio shows none.
+- The agent's own requests (advisory lookups, its server, replays and the API
+  client) are not traced. The request your application then answers is.
 
 ## Network access
 
@@ -115,16 +163,50 @@ it only accepts local connections by default.
   may connect. Any other origin has to be listed in
   `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS` (comma-separated).
 - **Redaction.** Before an exchange is recorded, credentials are replaced with
-  `[REDACTED]`: the values of `Authorization`, `Cookie`, `Set-Cookie` and
-  API-key headers, all cookie values, and well-known credential fields in JSON
-  bodies (`password`, `token`, `access_token`, `client_secret`, `apiKey` and
-  similar), in requests and responses. Exchanges recorded by an earlier
-  version are cleaned the first time the agent starts. Replaying a recorded
-  request therefore sends it without those values. Set
-  `EXPRESSOTS_STUDIO_REDACT=false` to record everything as sent.
+  `[REDACTED]`, in requests and responses. Set `EXPRESSOTS_STUDIO_REDACT=false`
+  to record everything as sent. All cookie values are blanked. Elsewhere the name
+  decides, by one rule for headers, JSON bodies, queries and forms, whatever its
+  case and separators:
+
+  | Names                                                                                                                                        | Value                                                                                |
+  | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+  | `authorization`, `cookie`, `jwt`, `passwd`, `pwd`, `otp`, `sig`                                                                              | blanked                                                                              |
+  | ending in `password`, `passphrase`, `passcode`, `secret`, `signature` or `hmac`, also with a number or `confirmation` after it (`password2`) | blanked                                                                              |
+  | ending in `token` (`inviteToken`, `X-CSRF-Token`), `api_key`, `private_key`, `secret_key` or `secret_access_key`                             | blanked                                                                              |
+  | `tokens`                                                                                                                                     | blanked as a whole, a number is kept                                                 |
+  | a token for pages or sync: `pageToken`, `next_token`, `cursorToken`, `continuationToken`, `syncToken`                                        | kept                                                                                 |
+  | amounts: `max_tokens`, `totalTokens`, `tokenCount`, `costPerToken`                                                                           | kept                                                                                 |
+  | `code`, `state`, `key`, `ticket`                                                                                                             | blanked when it looks generated: 16 characters or more without a space, with a digit |
+  - **Queries.** The name stays, and so does an empty value. The rule applies to
+    the recorded address and query, and to any address in a header (`Referer`,
+    `Location`), in a string of a body (the `instance` of an error) and in a
+    captured log line. What stands in the path itself (`/reset/abc`), and
+    anything else your code logs, is kept.
+  - **Forms.** The fields of an `application/x-www-form-urlencoded` body are
+    treated like the parameters of a query, as text or parsed. Of a
+    `multipart/form-data` body the text fields that a parser such as multer put
+    into `req.body` are recorded, by the same names. With `wrapFetch()` such a body is
+    not recorded.
+  - **JSON that no parser read** is recorded as text, with its fields blanked by
+    the same names.
+  - **Replay.** A replay leaves out blanked headers and query parameters, and
+    sends `[REDACTED]` in the place of a blanked body field, in a form as in JSON.
+  - **Earlier versions.** Exchanges and traces recorded by an earlier version are
+    cleaned the first time the agent starts.
+
 - **Request bodies.** The parsed request body is recorded once the request has
   been handled, because the agent's middleware runs before the application's
   body parser. Raw buffers are not recorded.
+- **Replays.** A replay sends the recorded request to the application again,
+  once, and waits 30 seconds for the answer. A redirect is shown, not followed.
+  - It goes to the port the application listens on, with the recorded `Host`, so
+    virtual hosts answer as they did. Only while that port is not known does it
+    go to the address in `Host`.
+  - The body is written again in the recorded type: a form as a form, text as that
+    text, JSON as JSON, also with `GET`. A body that was not recorded is not sent.
+  - A `multipart/form-data` request is refused, with the reason: its files are not
+    recorded, and a form without them would fail for another reason than the
+    original. So is XML that a parser turned into an object.
 - **Local state.** The agent writes a `.gitignore` into `.studio/` so the
   recording database is not committed.
 
@@ -199,6 +281,7 @@ The agent emits real-time events to connected clients:
 | `request`   | New request recorded  |
 | `metrics`   | Updated metrics       |
 | `structure` | Application structure |
+| `error`     | A message that failed |
 
 ## License
 

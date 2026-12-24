@@ -1,5 +1,5 @@
 import { AppExpress } from "@expressots/adapter-express";
-import { AppContainer, CreateModule, Scope } from "@expressots/core";
+import { AppContainer, CreateModule } from "@expressots/core";
 import { PrismaProvider } from "./providers/prisma.provider";
 import { UserController } from "./users/user.controller";
 import { UserRepository } from "./users/user.repository";
@@ -15,7 +15,9 @@ export class App extends AppExpress {
 
     async configureServices(): Promise<void> {
         this.Middleware.applyPreset("api");
-        this.Provider.register(PrismaProvider, Scope.Singleton);
+        // Every failure, a rejected body included, is answered as
+        // application/problem+json.
+        this.Middleware.setErrorHandler({ problemJson: true });
     }
 
     async postServerInitialization(): Promise<void> {}

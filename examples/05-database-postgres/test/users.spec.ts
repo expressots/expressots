@@ -24,7 +24,7 @@ describe("Users API (postgres)", () => {
                 env: {
                     NODE_ENV: "test",
                     DB_HOST: process.env.DB_HOST ?? "localhost",
-                    DB_PORT: process.env.DB_PORT ?? "5432",
+                    DB_PORT: process.env.DB_PORT ?? "5433",
                     DB_NAME: process.env.DB_NAME ?? "expressots",
                     DB_USER: process.env.DB_USER ?? "postgres",
                 },
@@ -84,6 +84,24 @@ describe("Users API (postgres)", () => {
                 .map((error: { field: string }) => error.field)
                 .sort(),
         ).toEqual(["email", "name"]);
+    });
+
+    it("gives an address to one of two requests sent together, and answers 409 to the other", async () => {
+        const app = testApp;
+        if (!app) {
+            return;
+        }
+
+        const email = `twice-${Date.now()}@example.com`;
+        const answers = await Promise.all(
+            ["First", "Second"].map((name) =>
+                app.request.post("/api/users").send({ email, name }).execute(),
+            ),
+        );
+        const refused = answers.find(({ status }) => status === 409);
+
+        expect(answers.map(({ status }) => status).sort()).toEqual([201, 409]);
+        expect(refused?.body.detail).toBe("Email already registered");
     });
 
     it("skips when SKIP_DB=true or connection fails", () => {

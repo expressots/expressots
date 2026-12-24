@@ -6,6 +6,7 @@
  */
 
 import { canonical, isObject, type Json } from "./v5-components";
+import { isOwnScheme } from "./v5-document";
 
 const METHODS = ["get", "post", "put", "patch", "delete"];
 
@@ -26,6 +27,14 @@ function operations(document: Json): Map<string, Json> {
 export const countOperations = (document: Json): number =>
 	operations(document).size;
 
+/** Whether somebody wrote this `security`: the command names one scheme, of its own. */
+const byHand = (security: unknown): boolean =>
+	Array.isArray(security) &&
+	security.some((way) => {
+		const names = Object.keys(entries(way));
+		return names.length !== 1 || !isOwnScheme(names[0]);
+	});
+
 /** One line per difference, in the words of the committed document's reader. */
 export function diffV5Documents(committed: Json, current: Json): Array<string> {
 	const lines: Array<string> = [];
@@ -44,13 +53,19 @@ export function diffV5Documents(committed: Json, current: Json): Array<string> {
 	};
 	const before = operations(committed);
 	const after = operations(current);
-	// A scheme written by hand on a guarded route stays: the command never
-	// writes one there.
+	// A scheme written by hand on a guarded route stays. The command writes
+	// none there where it does not know the scheme, and else its own. The name
+	// of its own says all there is in `components.securitySchemes`, which is
+	// not compared for that reason.
 	for (const [name, now] of after) {
 		const then = before.get(name);
-		if (then?.security && !now.security) {
+		if (!then?.security || !now["x-guarded"]) continue;
+		if (!now.security || byHand(then.security)) {
 			const { security: _, ...rest } = then;
-			before.set(name, rest);
+			before.set(name, {
+				...rest,
+				...(now.security !== undefined && { security: now.security }),
+			});
 		}
 	}
 	compare(before, after, (name) => {

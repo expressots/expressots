@@ -1,44 +1,35 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
+import { endToEndScript } from "../end-to-end";
+import { jenkinsCredentials } from "../test-job";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateJenkinsfile(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"jenkins",
-		options.strategy,
-		options,
-		generateJenkinsContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, PIPELINE_FILES.jenkins),
+		() => generateJenkinsContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("Jenkins", result.source);
-
-	const filePath = path.join(outputDir, "Jenkinsfile");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created Jenkinsfile`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateJenkinsContentEmbedded(options: GeneratorOptions): string {
+function generateJenkinsContent(options: GeneratorOptions): string {
 	const {
 		projectName,
 		nodeVersion,
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -50,8 +41,6 @@ function generateJenkinsContentEmbedded(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `// Jenkinsfile
@@ -97,8 +86,8 @@ pipeline {
         }
         
         stage('Test') {
-            steps {
-                sh '${testCmd}${includeCoverage ? " --coverage" : ""}'
+${jenkinsCredentials(test?.variables)}            steps {
+                sh '${test?.known ?? ""}${testCmd}${includeCoverage ? " --coverage" : ""}'
             }
 `;
 
@@ -148,16 +137,14 @@ pipeline {
 	}
 
 	// E2E tests
-	if (includeE2E) {
+	if (e2e) {
 		content += `        
         stage('E2E Tests') {
-            steps {
+${jenkinsCredentials(e2e.variables)}            steps {
                 script {
                     sh '${buildCmd}'
                     sh '''
-                        ${startCmd} &
-                        sleep 10
-                        ${e2eCmd}
+                        ${endToEndScript(e2e).join("\n                        ")}
                     '''
                 }
             }

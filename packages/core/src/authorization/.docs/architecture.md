@@ -13,7 +13,7 @@ The authorization system provides a flexible, extensible guard-based authorizati
 - **Guard Discovery**: Auto-discovery via `@Guard()` decorator
 - **Priority Execution**: Guards execute in priority order
 - **Caching**: Request-scoped caching of guard results
-- **Multi-Tenancy**: Built-in support for tenant-scoped permissions
+- **Multi-Tenancy**: The tenant's id is on the guard's context, to pass to your services
 
 ---
 
@@ -84,29 +84,31 @@ graph TD
 
 **Responsibilities**:
 
-- Request-scoped result caching
-- Cache key management
+- Keep what a cacheable guard answered, for the rest of the same request
 
 **Key Design**:
 
-- Request-scoped (cleared after request)
+- By default `GuardExecutor` keeps the results with the request itself, and they go when it does. It does not call `GuardCache`, nor a class that extends it
+- An `IGuardCache` of the application is asked with a scope that is new for each request. Nothing calls its `clearScope()`, so it must let its entries expire
 - Per-guard cache keys
-- Only caches allowed results
+- Only allowed results are cached
 
-### 4. SecurityContext
+### 4. SecurityContext (deprecated)
 
 **Location**: `services/security-context.ts`
 
 **Responsibilities**:
 
-- Request-scoped security context
-- Scope extraction (tenant, session, etc.)
+- Hold the permissions of one user: what `preload(userId)` loaded from `IPermissionService`, and what `addPermission()` added
 
 **Key Design**:
 
-- Request scope (one per HTTP request)
-- Extracts scope from request headers/params
-- Provides helper methods
+- A new instance for each lookup in the container, not one per HTTP request
+- Loads once per user. Asked for another user, it drops what it holds and loads again
+- No route or guard of the framework fills it. `RequirePermissions()` asks the principal's `hasPermission()`
+- Instead of it, ask `IPermissionService` with the user's id (and the tenant's), or answer from the principal's `hasPermission()`, loaded in the AuthProvider's `getUser()`
+
+The tenant and the session come from `IScopeExtractor` (`@expressots/adapter-express`), not from this class.
 
 ---
 
@@ -152,7 +154,7 @@ graph TD
 
 ## Priority System
 
-Guards execute in priority order:
+Guards execute in priority order, those of the controller and the method sorted together. With equal priority the controller's run first, then the method's. The priority in `@Guard()` counts for a guard passed as a class; an instance has its `priority` property, or 100.
 
 - **1-10**: Authentication guards (must run first)
 - **50-100**: Authorization guards (roles, permissions)
@@ -177,7 +179,7 @@ ResourceOwnerGuard
 
 ### Cache Scope
 
-- **Request-scoped**: Cache cleared after request completes
+- **Request-scoped**: A result counts for one request. An `IGuardCache` of the application must let its entries expire
 - **Per-guard**: Each guard has its own cache key
 - **Allow-only**: Only allowed results are cached (security)
 
@@ -186,7 +188,7 @@ ResourceOwnerGuard
 **Default**:
 
 ```typescript
-`${guard.name}:${method}:${path}`;
+`${guard.constructor.name}#${numberOfTheInstance}:${method}:${path}`;
 ```
 
 **Custom**:
@@ -203,13 +205,15 @@ guard.cacheKey = (context) => `user:${context.principal.details.id}`;
 
 - Extracted from request (header, param, etc.)
 - Available via `context.getTenantId()`
-- Services can be tenant-scoped
+- One instance of a service serves all tenants, so pass it the id
 
-### Tenant-Scoped Services
+### Services and Tenants
 
 ```typescript
-// PermissionService is tenant-scoped
-container.bind("IPermissionService").to(PermissionService).inScope("tenant");
+container.bind("IPermissionService").to(MyPermissionService).inSingletonScope();
+
+// In a guard
+permissions.hasPermission(userId, "users:write", context.getTenantId());
 ```
 
 ---
@@ -270,7 +274,7 @@ export class MyGuard implements IGuard {
 ### Caching
 
 - Reduces redundant guard executions
-- Request-scoped (no memory leaks)
+- Request-scoped: by default the results go with the request
 - Only caches allowed results
 
 ### Priority Ordering
@@ -291,7 +295,7 @@ export class MyGuard implements IGuard {
 - **GuardRegistry**: `guard-registry.ts`
 - **GuardExecutor**: `guard-executor.ts`
 - **GuardCache**: `services/guard-cache.ts`
-- **SecurityContext**: `services/security-context.ts`
+- **SecurityContext** (deprecated): `services/security-context.ts`
 - **PermissionService**: `services/permission-service.ts`
 
 ---

@@ -94,4 +94,26 @@ describe("ExceptionFilterRegistry order", () => {
       ),
     ).toEqual([ByHand, AppErrorFilter, GlobalExceptionFilter]);
   });
+
+  it("knows the class of a filter it found, not of one registered by hand", () => {
+    class ByHand {
+      catch(): void {}
+    }
+    const byHand = new ByHand();
+    let classes: Array<unknown> = [];
+    order(new AppError("no"), (registry) => {
+      registry.registerFilter([Error], byHand);
+      const filters = registry.getFilters(new AppError("no"));
+      classes = filters.map((filter) => registry.classOf(filter));
+    });
+
+    expect(classes).toEqual([undefined, AppErrorFilter, GlobalExceptionFilter]);
+  });
+
+  it.each(["text", 42, null, undefined, Object.create(null)])(
+    "gives the catch-all filter for a thrown value that is no Error (%#)",
+    (thrown) => {
+      expect(order(thrown as Error)).toEqual([GlobalExceptionFilter]);
+    },
+  );
 });

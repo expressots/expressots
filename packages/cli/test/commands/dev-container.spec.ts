@@ -258,6 +258,27 @@ require("fs").writeFileSync("package.docker.json", "{}");`;
 			expect(ranFirst()).toBe(false);
 		});
 
+		it("runs it before every build, so a changed package is in it", () => {
+			const lib = path.join(root, "lib-1.0.0.tgz");
+			const copy = path.join(project, ".docker-deps", "lib-1.0.0.tgz");
+			// What Compose finds when it builds.
+			programs.add(
+				"docker",
+				`if (args.includes("--build")) console.log("BUILT WITH " + require("fs").readFileSync(".docker-deps/lib-1.0.0.tgz"));`,
+			);
+			depends("dependencies", "file:../lib-1.0.0.tgz");
+			put("expressots.config.ts", "export default {};\n");
+			fs.writeFileSync(lib, "one");
+			programs.cli(project, "containerize", "docker", "development");
+			expect(dev("-cdb").output).toContain("BUILT WITH one");
+
+			fs.writeFileSync(lib, "two");
+			expect(dev("-cd").status).toBe(0);
+			expect(fs.readFileSync(copy, "utf8")).toBe("one");
+
+			expect(dev("-cdb").output).toContain("BUILT WITH two");
+		});
+
 		it("runs no script of a project without local packages", () => {
 			depends("dependencies", "^1.0.0");
 			put("docker-setup.js", SCRIPT);

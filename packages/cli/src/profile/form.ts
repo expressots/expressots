@@ -5,7 +5,10 @@ import {
 	analyzeDockerfile,
 	type DockerfileAnalysis,
 } from "./analyzers/dockerfile-analyzer";
-import { analyzeImage } from "./analyzers/image-analyzer";
+import {
+	analyzeImage,
+	type VulnerabilityScan,
+} from "./analyzers/image-analyzer";
 import { generateOptimizations, applyOptimizations } from "./optimizers";
 import { printSection } from "../utils/cli-ui";
 
@@ -21,7 +24,10 @@ export interface ProfileOptions {
 }
 
 export interface ProfileResult {
+	/** Of the Dockerfile alone. */
 	score: number;
+	/** No image is scanned here, so the score is none of its vulnerabilities. */
+	scan?: Extract<VulnerabilityScan, { scanned: false }>;
 	issues: Issue[];
 	recommendations: Recommendation[];
 	metrics: Metrics;
@@ -52,6 +58,20 @@ export interface Metrics {
 	hasMultiStage?: boolean;
 	hasHealthCheck?: boolean;
 	hasNonRootUser?: boolean;
+}
+
+const NOT_SCANNED: ProfileResult["scan"] = {
+	scanned: false,
+	reason: "The score is of the Dockerfile. The image it builds was not scanned for vulnerabilities.",
+	fix: "Build the image, and run: expressots profile image <image-name>",
+};
+
+/** Whether --include-security and --include-size leave a category in. */
+function isIncluded(category: string, options: ProfileOptions): boolean {
+	return !(
+		(!options.includeSecurity && /^security$/i.test(category)) ||
+		(!options.includeSize && /^size$/i.test(category))
+	);
 }
 
 /**
@@ -87,7 +107,9 @@ export async function profileContainer(options: ProfileOptions): Promise<void> {
  * Profile a built Docker image
  */
 export async function profileImage(options: ProfileOptions): Promise<void> {
-	printSection("🔍 ExpressoTS Image Profiler");
+	// JSON on stdout stands alone there, for the program that reads it.
+	const asJson = options.format === "json";
+	if (!asJson) printSection("🔍 ExpressoTS Image Profiler");
 
 	if (!options.target) {
 		console.log(chalk.red("Error: Please specify an image name."));
@@ -95,38 +117,78 @@ export async function profileImage(options: ProfileOptions): Promise<void> {
 		return;
 	}
 
-	console.log(chalk.yellow(`🐳 Analyzing image: ${options.target}...\n`));
+	if (!asJson)
+		console.log(chalk.yellow(`🐳 Analyzing image: ${options.target}...\n`));
 
 	try {
-		const analysis = await analyzeImage(options.target);
+		const { size, ...analysis } = await analyzeImage(
+			options.target,
+			options.includeSecurity,
+		);
+
+		if (asJson) {
+			writeJson(
+				{ ...(options.includeSize && { size }), ...analysis },
+				options.output,
+			);
+			return;
+		}
 
 		console.log(chalk.bold("Image Analysis:"));
-		console.log(`  Size: ${analysis.size}`);
+		if (options.includeSize) console.log(`  Size: ${size}`);
 		console.log(`  Layers: ${analysis.layers}`);
 		console.log(`  Created: ${analysis.created}`);
 		console.log(`  OS/Arch: ${analysis.os}/${analysis.architecture}`);
 
-		if (analysis.vulnerabilities && analysis.vulnerabilities.length > 0) {
-			console.log(chalk.bold("\nVulnerabilities:"));
-			for (const vuln of analysis.vulnerabilities) {
-				const color =
-					vuln.severity === "critical"
-						? chalk.red
-						: vuln.severity === "high"
-							? chalk.yellow
-							: chalk.gray;
-				console.log(
-					`  ${color(`[${vuln.severity.toUpperCase()}]`)} ${vuln.id}: ${vuln.description}`,
-				);
-			}
-		} else {
-			console.log(chalk.green("\n✓ No vulnerabilities found"));
-		}
+		if (options.includeSecurity) printScan(analysis.scan);
 	} catch (error) {
-		console.log(chalk.red(`Error analyzing image: ${error}`));
-		console.log(
+		console.error(chalk.red(`Error analyzing image: ${error}`));
+		console.error(
 			chalk.gray("Make sure Docker is running and the image exists."),
 		);
+		if (asJson) process.exitCode = 1;
+	}
+}
+
+/** Say what trivy found, or that nothing is known of the image. */
+function printScan(scan: VulnerabilityScan): void {
+	if (!scan.scanned) {
+		console.log(
+			chalk.yellow(
+				`\n⚠ The image was not scanned for vulnerabilities: ${scan.reason}`,
+			),
+		);
+		if (scan.fix) console.log(chalk.gray(`  ${scan.fix}`));
+		return;
+	}
+	if (scan.vulnerabilities.length === 0) {
+		console.log(
+			chalk.green("\n✓ No high or critical vulnerabilities found"),
+		);
+		return;
+	}
+	console.log(chalk.bold("\nVulnerabilities:"));
+	for (const vuln of scan.vulnerabilities) {
+		const color =
+			vuln.severity === "critical"
+				? chalk.red
+				: vuln.severity === "high"
+					? chalk.yellow
+					: chalk.gray;
+		console.log(
+			`  ${color(`[${vuln.severity.toUpperCase()}]`)} ${vuln.id}: ${vuln.description}`,
+		);
+	}
+}
+
+/** Write a result as JSON, to a file or to stdout. */
+function writeJson(value: unknown, output?: string): void {
+	const json = JSON.stringify(value, null, 2);
+	if (output) {
+		fs.writeFileSync(output, json, "utf-8");
+		console.log(chalk.green(`✓ Report saved to ${output}`));
+	} else {
+		console.log(json);
 	}
 }
 
@@ -149,7 +211,9 @@ export async function optimizeContainer(
 	}
 
 	const analysis = await analyzeDockerfile(dockerfilePath);
-	const optimizations = generateOptimizations(analysis);
+	const optimizations = generateOptimizations(analysis).filter(
+		({ category }) => isIncluded(category, options),
+	);
 
 	if (optimizations.length === 0) {
 		console.log(
@@ -196,7 +260,9 @@ export async function optimizeContainer(
 export async function showProfileReport(
 	options: ProfileOptions,
 ): Promise<void> {
-	printSection("📊 ExpressoTS Container Profile Report");
+	// JSON on stdout stands alone there, for the program that reads it.
+	if (options.format !== "json" || options.output)
+		printSection("📊 ExpressoTS Container Profile Report");
 
 	const cwd = process.cwd();
 	const dockerfilePath = path.join(cwd, options.dockerfile);
@@ -213,13 +279,7 @@ export async function showProfileReport(
 
 	// Generate report based on format
 	if (options.format === "json") {
-		const json = JSON.stringify(result, null, 2);
-		if (options.output) {
-			fs.writeFileSync(options.output, json, "utf-8");
-			console.log(chalk.green(`✓ Report saved to ${options.output}`));
-		} else {
-			console.log(json);
-		}
+		writeJson(result, options.output);
 	} else if (options.format === "html") {
 		const html = generateHtmlReport(result);
 		const outputPath = options.output || "container-report.html";
@@ -237,8 +297,8 @@ function generateProfileResult(
 	analysis: DockerfileAnalysis,
 	options: ProfileOptions,
 ): ProfileResult {
-	const issues: Issue[] = [];
-	const recommendations: Recommendation[] = [];
+	let issues: Issue[] = [];
+	let recommendations: Recommendation[] = [];
 
 	// Check for security issues
 	if (!analysis.hasNonRootUser) {
@@ -333,6 +393,12 @@ function generateProfileResult(
 		});
 	}
 
+	// What is left out does not count in the score
+	issues = issues.filter(({ category }) => isIncluded(category, options));
+	recommendations = recommendations.filter(({ category }) =>
+		isIncluded(category, options),
+	);
+
 	// Calculate score
 	let score = 100;
 	for (const issue of issues) {
@@ -355,6 +421,7 @@ function generateProfileResult(
 
 	return {
 		score,
+		...(options.includeSecurity && { scan: NOT_SCANNED }),
 		issues: issues.filter((i) => {
 			const severityOrder = { low: 0, medium: 1, high: 2, critical: 3 };
 			return severityOrder[i.severity] >= severityOrder[options.severity];
@@ -387,6 +454,8 @@ function outputResult(result: ProfileResult, options: ProfileOptions): void {
 			`Container Health Score: ${scoreColor(`${result.score}/100`)}\n`,
 		),
 	);
+	if (result.scan)
+		console.log(chalk.gray(`${result.scan.reason} ${result.scan.fix}\n`));
 
 	// Metrics
 	console.log(chalk.bold("Metrics:"));
@@ -486,6 +555,7 @@ function generateHtmlReport(result: ProfileResult): string {
         <div class="card">
             <h2>Health Score</h2>
             <div class="score">${result.score}/100</div>
+            ${result.scan ? `<p>${result.scan.reason} ${result.scan.fix?.replace("<image-name>", "&lt;image-name&gt;")}</p>` : ""}
         </div>
         
         <div class="card">

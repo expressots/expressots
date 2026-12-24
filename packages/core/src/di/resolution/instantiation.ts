@@ -19,8 +19,9 @@ interface ResolvedRequests extends InstanceCreationInstruction {
   isAsync: boolean;
 }
 
-interface CreateInstanceWithInjectionArg<T>
-  extends InstanceCreationInstruction {
+interface CreateInstanceWithInjectionArg<
+  T,
+> extends InstanceCreationInstruction {
   constr: interfaces.Newable<T>;
 }
 
@@ -96,12 +97,12 @@ function createInstanceWithInjections<T>(
 async function createInstanceWithInjectionsAsync<T>(
   args: CreateInstanceWithInjectionArg<T>,
 ): Promise<T> {
-  const constructorInjections = await possiblyWaitInjections(
-    args.constructorInjections,
-  );
-  const propertyInjections = await possiblyWaitInjections(
-    args.propertyInjections,
-  );
+  // Together: a property that fails while the constructor's arguments are
+  // awaited would be a rejection that nothing handles yet.
+  const [constructorInjections, propertyInjections] = await Promise.all([
+    possiblyWaitInjections(args.constructorInjections),
+    possiblyWaitInjections(args.propertyInjections),
+  ]);
   return createInstanceWithInjections<T>({
     ...args,
     constructorInjections,
@@ -130,10 +131,42 @@ function _getInstanceAfterPostConstruct<T>(
   const postConstructResult = _postConstruct(constr, result);
 
   if (isPromise(postConstructResult)) {
-    return postConstructResult.then(() => result);
+    return postConstructResult.then(
+      () => result,
+      (e: unknown) => {
+        throw _postConstructError(constr, e);
+      },
+    );
   } else {
     return result;
   }
+}
+
+/**
+ * The error for a hook that threw or rejected. Code can throw anything, so
+ * the value is kept as it was in `cause`.
+ */
+function _postConstructError<T>(
+  constr: interfaces.Newable<T>,
+  thrown: unknown,
+): Error {
+  let reason: string;
+  if (typeof (thrown as Error | undefined)?.message === "string") {
+    reason = (thrown as Error).message;
+  } else if (typeof thrown === "object" && thrown !== null) {
+    // Its text would be "[object Object]", or fail.
+    reason = "it threw an object that is not an Error, see the cause";
+  } else {
+    reason = String(thrown);
+  }
+  // The compiler's ES2021 types do not know the second argument.
+  const ErrorWithCause = Error as new (
+    message: string,
+    options: { cause: unknown },
+  ) => Error;
+  return new ErrorWithCause(POST_CONSTRUCT_ERROR(constr.name, reason), {
+    cause: thrown,
+  });
 }
 
 function _postConstruct<T>(
@@ -148,9 +181,7 @@ function _postConstruct<T>(
     try {
       return (instance as interfaces.Instance<T>)[data.value as string]?.();
     } catch (e) {
-      if (e instanceof Error) {
-        throw new Error(POST_CONSTRUCT_ERROR(constr.name, e.message));
-      }
+      throw _postConstructError(constr, e);
     }
   }
 }

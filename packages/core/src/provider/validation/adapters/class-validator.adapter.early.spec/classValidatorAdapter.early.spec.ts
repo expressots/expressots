@@ -578,7 +578,7 @@ describe("ClassValidatorAdapter", () => {
 
       // Assert
       expect(info.expected).toBe("string with minimum length");
-      expect(info.hint).toBe('Value "abc" is too short');
+      expect(info.hint).toBe("The value is too short");
     });
 
     it("should provide helpful info for maxLength errors", () => {
@@ -591,7 +591,7 @@ describe("ClassValidatorAdapter", () => {
 
       // Assert
       expect(info.expected).toBe("string within maximum length");
-      expect(info.hint).toBe('Value "very long string" is too long');
+      expect(info.hint).toBe("The value is too long");
     });
 
     it("should provide helpful info for isInt errors", () => {

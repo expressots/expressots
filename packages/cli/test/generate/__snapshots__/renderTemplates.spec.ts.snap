@@ -8,6 +8,19 @@ export class User {}
 "
 `;
 
+exports[`generate templates nonopinionated renders controller.tpl with a method 1`] = `
+"import { controller, Post } from "@expressots/adapter-express";
+
+@controller("/user")
+export class User {
+    @Post("/")
+    execute() {
+        return "Ok";
+    }
+}
+"
+`;
+
 exports[`generate templates nonopinionated renders dto.tpl 1`] = `
 "export interface IUserRequest {}
 
@@ -136,47 +149,20 @@ export class UserEvent {
 `;
 
 exports[`generate templates opinionated renders guard.tpl (v4) 1`] = `
-"import { provide } from "@expressots/core";
-import { Request, Response, NextFunction } from "express";
+"import { type GuardContext, type IGuard, provide } from "@expressots/core";
 
 /**
- * User Guard
- *
- * Usage:
- * @controller("/protected")
- * @Use(UserGuard)
- * export class ProtectedController { }
+ * Attach it with @UseGuards(UserGuard), in an application that calls
+ * setupAuthorizationForExpress() in configureServices().
  */
 @provide(UserGuard)
-export class UserGuard {
-    /**
-     * Check if the request is authorized
-     */
-    canActivate(req: Request, res: Response, next: NextFunction): void {
-        // TODO: Implement authorization logic
-        const isAuthorized = this.checkAuthorization(req);
-
-        if (!isAuthorized) {
-            res.status(401).json({ message: "Unauthorized" });
-            return;
-        }
-
-        next();
-    }
-
-    private checkAuthorization(req: Request): boolean {
-        // Example: Check for authorization header
-        const authHeader = req.headers.authorization;
-
-        if (!authHeader) {
-            return false;
-        }
-
-        // TODO: Validate token/credentials
-        return true;
+export class UserGuard implements IGuard {
+    async canActivate(context: GuardContext): Promise<boolean> {
+        // TODO: it refuses all. Return true for who may pass, as in
+        // context.principal.isInRole("admin").
+        return false;
     }
 }
-
 "
 `;
 
@@ -221,6 +207,9 @@ exports[`generate templates opinionated renders interceptor.tpl (v4) 1`] = `
  *
  * Priority:  (lower = earlier execution)
  *
+ * Runs before the route's guards and handler. The route sends its own answer,
+ * and exception filters handle its errors.
+ *
  * Usage:
  * @UseInterceptors(UserInterceptor)
  * @controller("/route")
@@ -230,31 +219,17 @@ exports[`generate templates opinionated renders interceptor.tpl (v4) 1`] = `
 @provide(UserInterceptor)
 export class UserInterceptor implements IInterceptor {
     async intercept(context: ExecutionContext, next: CallHandler) {
-        const request = context.getRequest();
-
-        // Pre-processing logic
-        console.log(\`[User] Before handler\`, {
-            method: request.method,
-            path: request.path,
-        });
-
+        const { method, path } = context.getRequest();
+        const response = context.getResponse();
         const startTime = Date.now();
 
-        try {
-            // Execute next interceptor or handler
-            const result = await next.handle();
-
-            // Post-processing logic
+        // Runs when the answer is sent
+        response.once("finish", () => {
             const duration = Date.now() - startTime;
-            console.log(\`[User] After handler\`, {
-                duration: \`\${duration}ms\`,
-            });
+            console.log(\`[User] \${method} \${path} \${response.statusCode} - \${duration}ms\`);
+        });
 
-            return result;
-        } catch (error) {
-            console.error(\`[User] Handler error\`, error);
-            throw error;
-        }
+        return next.handle();
     }
 }
 

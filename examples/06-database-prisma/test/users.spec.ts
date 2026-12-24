@@ -40,13 +40,34 @@ describe("Users API (prisma)", () => {
         const created = await testApp.request
             .post("/api/users")
             .send({ email, name: "Prisma User" })
-            .expectStatus(200)
+            .expectStatus(201)
             .execute();
 
         expect(created.body.email).toBe(email);
 
-        const list = await testApp.request.get("/api/users").expectStatus(200).execute();
+        const list = await testApp.request
+            .get("/api/users")
+            .expectStatus(200)
+            .execute();
         expect(Array.isArray(list.body)).toBe(true);
+    });
+
+    it("gives an address to one of two requests sent together, and answers 409 to the other", async () => {
+        const app = testApp;
+        if (!app) {
+            return;
+        }
+
+        const email = `twice-${Date.now()}@example.com`;
+        const answers = await Promise.all(
+            ["First", "Second"].map((name) =>
+                app.request.post("/api/users").send({ email, name }).execute(),
+            ),
+        );
+        const refused = answers.find(({ status }) => status === 409);
+
+        expect(answers.map(({ status }) => status).sort()).toEqual([201, 409]);
+        expect(refused?.body.detail).toBe("Email already registered");
     });
 
     it("skips when DATABASE_URL is not set", () => {

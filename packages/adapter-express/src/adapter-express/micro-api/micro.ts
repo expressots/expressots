@@ -5,6 +5,7 @@ import {
   problemFromError,
   problemInstance,
   sendProblem,
+  setProblemJson,
   getRouteRegistry,
   getErrorHints,
   getDefaultSuggestionsConfig,
@@ -27,6 +28,7 @@ import {
 import { SERVERLESS_HOST_SETTING } from "./serverless/serverless-app.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
+import { thrownError } from "../express-utils/thrown-error.js";
 
 /**
  * Minimal configuration for micro API
@@ -158,6 +160,7 @@ export function micro<TRequest extends express.Request = express.Request>(
   disableBuffering();
 
   const app = express();
+  setProblemJson(app, false);
   const logger = new Logger();
   const globalPrefix = config?.globalPrefix?.replace(/\/$/, "") || "";
   let httpServer: Server;
@@ -236,7 +239,7 @@ export function micro<TRequest extends express.Request = express.Request>(
           }
         }
       } catch (error) {
-        next(error);
+        next(thrownError(error));
       }
     };
   };
@@ -459,6 +462,7 @@ export function micro<TRequest extends express.Request = express.Request>(
         errorHandler = null;
         problemJson = handler.problemJson === true;
       }
+      setProblemJson(app, problemJson);
       return microApp;
     },
 

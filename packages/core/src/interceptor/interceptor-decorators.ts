@@ -20,19 +20,19 @@ import type {
  * @example
  * ```typescript
  * @Interceptor({ priority: 1 })
- * @provide(LoggingInterceptor)
- * export class LoggingInterceptor implements IInterceptor {
+ * @provide(RequestLogInterceptor)
+ * export class RequestLogInterceptor implements IInterceptor {
  *   async intercept(context: ExecutionContext, next: CallHandler) {
- *     const start = Date.now();
- *     const result = await next.handle();
- *     console.log(`Execution time: ${Date.now() - start}ms`);
- *     return result;
+ *     const { method, path } = context.getRequest();
+ *     console.log(`${method} ${path}`);
+ *     return next.handle();
  *   }
  * }
  * ```
  *
  * @param options - Interceptor options
- * @param options.priority - Execution priority (lower = earlier, wraps later). Default: 100
+ * @param options.priority - Execution priority (lower = earlier, wraps later). Default: 100.
+ *   It counts after `setupInterceptorsForExpress()`; a `priority` field on the class always does
  * @returns ClassDecorator
  *
  * @layer internal
@@ -45,9 +45,6 @@ import type {
  *
  * **Priority System**
  * - Lower priority = earlier execution (outermost wrapper)
- * - Logging interceptors typically use priority 1-10
- * - Caching interceptors typically use priority 20-50
- * - Transformation interceptors typically use priority 50-100+
  *
  * @see {@link InterceptorRegistry} for auto-discovery mechanism
  * @see {@link UseInterceptors} for applying interceptors to routes
@@ -92,7 +89,10 @@ export function Interceptor(options?: { priority?: number }): ClassDecorator {
  * @difficulty beginner
  *
  * @summary Quick Start
- * Apply interceptors to routes for cross-cutting concerns like logging, caching, transformation.
+ * Apply interceptors to routes for work such as logging, timing and response
+ * headers. They run before the route's guards. The route still sends what its
+ * handler returns, and its errors go to the exception filters: see
+ * {@link CallHandler}.
  *
  * @example
  * ```typescript
@@ -113,7 +113,7 @@ export function Interceptor(options?: { priority?: number }): ClassDecorator {
  * @controller("/users")
  * export class UserController {
  *   @Get("/:id")
- *   @UseInterceptors(CacheInterceptor, LoggingInterceptor)
+ *   @UseInterceptors(LoggingInterceptor, HeadersInterceptor)
  *   getUser(@param("id") id: string) {
  *     // Both interceptors apply to this method
  *   }
@@ -125,7 +125,7 @@ export function Interceptor(options?: { priority?: number }): ClassDecorator {
  * // With conditional interceptors
  * @Get("/data")
  * @UseInterceptors(
- *   whenInterceptor(ctx => ctx.getRequest().headers['x-cache'], CacheInterceptor),
+ *   whenInterceptor(ctx => ctx.getRequest().method === "POST", AuditInterceptor),
  *   LoggingInterceptor
  * )
  * getData() {}

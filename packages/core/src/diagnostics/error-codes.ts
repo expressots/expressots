@@ -23,9 +23,9 @@ export const frameworkErrorCodes = {
       "A class asked the container for a dependency that nothing provides.",
   },
   EXP1002: {
-    title: "Constructor parameter type is unknown",
+    title: "Dependencies of a class cannot be read",
     summary:
-      "The container cannot tell what to inject into a constructor parameter.",
+      "The container cannot tell what a class needs: a constructor parameter or property does not say what to inject, the class or one it extends has no decorator, or it takes fewer arguments than the class it extends.",
   },
   EXP1003: {
     title: "Singleton injects a request-scoped provider",
@@ -80,6 +80,11 @@ export const frameworkErrorCodes = {
     summary:
       "The sign-in is missing a secret or was given a setting it cannot use, so the application does not start.",
     preview: true,
+  },
+  EXP1013: {
+    title: "More than one binding matches",
+    summary:
+      "A class asked the container for one dependency, and two or more bindings can provide it.",
   },
   EXP2001: {
     title: "Request body was not parsed",
@@ -174,8 +179,7 @@ export const frameworkErrorCodes = {
   EXP4008: {
     title: "Environment is not valid",
     summary:
-      "defineEnv() found environment variables that are missing or that its schema refuses, or it cannot use the schema, so the application does not start.",
-    preview: true,
+      "A variable or .env file that envFileConfig of bootstrap() asks for is missing, or in v5 defineEnv() found variables that are missing or that its schema refuses, or cannot use the schema, so the application does not start.",
   },
   EXP4004: {
     title: "Guarded route without authorization set up",
@@ -191,6 +195,26 @@ export const frameworkErrorCodes = {
     title: "Class registered twice",
     summary:
       "Two decorators register one class with the container, such as @provide() and @controller(), so its file stops the start when it is loaded.",
+  },
+  EXP4010: {
+    title: "Preset overrides drop security settings",
+    summary:
+      "The security in the overrides of applyPreset() replaces the preset's and leaves out settings the preset has, such as its rate limit, so they do not apply.",
+  },
+  EXP4011: {
+    title: "Package of a security middleware is not installed",
+    summary:
+      "security() or a preset asks for helmet, cors or express-rate-limit, and the package is not installed, so that middleware is not applied.",
+  },
+  EXP4012: {
+    title: "The csrf option does nothing",
+    summary:
+      "security() was given csrf, which the framework does not implement, so requests are not checked for CSRF.",
+  },
+  EXP4013: {
+    title: "Custom scope is shared by the application",
+    summary:
+      'A class is registered with a custom scope, such as @provideInScope(X, "tenant"). It has one instance for the whole application, shared by all requests and all users.',
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 

@@ -7,7 +7,15 @@
 
 import "reflect-metadata";
 import { FrameworkError } from "../../diagnostics/framework-error";
-import { Container, decorate, inject, injectable } from "../inversify";
+import {
+  Container,
+  decorate,
+  inject,
+  injectable,
+  multiInject,
+  named,
+  unmanaged,
+} from "../inversify";
 
 /** Run `action` and return what it threw. */
 function thrownBy(action: () => unknown): FrameworkError {
@@ -194,5 +202,388 @@ describe("a constructor parameter the container cannot type", () => {
     expect(error.code).toBe("EXP1002");
     expect(error.message).toContain("has no runtime value to look up");
     expect(error.message).not.toContain("does not emit decorator metadata");
+  });
+});
+
+describe("a provider that extends a class without a decorator", () => {
+  // What a library's build leaves of its class: a short name.
+  const { r: LRUCache } = {
+    r: class r {
+      constructor(public readonly options: { max: number }) {}
+    },
+  };
+
+  @injectable()
+  class CacheStore extends LRUCache {
+    constructor() {
+      super({ max: 5 });
+    }
+  }
+
+  function get(provider: new (...args: Array<never>) => unknown): unknown {
+    const container = new Container();
+    container.bind(provider).toSelf();
+    return container.get(provider);
+  }
+
+  it("names the provider first and the class it extends second", () => {
+    const error = thrownBy(() => get(CacheStore));
+
+    expect(error).toBeInstanceOf(FrameworkError);
+    expect(error.code).toBe("EXP1002");
+    expect(error.message.split("\n")[0]).toBe(
+      "CacheStore extends r, which the container cannot read. " +
+        "Missing required @injectable annotation in: r.",
+    );
+  });
+
+  it("says who asked, why, and the fix for both origins of the class", () => {
+    @injectable()
+    class Reports {
+      constructor(@inject(CacheStore) public readonly cache: CacheStore) {}
+    }
+    const container = new Container();
+    container.bind(CacheStore).toSelf();
+    container.bind(Reports).toSelf();
+
+    const { details } = thrownBy(() => container.get(Reports));
+
+    expect(details.requestedBy).toBe("Reports (constructor argument 0)");
+    expect(details.why).toContain('the class after "extends" in CacheStore');
+    expect(details.fix).toBe(
+      "if r is your own class, add @injectable() to it and @unmanaged() to each constructor parameter that super() fills. " +
+        "If it comes from a library, hold it in a field of CacheStore (private readonly inner = new r(...)) instead of extending it.",
+    );
+  });
+
+  it("names who asked for one of many", () => {
+    const STORE = Symbol.for("Store");
+    @injectable()
+    class Stores {
+      constructor(@inject(STORE) public readonly store: unknown) {}
+    }
+    const container = new Container();
+    container.bind(STORE).to(CacheStore);
+    container.bind(Stores).toSelf();
+
+    expect(thrownBy(() => container.get(Stores)).details.requestedBy).toBe(
+      "Stores (constructor argument 0)",
+    );
+    expect(thrownBy(() => container.getAll(STORE)).details.requestedBy).toBe(
+      "a direct container lookup",
+    );
+  });
+
+  it("points at the class in the middle that has the extends", () => {
+    class Plain {}
+    @injectable()
+    class Middle extends Plain {}
+    @injectable()
+    class Last extends Middle {}
+
+    const error = thrownBy(() => get(Last));
+
+    expect(error.message).toContain("Last extends Plain, which");
+    expect(error.details.why).toContain('after "extends" in Middle');
+    expect(error.details.fix).toContain("in a field of Middle");
+    // No constructor parameters, so nothing to mark.
+    expect(error.details.fix).not.toContain("@unmanaged()");
+  });
+
+  it("does not print the source of a class without a name", () => {
+    @injectable()
+    class Derived extends class {
+      public secret = 1;
+    } {}
+
+    const error = thrownBy(() => get(Derived));
+
+    expect(error.message).toContain("Derived extends <anonymous>, which");
+    expect(error.message).not.toContain("secret");
+  });
+
+  it("works after each fix it names", () => {
+    @injectable()
+    class Base {
+      constructor(@unmanaged() public readonly size: number) {}
+    }
+    @injectable()
+    class Extending extends Base {
+      constructor() {
+        super(5);
+      }
+    }
+    @injectable()
+    class Holding {
+      public readonly inner = new LRUCache({ max: 5 });
+    }
+
+    expect((get(Extending) as Extending).size).toBe(5);
+    expect((get(Holding) as Holding).inner.options.max).toBe(5);
+  });
+
+  it("still accepts what it accepted before", () => {
+    @injectable()
+    class Decorated {}
+    class Between extends Decorated {}
+    @injectable()
+    class Last extends Between {}
+
+    expect(get(Last)).toBeInstanceOf(Last);
+    // Neither has a decorator of its own, and inherits one.
+    expect(get(Between)).toBeInstanceOf(Between);
+
+    const container = new Container({ skipBaseClassChecks: true });
+    container.bind(CacheStore).toSelf();
+    expect(container.get(CacheStore).options.max).toBe(5);
+  });
+});
+
+describe("a bound class without a decorator", () => {
+  it("names the class and the decorator to add", () => {
+    class Clock {}
+    const container = new Container();
+    container.bind(Clock).toSelf();
+
+    const error = thrownBy(() => container.get(Clock));
+
+    expect(error.message.split("\n")[0]).toBe(
+      "Missing required @injectable annotation in: Clock.",
+    );
+    expect(error.code).toBe("EXP1002");
+    expect(error.details.requestedBy).toBe("a direct container lookup");
+    expect(error.details.why).toContain("Clock is bound");
+    expect(error.details.fix).toBe("add @injectable() to the Clock class.");
+  });
+});
+
+describe("a property that does not say what to inject", () => {
+  it("names the property and the class that declares it", () => {
+    @injectable()
+    class Base {
+      @named("utc") public clock!: unknown;
+    }
+    @injectable()
+    class Middle extends Base {}
+    @injectable()
+    class Reports extends Middle {}
+    const container = new Container();
+    container.bind(Reports).toSelf();
+
+    const error = thrownBy(() => container.get(Reports));
+
+    expect(error.message.split("\n")[0]).toBe(
+      "Missing required @injectable annotation in: for property clock in class Reports.",
+    );
+    expect(error.code).toBe("EXP1002");
+    expect(error.details.requestedBy).toBe("a direct container lookup");
+    expect(error.details.fix).toBe(
+      "add @inject(<Type or token>) to property clock of the Base class.",
+    );
+  });
+
+  it("names a symbol property, and a base class next to decorated ones", () => {
+    const CLOCK = Symbol("clock");
+    @injectable()
+    class Clock {}
+    @injectable()
+    class Base {
+      @named("utc") public [CLOCK]!: unknown;
+    }
+    @injectable()
+    class Reports extends Base {
+      @inject(Clock) public other!: Clock;
+    }
+    const container = new Container();
+    container.bind(Clock).toSelf();
+    container.bind(Reports).toSelf();
+
+    expect(thrownBy(() => container.get(Reports)).details.fix).toBe(
+      "add @inject(<Type or token>) to property Symbol(clock) of the Base class.",
+    );
+  });
+});
+
+describe("a class that takes fewer arguments than its base class", () => {
+  @injectable()
+  class Clock {}
+
+  function errorOf(
+    provider: new (...args: Array<never>) => unknown,
+  ): FrameworkError {
+    const container = new Container();
+    container.bind(Clock).toSelf();
+    container.bind(provider).toSelf();
+    return thrownBy(() => container.get(provider));
+  }
+
+  it("names the parameter that needs @unmanaged()", () => {
+    @injectable()
+    class Base {
+      constructor(public readonly clock: Clock) {}
+    }
+    @injectable()
+    class Report extends Base {
+      constructor() {
+        super(new Clock());
+      }
+    }
+
+    const error = errorOf(Report);
+
+    expect(error).toBeInstanceOf(FrameworkError);
+    expect(error.code).toBe("EXP1002");
+    expect(error.message.split("\n")[0]).toBe(
+      "The number of constructor arguments in the derived class Report " +
+        "must be >= than the number of constructor arguments of its base class.",
+    );
+    expect(error.details).toEqual({
+      requestedBy: "a direct container lookup",
+      why: "the container expects to fill argument 0 of the Base constructor, and the constructor of Report asks it for fewer.",
+      fix: "add @unmanaged() to argument 0 of the Base constructor, which Report gives to super() itself.",
+    });
+  });
+
+  it("names the classes on both sides of the super() call", () => {
+    @injectable()
+    class Base {
+      constructor(
+        public readonly clock: Clock,
+        public readonly other: Clock,
+      ) {}
+    }
+    @injectable()
+    class Middle extends Base {
+      constructor() {
+        super(new Clock(), new Clock());
+      }
+    }
+    @injectable()
+    class Report extends Middle {}
+
+    expect(errorOf(Report).details.fix).toBe(
+      "add @unmanaged() to each parameter of the Base constructor that Middle gives to super() itself (arguments 0, 1).",
+    );
+  });
+
+  it("asks for @inject() when the class has no constructor", () => {
+    @injectable()
+    class Base {
+      constructor(public readonly clock: Clock) {}
+    }
+    @injectable()
+    class Report extends Base {}
+
+    const { details } = errorOf(Report);
+
+    expect(details.why).toContain("Report has no constructor");
+    // @unmanaged() would leave the clock undefined.
+    expect(details.fix).toBe(
+      "add @inject(<Type or token>) to argument 0 of the Base constructor.",
+    );
+  });
+
+  it("works after each fix it names", () => {
+    @injectable()
+    class Marked {
+      constructor(@unmanaged() public readonly clock: Clock) {}
+    }
+    @injectable()
+    class Filling extends Marked {
+      constructor() {
+        super(new Clock());
+      }
+    }
+    @injectable()
+    class Injected {
+      constructor(@inject(Clock) public readonly clock: Clock) {}
+    }
+    @injectable()
+    class Inheriting extends Injected {}
+    const container = new Container();
+    [Clock, Filling, Inheriting].forEach((c) => container.bind(c).toSelf());
+
+    expect(container.get(Filling).clock).toBeInstanceOf(Clock);
+    expect(container.get(Inheriting).clock).toBeInstanceOf(Clock);
+  });
+});
+
+describe("a dependency that two bindings match", () => {
+  const CACHE = Symbol("Cache");
+  @injectable()
+  class Redis {}
+  @injectable()
+  class Memory {}
+  @injectable()
+  class Reports {
+    constructor(@inject(CACHE) public readonly cache: unknown) {}
+  }
+
+  it("says who asked, what matches, and the fix", () => {
+    const container = new Container();
+    container.bind(CACHE).to(Redis);
+    container.bind(CACHE).to(Memory);
+    container.bind(CACHE).toConstantValue({});
+    container.bind(Reports).toSelf();
+
+    const error = thrownBy(() => container.get(Reports));
+
+    expect(error).toBeInstanceOf(FrameworkError);
+    expect(error.code).toBe("EXP1013");
+    expect(error.message.split("\n")[0]).toBe(
+      "Ambiguous match found for serviceIdentifier: Symbol(Cache)",
+    );
+    expect(error.details).toEqual({
+      requestedBy: "Reports (constructor argument 0)",
+      dependencyChain: undefined,
+      why: "3 bindings match, and one is needed: Redis, Memory, a constant value.",
+      fix: 'remove all but one of the bindings, or give each a name of its own with .whenTargetNamed("<name>") and ask for it with @named("<name>") on constructor argument 0 of Reports.',
+    });
+  });
+
+  it("names the lookup to use when the container was asked directly", () => {
+    const container = new Container();
+    container.bind("cache").to(Redis);
+    container.bind("cache").to(Memory);
+
+    const error = thrownBy(() => container.get("cache"));
+
+    expect(error.message).toContain("Registered bindings:\n Redis\n Memory");
+    expect(error.details.fix).toContain(
+      'ask for it with container.getNamed("cache", "<name>").',
+    );
+  });
+
+  it("does not advise names for one class that is bound twice", () => {
+    const container = new Container();
+    container.bind(Redis).toSelf();
+    container.bind(Redis).toSelf();
+
+    const { details } = thrownBy(() => container.get(Redis));
+
+    expect(details.why).toBe("Redis is bound 2 times to the same class.");
+    expect(details.fix).toBe(
+      "remove all but one of the bindings. A class with @provide() needs no bind() in a module.",
+    );
+  });
+
+  it("works after the fix it names, and for one that asks for all", () => {
+    @injectable()
+    class Named {
+      constructor(
+        @inject(CACHE) @named("memory") public readonly cache: unknown,
+        @multiInject("all") public readonly all: Array<unknown>,
+      ) {}
+    }
+    const container = new Container();
+    container.bind(CACHE).to(Redis).whenTargetNamed("redis");
+    container.bind(CACHE).to(Memory).whenTargetNamed("memory");
+    container.bind("all").to(Redis);
+    container.bind("all").to(Memory);
+    container.bind(Named).toSelf();
+
+    expect(container.get(Named).cache).toBeInstanceOf(Memory);
+    expect(container.get(Named).all).toHaveLength(2);
+    expect(container.getNamed(CACHE, "redis")).toBeInstanceOf(Redis);
   });
 });

@@ -8,7 +8,8 @@ import type {
 import { Interceptor } from "../interceptor-decorators.js";
 
 /**
- * Built-in logging interceptor with request/response logging.
+ * Built-in logging interceptor: one debug line before the route, one after
+ * `next.handle()`.
  *
  * @layer public
  * @audience application-developers
@@ -16,7 +17,9 @@ import { Interceptor } from "../interceptor-decorators.js";
  * @difficulty beginner
  *
  * @summary Quick Start
- * Use LoggingInterceptor to automatically log requests and responses.
+ * Use LoggingInterceptor to log the requests of a route. The second line has
+ * the time of the handler only on a route without a guard; with one it is
+ * written before the guard has decided. It does not log the handler's errors.
  *
  * @example
  * ```typescript

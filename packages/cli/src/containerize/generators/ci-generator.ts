@@ -6,7 +6,30 @@ import {
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
-import { writeProjectFile, type WrittenFile } from "./write-file";
+import { action } from "../../cicd/actions";
+import {
+	checkVariables,
+	endToEndScript,
+	findEndToEnd,
+	NO_END_TO_END,
+	type EndToEnd,
+} from "../../cicd/end-to-end";
+import { circleCiNodeImage, image } from "../../cicd/images";
+import {
+	findTestJob,
+	jenkinsCredentials,
+	printUnread,
+	TEST_VALUES,
+	testStep,
+	type TestJob,
+} from "../../cicd/test-job";
+import {
+	GITHUB_DOCKER_PIPELINE,
+	PIPELINE_FILES,
+} from "../../cicd/pipeline-files";
+import { getPresetConfig } from "../presets/preset-registry";
+import { deployedDockerfile } from "./dockerfile-generator";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export type CIPlatform =
 	| "github"
@@ -54,27 +77,31 @@ const PLATFORMS: Record<
 		content: (
 			options: GeneratorOptions,
 			analysis?: ProjectAnalysis,
+			test?: TestJob,
 		) => string;
 	}
 > = {
 	// File name `cd-docker.yml` makes the CD intent explicit and
 	// avoids visual clash with `cicd init`'s `ci.yml`.
 	github: {
-		file: ".github/workflows/cd-docker.yml",
+		file: GITHUB_DOCKER_PIPELINE,
 		content: generateGitHubActionsWorkflow,
 	},
-	gitlab: { file: ".gitlab-ci.yml", content: generateGitLabCIConfig },
+	gitlab: { file: PIPELINE_FILES.gitlab, content: generateGitLabCIConfig },
 	circleci: {
-		file: ".circleci/config.yml",
+		file: PIPELINE_FILES.circleci,
 		content: generateCircleCIConfig,
 	},
-	jenkins: { file: "Jenkinsfile", content: generateJenkinsfileConfig },
+	jenkins: {
+		file: PIPELINE_FILES.jenkins,
+		content: generateJenkinsfileConfig,
+	},
 	bitbucket: {
-		file: "bitbucket-pipelines.yml",
+		file: PIPELINE_FILES.bitbucket,
 		content: generateBitbucketPipelinesConfig,
 	},
 	azure: {
-		file: "azure-pipelines.yml",
+		file: PIPELINE_FILES.azure,
 		content: generateAzureDevOpsConfig,
 	},
 };
@@ -87,21 +114,43 @@ export async function generateCIConfig(
 
 	printSection(`📝 Generating CI/CD configuration for ${platform}`);
 
-	const platforms =
+	const { platforms } = getPresetConfig(options.preset);
+	const targets =
 		platform === "all"
 			? (Object.keys(PLATFORMS) as Array<keyof typeof PLATFORMS>)
 			: [platform];
 	const files: Array<WrittenFile> = [];
-	for (const each of platforms) {
-		if (each !== "github") printSinglePipelinePlatformWarning(each);
+	const test = findTestJob(analysis);
+	for (const each of targets) {
+		if (each !== "github") {
+			printSinglePipelinePlatformWarning(each);
+			if (platforms) {
+				printWarning(
+					`The ${each} pipeline builds for the platform of its machine alone. For both, build with: docker buildx build --platform ${platforms} --push`,
+					"containerize",
+				);
+			}
+		}
 		const { file, content } = PLATFORMS[each];
-		files.push(
-			await writeProjectFile(file, () => content(options, analysis), {
+		const written = await writeProjectFile(
+			file,
+			() => content(options, analysis, test),
+			{
 				force: options.force,
-				uses: ["Dockerfile"],
-			}),
+				uses: [deployedDockerfile(options.environment)],
+			},
 		);
+		files.push(written);
+		if (
+			each === "github" &&
+			options.includeE2E &&
+			analysis &&
+			written.result !== "kept"
+		)
+			printEndToEnd(findEndToEnd(analysis));
 	}
+	if (test && files.some(({ result }) => result !== "kept"))
+		printTestJob(test);
 	return files;
 }
 
@@ -125,17 +174,39 @@ function printSinglePipelinePlatformWarning(platform: CIPlatform): void {
 	stdout.write("\n");
 }
 
+/** Say what the end-to-end job needs, or why there is none. */
+function printEndToEnd(e2e: EndToEnd | undefined): void {
+	if (!e2e) return printWarning(NO_END_TO_END, "containerize");
+	if (e2e.variables.length > 0) {
+		printBullet(
+			`Secrets of the end-to-end job, which the application requires: ${e2e.variables.join(", ")}`,
+		);
+	}
+}
+
+/** Say what the test job needs. */
+function printTestJob({ variables, unread }: TestJob): void {
+	if (variables.length > 0) {
+		printBullet(
+			`Secrets of the test job, which the application requires: ${variables.join(", ")}. ${TEST_VALUES}`,
+		);
+	}
+	printUnread(unread, "containerize");
+}
+
 // ==================== GITHUB ACTIONS ====================
 
 function generateGitHubActionsWorkflow(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
-	const strategy = options.ciStrategy || "comprehensive";
-	const includeSecurityScans = options.includeSecurityScans !== false;
-	const includeE2E = options.includeE2E === true;
+	const includeSecurityScans = scansSecurity(options);
+	const e2e =
+		options.includeE2E && analysis ? findEndToEnd(analysis) : undefined;
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
+	const { platforms } = getPresetConfig(options.preset);
 
 	let workflow = `# GitHub Actions: Docker CD Pipeline
 # Generated by ExpressoTS CLI (\`expressots containerize --include-ci\`)
@@ -208,14 +279,13 @@ jobs:
         run: ${getInstallCommand(packageManager)}
 
       - name: Run unit tests
-        run: ${packageManager} run test
-
+        ${testStep.github(test, `${packageManager} run test`)}
       - name: Generate coverage report
         run: ${packageManager} run coverage || echo "No coverage script"
         continue-on-error: true
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: ${action("codecov/codecov-action")}
         with:
           token: \${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/lcov.info
@@ -225,7 +295,7 @@ jobs:
 `;
 
 	// Security Scan Job
-	if (strategy === "comprehensive" || includeSecurityScans) {
+	if (includeSecurityScans) {
 		workflow += `  security:
     name: Security Scans
     runs-on: ubuntu-latest
@@ -236,7 +306,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+        uses: ${action("aquasecurity/trivy-action")}
         with:
           scan-type: 'fs'
           scan-ref: '.'
@@ -245,13 +315,13 @@ jobs:
         continue-on-error: true
 
       - name: Upload Trivy results to GitHub Security
-        uses: github/codeql-action/upload-sarif@v3
+        uses: ${action("github/codeql-action/upload-sarif")}
         with:
           sarif_file: 'trivy-results.sarif'
         continue-on-error: true
 
       - name: Run Snyk security scan
-        uses: snyk/actions/node@master
+        uses: ${action("snyk/actions/node")}
         env:
           SNYK_TOKEN: \${{ secrets.SNYK_TOKEN }}
         with:
@@ -265,27 +335,34 @@ jobs:
 	workflow += `  build:
     name: Build and Push Docker Image
     runs-on: ubuntu-latest
-    needs: [test${strategy === "comprehensive" || includeSecurityScans ? ", security" : ""}]
+    needs: [test${includeSecurityScans ? ", security" : ""}]
     permissions:
       contents: read
       packages: write
-    
+${e2e ? "    outputs:\n      version: ${{ steps.meta.outputs.version }}\n" : ""}    
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+${
+	platforms
+		? `      - name: Set up QEMU, to build for other platforms
+        uses: ${action("docker/setup-qemu-action")}
+
+`
+		: ""
+}      - name: Set up Docker Buildx
+        uses: ${action("docker/setup-buildx-action")}
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: ${action("docker/login-action")}
         with:
           username: \${{ secrets.DOCKER_USERNAME }}
           password: \${{ secrets.DOCKER_PASSWORD }}
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: ${action("docker/metadata-action")}
         with:
           images: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}
           tags: |
@@ -296,9 +373,10 @@ jobs:
             type=sha,prefix={{branch}}-
 
       - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+        uses: ${action("docker/build-push-action")}
         with:
           context: .
+          file: ${deployedDockerfile(options.environment)}${platforms ? `\n          platforms: ${platforms}` : ""}
           push: \${{ github.event_name != 'pull_request' }}
           tags: \${{ steps.meta.outputs.tags }}
           labels: \${{ steps.meta.outputs.labels }}
@@ -307,18 +385,40 @@ jobs:
           build-args: |
             NODE_VERSION=\${{ env.NODE_VERSION }}
 
-      - name: Scan Docker image for vulnerabilities
-        uses: aquasecurity/trivy-action@master
+${
+	includeSecurityScans
+		? `      - name: Scan Docker image for vulnerabilities
+        uses: ${action("aquasecurity/trivy-action")}
         with:
           image-ref: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}:latest
           format: 'table'
           exit-code: '0'
         continue-on-error: true
 
-`;
+`
+		: ""
+}`;
 
 	// E2E Tests Job (if requested)
-	if (includeE2E) {
+	if (e2e) {
+		const port = analysis?.port ?? 3000;
+		const script = [
+			...checkVariables(
+				e2e.variables,
+				"the secrets of the repository, under Actions",
+			),
+			// Before the start, because the application has a minute to answer.
+			'docker pull "$IMAGE"',
+			...endToEndScript({
+				...e2e,
+				start: [
+					"docker run --rm",
+					`-p ${port}:${port}`,
+					...e2e.variables.map((name) => `-e ${name}`),
+					'"$IMAGE"',
+				].join(" "),
+			}),
+		];
 		workflow += `  e2e:
     name: End-to-End Tests
     runs-on: ubuntu-latest
@@ -330,20 +430,26 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: ${action("docker/login-action")}
         with:
           username: \${{ secrets.DOCKER_USERNAME }}
           password: \${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Pull Docker image
-        run: docker pull \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}:latest
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: \${{ env.NODE_VERSION }}
+          cache: '${packageManager}'
 
-      - name: Run E2E tests
+      - name: Install dependencies
+        run: ${getInstallCommand(packageManager)}
+
+      - name: Start the pushed image and run E2E tests
         run: |
-          docker-compose -f docker-compose.test.yml up -d
-          ${packageManager} run test:e2e || echo "No e2e tests configured"
-          docker-compose -f docker-compose.test.yml down
-
+          ${script.join("\n          ")}
+        env:
+          IMAGE: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}:\${{ needs.build.outputs.version }}
+${e2e.variables.map((name) => `          ${name}: \${{ secrets.${name} }}\n`).join("")}
 `;
 	}
 
@@ -387,10 +493,11 @@ jobs:
 function generateGitLabCIConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
-	const includeSecurityScans = options.includeSecurityScans !== false;
+	const includeSecurityScans = scansSecurity(options);
 
 	return `# GitLab CI/CD Pipeline
 # Generated by ExpressoTS CLI
@@ -428,7 +535,7 @@ test:
   stage: test
   script:
     - ${getInstallCommand(packageManager)}
-    - ${packageManager} run test
+    - ${testStep.list("gitlab", test, `${packageManager} run test`)}
     - ${packageManager} run coverage || true
   coverage: '/Statements\\s*:\\s*(\\d+\\.\\d+)%/'
   artifacts:
@@ -445,7 +552,9 @@ ${
 		? `# Security Scan Job
 security:
   stage: security
-  image: aquasec/trivy:latest
+  image:
+    name: ${image("aquasec/trivy")}
+    entrypoint: [""]
   script:
     - trivy fs --severity HIGH,CRITICAL .
   allow_failure: true
@@ -469,13 +578,13 @@ dependency-scanning:
 # Build Docker Image
 build:
   stage: build
-  image: docker:latest
+  image: docker:29
   services:
-    - docker:dind
+    - docker:29-dind
   before_script:
     - docker login -u $DOCKER_USERNAME -p $DOCKER_PASSWORD
   script:
-    - docker build -t $DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA .
+    - docker build -f ${deployedDockerfile(options.environment)} -t $DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA .
     - docker tag $DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA $DOCKER_USERNAME/$DOCKER_IMAGE:latest
     - docker push $DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA
     - docker push $DOCKER_USERNAME/$DOCKER_IMAGE:latest
@@ -486,7 +595,7 @@ build:
 # Deploy Job
 deploy:
   stage: deploy
-  image: alpine:latest
+  image: alpine:3
   script:
     - echo "Deploying $DOCKER_IMAGE to ${options.environment || "production"}"
     - echo "Add your deployment commands here"
@@ -503,6 +612,7 @@ deploy:
 function generateCircleCIConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -519,7 +629,7 @@ orbs:
 executors:
   node-executor:
     docker:
-      - image: cimg/node:${nodeVersion}
+      - image: ${circleCiNodeImage(nodeVersion)}
 
 jobs:
   lint:
@@ -540,7 +650,7 @@ jobs:
           pkg-manager: ${packageManager}
       - run:
           name: Run tests
-          command: ${packageManager} run test
+          ${testStep.circleci(test, `${packageManager} run test`)}
       - run:
           name: Generate coverage
           command: ${packageManager} run coverage || true
@@ -554,10 +664,11 @@ jobs:
     steps:
       - checkout
       - setup_remote_docker:
-          version: 20.10.24
+          version: default
       - docker/check
       - docker/build:
           image: expressots-app
+          dockerfile: ${deployedDockerfile(options.environment)}
           tag: latest,$CIRCLE_SHA1
       - docker/push:
           image: expressots-app
@@ -603,6 +714,7 @@ workflows:
 function generateJenkinsfileConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -640,8 +752,8 @@ pipeline {
         }
         
         stage('Test') {
-            steps {
-                sh '${packageManager} run test'
+${jenkinsCredentials(test?.variables)}            steps {
+                sh '${test?.known ?? ""}${packageManager} run test'
                 sh '${packageManager} run coverage || true'
             }
             post {
@@ -656,20 +768,24 @@ pipeline {
             }
         }
         
-        stage('Security Scan') {
+${
+	scansSecurity(options)
+		? `        stage('Security Scan') {
             steps {
                 sh '${packageManager} audit --audit-level=moderate || true'
             }
         }
         
-        stage('Build Docker Image') {
+`
+		: ""
+}        stage('Build Docker Image') {
             when {
                 branch 'main'
             }
             steps {
                 script {
-                    docker.build("\${DOCKER_IMAGE}:\${BUILD_NUMBER}")
-                    docker.build("\${DOCKER_IMAGE}:latest")
+                    docker.build("\${DOCKER_IMAGE}:\${BUILD_NUMBER}", "-f ${deployedDockerfile(options.environment)} .")
+                    docker.build("\${DOCKER_IMAGE}:latest", "-f ${deployedDockerfile(options.environment)} .")
                 }
             }
         }
@@ -721,6 +837,7 @@ pipeline {
 function generateBitbucketPipelinesConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -749,7 +866,7 @@ definitions:
           - npm-cache
         script:
           - ${getInstallCommand(packageManager)}
-          - ${packageManager} run test
+          - ${testStep.list("bitbucket", test, `${packageManager} run test`)}
           - ${packageManager} run coverage || true
         artifacts:
           - coverage/**
@@ -759,7 +876,7 @@ definitions:
         services:
           - docker
         script:
-          - docker build -t \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT} .
+          - docker build -f ${deployedDockerfile(options.environment)} -t \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT} .
           - docker tag \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT} \${DOCKER_USERNAME}/expressots-app:latest
           - echo \${DOCKER_PASSWORD} | docker login -u \${DOCKER_USERNAME} --password-stdin
           - docker push \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT}
@@ -801,10 +918,11 @@ pipelines:
 function generateAzureDevOpsConfig(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
+	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
-	const includeSecurityScans = options.includeSecurityScans !== false;
+	const includeSecurityScans = scansSecurity(options);
 
 	const azureNodeVersion = nodeVersion;
 	const azurePackageManager = packageManager;
@@ -871,9 +989,7 @@ stages:
           - script: ${getInstallCommand(azurePackageManager)}
             displayName: 'Install dependencies'
           
-          - script: ${azurePackageManager} run test
-            displayName: 'Run tests'
-          
+          - ${testStep.azure(test, `${azurePackageManager} run test`)}          
           - script: ${azurePackageManager} run coverage || true
             displayName: 'Generate coverage'
           
@@ -945,7 +1061,7 @@ stages:
               containerRegistry: '${dockerReg}'
               repository: '${dockerImg}'
               command: 'build'
-              Dockerfile: '**/Dockerfile'
+              Dockerfile: '**/${deployedDockerfile(options.environment)}'
               tags: |
                 ${buildId}
                 latest
@@ -984,6 +1100,13 @@ stages:
 }
 
 // ==================== HELPER FUNCTIONS ====================
+
+/** Whether the pipeline scans for weaknesses, by the rule of `cicd` too. */
+function scansSecurity(options: GeneratorOptions): boolean {
+	return (
+		options.includeSecurityScans !== false && options.ciStrategy !== "basic"
+	);
+}
 
 /**
  * Local alias kept to minimize template diff churn; delegates to the

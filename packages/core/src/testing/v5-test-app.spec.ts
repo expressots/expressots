@@ -432,6 +432,53 @@ describe("the life of a v5 test application", () => {
     await test.request.get("/api/users").expectStatus(200).execute();
   });
 
+  it("shuts down what a failed start left, with `shutdown: true`", async () => {
+    @provideSingleton()
+    class Pool {
+      shutdown(): void {
+        log.push("pool closed");
+      }
+    }
+    @provideSingleton()
+    class Migrations {
+      readonly pool = inject(Pool);
+      bootstrap(): void {
+        throw new Error("The migration failed");
+      }
+      shutdown(): void {
+        log.push("never started, never stopped");
+      }
+    }
+    const failing = createApp(createModule([Migrations], { name: "Failing" }));
+    await expect(createTestApp(failing)).rejects.toThrow("migration failed");
+    expect(log).toEqual([]);
+    await expect(createTestApp(failing, { shutdown: true })).rejects.toThrow(
+      "migration failed",
+    );
+    expect(log).toEqual(["pool closed"]);
+  });
+
+  it("rejects its cleanup with the providers that did not stop, once all were asked", async () => {
+    @provideSingleton()
+    class Pool {
+      shutdown(): void {
+        log.push("pool closed");
+      }
+    }
+    @provideSingleton()
+    class Cache {
+      readonly pool = inject(Pool);
+      shutdown(): void {
+        throw new Error("busy");
+      }
+    }
+    const test = await createTestApp(
+      createApp(createModule([Cache], { name: "Root" })),
+    );
+    await expect(test.cleanup()).rejects.toThrow("shutdown() failed: Cache.");
+    expect(log).toEqual(["pool closed"]);
+  });
+
   it("sets env before the providers are made, and puts it back", async () => {
     const test = await open({ env: { V5_TEST_SECRET: "given" } });
     await test.request

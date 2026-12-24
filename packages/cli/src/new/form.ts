@@ -11,6 +11,7 @@ import { printError } from "../utils/cli-ui";
 import { isValidPackageManager } from "../utils/input-validation";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { applyCloudflareTarget } from "./cloudflare-target";
+import { packageNameOf } from "./package-name";
 import { writePreviewEnv } from "./preview-env";
 import { writePnpmAllowBuildsConfig } from "./pnpm-allow-builds";
 import {
@@ -659,6 +660,13 @@ const projectForm = async (
 				transformer: (input: string) => {
 					return chalk.yellow(chalk.bold(input));
 				},
+				validate: (input: string) => {
+					try {
+						return packageNameOf(input, directory) !== "";
+					} catch (error) {
+						return (error as Error).message;
+					}
+				},
 			},
 			{
 				type: "list",
@@ -768,6 +776,15 @@ const projectForm = async (
 		};
 	}
 
+	// Before anything is created, and from the name as it was typed.
+	let packageName = "";
+	try {
+		packageName = packageNameOf(answer.name, directory);
+	} catch (error) {
+		printError((error as Error).message, "new");
+		process.exit(1);
+	}
+
 	if (directory) {
 		if (!fs.existsSync(path.join(directory, answer.name))) {
 			answer.name = path.join(directory, answer.name);
@@ -790,7 +807,14 @@ const projectForm = async (
 		await checkIfPackageManagerExists(answer.packageManager);
 
 		process.stdout.write(
-			`\n  ${chalk.dim("Creating")} ${chalk.bold.green(answer.name)}\n\n`,
+			`\n  ${chalk.dim("Creating")} ${chalk.bold.green(answer.name)}${
+				path
+					.resolve(answer.name)
+					.replace(/\\/g, "/")
+					.endsWith(`/${packageName}`)
+					? ""
+					: chalk.dim(` (package ${packageName})`)
+			}\n\n`,
 		);
 
 		const termCols =
@@ -922,7 +946,7 @@ const projectForm = async (
 		if (answer.target === "cloudflare") {
 			applyCloudflareTarget({
 				targetDir: answer.name,
-				projectName,
+				projectName: packageName,
 				packageManager: answer.packageManager,
 			});
 		}
@@ -949,6 +973,13 @@ const projectForm = async (
 			writePnpmAllowBuildsConfig(answer.name);
 		}
 
+		// Before the install: a lockfile names the project, and a failed
+		// install must not leave the template's name.
+		changePackageName({
+			directory: answer.name,
+			name: packageName,
+		});
+
 		if (SKIP_INSTALL_FOR_TESTING) {
 			progressBar.update(90, {
 				doing: "Skipping install (testing mode)",
@@ -970,11 +1001,6 @@ const projectForm = async (
 		if (!SKIP_INSTALL_FOR_TESTING) {
 			progressBar.update(90, { doing: "Finalizing" });
 		}
-
-		changePackageName({
-			directory: answer.name,
-			name: projectName,
-		});
 
 		progressBar.update(100);
 		progressBar.stop();

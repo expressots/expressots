@@ -108,9 +108,11 @@ export interface GuardContext {
   route: RouteMetadata;
 
   /**
-   * Get scoped service from container
+   * Get a service from the container. Its registration decides how long the
+   * instance lives and who shares it.
    * @param identifier - Service identifier
-   * @param scopeName - Optional scope name (e.g., "tenant")
+   * @param scopeName - Not used: it selects no instance, such as one for the
+   *   current tenant. Pass the tenant's id to the service's method.
    */
   getScoped<T>(
     identifier: interfaces.ServiceIdentifier<T>,
@@ -297,7 +299,9 @@ export interface IGuard {
   canActivate(context: GuardContext): Promise<GuardResult | boolean>;
 
   /**
-   * Optional: Execution priority (lower = earlier). Default: 100
+   * Optional: Execution priority (lower = earlier). Default: 100.
+   * The one in `@Guard()` counts for a guard passed as a class. An instance
+   * needs this property.
    *
    * @default 100
    *

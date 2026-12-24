@@ -128,9 +128,9 @@ export function unless(
   return {
     condition: (req: Request): boolean | Promise<boolean> => {
       const result = condition(req);
-      // Invert the condition: if condition returns Promise, return inverted Promise
-      if (result instanceof Promise) {
-        return result.then((value) => !value);
+      // Invert the condition: a result with a `then` is a promise, whichever library's it is
+      if (typeof (result as { then?: unknown } | undefined)?.then === "function") {
+        return Promise.resolve(result).then((value) => !value);
       }
       return !result;
     },

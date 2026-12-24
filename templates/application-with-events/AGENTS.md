@@ -50,6 +50,8 @@ ExpressoTS v4 application (opinionated layout) with the type-safe Event Bus wire
 - Errors are answered as `application/problem+json`
   (`setErrorHandler({ problemJson: true })` in `src/app.ts`). Throw
   `new AppError(message, status)` for a failure you expect.
+- A guard's 403 says `Access denied`. The log says which role or permission
+  was missing.
 
 ## Errors and warnings
 
@@ -59,7 +61,8 @@ a `Fix:` line above it.
 | Code    | What happened                                                          | Fix                                                                      |
 | ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | EXP1001 | A class asked the container for a dependency nothing provides          | Put `@provide(X)` on the class, or bind it in a module                   |
-| EXP1002 | The container cannot tell what to inject into a constructor parameter  | Add `@inject(X)` to the parameter                                        |
+| EXP1002 | A parameter has no `@inject(X)`, or a class or its base no decorator   | Add `@inject(X)` or `@injectable()`, as the `Fix:` line says             |
+| EXP1013 | Two or more bindings match one dependency                              | Remove one, or name each and ask with `@named("<name>")`                 |
 | EXP2001 | `@body()` is `undefined` although the request carried a body           | Call `this.Middleware.parse()` in `configureServices()`                  |
 | EXP2002 | A handler threw an error that nothing caught                           | Fix the error named in the response's `detail`                           |
 | EXP2003 | No route matches the request's method and path                         | Check the path, the method and the global prefix                         |
@@ -68,11 +71,16 @@ a `Fix:` line above it.
 | EXP3002 | Validation is on, but class-validator or class-transformer is missing  | Install both packages                                                    |
 | EXP3003 | A value in the request broke a rule of its schema                      | Read `errors` in the response                                            |
 | EXP3004 | No registered adapter can apply the schema in `@validatedBody(schema)` | Use a class-validator class, a zod or yup schema, or register an adapter |
-| EXP4001 | Another process is listening on the application's port                 | Stop it, or start on another port with `PORT=<n>`                        |
+| EXP4001 | Another process is listening on the application's port                 | Stop it, or change `PORT` in `.env`, or in the shell if no `.env` has it |
 | EXP4002 | A `@controller` class is in no module; in v5 a warning from `check`    | Add it to a module given to `configContainer()`, or `createApp()` in v5  |
 | EXP4004 | A route declares a guard and authorization is not set up               | Call `setupAuthorizationForExpress()` in `configureServices()`           |
 | EXP4005 | CORS allows credentials for any origin                                 | List the allowed origins in `cors.origin`                                |
+| EXP4008 | A required environment variable or its `.env` file is missing          | Set the variables it names, in the file or the platform, as `Fix:` says  |
 | EXP4009 | Two decorators register one class, e.g. `@provide` and `@controller`   | Remove the one it names: `@controller()` alone is enough                 |
+| EXP4010 | `security` in `applyPreset()` overrides drops the preset's rate limit  | Add `rateLimit: { windowMs: 60_000, max: 100 }`, or `false` if meant     |
+| EXP4011 | `helmet`, `cors` or `express-rate-limit` is asked for, not installed   | Install it, or write `headers`, `cors` or `rateLimit: false` if meant    |
+| EXP4012 | `csrf` in `security()` does nothing                                    | Add a CSRF package, or `SameSite` cookies and an `Origin` check          |
+| EXP4013 | A custom scope has one instance, shared by all requests and users      | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
 
 Three mistakes to avoid:
 

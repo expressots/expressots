@@ -55,7 +55,8 @@ export interface CircuitBreakerStats {
  *         if (error.message === "Circuit breaker is OPEN") {
  *             res.status(503).json({ error: "Service temporarily unavailable" });
  *         } else {
- *             res.status(500).json({ error: error.message });
+ *             logger.error("The external API failed", "external-api", error);
+ *             res.status(502).json({ error: "Bad gateway" });
  *         }
  *     }
  * });

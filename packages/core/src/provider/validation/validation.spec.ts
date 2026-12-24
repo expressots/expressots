@@ -186,6 +186,7 @@ describe("ValidationRegistry", () => {
       expect(formatted.type).toBe("validation-error");
       expect(formatted.status).toBe(400);
       expect(formatted.errors).toHaveLength(1);
+      expect(JSON.stringify(formatted)).not.toContain("not-an-email");
     });
 
     it("should format errors in simple format", () => {
@@ -864,67 +865,25 @@ describe("HelpfulErrorFormatter", () => {
     });
   });
 
-  describe("sanitizeValue", () => {
-    it("should handle null and undefined", () => {
-      const errors: ValidationFieldError[] = [
-        { path: "field", message: "Error", received: null },
-        { path: "field2", message: "Error", received: undefined },
-      ];
+  describe("the value that was refused", () => {
+    const errors: ValidationFieldError[] = [
+      { path: "name", message: "Too short", code: "min", received: "s3cret" },
+    ];
 
-      const result = formatter.format(errors, "helpful");
-      expect(result.errors[0].received).toBeNull();
-      expect(result.errors[1].received).toBeUndefined();
-    });
+    it.each(["helpful", "simple", "rfc7807", "flat"] as const)(
+      "is not in the %s format",
+      (format) => {
+        const response = JSON.stringify(formatter.format(errors, format));
+        expect(response).toContain("Too short");
+        expect(response).not.toContain("s3cret");
+      },
+    );
 
-    it("should truncate long strings", () => {
-      const longString = "a".repeat(150);
-      const errors: ValidationFieldError[] = [
-        { path: "field", message: "Error", received: longString },
-      ];
-
-      const result = formatter.format(errors, "helpful");
-      expect(result.errors[0].received).toBe(
-        `${"a".repeat(100)}... (truncated)`,
-      );
-    });
-
-    it("should handle arrays", () => {
-      const errors: ValidationFieldError[] = [
-        { path: "field", message: "Error", received: [1, 2, 3] },
-      ];
-
-      const result = formatter.format(errors, "helpful");
-      expect(result.errors[0].received).toEqual([1, 2, 3]);
-    });
-
-    it("should truncate large arrays", () => {
-      const largeArray = Array.from({ length: 15 }, (_, i) => i);
-      const errors: ValidationFieldError[] = [
-        { path: "field", message: "Error", received: largeArray },
-      ];
-
-      const result = formatter.format(errors, "helpful");
-      expect(result.errors[0].received).toBe("[Array with 15 items]");
-    });
-
-    it("should handle objects", () => {
-      const errors: ValidationFieldError[] = [
-        { path: "field", message: "Error", received: { key: "value" } },
-      ];
-
-      const result = formatter.format(errors, "helpful");
-      expect(result.errors[0].received).toBe("[Object]");
-    });
-
-    it("should handle other types", () => {
-      const errors: ValidationFieldError[] = [
-        { path: "field", message: "Error", received: 42 },
-        { path: "field2", message: "Error", received: true },
-      ];
-
-      const result = formatter.format(errors, "helpful");
-      expect(result.errors[0].received).toBe(42);
-      expect(result.errors[1].received).toBe(true);
+    it("is there for a customizer of the application", () => {
+      const result = formatter.formatCustom(errors, ({ received }) => ({
+        received,
+      }));
+      expect(result.errors).toEqual([{ received: "s3cret" }]);
     });
   });
 

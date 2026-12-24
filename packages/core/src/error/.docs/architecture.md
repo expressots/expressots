@@ -219,27 +219,38 @@ class MyAppErrorFilter extends BaseExceptionFilter {} // Executes third
 ### Filter Execution Logic
 
 ```typescript
-async executeFilters(
-  filters: IExceptionFilter[],
-  error: Error,
-  context: ExceptionContext
-): Promise<void> {
-  for (const filter of filters) {
-    // Check if response already sent
-    if (context.response.headersSent) {
-      break;
-    }
+async executeFilters(error, context, next): Promise<void> {
+  // context.next() leaves the error to the next filter. With another error
+  // it goes on with that one, and the filters that fit it are asked.
+  context.next = (passed) => {
+    if (response.headersSent) settle(passed);
+    else if (passed) exception = passed;
+  };
 
-    // Execute filter (supports async)
-    await filter.catch(error, context);
+  for (const { filter, type } of this.findFilters(request, exception)) {
+    // A route's filter is found globally as well: ask it once
+    if (asked.has(type)) continue;
+
+    // Execute filter (supports async), stop when it has answered
+    await filter.catch(exception, context);
+    if (response.headersSent) return settle();
   }
 
   // Fallback if no filter handled the error
-  if (!context.response.headersSent) {
-    this.defaultHandler(error, context);
-  }
+  if (response.headersSent) settle();
+  else this.defaultHandler(exception, context, next);
 }
 ```
+
+`settle()` ends an answer that was begun and not ended: it gives the error to
+Express's `next(error)`, which closes the connection. It does so
+
+- at once when whoever began the answer has failed, or a filter called
+  `context.next()`;
+- after 1 second without a byte sent when a middleware replaced `res.end`, as
+  compression and sessions do to end a complete answer later;
+- after 60 seconds without a byte sent when somebody may still be sending: the
+  filter itself, or a handler that outlived its interceptor.
 
 ## Error Context Building
 

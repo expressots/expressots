@@ -7,28 +7,35 @@
 Create interceptors for cross-cutting concerns:
 
 ```typescript
-import { IInterceptor, ExecutionContext, CallHandler, Interceptor, provide } from "@expressots/core";
+import {
+  IInterceptor,
+  ExecutionContext,
+  CallHandler,
+  Interceptor,
+  provide,
+} from "@expressots/core";
 
 @Interceptor({ priority: 1 })
-@provide(LoggingInterceptor)
-export class LoggingInterceptor implements IInterceptor {
+@provide(RequestLogInterceptor)
+export class RequestLogInterceptor implements IInterceptor {
   async intercept(context: ExecutionContext, next: CallHandler) {
-    const request = context.getRequest();
-    const startTime = Date.now();
-    
-    console.log(`[${request.method}] ${request.path}`);
-    
-    const result = await next.handle();
-    
-    const duration = Date.now() - startTime;
-    console.log(`Completed in ${duration}ms`);
-    
-    return result;
+    const { method, path } = context.getRequest();
+    const response = context.getResponse();
+    const start = Date.now();
+
+    // "finish" comes when the answer is sent, on every route
+    response.once("finish", () => {
+      console.log(
+        `${method} ${path} ${response.statusCode} ${Date.now() - start}ms`,
+      );
+    });
+
+    return next.handle();
   }
 }
 
 // Apply to controller
-@UseInterceptors(LoggingInterceptor)
+@UseInterceptors(RequestLogInterceptor)
 @controller("/users")
 export class UserController {
   @Get("/")
@@ -42,21 +49,39 @@ export class UserController {
 
 ### Interceptor Pattern
 
-Interceptors implement AOP (Aspect-Oriented Programming) for cross-cutting concerns:
-- **Logging**: Log requests and responses
-- **Caching**: Cache responses
-- **Performance**: Measure execution time
-- **Transformation**: Transform requests/responses
-- **Error Handling**: Handle errors consistently
+Interceptors implement AOP (Aspect-Oriented Programming) for work around routes:
+
+- **Logging**: Log requests and the status of their answers
+- **Timing**: Measure how long an answer takes
+- **Headers**: Set response headers
+- **Refusing**: End a request by throwing an error
+
+### What an Interceptor Can Do
+
+The route sends its own answer and handles its own errors.
+
+| You want to                               | Do this                                                                                                |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Change what the client receives           | Shape it in the handler. What `intercept()` returns is not sent, and `next.handle()` gives `undefined` |
+| Set a response header                     | Set it before `next.handle()`                                                                          |
+| Measure time, read the status             | Listen to the response's `finish` event                                                                |
+| Handle an error of the handler or a guard | Use an exception filter. `next.handle()` does not reject with it                                       |
+| Refuse a request                          | Throw an `AppError` before `next.handle()`                                                             |
+| Cache answers                             | Cache the data in a service the handler calls                                                          |
+
+- Every path through `intercept()` calls `next.handle()`, throws, or sends an answer. Otherwise the request
+  gets no answer.
+- Interceptors run before the route's guards, so they do not know yet whether the caller is allowed. Leave
+  answers that need a permission to the handler.
+- On a route with a guard, its own or its controller's, `next.handle()` is done before the guard has decided
+  and before the handler has run. On other routes it is done when the answer is out.
 
 ### Execution Pipeline
 
 Interceptors execute in a pipeline where each wraps the next:
 
 ```
-Request → Interceptor1 → Interceptor2 → Handler
-                                    ↓
-Response ← Interceptor1 ← Interceptor2 ← Result
+Request → Interceptor1 → Interceptor2 → Guards → Handler → Response
 ```
 
 Lower priority interceptors wrap higher priority ones (run first, outermost).
@@ -70,15 +95,9 @@ Lower priority interceptors wrap higher priority ones (run first, outermost).
 @provide(MyInterceptor)
 export class MyInterceptor implements IInterceptor {
   async intercept(context: ExecutionContext, next: CallHandler) {
-    // Before handler execution
-    console.log("Before handler");
-    
-    const result = await next.handle();
-    
-    // After handler execution
-    console.log("After handler");
-    
-    return result;
+    context.getResponse().setHeader("X-Api-Version", "2");
+
+    return next.handle();
   }
 }
 ```
@@ -89,34 +108,17 @@ Control execution order with priorities (lower = earlier, wraps later):
 
 ```typescript
 @Interceptor({ priority: 1 })
-export class FirstInterceptor {}  // Runs first (outermost)
+export class FirstInterceptor {} // Runs first (outermost)
 
 @Interceptor({ priority: 2 })
-export class SecondInterceptor {}  // Runs second
+export class SecondInterceptor {} // Runs second
 
 @Interceptor({ priority: 100 })
-export class LastInterceptor {}  // Runs last (default, innermost)
+export class LastInterceptor {} // Runs last (default, innermost)
 ```
 
-### Transforming Responses
-
-Interceptors can transform responses:
-
-```typescript
-@Interceptor({ priority: 50 })
-export class ResponseTransformer implements IInterceptor {
-  async intercept(context: ExecutionContext, next: CallHandler) {
-    const result = await next.handle();
-    
-    // Transform response
-    return {
-      data: result,
-      timestamp: Date.now(),
-      version: "1.0"
-    };
-  }
-}
-```
+`@Interceptor({ priority })` counts after `setupInterceptorsForExpress()`. Without that call, give the class a
+`priority` field: `readonly priority = 1;`.
 
 ## Execution Context
 
@@ -128,27 +130,29 @@ async intercept(context: ExecutionContext, next: CallHandler) {
   const request = context.getRequest();
   const method = request.method;
   const path = request.path;
-  
+
   // Get response
   const response = context.getResponse();
-  
+
   // Get container
   const container = context.getContainer();
-  
+
   // Get scoped service
   const userService = context.getScoped(UserService);
-  
+
   // Get controller and handler info
   const controllerClass = context.getClass();
   const handlerName = context.getHandler();
-  
+
   // Get route info
   const route = context.getRoute();
   // { path, method, params, query }
-  
-  // Store custom data
+
+  // Share data with the interceptors that run after this one
   context.setData("startTime", Date.now());
   const startTime = context.getData<number>("startTime");
+
+  return next.handle();
 }
 ```
 
@@ -162,7 +166,7 @@ import { whenInterceptor } from "@expressots/core";
 // Conditional interceptor
 const conditionalLogging = whenInterceptor(
   (context) => context.getRequest().path.startsWith("/api"),
-  new LoggingInterceptor()
+  LoggingInterceptor,
 );
 
 @UseInterceptors(conditionalLogging)
@@ -170,16 +174,8 @@ const conditionalLogging = whenInterceptor(
 export class ApiController {}
 ```
 
-### Conditional with Options
-
-```typescript
-const conditional = whenInterceptor({
-  condition: (context) => {
-    return context.getRequest().headers["x-debug"] === "true";
-  },
-  interceptor: new DebugInterceptor()
-});
-```
+`unlessInterceptor()` takes the same arguments and skips the interceptor when the condition is true. A
+condition that throws is logged, and the interceptor is skipped.
 
 ## Interceptor Composition
 
@@ -189,33 +185,22 @@ Combine multiple interceptors:
 import { pipeInterceptors } from "@expressots/core";
 
 // Pipe interceptors (sequential)
-const pipeline = pipeInterceptors(
-  LoggingInterceptor,
-  CachingInterceptor,
-  PerformanceInterceptor
-);
+const pipeline = pipeInterceptors(PerformanceInterceptor, LoggingInterceptor);
 
 @UseInterceptors(pipeline)
 @controller("/users")
 export class UserController {}
 ```
 
-### Combine Mode
-
-Execute interceptors in parallel:
-
-```typescript
-import { combineInterceptors } from "@expressots/core";
-
-const combined = combineInterceptors(
-  LoggingInterceptor,
-  MetricsInterceptor
-);
-```
+`combineInterceptors()` does the same. Its name says that all of the interceptors are required.
 
 ## Built-in Interceptors
 
+The logging and performance interceptors need `setupInterceptorsForExpress(container, { builtIn: { logging: true, performance: true } })`.
+
 ### Logging Interceptor
+
+Writes two debug lines: before the route, and when `next.handle()` is done. It does not log the handler's errors.
 
 ```typescript
 import { LoggingInterceptor } from "@expressots/core";
@@ -226,6 +211,8 @@ export class UserController {}
 
 ### Performance Interceptor
 
+For routes without a guard. On a route with one it records about 0 ms.
+
 ```typescript
 import { PerformanceInterceptor } from "@expressots/core";
 
@@ -233,7 +220,19 @@ import { PerformanceInterceptor } from "@expressots/core";
 export class UserController {}
 ```
 
+The numbers stand per route, under the method and the route's path with its version and without the global prefix:
+
+```typescript
+const metrics = container.get(PerformanceInterceptorService).getMetrics();
+metrics["GET /users/:id"]; // { avgTime, maxTime, minTime, callCount, slowCalls, … } of all users
+```
+
+The warning about a slow call names the address that was called. When you call `recordCall(key, …)` yourself, pass
+the route's pattern: each different key is kept until `clearMetrics()`.
+
 ### Timeout Interceptor
+
+For routes without a guard. On a route with one it has no effect. It answers 408; the handler is not stopped.
 
 ```typescript
 import { TimeoutInterceptor } from "@expressots/core";
@@ -257,7 +256,7 @@ export class UserController {}
 ```typescript
 @controller("/users")
 export class UserController {
-  @UseInterceptors(CachingInterceptor)
+  @UseInterceptors(LoggingInterceptor)
   @Get("/")
   getUsers() {
     return this.userService.findAll();
@@ -265,81 +264,50 @@ export class UserController {
 }
 ```
 
-### Global Level
-
-```typescript
-// In app configuration
-app.useGlobalInterceptors(LoggingInterceptor);
-```
+There is no global level: name the interceptors on each controller.
 
 ## Advanced Patterns
 
-### Caching Interceptor
+### Refusing a Request
 
-```typescript
-@Interceptor({ priority: 20 })
-export class CacheInterceptor implements IInterceptor {
-  private cache = new Map<string, any>();
-  
-  async intercept(context: ExecutionContext, next: CallHandler) {
-    const key = context.getRequest().url;
-    
-    if (this.cache.has(key)) {
-      return this.cache.get(key);
-    }
-    
-    const result = await next.handle();
-    this.cache.set(key, result);
-    
-    return result;
-  }
-}
-```
-
-### Error Handling Interceptor
-
-```typescript
-@Interceptor({ priority: 1 })
-export class ErrorInterceptor implements IInterceptor {
-  async intercept(context: ExecutionContext, next: CallHandler) {
-    try {
-      return await next.handle();
-    } catch (error) {
-      // Transform error
-      const response = context.getResponse();
-      response.status(500).json({
-        error: "Internal Server Error",
-        message: error.message
-      });
-      throw error;
-    }
-  }
-}
-```
-
-### Authentication Interceptor
+What an interceptor throws before `next.handle()` is the answer:
 
 ```typescript
 @Interceptor({ priority: 10 })
-export class AuthInterceptor implements IInterceptor {
-  constructor(
-    @inject(AuthService) private authService: AuthService
-  ) {}
-  
+@provide(JsonOnlyInterceptor)
+export class JsonOnlyInterceptor implements IInterceptor {
   async intercept(context: ExecutionContext, next: CallHandler) {
     const request = context.getRequest();
-    const token = request.headers.authorization;
-    
-    if (!token) {
-      throw new UnauthorizedError();
+
+    if (request.method === "POST" && !request.is("application/json")) {
+      throw new AppError("Send JSON.", 415);
     }
-    
-    const user = await this.authService.validateToken(token);
-    context.setData("user", user);
-    
+
     return next.handle();
   }
 }
+```
+
+To check who may call a route, use a guard: `@RequireAuthentication()`, `@RequireRoles()` or `@UseGuards()`.
+
+### Handling Errors
+
+Errors of handlers and guards go to the exception filters. `@UseFilters` needs `this.Middleware.setErrorHandler({ enableExceptionFilters: true })`:
+
+```typescript
+@Catch(PaymentError)
+export class PaymentErrorFilter extends BaseExceptionFilter {
+  catch(error: PaymentError, context: ExceptionContext) {
+    this.sendErrorResponse(context, 402, {
+      title: "Payment failed",
+      status: 402,
+    });
+  }
+}
+
+@UseFilters(PaymentErrorFilter)
+@controller("/orders")
+export class OrderController {}
 ```
 
 ## API Reference
@@ -349,9 +317,11 @@ export class AuthInterceptor implements IInterceptor {
 Interface for interceptors.
 
 **Methods:**
-- `intercept(context: ExecutionContext, next: CallHandler): Promise<T>` - Intercept execution
+
+- `intercept(context: ExecutionContext, next: CallHandler): Promise<T>` - Runs before the route. What it returns goes to the interceptor outside it, not to the client
 
 **Properties:**
+
 - `priority?: number` - Execution priority (default: 100)
 
 ### `ExecutionContext`
@@ -359,10 +329,11 @@ Interface for interceptors.
 Provides access to request context.
 
 **Methods:**
+
 - `getRequest(): Request` - Get Express request
 - `getResponse(): Response` - Get Express response
 - `getContainer(): Container` - Get DI container
-- `getScoped<T>(identifier, scopeName?): T` - Get scoped service
+- `getScoped<T>(identifier): T` - Get a service from the container
 - `getClass(): NewableFunction` - Get controller class
 - `getHandler(): string` - Get handler method name
 - `getRoute(): RouteInfo` - Get route information
@@ -374,13 +345,15 @@ Provides access to request context.
 Handler for continuing execution.
 
 **Methods:**
-- `handle(): Promise<T>` - Execute next interceptor or handler
+
+- `handle(): Promise<T>` - Run the next interceptor, or the route. Gives what the next interceptor returned, `undefined` from the route
 
 ### `@Interceptor(options)`
 
 Decorator to configure interceptor.
 
 **Options:**
+
 - `priority: number` - Execution priority
 
 ### `@UseInterceptors(...interceptors)`
@@ -388,6 +361,7 @@ Decorator to configure interceptor.
 Decorator to apply interceptors to controller or method.
 
 **Parameters:**
+
 - `...interceptors`: Interceptor classes or instances
 
 ### `whenInterceptor(condition, interceptor)`
@@ -395,6 +369,7 @@ Decorator to apply interceptors to controller or method.
 Create conditional interceptor.
 
 **Parameters:**
+
 - `condition`: Condition function
 - `interceptor`: Interceptor to conditionally execute
 
@@ -403,48 +378,55 @@ Create conditional interceptor.
 Create piped interceptor chain.
 
 **Parameters:**
+
 - `...interceptors`: Interceptors to pipe
 
 ### `combineInterceptors(...interceptors)`
 
-Create combined interceptor (parallel execution).
+The same as `pipeInterceptors()`.
 
 **Parameters:**
+
 - `...interceptors`: Interceptors to combine
 
 ## Troubleshooting
 
 ### Interceptor Not Executing
 
-1. **Check decorators**: Ensure `@Interceptor()` and `@UseInterceptors()` are present
-2. **Check priority**: Verify priority is set correctly
-3. **Check registration**: Ensure interceptor is registered in container
+1. **Check the route**: `@UseInterceptors()` on it or its controller names the interceptor
+2. **Check the condition**: One that throws in `whenInterceptor()` skips the interceptor and logs the error
+3. **Check registration**: A class with constructor parameters is bound in the container
+
+### The Request Gets No Answer
+
+1. **Check every path**: Each one calls `next.handle()`, throws, or sends an answer
+
+### A Time Is Always About 0 ms
+
+1. **Check for a guard**: On a guarded route `next.handle()` does not wait for the handler. Use the response's `finish` event
 
 ### Wrong Execution Order
 
 1. **Check priorities**: Lower priority = earlier execution
-2. **Check composition**: Verify interceptor composition order
+2. **Check the setup**: Without `setupInterceptorsForExpress()` only a `priority` field on the class counts
 
 ### Context Not Available
 
-1. **Check injection**: Ensure ExecutionContext is injected correctly
-2. **Check scope**: Verify request-scoped services are available
+1. **Take it from `intercept()`**: It is the first argument, and cannot be injected
 
 ## Best Practices
 
 1. **Single Responsibility**: One interceptor, one concern
 2. **Use Priorities**: Set appropriate priorities for execution order
-3. **Handle Errors**: Wrap interceptor logic in try-catch
-4. **Transform Carefully**: Only transform when necessary
-5. **Cache Wisely**: Use caching interceptors appropriately
-6. **Document Interceptors**: Document what each interceptor does
-7. **Test Interceptors**: Write tests for interceptors
-8. **Reuse Built-ins**: Use built-in interceptors when possible
+3. **Go On**: End with `return next.handle()`, unless you refuse the request
+4. **Leave Answers and Errors**: Shape answers in the handler, and handle errors in exception filters
+5. **Document Interceptors**: Document what each interceptor does
+6. **Test Interceptors**: Write tests for interceptors
+7. **Reuse Built-ins**: Use the built-in interceptors on routes without a guard
 
 ---
 
 **See Also:**
-- [Architecture Guide](./architecture.md) - Internal implementation
-- [Examples](./examples/) - Code examples
-- [Middleware](../middleware/.docs/) - Middleware system
 
+- [Architecture Guide](./architecture.md) - Internal implementation
+- [Middleware](../middleware/.docs/) - Middleware system

@@ -1,12 +1,19 @@
 // Development warnings: printed once, with a code and a fix, and never in
-// production.
+// production. Startup warnings: the same in every environment.
 
 import { Logger } from "../provider/logger/logger.provider";
 import {
   devWarning,
   devWarningsEnabled,
+  printedDevWarnings,
   resetDevWarnings,
+  startupWarning,
 } from "./dev-warning";
+
+// What another test file of this process has logged does not count here.
+jest.mock("node:diagnostics_channel", () =>
+  jest.requireActual("../../test/support/own-channels"),
+);
 
 describe("devWarning", () => {
   const environment = { ...process.env };
@@ -119,4 +126,70 @@ describe("devWarning", () => {
 
     expect(devWarning("EXP2001", text)).toBe(true);
   });
+});
+
+describe("startupWarning", () => {
+  const environment = { ...process.env };
+  const text = () => ({
+    summary: "helmet is not installed.",
+    details: { fix: "run npm install helmet." },
+  });
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    resetDevWarnings();
+    warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+  });
+
+  afterEach(() => {
+    resetDevWarnings();
+    jest.restoreAllMocks();
+    process.env = { ...environment };
+  });
+
+  it.each(["production", "staging", "development", "test"])(
+    "is logged once with NODE_ENV=%s, whatever EXPRESSOTS_DEV_WARNINGS says",
+    (name) => {
+      process.env.NODE_ENV = name;
+      process.env.EXPRESSOTS_DEV_WARNINGS = "off";
+
+      expect(startupWarning("EXP4011", text)).toBe(true);
+      expect(startupWarning("EXP4011", text)).toBe(false);
+      expect(warn.mock.calls).toEqual([
+        [
+          "helmet is not installed.\n  Fix: run npm install helmet.\n  Code: EXP4011",
+          "startup-warning",
+        ],
+      ]);
+    },
+  );
+
+  // Jest gives every test file its own copy of the framework.
+  it.each([
+    ["test", 1],
+    ["development", 2],
+  ])(
+    "with NODE_ENV=%s two copies of the framework log it %i time(s)",
+    async (name, times) => {
+      process.env.NODE_ENV = name;
+      startupWarning("EXP4011", text);
+
+      jest.resetModules();
+      const { Logger: OtherLogger } =
+        await import("../provider/logger/logger.provider");
+      const otherWarn = jest
+        .spyOn(OtherLogger.prototype, "warn")
+        .mockImplementation();
+      const other = await import("./dev-warning");
+      other.startupWarning("EXP4011", text);
+
+      expect(warn.mock.calls.length + otherWarn.mock.calls.length).toBe(times);
+      // A check run lists it, logged or not.
+      expect(other.printedDevWarnings()).toEqual([
+        { code: "EXP4011", summary: text().summary, ...text().details },
+      ]);
+      expect(printedDevWarnings()).toHaveLength(1);
+      other.resetDevWarnings();
+    },
+  );
 });

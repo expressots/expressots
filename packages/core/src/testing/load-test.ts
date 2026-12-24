@@ -12,7 +12,7 @@
  *
  * @example
  * ```typescript
- * const results = await loadTest(app, {
+ * const results = await loadTest(testApp, {
  *   endpoint: "/users",
  *   concurrent: 1000,
  *   duration: "10s",
@@ -121,7 +121,7 @@ function calculateDistribution(times: Array<number>): ResponseTimeDistribution {
  */
 function verifyAssertions(
   assertions: LoadTestAssertions,
-  results: Partial<LoadTestResults>,
+  results: LoadTestResults,
 ): Array<{ assertion: string; expected: unknown; actual: unknown }> {
   const failures: Array<{
     assertion: string;
@@ -130,7 +130,7 @@ function verifyAssertions(
   }> = [];
 
   if (assertions.maxErrorRate !== undefined) {
-    if ((results.errorRate || 0) > assertions.maxErrorRate) {
+    if (results.errorRate > assertions.maxErrorRate) {
       failures.push({
         assertion: "maxErrorRate",
         expected: assertions.maxErrorRate,
@@ -140,7 +140,7 @@ function verifyAssertions(
   }
 
   if (assertions.minThroughput !== undefined) {
-    if ((results.throughput || 0) < assertions.minThroughput) {
+    if (results.throughput < assertions.minThroughput) {
       failures.push({
         assertion: "minThroughput",
         expected: assertions.minThroughput,
@@ -149,33 +149,19 @@ function verifyAssertions(
     }
   }
 
-  if (assertions.maxP95 !== undefined) {
-    if ((results.p95ResponseTime || 0) > assertions.maxP95) {
-      failures.push({
-        assertion: "maxP95",
-        expected: assertions.maxP95,
-        actual: results.p95ResponseTime,
-      });
-    }
-  }
-
-  if (assertions.maxP99 !== undefined) {
-    if ((results.p99ResponseTime || 0) > assertions.maxP99) {
-      failures.push({
-        assertion: "maxP99",
-        expected: assertions.maxP99,
-        actual: results.p99ResponseTime,
-      });
-    }
-  }
-
-  if (assertions.maxAverage !== undefined) {
-    if ((results.averageResponseTime || 0) > assertions.maxAverage) {
-      failures.push({
-        assertion: "maxAverage",
-        expected: assertions.maxAverage,
-        actual: results.averageResponseTime,
-      });
+  const responseTimes = [
+    ["maxP95", results.p95ResponseTime],
+    ["maxP99", results.p99ResponseTime],
+    ["maxAverage", results.averageResponseTime],
+  ] as const;
+  for (const [assertion, measured] of responseTimes) {
+    const expected = assertions[assertion];
+    if (expected === undefined) continue;
+    // Without a successful request the times are 0, but nobody measured them.
+    if (results.successfulRequests === 0) {
+      failures.push({ assertion, expected, actual: "no successful request" });
+    } else if (measured > expected) {
+      failures.push({ assertion, expected, actual: measured });
     }
   }
 
@@ -248,16 +234,21 @@ async function executeRequest(
  * @audience application-developers
  * @concept testing
  *
- * Built-in load testing with percentile metrics.
+ * Built-in load testing with percentile metrics. Every worker whose ramp-up
+ * delay ends within the duration sends at least one request, and the first
+ * worker always does, so a result never stands for a run without requests.
+ * Response times are those of successful requests. When none succeeded they
+ * are 0, and `maxP95`, `maxP99` and `maxAverage` fail.
  *
  * @param appOrUrl - Test app or base URL
  * @param options - Load test options
  * @returns Load test results with comprehensive metrics
+ * @throws When `concurrent` is below 1: no worker would send a request
  *
  * @example
  * ```typescript
  * // Basic load test
- * const results = await loadTest(app, {
+ * const results = await loadTest(testApp, {
  *   endpoint: "/users",
  *   concurrent: 100,
  *   duration: "30s"
@@ -267,7 +258,7 @@ async function executeRequest(
  * console.log(`P95: ${results.p95ResponseTime}ms`);
  *
  * // With assertions
- * const results = await loadTest(app, {
+ * const results = await loadTest(testApp, {
  *   endpoint: "/api/data",
  *   concurrent: 500,
  *   duration: "1m",
@@ -301,6 +292,13 @@ export async function loadTest(
     onProgress,
     warmupRequests = 10,
   } = options;
+
+  // Negated, so that NaN is refused too.
+  if (!(concurrent >= 1)) {
+    throw new Error(
+      `loadTest() needs at least 1 concurrent worker, got ${concurrent}. Set \`concurrent\` to 1 or more.`,
+    );
+  }
 
   const durationMs = parseDuration(duration);
   const rampUpMs = parseDuration(rampUp);
@@ -362,8 +360,12 @@ export async function loadTest(
       await new Promise((resolve) => setTimeout(resolve, rampUpDelay));
     }
 
+    // Decided by the planned delay, not by the clock: a process that pauses
+    // here must not end the test before its first request.
+    if (workerId > 0 && rampUpDelay >= durationMs) return;
+
     // Run until duration expires
-    while (Date.now() - testStartTime < durationMs) {
+    do {
       const result = await executeRequest(url, method, body, headers, timeout);
       results.push(result);
       completedRequests++;
@@ -377,7 +379,7 @@ export async function loadTest(
         (statusCodes[result.statusCode] || 0) + 1;
 
       updateProgress();
-    }
+    } while (Date.now() - testStartTime < durationMs);
   };
 
   // Start all workers
@@ -410,7 +412,8 @@ export async function loadTest(
   const p95ResponseTime = percentile(sortedTimes, 95);
   const p99ResponseTime = percentile(sortedTimes, 99);
 
-  const throughput = (totalRequests / totalDuration) * 1000; // requests per second
+  // Requests per second. A run can end within the clock's first millisecond.
+  const throughput = (totalRequests / Math.max(totalDuration, 1)) * 1000;
 
   const loadTestResults: LoadTestResults = {
     totalRequests,
@@ -453,15 +456,19 @@ export async function loadTest(
     `   Throughput:        ${loadTestResults.throughput.toFixed(1)} req/s`,
   );
   console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
-  console.log(`   Response Times:`);
-  console.log(
-    `   ├─ Average:        ${loadTestResults.averageResponseTime.toFixed(1)}ms`,
-  );
-  console.log(`   ├─ Min:            ${minResponseTime}ms`);
-  console.log(`   ├─ Max:            ${maxResponseTime}ms`);
-  console.log(`   ├─ Median:         ${medianResponseTime}ms`);
-  console.log(`   ├─ P95:            ${p95ResponseTime}ms`);
-  console.log(`   └─ P99:            ${p99ResponseTime}ms`);
+  if (successfulRequests === 0) {
+    console.log(`   Response Times:    none, no request succeeded`);
+  } else {
+    console.log(`   Response Times:`);
+    console.log(
+      `   ├─ Average:        ${loadTestResults.averageResponseTime.toFixed(1)}ms`,
+    );
+    console.log(`   ├─ Min:            ${minResponseTime}ms`);
+    console.log(`   ├─ Max:            ${maxResponseTime}ms`);
+    console.log(`   ├─ Median:         ${medianResponseTime}ms`);
+    console.log(`   ├─ P95:            ${p95ResponseTime}ms`);
+    console.log(`   └─ P99:            ${p99ResponseTime}ms`);
+  }
   console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
 
   if (loadTestResults.failedAssertions.length > 0) {
@@ -533,11 +540,12 @@ export async function benchmark(
  *
  * @param appOrUrl - Test app or base URL
  * @param options - Stress test options
- * @returns Maximum sustainable load
+ * @returns Maximum sustainable load. `breakingPoint` is the first load that
+ * failed, or `Infinity` when every step passed
  *
  * @example
  * ```typescript
- * const result = await stressTest(app, {
+ * const result = await stressTest(testApp, {
  *   endpoint: "/api/data",
  *   startConcurrent: 10,
  *   stepSize: 10,
@@ -587,12 +595,13 @@ export async function stressTest(
     metrics: Partial<LoadTestResults>;
   }> = [];
 
-  let currentConcurrent = startConcurrent;
+  // A step without workers sends nothing, so it cannot pass or fail.
+  let currentConcurrent = startConcurrent === 0 ? stepSize : startConcurrent;
   let lastPassingConcurrent = 0;
-  let breakingPoint = maxConcurrent;
+  let breakingPoint = Infinity;
 
   console.log(`\n🔥 Stress Test: Finding breaking point`);
-  console.log(`   Start: ${startConcurrent} concurrent`);
+  console.log(`   Start: ${currentConcurrent} concurrent`);
   console.log(`   Step: +${stepSize} concurrent every ${stepDuration}`);
   console.log(`   Max: ${maxConcurrent} concurrent`);
   console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`);
@@ -634,7 +643,9 @@ export async function stressTest(
   console.log(
     `   Maximum sustainable load: ${lastPassingConcurrent} concurrent`,
   );
-  console.log(`   Breaking point: ${breakingPoint} concurrent`);
+  console.log(
+    `   Breaking point: ${breakingPoint === Infinity ? "not reached" : `${breakingPoint} concurrent`}`,
+  );
 
   return {
     maxConcurrent: lastPassingConcurrent,

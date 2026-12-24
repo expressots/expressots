@@ -19,6 +19,7 @@ import {
   provideSingleton,
   StatusCode,
   token,
+  type App,
   type Input,
 } from "./index";
 import { moduleNameOf } from "./registry";
@@ -502,7 +503,174 @@ describe("the v5 application's life", () => {
   });
 });
 
+describe("stopping a v5 application", () => {
+  const pause = (ms = 10): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+
+  /**
+   * An application of three providers, `A` made first, that write down what
+   * is called; `hooks` replaces a method of one, `undefined` leaves it out.
+   */
+  function trio(hooks: Record<string, (() => unknown) | undefined> = {}): {
+    app: App;
+    steps: Array<string>;
+  } {
+    const steps: Array<string> = [];
+    const providers = ["A", "B", "C"].map((name) => {
+      const value: Record<string, () => unknown> = {};
+      for (const hook of ["bootstrap", "shutdown"]) {
+        const key = `${name}.${hook}`;
+        if (key in hooks && !hooks[key]) continue;
+        value[hook] = () => {
+          steps.push(key);
+          return hooks[key]?.();
+        };
+      }
+      return { provide: token<object>(name), useValue: value };
+    });
+    const app = createApp(createModule(providers, { name: "Root" }));
+    return { app, steps };
+  }
+
+  it("stops only what finished its bootstrap(), when one fails", async () => {
+    const { app, steps } = trio({
+      "A.bootstrap": undefined,
+      "B.bootstrap": () => Promise.reject(new Error("no database")),
+    });
+    await expect(app.start()).rejects.toThrow("no database");
+    await app.stop();
+    expect(steps).toEqual(["B.bootstrap", "A.shutdown"]);
+  });
+
+  it("goes on after a shutdown() that throws, then names each that failed, with the first cause", async () => {
+    const first = new Error("the pool is busy");
+    const { app, steps } = trio({
+      "C.shutdown": () => Promise.reject(first),
+      "A.shutdown": () => {
+        throw new Error("later");
+      },
+    });
+    await app.start();
+    const error = await app.stop().catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe("shutdown() failed: C, A.");
+    expect((error as Error).cause).toBe(first);
+    expect(steps.slice(3)).toEqual(["C.shutdown", "B.shutdown", "A.shutdown"]);
+  });
+
+  it("runs each shutdown() once, however often it is called", async () => {
+    const { app, steps } = trio({ "B.shutdown": () => pause() });
+    await app.start();
+    await Promise.all([app.stop(), app.stop()]);
+    await app.stop();
+    expect(steps.slice(3)).toEqual(["C.shutdown", "B.shutdown", "A.shutdown"]);
+
+    const failing = trio({
+      "A.shutdown": () => {
+        throw new Error("no");
+      },
+    });
+    await failing.app.start();
+    await expect(failing.app.stop()).rejects.toThrow("failed: A.");
+    await expect(failing.app.stop()).rejects.toThrow("failed: A.");
+    expect(failing.steps).toHaveLength(6);
+  });
+
+  it("during the start, lets the running bootstrap() end, calls no other and stops what started", async () => {
+    const { app, steps } = trio({
+      "B.bootstrap": async () => {
+        await pause();
+        steps.push("B is up");
+      },
+    });
+    const start = app.start();
+    const ended = expect(start).rejects.toThrow("stop() was called");
+    await pause(1);
+    await app.stop();
+    await ended;
+    expect(steps).toEqual([
+      "A.bootstrap",
+      "B.bootstrap",
+      "B is up",
+      "B.shutdown",
+      "A.shutdown",
+    ]);
+  });
+
+  it("called by a bootstrap() that does not wait for it, stops that provider too", async () => {
+    const made: { stopped?: Promise<void>; app?: App } = {};
+    const { app, steps } = trio({
+      "A.bootstrap": () => {
+        made.stopped = made.app!.stop();
+      },
+    });
+    made.app = app;
+    await expect(app.start()).rejects.toThrow("stop() was called");
+    await made.stopped;
+    expect(steps).toEqual(["A.bootstrap", "A.shutdown"]);
+  });
+
+  it("before any start, calls nothing, and the application stays down", async () => {
+    const { app, steps } = trio();
+    await app.stop();
+    await expect(app.start()).rejects.toThrow("stop() was called");
+    const errors = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    expect((await call(app, "/")).status).toBe(503);
+    errors.mockRestore();
+    expect(steps).toEqual([]);
+  });
+
+  it("goes on answering while it stops, as requests may still be in progress", async () => {
+    const { app } = trio({ "A.shutdown": () => pause() });
+    await app.start();
+    const stopped = app.stop();
+    expect((await call(app, "/none")).status).toBe(404);
+    await stopped;
+  });
+
+  it("leaves a value alone whose bootstrap or shutdown is no function", async () => {
+    const app = createApp(
+      createModule(
+        [
+          {
+            provide: token<object>("CONFIG"),
+            useValue: { bootstrap: { eager: true }, shutdown: 5 },
+          },
+          { provide: token<null>("NOTHING"), useValue: null },
+        ],
+        { name: "Root" },
+      ),
+    );
+    await app.start();
+    await app.stop();
+  });
+});
+
 describe("the v5 data API", () => {
+  it("describes the application's body limit, its authenticator and the scheme of a 401", () => {
+    class Tokens {
+      readonly scheme = 'Basic realm="api"';
+      authenticate(): undefined {
+        return undefined;
+      }
+    }
+    const plain = createApp(AppModule).describe();
+    expect(plain.maxBodySize).toBeUndefined();
+    expect(plain.authenticator).toBeUndefined();
+    expect(plain.scheme).toBe("Bearer");
+    const set = createApp(AppModule, {
+      maxBodySize: 0,
+      authenticate: Tokens,
+    }).describe();
+    expect(set).toMatchObject({
+      maxBodySize: 0,
+      authenticator: "Tokens",
+      scheme: 'Basic realm="api"',
+    });
+  });
+
   it("describes the application, with names and never a provider's value", () => {
     const app = createApp(AppModule, { prefix: "/api" });
     const description = app.describe();
@@ -1092,7 +1260,7 @@ describe("what v4's parameter decorators read, from the handler's one object", (
     const response = await call(app(), "/v4/raw", {
       headers: {
         "user-agent": "test",
-        cookie: 'a=1; a=2; b="quoted"; c=%E0%A4%A; __proto__=x',
+        cookie: `a=1; a=2; b="quoted"; c=%E0%A4%A; d="; e=""; f="x; __proto__=x`,
       },
     });
     const { agent, cookies } = await response.json();
@@ -1101,6 +1269,9 @@ describe("what v4's parameter decorators read, from the handler's one object", (
       a: "1",
       b: "quoted",
       c: "%E0%A4%A",
+      d: '"',
+      e: "",
+      f: '"x',
       ["__proto__"]: "x",
     });
     expect(({} as Record<string, unknown>).x).toBeUndefined();

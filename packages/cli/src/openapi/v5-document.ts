@@ -1,9 +1,8 @@
 /**
  * The OpenAPI 3.1 document of a v5 application, built from its own
  * `describe({ schemas: jsonSchemaOf })`. It says what the framework knows and marks
- * what it does not: response bodies are not declared in v5, and neither is
- * how a caller signs in. No guard's name is written, since a guard's name
- * holds the roles it asks for.
+ * what it does not: response bodies are not declared in v5. No guard's name
+ * is written, since a guard's name holds the roles it asks for.
  */
 
 import {
@@ -19,6 +18,10 @@ type Part = (typeof PARTS)[number];
 
 /** The fields of `describe({ schemas: jsonSchemaOf })` the document is made from. */
 export interface DescribedApp {
+	/** The application's own limit: 0 for none, absent for the default. */
+	maxBodySize?: number;
+	/** What a 401 says in `WWW-Authenticate`. An older core does not tell. */
+	scheme?: string;
 	routes: Array<{
 		method: string;
 		path: string;
@@ -28,7 +31,6 @@ export interface DescribedApp {
 		validates: Array<string>;
 		guards: Array<string>;
 		schemas?: Partial<Record<Part, Json>>;
-		/** The route's own limit, in bytes; the application's is not listed. */
 		maxBodySize?: number;
 	}>;
 }
@@ -43,6 +45,40 @@ export interface OpenApiInfo {
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 /** Headers OpenAPI describes elsewhere, and says to ignore as parameters. */
 const NOT_PARAMETERS = new Set(["accept", "authorization", "content-type"]);
+
+/**
+ * The schemes OpenAPI takes in `type: "http"`: those registered at
+ * https://www.iana.org/assignments/http-authschemes, in lower case.
+ */
+const HTTP_SCHEMES = new Set([
+	"basic",
+	"bearer",
+	"concealed",
+	"digest",
+	"dpop",
+	"gnap",
+	"hoba",
+	"mutual",
+	"negotiate",
+	"oauth",
+	"privatetoken",
+	"scram-sha-1",
+	"scram-sha-256",
+	"vapid",
+]);
+
+/** The registered scheme a 401 names, without its parameters: `Bearer realm="x"` is `bearer`. */
+function httpScheme(challenge = ""): string | undefined {
+	const [name] = challenge.trim().toLowerCase().split(/[\s,]/);
+	return HTTP_SCHEMES.has(name) ? name : undefined;
+}
+
+/** What the document calls a scheme: `bearerAuth`. */
+const schemeName = (scheme: string): string => `${scheme}Auth`;
+
+/** Whether this command gives a scheme that name. Any other was written by hand. */
+export const isOwnScheme = (name: string): boolean =>
+	name.endsWith("Auth") && HTTP_SCHEMES.has(name.slice(0, -"Auth".length));
 
 const problemFields: Json = {
 	type: { type: "string", format: "uri-reference" },
@@ -237,7 +273,23 @@ function hasFile(body: unknown, components: Components, depth = 0): boolean {
 	);
 }
 
+/**
+ * Whether core reads the route's body: always but for a GET with no `body`
+ * schema. Malformed JSON is then answered with 400, schema or not.
+ */
+const readsBody = ({ method, validates }: Route): boolean =>
+	method !== "GET" || validates.includes("body");
+
+/**
+ * Whether a limit holds for the body, and one over it gets 413. It is 1 MiB
+ * where nobody sets one. Only `createApp(..., { maxBodySize: 0 })` lifts it,
+ * for the routes that set none of their own.
+ */
+const hasLimit = (app: DescribedApp, route: Route): boolean =>
+	route.maxBodySize !== undefined || app.maxBodySize !== 0;
+
 function operation(
+	app: DescribedApp,
 	route: Route,
 	id: string,
 	params: Array<PathParam>,
@@ -293,6 +345,7 @@ function operation(
 			);
 
 	const guarded = route.guards.length > 0;
+	const scheme = httpScheme(app.scheme);
 	const { status } = route;
 	const empty = status === 204 || status === 205 || status === 304;
 	return {
@@ -320,21 +373,27 @@ function operation(
 			...(status === 200 && {
 				204: { description: "Done. The handler returned nothing." },
 			}),
-			...(route.validates.length > 0 && {
+			...((route.validates.length > 0 || readsBody(route)) && {
 				400: { $ref: "#/components/responses/BadRequest" },
 			}),
 			...(guarded && {
 				401: { $ref: "#/components/responses/Unauthorized" },
 				403: { $ref: "#/components/responses/Forbidden" },
 			}),
-			...(route.maxBodySize !== undefined && {
-				413: { $ref: "#/components/responses/PayloadTooLarge" },
-			}),
+			...(readsBody(route) &&
+				hasLimit(app, route) && {
+					413: { $ref: "#/components/responses/PayloadTooLarge" },
+				}),
 		},
-		// `[]` is OpenAPI's word for "open to anyone". A guarded route has
-		// no `security`: the framework does not know the scheme, and one
-		// made up here would send clients the wrong way.
-		...(guarded ? { "x-guarded": true } : { security: [] }),
+		// `[]` is OpenAPI's word for "open to anyone". A scheme that is not
+		// registered, as a session cookie's, is left out: one made up here
+		// would send clients the wrong way. `x-guarded` is there for both.
+		...(guarded
+			? {
+					"x-guarded": true,
+					...(scheme && { security: [{ [schemeName(scheme)]: [] }] }),
+				}
+			: { security: [] }),
 		...(Object.keys(incomplete).length > 0 && {
 			"x-incomplete": incomplete,
 		}),
@@ -372,7 +431,13 @@ export function buildV5Document(app: DescribedApp, info: OpenApiInfo): Json {
 				`${item["x-incomplete"] ? `${String(item["x-incomplete"])} ` : ""}${route.method} ${route.path} is not shown: OpenAPI cannot tell its path from this one.`;
 			continue;
 		}
-		const built = operation(route, ids.get(route)!, params, components);
+		const built = operation(
+			app,
+			route,
+			ids.get(route)!,
+			params,
+			components,
+		);
 		params.forEach((param, index) => {
 			(built.parameters as Array<Json>)[index].name = names[index].name;
 		});
@@ -385,6 +450,9 @@ export function buildV5Document(app: DescribedApp, info: OpenApiInfo): Json {
 		),
 	);
 	const schemas = components.usedBy([paths, responses]);
+	const scheme =
+		routes.some(({ guards }) => guards.length > 0) &&
+		httpScheme(app.scheme);
 	return {
 		openapi: "3.1.0",
 		info: { title: info.title, version: info.version },
@@ -393,6 +461,11 @@ export function buildV5Document(app: DescribedApp, info: OpenApiInfo): Json {
 			components: {
 				schemas,
 				...(Object.keys(responses).length > 0 && { responses }),
+				...(scheme && {
+					securitySchemes: {
+						[schemeName(scheme)]: { type: "http", scheme },
+					},
+				}),
 			},
 		}),
 	};

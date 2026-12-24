@@ -41,6 +41,12 @@ const INFO = { title: "T", version: "1.0.0" };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const build = (...routes: Array<Route>): any =>
 	buildV5Document({ routes }, INFO);
+/** The same with what the application itself describes. */
+const buildApp = (
+	app: Omit<DescribedApp, "routes">,
+	...routes: Array<Route>
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+): any => buildV5Document({ ...app, routes }, INFO);
 
 const text = { type: "string" };
 const object = (properties: Record<string, object>, ...required: string[]) => ({
@@ -270,21 +276,92 @@ describe("operations", () => {
 		).toEqual(json);
 	});
 
-	it("declares 413 on a route with a limit of its own", () => {
-		const document = build(
-			route({ path: "/a", method: "POST", maxBodySize: 1024 }),
-			route({ path: "/b", method: "POST", handler: "b" }),
-		);
-		const responses = (path: string) => document.paths[path].post.responses;
-		expect(responses("/a")[413]).toEqual({
-			$ref: "#/components/responses/PayloadTooLarge",
-		});
-		expect(document.components.responses.PayloadTooLarge.content).toEqual({
+	it("declares 413 where the route reads a body, and nowhere else", () => {
+		const lists413 = (over: Partial<Route>): boolean =>
+			"413" in
+			build(route(over)).paths["/"][(over.method ?? "GET").toLowerCase()]
+				.responses;
+		const body = object({ a: text });
+		for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+			expect([method, lists413({ method })]).toEqual([method, true]);
+			expect(lists413({ method, schemas: { body } })).toBe(true);
+		}
+		expect(lists413({})).toBe(false);
+		expect(lists413({ schemas: { query: body } })).toBe(false);
+		// Workers hand over the body of a GET.
+		expect(lists413({ schemas: { body } })).toBe(true);
+
+		expect(
+			build(route({ method: "POST" })).components.responses
+				.PayloadTooLarge.content,
+		).toEqual({
 			"application/problem+json": {
 				schema: { $ref: "#/components/schemas/Problem" },
 			},
 		});
-		expect(responses("/b")).not.toHaveProperty("413");
+	});
+});
+
+describe("what the application says of all its routes", () => {
+	const responses = (
+		app: Omit<DescribedApp, "routes">,
+		over: Partial<Route>,
+	): Array<string> =>
+		Object.keys(
+			buildApp(app, route(over)).paths["/"][
+				(over.method ?? "GET").toLowerCase()
+			].responses,
+		);
+
+	it("lists no 413 where its limit is 0 and the route sets none", () => {
+		const POST = { method: "POST", status: 201 };
+		expect(responses({ maxBodySize: 0 }, POST)).toEqual(["201", "400"]);
+		for (const [app, own] of [
+			[{ maxBodySize: 0 }, { maxBodySize: 9 }],
+			[{ maxBodySize: 9 }, {}],
+			[{}, {}],
+		])
+			expect(responses(app, { ...POST, ...own })).toContain("413");
+	});
+
+	it("lists 400 where a body is read, as malformed JSON gets it without a schema", () => {
+		for (const method of ["POST", "PUT", "PATCH", "DELETE"])
+			expect(responses({}, { method })).toContain("400");
+		expect(responses({}, {})).not.toContain("400");
+	});
+
+	const guarded = route({ path: "/a", guards: ["g"] });
+	const open = route({ path: "/b", handler: "b" });
+
+	it.each([
+		["Bearer", "bearer"],
+		["Basic", "basic"],
+		['Bearer realm="api", error="invalid_token"', "bearer"],
+		['  DIGEST  realm="x"', "digest"],
+		["DPoP", "dpop"],
+	])("writes the scheme a 401 names: %s", (scheme, name) => {
+		const { paths, components } = buildApp({ scheme }, guarded, open);
+		expect(components.securitySchemes).toEqual({
+			[`${name}Auth`]: { type: "http", scheme: name },
+		});
+		expect(paths["/a"].get.security).toEqual([{ [`${name}Auth`]: [] }]);
+		expect(paths["/a"].get["x-guarded"]).toBe(true);
+		expect(paths["/b"].get.security).toEqual([]);
+	});
+
+	it.each([["Cookie"], ["Bearer2"], ["constructor"], [""], [undefined]])(
+		"writes none for a name that is not registered: %s",
+		(scheme) => {
+			const { paths, components } = buildApp({ scheme }, guarded);
+			expect(components).not.toHaveProperty("securitySchemes");
+			expect(paths["/a"].get).not.toHaveProperty("security");
+			expect(paths["/a"].get["x-guarded"]).toBe(true);
+		},
+	);
+
+	it("writes no scheme when no route has a guard", () => {
+		const document = buildApp({ scheme: "Bearer" }, open);
+		expect(document).not.toHaveProperty("components");
 	});
 });
 
@@ -380,6 +457,62 @@ describe("drift", () => {
 		};
 		committed.paths["/a"].get.security = [{ bearer: [] }];
 		expect(diffV5Documents(committed, before())).toEqual([]);
+	});
+
+	describe("of the scheme", () => {
+		const withScheme = (scheme?: string): Record<string, any> =>
+			buildApp({ scheme }, route({ path: "/a", guards: ["g"] }));
+
+		it("is told once to a document from before the scheme was written", () => {
+			expect(diffV5Documents(withScheme(), withScheme("Bearer"))).toEqual(
+				["GET /a: security changed"],
+			);
+			expect(
+				diffV5Documents(withScheme("Bearer"), withScheme("Bearer")),
+			).toEqual([]);
+		});
+
+		it("is told when the authenticator names another", () => {
+			expect(
+				diffV5Documents(withScheme("Basic"), withScheme("Bearer")),
+			).toEqual(["GET /a: security changed"]);
+		});
+
+		it("ignores one written by hand, alone or beside the application's", () => {
+			for (const security of [
+				[{ session: [] }],
+				[{ bearerAuth: [] }, { apiKey: [] }],
+				[{ bearerAuth: [], tenant: [] }],
+				[{ bearerAuth: [] }, {}],
+			]) {
+				const committed = withScheme("Bearer");
+				committed.paths["/a"].get.security = security;
+				committed.components.securitySchemes = {
+					session: { type: "apiKey", in: "cookie", name: "sid" },
+				};
+				expect(
+					diffV5Documents(committed, withScheme("Bearer")),
+				).toEqual([]);
+				expect(
+					diffV5Documents(committed, withScheme("Cookie")),
+				).toEqual([]);
+			}
+		});
+
+		it("does not hide that a route was opened, or closed", () => {
+			const opened = buildApp(
+				{ scheme: "Bearer" },
+				route({ path: "/a" }),
+			);
+			const committed = withScheme("Bearer");
+			committed.paths["/a"].get.security = [{ session: [] }];
+			expect(diffV5Documents(committed, opened)[0]).toMatch(
+				/^GET \/a: .*security/,
+			);
+			expect(diffV5Documents(opened, withScheme("Bearer"))[0]).toMatch(
+				/^GET \/a: .*security/,
+			);
+		});
 	});
 
 	it("names each route that differs, and how", () => {
@@ -553,6 +686,20 @@ describe("expressots openapi, end to end", () => {
 			"/api/users/{id}",
 		]);
 		expect(written).not.toContain("root-admin");
+		// No route here sets maxBodySize: the limit is the default one.
+		expect(document.paths["/api/users"].post.responses).toHaveProperty(
+			"413",
+		);
+		expect(
+			document.paths["/api/users/{id}"].get.responses,
+		).not.toHaveProperty("413");
+		// `Nobody` names no scheme, so its 401 says Bearer.
+		expect(document.components.securitySchemes).toEqual({
+			bearerAuth: { type: "http", scheme: "bearer" },
+		});
+		expect(document.paths["/api/users"].post.security).toEqual([
+			{ bearerAuth: [] },
+		]);
 
 		const again = run(["--title", "Users"]);
 		expect(again.status).toBe(0);

@@ -811,14 +811,16 @@ class Container implements interfaces.Container {
 
   private _deactivateIfSingleton(
     binding: Binding<unknown>,
+    onCreationFailed?: () => void,
   ): Promise<void> | void {
     if (!binding.activated) {
       return;
     }
 
     if (isPromise(binding.cache)) {
-      return binding.cache.then((resolved) =>
-        this._deactivate(binding, resolved),
+      return binding.cache.then(
+        (resolved) => this._deactivate(binding, resolved),
+        onCreationFailed,
       );
     }
 
@@ -827,7 +829,9 @@ class Container implements interfaces.Container {
 
   private _deactivateSingletons(bindings: Array<Binding<unknown>>): void {
     for (const binding of bindings) {
-      const result = this._deactivateIfSingleton(binding);
+      // Nobody gets this promise. When the creation fails there is nothing to
+      // deactivate, and who asked for the instance has the error.
+      const result = this._deactivateIfSingleton(binding, () => {});
 
       if (isPromise(result)) {
         throw new Error(ERROR_MSGS.ASYNC_UNBIND_REQUIRED);

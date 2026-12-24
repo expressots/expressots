@@ -3,23 +3,22 @@ import { injectable } from "../../di/inversify.js";
 import { inject } from "../../di/annotation/inject.js";
 import type { IGuard, GuardContext } from "../guard.interface.js";
 import { GuardResult } from "../guard.interface.js";
-import { AppError } from "../../error/app-error.js";
+import { refuse } from "../refuse.js";
 import type { ISecurityContext } from "../services/security-context.interface.js";
 
 /**
- * Guard that requires specific permission
- * Uses SecurityContext for permission checking (request-scoped caching)
+ * Guard that requires a specific permission. It asks the principal's
+ * `hasPermission()`, which your AuthProvider's `getUser()` returns.
  *
  * @example
  * ```typescript
  * @controller("/api/documents")
  * export class DocumentController {
  *   @Get("/")
- *   @UseGuards(PermissionGuard("documents:read"))
+ *   @UseGuards(RequirePermission("documents:read"))
  *   listDocuments() {}
  * }
  * ```
- * Note: Guards are instantiated dynamically by GuardRegistry, not via DI
  */
 @Guard({ priority: 20, cacheable: true })
 @injectable()
@@ -30,47 +29,58 @@ export class PermissionGuard implements IGuard {
     }
   }
 
+  /**
+   * Not set in a guard made with `new`, as `RequirePermission()`,
+   * `@RequirePermissions()` and GuardRegistry make it. Only a subclass bound in
+   * the container gets one. The framework loads nothing into it, so that guard
+   * refuses everybody, whatever the principal's `hasPermission()` says.
+   */
   @inject("ISecurityContext")
   private securityContext?: ISecurityContext;
 
   async canActivate(context: GuardContext): Promise<GuardResult> {
-    // Try to use SecurityContext if available (request-scoped caching)
+    // Only in a guard the container made: see securityContext
     if (this.securityContext) {
       const hasPermission = await this.securityContext.hasPermission(
         this.permission,
       );
       if (!hasPermission) {
-        return GuardResult.deny(
-          AppError.forbidden(`Missing permission: ${this.permission}`),
+        return refuse(
+          context,
+          "PermissionGuard",
+          `missing permission: ${this.permission}`,
         );
       }
       return GuardResult.allow();
     }
 
-    // Fallback: Check if principal has permission method
+    // Every other guard asks the principal
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const principal = context.principal as any;
     if (typeof principal.hasPermission === "function") {
       const hasPermission = await principal.hasPermission(this.permission);
       if (!hasPermission) {
-        return GuardResult.deny(
-          AppError.forbidden(`Missing permission: ${this.permission}`),
+        return refuse(
+          context,
+          "PermissionGuard",
+          `missing permission: ${this.permission}`,
         );
       }
       return GuardResult.allow();
     }
 
     // No permission checking available
-    return GuardResult.deny(
-      AppError.forbidden(`Permission check not available: ${this.permission}`),
+    return refuse(
+      context,
+      "PermissionGuard",
+      `cannot check ${this.permission}: the principal has no hasPermission(). Add it to what your AuthProvider's getUser() returns`,
+      "error",
     );
   }
 
   cacheKey(context: GuardContext): string {
     const details = context.principal.details as
-      | { id?: string }
-      | null
-      | undefined;
+      { id?: string } | null | undefined;
     return `permission:${this.permission}:${details?.id || "anonymous"}`;
   }
 }

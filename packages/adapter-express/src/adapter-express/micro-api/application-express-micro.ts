@@ -1,8 +1,16 @@
-import { IMiddleware, interfaces, isCheckRun, Logger, Middleware } from "@expressots/core";
+import {
+  IMiddleware,
+  interfaces,
+  isCheckRun,
+  Logger,
+  Middleware,
+  setProblemJson,
+} from "@expressots/core";
 import { Env, IConsoleMessage } from "@expressots/shared";
 import express from "express";
 import { Server } from "http";
 import { MiddlewareConfig } from "../application-express.types.js";
+import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
 import { IIOC, IOC } from "./application-express-micro-container.js";
 import { IRoute, Route } from "./application-express-micro-route.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
@@ -201,12 +209,19 @@ class AppExpressMicro {
     const normalizedPort = typeof port === "string" ? parseInt(port, 10) : port;
 
     this.configureMiddleware();
+    setProblemJson(this.app, (this.middlewareManager as Middleware).isProblemJsonEnabled());
 
     (this.routeManager as Route).applyRoutes();
 
-    if (this.Middleware.getErrorHandler()) {
-      this.app.use(this.Middleware.getErrorHandler() as express.ErrorRequestHandler);
-    }
+    // With no handler registered, the framework answers as it does for the
+    // other kinds of application.
+    const errorHandler =
+      this.Middleware.getErrorHandler() ??
+      createDefaultErrorHandler(this.logger, {
+        register: "app.Middleware.setErrorHandler({ problemJson: true })",
+        context: "micro",
+      });
+    this.app.use(errorHandler as express.ErrorRequestHandler);
 
     // A check run stops here, with everything registered and no port opened.
     if (isCheckRun()) {

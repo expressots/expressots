@@ -1,11 +1,13 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
+import { PIPELINE_FILES } from "../pipeline-files";
+import { action } from "../actions";
+import { checkVariables, endToEndScript, type EndToEnd } from "../end-to-end";
+import { testStep, type TestJob } from "../test-job";
 import {
 	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export interface GeneratorOptions {
 	projectName: string;
@@ -13,49 +15,39 @@ export interface GeneratorOptions {
 	packageManager: string;
 	strategy: string;
 	includeSecurity: boolean;
-	includeE2E: boolean;
+	/** The end-to-end job, if there is one. */
+	e2e?: EndToEnd;
+	/** What the `test` script needs, if it loads the application. */
+	test?: TestJob;
 	includeCoverage: boolean;
 	dockerRegistry?: string;
 	deployTarget: string;
 	branch: string;
 	port: number;
+	/** Write files that exist again. */
+	force?: boolean;
 }
 
 export async function generateGitHubActions(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	const workflowsDir = path.join(outputDir, ".github", "workflows");
-
-	// Create directory if it doesn't exist
-	fs.mkdirSync(workflowsDir, { recursive: true });
-
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"github",
-		options.strategy,
-		options,
-		generateWorkflowContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, PIPELINE_FILES.github),
+		() => generateWorkflowContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("GitHub Actions", result.source);
-
-	const filePath = path.join(workflowsDir, "ci.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created .github/workflows/ci.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateWorkflowContentEmbedded(options: GeneratorOptions): string {
+function generateWorkflowContent(options: GeneratorOptions): string {
 	const {
 		projectName,
 		nodeVersion,
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
+		test,
 		includeCoverage,
 		dockerRegistry,
 		deployTarget,
@@ -67,15 +59,13 @@ function generateWorkflowContentEmbedded(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	// GitHub-hosted runners ship Node; Bun is provisioned via
 	// `oven-sh/setup-bun`. Other PMs use `actions/setup-node` with its
 	// built-in dependency cache (which does not support Bun).
 	const setupSteps =
 		packageManager === "bun"
 			? `      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: ${action("oven-sh/setup-bun")}
         with:
           bun-version: latest`
 			: `      - name: Setup Node.js
@@ -135,17 +125,15 @@ ${setupSteps}
         run: ${installCmd}
       
       - name: Run tests
-        run: ${testCmd}
-`;
+        ${testStep.github(test, testCmd)}`;
 
 	// Add coverage if enabled
 	if (includeCoverage) {
 		workflow += `      
       - name: Run tests with coverage
-        run: ${testCmd} -- --coverage
-      
+        ${testStep.github(test, `${testCmd} -- --coverage`, false)}      
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: ${action("codecov/codecov-action")}
         with:
           token: \${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
@@ -169,7 +157,7 @@ ${setupSteps}
       - uses: actions/checkout@v4
       
       - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+        uses: ${action("aquasecurity/trivy-action")}
         with:
           scan-type: 'fs'
           scan-ref: '.'
@@ -177,7 +165,7 @@ ${setupSteps}
           output: 'trivy-results.sarif'
       
       - name: Upload Trivy scan results
-        uses: github/codeql-action/upload-sarif@v3
+        uses: ${action("github/codeql-action/upload-sarif")}
         if: always()
         with:
           sarif_file: 'trivy-results.sarif'
@@ -186,7 +174,7 @@ ${setupSteps}
 		if (strategy === "security-focused") {
 			workflow += `      
       - name: Run Snyk security scan
-        uses: snyk/actions/node@master
+        uses: ${action("snyk/actions/node")}
         continue-on-error: true
         env:
           SNYK_TOKEN: \${{ secrets.SNYK_TOKEN }}
@@ -194,7 +182,7 @@ ${setupSteps}
           args: --severity-threshold=high
       
       - name: OWASP Dependency Check
-        uses: dependency-check/Dependency-Check_Action@main
+        uses: ${action("dependency-check/Dependency-Check_Action")}
         with:
           project: '${projectName}'
           path: '.'
@@ -207,7 +195,14 @@ ${setupSteps}
 	}
 
 	// E2E tests (if enabled)
-	if (includeE2E) {
+	if (e2e) {
+		const script = [
+			...checkVariables(
+				e2e.variables,
+				"the secrets of the repository, under Actions",
+			),
+			...endToEndScript(e2e),
+		];
 		workflow += `  e2e:
     name: E2E Tests
     runs-on: ubuntu-latest
@@ -223,14 +218,14 @@ ${setupSteps}
       - name: Build application
         run: ${buildCmd}
       
-      - name: Start application
+      - name: Start the application and run E2E tests
         run: |
-          ${startCmd} &
-          sleep 10
-      
-      - name: Run E2E tests
-        run: ${e2eCmd}
-
+          ${script.join("\n          ")}
+${
+	e2e.variables.length > 0
+		? `        env:\n${e2e.variables.map((name) => `          ${name}: \${{ secrets.${name} }}\n`).join("")}`
+		: ""
+}
 `;
 	}
 
@@ -238,7 +233,7 @@ ${setupSteps}
 	workflow += `  build:
     name: Build
     runs-on: ubuntu-latest
-    needs: [test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? ", security" : ""}${includeE2E ? ", e2e" : ""}]
+    needs: [test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? ", security" : ""}${e2e ? ", e2e" : ""}]
     steps:
       - uses: actions/checkout@v4
       
@@ -272,10 +267,10 @@ ${setupSteps}
       - uses: actions/checkout@v4
       
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: ${action("docker/setup-buildx-action")}
       
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: ${action("docker/login-action")}
         with:
           registry: \${{ env.REGISTRY }}
           username: \${{ github.actor }}
@@ -283,7 +278,7 @@ ${setupSteps}
       
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: ${action("docker/metadata-action")}
         with:
           images: \${{ env.REGISTRY }}/\${{ env.IMAGE_NAME }}
           tags: |
@@ -292,7 +287,7 @@ ${setupSteps}
             type=raw,value=latest,enable={{is_default_branch}}
       
       - name: Build and push
-        uses: docker/build-push-action@v5
+        uses: ${action("docker/build-push-action")}
         with:
           context: .
           push: true
@@ -306,14 +301,14 @@ ${setupSteps}
 	if (includeSecurity) {
 		workflow += `      
       - name: Scan container for vulnerabilities
-        uses: aquasecurity/trivy-action@master
+        uses: ${action("aquasecurity/trivy-action")}
         with:
           image-ref: \${{ env.REGISTRY }}/\${{ env.IMAGE_NAME }}:latest
           format: 'sarif'
           output: 'container-scan.sarif'
       
       - name: Upload container scan results
-        uses: github/codeql-action/upload-sarif@v3
+        uses: ${action("github/codeql-action/upload-sarif")}
         if: always()
         with:
           sarif_file: 'container-scan.sarif'
@@ -346,7 +341,7 @@ function generateDeployJob(target: string, options: GeneratorOptions): string {
       - uses: actions/checkout@v4
       
       - name: Set up kubectl
-        uses: azure/setup-kubectl@v3
+        uses: ${action("azure/setup-kubectl")}
       
       - name: Configure kubectl
         run: |
@@ -409,7 +404,7 @@ function generateDeployJob(target: string, options: GeneratorOptions): string {
       - uses: actions/checkout@v4
       
       - name: Setup Fly CLI
-        uses: superfly/flyctl-actions/setup-flyctl@master
+        uses: ${action("superfly/flyctl-actions/setup-flyctl")}
       
       - name: Deploy to Fly.io
         run: flyctl deploy --remote-only
@@ -427,7 +422,7 @@ function generateDeployJob(target: string, options: GeneratorOptions): string {
     environment: production
     steps:
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: ${action("aws-actions/configure-aws-credentials")}
         with:
           aws-access-key-id: \${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: \${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -451,12 +446,12 @@ function generateDeployJob(target: string, options: GeneratorOptions): string {
     environment: production
     steps:
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
+        uses: ${action("google-github-actions/auth")}
         with:
           credentials_json: \${{ secrets.GCP_CREDENTIALS }}
       
       - name: Deploy to Cloud Run
-        uses: google-github-actions/deploy-cloudrun@v2
+        uses: ${action("google-github-actions/deploy-cloudrun")}
         with:
           service: expressots-app
           image: \${{ env.REGISTRY }}/\${{ env.IMAGE_NAME }}:\${{ github.sha }}

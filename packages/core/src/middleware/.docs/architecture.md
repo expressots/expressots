@@ -86,11 +86,11 @@ Each middleware entry contains:
 
 ```typescript
 interface MiddlewarePipeline {
-  order: number;              // Insertion order
+  order: number; // Insertion order
   middleware: ExpressHandler; // The middleware handler
-  name?: string;              // Middleware name
+  name?: string; // Middleware name
   category?: MiddlewareCategory; // Category
-  isBuiltIn?: boolean;        // Built-in flag
+  isBuiltIn?: boolean; // Built-in flag
   condition?: (req: Request) => boolean; // Conditional execution
 }
 ```
@@ -98,6 +98,7 @@ interface MiddlewarePipeline {
 ### Adding Middleware
 
 **Built-in Middleware:**
+
 ```typescript
 private addBuiltInMiddleware(
   name: string,
@@ -133,6 +134,7 @@ private addBuiltInMiddleware(
 ```
 
 **Custom Middleware:**
+
 ```typescript
 addMiddleware(options: MiddlewareOptions): void {
   const entry: MiddlewarePipeline = {
@@ -222,6 +224,7 @@ function middlewareResolver(
 ### Caching Strategy
 
 **Package Installation Cache:**
+
 ```typescript
 const installStatusCache = new Map<string, boolean>();
 
@@ -243,6 +246,7 @@ function isPackageInstalled(packageName: string): boolean {
 ```
 
 **Module Cache:**
+
 ```typescript
 const moduleCache = new Map<string, unknown>();
 
@@ -310,8 +314,10 @@ applyPreset(
 }
 ```
 
-Overrides deep-merge with the preset defaults per category, so callers only
-need to specify the keys they want to change.
+`mergeConfigs()` merges `parse` and `logger` into the preset's. Any other
+category in the overrides replaces the preset's, so a `security` object repeats
+what it keeps. `preset-overrides.ts` warns (EXP4010) when one
+leaves out a setting the preset has, such as `rateLimit`.
 
 ## Performance Profiling
 
@@ -391,6 +397,7 @@ getStats(): ProfilerStats {
 **Decision:** Use singleton pattern for Middleware service.
 
 **Rationale:**
+
 - One middleware configuration per application
 - Consistent state across application
 - Easy access via IService
@@ -400,6 +407,7 @@ getStats(): ProfilerStats {
 **Decision:** Preserve insertion order for middleware execution.
 
 **Rationale:**
+
 - Predictable execution order
 - Matches Express.js behavior
 - Easy to reason about
@@ -409,6 +417,7 @@ getStats(): ProfilerStats {
 **Decision:** Cache middleware module resolution.
 
 **Rationale:**
+
 - Performance: Avoid repeated require.resolve calls
 - Memory: Modules loaded once
 - Consistency: Same instance reused
@@ -418,6 +427,7 @@ getStats(): ProfilerStats {
 **Decision:** Provide middleware presets for common configurations.
 
 **Rationale:**
+
 - Reduces boilerplate
 - Consistent configurations
 - Easy to customize with overrides
@@ -427,6 +437,7 @@ getStats(): ProfilerStats {
 **Decision:** Support conditional middleware execution.
 
 **Rationale:**
+
 - Flexibility: Route-specific middleware
 - Performance: Skip unnecessary processing
 - Clean API: Single method for conditional logic
@@ -436,4 +447,3 @@ getStats(): ProfilerStats {
 - [MiddlewareService](../middleware-service.ts) - Main service implementation (includes built-in presets)
 - [MiddlewareResolver](../middleware-resolver.ts) - Package resolution
 - [MiddlewareProfiler](../middleware-profiler.ts) - Performance profiling
-

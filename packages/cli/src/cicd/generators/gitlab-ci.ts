@@ -1,43 +1,38 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
+import { checkVariables, endToEndScript } from "../end-to-end";
+import { image } from "../images";
+import { testStep } from "../test-job";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
+
+/** The `postgres` service of the end-to-end job. */
+const DATABASE_URL = "postgresql://postgres:postgres@postgres:5432/test";
 
 export async function generateGitLabCI(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"gitlab",
-		options.strategy,
-		options,
-		generateGitLabContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, PIPELINE_FILES.gitlab),
+		() => generateGitLabContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("GitLab CI", result.source);
-
-	const filePath = path.join(outputDir, ".gitlab-ci.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created .gitlab-ci.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateGitLabContentEmbedded(options: GeneratorOptions): string {
+function generateGitLabContent(options: GeneratorOptions): string {
 	const {
 		nodeVersion,
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -49,8 +44,6 @@ function generateGitLabContentEmbedded(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `# GitLab CI/CD Pipeline
@@ -61,7 +54,7 @@ image: node:${nodeVersion}-alpine
 
 stages:
   - lint
-  - test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? "\n  - security" : ""}${includeE2E ? "\n  - e2e" : ""}
+  - test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? "\n  - security" : ""}${e2e ? "\n  - e2e" : ""}
   - build
   - docker${deployTarget !== "none" ? "\n  - deploy" : ""}
 
@@ -90,7 +83,7 @@ test:
   stage: test
   script:
     - ${installCmd}
-    - ${testCmd}${includeCoverage ? ` --coverage` : ""}
+    - ${testStep.list("gitlab", test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
   ${
 		includeCoverage
 			? `coverage: '/All files[^|]*\\|[^|]*\\s+([\\d\\.]+)/'
@@ -116,7 +109,7 @@ test:
 security:
   stage: security
   image:
-    name: aquasec/trivy:latest
+    name: ${image("aquasec/trivy")}
     entrypoint: [""]
   script:
     - trivy fs --exit-code 0 --severity HIGH,CRITICAL --format json -o trivy-report.json .
@@ -144,20 +137,37 @@ security:
 	}
 
 	// E2E tests
-	if (includeE2E) {
+	if (e2e) {
+		const script = [
+			installCmd,
+			buildCmd,
+			// In the script, because a variable of the project, which may name
+			// a database in use, wins over one of the job.
+			...(e2e.postgres ? [`export DATABASE_URL=${DATABASE_URL}`] : []),
+			...checkVariables(
+				e2e.variables.filter(
+					(name) => !(e2e.postgres && name === "DATABASE_URL"),
+				),
+				"the CI/CD variables of the project",
+			),
+			"apk add --no-cache curl",
+			...endToEndScript(e2e),
+		];
 		content += `# E2E Tests
 e2e:
   stage: e2e
+${
+	e2e.postgres
+		? `  # A database for this job alone, which ends with it
   services:
     - postgres:15-alpine
   variables:
-    DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/test"
-  script:
-    - ${installCmd}
-    - ${buildCmd}
-    - ${startCmd} &
-    - sleep 10
-    - ${e2eCmd}
+    POSTGRES_DB: test
+    POSTGRES_PASSWORD: postgres
+`
+		: ""
+}  script:
+    - ${script.join("\n    - ")}
   only:
     - ${branch}
 
@@ -199,19 +209,25 @@ docker:
 
 	// Deploy stage
 	if (deployTarget !== "none") {
-		content += generateGitLabDeployJob(deployTarget, branch);
+		content += generateGitLabDeployJob(deployTarget, branch, nodeVersion);
 	}
 
 	return content;
 }
 
-function generateGitLabDeployJob(target: string, branch: string): string {
+function generateGitLabDeployJob(
+	target: string,
+	branch: string,
+	nodeVersion: string,
+): string {
 	switch (target) {
 		case "kubernetes":
 			return `# Deploy to Kubernetes
 deploy:
   stage: deploy
-  image: bitnami/kubectl:latest
+  image:
+    name: ${image("alpine/kubectl")}
+    entrypoint: [""]
   script:
     - kubectl config set-cluster k8s --server="$KUBE_URL"
     - kubectl config set-credentials gitlab --token="$KUBE_TOKEN"
@@ -232,7 +248,7 @@ deploy:
 			return `# Deploy to Railway
 deploy:
   stage: deploy
-  image: node:20-alpine
+  image: node:${nodeVersion}-alpine
   script:
     - npm install -g @railway/cli
     - railway up

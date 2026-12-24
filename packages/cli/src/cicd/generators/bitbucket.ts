@@ -1,43 +1,35 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
+import { checkVariables, endToEndScript } from "../end-to-end";
+import { image } from "../images";
+import { testStep } from "../test-job";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateBitbucketPipelines(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"bitbucket",
-		options.strategy,
-		options,
-		generateBitbucketContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, PIPELINE_FILES.bitbucket),
+		() => generateBitbucketContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("Bitbucket", result.source);
-
-	const filePath = path.join(outputDir, "bitbucket-pipelines.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created bitbucket-pipelines.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateBitbucketContentEmbedded(options: GeneratorOptions): string {
+function generateBitbucketContent(options: GeneratorOptions): string {
 	const {
 		nodeVersion,
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -49,8 +41,6 @@ function generateBitbucketContentEmbedded(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `# Bitbucket Pipelines
@@ -80,7 +70,7 @@ definitions:
           - node
         script:
           - ${installCmd}
-          - ${testCmd}${includeCoverage ? " --coverage" : ""}
+          - ${testStep.list("bitbucket", test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
 `;
 
 	if (includeCoverage) {
@@ -123,18 +113,21 @@ definitions:
 	) {
 		content += `    - step: &security
         name: Security Scan
+        services:
+          - docker
         script:
           - ${auditCmd} || true
-          - pipe: aquasecurity/trivy-pipe:1.0.0
-            variables:
-              imageRef: '.'
-              severity: 'HIGH,CRITICAL'
+          - docker run --rm -v "$BITBUCKET_CLONE_DIR:/project" ${image("aquasec/trivy")} fs --exit-code 0 --severity HIGH,CRITICAL /project
 
 `;
 	}
 
 	// E2E step
-	if (includeE2E) {
+	if (e2e) {
+		const script = [
+			...checkVariables(e2e.variables, "the repository variables"),
+			...endToEndScript(e2e),
+		];
 		content += `    - step: &e2e
         name: E2E Tests
         caches:
@@ -143,9 +136,7 @@ definitions:
         script:
           - ${installCmd}
           - ${buildCmd}
-          - ${startCmd} &
-          - sleep 10
-          - ${e2eCmd}
+          - ${script.join("\n          - ")}
 
 `;
 	}
@@ -186,7 +177,7 @@ definitions:
 `;
 	}
 
-	if (includeE2E) {
+	if (e2e) {
 		content += `      - step: *e2e
 `;
 	}

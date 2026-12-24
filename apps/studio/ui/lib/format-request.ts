@@ -8,6 +8,7 @@
  */
 
 import type { RecordedExchange } from '../types';
+import { mediaTypeOf, resendOf } from './resend';
 
 export type ExportFormat = 'curl' | 'fetch' | 'openapi';
 
@@ -35,35 +36,11 @@ function shellEscape(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-function stringifyBody(body: unknown): string | null {
-  if (body === undefined || body === null) return null;
-  if (typeof body === 'string') return body;
-  try {
-    return JSON.stringify(body);
-  } catch {
-    return String(body);
+/** The recorded type names a boundary or a format that nothing is sent in. */
+function withoutType(headers: Record<string, string>): void {
+  for (const name of Object.keys(headers)) {
+    if (name.toLowerCase() === 'content-type') delete headers[name];
   }
-}
-
-/** Headers we never replay — they're added automatically by the client. */
-const STRIP_HEADERS = new Set([
-  'host',
-  'content-length',
-  'connection',
-  'origin',
-  'referer',
-  'sec-ch-ua',
-  'sec-ch-ua-mobile',
-  'sec-ch-ua-platform',
-  'sec-fetch-mode',
-  'sec-fetch-site',
-  'sec-fetch-dest',
-]);
-
-function relevantHeaders(headers: Record<string, string>): [string, string][] {
-  return Object.entries(headers).filter(
-    ([k]) => !STRIP_HEADERS.has(k.toLowerCase()),
-  );
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -76,18 +53,23 @@ export function toCurl(
 ): string {
   const url = resolveUrl(exchange, opts);
   const method = exchange.request.method.toUpperCase();
-  const headers = relevantHeaders(exchange.request.headers || {});
-  const body = stringifyBody(exchange.request.body);
+  const { headers, body, refused } = resendOf(exchange.request);
+  if (refused) withoutType(headers);
 
   const parts: string[] = ['curl', '-X', method, shellEscape(url)];
-  for (const [k, v] of headers) {
+  // curl reads brackets as a range: `ids[]=1`, or a blanked `token=[REDACTED]`.
+  if (/[[\]{}]/.test(url)) parts.splice(1, 0, '--globoff');
+  for (const [k, v] of Object.entries(headers)) {
     parts.push('-H', shellEscape(`${k}: ${v}`));
   }
-  if (body) {
+  if (body !== undefined) {
+    // curl would name a form where the request named no type.
+    if (!mediaTypeOf(headers)) parts.push('-H', shellEscape('Content-Type:'));
     parts.push('--data-raw', shellEscape(body));
   }
 
-  return parts.join(' \\\n  ');
+  const command = parts.join(' \\\n  ');
+  return refused ? `# ${refused}\n# This command has no body.\n${command}` : command;
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -100,19 +82,19 @@ export function toFetch(
 ): string {
   const url = resolveUrl(exchange, opts);
   const method = exchange.request.method.toUpperCase();
-  const headers = relevantHeaders(exchange.request.headers || {});
-  const body = stringifyBody(exchange.request.body);
+  const { headers, body, refused } = resendOf(exchange.request);
+  if (refused) withoutType(headers);
 
   const init: Record<string, unknown> = { method };
-  if (headers.length > 0) {
-    init.headers = Object.fromEntries(headers);
-  }
-  if (body && method !== 'GET' && method !== 'HEAD') {
-    init.body = body;
-  }
+  if (Object.keys(headers).length > 0) init.headers = headers;
+  const bodiless = method === 'GET' || method === 'HEAD';
+  if (!bodiless) init.body = body;
 
-  const serializedInit = JSON.stringify(init, null, 2);
-  return `await fetch(${JSON.stringify(url)}, ${serializedInit});`;
+  const call = `await fetch(${JSON.stringify(url)}, ${JSON.stringify(init, null, 2)});`;
+  if (refused) return `// ${refused}\n// This call has no body.\n${call}`;
+  return bodiless && body !== undefined
+    ? `// fetch() cannot send the body recorded with this ${method}. The cURL command does.\n${call}`
+    : call;
 }
 
 // ────────────────────────────────────────────────────────────────────────

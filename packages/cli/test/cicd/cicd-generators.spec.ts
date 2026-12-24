@@ -6,22 +6,6 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-jest.mock("../../src/cicd/generators/template-loader", () => {
-	const actual = jest.requireActual(
-		"../../src/cicd/generators/template-loader",
-	);
-	return {
-		...actual,
-		loadCICDTemplate: async (
-			_platform: string,
-			_strategy: string,
-			options: unknown,
-			fallback: (opts: unknown) => string,
-		) => ({ content: fallback(options), source: "embedded" }),
-		logTemplateSource: jest.fn(),
-	};
-});
-
 import { generateAzureDevOps } from "../../src/cicd/generators/azure-devops";
 import { generateBitbucketPipelines } from "../../src/cicd/generators/bitbucket";
 import { generateCircleCI } from "../../src/cicd/generators/circleci";
@@ -47,7 +31,6 @@ const baseOptions: GeneratorOptions = {
 	packageManager: "npm",
 	strategy: "comprehensive",
 	includeSecurity: true,
-	includeE2E: false,
 	includeCoverage: true,
 	deployTarget: "none",
 	branch: "main",

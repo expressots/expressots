@@ -1,6 +1,7 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
+import { endToEndScript } from "../end-to-end";
+import { checkAzureVariables, testStep } from "../test-job";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
@@ -8,38 +9,28 @@ import {
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateAzureDevOps(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"azure",
-		options.strategy,
-		options,
-		generateAzureContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, PIPELINE_FILES.azure),
+		() => generateAzureContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("Azure DevOps", result.source);
-
-	const filePath = path.join(outputDir, "azure-pipelines.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created azure-pipelines.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateAzureContentEmbedded(options: GeneratorOptions): string {
+function generateAzureContent(options: GeneratorOptions): string {
 	const {
 		projectName,
 		nodeVersion,
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -52,8 +43,6 @@ function generateAzureContentEmbedded(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	const auditCmd = getAuditCommand(packageManager);
 	const lockfile = getLockfileName(packageManager);
 
@@ -124,9 +113,7 @@ stages:
           - script: ${installCmd}
             displayName: 'Install dependencies'
           
-          - script: ${testCmd}${includeCoverage ? " --coverage --coverageReporters=cobertura" : ""}
-            displayName: 'Run tests'
-`;
+          - ${testStep.azure(test, `${testCmd}${includeCoverage ? " --coverage --coverageReporters=cobertura" : ""}`)}`;
 
 	if (includeCoverage) {
 		content += `          
@@ -177,7 +164,16 @@ stages:
 	}
 
 	// E2E tests
-	if (includeE2E) {
+	if (e2e) {
+		const script = [
+			// A script goes on after a command that fails.
+			"set -e",
+			...checkAzureVariables(
+				e2e.variables,
+				"the variables of the pipeline",
+			),
+			...endToEndScript(e2e),
+		];
 		content += `
       - job: E2E
         displayName: 'E2E Tests'
@@ -197,11 +193,13 @@ stages:
             displayName: 'Build application'
           
           - script: |
-              ${startCmd} &
-              sleep 10
-              ${e2eCmd}
-            displayName: 'Run E2E tests'
-`;
+              ${script.join("\n              ")}
+            displayName: 'Start the application and run E2E tests'
+${
+	e2e.variables.length > 0
+		? `            env:\n${e2e.variables.map((name) => `              ${name}: $(${name})\n`).join("")}`
+		: ""
+}`;
 	}
 
 	// Build job
@@ -220,7 +218,7 @@ stages:
 `;
 	}
 
-	if (includeE2E) {
+	if (e2e) {
 		content += `          - E2E
 `;
 	}

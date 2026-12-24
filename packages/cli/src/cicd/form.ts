@@ -3,7 +3,10 @@ import path from "path";
 import chalk from "chalk";
 import inquirer from "inquirer";
 import type { CIPlatform, CIStrategy } from "./cli";
-import { analyzeProject } from "../containerize/analyzers/project-analyzer";
+import {
+	analyzeProject,
+	type ProjectAnalysis,
+} from "../containerize/analyzers/project-analyzer";
 import {
 	generateGitHubActions,
 	generateGitLabCI,
@@ -12,7 +15,16 @@ import {
 	generateBitbucketPipelines,
 	generateAzureDevOps,
 } from "./generators";
-import { printSection } from "../utils/cli-ui";
+import { findEndToEnd, NO_END_TO_END, type EndToEnd } from "./end-to-end";
+import {
+	findTestJob,
+	printUnread,
+	TEST_VALUES,
+	type TestJob,
+} from "./test-job";
+import { GITHUB_DOCKER_PIPELINE, PIPELINE_FILES } from "./pipeline-files";
+import { printSection, printWarning } from "../utils/cli-ui";
+import { printOutcome, type WrittenFile } from "../utils/write-file";
 
 export interface CICDOptions {
 	platform?: CIPlatform | "all";
@@ -25,6 +37,8 @@ export interface CICDOptions {
 	branch: string;
 	nodeVersion: string;
 	outputDir?: string;
+	/** Write files that exist again. Without it they stay as they are. */
+	force?: boolean;
 }
 
 const PLATFORMS: { id: CIPlatform; name: string; description: string }[] = [
@@ -161,12 +175,7 @@ export async function initCICD(options: CICDOptions): Promise<void> {
 
 	console.log(chalk.yellow("\n📝 Generating CI/CD configurations...\n"));
 
-	for (const platform of answers.platforms) {
-		await generatePlatformConfig(platform, selectedOptions, analysis);
-	}
-
-	console.log(chalk.green("\n✅ CI/CD setup complete!\n"));
-	printNextSteps(answers.platforms, selectedOptions);
+	await generatePlatforms(answers.platforms, selectedOptions, analysis);
 }
 
 /**
@@ -188,21 +197,43 @@ export async function generateCICD(options: CICDOptions): Promise<void> {
 
 	console.log(chalk.yellow("📝 Generating CI/CD configuration...\n"));
 
-	if (options.platform === "all") {
-		for (const platform of PLATFORMS) {
-			await generatePlatformConfig(platform.id, options, analysis);
-		}
-	} else {
-		await generatePlatformConfig(options.platform, options, analysis);
-	}
-
-	console.log(chalk.green("\n✅ CI/CD configuration generated!\n"));
-	printNextSteps(
+	await generatePlatforms(
 		options.platform === "all"
 			? PLATFORMS.map((p) => p.id)
 			: [options.platform],
 		options,
+		analysis,
 	);
+}
+
+/** Write the pipelines, and say what was written and what was kept. */
+async function generatePlatforms(
+	platforms: CIPlatform[],
+	options: CICDOptions,
+	analysis: ProjectAnalysis,
+): Promise<void> {
+	const files: Array<WrittenFile> = [];
+	const e2e = options.includeE2E ? findEndToEnd(analysis) : undefined;
+	const test = findTestJob(analysis);
+	for (const platform of platforms) {
+		files.push(
+			await generatePlatformConfig(
+				platform,
+				options,
+				analysis,
+				e2e,
+				test,
+			),
+		);
+	}
+
+	printOutcome(files, "CI/CD configuration", "cicd");
+	if (files.some(({ result }) => result !== "kept")) {
+		if (options.includeE2E && !e2e) printWarning(NO_END_TO_END, "cicd");
+		printUnread(test?.unread ?? [], "cicd");
+		printNextSteps(options, e2e?.variables, test?.variables);
+	}
+	console.log();
 }
 
 /**
@@ -235,7 +266,7 @@ export async function listPlatforms(): Promise<void> {
 /**
  * Validate existing CI/CD configurations
  */
-export async function validatePipelines(): Promise<void> {
+export async function validatePipelines(outputDir = ""): Promise<void> {
 	printSection("🔍 Validating CI/CD Configurations");
 
 	const cwd = process.cwd();
@@ -247,25 +278,17 @@ export async function validatePipelines(): Promise<void> {
 		issues: string[];
 	}[] = [];
 
-	// Check for each platform's config file
-	const platformFiles: { platform: string; paths: string[] }[] = [
-		{
-			platform: "GitHub Actions",
-			paths: [
-				".github/workflows/ci.yml",
-				".github/workflows/docker-deploy.yml",
-			],
-		},
-		{ platform: "GitLab CI", paths: [".gitlab-ci.yml"] },
-		{ platform: "CircleCI", paths: [".circleci/config.yml"] },
-		{ platform: "Jenkins", paths: ["Jenkinsfile"] },
-		{ platform: "Bitbucket", paths: ["bitbucket-pipelines.yml"] },
-		{ platform: "Azure DevOps", paths: ["azure-pipelines.yml"] },
-	];
+	const platformFiles = PLATFORMS.map(({ id, name }) => ({
+		platform: name,
+		paths: [
+			PIPELINE_FILES[id],
+			...(id === "github" ? [GITHUB_DOCKER_PIPELINE] : []),
+		],
+	}));
 
 	for (const { platform, paths } of platformFiles) {
 		for (const filePath of paths) {
-			const fullPath = path.join(cwd, filePath);
+			const fullPath = path.resolve(cwd, outputDir, filePath);
 			const exists = fs.existsSync(fullPath);
 
 			if (exists) {
@@ -351,52 +374,53 @@ export async function validatePipelines(): Promise<void> {
 async function generatePlatformConfig(
 	platform: CIPlatform,
 	options: CICDOptions,
-	analysis: any,
-): Promise<void> {
-	const cwd = process.cwd();
-	const outputDir = options.outputDir || cwd;
+	analysis: ProjectAnalysis,
+	e2e?: EndToEnd,
+	test?: TestJob,
+): Promise<WrittenFile> {
+	const outputDir = options.outputDir || "";
 
 	const generatorOptions = {
-		projectName: analysis?.projectName || path.basename(cwd),
+		projectName: path.basename(process.cwd()),
 		nodeVersion: options.nodeVersion || analysis?.nodeVersion || "20",
 		packageManager: analysis?.packageManager || "npm",
 		strategy: options.strategy,
 		includeSecurity: options.includeSecurity,
-		includeE2E: options.includeE2E,
+		e2e,
+		test,
 		includeCoverage: options.includeCoverage,
 		dockerRegistry: options.dockerRegistry,
 		deployTarget: options.deployTarget,
 		branch: options.branch,
 		port: analysis?.port || 3000,
+		force: options.force,
 	};
 
 	switch (platform) {
 		case "github":
-			await generateGitHubActions(outputDir, generatorOptions);
-			break;
+			return generateGitHubActions(outputDir, generatorOptions);
 		case "gitlab":
-			await generateGitLabCI(outputDir, generatorOptions);
-			break;
+			return generateGitLabCI(outputDir, generatorOptions);
 		case "circleci":
-			await generateCircleCI(outputDir, generatorOptions);
-			break;
+			return generateCircleCI(outputDir, generatorOptions);
 		case "jenkins":
-			await generateJenkinsfile(outputDir, generatorOptions);
-			break;
+			return generateJenkinsfile(outputDir, generatorOptions);
 		case "bitbucket":
-			await generateBitbucketPipelines(outputDir, generatorOptions);
-			break;
+			return generateBitbucketPipelines(outputDir, generatorOptions);
 		case "azure":
-			await generateAzureDevOps(outputDir, generatorOptions);
-			break;
+			return generateAzureDevOps(outputDir, generatorOptions);
 	}
 }
 
 /**
  * Print next steps after generation
  */
-function printNextSteps(platforms: CIPlatform[], options: CICDOptions): void {
-	console.log(chalk.bold("📖 Next Steps:\n"));
+function printNextSteps(
+	options: CICDOptions,
+	forEndToEnd: Array<string> = [],
+	forTests: Array<string> = [],
+): void {
+	console.log(chalk.bold("\n📖 Next Steps:\n"));
 
 	console.log(chalk.white("1. Review generated configuration files"));
 	console.log(
@@ -427,9 +451,17 @@ function printNextSteps(platforms: CIPlatform[], options: CICDOptions): void {
 		secrets.push("FLY_API_TOKEN - Fly.io API token");
 	}
 
+	const required = new Set([...forTests, ...forEndToEnd]);
+	for (const name of required) {
+		secrets.push(
+			`${name} - The application requires it: a value for the ${forTests.includes(name) ? "" : "end-to-end "}tests`,
+		);
+	}
+
 	for (const secret of secrets) {
 		console.log(chalk.gray(`   • ${secret}`));
 	}
+	if (required.size > 0) console.log(chalk.gray(`\n   ${TEST_VALUES}`));
 
 	console.log(chalk.white("\n3. Commit and push to trigger the pipeline"));
 

@@ -7,8 +7,8 @@
 
 import { FrameworkError } from "../diagnostics/framework-error.js";
 import type { ProviderRecord, Scope } from "./records.js";
-import { providedRecord } from "./registry.js";
-import { nameOf, type Token } from "./tokens.js";
+import { provideAliases, provideScopes, providerRecord } from "./registry.js";
+import { nameOf, type Class, type Token } from "./tokens.js";
 
 /** One request's instances of its request-scoped providers. */
 export type Frame = Map<Token, unknown>;
@@ -84,8 +84,8 @@ function pathTo(from: Resolution, name: string): Array<string> {
  * Builds and keeps an application's instances. (Its members are described
  * here because an unminified bundle ships comments inside a class.)
  *
- * - `created`: application-scoped instances in the order they were made,
- *   dependencies first.
+ * - `singletons`: application-scoped instances by token, in the order they
+ *   were made, dependencies first.
  * - `edges`: who needs whom, by name.
  * - `provided`: providers no module lists, found by `@provide()` when first
  *   injected.
@@ -97,14 +97,9 @@ function pathTo(from: Resolution, name: string): Array<string> {
  */
 export class Container {
   readonly records = new Map<Token, ProviderRecord>();
-  private readonly singletons = new Map<Token, unknown>();
-  readonly created: Array<unknown> = [];
+  readonly singletons = new Map<Token, unknown>();
   readonly edges = new Map<string, { from: string; to: string }>();
   readonly provided: Array<ProviderRecord> = [];
-
-  constructor(records: Iterable<ProviderRecord>) {
-    for (const record of records) this.records.set(record.token, record);
-  }
 
   get<T>(token: Token<T>, frame?: Frame): T {
     return this.resolve(
@@ -119,9 +114,14 @@ export class Container {
     const { owner } = from;
     let record = this.records.get(token);
     if (!record) {
-      // Listed nowhere: bound by `@provide()`, perhaps.
-      record = providedRecord(token);
-      if (record) {
+      // Listed nowhere: a class marked with `@provide()` or a sibling, or the
+      // class bound to the token with `@provide(token)`. This is v4's
+      // auto-binding: a provider needs no module to list it.
+      const cls =
+        provideAliases.get(token) ??
+        (provideScopes.has(token) ? (token as Class) : undefined);
+      if (cls) {
+        record = providerRecord({ provide: token, useClass: cls });
         this.records.set(token, record);
         this.provided.push(record);
       }
@@ -202,7 +202,6 @@ export class Container {
       }
     }
     kept?.set(token, instance);
-    if (lasting) this.created.push(instance);
     return instance;
   }
 }

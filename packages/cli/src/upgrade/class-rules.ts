@@ -19,6 +19,8 @@ import {
 } from "./names";
 import { type Decorator, type Project, UNKNOWN } from "./project";
 
+import { type CallerReading, Provider } from "./signed-in";
+
 /** Report a finding at a node. `scope` is filled in by the caller. */
 export type Report = (
 	level: Level,
@@ -102,6 +104,7 @@ export function joinPath(...parts: Array<string>): string {
 /** The rules, and the readings of a route that its rewrite shares with them. */
 export class ClassRules {
 	private readonly chain: Chain;
+	private readonly v4Provider: Provider;
 	/** What the Express middleware on routes and controllers is called. */
 	readonly onRoutes = new Set<string>();
 
@@ -111,6 +114,7 @@ export class ClassRules {
 		private readonly app: AppFacts,
 	) {
 		this.chain = new Chain(p, classes);
+		this.v4Provider = new Provider(p, classes, app.authProvider);
 	}
 
 	/**
@@ -1287,7 +1291,12 @@ export class ClassRules {
 		told.add(first.at);
 		const reader = [owner, member]
 			.flatMap((target) => chain.guards(target))
-			.find((one) => one.class && chain.readsCaller(one.class));
+			.find(
+				(one) =>
+					one.class &&
+					!chain.asksCaller(one.class) &&
+					chain.readsCaller(one.class),
+			);
 		report(
 			"changed",
 			"guard-status",
@@ -1399,11 +1408,13 @@ export class ClassRules {
 				);
 			return true;
 		});
-		this.verdicts(method, name, report);
+		const asks = this.chain.asksCaller(node);
+		if (asks) this.signedIn(asks, name, report);
+		this.verdicts(method, name, asks, report);
 		const [context] = method.parameters;
 		for (const use of context ? this.uses(context, method) : []) {
 			if (use.name === "principal") {
-				if (use.next)
+				if (use.next && use.next !== "isAuthenticated")
 					this.principalMember(use.node, use.next, name, report);
 				continue;
 			}
@@ -1445,10 +1456,41 @@ export class ClassRules {
 		});
 	}
 
+	/** A guard that asks `isAuthenticated()`: v5 asks whether there is a principal. */
+	private signedIn(asks: CallerReading, name: string, report: Report): void {
+		const { questions, unread, early } = asks;
+		const doubt = questions[0] && this.v4Provider.doubt(asks);
+		if (doubt)
+			report(
+				"blocked",
+				"no-v5-form",
+				questions[0].node,
+				`${name} asks isAuthenticated(), and ${doubt.why}. v5 has no such method: whom authenticate() returns is signed in.`,
+				doubt.fix,
+			);
+		for (const node of unread)
+			report(
+				"blocked",
+				"no-v5-form",
+				node,
+				`${name} takes isAuthenticated() and does not await its answer here. In v4 that is a promise, which counts as yes for every caller; v5 has no such method.`,
+				"Await it, in canActivate() itself: await context.principal.isAuthenticated().",
+			);
+		if (early)
+			report(
+				"blocked",
+				"no-v5-form",
+				early,
+				`${name} reads \`${short(early.getText())}\` for an anonymous caller too: isAuthenticated() has not refused them there. In v4 they have a principal, in v5 there is none.`,
+				"Ask first: if (!(await context.principal.isAuthenticated())) return false; and read the principal below that.",
+			);
+	}
+
 	/** v4 lets in for whatever is truthy and for a `GuardResult` that allows, v5 for `true` alone. Behind an `any`, nobody sees which it is. */
 	private verdicts(
 		method: TS.MethodDeclaration,
 		name: string,
+		asks: CallerReading | undefined,
 		report: Report,
 	): void {
 		const { p } = this;
@@ -1457,7 +1499,9 @@ export class ClassRules {
 			if (ts.isFunctionLike(child) || ts.isClassLike(child)) return false;
 			if (!ts.isReturnStatement(child) || !child.expression) return true;
 			// `details.isStaff as boolean` is still what the field holds.
-			let type = checker.getTypeAtLocation(p.unwrap(child.expression));
+			const given = p.unwrap(child.expression);
+			if (asks?.questions.some(({ call }) => call === given)) return true;
+			let type = checker.getTypeAtLocation(given);
 			if (/^Promise(Like)?$/.test(type.getSymbol()?.getName() ?? ""))
 				[type = type] = checker.getTypeArguments(
 					type as TS.TypeReference,
