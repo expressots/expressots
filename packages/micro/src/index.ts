@@ -1,5 +1,6 @@
 export {
   checkLimit,
+  isPending,
   micro,
   respond,
   toResponse,

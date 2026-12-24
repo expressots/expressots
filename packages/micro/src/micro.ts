@@ -227,6 +227,9 @@ export function respond(
   return hooks ? hooks[RESPOND](body, status, headers) : new Response(body, { status, headers });
 }
 
+/** `Response` as it was when this module was loaded: a library may replace the global one. */
+const LoadedResponse = globalThis.Response;
+
 /**
  * Turn what a handler returned into the response. `status` is the route's
  * own, where it declares one: it holds for everything but a `Response`,
@@ -235,7 +238,7 @@ export function respond(
  * @internal
  */
 export function toResponse(value: unknown, hooks?: AdapterRequest, status?: number): Response {
-  if (value instanceof Response) return value;
+  if (value instanceof LoadedResponse || value instanceof Response) return value;
   status ??= value === undefined ? 204 : 200;
   if (value === undefined || status === 204 || status === 205 || status === 304)
     return respond(null, status, {}, hooks);
@@ -257,8 +260,14 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
     : respond(json, status, { "content-type": "application/json" }, hooks);
 }
 
-/** Told by its `then`, not by class: a library may have replaced the global `Promise`. */
-const isPending = (value: unknown): value is Promise<unknown> =>
+/**
+ * Whether a value has to be awaited. Told by its `then`, not by class: a
+ * library may have promises of its own, or have replaced the global `Promise`.
+ * Such a value may have no `catch`, and its `then` may return nothing: `await`
+ * it, or give it to `Promise.resolve()`, before anything else.
+ * @internal
+ */
+export const isPending = (value: unknown): value is Promise<unknown> =>
   typeof (value as { then?: unknown } | null | undefined)?.then === "function";
 
 const afterAwait = async (value: unknown, hooks?: AdapterRequest): Promise<Response> =>

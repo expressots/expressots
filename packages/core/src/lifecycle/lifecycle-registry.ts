@@ -8,6 +8,7 @@
  */
 
 import { interfaces } from "../di/inversify.js";
+import { isPromise } from "../di/utils/async.js";
 import { METADATA_KEY } from "../di/binding-decorator/constants.js";
 import {
   IBootstrap,
@@ -210,9 +211,9 @@ export class LifecycleRegistry {
         if (isBootstrap(instance)) {
           const result = instance.bootstrap();
 
-          if (result instanceof Promise) {
+          if (isPromise(result)) {
             promises.push(
-              result.catch((error) => {
+              Promise.resolve(result).catch((error) => {
                 this.logger.error(
                   `Bootstrap failed for ${Provider.name}: ${error.message}`,
                   "lifecycle-registry",
@@ -286,9 +287,9 @@ export class LifecycleRegistry {
         if (isShutdown(instance)) {
           const result = instance.shutdown(signal);
 
-          if (result instanceof Promise) {
+          if (isPromise(result)) {
             promises.push(
-              result.catch((error) => {
+              Promise.resolve(result).catch((error) => {
                 // Log error but don't throw - we want all shutdown hooks to run
                 this.logger.error(
                   `Shutdown failed for ${Provider.name}: ${error.message}`,
