@@ -213,7 +213,7 @@ it("asks for no value of PORT and NODE_ENV, which are no secrets", async () => {
 it("gives GitHub's step for the coverage the variables", async () => {
 	project({ test: "expressots check && jest" }, "API_KEY: z.string()");
 	expect(await cicd("github")).toMatch(
-		/run: npm run test -- --coverage\n {8}env:\n {10}API_KEY: \$\{\{ secrets\.API_KEY \}\}\n/,
+		/run: \|\n {10}test -n "\$\{API_KEY:\+set\}"[^\n]+\n {10}npm run test -- --coverage\n {8}env:\n {10}API_KEY: \$\{\{ secrets\.API_KEY \}\}\n/,
 	);
 });
 

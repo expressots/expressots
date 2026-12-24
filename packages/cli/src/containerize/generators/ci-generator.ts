@@ -1042,6 +1042,7 @@ ${
 ${testSteps.azure(checks.tests)}${
 		checks.coverage
 			? `          
+          # A report that is not published does not stop the pipeline.
           - task: PublishCodeCoverageResults@1
             displayName: 'Publish code coverage'
             inputs:

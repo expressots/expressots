@@ -95,6 +95,7 @@ ${testSteps.jenkins(checks.tests)}            }
 	if (checks.coverage) {
 		content += `            post {
                 always {
+                    // A report that is missing does not stop the pipeline.
                     publishHTML(target: [
                         allowMissing: true,
                         alwaysLinkToLastBuild: true,

@@ -129,6 +129,7 @@ ${testSteps.github(checks.tests)}`;
 	// Add coverage if enabled
 	if (checks.coverage) {
 		workflow += `      
+      # Without the upload the pipeline goes on.
       - name: Upload coverage to Codecov
         uses: ${action("codecov/codecov-action")}
         with:
