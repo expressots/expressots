@@ -8,7 +8,7 @@
  *
  * @example
  * ```typescript
- * await snapshotRequest(app)
+ * await snapshotRequest(testApp)
  *   .get("/users")
  *   .expectSnapshot({ ignore: ["createdAt", "updatedAt"] });
  * ```
@@ -273,7 +273,7 @@ class SnapshotRequestImpl implements SnapshotRequest {
  *
  * @example
  * ```typescript
- * await snapshotRequest(app)
+ * await snapshotRequest(testApp)
  *   .get("/users")
  *   .expectSnapshot({ ignore: ["id", "createdAt"] });
  * ```
