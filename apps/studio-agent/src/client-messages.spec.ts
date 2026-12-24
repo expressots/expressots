@@ -68,8 +68,11 @@ class Client {
       const found = this.messages.slice(from).find(matches);
       if (found) return found;
       from = this.messages.length;
-      const packets = (await (await fetch(this.session)).text()).split("\x1e");
-      for (const packet of packets) {
+      const response = await fetch(this.session);
+      const text = await response.text();
+      // Asking again would get the same answer for ever.
+      if (!response.ok) throw new Error(`The connection is closed: ${text}`);
+      for (const packet of text.split("\x1e")) {
         if (packet === "2") await this.post("3");
         if (!packet.startsWith("42")) continue;
         const [, message] = JSON.parse(packet.slice(2)) as [string, Message];
@@ -189,24 +192,45 @@ const PAYLOADS: Array<Array<unknown>> = [
   [{ targetKind: "finding", targetId: 5 }],
 ];
 
+/** Fails when the work takes longer, and leaves the work to itself. */
+function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Not done in ${ms} ms`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 describe("the messages of a Studio client", () => {
   for (const mode of [undefined, "failing"] as const) {
     it(`answers after any message${mode ? ", when all it asks fails" : ""}`, async () => {
-      const app = await startApplication(mode);
-      const events = app.events.filter((event) => event !== "disconnect");
-      expect(events.length).toBeGreaterThanOrEqual(30);
+      let at = "the start of the application";
+      let output = (): string => "";
+      const askEverything = async (): Promise<void> => {
+        const began = Date.now();
+        const app = await startApplication(mode);
+        const startMs = Date.now() - began;
+        output = app.output;
+        const events = app.events.filter((event) => event !== "disconnect");
+        expect(events.length).toBeGreaterThanOrEqual(30);
 
-      for (const event of events) {
-        await app.client.sendEach(event, PAYLOADS);
-        await app.client.ping().catch((error: unknown) => {
-          throw new Error(`No answer after "${event}":\n${app.output()}`, {
-            cause: error,
-          });
+        for (const event of events) {
+          at = `"${event}" (the start took ${startMs} ms)`;
+          await app.client.sendEach(event, PAYLOADS);
+          await app.client.ping();
+        }
+
+        // Somebody else can still connect.
+        expect(app.process.exitCode).toBeNull();
+      };
+
+      // Less than the limit of the test, which cannot say where it was.
+      await within(50_000, askEverything()).catch((error: unknown) => {
+        const { message } = error as Error;
+        throw new Error(`Failed at ${at}: ${message}\n${output()}`, {
+          cause: error,
         });
-      }
-
-      // Somebody else can still connect.
-      expect(app.process.exitCode).toBeNull();
+      });
     }, 60_000);
   }
 

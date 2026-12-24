@@ -20,12 +20,31 @@ const failNow = () => {
   throw new Error('Unexpected token in "authorization: s3cret-credential"');
 };
 
+// Two thirds of the file system calls of a start load these two packages,
+// which is slow on a busy Windows machine. They trace requests, and this
+// application serves none.
+const standIns = {
+  "@opentelemetry/sdk-node":
+    "export class NodeSDK { start() {} async shutdown() {} }",
+  "@opentelemetry/auto-instrumentations-node":
+    "export const getNodeAutoInstrumentations = () => [];",
+};
+
 const vite = await createServer({
   root: path.join(path.dirname(fileURLToPath(import.meta.url)), ".."),
   configFile: false,
   logLevel: "error",
   server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   optimizeDeps: { noDiscovery: true },
+  ssr: { noExternal: Object.keys(standIns) },
+  plugins: [
+    {
+      name: "stand-ins",
+      enforce: "pre",
+      resolveId: (id) => (Object.hasOwn(standIns, id) ? `\0${id}` : undefined),
+      load: (id) => (id.startsWith("\0") ? standIns[id.slice(1)] : undefined),
+    },
+  ],
 });
 const { StudioAgent } = await vite.ssrLoadModule("/src/agent.ts");
 const { SecurityEngine } = await vite.ssrLoadModule("/src/security/index.ts");
