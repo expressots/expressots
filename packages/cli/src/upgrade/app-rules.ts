@@ -743,7 +743,7 @@ export class AppRules {
 				if (provider) this.reading.authProvider = p.classOf(provider);
 				return true;
 			}
-			// It only binds the classes; a route names them with @UseInterceptors.
+			// A route names the classes; the call decides which priorities count: `interceptor-setup.ts`.
 			case "setupInterceptorsForExpress":
 				return true;
 			default:

@@ -83,6 +83,16 @@ describe("resendOf", () => {
     expect(resendOf({}).refused).toBeUndefined();
   });
 
+  it("refuses a body that was not recorded, with the reason", () => {
+    const refused = (bodyLeftOut: string) =>
+      resendOf({ headers: JSON_TYPE, bodyLeftOut }).refused;
+    expect(refused("size")).toBe(
+      "The body was not recorded: it is larger than 1 MiB. Send the request from its client instead.",
+    );
+    // From a later version of the agent.
+    expect(refused("new")).toMatch(/^The body was not recorded\. /);
+  });
+
   it("refuses files and parsed XML in one sentence", () => {
     const refused = (type: string, body: unknown) =>
       resendOf({ headers: { "content-type": type }, body });

@@ -3,7 +3,7 @@
 // it parsed. Needs `node:sqlite` (Node >= 22.5); on older runtimes recording
 // is off and these skip. `resend.spec.ts` covers the same rules without it.
 
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import express from "express";
 import * as fs from "node:fs";
 import {
@@ -55,15 +55,24 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function recordingAgent(): Promise<StudioAgent | null> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-replay-"));
+const folders = new WeakMap<StudioAgent, string>();
+
+/** An agent that records, on the recordings of an earlier one if given. */
+async function recordingAgent(
+  earlier?: StudioAgent,
+): Promise<StudioAgent | null> {
+  let dir = earlier && folders.get(earlier);
+  if (!dir) {
+    const created = fs.mkdtempSync(path.join(os.tmpdir(), "studio-replay-"));
+    // Runs after every agent on it has closed: Windows keeps an open file.
+    cleanups.push(() => fs.rmSync(created, { recursive: true, force: true }));
+    dir = created;
+  }
   const agent = new StudioAgent({ port: 0, dbPath: path.join(dir, "s.db") });
+  folders.set(agent, dir);
   const { recorder } = agent as unknown as AgentInside;
   await recorder.initialize();
-  cleanups.push(() => {
-    recorder.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
+  cleanups.push(() => recorder.close());
   return recorder.isAvailable() ? agent : null;
 }
 
@@ -271,20 +280,115 @@ describe("a replayed request", () => {
     expect(seen).toHaveLength(1);
   });
 
-  it("goes to the recorded host while the port is not known", async (ctx) => {
+  it("goes to the port that requests come in on", async (ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    const { seen, port } = await application(agent);
+    const elsewhere: unknown[] = [];
+    const other = await listen((request, response) => {
+      elsewhere.push(request.url);
+      response.end();
+    });
+
+    await send(port, "POST", { host: `localhost:${other}` });
+    expect(await replayLast(agent)).toMatchObject({ success: true });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toEqual(seen[0]);
+    expect(elsewhere).toEqual([]);
+  });
+
+  it("goes to the port of the server that Bun hands over", async (ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    const { seen, port } = await application(agent);
+    const server = { port, requestIP: () => null };
+    const handler = agent.wrapFetch(
+      async (_request: Request, _server: unknown) => new Response("ok"),
+    );
+
+    await handler(new Request("http://localhost:1/bun"), server);
+    expect(await replayLast(agent)).toMatchObject({ success: true });
+    expect(seen.map(({ url }) => url)).toEqual(["/bun"]);
+  });
+
+  it("goes to `PORT`, or is refused, while no other port is known", async (ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    const { seen, port } = await application(agent);
+    const handler = agent.wrapFetch(async () => new Response("ok"));
+    await handler(
+      new Request("http://localhost/deno", {
+        headers: { host: `localhost:${port}` },
+      }),
+    );
+
+    vi.stubEnv("PORT", undefined);
+    cleanups.push(() => vi.unstubAllEnvs());
+    const { success, error } = await replayLast(agent);
+    expect(success).toBe(false);
+    expect(error).toMatch(/port .* not known.*`appPort`.*PORT variable\.$/);
+    expect(seen).toEqual([]);
+
+    vi.stubEnv("PORT", String(port));
+    expect(await replayLast(agent)).toMatchObject({ success: true });
+    expect(seen.map(({ url }) => url)).toEqual(["/deno"]);
+  });
+
+  it("needs one request after a restart, and says so", async (ctx) => {
+    const first = await recordingAgent();
+    if (!first) return ctx.skip();
+    vi.stubEnv("PORT", undefined);
+    cleanups.push(() => vi.unstubAllEnvs());
+    await send((await application(first)).port, "GET", {}, undefined, "/old");
+
+    // The agent of the next run reads the same recordings.
+    const agent = await recordingAgent(first);
+    const { seen, port } = await application(agent!);
+    expect(await replayLast(agent!)).toMatchObject({
+      success: false,
+      error: expect.stringMatching(
+        /`appPort`.* PORT variable\. One request to the application is enough/,
+      ) as string,
+    });
+    expect(seen).toEqual([]);
+
+    await send(port, "GET", {}, undefined, "/first");
+    expect(await replayLast(agent!)).toMatchObject({ success: true });
+    expect(seen.map(({ url }) => url)).toEqual(["/first", "/first"]);
+  });
+
+  it("asks for the port alone when a request did not tell it", async (ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    vi.stubEnv("PORT", undefined);
+    cleanups.push(() => vi.unstubAllEnvs());
+    const server = createServer(
+      express().use(
+        agent.createMiddleware() as unknown as express.RequestHandler,
+        (_request, response) => void response.end(),
+      ),
+    );
+    // As on a Unix socket, which has no port.
+    server.on("connection", (socket) =>
+      Object.defineProperty(socket, "localPort", { value: undefined }),
+    );
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    cleanups.push(() => server.close());
+    await send((server.address() as AddressInfo).port, "GET", {});
+
+    const { error } = await replayLast(agent);
+    expect(error).toMatch(/not known.*PORT variable\.$/);
+  });
+
+  it("is sent when its chunked body was empty", async (ctx) => {
     const agent = await recordingAgent();
     if (!agent) return ctx.skip();
     const { seen, port } = await application(agent);
 
-    await send(port, "POST", { "content-type": FORM }, "a=1");
+    await send(port, "POST", { "transfer-encoding": "chunked" });
     expect(await replayLast(agent)).toMatchObject({ success: true });
+    expect(seen).toHaveLength(2);
     expect(seen[1]).toEqual(seen[0]);
-
-    await send(port, "POST", { host: "localhost:1" });
-    expect(await replayLast(agent)).toEqual({
-      success: false,
-      error: "The application does not answer at localhost:1 (ECONNREFUSED).",
-    });
   });
 
   it("does not follow a redirect, which is the answer", async (ctx) => {

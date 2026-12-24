@@ -2,13 +2,22 @@
  * Request replay view component
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { Play, RotateCcw, Clock, X } from 'lucide-react';
-import { cn, formatTimestamp, getMethodColor, getMethodBgColor } from '../lib/utils';
-import { useAppStore } from '../stores/app-store';
-import { useSocket } from '../contexts/socket-context';
-import { ReplayDiff, type ReplayDiffPayload } from './ReplayDiff';
-import type { RecordedExchange } from '../types';
+import { useEffect, useMemo, useState } from "react";
+import { Play, RotateCcw, Clock, X } from "lucide-react";
+import {
+  cn,
+  formatTimestamp,
+  getMethodColor,
+  getMethodBgColor,
+} from "../lib/utils";
+import { useAppStore } from "../stores/app-store";
+import { useSocket } from "../contexts/socket-context";
+import {
+  ReplayDiff,
+  replayDiffPayload,
+  type ReplayDiffPayload,
+} from "./ReplayDiff";
+import type { RecordedExchange } from "../types";
 
 interface ReplayDisplay {
   success: boolean;
@@ -17,7 +26,13 @@ interface ReplayDisplay {
 }
 
 export function ReplayView() {
-  const { exchanges, searchQuery, filterMethod, replayResult, setReplayResult } = useAppStore();
+  const {
+    exchanges,
+    searchQuery,
+    filterMethod,
+    replayResult,
+    setReplayResult,
+  } = useAppStore();
   const { replayRequest } = useSocket();
   const [replayingId, setReplayingId] = useState<string | null>(null);
   const [replays, setReplays] = useState<Map<string, ReplayDisplay>>(new Map());
@@ -44,7 +59,8 @@ export function ReplayView() {
     const targetId = replayingId ?? replayResult.original?.id;
     if (!targetId) return;
 
-    const original = replayResult.original ?? exchanges.find((e) => e.id === targetId);
+    const original =
+      replayResult.original ?? exchanges.find((e) => e.id === targetId);
 
     setReplays((prev) => {
       const next = new Map(prev);
@@ -53,22 +69,7 @@ export function ReplayView() {
         success: replayResult.success,
         diff:
           replayResult.success && r && original
-            ? {
-                original: {
-                  statusCode: original.response.statusCode,
-                  statusMessage: original.response.statusMessage,
-                  headers: original.response.headers,
-                  body: original.response.body,
-                  duration: original.response.duration,
-                },
-                replay: {
-                  statusCode: r.statusCode,
-                  statusMessage: r.statusMessage,
-                  headers: r.headers,
-                  body: r.body,
-                  duration: r.duration ?? 0,
-                },
-              }
+            ? replayDiffPayload(original.response, r)
             : undefined,
         error: replayResult.error,
       });
@@ -88,7 +89,9 @@ export function ReplayView() {
       <div className="flex flex-col items-center justify-center h-64 text-gray-500">
         <RotateCcw className="w-12 h-12 mb-4 opacity-50" />
         <p className="text-lg">No requests to replay</p>
-        <p className="text-sm mt-2">Record some requests first, then replay them here</p>
+        <p className="text-sm mt-2">
+          Record some requests first, then replay them here
+        </p>
       </div>
     );
   }
@@ -99,10 +102,13 @@ export function ReplayView() {
         <div className="flex items-start gap-3">
           <Play className="w-5 h-5 text-primary-400 mt-0.5" />
           <div>
-            <h3 className="text-sm font-semibold text-primary-300">Request Replay</h3>
+            <h3 className="text-sm font-semibold text-primary-300">
+              Request Replay
+            </h3>
             <p className="text-sm text-primary-200/70 mt-1">
-              Replay recorded requests against your running application to compare behavior.
-              This is useful for debugging and regression testing.
+              Replay recorded requests against your running application to
+              compare behavior. This is useful for debugging and regression
+              testing.
             </p>
           </div>
         </div>
@@ -119,7 +125,7 @@ export function ReplayView() {
                 <div className="flex items-center gap-4">
                   <div
                     className={cn(
-                      'px-2 py-1 rounded text-xs font-mono font-semibold',
+                      "px-2 py-1 rounded text-xs font-mono font-semibold",
                       getMethodBgColor(exchange.request.method),
                       getMethodColor(exchange.request.method),
                     )}
@@ -127,7 +133,9 @@ export function ReplayView() {
                     {exchange.request.method}
                   </div>
                   <div>
-                    <p className="font-mono text-sm text-gray-200">{exchange.request.path}</p>
+                    <p className="font-mono text-sm text-gray-200">
+                      {exchange.request.path}
+                    </p>
                     <p className="text-xs text-gray-500 mt-1">
                       <Clock className="w-3 h-3 inline mr-1" />
                       {formatTimestamp(exchange.request.timestamp)}
@@ -162,7 +170,7 @@ export function ReplayView() {
                     <div className="bg-error-500/10 border border-error-500/30 rounded-lg p-3">
                       <div className="flex items-center gap-2 text-error-400 text-sm">
                         <X className="w-4 h-4" />
-                        Replay failed: {result.error ?? 'Unknown error'}
+                        Replay failed: {result.error ?? "Unknown error"}
                       </div>
                     </div>
                   )}

@@ -10,6 +10,8 @@ import { keeps } from "./classes";
 import { handlersIn, keptOnRoute, slug, whyAuth } from "./express";
 import { asResponse } from "./express-response";
 import type { Level, Rule } from "./findings";
+import { readIntercept } from "./intercept";
+import { InterceptorSetup } from "./interceptor-setup";
 import {
 	HANDLED,
 	NO_V5_FORM,
@@ -193,7 +195,7 @@ export class ClassRules {
 				);
 			routes.push(...this.otherRoutes(node, member, prefix));
 			if (served.length === 0) continue;
-			this.wrapped(node, member, handler, report);
+			this.wrapped(node, member, handler, told, report);
 			this.refusal(node, member, told, report);
 			const value = member.parameters.find((one) =>
 				p
@@ -1306,22 +1308,61 @@ export class ClassRules {
 		);
 	}
 
-	/** The interceptors around a route: v5 runs the controller's outside the route's. */
+	/**
+	 * The interceptors around a route: v5 runs the controller's outside the
+	 * route's, and v4 sorts them together. `told` holds what the controller's
+	 * other routes said already.
+	 */
 	private wrapped(
 		owner: Class,
 		member: TS.MethodDeclaration,
 		handler: string,
+		told: Set<TS.Node>,
 		report: Report,
 	): void {
 		const { p, chain } = this;
-		const own = chain.interceptors(member)[0];
-		const outside = chain.interceptors(owner).slice(-1)[0];
-		if (own && outside && own.priority < outside.priority)
+		const own = chain.interceptors(member);
+		const outer = chain.interceptors(owner);
+		const all = [...outer, ...own];
+		const at = (own[0] ?? outer[0])?.named;
+		if (all.length < 2 || told.has(at)) return;
+		told.add(at);
+		const unknown = all.find(
+			(one) => chain.interceptorField(one.class) === UNKNOWN,
+		);
+		if (unknown)
+			return report(
+				"blocked",
+				"unknown-code",
+				unknown.class,
+				`The \`priority\` of ${p.name(unknown.class)} is not a number in the code, so its order on ${handler} is not known.`,
+				"Write the number in the field, as in priority = 10.",
+			);
+		const [order, other] = chain.orders(owner, member);
+		if (other) {
+			const list = (uses: typeof order): string =>
+				uses.map((one) => p.name(one.class)).join(", ");
+			const isCall = order.some(({ depends }) => depends === "call");
+			const call = InterceptorSetup.of(p).unclear();
+			const place = call && p.place(call);
+			const where = place ? ` in ${place.file}:${place.line}` : "";
+			const first = order.find(({ depends }) => depends)!;
+			return report(
+				"blocked",
+				"express-interceptor",
+				at,
+				`v4 counts the priority in @Interceptor() only for a class that setupInterceptorsForExpress() finds, and the code does not say ${isCall ? `whether the call${where} runs` : `which classes the call${where} is given`}. On ${handler}, v4 runs ${list(order)} ${isCall ? "if it does" : `with ${p.name(first.class)} among them`}, and ${list(other)} if not.`,
+				`${isCall ? "Call it in configureServices() without a condition" : "Write the classes out in customInterceptors"}, or give ${p.name(first.class)} the field priority = ${first.priority}, which v4 always counts.`,
+			);
+		}
+		const [inner] = own;
+		const outside = outer[outer.length - 1];
+		if (inner && outside && inner.priority < outside.priority)
 			report(
 				"blocked",
 				"express-interceptor",
-				own.named,
-				`${p.name(own.class)} on ${handler} has the priority ${own.priority} and runs outside ${p.name(outside.class)} (${outside.priority}) of the controller. v5 runs the controller's outside.`,
+				inner.named,
+				`${p.name(inner.class)} on ${handler} has the priority ${inner.priority} and runs outside ${p.name(outside.class)} (${outside.priority}) of the controller. v5 runs the controller's outside.`,
 				"Put both on the route, or give them priorities in the order controller, route.",
 			);
 	}
@@ -1550,7 +1591,9 @@ export class ClassRules {
 				`${name} is used as an interceptor and has no intercept() of its own.`,
 				"Write intercept(context, next) in the class itself.",
 			);
-		this.annotationPriority(node, "Interceptor", report);
+		// Where v4 does not count it, it changes no order.
+		if (this.chain.decoratorCounts(node) !== "no")
+			this.annotationPriority(node, "Interceptor", report);
 		const [context, next] = method.parameters;
 		const read = context && this.uses(context, method)[0];
 		const other =
@@ -1577,52 +1620,28 @@ export class ClassRules {
 		else this.interceptorResult(method, name, report);
 	}
 
-	/**
-	 * v4 sends the handler's value itself and drops what an interceptor
-	 * returns; v5 sends what the interceptor returns. The same answer needs
-	 * an interceptor that hands the value on.
-	 */
+	/** What would make v5 give another answer than v4: see `intercept.ts`. */
 	private interceptorResult(
 		method: TS.MethodDeclaration,
 		name: string,
 		report: Report,
 	): void {
-		const { p } = this;
-		const { ts } = p;
-		const handsOn = (node: TS.Expression | undefined): boolean => {
-			if (!node) return false;
-			const value = p.valueOf(node);
-			return (
-				ts.isCallExpression(value) &&
-				ts.isPropertyAccessExpression(value.expression) &&
-				value.expression.name.text === "handle"
-			);
-		};
-		const returns: Array<TS.ReturnStatement> = [];
-		let catches: TS.Node | undefined;
-		p.walk(method.body!, (child) => {
-			if (ts.isFunctionLike(child) || ts.isClassLike(child)) return false;
-			if (ts.isReturnStatement(child)) returns.push(child);
-			if (ts.isTryStatement(child) && child.catchClause)
-				catches ??= child.catchClause;
-			return true;
-		});
-		const other = returns.find(({ expression }) => !handsOn(expression));
-		if (other || returns.length === 0)
-			return report(
+		const { differences, catches } = readIntercept(this.p, method);
+		for (const { node, message, fix } of differences)
+			report(
 				"blocked",
 				"express-interceptor",
-				other ?? method,
-				`${name}.intercept ${other ? "returns something other than" : "does not return"} what next.handle() gives. v4 ignores that and sends the handler's value; v5 sends what intercept() returns.`,
-				"Return it unchanged, as in const result = await next.handle(); return result. Shape the answer in the handler.",
+				node,
+				`${name}.intercept ${message}`,
+				fix,
 			);
-		if (catches)
+		if (catches && differences.length === 0)
 			report(
 				"changed",
 				"express-interceptor",
 				catches,
-				`${name}.intercept catches errors. v4 never gave it the handler's; v5 will.`,
-				"Throw it again after what you do with it, so that the caller gets the same answer.",
+				`${name}.intercept catches errors. v4 never gave it the handler's; v5 will, so what it does with an error runs for those too. The caller gets the same answer.`,
+				"Check that it may run for every error of a handler: a log or a count gets more entries.",
 			);
 	}
 

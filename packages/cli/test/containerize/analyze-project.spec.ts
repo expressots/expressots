@@ -97,7 +97,7 @@ describe("analyzeProject", () => {
 
 		const analysis = await analyzeProject();
 
-		expect(analysis.nodeVersion).toBe("20");
+		expect(analysis.nodeVersion).toBe("24");
 		expect(analysis.packageManager).toBe("pnpm");
 		expect(analysis.hasPnpmWorkspace).toBe(true);
 		expect(analysis.hasWorkspaces).toBe(true);

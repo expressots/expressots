@@ -31,8 +31,10 @@ import { LogCapture, type LogEntry } from "./logging/log-capture.js";
 import { SecurityEngine } from "./security/index.js";
 import { CoverageEngine } from "./coverage/index.js";
 import { buildOpenApiDocument, diffOpenApiSpec } from "./openapi/index.js";
+import { readCommittedSpec } from "./openapi/committed-spec.js";
 import { resolveInstallId } from "./identity/install-id.js";
 import {
+  booleanField,
   countField,
   guarded,
   type MessageFields,
@@ -71,6 +73,7 @@ import type {
   WSMessageType,
   HttpMethod,
   RuntimeInfo,
+  BodyLeftOut,
   RecordedRequest,
   AppDescriptionInput,
   ServiceInfo,
@@ -191,6 +194,7 @@ function resolveOwnVersion(): string {
  *   dbPath: '.studio/studio.db',
  *   serviceName: 'expressots-app',
  *   enableRecording: true,
+ *   appPort: 3000, // where the application listens
  * });
  * await agent.start();
  * ```
@@ -219,6 +223,13 @@ export class StudioAgent {
   private isRunning: boolean = false;
   /** Set once everything is torn down: requests then pass unrecorded. */
   private released: boolean = false;
+  /**
+   * The port the last request came in on, while the host gave none: `null`
+   * when that request did not tell, `undefined` before the first one.
+   */
+  private seenPort: number | null | undefined;
+  /** Whether a request is expected to tell the port: on Express and on Bun. */
+  private learnsPort = false;
   private srcWatcher: FSWatcher | null = null;
   private rescanTimer: NodeJS.Timeout | null = null;
   /**
@@ -445,7 +456,7 @@ export class StudioAgent {
       if (this.rescanTimer) clearTimeout(this.rescanTimer);
       this.rescanTimer = setTimeout(() => {
         this.rescanTimer = null;
-        void this.scanRoutes();
+        void guarded("scanning the routes", () => this.scanRoutes());
       }, debounceMs);
     };
 
@@ -562,22 +573,27 @@ export class StudioAgent {
       }, 300);
     };
 
+    const closeOnError = (watcher: fs.FSWatcher): void => {
+      watcher.on("error", () => {
+        watcher.close();
+        if (this.coverageWatcher === watcher) this.coverageWatcher = null;
+      });
+    };
+
     const attachDirWatcher = (): boolean => {
       if (!fs.existsSync(coverageDir)) return false;
       try {
         this.coverageWatcher = fs.watch(coverageDir, { recursive: true }, () =>
           scheduleRescan(),
         );
-        this.coverageWatcher.on("error", () => {
-          this.coverageWatcher?.close();
-          this.coverageWatcher = null;
-        });
+        closeOnError(this.coverageWatcher);
         return true;
       } catch {
         // Recursive watch unsupported on some platforms — fall back to a
         // non-recursive watch (artifact files are direct children anyway).
         try {
           this.coverageWatcher = fs.watch(coverageDir, () => scheduleRescan());
+          closeOnError(this.coverageWatcher);
           return true;
         } catch {
           this.coverageWatcher = null;
@@ -1542,7 +1558,7 @@ export class StudioAgent {
         "get_openapi_drift",
         (params: {
           spec?: Record<string, unknown>;
-          specPath?: string;
+          specPath?: unknown;
           apiVersion?: string | number;
         }) => {
           socket.emit("message", {
@@ -1568,8 +1584,8 @@ export class StudioAgent {
         this.broadcast("endpoint_stats", this.getEndpointStats());
       });
 
-      on("set_recording", ({ enabled }) => {
-        this.config.enableRecording = Boolean(enabled);
+      on("set_recording", (fields) => {
+        this.config.enableRecording = booleanField(fields, "enabled");
         this.broadcast("recording_state", {
           enabled: this.config.enableRecording,
         });
@@ -1931,6 +1947,19 @@ export class StudioAgent {
     }
   }
 
+  /**
+   * Where a replay goes: the port the host gave, the one that requests came
+   * in on, or `PORT`.
+   */
+  private replayPort(): number | undefined {
+    return (
+      this.config.appPort ||
+      this.seenPort ||
+      Number(process.env.PORT) ||
+      undefined
+    );
+  }
+
   /** Replay a recorded request */
   private async replayRequest(
     exchangeId: string,
@@ -1951,8 +1980,9 @@ export class StudioAgent {
       const answer = await untraced(() =>
         replay(
           exchange.request,
-          this.config.appPort,
+          this.replayPort(),
           AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          this.learnsPort && this.seenPort === undefined,
         ),
       );
       const replayDuration = Date.now() - replayStart;
@@ -2148,41 +2178,29 @@ export class StudioAgent {
 
   /**
    * Compare a committed OpenAPI document against the live app. The
-   * committed spec is supplied either inline (`spec`) or as a path the
-   * agent reads from disk (`specPath`, defaulting to `./openapi.json`).
-   * File reads are best-effort and read-only.
+   * committed spec is supplied either inline (`spec`) or as the path of a
+   * file inside the project folder (`specPath`, defaulting to
+   * `./openapi.json`).
    */
-  private buildOpenApiDrift(params?: {
+  private buildOpenApiDrift(params: {
     spec?: Record<string, unknown>;
-    specPath?: string;
+    specPath?: unknown;
     apiVersion?: string | number;
-  }): ReturnType<typeof diffOpenApiSpec> | { error: string } {
-    let committed: Record<string, unknown> | null = params?.spec ?? null;
-
-    if (!committed) {
-      const specPath = path.resolve(
-        process.cwd(),
-        params?.specPath ?? "openapi.json",
+  }): ReturnType<typeof diffOpenApiSpec> {
+    const committed =
+      params.spec ??
+      readCommittedSpec(
+        params.specPath === undefined
+          ? "openapi.json"
+          : textField(params, "specPath"),
       );
-      try {
-        committed = JSON.parse(fs.readFileSync(specPath, "utf-8")) as Record<
-          string,
-          unknown
-        >;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return {
-          error: `Could not read committed spec at ${specPath}: ${message}`,
-        };
-      }
-    }
 
     const exchanges = this.recorder.getRecentExchanges(
       this.config.maxRecordedExchanges,
       0,
     );
     return diffOpenApiSpec(committed, this.routes, exchanges, {
-      apiVersion: params?.apiVersion,
+      apiVersion: params.apiVersion,
     });
   }
 
@@ -2199,6 +2217,28 @@ export class StudioAgent {
     return type as WSMessageType;
   }
 
+  /** Tell the clients the metrics and the runtime details of this moment. */
+  private sendMetrics(): void {
+    // Calculate percentiles
+    if (this.responseTimes.length > 0) {
+      const sorted = [...this.responseTimes].sort((a, b) => a - b);
+      const len = sorted.length;
+
+      this.metrics.avgResponseTime = sorted.reduce((a, b) => a + b, 0) / len;
+      this.metrics.p50ResponseTime = sorted[Math.floor(len * 0.5)] || 0;
+      this.metrics.p95ResponseTime = sorted[Math.floor(len * 0.95)] || 0;
+      this.metrics.p99ResponseTime = sorted[Math.floor(len * 0.99)] || 0;
+    }
+
+    // Broadcast metrics
+    this.broadcast("metrics", this.getMetrics());
+    // Piggyback runtime info on the metrics tick so the Status page's
+    // uptime counter and memory chip stay in sync without a separate
+    // timer. The payload is small (~600 B JSON) so the extra traffic is
+    // negligible.
+    this.broadcast("runtime", this.getRuntimeInfo());
+  }
+
   /** Start metrics collection interval */
   private startMetricsCollection(): void {
     // Reuse an existing timer rather than stacking duplicates if the host
@@ -2207,26 +2247,10 @@ export class StudioAgent {
       clearInterval(this.metricsTimer);
       this.metricsTimer = null;
     }
-    this.metricsTimer = setInterval(() => {
-      // Calculate percentiles
-      if (this.responseTimes.length > 0) {
-        const sorted = [...this.responseTimes].sort((a, b) => a - b);
-        const len = sorted.length;
-
-        this.metrics.avgResponseTime = sorted.reduce((a, b) => a + b, 0) / len;
-        this.metrics.p50ResponseTime = sorted[Math.floor(len * 0.5)] || 0;
-        this.metrics.p95ResponseTime = sorted[Math.floor(len * 0.95)] || 0;
-        this.metrics.p99ResponseTime = sorted[Math.floor(len * 0.99)] || 0;
-      }
-
-      // Broadcast metrics
-      this.broadcast("metrics", this.getMetrics());
-      // Piggyback runtime info on the metrics tick so the Status page's
-      // uptime counter and memory chip stay in sync without a separate
-      // timer. The payload is small (~600 B JSON) so the extra traffic is
-      // negligible.
-      this.broadcast("runtime", this.getRuntimeInfo());
-    }, 5000);
+    this.metricsTimer = setInterval(
+      () => void guarded("sending the metrics", () => this.sendMetrics()),
+      5000,
+    );
     // Don't keep the event loop alive solely for metrics broadcasting;
     // the agent is observability infrastructure, not application logic.
     this.metricsTimer.unref?.();
@@ -2339,6 +2363,7 @@ export class StudioAgent {
     statusText: string;
     headers: Record<string, string>;
     body: unknown;
+    bodyLeftOut?: BodyLeftOut;
     duration: number;
     traceId: string;
     resolved?: Set<string>;
@@ -2357,6 +2382,7 @@ export class StudioAgent {
       redact ? redactTypedBody(exchange.body, exchange.headers) : exchange.body,
       duration,
       traceId,
+      exchange.bodyLeftOut,
     );
 
     this.metrics.requestCount++;
@@ -2415,6 +2441,7 @@ export class StudioAgent {
   wrapFetch<Rest extends Array<unknown>>(
     handler: (request: Request, ...rest: Rest) => Promise<Response>,
   ): (request: Request, ...rest: Rest) => Promise<Response> {
+    if (process.versions.bun) this.learnsPort = true;
     const recorded = async (
       spanTraceId: string | undefined,
       url: URL,
@@ -2459,7 +2486,13 @@ export class StudioAgent {
         bodyOfRequest: unknown,
       ): void => {
         try {
-          if (bodyOfRequest !== undefined) {
+          if (bodyOfRequest instanceof LeftOut) {
+            recorded.bodyLeftOut = bodyOfRequest.reason;
+            this.recorder.updateRequestLeftOut(
+              recorded.id,
+              bodyOfRequest.reason,
+            );
+          } else if (bodyOfRequest !== undefined) {
             recorded.body = redact
               ? redactTypedBody(bodyOfRequest, headers)
               : bodyOfRequest;
@@ -2472,7 +2505,8 @@ export class StudioAgent {
             status,
             statusText,
             headers: responseHeaders,
-            body,
+            body: body instanceof LeftOut ? undefined : body,
+            bodyLeftOut: body instanceof LeftOut ? body.reason : undefined,
             duration,
             traceId,
             resolved,
@@ -2521,18 +2555,22 @@ export class StudioAgent {
       response.headers.forEach((value, name) => {
         responseHeaders[name] = value;
       });
-      const copy = recordableText(response.headers.get("content-type"))
-        ? response.clone()
-        : undefined;
+      const responseType = response.headers.get("content-type");
       void Promise.all([
-        copy ? readUpTo(copy) : Promise.resolve(undefined),
+        recordableText(responseType)
+          ? readUpTo(response.clone())
+          : response.body && request.method !== "HEAD"
+            ? isEventStream(responseType)
+              ? LEFT_OUT.stream
+              : LEFT_OUT.type
+            : undefined,
         requestBody,
       ]).then(([text, bodyOfRequest]) =>
         finish(
           response.status,
           response.statusText,
           responseHeaders,
-          text === undefined ? undefined : parsedText(text),
+          typeof text === "string" ? parsedText(text) : text,
           duration,
           bodyOfRequest,
         ),
@@ -2542,6 +2580,7 @@ export class StudioAgent {
 
     return async (request, ...rest) => {
       const url = new URL(request.url);
+      if (!this.config.appPort) this.seenPort = portOf(rest[0]) ?? null;
       const span = openServerSpan(request.method, url.pathname);
       const answer = (): Promise<Response> =>
         this.isRecording()
@@ -2576,6 +2615,7 @@ export class StudioAgent {
    * @returns An Express-compatible `(req, res, next)` middleware function.
    */
   createMiddleware() {
+    this.learnsPort = true;
     type MiddlewareRequest = {
       method: string;
       path: string;
@@ -2587,9 +2627,14 @@ export class StudioAgent {
       cookies?: Record<string, string>;
       baseUrl?: string;
       route?: { path?: unknown };
+      socket?: { localPort?: number };
+      complete?: boolean;
+      readableDidRead?: boolean;
+      readableLength?: number;
     };
     type MiddlewareResponse = {
       end: (...args: unknown[]) => unknown;
+      write: (...args: unknown[]) => unknown;
       on: (event: "finish" | "close", listener: () => void) => void;
       headersSent?: boolean;
       statusCode: number;
@@ -2628,6 +2673,9 @@ export class StudioAgent {
       res: MiddlewareResponse,
       next: MiddlewareNext,
     ) => {
+      if (!this.config.appPort) {
+        this.seenPort = req.socket?.localPort ?? null;
+      }
       const span = openServerSpan(req.method, req.path);
       if (span) {
         const { path } = req;
@@ -2668,7 +2716,14 @@ export class StudioAgent {
 
       // Capture response
       const originalEnd = res.end.bind(res);
+      const originalWrite = res.write;
       let responseBody: string | undefined;
+      let inPieces = false;
+
+      res.write = function (this: MiddlewareResponse, ...args: unknown[]) {
+        inPieces = true;
+        return originalWrite.apply(this, args);
+      };
 
       res.end = ((chunk?: unknown, ...args: unknown[]) => {
         if (chunk !== undefined && chunk !== null) {
@@ -2712,6 +2767,14 @@ export class StudioAgent {
               recordedRequest.id,
               recordedRequest.body,
             );
+          } else if (
+            recordedRequest.body === undefined &&
+            sentBody(req.headers) &&
+            broughtBytes(req)
+          ) {
+            const reason = Buffer.isBuffer(req.body) ? "raw" : "unread";
+            recordedRequest.bodyLeftOut = reason;
+            this.recorder.updateRequestLeftOut(recordedRequest.id, reason);
           }
 
           const responseHeaders = res.getHeaders() as Record<string, string>;
@@ -2723,6 +2786,12 @@ export class StudioAgent {
             statusText: res.statusMessage || "",
             headers: responseHeaders,
             body: parsedBody,
+            bodyLeftOut:
+              inPieces && responseBody === undefined && req.method !== "HEAD"
+                ? responseHeaders["content-encoding"]
+                  ? "packed"
+                  : "stream"
+                : undefined,
             duration,
             traceId,
             resolved: resolvedRef,
@@ -2776,6 +2845,14 @@ function portTaken(host: string, port: number): Error {
 /** micro's light response parts, shared through the global symbol registry. */
 const MICRO_LIGHT_PARTS = Symbol.for("expressots.micro.lightParts");
 
+/** The port of the server that Bun hands to a fetch handler. */
+function portOf(server: unknown): number | undefined {
+  const { port, requestIP } = (server ?? {}) as Record<string, unknown>;
+  return typeof requestIP === "function" && typeof port === "number"
+    ? port
+    : undefined;
+}
+
 /** What micro's response to a plain value is made of: body, status, headers. */
 function lightParts(
   response: Response,
@@ -2816,19 +2893,59 @@ function failureText(error: unknown): string {
     : error.message;
 }
 
+/** Stands where a body would be that is not recorded. */
+class LeftOut {
+  constructor(readonly reason: BodyLeftOut) {}
+}
+
+const LEFT_OUT = {
+  type: new LeftOut("type"),
+  packed: new LeftOut("packed"),
+  size: new LeftOut("size"),
+  stream: new LeftOut("stream"),
+  failed: new LeftOut("failed"),
+};
+
+/** Whether the headers of a request say that a body comes with it. */
+function sentBody(headers: Record<string, unknown>): boolean {
+  return (
+    Number(headers["content-length"]) > 0 ||
+    headers["transfer-encoding"] !== undefined
+  );
+}
+
+/**
+ * Whether a body had anything in it, asked when the response has ended: a
+ * chunked request can end without one byte. Bytes were read, wait to be read,
+ * or may still come.
+ */
+function broughtBytes(request: {
+  complete?: boolean;
+  readableDidRead?: boolean;
+  readableLength?: number;
+}): boolean {
+  return Boolean(
+    request.readableDidRead || request.readableLength || !request.complete,
+  );
+}
+
 /** The largest request or response body {@link StudioAgent.wrapFetch} keeps. */
 const RECORDED_BODY_LIMIT = 1024 * 1024;
 
 /** Whether a body of this type is text worth keeping: JSON, a form or text, not a stream of events. */
 function recordableText(contentType: string | null | undefined): boolean {
   const type = (contentType ?? "").split(";")[0].trim().toLowerCase();
-  if (type === "text/event-stream") return false;
+  if (isEventStream(type)) return false;
   return (
     type === "application/json" ||
     type.endsWith("+json") ||
     type === "application/x-www-form-urlencoded" ||
     type.startsWith("text/")
   );
+}
+
+function isEventStream(contentType: string | null | undefined): boolean {
+  return /^\s*text\/event-stream\s*(;|$)/i.test(contentType ?? "");
 }
 
 /** JSON as a value, anything else as the text it is. */
@@ -2844,7 +2961,7 @@ function parsedText(text: string): unknown {
 /** Read a body up to {@link RECORDED_BODY_LIMIT}, then stop reading it. */
 async function readUpTo(
   message: Request | Response,
-): Promise<string | undefined> {
+): Promise<string | LeftOut | undefined> {
   if (!message.body) return undefined;
   const reader = message.body.getReader();
   const chunks: Array<Uint8Array> = [];
@@ -2855,38 +2972,51 @@ async function readUpTo(
       if (done) break;
       total += value.byteLength;
       if (total > RECORDED_BODY_LIMIT) {
-        await reader.cancel();
-        return undefined;
+        // Not awaited: a copy is cancelled once the original is done, and
+        // nobody may read that one.
+        void reader.cancel().catch(() => undefined);
+        return LEFT_OUT.size;
       }
       chunks.push(value);
     }
   } catch {
-    return undefined;
+    return LEFT_OUT.failed;
   }
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** A request's text body, read from a copy when it is small and textual. */
+/**
+ * A request's text body, read from a copy when it is small and textual, else
+ * why it is left out.
+ */
 function textOfRequest(
   request: Request,
   headers: Record<string, string>,
 ): Promise<unknown> {
   const method = request.method.toUpperCase();
   if (method === "GET" || method === "HEAD") return Promise.resolve(undefined);
-  if (!recordableText(headers["content-type"]))
-    return Promise.resolve(undefined);
+  const type = headers["content-type"];
+  const leftOut = (reason: LeftOut): Promise<LeftOut | undefined> =>
+    // Without a header on it, `body` alone does not tell: micro's `serve()`
+    // has one on every POST. A request that names a type has a body.
+    Promise.resolve(
+      sentBody(headers) ||
+        (type && headers["content-length"] === undefined && request.body)
+        ? reason
+        : undefined,
+    );
+  if (!recordableText(type)) return leftOut(LEFT_OUT.type);
   // Packed bytes are no text: decoded as such they could not be read again.
   if ((headers["content-encoding"] ?? "identity") !== "identity") {
-    return Promise.resolve(undefined);
+    return leftOut(LEFT_OUT.packed);
   }
-  const length = Number(headers["content-length"]);
-  if (Number.isFinite(length) && length > RECORDED_BODY_LIMIT) {
-    return Promise.resolve(undefined);
+  if (Number(headers["content-length"]) > RECORDED_BODY_LIMIT) {
+    return leftOut(LEFT_OUT.size);
   }
   // Only JSON is recorded parsed: `1.0` in a text is not the number 1.
   const json = isJsonType(mediaTypeOf(headers));
   return readUpTo(request.clone()).then((text) =>
-    json && text !== undefined ? parsedText(text) : text || undefined,
+    json && typeof text === "string" ? parsedText(text) : text || undefined,
   );
 }
 

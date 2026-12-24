@@ -1,5 +1,4 @@
 import { micro, MicroApp } from "@expressots/adapter-express";
-import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { AddressInfo, Server } from "net";
 
 const MOCK_USERS = [

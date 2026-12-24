@@ -194,7 +194,47 @@ describe("applyCloudflareTarget", () => {
 			path.join(targetDir, "README.md"),
 			"utf8",
 		);
-		expect(readme.match(/^# ExpressoTS Cloudflare Worker$/gm)).toHaveLength(1);
+		expect(readme.match(/^# ExpressoTS Cloudflare Worker$/gm)).toHaveLength(
+			1,
+		);
+	});
+
+	it("declares the packages its coverage script, tests and test config use", () => {
+		const targetDir = createMicroFixture();
+		temporaryDirectories.push(targetDir);
+
+		applyCloudflareTarget({ targetDir, projectName: "edge-api" });
+
+		const read = (...file: string[]): string =>
+			fs.readFileSync(path.join(targetDir, ...file), "utf8");
+		const pkg = JSON.parse(read("package.json"));
+		const config = read("vitest.config.mts");
+
+		// Vitest loads @vitest/coverage-<provider>, V8 when none is named.
+		expect(pkg.scripts["test:coverage"]).toBe("vitest run --coverage");
+		const provider = /provider: "(\w+)"/.exec(config)?.[1] ?? "v8";
+		expect(pkg.devDependencies).toHaveProperty([
+			`@vitest/coverage-${provider}`,
+		]);
+		expect(pkg.devDependencies[`@vitest/coverage-${provider}`]).toBe(
+			pkg.devDependencies.vitest,
+		);
+		// V8 coverage does not work inside workerd.
+		expect(provider).toBe("istanbul");
+
+		const declared = Object.keys({
+			...pkg.dependencies,
+			...pkg.devDependencies,
+		});
+		const imported = [config, read("test", "api.spec.ts")]
+			.flatMap((source) => [
+				...source.matchAll(/from "((?:@[^/"]+\/)?[^/"]+)/g),
+			])
+			.map((match) => match[1])
+			// The pool provides it to the tests; it is no package.
+			.filter((name) => name !== "cloudflare:test");
+		expect(imported).not.toHaveLength(0);
+		expect(declared).toEqual(expect.arrayContaining(imported));
 	});
 
 	it("formats the generated Worker entrypoint", () => {
@@ -360,9 +400,10 @@ describe("applyCloudflareTarget", () => {
 		// Comments survive: the file is rewritten in place, not re-serialized.
 		expect(raw).toContain("// Keep decorators on for ExpressoTS");
 
-		const tsconfig = JSON.parse(
-			raw.replace(/^\s*\/\/.*$/gm, ""),
-		) as Record<string, unknown>;
+		const tsconfig = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, "")) as Record<
+			string,
+			unknown
+		>;
 
 		expect(tsconfig.include).toEqual([
 			"src/**/*.ts",

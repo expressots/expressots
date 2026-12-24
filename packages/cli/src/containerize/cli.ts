@@ -92,7 +92,7 @@ const containerize = (): CommandModule<CommandModuleArgs, any> => {
 
 			yargs.option("include-security-scans", {
 				describe:
-					"Include security scanning (Trivy, Snyk). A critical weakness of the pushed image stops the GitHub pipeline when a newer version fixes it",
+					"Include security scanning (Trivy, Snyk). A critical weakness of the pushed image stops the pipeline when a newer version fixes it",
 				type: "boolean",
 				default: true,
 			});
