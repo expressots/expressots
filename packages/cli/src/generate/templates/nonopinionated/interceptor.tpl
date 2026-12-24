@@ -10,18 +10,15 @@ import {
 @provide({{className}}Interceptor)
 export class {{className}}Interceptor implements IInterceptor {
     async intercept(context: ExecutionContext, next: CallHandler) {
-        const request = context.getRequest();
-
-        // Pre-processing
+        const { method, path } = context.getRequest();
         const startTime = Date.now();
 
-        const result = await next.handle();
+        // Runs when the answer is sent
+        context.getResponse().once("finish", () => {
+            console.log(`[{{className}}] ${method} ${path} - ${Date.now() - startTime}ms`);
+        });
 
-        // Post-processing
-        const duration = Date.now() - startTime;
-        console.log(`[{{className}}] ${request.method} ${request.path} - ${duration}ms`);
-
-        return result;
+        return next.handle();
     }
 }
 

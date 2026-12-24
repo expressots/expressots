@@ -280,8 +280,11 @@ describe("PerformanceInterceptor", () => {
     mockContext = {
       getRequest: jest.fn().mockReturnValue({
         method: "GET",
-        path: "/api/users",
+        path: "/api/users/1",
+        route: { path: "/api/users/:id" },
       }),
+      getClass: () => class UsersController {},
+      getHandler: () => "findOne",
     } as unknown as ExecutionContext;
 
     interceptor = new PerformanceInterceptor(mockLogger, mockService);
@@ -303,7 +306,7 @@ describe("PerformanceInterceptor", () => {
 
       expect(result).toBe("result");
       expect(mockService.recordCall).toHaveBeenCalledWith(
-        "GET /api/users",
+        "GET /api/users/:id",
         expect.any(Number),
         false,
       );
@@ -319,9 +322,62 @@ describe("PerformanceInterceptor", () => {
       ).rejects.toThrow("fail");
 
       expect(mockService.recordCall).toHaveBeenCalledWith(
-        "GET /api/users",
+        "GET /api/users/:id",
         expect.any(Number),
         true,
+      );
+    });
+
+    it("should record under the controller and the handler without a route", async () => {
+      for (const path of ["/api/users/1", "/api/users/2"]) {
+        (mockContext.getRequest as jest.Mock).mockReturnValue({
+          method: "GET",
+          path,
+        });
+        await interceptor.intercept(mockContext, {
+          handle: async () => "result",
+        });
+      }
+
+      const keys = (mockService.recordCall as jest.Mock).mock.calls.map(
+        ([key]) => key,
+      );
+      expect(keys).toEqual([
+        "UsersController.findOne",
+        "UsersController.findOne",
+      ]);
+    });
+
+    it("should record under one key for a route with several paths", async () => {
+      for (const path of ["/people/1", "/users/2"]) {
+        (mockContext.getRequest as jest.Mock).mockReturnValue({
+          method: "GET",
+          path,
+          route: { path: ["/people/:id", /^\/users\/(\d+)$/] },
+        });
+        await interceptor.intercept(mockContext, {
+          handle: async () => "result",
+        });
+      }
+
+      const keys = (mockService.recordCall as jest.Mock).mock.calls.map(
+        ([key]) => key,
+      );
+      expect(new Set(keys)).toEqual(
+        new Set(["GET /people/:id,/^\\/users\\/(\\d+)$/"]),
+      );
+    });
+
+    it("should name the address that was called in the warning", async () => {
+      (mockService.isSlowCall as jest.Mock).mockReturnValue(true);
+
+      await interceptor.intercept(mockContext, {
+        handle: async () => "result",
+      });
+
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Slow endpoint: GET /api/users/1 took"),
+        "performance-interceptor",
       );
     });
 
