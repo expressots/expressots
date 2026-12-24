@@ -130,6 +130,27 @@ describe("RequestRecorder.redactStoredCredentials", () => {
     expect(JSON.stringify(exchange)).not.toContain("SECRET-");
   });
 
+  it("replaces the credentials of stored forms", (ctx) => {
+    if (!recorder.isAvailable()) return ctx.skip();
+    const headers = { "content-type": "application/x-www-form-urlencoded" };
+    const { id } = recorder.recordRequest(
+      "POST",
+      "/login",
+      "/login",
+      headers,
+      {},
+      "user=ada&password=SECRET-FORM",
+    );
+    recorder.recordResponse(id, 200, "OK", headers, "access_token=SECRET-FORM");
+
+    expect(recorder.redactStoredCredentials()).toBe(2);
+    expect(recorder.redactStoredCredentials()).toBe(0);
+
+    const exchange = recorder.getExchange(id);
+    expect(exchange?.request.body).toBe(`user=ada&password=${REDACTED}`);
+    expect(exchange?.response?.body).toBe(`access_token=${REDACTED}`);
+  });
+
   it("changes nothing on a second run", (ctx) => {
     if (!recorder.isAvailable()) return ctx.skip();
     recordUnredacted();
@@ -138,9 +159,22 @@ describe("RequestRecorder.redactStoredCredentials", () => {
     expect(recorder.redactStoredCredentials()).toBe(0);
   });
 
-  it("leaves no trace of the credentials in the database files", (ctx) => {
-    if (!recorder.isAvailable()) return ctx.skip();
-    recordUnredacted();
+  it.each([
+    ["stored", () => undefined],
+    ["deleted since", (id: string) => recorder.deleteExchange(id)],
+    [
+      "deleted since the previous rules",
+      (id: string) => {
+        recorder.deleteExchange(id);
+        const { db } = recorder as unknown as {
+          db: { exec(sql: string): void };
+        };
+        db.exec("PRAGMA user_version = 1");
+      },
+    ],
+  ])("leaves no trace of credentials %s in the database files", (_, then) => {
+    if (!recorder.isAvailable()) return;
+    then(recordUnredacted());
 
     recorder.redactStoredCredentials();
     recorder.close();
