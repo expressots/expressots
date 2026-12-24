@@ -10,17 +10,15 @@ import type { Container, interfaces } from "../di/inversify.js";
  * @difficulty beginner
  *
  * @summary Quick Start
- * ExecutionContext provides access to the request, response, and DI container
- * for making interception decisions and modifications.
+ * ExecutionContext gives an interceptor the request, the response, the route
+ * and the DI container.
  *
  * @example
  * ```typescript
  * async intercept(context: ExecutionContext, next: CallHandler) {
- *   const request = context.getRequest();
- *   const startTime = Date.now();
- *   const result = await next.handle();
- *   console.log(`Request to ${request.path} took ${Date.now() - startTime}ms`);
- *   return result;
+ *   const { method, path } = context.getRequest();
+ *   console.log(`${method} ${path} runs ${context.getHandler()}`);
+ *   return next.handle();
  * }
  * ```
  *
@@ -90,20 +88,25 @@ export interface ExecutionContext {
  * @difficulty beginner
  *
  * @summary Quick Start
- * Use `next.handle()` to continue to the next interceptor or route handler.
+ * Call `next.handle()` to go on to the next interceptor, or from the last one
+ * to the route. Without that call the handler does not run, and the request
+ * gets no answer unless the interceptor sends one or throws.
+ *
+ * The route sends its own answer and handles its own errors:
+ * - `handle()` gives `undefined`, or what the next interceptor returned.
+ * - It does not reject when the handler or a guard throws. Use an exception
+ *   filter for those errors.
+ * - On a route without a guard, the answer is out when it is done: set headers
+ *   before the call.
+ * - On a route with a guard, it is done before the guard has decided and before
+ *   the handler has run. For the time or the status of any route, listen to the
+ *   response's `finish` event.
  *
  * @example
  * ```typescript
  * async intercept(context: ExecutionContext, next: CallHandler) {
- *   // Before route handler
- *   console.log('Before...');
- *
- *   const result = await next.handle(); // Execute route handler
- *
- *   // After route handler
- *   console.log('After...');
- *
- *   return result; // Return (optionally transformed) result
+ *   context.getResponse().setHeader("X-Api-Version", "2");
+ *   return next.handle();
  * }
  * ```
  *
@@ -111,8 +114,9 @@ export interface ExecutionContext {
  */
 export interface CallHandler<T = unknown> {
   /**
-   * Execute the next interceptor in the chain or the route handler.
-   * @returns Promise with the result from the handler
+   * Run the next interceptor, or the route after the last one.
+   * @returns What the next interceptor returned; `undefined` from the route,
+   *   which sends the handler's value itself
    */
   handle(): Promise<T>;
 }
@@ -126,19 +130,23 @@ export interface CallHandler<T = unknown> {
  * @difficulty intermediate
  *
  * @summary Quick Start
- * Implement this interface to create custom interceptors for logging, caching,
- * transformation, error handling, and other cross-cutting concerns.
+ * Implement this interface for work around a route that does not change its
+ * answer's body, such as logging, timing, response headers, or refusing a
+ * request by throwing. See {@link CallHandler} for what `next.handle()` does.
  *
  * @example
  * ```typescript
  * @Interceptor({ priority: 1 })
- * @provide(LoggingInterceptor)
- * export class LoggingInterceptor implements IInterceptor {
+ * @provide(RequestLogInterceptor)
+ * export class RequestLogInterceptor implements IInterceptor {
  *   async intercept(context: ExecutionContext, next: CallHandler) {
+ *     const { method, path } = context.getRequest();
+ *     const response = context.getResponse();
  *     const start = Date.now();
- *     const result = await next.handle();
- *     console.log(`Execution time: ${Date.now() - start}ms`);
- *     return result;
+ *     response.once("finish", () =>
+ *       console.log(`${method} ${path} ${response.statusCode} ${Date.now() - start}ms`),
+ *     );
+ *     return next.handle();
  *   }
  * }
  * ```
@@ -151,68 +159,26 @@ export interface CallHandler<T = unknown> {
  * Interceptors are executed by InterceptorExecutor in priority order:
  * 1. Resolved from registry or container
  * 2. Sorted by priority (lower = earlier)
- * 3. Executed in pipeline (each wraps the next)
- * 4. Response can be transformed at each step
+ * 3. Executed in pipeline (each wraps the next), before the route's guards
  *
  * **Execution Flow**
  * ```
- * Request → Interceptor1.before → Interceptor2.before → Handler
- *                                                         ↓
- * Response ← Interceptor1.after ← Interceptor2.after ← Result
- * ```
- *
- * @layer advanced
- * @audience power-users
- *
- * **Advanced Patterns**
- *
- * Caching interceptor:
- * ```typescript
- * @Interceptor({ priority: 1 })
- * export class CacheInterceptor implements IInterceptor {
- *   private cache = new Map();
- *   async intercept(context: ExecutionContext, next: CallHandler) {
- *     const key = context.getRequest().url;
- *     if (this.cache.has(key)) return this.cache.get(key);
- *     const result = await next.handle();
- *     this.cache.set(key, result);
- *     return result;
- *   }
- * }
+ * Request → Interceptor1 → Interceptor2 → Guards → Handler → Response
  * ```
  *
  * @public API
  */
 export interface IInterceptor<T = unknown> {
   /**
-   * Intercept the request/response pipeline.
+   * Runs before the route's guards and handler.
    *
    * @layer public
    * @audience application-developers
    *
    * @param context - Execution context with request, response, container info
    * @param next - Call handler to proceed to next interceptor or route handler
-   * @returns The (optionally transformed) result
-   *
-   * @example
-   * ```typescript
-   * async intercept(context: ExecutionContext, next: CallHandler) {
-   *   // Pre-processing
-   *   console.log('Before handler...');
-   *
-   *   try {
-   *     // Call next interceptor or handler
-   *     const result = await next.handle();
-   *
-   *     // Post-processing - transform response
-   *     return { data: result, timestamp: Date.now() };
-   *   } catch (error) {
-   *     // Error handling
-   *     console.error('Handler error:', error);
-   *     throw error;
-   *   }
-   * }
-   * ```
+   * @returns Given to the interceptor outside this one, and not sent to the
+   *   client: the answer is what the handler returns
    *
    * @public API
    */
@@ -223,14 +189,6 @@ export interface IInterceptor<T = unknown> {
    * Default: 100
    *
    * @default 100
-   *
-   * Useful for interceptors that must run before others (e.g., logging before caching).
-   *
-   * **Common Priorities:**
-   * - 1-10: Logging interceptors (wrap everything)
-   * - 20-50: Caching interceptors
-   * - 50-100: Transformation interceptors
-   * - 100+: Response modification interceptors
    *
    * @example
    * ```typescript

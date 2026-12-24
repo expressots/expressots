@@ -63,14 +63,12 @@ export interface PerformanceInterceptorOptions {
   slowThreshold?: number;
 
   /**
-   * Whether to log slow calls automatically
-   * @default true
+   * Not used: a slow call is always logged as a warning.
    */
   logSlowCalls?: boolean;
 
   /**
-   * Whether to log all calls (verbose mode)
-   * @default false
+   * Not used: only slow calls are logged.
    */
   logAllCalls?: boolean;
 }
@@ -247,7 +245,7 @@ export class PerformanceInterceptorService {
 }
 
 /**
- * Built-in performance interceptor with automatic profiling.
+ * Built-in performance interceptor: records how long a route takes.
  *
  * @layer public
  * @audience application-developers
@@ -255,8 +253,9 @@ export class PerformanceInterceptorService {
  * @difficulty beginner
  *
  * @summary Quick Start
- * Use PerformanceInterceptor to automatically track execution time and
- * identify slow endpoints.
+ * Use PerformanceInterceptor on routes without a guard. On a route with one,
+ * its own or its controller's, it records about 0 ms: `next.handle()` is done
+ * before the handler has run.
  *
  * @example
  * ```typescript
@@ -274,7 +273,7 @@ export class PerformanceInterceptorService {
  * @UseInterceptors(PerformanceInterceptor)
  * @controller("/api")
  * export class ApiController {
- *   // All methods tracked
+ *   // All methods without a guard tracked
  * }
  * ```
  *
@@ -283,7 +282,7 @@ export class PerformanceInterceptorService {
  * // Access metrics
  * const perfService = container.get(PerformanceInterceptorService);
  * const metrics = perfService.getMetrics();
- * console.log(metrics["/api/users"]);
+ * console.log(metrics["GET /users"]);
  * // { avgTime: 123, maxTime: 456, minTime: 45, callCount: 100, slowCalls: 5 }
  * ```
  *
