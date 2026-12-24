@@ -45,7 +45,7 @@ an error response carries the code as `errorCode`.
 | EXP2003 | No route matches the request's method and path              | Check the path and the method                                 |
 | EXP3003 | The body broke a rule of the schema given to `validateBody` | Read `errors` in the response                                 |
 | EXP3004 | Nothing can apply the schema given to `validateBody`        | Give it a zod schema, a yup schema or a class-validator class |
-| EXP4001 | Another process is listening on the application's port      | Stop it, or start on another port with `PORT=<n>`             |
+| EXP4001 | Another process is listening on the application's port      | Stop it, or change `PORT` in `.env` (the shell if not there)  |
 
 ## Config
 

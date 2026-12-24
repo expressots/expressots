@@ -8,7 +8,14 @@
  * The framework's own side is tested in @expressots/adapter-express.
  */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildCheckCommand, describeFailure } from "../../src/check/cli";
@@ -289,7 +296,7 @@ describe("supportsCheckRuns", () => {
 
 describe("buildCheckCommand", () => {
 	it("runs the entry point once with tsx, as dev does without the watcher", () => {
-		expect(buildCheckCommand("node", "src", "main")).toEqual({
+		expect(buildCheckCommand("node", "src", "main", dir)).toEqual({
 			command: "tsx",
 			args: ["./src/main.ts"],
 		});
@@ -302,6 +309,48 @@ describe("buildCheckCommand", () => {
 		});
 	});
 });
+
+// The stand-in for tsx is a script Windows would not run.
+(process.platform === "win32" ? it.skip : it)(
+	"checks a v4 project with its own tsx, where PATH has none",
+	() => {
+		const root = path.join(dir, "global");
+		const write = (file: string, text: string, mode?: number): void => {
+			const at = path.join(root, file);
+			mkdirSync(path.dirname(at), { recursive: true });
+			writeFileSync(at, text, { mode });
+		};
+		const core = "node_modules/@expressots/core";
+		write(`${core}/package.json`, "{}");
+		write(`${core}/lib/cjs/application/check-run.js`, "");
+		write("package.json", "{}");
+		write(
+			"expressots.config.ts",
+			'export default { entryPoint: "main", sourceRoot: "src" };\n',
+		);
+		write(
+			"node_modules/.bin/tsx",
+			`#!${process.execPath}
+require("fs").writeFileSync(process.env.EXPRESSOTS_CHECK_RESULT, JSON.stringify({ ok: process.argv[2] === "./src/main.ts", routes: 7 }));
+`,
+			0o755,
+		);
+		const { status, stdout } = spawnSync(
+			process.execPath,
+			[
+				path.resolve(__dirname, "../../bin/cli.js"),
+				"check",
+				"--json",
+				"--runtime",
+				"node",
+			],
+			{ cwd: root, encoding: "utf8", env: { ...process.env, PATH: dir } },
+		);
+		expect(JSON.parse(stdout)).toEqual({ ok: true, routes: 7 });
+		expect(status).toBe(0);
+	},
+	60_000,
+);
 
 describe("describeFailure", () => {
 	it("gives the message, then the application's last output", () => {

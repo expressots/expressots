@@ -38,7 +38,7 @@ export interface ProviderOptions {
    * **Built-in Scopes:**
    * - `"Singleton"` - One instance for app lifetime
    * - `"Transient"` - New instance every time
-   * - `"Request"` - One instance per HTTP request
+   * - `"Request"` - One instance per lookup in the container
    *
    * **Custom Scopes:**
    * - Any string (e.g., `"tenant"`, `"transaction"`)
@@ -137,7 +137,7 @@ function storeProviderMetadata(
  * @difficulty beginner
  *
  * @summary Quick Start
- * Register a service with request scope (one instance per HTTP request).
+ * Register a service with request scope (one instance per lookup in the container).
  *
  * @example
  * ```typescript
@@ -153,11 +153,11 @@ function storeProviderMetadata(
  *
  * **Internal Behavior**
  * - Uses `fluentProvide()` to create binding
- * - Default scope: Request (one per HTTP request)
+ * - Default scope: Request (one per lookup)
  * - Stores provider metadata for introspection
  *
  * **Scope Behavior**
- * - Request scope: One instance per HTTP request
+ * - A controller and all it injects share one instance; a middleware or guard gets its own
  * - Stateless and scalable
  * - Recommended for most services
  *

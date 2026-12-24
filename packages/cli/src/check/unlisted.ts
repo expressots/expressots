@@ -42,7 +42,7 @@ export interface CheckWarning {
 }
 
 const PACKAGE = "@expressots/core/next";
-const TEST_FILE =
+export const TEST_FILE =
 	/(^|[\\/])(tests?|__tests__|__mocks__)[\\/]|[.-](spec|test)\.[cm]?tsx?$|\.d\.[cm]?ts$/;
 
 /** What a file calls the package's `controller` and `defineController`. */
