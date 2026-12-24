@@ -8,6 +8,7 @@ import * as METADATA_KEY from "../constants/metadata_keys.js";
 import { interfaces } from "../interfaces/interfaces.js";
 import { Metadata } from "../planning/metadata.js";
 import { warnUndecoratedParameter } from "../planning/undecorated_parameter.js";
+import { withQuietRejections } from "../scope/scope.js";
 import { isPromise, isPromiseOrContainsPromise } from "../utils/async.js";
 
 interface InstanceCreationInstruction {
@@ -50,7 +51,9 @@ function _resolveUndecorated(
   let reason: unknown;
   undecoratedInProgress.add(binding);
   try {
-    const injection: unknown = resolveRequest(request);
+    const injection: unknown = withQuietRejections(() =>
+      resolveRequest(request),
+    );
     if (!isPromise(injection)) {
       return injection;
     }

@@ -248,6 +248,29 @@ describe("a class that extends one with @unmanaged() parameters", () => {
     });
   });
 
+  it("does not end the process when an async singleton fails", async () => {
+    const unhandled = jest.fn();
+    process.on("unhandledRejection", unhandled);
+    class Part {}
+    @injectable()
+    class Report extends Base {
+      constructor(public readonly part: Part) {
+        super(5);
+      }
+    }
+    const container = new Container({ defaultScope: "Singleton" });
+    container.bind(Report).toSelf();
+    container
+      .bind(Part)
+      .toDynamicValue(() => Promise.reject(new Error("down")));
+
+    expect(container.get(Report).part).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    process.off("unhandledRejection", unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it.each(["Transient", "Singleton", "Request"] as const)(
     "stays undefined where it would close a cycle (%s)",
     (defaultScope) => {
