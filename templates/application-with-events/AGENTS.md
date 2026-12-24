@@ -61,7 +61,7 @@ a `Fix:` line above it.
 | Code    | What happened                                                          | Fix                                                                      |
 | ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | EXP1001 | A class asked the container for a dependency nothing provides          | Put `@provide(X)` on the class, or bind it in a module                   |
-| EXP1002 | A parameter has no `@inject(X)`, or a class or its base no decorator   | Add `@inject(X)` or `@injectable()`, as the `Fix:` line says             |
+| EXP1002 | No `@inject(X)`: none or another's argument; class or base undecorated | Add `@inject(X)` or `@injectable()`, as the `Fix:` line says             |
 | EXP1013 | Two or more bindings match one dependency                              | Remove one, or name each and ask with `@named("<name>")`                 |
 | EXP2001 | `@body()` is `undefined` although the request carried a body           | Call `this.Middleware.parse()` in `configureServices()`                  |
 | EXP2002 | A handler threw an error that nothing caught                           | Fix the error named in the response's `detail`                           |

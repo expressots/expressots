@@ -25,7 +25,7 @@ export const frameworkErrorCodes = {
   EXP1002: {
     title: "Dependencies of a class cannot be read",
     summary:
-      "The container cannot tell what a class needs: a constructor parameter or property does not say what to inject, the class or one it extends has no decorator, or it takes fewer arguments than the class it extends.",
+      "The container cannot tell what a class needs: a constructor parameter or property does not say what to inject, the class or one it extends has no decorator, or it takes fewer arguments than the class it extends. A parameter without @inject() can get the argument of another one.",
   },
   EXP1003: {
     title: "Singleton injects a request-scoped provider",

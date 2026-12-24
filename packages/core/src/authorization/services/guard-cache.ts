@@ -6,6 +6,10 @@ import type { IGuardCache } from "./guard-cache.interface.js";
  * Implementation of guard result caching
  * Caches results per scope, which is one request's alone
  * Note: This is bound manually in setupAuthorization() to allow user overrides
+ *
+ * Do not extend it for a cache of your own: while this class or one that
+ * extends it is bound, GuardExecutor keeps the results with the request itself
+ * and calls no method here. Implement IGuardCache instead.
  */
 @injectable()
 export class GuardCache implements IGuardCache {
