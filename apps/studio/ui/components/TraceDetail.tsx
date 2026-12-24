@@ -196,7 +196,7 @@ export function TraceDetail() {
           <HeaderTable headers={request.headers} />
         </CollapsibleSection>
 
-        {request.body ? (
+        {request.body !== undefined ? (
           <CollapsibleSection title="Request Body">
             <JsonViewer data={request.body} />
           </CollapsibleSection>

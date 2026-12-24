@@ -7,7 +7,6 @@
 import "reflect-metadata";
 import {
   Container,
-  decorate,
   inject,
   injectable,
   named,
@@ -79,16 +78,20 @@ describe("@targetName() and @unmanaged()", () => {
     @injectable()
     class OnParameters {
       constructor(
-        @inject("cache") public readonly cache: string,
+        @inject("cache") @targetName("cache") public readonly cache: string,
         @unmanaged() public readonly size = 5,
       ) {}
     }
-    decorate(targetName("cache") as ParameterDecorator, OnParameters, 0);
     const container = new Container();
-    container.bind("cache").toConstantValue("plain");
+    const names: Array<string> = [];
+    container
+      .bind("cache")
+      .toConstantValue("plain")
+      .when(({ target }) => names.push(target.name.value()) > 0);
     container.bind(OnParameters).toSelf();
 
     expect(container.get(OnParameters)).toEqual({ cache: "plain", size: 5 });
+    expect(names).toEqual(["cache"]);
   });
 
   it("do not compile on a property, where they throw", () => {

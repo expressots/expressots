@@ -290,6 +290,141 @@ describe("a class that extends one with @unmanaged() parameters", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("names a parameter that gets the argument of the next one", () => {
+    @injectable()
+    class Report extends Base {
+      constructor(
+        public readonly date: Date,
+        public readonly clock: Clock,
+      ) {
+        super(5);
+      }
+    }
+
+    const report = get(Report);
+
+    // The arguments of 4.6.0.
+    expect(report.date).toBeInstanceOf(Clock);
+    expect(report.clock).toBeUndefined();
+    expect(warnings).toEqual([
+      [
+        "Missing required @inject or @multiInject annotation in: argument 0 in class Report. It receives Clock, which is meant for argument 1, argument 1 is undefined, and ExpressoTS 5.0 will refuse it.",
+        "  Requested by: a direct container lookup",
+        "  Why: the parameter has no decorator, and nothing provides its type, Date. The @unmanaged() in the constructor of Base is meant for that constructor only. The container reads it for this one too: it leaves a parameter out, and the arguments after it move to the left.",
+        "  Fix: add @inject(<Type or token>) to argument 0 of the Report constructor.",
+        "  Code: EXP1002",
+      ].join("\n"),
+    ]);
+  });
+
+  it("is right that the fix of that parameter corrects the next one", () => {
+    const TODAY = Symbol("today");
+    @injectable()
+    class Report extends Base {
+      constructor(
+        @inject(TODAY) public readonly date: Date,
+        public readonly clock: Clock,
+      ) {
+        super(5);
+      }
+    }
+    const container = new Container();
+    [Clock, Report].forEach((c) => container.bind(c).toSelf());
+    container.bind(TODAY).toConstantValue(new Date(0));
+
+    const report = container.get(Report);
+
+    expect(report.date).toEqual(new Date(0));
+    expect(report.clock).toBeInstanceOf(Clock);
+    expect(warnings).toEqual([]);
+  });
+
+  it("names it when its type is an interface", () => {
+    @injectable()
+    class Report extends Base {
+      constructor(
+        public readonly source: { read(): string },
+        public readonly clock: Clock,
+      ) {
+        super(5);
+      }
+    }
+
+    expect(get(Report).source).toBeInstanceOf(Clock);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("argument 0 in class Report. It receives");
+  });
+
+  it("names it when the base class injects what arrives", () => {
+    @injectable()
+    class Two {
+      constructor(
+        @unmanaged() public readonly size: number,
+        @inject(Clock) public readonly clock: Clock,
+      ) {}
+    }
+    @injectable()
+    class Report extends Two {
+      constructor(public readonly date: Date) {
+        super(5, new Clock());
+      }
+    }
+
+    expect(get(Report).date).toBeInstanceOf(Clock);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(
+      "argument 0 in class Report. It receives Clock, which is meant for argument 1 of Two, and ExpressoTS 5.0 will refuse it.",
+    );
+  });
+
+  it("names one with a default value that gets the argument of another", () => {
+    @injectable()
+    class Two {
+      constructor(
+        @unmanaged() public readonly size: number,
+        @inject(Clock) public readonly clock: Clock,
+      ) {}
+    }
+    @injectable()
+    class Report extends Two {
+      constructor(public readonly date: Date = new Date(0)) {
+        super(5, new Clock());
+      }
+    }
+
+    expect(get(Report).date).toBeInstanceOf(Clock);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("argument 0 in class Report. It receives");
+  });
+
+  it("names the undefined one when the argument before it arrives right", () => {
+    @injectable()
+    class Two {
+      constructor(
+        @unmanaged() public readonly size: number,
+        @inject(Clock) public readonly clock: Clock,
+      ) {}
+    }
+    @injectable()
+    class Report extends Two {
+      constructor(
+        clock: Clock,
+        public readonly limit: number,
+      ) {
+        super(5, clock);
+      }
+    }
+
+    const report = get(Report);
+
+    expect(report.clock).toBeInstanceOf(Clock);
+    expect(report.limit).toBeUndefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(
+      "argument 1 in class Report. It is undefined,",
+    );
+  });
+
   it("passes the arguments of 4.6.0, one place too far to the left", () => {
     const LIMIT = Symbol("limit");
     @injectable()
