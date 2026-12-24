@@ -5,7 +5,6 @@
 ## Overview
 
 The testing system provides comprehensive testing utilities with:
-
 - Zero-config test application setup
 - Fluent request builder
 - Mock provider system
@@ -20,14 +19,12 @@ The testing system provides comprehensive testing utilities with:
 Creates test applications with minimal configuration.
 
 **Responsibilities:**
-
 - Create application instance
 - Set up DI container
 - Configure test environment
 - Provide cleanup utilities
 
 **Key Functions:**
-
 - `createTestApp()` - Create test application
 
 ### 2. Fluent Request Builder (`fluent-request.ts`)
@@ -35,14 +32,12 @@ Creates test applications with minimal configuration.
 Chainable API for making HTTP requests.
 
 **Responsibilities:**
-
 - Build HTTP requests
 - Execute requests
 - Assert responses
 - Handle errors
 
 **Key Classes:**
-
 - `FluentRequestBuilder` - Request builder
 - `FluentRequest` - Request chain
 
@@ -51,14 +46,12 @@ Chainable API for making HTTP requests.
 Creates mock providers for testing.
 
 **Responsibilities:**
-
 - Create mock instances
 - Auto-mock dependencies
 - Provide mock utilities
 - Handle mock lifecycle
 
 **Key Functions:**
-
 - `mockProvider()` - Create mock provider
 
 ### 4. Snapshot Request (`snapshot-request.ts`)
@@ -66,14 +59,12 @@ Creates mock providers for testing.
 Snapshot testing utilities.
 
 **Responsibilities:**
-
 - Create snapshots
 - Compare snapshots
 - Update snapshots
 - Manage snapshot files
 
 **Key Classes:**
-
 - `SnapshotRequestBuilder` - Snapshot builder
 
 ### 5. Load Test (`load-test.ts`)
@@ -81,14 +72,12 @@ Snapshot testing utilities.
 Load testing utilities.
 
 **Responsibilities:**
-
 - Generate load
 - Measure performance
 - Collect metrics
 - Assert performance
 
 **Key Functions:**
-
 - `loadTest()` - Run load test
 
 ### 6. Test Database (`create-test-database.ts`)
@@ -96,14 +85,12 @@ Load testing utilities.
 Database testing utilities.
 
 **Responsibilities:**
-
 - Create test databases
 - Load fixtures
 - Provide database operations
 - Clean up databases
 
 **Key Functions:**
-
 - `createTestDatabase()` - Create test database
 
 ### 7. Mock Context (`mock-context.ts`)
@@ -111,13 +98,11 @@ Database testing utilities.
 Mock request context utilities.
 
 **Responsibilities:**
-
 - Create mock requests
 - Create mock responses
 - Provide context utilities
 
 **Key Functions:**
-
 - `mockContext()` - Create mock context
 
 ## Data Flow
@@ -321,6 +306,6 @@ export function customTestUtility(app) {
 ---
 
 **See Also:**
-
 - [Public API](./testing-public-api.md) - User-facing documentation
 - [Examples](./examples/) - Code examples
+
