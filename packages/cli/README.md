@@ -248,8 +248,10 @@ In a v5 preview project the document comes from the application itself
   what JSON Schema cannot say, such as a `refine()`, and the command lists it. The
   checks valibot runs after a `transform()` are not marked.
 - A body with a file (`z.file()`), or a list of them, among its fields is
-  `multipart/form-data`; any other is `application/json`. A route with its own
-  `maxBodySize` lists 413.
+  `multipart/form-data`; any other is `application/json`.
+- Every route that reads a body lists 413: a POST, PUT, PATCH or DELETE, and a GET
+  with a `body` schema. The limit is 1 MiB where you set none. An application with
+  `maxBodySize: 0` has none, and its routes list 413 all the same.
 - `"x-guarded": true` marks a route with guards, `security: []` one open to anyone.
   Role names are never written. The scheme callers sign in with is not known: add
   yours to the document, or to a copy. The drift check ignores it and keeps it;
