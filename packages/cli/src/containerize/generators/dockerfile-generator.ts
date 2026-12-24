@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { stdout } from "process";
 import chalk from "chalk";
+import { pnpmVersion } from "../../cicd/package-manager";
 import { DEFAULT_NODE } from "../analyzers/node-version";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import { getPresetConfig, type PresetConfig } from "../presets/preset-registry";
@@ -904,7 +905,7 @@ function getPackageManagerSetup(
 ): string {
 	switch (packageManager) {
 		case "pnpm":
-			return "# Enable pnpm via Corepack (bundled with Node)\nRUN corepack enable && corepack prepare pnpm@latest --activate";
+			return `# Enable pnpm via Corepack (bundled with Node)\nRUN corepack enable && corepack prepare pnpm@${pnpmVersion()} --activate`;
 		case "yarn":
 			return yarnBerry
 				? "# Enable Yarn Berry via Corepack (bundled with Node)\nRUN corepack enable"

@@ -269,6 +269,15 @@ describe.each(CASES)("%s, %s, %s", (command, platform, manager) => {
 	});
 });
 
+it("the image installs with the pnpm of the pipeline", async () => {
+	starter("pnpm");
+	const file = await generate("containerize", "gitlab");
+	const [, version] = /npm install -g pnpm@(\S+)/.exec(file)!;
+	expect(fs.readFileSync("Dockerfile", "utf8")).toContain(
+		`corepack prepare pnpm@${version} --activate`,
+	);
+});
+
 describe("the Node version", () => {
 	it.each([
 		["^20.0.0", "20"],
