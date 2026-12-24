@@ -115,6 +115,9 @@ export interface EnvironmentFileConfig {
    * - `true`: Throws `EnvFileNotFoundError` if file is missing
    * - `false`: Silently skips missing files (logs warning)
    *
+   * **With `required`:** `validateFile: false` starts without the file when `process.env` has
+   * a value for every `required` variable.
+   *
    * @example
    * ```typescript
    * // Strict validation (recommended for production)
@@ -183,7 +186,8 @@ export interface EnvironmentFileConfig {
    * **Validation behavior:**
    * - These are **always validated**, even if `validateValues` is `false`
    * - Validated from `process.env` in CI mode
-   * - Validated from .env file in local mode
+   * - Validated from `process.env` in local mode too, after the .env files are loaded: with
+   *   `validateFile: false` it starts without a file when every variable has a value there
    * - When auto-creating templates, these variables are added as empty placeholders
    *
    * @example
@@ -262,7 +266,7 @@ export interface EnvironmentFileConfig {
  * |------|------|---------|
  * | 1 | `.env` | Shared defaults (committed) |
  * | 2 | `.env.local` | Local-only overrides (gitignored) |
- * | 3 | `.env.{env}.local` | Per-environment local override |
+ * | 3 | `.env.{env}.local` | Local values for one environment, `.env.{env}` beats them |
  * | 4 | `.env.{env}` | Per-environment values (highest priority) |
  *
  * `{env}` is resolved from `process.env.NODE_ENV` (defaults to `"development"`).
@@ -801,6 +805,13 @@ function getPlatformHint(platform: string, missing: Array<string>): string {
 }
 
 /**
+ * The way out for an application that has no .env file on purpose.
+ * @private
+ */
+const NO_FILE_HINT =
+  "💡 No file on purpose (container, platform variables)? Set validateFile: false in envFileConfig: `required` is then checked in process.env.";
+
+/**
  * Custom error for missing environment file.
  * @private
  */
@@ -813,6 +824,8 @@ class EnvFileNotFoundError extends Error {
 
 💡 Create ${fileName} with:
 ${template}
+
+${NO_FILE_HINT}
 
 📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
 🔍 Check existing files: ls -la .env*
@@ -857,15 +870,15 @@ ${platformHint}
  * @private
  */
 class EnvValidationError extends Error {
-  constructor(missing: Array<string>, fileName: string) {
+  constructor(missing: Array<string>, fileName: string, fileExists: boolean) {
     super(
       `
 ❌ Environment validation failed
 
-Missing values in ${fileName}:
+Missing values in ${fileExists ? fileName : `process.env (there is no ${fileName})`}:
 ${missing.map((key) => `   • ${key} (required but empty)`).join("\n")}
 
-💡 Add values to ${fileName}:
+💡 ${fileExists ? `Add values to ${fileName}` : `Set them where the application is started, or create ${fileName} with`}:
 ${missing.map((key) => `   ${key}=your-value-here`).join("\n")}
 
 📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration
@@ -938,7 +951,7 @@ function validateEnvVariablesFromProcessEnv(required: ReadonlyArray<string>): {
 
 /**
  * Validate environment variables from file.
- * @param fileName - Environment file name
+ * @param fileName - Environment file name (the file exists)
  * @param required - Required variable names (if empty, validates all in file)
  * @returns Validation result
  * @private
@@ -948,10 +961,6 @@ function validateEnvVariablesFromFile(
   required?: ReadonlyArray<string>,
 ): { valid: boolean; missing: Array<string> } {
   const missing: Array<string> = [];
-
-  if (!fs.existsSync(fileName)) {
-    return { valid: false, missing: required ? [...required] : [] };
-  }
 
   try {
     const fileContent = fs.readFileSync(fileName, "utf-8");
@@ -1129,7 +1138,7 @@ async function loadAndValidateEnvironment(
 
       if (missingFiles.length > 1) {
         throw new Error(
-          `❌ Missing required environment files:\n${missingFiles.map((f) => `   • ${f}`).join("\n")}\n\n💡 Create these files or set autoCreateTemplate: true to auto-generate them.\n📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration`,
+          `❌ Missing required environment files:\n${missingFiles.map((f) => `   • ${f}`).join("\n")}\n\n💡 Create these files or set autoCreateTemplate: true to auto-generate them.\n${NO_FILE_HINT}\n📖 Docs: https://doc.expresso-ts.com/docs/core/bootstrap#environment-configuration`,
         );
       } else {
         throw new EnvFileNotFoundError(envFileName, currentEnvironment);
@@ -1150,12 +1159,17 @@ async function loadAndValidateEnvironment(
     validateValues ||
     (envFileConfig.required && envFileConfig.required.length > 0)
   ) {
-    const validationResult = validateEnvVariablesFromFile(
-      envFileName,
-      envFileConfig.required,
-    );
+    // Without the file (`validateFile: false`), the values come from process.env
+    const fileExists = fs.existsSync(envFileName);
+    const validationResult = fileExists
+      ? validateEnvVariablesFromFile(envFileName, envFileConfig.required)
+      : validateEnvVariablesFromProcessEnv(envFileConfig.required ?? []);
     if (!validationResult.valid) {
-      throw new EnvValidationError(validationResult.missing, envFileName);
+      throw new EnvValidationError(
+        validationResult.missing,
+        envFileName,
+        fileExists,
+      );
     }
   }
 

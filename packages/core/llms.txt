@@ -27,6 +27,9 @@ await bootstrap(App); // App extends AppExpress
 - Providers: `@provide(ClassName)` class decorator; constructor injection via `@inject`.
 - Modules: `CreateModule([Controller])`; app container wires modules.
 - Config: `expressots.config.ts` typed by `ExpressoConfig` from `@expressots/shared`.
+- No `.env` file (container): `bootstrap(App, { envFileConfig: { required: ["DATABASE_URL"],
+  validateFile: false } })` starts when `process.env` has a value for every `required`
+  variable; without `validateFile: false` a missing `.env.{environment}` stops the start.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,
