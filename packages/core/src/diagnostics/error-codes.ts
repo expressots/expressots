@@ -216,6 +216,11 @@ export const frameworkErrorCodes = {
     summary:
       'A class is registered with a custom scope, such as @provideInScope(X, "tenant"). It has one instance for the whole application, shared by all requests and all users.',
   },
+  EXP4015: {
+    title: "createTestApp() cannot do what an option asks",
+    summary:
+      "shutdown: true was given for an application without stop(). As a warning: skipModules or enableLogging was given, which do nothing.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**
