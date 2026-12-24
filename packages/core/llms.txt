@@ -111,7 +111,8 @@ a `Fix:` line above it. Development warnings are off in production and with
 - A body or a path that cannot be read has a fixed `detail`; the parser's
   message is not sent.
 - With no error handler registered, the same document is sent outside
-  production only. Production then answers with Express's HTML page.
+  production only. Production then answers with Express's HTML page, and a
+  function deployed without `NODE_ENV` with the document, without a `stack`.
 - An application built with `micro()` has no decorators. There it is
   `app.setErrorHandler({ problemJson: true })`, and a body is validated by
   middleware in front of the handler:
