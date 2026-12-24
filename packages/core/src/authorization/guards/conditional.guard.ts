@@ -8,16 +8,19 @@ import { toGuardResult } from "../to-guard-result.js";
  * @example
  * ```typescript
  * @controller("/api/admin")
+ * @UseGuards(
+ *   whenGuard(
+ *     (ctx) => ctx.request.method === "POST",
+ *     RequireRole("super-admin")
+ *   ),
+ *   RequireRole("admin")
+ * )
  * export class AdminController {
  *   @Get("/")
- *   @UseGuards(
- *     whenGuard(
- *       (ctx) => ctx.request.method === "POST",
- *       RequireRoles("super-admin")
- *     ),
- *     RequireRoles("admin")
- *   )
- *   adminAction() {}
+ *   list() {}
+ *
+ *   @Post("/")
+ *   create() {}
  * }
  * ```
  */
