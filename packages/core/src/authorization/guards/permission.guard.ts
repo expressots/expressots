@@ -3,7 +3,7 @@ import { injectable } from "../../di/inversify.js";
 import { inject } from "../../di/annotation/inject.js";
 import type { IGuard, GuardContext } from "../guard.interface.js";
 import { GuardResult } from "../guard.interface.js";
-import { AppError } from "../../error/app-error.js";
+import { refuse } from "../refuse.js";
 import type { ISecurityContext } from "../services/security-context.interface.js";
 
 /**
@@ -40,8 +40,10 @@ export class PermissionGuard implements IGuard {
         this.permission,
       );
       if (!hasPermission) {
-        return GuardResult.deny(
-          AppError.forbidden(`Missing permission: ${this.permission}`),
+        return refuse(
+          context,
+          "PermissionGuard",
+          `missing permission: ${this.permission}`,
         );
       }
       return GuardResult.allow();
@@ -53,24 +55,27 @@ export class PermissionGuard implements IGuard {
     if (typeof principal.hasPermission === "function") {
       const hasPermission = await principal.hasPermission(this.permission);
       if (!hasPermission) {
-        return GuardResult.deny(
-          AppError.forbidden(`Missing permission: ${this.permission}`),
+        return refuse(
+          context,
+          "PermissionGuard",
+          `missing permission: ${this.permission}`,
         );
       }
       return GuardResult.allow();
     }
 
     // No permission checking available
-    return GuardResult.deny(
-      AppError.forbidden(`Permission check not available: ${this.permission}`),
+    return refuse(
+      context,
+      "PermissionGuard",
+      `cannot check ${this.permission}: the principal has no hasPermission(). Add it to what your AuthProvider's getUser() returns`,
+      "error",
     );
   }
 
   cacheKey(context: GuardContext): string {
     const details = context.principal.details as
-      | { id?: string }
-      | null
-      | undefined;
+      { id?: string } | null | undefined;
     return `permission:${this.permission}:${details?.id || "anonymous"}`;
   }
 }
