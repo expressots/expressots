@@ -16,7 +16,7 @@ With Redis:
 
 ```bash
 # Or set REDIS_URL in .env
-docker run --name expressots-redis -p 6379:6379 -d redis:7-alpine
+docker run --name expressots-redis -p 127.0.0.1:6379:6379 -d redis:7-alpine
 REDIS_URL=redis://localhost:6379 npm run dev
 ```
 
