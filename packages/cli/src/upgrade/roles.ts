@@ -36,29 +36,52 @@ function rulesOf(
 	name: string,
 	isPlain: (p: Project, made: TS.Node) => boolean,
 ): PrincipalRules {
-	const { ts } = p;
 	const rules: Array<PrincipalRule> = [];
 	let found = 0;
 	for (const file of p.files) {
 		if (!p.isSource(file)) continue;
 		p.walk(file, (node) => {
-			let made: TS.Node | undefined;
-			if (ts.isMethodDeclaration(node)) made = node;
-			else if (
-				ts.isPropertyAssignment(node) ||
-				ts.isPropertyDeclaration(node)
-			)
-				made = node.initializer && p.valueOf(node.initializer);
-			else if (ts.isShorthandPropertyAssignment(node))
-				made = p.valueOf(node.name);
-			if (!made || (node as TS.NamedDeclaration).name?.getText() !== name)
-				return;
-			if (ts.isIdentifier(made)) made = p.declarationOf(made) ?? made;
+			if ((node as TS.NamedDeclaration).name?.getText() !== name) return;
+			const made = madeOf(p, node);
+			if (!made) return;
 			found++;
 			if (!isPlain(p, made)) rules.push({ node, code: made.getText() });
 		});
 	}
 	return { found, rules };
+}
+
+/** The function a member of a class or an object is, and nothing for a getter. */
+export function madeOf(p: Project, member: TS.Node): TS.Node | undefined {
+	const { ts } = p;
+	if (ts.isMethodDeclaration(member)) return member;
+	const value =
+		ts.isPropertyAssignment(member) || ts.isPropertyDeclaration(member)
+			? member.initializer
+			: ts.isShorthandPropertyAssignment(member)
+				? member.name
+				: undefined;
+	const made = value && p.valueOf(value);
+	return made && ts.isIdentifier(made)
+		? (p.declarationOf(made) ?? made)
+		: made;
+}
+
+/** Whether an `isAuthenticated()` only asks if there is a caller, and what it answers where the code says it. */
+export function presenceOf(
+	p: Project,
+	made: TS.Node,
+): { isPlain: boolean; always?: boolean } {
+	const { ts } = p;
+	const isPlain = isPresence(p, made);
+	let answer = answerOf(p, made)?.answer;
+	// `Promise.resolve(false)`
+	while (answer && ts.isCallExpression((answer = p.unwrap(answer))))
+		[answer] = answer.arguments;
+	const always =
+		answer?.kind === ts.SyntaxKind.TrueKeyword ||
+		(answer?.kind === ts.SyntaxKind.FalseKeyword ? false : undefined);
+	return { isPlain, always };
 }
 
 /** What a function of one expression returns, and nothing for a longer one. */

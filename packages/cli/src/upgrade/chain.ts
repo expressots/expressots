@@ -6,6 +6,7 @@
 import type TS from "typescript";
 import type { Class, Classes } from "./classes";
 import type { Project } from "./project";
+import { type CallerReading, readGuard } from "./signed-in";
 
 export interface GuardUse {
 	/** The decorator that names it. */
@@ -169,12 +170,24 @@ export class Chain {
 		);
 	}
 
+	/** What a guard does with an anonymous caller, where it asks `isAuthenticated()` itself. */
+	asksCaller(node: Class): CallerReading | undefined {
+		const method = this.classes.method(node, "canActivate");
+		const reading = method && readGuard(this.p, method);
+		return reading && reading.questions.length + reading.unread.length > 0
+			? reading
+			: undefined;
+	}
+
 	/**
-	 * Whether a guard class asks who the caller is. In v5 an anonymous
-	 * caller is `undefined`, so such a guard refuses one first.
+	 * Whether a guard class lets no anonymous caller in. In v5 that caller is
+	 * `undefined`, so a guard that reads the principal refuses one first,
+	 * unless it asks for itself.
 	 */
 	readsCaller(node: Class): boolean {
 		const { ts } = this.p;
+		const asks = this.asksCaller(node);
+		if (asks) return asks.refuses;
 		const method = this.classes.method(node, "canActivate");
 		let reads = false;
 		if (method)
