@@ -16,6 +16,7 @@ import {
 } from "../access/redaction.js";
 import { keptTrace } from "../instrumentation/kept-attributes.js";
 import type {
+  BodyLeftOut,
   RecordedRequest,
   RecordedResponse,
   RecordedExchange,
@@ -69,6 +70,7 @@ interface SqliteRequestRow {
   query: string;
   body: string | null;
   cookies: string | null;
+  body_left_out: string | null;
 }
 
 interface SqliteResponseRow {
@@ -81,6 +83,7 @@ interface SqliteResponseRow {
   headers: string;
   body: string | null;
   duration: number;
+  body_left_out: string | null;
 }
 
 interface SqliteTraceRow {
@@ -97,9 +100,16 @@ interface SqliteExchangeRow extends SqliteRequestRow {
   status_message: string | null;
   res_headers: string | null;
   res_body: string | null;
+  res_body_left_out: string | null;
   duration: number | null;
   trace_data: string | null;
 }
+
+/** The stored reason, when there is one. */
+function leftOut(reason: string | null): { bodyLeftOut?: BodyLeftOut } {
+  return reason ? { bodyLeftOut: reason as BodyLeftOut } : {};
+}
+
 interface NodeSqliteModule {
   DatabaseSync: new (path: string) => SqliteDatabase;
 }
@@ -240,7 +250,8 @@ export class RequestRecorder {
         headers TEXT NOT NULL,
         query TEXT NOT NULL,
         body TEXT,
-        cookies TEXT
+        cookies TEXT,
+        body_left_out TEXT
       );
 
       CREATE TABLE IF NOT EXISTS responses (
@@ -253,6 +264,7 @@ export class RequestRecorder {
         headers TEXT NOT NULL,
         body TEXT,
         duration INTEGER NOT NULL,
+        body_left_out TEXT,
         FOREIGN KEY (request_id) REFERENCES requests(id) ON DELETE CASCADE
       );
 
@@ -272,6 +284,8 @@ export class RequestRecorder {
       -- every stored trace to find it.
       CREATE INDEX IF NOT EXISTS idx_traces_request_id ON traces(request_id);
     `);
+    this.addLeftOutColumn("requests");
+    this.addLeftOutColumn("responses");
   }
 
   /**
@@ -353,6 +367,7 @@ export class RequestRecorder {
    * @param body - Parsed response body, when present.
    * @param duration - Request handling time in milliseconds.
    * @param traceId - OpenTelemetry trace id to correlate with spans.
+   * @param bodyLeftOut - Why the body that was sent is not recorded.
    * @returns The recorded response, including its generated id. Returned
    *   in-memory without persisting when the SQLite backend is unavailable.
    */
@@ -364,6 +379,7 @@ export class RequestRecorder {
     body?: unknown,
     duration?: number,
     traceId?: string,
+    bodyLeftOut?: BodyLeftOut,
   ): RecordedResponse {
     const id = randomUUID();
     const timestamp = Date.now();
@@ -378,13 +394,14 @@ export class RequestRecorder {
       headers,
       body,
       duration: duration || 0,
+      ...(bodyLeftOut && { bodyLeftOut }),
     };
 
     if (!this.db) return response;
 
     const stmt = this.db.prepare(`
-      INSERT INTO responses (id, request_id, trace_id, timestamp, status_code, status_message, headers, body, duration)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO responses (id, request_id, trace_id, timestamp, status_code, status_message, headers, body, duration, body_left_out)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
@@ -397,6 +414,7 @@ export class RequestRecorder {
       JSON.stringify(headers),
       body === undefined ? null : JSON.stringify(body),
       duration || 0,
+      bodyLeftOut ?? null,
     );
 
     return response;
@@ -474,6 +492,7 @@ export class RequestRecorder {
         cookies: requestRow.cookies
           ? JSON.parse(requestRow.cookies)
           : undefined,
+        ...leftOut(requestRow.body_left_out),
       },
       response: responseRow
         ? {
@@ -486,6 +505,7 @@ export class RequestRecorder {
             headers: JSON.parse(responseRow.headers),
             body: responseRow.body ? JSON.parse(responseRow.body) : undefined,
             duration: responseRow.duration,
+            ...leftOut(responseRow.body_left_out),
           }
         : {
             id: "",
@@ -520,6 +540,7 @@ export class RequestRecorder {
              res.id as res_id, res.timestamp as res_timestamp, 
              res.status_code, res.status_message, 
              res.headers as res_headers, res.body as res_body, res.duration,
+             res.body_left_out as res_body_left_out,
              t.data as trace_data
       FROM requests r
       LEFT JOIN responses res ON r.id = res.request_id
@@ -551,6 +572,7 @@ export class RequestRecorder {
         query: JSON.parse(row.query),
         body: row.body ? JSON.parse(row.body) : undefined,
         cookies: row.cookies ? JSON.parse(row.cookies) : undefined,
+        ...leftOut(row.body_left_out),
       },
       response: row.res_id
         ? {
@@ -563,6 +585,7 @@ export class RequestRecorder {
             headers: JSON.parse(row.res_headers ?? "{}"),
             body: row.res_body ? JSON.parse(row.res_body) : undefined,
             duration: row.duration ?? 0,
+            ...leftOut(row.res_body_left_out),
           }
         : {
             id: "",
@@ -600,6 +623,7 @@ export class RequestRecorder {
              res.id as res_id, res.timestamp as res_timestamp, 
              res.status_code, res.status_message, 
              res.headers as res_headers, res.body as res_body, res.duration,
+             res.body_left_out as res_body_left_out,
              t.data as trace_data
       FROM requests r
       LEFT JOIN responses res ON r.id = res.request_id
@@ -751,6 +775,30 @@ export class RequestRecorder {
     this.db
       .prepare("UPDATE requests SET body = ? WHERE id = ?")
       .run(body === undefined ? null : JSON.stringify(body), requestId);
+  }
+
+  /** Keep why the body of a recorded request is not recorded. */
+  updateRequestLeftOut(requestId: string, reason: BodyLeftOut): void {
+    this.db
+      ?.prepare("UPDATE requests SET body_left_out = ? WHERE id = ?")
+      .run(reason, requestId);
+  }
+
+  /** A database of an earlier version has no such column yet. */
+  private addLeftOutColumn(table: "requests" | "responses"): void {
+    const missing = (): boolean =>
+      !(
+        this.db!.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+          name: string;
+        }>
+      ).some(({ name }) => name === "body_left_out");
+    if (!missing()) return;
+    try {
+      this.db!.exec(`ALTER TABLE ${table} ADD COLUMN body_left_out TEXT`);
+    } catch (error) {
+      // Another application with the same database may have been first.
+      if (missing()) throw error;
+    }
   }
 
   /**

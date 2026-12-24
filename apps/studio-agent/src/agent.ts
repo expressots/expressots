@@ -73,6 +73,7 @@ import type {
   WSMessageType,
   HttpMethod,
   RuntimeInfo,
+  BodyLeftOut,
   RecordedRequest,
   AppDescriptionInput,
   ServiceInfo,
@@ -2355,6 +2356,7 @@ export class StudioAgent {
     statusText: string;
     headers: Record<string, string>;
     body: unknown;
+    bodyLeftOut?: BodyLeftOut;
     duration: number;
     traceId: string;
     resolved?: Set<string>;
@@ -2373,6 +2375,7 @@ export class StudioAgent {
       redact ? redactTypedBody(exchange.body, exchange.headers) : exchange.body,
       duration,
       traceId,
+      exchange.bodyLeftOut,
     );
 
     this.metrics.requestCount++;
@@ -2475,7 +2478,13 @@ export class StudioAgent {
         bodyOfRequest: unknown,
       ): void => {
         try {
-          if (bodyOfRequest !== undefined) {
+          if (bodyOfRequest instanceof LeftOut) {
+            recorded.bodyLeftOut = bodyOfRequest.reason;
+            this.recorder.updateRequestLeftOut(
+              recorded.id,
+              bodyOfRequest.reason,
+            );
+          } else if (bodyOfRequest !== undefined) {
             recorded.body = redact
               ? redactTypedBody(bodyOfRequest, headers)
               : bodyOfRequest;
@@ -2488,7 +2497,8 @@ export class StudioAgent {
             status,
             statusText,
             headers: responseHeaders,
-            body,
+            body: body instanceof LeftOut ? undefined : body,
+            bodyLeftOut: body instanceof LeftOut ? body.reason : undefined,
             duration,
             traceId,
             resolved,
@@ -2537,18 +2547,22 @@ export class StudioAgent {
       response.headers.forEach((value, name) => {
         responseHeaders[name] = value;
       });
-      const copy = recordableText(response.headers.get("content-type"))
-        ? response.clone()
-        : undefined;
+      const responseType = response.headers.get("content-type");
       void Promise.all([
-        copy ? readUpTo(copy) : Promise.resolve(undefined),
+        recordableText(responseType)
+          ? readUpTo(response.clone())
+          : response.body && request.method !== "HEAD"
+            ? isEventStream(responseType)
+              ? LEFT_OUT.stream
+              : LEFT_OUT.type
+            : undefined,
         requestBody,
       ]).then(([text, bodyOfRequest]) =>
         finish(
           response.status,
           response.statusText,
           responseHeaders,
-          text === undefined ? undefined : parsedText(text),
+          typeof text === "string" ? parsedText(text) : text,
           duration,
           bodyOfRequest,
         ),
@@ -2608,6 +2622,7 @@ export class StudioAgent {
     };
     type MiddlewareResponse = {
       end: (...args: unknown[]) => unknown;
+      write: (...args: unknown[]) => unknown;
       on: (event: "finish" | "close", listener: () => void) => void;
       headersSent?: boolean;
       statusCode: number;
@@ -2687,7 +2702,14 @@ export class StudioAgent {
 
       // Capture response
       const originalEnd = res.end.bind(res);
+      const originalWrite = res.write;
       let responseBody: string | undefined;
+      let inPieces = false;
+
+      res.write = function (this: MiddlewareResponse, ...args: unknown[]) {
+        inPieces = true;
+        return originalWrite.apply(this, args);
+      };
 
       res.end = ((chunk?: unknown, ...args: unknown[]) => {
         if (chunk !== undefined && chunk !== null) {
@@ -2731,6 +2753,13 @@ export class StudioAgent {
               recordedRequest.id,
               recordedRequest.body,
             );
+          } else if (
+            recordedRequest.body === undefined &&
+            sentBody(req.headers)
+          ) {
+            const reason = Buffer.isBuffer(req.body) ? "raw" : "unread";
+            recordedRequest.bodyLeftOut = reason;
+            this.recorder.updateRequestLeftOut(recordedRequest.id, reason);
           }
 
           const responseHeaders = res.getHeaders() as Record<string, string>;
@@ -2742,6 +2771,12 @@ export class StudioAgent {
             statusText: res.statusMessage || "",
             headers: responseHeaders,
             body: parsedBody,
+            bodyLeftOut:
+              inPieces && responseBody === undefined && req.method !== "HEAD"
+                ? responseHeaders["content-encoding"]
+                  ? "packed"
+                  : "stream"
+                : undefined,
             duration,
             traceId,
             resolved: resolvedRef,
@@ -2843,19 +2878,44 @@ function failureText(error: unknown): string {
     : error.message;
 }
 
+/** Stands where a body would be that is not recorded. */
+class LeftOut {
+  constructor(readonly reason: BodyLeftOut) {}
+}
+
+const LEFT_OUT = {
+  type: new LeftOut("type"),
+  packed: new LeftOut("packed"),
+  size: new LeftOut("size"),
+  stream: new LeftOut("stream"),
+  failed: new LeftOut("failed"),
+};
+
+/** Whether the headers of a request say that a body comes with it. */
+function sentBody(headers: Record<string, unknown>): boolean {
+  return (
+    Number(headers["content-length"]) > 0 ||
+    headers["transfer-encoding"] !== undefined
+  );
+}
+
 /** The largest request or response body {@link StudioAgent.wrapFetch} keeps. */
 const RECORDED_BODY_LIMIT = 1024 * 1024;
 
 /** Whether a body of this type is text worth keeping: JSON, a form or text, not a stream of events. */
 function recordableText(contentType: string | null | undefined): boolean {
   const type = (contentType ?? "").split(";")[0].trim().toLowerCase();
-  if (type === "text/event-stream") return false;
+  if (isEventStream(type)) return false;
   return (
     type === "application/json" ||
     type.endsWith("+json") ||
     type === "application/x-www-form-urlencoded" ||
     type.startsWith("text/")
   );
+}
+
+function isEventStream(contentType: string | null | undefined): boolean {
+  return /^\s*text\/event-stream\s*(;|$)/i.test(contentType ?? "");
 }
 
 /** JSON as a value, anything else as the text it is. */
@@ -2871,7 +2931,7 @@ function parsedText(text: string): unknown {
 /** Read a body up to {@link RECORDED_BODY_LIMIT}, then stop reading it. */
 async function readUpTo(
   message: Request | Response,
-): Promise<string | undefined> {
+): Promise<string | LeftOut | undefined> {
   if (!message.body) return undefined;
   const reader = message.body.getReader();
   const chunks: Array<Uint8Array> = [];
@@ -2882,38 +2942,51 @@ async function readUpTo(
       if (done) break;
       total += value.byteLength;
       if (total > RECORDED_BODY_LIMIT) {
-        await reader.cancel();
-        return undefined;
+        // Not awaited: a copy is cancelled once the original is done, and
+        // nobody may read that one.
+        void reader.cancel().catch(() => undefined);
+        return LEFT_OUT.size;
       }
       chunks.push(value);
     }
   } catch {
-    return undefined;
+    return LEFT_OUT.failed;
   }
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** A request's text body, read from a copy when it is small and textual. */
+/**
+ * A request's text body, read from a copy when it is small and textual, else
+ * why it is left out.
+ */
 function textOfRequest(
   request: Request,
   headers: Record<string, string>,
 ): Promise<unknown> {
   const method = request.method.toUpperCase();
   if (method === "GET" || method === "HEAD") return Promise.resolve(undefined);
-  if (!recordableText(headers["content-type"]))
-    return Promise.resolve(undefined);
+  const type = headers["content-type"];
+  const leftOut = (reason: LeftOut): Promise<LeftOut | undefined> =>
+    // Without a header on it, `body` alone does not tell: micro's `serve()`
+    // has one on every POST. A request that names a type has a body.
+    Promise.resolve(
+      sentBody(headers) ||
+        (type && headers["content-length"] === undefined && request.body)
+        ? reason
+        : undefined,
+    );
+  if (!recordableText(type)) return leftOut(LEFT_OUT.type);
   // Packed bytes are no text: decoded as such they could not be read again.
   if ((headers["content-encoding"] ?? "identity") !== "identity") {
-    return Promise.resolve(undefined);
+    return leftOut(LEFT_OUT.packed);
   }
-  const length = Number(headers["content-length"]);
-  if (Number.isFinite(length) && length > RECORDED_BODY_LIMIT) {
-    return Promise.resolve(undefined);
+  if (Number(headers["content-length"]) > RECORDED_BODY_LIMIT) {
+    return leftOut(LEFT_OUT.size);
   }
   // Only JSON is recorded parsed: `1.0` in a text is not the number 1.
   const json = isJsonType(mediaTypeOf(headers));
   return readUpTo(request.clone()).then((text) =>
-    json && text !== undefined ? parsedText(text) : text || undefined,
+    json && typeof text === "string" ? parsedText(text) : text || undefined,
   );
 }
 

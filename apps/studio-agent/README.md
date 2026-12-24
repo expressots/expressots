@@ -200,7 +200,9 @@ it only accepts local connections by default.
 
 - **Request bodies.** The parsed request body is recorded once the request has
   been handled, because the agent's middleware runs before the application's
-  body parser. Raw buffers are not recorded.
+  body parser. A body that is not recorded leaves its reason, which Studio shows
+  in its place: a raw buffer, a body no parser read, a stream, and in
+  `wrapFetch()` a type that is not text, a packed body or one over 1 MiB.
 - **Replays.** A replay sends the recorded request to the application again,
   once, and waits 30 seconds for the answer. A redirect is shown, not followed.
   - It goes to the port the application listens on, with the recorded `Host`, so
@@ -209,7 +211,8 @@ it only accepts local connections by default.
     that requests come in on (Express, Bun), else `PORT`. While none of them is
     known, as on Deno without `PORT`, the replay is refused with that reason.
   - The body is written again in the recorded type: a form as a form, text as that
-    text, JSON as JSON, also with `GET`. A body that was not recorded is not sent.
+    text, JSON as JSON, also with `GET`. A request whose body was not recorded is
+    refused, with the reason.
   - A `multipart/form-data` request is refused, with the reason: its files are not
     recorded, and a form without them would fail for another reason than the
     original. So is XML that a parser turned into an object.

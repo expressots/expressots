@@ -64,6 +64,8 @@ export interface RecordedRequest {
   headers: Record<string, string>;
   query: Record<string, string>;
   body?: unknown;
+  /** Why the body that was sent is not recorded: `leftOutText()` says it. */
+  bodyLeftOut?: string;
 }
 
 export interface RecordedResponse {
@@ -75,6 +77,8 @@ export interface RecordedResponse {
   statusMessage: string;
   headers: Record<string, string>;
   body?: unknown;
+  /** Why the body that was sent is not recorded: `leftOutText()` says it. */
+  bodyLeftOut?: string;
   duration: number;
 }
 

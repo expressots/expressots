@@ -78,6 +78,10 @@ export interface TraceInfo {
   duration: number;
 }
 
+/** Why a body is not recorded. `leftOutText()` says each as a sentence. */
+export type BodyLeftOut =
+  "type" | "raw" | "unread" | "packed" | "size" | "stream" | "failed";
+
 /** Recorded HTTP request */
 export interface RecordedRequest {
   id: string;
@@ -89,6 +93,8 @@ export interface RecordedRequest {
   headers: Record<string, string>;
   query: Record<string, string>;
   body?: unknown;
+  /** Why the body that was sent is not recorded. */
+  bodyLeftOut?: BodyLeftOut;
   cookies?: Record<string, string>;
 }
 
@@ -102,6 +108,8 @@ export interface RecordedResponse {
   statusMessage: string;
   headers: Record<string, string>;
   body?: unknown;
+  /** Why the body that was sent is not recorded. */
+  bodyLeftOut?: BodyLeftOut;
   duration: number;
 }
 

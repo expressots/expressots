@@ -12,6 +12,7 @@
 
 import type { LogEntry, RecordedExchange, RouteInfo } from '../types';
 import { formatExchange } from './format-request';
+import { leftOutText } from './resend';
 
 export interface SnapshotInput {
   exchange: RecordedExchange;
@@ -80,14 +81,20 @@ export function snapshotToMarkdown(snap: SnapshotJson): string {
   lines.push('');
   if (request.body !== undefined && request.body !== null) {
     lines.push(typeof request.body === 'string' ? request.body : JSON.stringify(request.body, null, 2));
+  } else if (request.bodyLeftOut) {
+    lines.push(`(${leftOutText(request.bodyLeftOut)})`);
   }
   lines.push('```');
   lines.push('');
 
   lines.push('## Response');
-  lines.push('```json');
-  lines.push(JSON.stringify(response.body ?? null, null, 2));
-  lines.push('```');
+  if (response.body === undefined && response.bodyLeftOut) {
+    lines.push(leftOutText(response.bodyLeftOut));
+  } else {
+    lines.push('```json');
+    lines.push(JSON.stringify(response.body ?? null, null, 2));
+    lines.push('```');
+  }
   lines.push('');
 
   if (resolvedBindings.length > 0) {
