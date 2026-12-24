@@ -912,6 +912,7 @@ export function createApp<Env = unknown>(
   const start = (): Promise<void> =>
     (starting ??= (async (): Promise<void> => {
       for (const entry of container.singletons) {
+        // serve() of @expressots/micro/node knows this text: it is no failure.
         if (stopping) throw new Error("stop() was called.");
         const instance = entry[1] as Partial<Bootstrap> | null;
         if (typeof instance?.bootstrap === "function")
