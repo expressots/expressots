@@ -55,11 +55,13 @@ graph TD
 **Location**: `bootstrap.ts:797`
 
 **Responsibilities**:
+
 - Orchestrate startup sequence
 - Handle errors with helpful messages
 - Return public server interface
 
 **Key Design**:
+
 - Async/await for clean error handling
 - Early validation (fail fast)
 - Progressive enhancement (zero config → full config)
@@ -69,18 +71,21 @@ graph TD
 **Location**: `bootstrap.ts:538`
 
 **Responsibilities**:
+
 - Opt-in .env file loading
 - CI/CD detection and handling
 - Template file creation
 - Variable validation
 
 **Key Design Decisions**:
+
 - **Opt-in by default**: Only loads files if `envFileConfig` provided
 - **CI-aware**: Auto-detects CI environment
 - **Template creation**: Can create missing files (opt-in)
 - **Validation**: Separate file vs value validation
 
 **Flow**:
+
 ```
 1. Check if envFileConfig provided → Skip if not
 2. Detect CI environment
@@ -95,11 +100,13 @@ graph TD
 **Location**: `application-factory.ts:33`
 
 **Responsibilities**:
+
 - Type-safe app instantiation
 - DI container initialization
 - Error handling for invalid types
 
 **Key Design**:
+
 - Type guard for constructor validation
 - Returns builder interface for chaining
 - Logger integration for errors
@@ -109,6 +116,7 @@ graph TD
 **Location**: `bootstrap.ts:710`
 
 **Priority Chain**:
+
 1. `options.port` (explicit)
 2. `process.env.PORT` (environment)
 3. `3000` (fallback)
@@ -122,6 +130,7 @@ graph TD
 **Purpose**: Extract app name and version for banner/logs
 
 **Design**:
+
 - Graceful fallback if package.json missing
 - Async file reading
 - JSON parsing with error handling
@@ -163,11 +172,11 @@ graph TD
 
 ### File Loading Order
 
-When loading .env files, the system follows this order:
+Up to four .env files are loaded in this order. The last one that sets a variable wins, also over a variable already set in the environment, except `NODE_ENV`:
 
 1. **Optional files** (loaded silently, failures ignored):
    - `.env` (base file)
-   - `.env.local` (local overrides)
+   - `.env.local`
    - `.env.{environment}.local` (environment-specific local)
 
 2. **Required file** (for current environment):
@@ -179,16 +188,19 @@ When loading .env files, the system follows this order:
 ### Validation Strategy
 
 **File Validation** (`validateFile`):
+
 - Checks if required .env file exists
 - Default: `true` locally, `false` in CI
 - Throws `EnvFileNotFoundError` with helpful template
 
 **Value Validation** (`validateValues`):
+
 - Checks if variables have non-empty values
 - Default: `true` in production/CI, `false` in development
 - Throws `EnvValidationError` with missing variables
 
 **Required Variables** (`required`):
+
 - Always validated (even if `validateValues: false`)
 - Added to template when auto-creating
 - Validated from `process.env` in CI mode
@@ -217,6 +229,7 @@ When loading .env files, the system follows this order:
 ### Error Message Design
 
 All errors follow this pattern:
+
 - ❌ Clear problem statement
 - 💡 Actionable solution
 - 📖 Documentation link
@@ -241,6 +254,7 @@ process.env.JENKINS_URL ||
 ### CI Behavior
 
 When CI detected:
+
 - Skips .env file loading
 - Validates `process.env` only
 - Never creates template files
@@ -266,6 +280,7 @@ const server = await bootstrap(App, { port: 0 });
 ```
 
 **Benefits**:
+
 - Parallel test execution
 - No port conflicts
 - Dynamic port allocation
@@ -273,12 +288,13 @@ const server = await bootstrap(App, { port: 0 });
 ### Environment Isolation
 
 For tests:
+
 ```typescript
 await bootstrap(App, {
   envFileConfig: {
-    skipFileLoading: true,  // Use test-specific env vars
-    required: []  // Skip validation in tests
-  }
+    skipFileLoading: true, // Use test-specific env vars
+    required: [], // Skip validation in tests
+  },
 });
 ```
 
@@ -364,6 +380,7 @@ public static async create<T extends IWebServer>(
 ```
 
 **Flow:**
+
 1. Validate constructor using type guard
 2. Instantiate class (triggers constructor)
 3. Return builder interface
@@ -375,7 +392,7 @@ public static async create<T extends IWebServer>(
 ```typescript
 function isWebServerConstructor<T extends IWebServer>(
   input: unknown,
-): input is IWebServerConstructor<T>
+): input is IWebServerConstructor<T>;
 ```
 
 ### Design Decisions
@@ -404,7 +421,7 @@ function isWebServerConstructor<T extends IWebServer>(
 
 ```typescript
 {
-  defaultScope: Scope.Request,  // One per HTTP request
+  defaultScope: Scope.Request,  // One per lookup in the container
   autoBindInjectable: true                 // Auto-bind @injectable() classes
 }
 ```
@@ -416,6 +433,7 @@ public create(modules: Array<ContainerModule>): void
 ```
 
 **Steps:**
+
 1. Merge options with defaults
 2. Create InversifyJS container
 3. Bind container to itself (for injection)
@@ -425,16 +443,18 @@ public create(modules: Array<ContainerModule>): void
 ### Binding Scopes
 
 **Request Scope (Default):**
-- One instance per HTTP request
+
+- One instance per lookup in the container: a controller and all it injects share it, a middleware or guard gets its own
 - Stateless and scalable
 - Recommended for most services
 
 **Singleton Scope:**
+
 - One instance for app lifetime
-- Shared state across requests
-- Use for stateless services or caches
+- As `defaultScope`, all callers share the fields of a controller and of a `@provide()` class: keep nothing about a request in one
 
 **Transient Scope:**
+
 - New instance every time
 - No caching
 - Use sparingly (performance impact)
@@ -442,11 +462,13 @@ public create(modules: Array<ContainerModule>): void
 ### Debugging Utilities
 
 **`getFormattedBindingsView()`:**
+
 - Accesses internal binding dictionary
 - Formats as console table
 - Shows: identifier, scope, type, cache status
 
 **`getContainerOptions()`:**
+
 - Returns current container configuration
 - Useful for debugging scope issues
 
@@ -480,4 +502,3 @@ bootstrap()
 - [AppContainer Public API](./app-container-public-api.md) - AppContainer documentation
 - [Decision Log](./decision-log.md) - Design decisions
 - [Examples](./examples/) - Code examples
-

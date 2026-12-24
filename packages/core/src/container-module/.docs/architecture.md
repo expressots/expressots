@@ -12,7 +12,6 @@ The container module system provides a simplified API for creating InversifyJS C
 
 - Register controllers with automatic symbol generation
 - Compose multiple modules
-- Set binding scopes declaratively
 - Add custom bindings alongside controllers
 
 ---
@@ -22,14 +21,7 @@ The container module system provides a simplified API for creating InversifyJS C
 ```mermaid
 graph TD
     A[CreateModule controllers] --> B[Create Symbols]
-    B --> C{Scope Provided?}
-    C -->|Yes| D[Use Provided Scope]
-    C -->|No| E[Check Metadata]
-    E -->|Found| F[Use Metadata Scope]
-    E -->|Not Found| G[Use Default Request Scope]
-    D --> H[Bind Controllers]
-    F --> H
-    G --> H
+    B --> H[Bind Symbols to Controllers]
     H --> I{Custom Bindings?}
     I -->|Yes| J[Execute Bindings Callback]
     I -->|No| K[Return ContainerModule]
@@ -45,24 +37,26 @@ graph TD
 **Location**: `container-module.ts:227`
 
 **Responsibilities**:
+
 - Create ContainerModule from controllers
-- Handle scope resolution (parameter vs metadata)
 - Execute custom bindings callbacks
 
 **Key Design**:
+
 - Flexible parameter handling
 - Symbol-based controller identification
-- Metadata-aware scope detection
 
 ### 2. combineModules
 
 **Location**: `container-module.ts:55`
 
 **Responsibilities**:
+
 - Combine multiple modules into one
 - Sequential module loading
 
 **Key Design**:
+
 - Creates wrapper ContainerModule
 - Calls each module's registry in order
 
@@ -71,10 +65,12 @@ graph TD
 **Location**: `container-module.ts:100`
 
 **Responsibilities**:
+
 - Create module from simple callback
 - Support both simple and extended callbacks
 
 **Key Design**:
+
 - Wraps callback in ContainerModule
 - Supports `(bind)` and `(bind, unbind, isBound, rebind)` signatures
 
@@ -83,12 +79,12 @@ graph TD
 **Location**: `container-module.ts:119`
 
 **Responsibilities**:
-- Set binding scope via metadata
-- Apply appropriate `@provide()` decorator
+
+- None left: it is deprecated in favour of `@provideSingleton()`
 
 **Key Design**:
-- Stores scope in metadata
-- Applies decorator based on scope type
+
+- Stores the scope in metadata; registers nothing
 
 ---
 
@@ -101,6 +97,7 @@ const symbol = Symbol.for(controller.name);
 ```
 
 **Benefits**:
+
 - Unique identification
 - No string collisions
 - Works with minification
@@ -109,24 +106,7 @@ const symbol = Symbol.for(controller.name);
 
 ## Scope Resolution
 
-Scope is determined in this order:
-
-1. **Explicit parameter** (if provided)
-2. **Metadata** (from `@scope()` decorator)
-3. **Default** (Request scope)
-
-```typescript
-// 1. Explicit
-CreateModule([Controller], Scope.Singleton);
-
-// 2. Metadata
-@scope(Scope.Singleton)
-class Controller { }
-CreateModule([Controller]);
-
-// 3. Default
-CreateModule([Controller]); // Request scope
-```
+Requests make a controller in the container's default scope: `Scope.Request`, or the `defaultScope` given to `configContainer()`. The scope parameter of `CreateModule()` and `@scope()` only reach a symbol binding that requests do not use.
 
 ---
 
@@ -136,11 +116,14 @@ Modules can be combined:
 
 ```typescript
 const module1 = CreateModule([Controller1]);
-const module2 = createModule((bind) => { /* ... */ });
+const module2 = createModule((bind) => {
+  /* ... */
+});
 const combined = combineModules(module1, module2);
 ```
 
 **Implementation**:
+
 - Creates wrapper ContainerModule
 - Calls each module's registry sequentially
 - All bindings are registered in order
@@ -156,6 +139,8 @@ createModule((bind) => {
   bind<IService>("IService").to(Service).inScope("custom-scope");
 });
 ```
+
+One instance for the application, as with `inSingletonScope()`. The start warns about it (EXP4013).
 
 ### Extended Callbacks
 
@@ -179,4 +164,3 @@ createModule((bind, unbind, isBound, rebind) => {
 ## See Also
 
 - [Public API](./container-module-public-api.md) - User-facing documentation
-

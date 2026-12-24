@@ -15,6 +15,7 @@ import {
 	generateBitbucketPipelines,
 	generateAzureDevOps,
 } from "./generators";
+import { GITHUB_DOCKER_PIPELINE, PIPELINE_FILES } from "./pipeline-files";
 import { printSection } from "../utils/cli-ui";
 import { printOutcome, type WrittenFile } from "../utils/write-file";
 
@@ -246,7 +247,7 @@ export async function listPlatforms(): Promise<void> {
 /**
  * Validate existing CI/CD configurations
  */
-export async function validatePipelines(): Promise<void> {
+export async function validatePipelines(outputDir = ""): Promise<void> {
 	printSection("🔍 Validating CI/CD Configurations");
 
 	const cwd = process.cwd();
@@ -258,25 +259,17 @@ export async function validatePipelines(): Promise<void> {
 		issues: string[];
 	}[] = [];
 
-	// Check for each platform's config file
-	const platformFiles: { platform: string; paths: string[] }[] = [
-		{
-			platform: "GitHub Actions",
-			paths: [
-				".github/workflows/ci.yml",
-				".github/workflows/docker-deploy.yml",
-			],
-		},
-		{ platform: "GitLab CI", paths: [".gitlab-ci.yml"] },
-		{ platform: "CircleCI", paths: [".circleci/config.yml"] },
-		{ platform: "Jenkins", paths: ["Jenkinsfile"] },
-		{ platform: "Bitbucket", paths: ["bitbucket-pipelines.yml"] },
-		{ platform: "Azure DevOps", paths: ["azure-pipelines.yml"] },
-	];
+	const platformFiles = PLATFORMS.map(({ id, name }) => ({
+		platform: name,
+		paths: [
+			PIPELINE_FILES[id],
+			...(id === "github" ? [GITHUB_DOCKER_PIPELINE] : []),
+		],
+	}));
 
 	for (const { platform, paths } of platformFiles) {
 		for (const filePath of paths) {
-			const fullPath = path.join(cwd, filePath);
+			const fullPath = path.resolve(cwd, outputDir, filePath);
 			const exists = fs.existsSync(fullPath);
 
 			if (exists) {

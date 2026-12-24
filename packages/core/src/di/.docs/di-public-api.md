@@ -24,7 +24,7 @@ interface IUserService {
 @injectable()
 export class UserService implements IUserService {
   constructor(@inject("IUserRepository") private repo: IUserRepository) {}
-  
+
   getUsers(): string[] {
     return this.repo.findAll();
   }
@@ -60,7 +60,7 @@ container.bind<IUserService>("IUserService").to(UserService);
 
 - `Scope.Singleton` - One instance for app lifetime
 - `Scope.Transient` - New instance every time
-- `Scope.Request` - One instance per HTTP request
+- `Scope.Request` - One instance per lookup in the container
 
 ---
 
@@ -75,9 +75,7 @@ Fluent API for provider registration (used internally).
 ```typescript
 import { fluentProvide } from "@expressots/core";
 
-fluentProvide(IService)
-  .inSingletonScope()
-  .done()(MyService);
+fluentProvide(IService).inSingletonScope().done()(MyService);
 ```
 
 ### `buildProviderModule()`
@@ -86,16 +84,7 @@ Builds ContainerModule from all `@provide()` decorated classes (used internally)
 
 ### `ScopeRegistry`
 
-Manages custom scope stores for multi-tenant applications.
-
-**Example:**
-
-```typescript
-import { ScopeRegistry } from "@expressots/core";
-
-const registry = new ScopeRegistry();
-const tenantScope = registry.getScopeStore("tenant");
-```
+Keeps the instances of classes registered with a custom scope: one store for each scope name, shared by all requests and all users. It has none for each value, such as each tenant.
 
 ---
 
@@ -138,7 +127,7 @@ container.bind<IService>("IService").to(Service).whenTargetNamed("secondary");
 export class MyService {
   constructor(
     @inject("IService") @named("primary") private primary: IService,
-    @inject("IService") @named("secondary") private secondary: IService
+    @inject("IService") @named("secondary") private secondary: IService,
   ) {}
 }
 ```
@@ -150,34 +139,28 @@ export class MyService {
 ### Singleton
 
 ```typescript
-container.bind<IService>("IService")
-  .to(Service)
-  .inSingletonScope();
+container.bind<IService>("IService").to(Service).inSingletonScope();
 ```
 
 ### Transient
 
 ```typescript
-container.bind<IService>("IService")
-  .to(Service)
-  .inTransientScope();
+container.bind<IService>("IService").to(Service).inTransientScope();
 ```
 
 ### Request
 
 ```typescript
-container.bind<IService>("IService")
-  .to(Service)
-  .inRequestScope();
+container.bind<IService>("IService").to(Service).inRequestScope();
 ```
 
 ### Custom Scope
 
 ```typescript
-container.bind<IService>("IService")
-  .to(Service)
-  .inScope("tenant");
+container.bind<IService>("IService").to(Service).inScope("reports");
 ```
+
+One instance for the application, as with `inSingletonScope()`. The start warns about it (EXP4013), because the name gives no instance for each tenant or user.
 
 ---
 
@@ -214,4 +197,3 @@ export class MyService {
 - [InversifyJS Documentation](https://github.com/inversify/InversifyJS) - Complete InversifyJS guide
 - [AppContainer](../application/.docs/app-container-public-api.md) - Using container in ExpressoTS
 - [Scope Binding Decorators](../decorator/.docs/decorator-public-api.md) - ExpressoTS decorators
-

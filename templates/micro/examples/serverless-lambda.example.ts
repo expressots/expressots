@@ -67,14 +67,10 @@ app.get("/health", () => {
     };
 });
 
-// Error handling
-app.setErrorHandler((err, _req, res) => {
-    console.error("Error:", err);
-    res.status(500).json({
-        error: err.message,
-        stack: process.env.NODE_ENV === "development" ? err.stack : undefined,
-    });
-});
+// Error handling: a problem document for every failure. An AppError keeps its
+// status and message. Any other error is logged, and on Lambda the client gets
+// a 500 with a fixed sentence.
+app.setErrorHandler({ problemJson: true });
 
 // Export for Lambda
 // AWS Lambda will call this handler

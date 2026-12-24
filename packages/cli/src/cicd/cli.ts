@@ -160,7 +160,7 @@ const cicdCommand = (): CommandModule<CommandModuleArgs, any> => {
 					await listPlatforms();
 					break;
 				case "validate":
-					await validatePipelines();
+					await validatePipelines(outputDir);
 					break;
 				default:
 					printError(`Unknown action: ${action}`, "cicd");

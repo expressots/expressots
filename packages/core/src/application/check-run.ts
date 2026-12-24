@@ -76,7 +76,10 @@ export interface CheckResult {
   providers?: number;
   /** Time the run took, in milliseconds. */
   durationMs?: number;
-  /** Development warnings the run printed. They do not fail it. */
+  /**
+   * The run's warnings that have a code: development warnings, and those
+   * logged in every environment (EXP4010 to EXP4013). They do not fail it.
+   */
   warnings?: Array<PrintedDevWarning>;
   /** The routes registered, in that order, where `EXPRESSOTS_CHECK_ROUTES` is `1`. */
   served?: Array<CheckedRoute>;
@@ -127,7 +130,7 @@ export function describeCheckFailure(error: unknown): CheckFailure {
 }
 
 /** Where the decorators of adapter-express keep the routes of a controller. */
-const CONTROLLER_KEY = "inversify-express-utils:controller";
+export const CONTROLLER_KEY = "inversify-express-utils:controller";
 const METHOD_KEY = "inversify-express-utils:controller-method";
 
 interface RouteMetadata {

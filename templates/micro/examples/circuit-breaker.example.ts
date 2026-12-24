@@ -40,7 +40,10 @@ app.get("/api/external", async () => {
         });
         return result;
     } catch (error) {
-        if (error instanceof Error && error.message === "Circuit breaker is OPEN") {
+        if (
+            error instanceof Error &&
+            error.message === "Circuit breaker is OPEN"
+        ) {
             // Service is temporarily unavailable
             return {
                 error: "Service temporarily unavailable",
@@ -48,7 +51,9 @@ app.get("/api/external", async () => {
                 retryAfter: 30,
             };
         }
-        return { error: (error as Error).message };
+        // The message can name a host or a table: it goes to the log.
+        console.error("The external API failed:", error);
+        return { error: "The external API could not answer" };
     }
 });
 

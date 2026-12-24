@@ -121,7 +121,7 @@ export async function createV5TestApp(
   options: CreateTestAppOptions,
 ): Promise<Omit<TestAppResult, "cleanup">> {
   const restoreEnv = setEnv({ ...options.env, NODE_ENV: "test" });
-  let app: App<never>;
+  let app: App<never> | undefined;
   try {
     const { createApp, root, options: given } = partsOf(original);
     const overrides = [
@@ -137,6 +137,15 @@ export async function createV5TestApp(
     }
     await app.start();
   } catch (error) {
+    if (options.shutdown)
+      await app
+        ?.stop()
+        .catch((failed) =>
+          console.error(
+            "shutdown() failed, after the start that failed",
+            failed,
+          ),
+        );
     restoreEnv();
     throw error;
   }

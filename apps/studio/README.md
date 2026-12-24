@@ -133,7 +133,8 @@ export default {
 ## What's Included
 
 - **Studio Agent**: Instrumentation, route discovery, request recording
-- **Web UI**: Dashboard with trace visualization, architecture map, metrics
+- **Web UI**: Dashboard with trace visualization, architecture map, metrics. A
+  request's trace is added to it when it arrives, about a second after the response
 - **MCP Server**: AI-powered code generation tools (optional)
 
 ## License
