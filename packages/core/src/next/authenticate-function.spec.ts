@@ -236,7 +236,23 @@ describe("authenticate as a plain function", () => {
         byKey(request)
     )();
     expect(nameless.name).toBe("");
-    expect(start(nameless).describe().authenticator).toBe("authenticate");
+    expect(start(nameless).describe()).toMatchObject({
+      authenticator: "authenticate",
+      scheme: "Bearer",
+    });
+  });
+
+  it("is named in the warning about roles that are no array, which count as none", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation();
+    const nameless = (() => () => ({ details: ADA.details, roles: "admin" }))();
+    const app = start(nameless, { environment: "development" });
+    const answer = await ask(app, "ada");
+    expect(await answer.json()).toEqual({ name: "Ada", admin: false });
+    expect(warn.mock.calls).toEqual([
+      [
+        "[expressots] authenticate gave roles that are no array.\n  Fix: return an array.",
+      ],
+    ]);
   });
 
   it("keeps overrides, and is itself replaced by one", async () => {

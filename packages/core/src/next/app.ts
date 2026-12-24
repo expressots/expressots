@@ -595,6 +595,8 @@ export function createApp<Env = unknown>(
       ? container.get(input as Token<T>)
       : (input as T);
   const authenticator = authenticate && container.get(authenticate);
+  const authenticatorName =
+    authenticate && (authenticate.name || "authenticate");
   const scheme = authenticator?.scheme ?? "Bearer";
 
   // Every route, with its whole path as a caller writes it, and the guards
@@ -844,7 +846,7 @@ export function createApp<Env = unknown>(
           ) {
             quiet = true;
             console.warn(
-              `[expressots] ${nameOf(options.authenticate!)} gave roles that are no array.\n` +
+              `[expressots] ${authenticatorName} gave roles that are no array.\n` +
                 "  Fix: return an array.",
             );
           }
@@ -1021,7 +1023,7 @@ export function createApp<Env = unknown>(
             module: owner,
           })),
         edges: [...container.edges.values()],
-        authenticator: authenticate && (authenticate.name || "authenticate"),
+        authenticator: authenticatorName,
         scheme,
         listeners: [...listenerList],
         middleware: outer.map(nameOf),
