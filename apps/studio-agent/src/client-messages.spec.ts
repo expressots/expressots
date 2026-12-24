@@ -256,6 +256,35 @@ describe("the messages of a Studio client", () => {
     expect(output()).not.toContain("Error answering");
   }, 30_000);
 
+  it("compares with a specification inside the project folder only", async () => {
+    const { client } = await startApplication();
+    const drift = async (payload: object): Promise<unknown> => {
+      const [answer] = await client.ask("get_openapi_drift", payload);
+      expect(answer.type).toBe("openapi_drift");
+      return answer.data;
+    };
+    const failed = (error: string): unknown => ({ success: false, error });
+
+    // The application's folder holds the recordings, and no specification.
+    expect(await drift({})).toEqual(failed('"openapi.json" cannot be read.'));
+    expect(await drift({ specPath: "studio.db" })).toEqual(
+      failed(`"studio.db" ${hasSqlite ? "is not JSON" : "cannot be read"}.`),
+    );
+    expect(await drift({ specPath: "../openapi.json" })).toEqual(
+      failed(
+        '"../openapi.json" is outside the project folder. Only a file inside it is read.',
+      ),
+    );
+    for (const specPath of [5, null, "", {}]) {
+      expect(await drift({ specPath })).toEqual(
+        failed('"specPath" has to be text that is not empty.'),
+      );
+    }
+    expect(await drift({ spec: { paths: {} } })).toMatchObject({
+      findings: [],
+    });
+  }, 30_000);
+
   it.runIf(hasSqlite)(
     "lists exchanges with the defaults for a limit it cannot use",
     async () => {

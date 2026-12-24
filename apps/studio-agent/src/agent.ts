@@ -563,22 +563,27 @@ export class StudioAgent {
       }, 300);
     };
 
+    const closeOnError = (watcher: fs.FSWatcher): void => {
+      watcher.on("error", () => {
+        watcher.close();
+        if (this.coverageWatcher === watcher) this.coverageWatcher = null;
+      });
+    };
+
     const attachDirWatcher = (): boolean => {
       if (!fs.existsSync(coverageDir)) return false;
       try {
         this.coverageWatcher = fs.watch(coverageDir, { recursive: true }, () =>
           scheduleRescan(),
         );
-        this.coverageWatcher.on("error", () => {
-          this.coverageWatcher?.close();
-          this.coverageWatcher = null;
-        });
+        closeOnError(this.coverageWatcher);
         return true;
       } catch {
         // Recursive watch unsupported on some platforms — fall back to a
         // non-recursive watch (artifact files are direct children anyway).
         try {
           this.coverageWatcher = fs.watch(coverageDir, () => scheduleRescan());
+          closeOnError(this.coverageWatcher);
           return true;
         } catch {
           this.coverageWatcher = null;
