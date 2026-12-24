@@ -48,6 +48,9 @@ export class QueueProvider implements IBootstrap, IShutdown {
             this.redisConnection = new IORedis(redisUrl, {
                 maxRetriesPerRequest: null,
                 lazyConnect: true,
+                // One attempt at the start, reconnects once it has worked.
+                retryStrategy: (times) =>
+                    this.useRedis ? Math.min(times * 50, 2000) : null,
             });
 
             // Fails at the first refusal. A command would wait for Redis for
@@ -66,8 +69,10 @@ export class QueueProvider implements IBootstrap, IShutdown {
                         job.data,
                     );
                 },
-                { connection: this.redisConnection.duplicate() },
+                // The worker opens and closes a second connection by itself.
+                { connection: this.redisConnection },
             );
+            await this.emailWorker.waitUntilReady();
 
             this.useRedis = true;
             this.logger.info("BullMQ email queue connected via REDIS_URL");
@@ -75,8 +80,7 @@ export class QueueProvider implements IBootstrap, IShutdown {
             this.logger.warn(
                 `Redis unavailable (${error instanceof Error ? error.message : String(error)}); using in-memory queue fallback`,
             );
-            this.redisConnection?.disconnect();
-            this.redisConnection = null;
+            await this.disposeRedis();
             this.useRedis = false;
         }
     }
@@ -128,9 +132,13 @@ export class QueueProvider implements IBootstrap, IShutdown {
     }
 
     private async disposeRedis(): Promise<void> {
-        await this.emailWorker?.close();
+        // With Redis gone, a close that waits for it would never end.
+        const lost = this.redisConnection?.status !== "ready";
+        await this.emailWorker?.close(lost);
         await this.emailQueue?.close();
-        await this.redisConnection?.quit();
+        if (this.redisConnection?.status !== "end") {
+            this.redisConnection?.disconnect();
+        }
 
         this.emailWorker = null;
         this.emailQueue = null;

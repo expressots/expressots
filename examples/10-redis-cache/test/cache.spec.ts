@@ -3,7 +3,9 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
+import { randomUUID } from "node:crypto";
 import { App } from "../src/app";
+import { RedisCacheProvider } from "../src/providers/cache/redis-cache.provider";
 
 setupExpressoTSMatchers();
 
@@ -12,7 +14,8 @@ describe("Redis cache", () => {
 
     beforeAll(async () => {
         testApp = await createTestApp(App, {
-            env: { NODE_ENV: "test" },
+            // Empty: in memory, also when the shell sets REDIS_URL.
+            env: { NODE_ENV: "test", REDIS_URL: "" },
             autoCleanup: false,
         });
     });
@@ -78,5 +81,44 @@ describe("Redis cache", () => {
             .get("/api/cache/missing-key")
             .expectStatus(404)
             .execute();
+    });
+});
+
+describe("RedisCacheProvider", () => {
+    const { REDIS_URL, TEST_REDIS_URL } = process.env;
+
+    afterEach(() => {
+        if (REDIS_URL === undefined) delete process.env.REDIS_URL;
+        else process.env.REDIS_URL = REDIS_URL;
+    });
+
+    it("caches in memory when Redis does not answer", async () => {
+        process.env.REDIS_URL = "redis://127.0.0.1:1";
+        const cache = new RedisCacheProvider();
+
+        await cache.bootstrap();
+
+        expect(cache.mode).toBe("memory");
+        await cache.shutdown();
+    });
+
+    (TEST_REDIS_URL ? it : it.skip)("caches in Redis", async () => {
+        process.env.REDIS_URL = TEST_REDIS_URL;
+        const cache = new RedisCacheProvider();
+        await cache.bootstrap();
+        const { mode } = cache;
+
+        const key = `test:${randomUUID()}`;
+        await cache.set(key, "hello", 60);
+        const stored = await cache.get(key);
+        await cache.del(key);
+        const deleted = await cache.get(key);
+        await cache.shutdown();
+
+        expect({ mode, stored, deleted }).toEqual({
+            mode: "redis",
+            stored: "hello",
+            deleted: null,
+        });
     });
 });

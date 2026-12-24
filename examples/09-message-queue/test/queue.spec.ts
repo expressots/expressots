@@ -3,6 +3,7 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
+import { setTimeout as sleep } from "node:timers/promises";
 import { App } from "../src/app";
 import { QueueProvider } from "../src/providers/queue/queue.provider";
 
@@ -13,7 +14,8 @@ describe("Message queue", () => {
 
     beforeAll(async () => {
         testApp = await createTestApp(App, {
-            env: { NODE_ENV: "test" },
+            // Empty: in memory, also when the shell sets REDIS_URL.
+            env: { NODE_ENV: "test", REDIS_URL: "" },
             autoCleanup: false,
         });
     });
@@ -86,7 +88,7 @@ describe("Message queue", () => {
 });
 
 describe("QueueProvider", () => {
-    const { REDIS_URL } = process.env;
+    const { REDIS_URL, TEST_REDIS_URL } = process.env;
 
     afterEach(() => {
         if (REDIS_URL === undefined) delete process.env.REDIS_URL;
@@ -101,5 +103,22 @@ describe("QueueProvider", () => {
 
         expect(queue.mode).toBe("memory");
         await queue.shutdown();
+    });
+
+    (TEST_REDIS_URL ? it : it.skip)("runs jobs through Redis", async () => {
+        process.env.REDIS_URL = TEST_REDIS_URL;
+        const queue = new QueueProvider();
+        await queue.bootstrap();
+        const { mode } = queue;
+
+        const payload = { to: "test@expressots.dev", subject: "Welcome" };
+        const { id } = await queue.enqueueEmail(payload);
+        const processed = () =>
+            queue.getProcessedJobs().find((job) => job.id === id);
+        for (let i = 0; i < 100 && !processed(); i++) await sleep(20);
+        await queue.shutdown();
+
+        expect(mode).toBe("redis");
+        expect(processed()?.payload).toEqual(payload);
     });
 });

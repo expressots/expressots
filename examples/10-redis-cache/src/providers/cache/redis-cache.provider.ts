@@ -32,7 +32,13 @@ export class RedisCacheProvider implements IBootstrap, IShutdown {
         }
 
         try {
-            this.client = new IORedis(redisUrl);
+            this.client = new IORedis(redisUrl, {
+                lazyConnect: true,
+                // One attempt at the start, reconnects once it has worked.
+                retryStrategy: (times) =>
+                    this.useRedis ? Math.min(times * 50, 2000) : null,
+            });
+            await this.client.connect();
             await this.client.ping();
             this.useRedis = true;
             this.logger.info("Redis cache connected via REDIS_URL");
@@ -112,9 +118,10 @@ export class RedisCacheProvider implements IBootstrap, IShutdown {
     }
 
     private async disconnectRedis(): Promise<void> {
-        if (this.client) {
+        // After a failed start the connection has ended: quit() would throw.
+        if (this.client && this.client.status !== "end") {
             await this.client.quit();
-            this.client = null;
         }
+        this.client = null;
     }
 }
