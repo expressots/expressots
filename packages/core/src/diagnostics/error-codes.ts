@@ -81,6 +81,11 @@ export const frameworkErrorCodes = {
       "The sign-in is missing a secret or was given a setting it cannot use, so the application does not start.",
     preview: true,
   },
+  EXP1013: {
+    title: "More than one binding matches",
+    summary:
+      "A class asked the container for one dependency, and two or more bindings can provide it.",
+  },
   EXP2001: {
     title: "Request body was not parsed",
     summary:

@@ -14,14 +14,17 @@ import { FrameworkError } from "../../diagnostics/framework-error.js";
 import { Context } from "./context.js";
 import {
   describeDependencyChain,
+  describeInjectionSite,
   describeRequester,
+  describeRequestOwner,
 } from "./describe_request.js";
 import { Metadata } from "./metadata.js";
 import { Plan } from "./plan.js";
 import {
   getBaseClassDependencyCount,
+  getClassName,
   getDependencies,
-  getFunctionName,
+  tooFewArgumentsError,
 } from "./reflection_utils.js";
 import { Request } from "./request.js";
 import { Target } from "./target.js";
@@ -116,6 +119,65 @@ function _getActiveBindings(
   return activeBindings;
 }
 
+// A chain of two (the requester and what it asked for) says nothing the
+// "Requested by" line does not; show it when it is longer.
+function _getChainToShow(
+  parentRequest: interfaces.Request | null,
+  serviceIdentifier: string,
+): Array<string> | undefined {
+  const chain = [...describeDependencyChain(parentRequest), serviceIdentifier];
+  return chain.length > 2 ? chain : undefined;
+}
+
+/** What a binding gives, for a list of candidates. */
+function _describeBinding(binding: interfaces.Binding<unknown>): string {
+  if (binding.implementationType !== null) {
+    return getClassName(binding.implementationType as NewableFunction);
+  }
+  // `ConstantValue` reads as "a constant value".
+  const words = binding.type.replace(/\B[A-Z]/g, " $&").toLowerCase();
+  return `${words.startsWith("i") ? "an" : "a"} ${words}`;
+}
+
+function _ambiguousMatchError(
+  serviceIdentifier: interfaces.ServiceIdentifier,
+  bindings: Array<interfaces.Binding<unknown>>,
+  target: interfaces.Target,
+  container: interfaces.Container,
+  parentRequest: interfaces.Request | null,
+): FrameworkError {
+  const name = getServiceIdentifierAsString(serviceIdentifier);
+  // As it is written in the code: "cache", but Cache for a class.
+  const token = typeof serviceIdentifier === "string" ? `"${name}"` : name;
+  const candidates = bindings.map(_describeBinding);
+  const implementation = bindings[0]?.implementationType;
+  const isOneClass =
+    implementation !== null &&
+    bindings.every((b) => b.implementationType === implementation);
+
+  return new FrameworkError(
+    `${ERROR_MSGS.AMBIGUOUS_MATCH} ${name}` +
+      listRegisteredBindingsForServiceIdentifier(container, name, getBindings),
+    "EXP1013",
+    {
+      requestedBy: describeRequester(parentRequest, target),
+      dependencyChain: _getChainToShow(parentRequest, name),
+      why: isOneClass
+        ? `${token} is bound ${bindings.length} times to the same class${
+            candidates[0] === name ? "" : `, ${candidates[0]}`
+          }.`
+        : `${bindings.length} bindings match, and one is needed: ${candidates.join(", ")}.`,
+      fix: isOneClass
+        ? "remove all but one of the bindings. A class with @provide() needs no bind() in a module."
+        : `remove all but one of the bindings, or give each a name of its own with .whenTargetNamed("<name>") and ask for it with ${
+            parentRequest === null
+              ? `container.getNamed(${token}, "<name>")`
+              : `@named("<name>") on ${describeInjectionSite(target)} of ${describeRequestOwner(parentRequest)}`
+          }.`,
+    },
+  );
+}
+
 function _validateActiveBindingCount(
   serviceIdentifier: interfaces.ServiceIdentifier,
   bindings: Array<interfaces.Binding<unknown>>,
@@ -138,16 +200,13 @@ function _validateActiveBindingCount(
           getBindings,
         );
 
-        // A chain of two (the requester and what it asked for) says nothing
-        // the "Requested by" line does not; show it when it is longer.
-        const chain = [
-          ...describeDependencyChain(parentRequest),
-          serviceIdentifierString,
-        ];
         const isClass = typeof serviceIdentifier === "function";
         throw new FrameworkError(msg, "EXP1001", {
           requestedBy: describeRequester(parentRequest, target),
-          dependencyChain: chain.length > 2 ? chain : undefined,
+          dependencyChain: _getChainToShow(
+            parentRequest,
+            serviceIdentifierString,
+          ),
           fix: isClass
             ? `add @provide(${serviceIdentifierString}) to the ${serviceIdentifierString} class, or bind it in a module. If it already has @provide, make sure its file is imported before the application starts.`
             : `put @provide(${serviceIdentifierString}) on the class that implements it, or bind ${serviceIdentifierString} in a module. If a class already provides it, make sure its file is imported before the application starts.`,
@@ -159,15 +218,13 @@ function _validateActiveBindingCount(
     case BindingCount.MultipleBindingsAvailable:
     default:
       if (!target.isArray()) {
-        const serviceIdentifierString =
-          getServiceIdentifierAsString(serviceIdentifier);
-        let msg = `${ERROR_MSGS.AMBIGUOUS_MATCH} ${serviceIdentifierString}`;
-        msg += listRegisteredBindingsForServiceIdentifier(
+        throw _ambiguousMatchError(
+          serviceIdentifier,
+          bindings,
+          target,
           container,
-          serviceIdentifierString,
-          getBindings,
+          parentRequest,
         );
-        throw new Error(msg);
       } else {
         return bindings;
       }
@@ -256,10 +313,11 @@ function _createSubRequests(
         );
 
         if (dependencies.length < baseClassDependencyCount) {
-          const error = ERROR_MSGS.ARGUMENTS_LENGTH_MISMATCH(
-            getFunctionName(binding.implementationType as NewableFunction),
+          throw tooFewArgumentsError(
+            metadataReader,
+            binding.implementationType as NewableFunction,
+            childRequest,
           );
-          throw new Error(error);
         }
       }
 
