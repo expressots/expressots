@@ -541,6 +541,10 @@ export async function createTestApp<T extends IWebServer>(
       const index = activeTestApps.indexOf(started);
       if (index > -1) activeTestApps.splice(index, 1);
       await started.abandon();
+    } else {
+      // AppExpress holds back all output from its constructor to listen(). It
+      // would hold back this error too: Jest then says "1 failed" and no more.
+      (AppClass as { disableBuffering?: () => void }).disableBuffering?.();
     }
     // Restore environment on error
     process.env = originalEnv;

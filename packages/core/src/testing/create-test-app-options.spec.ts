@@ -12,10 +12,17 @@ import { Logger } from "../provider/logger/logger.provider";
 import { createTestApp, type CreateTestAppOptions } from "./index";
 
 let started = 0;
+let holdsOutput = false;
 
 /** What createTestApp() uses of AppExpress, before AppExpress had stop(). */
 class OldApp {
+  static disableBuffering(): void {
+    holdsOutput = false;
+  }
   readonly container = { Container: new Container() };
+  constructor() {
+    holdsOutput = true;
+  }
   async listen(): Promise<void> {
     started++;
   }
@@ -63,6 +70,8 @@ describe("shutdown: true for an application without stop()", () => {
       ),
     });
     expect(started).toBe(0);
+    // Or the test runner could not print the error.
+    expect(holdsOutput).toBe(false);
   });
 
   it("does not matter without the option, nor to a v5 application", async () => {
