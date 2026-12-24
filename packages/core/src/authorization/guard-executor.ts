@@ -1,4 +1,5 @@
 import { inject, injectable } from "../di/inversify.js";
+import { textOf } from "../error/problem.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import type { IGuard, GuardClass, GuardContext } from "./guard.interface.js";
 import { GuardResult } from "./guard.interface.js";
@@ -21,8 +22,13 @@ export class GuardExecutor {
    * An entry goes when the request does.
    */
   private readonly results = new WeakMap<object, Map<string, GuardResult>>();
-  /** For a cache of the application's own: a scope that is one request's alone. */
-  private readonly scopes = new WeakMap<object, string>();
+  /**
+   * For a cache of the application's own: a scope that is one request's alone,
+   * and `null` once its response closed.
+   */
+  private readonly scopes = new WeakMap<object, string | null>();
+  /** By connection: its requests whose answer waits for an earlier one's. */
+  private readonly queued = new WeakMap<object, Set<GuardContext["request"]>>();
   private requests = 0;
   /** Each guard's number, so that two of one class do not share an answer. */
   private readonly identities = new WeakMap<object, number>();
@@ -61,7 +67,7 @@ export class GuardExecutor {
           const cacheKey = guard.cacheKey
             ? guard.cacheKey(context)
             : this.defaultCacheKey(guard, context);
-          const cached = this.recall(context.request, cacheKey);
+          const cached = this.recall(context, cacheKey);
           if (cached !== null) {
             if (!cached.allowed) {
               return cached;
@@ -79,7 +85,7 @@ export class GuardExecutor {
           const cacheKey = guard.cacheKey
             ? guard.cacheKey(context)
             : this.defaultCacheKey(guard, context);
-          this.remember(context.request, cacheKey, guardResult);
+          this.remember(context, cacheKey, guardResult);
         }
 
         // Early exit on deny
@@ -99,28 +105,89 @@ export class GuardExecutor {
     return GuardResult.allow();
   }
 
-  private recall(request: object, key: string): GuardResult | null {
-    if (!(this.cache instanceof GuardCache))
-      return this.cache.get(this.scopeOf(request), key);
-    return this.results.get(request)?.get(key) ?? null;
+  private recall(context: GuardContext, key: string): GuardResult | null {
+    if (!(this.cache instanceof GuardCache)) {
+      const scope = this.scopeOf(context);
+      return scope === null ? null : this.cache.get(scope, key);
+    }
+    return this.results.get(context.request)?.get(key) ?? null;
   }
 
-  private remember(request: object, key: string, result: GuardResult): void {
+  private remember(
+    context: GuardContext,
+    key: string,
+    result: GuardResult,
+  ): void {
     if (!(this.cache instanceof GuardCache)) {
-      this.cache.set(this.scopeOf(request), key, result);
+      const scope = this.scopeOf(context);
+      if (scope !== null) this.cache.set(scope, key, result);
       return;
     }
-    const results = this.results.get(request) ?? new Map();
-    this.results.set(request, results.set(key, result));
+    const results = this.results.get(context.request) ?? new Map();
+    this.results.set(context.request, results.set(key, result));
   }
 
-  private scopeOf(request: object): string {
-    let scope = this.scopes.get(request);
-    if (scope === undefined) {
-      scope = `${PROCESS}-${++this.requests}`;
-      this.scopes.set(request, scope);
+  /**
+   * The request's scope in the application's own cache, or `null` when its
+   * response is closed: nothing would clear what is kept from then on.
+   */
+  private scopeOf({ request, response }: GuardContext): string | null {
+    const known = this.scopes.get(request);
+    if (known !== undefined) return known;
+
+    // Without a socket the answer waits for an earlier one on the connection.
+    // Before Node 24 it never closes when the caller goes away meanwhile.
+    const connection = response?.socket === null ? request.socket : undefined;
+    if (response?.closed || connection?.destroyed) {
+      this.scopes.set(request, null);
+      return null;
     }
+
+    const scope = `${PROCESS}-${++this.requests}`;
+    this.scopes.set(request, scope);
+    // A context built by hand can have no response, or one without events.
+    response?.once?.("close", () => this.forget(request));
+    if (connection) this.forgetWith(connection, request);
     return scope;
+  }
+
+  /** Forget a request when its connection closes: one listener for them all. */
+  private forgetWith(
+    connection: GuardContext["request"]["socket"],
+    request: GuardContext["request"],
+  ): void {
+    const waiting = this.queued.get(connection);
+    if (waiting) {
+      waiting.add(request);
+      return;
+    }
+    const requests = new Set([request]);
+    this.queued.set(connection, requests);
+    connection.once?.("close", () => {
+      for (const each of requests) this.forget(each);
+    });
+  }
+
+  /** Have the application's own cache clear the request's scope, once. */
+  private forget(request: GuardContext["request"]): void {
+    const scope = this.scopes.get(request);
+    if (!scope) return;
+    this.scopes.set(request, null);
+    this.queued.get(request.socket)?.delete(request);
+    try {
+      // Declared void, which an async method satisfies too.
+      const cleared = this.cache.clearScope(scope) as void | Promise<void>;
+      cleared?.then?.(undefined, (error) => this.reportUncleared(error));
+    } catch (error) {
+      this.reportUncleared(error);
+    }
+  }
+
+  private reportUncleared(error: unknown): void {
+    this.logger.error(
+      `${this.cache.constructor?.name ?? "IGuardCache"}.clearScope() failed, so the cache may keep the results of a request that ended: ${textOf(error)}`,
+      "guard-executor",
+    );
   }
 
   /**

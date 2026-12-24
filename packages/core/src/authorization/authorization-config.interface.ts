@@ -58,7 +58,8 @@ export interface AuthorizationConfig {
    * Meant to be the priority of a guard that has none. It has no effect: that
    * priority is always 100.
    *
-   * @deprecated Remove it. Set `priority` in the `@Guard()` of each guard.
+   * @deprecated Remove it. Set `priority` in the `@Guard()` of a guard you pass
+   * as a class. A guard you pass as an instance needs a `priority` property.
    */
   defaultGuardPriority?: number;
 }
