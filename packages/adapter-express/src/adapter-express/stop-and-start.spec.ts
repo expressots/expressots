@@ -39,7 +39,7 @@ class ConnectionController {
     return { ok: true };
   }
   @Get("/broken") broken(): unknown {
-    throw new Error("the password is hunter2");
+    throw new Error("no such connection");
   }
 }
 
@@ -155,11 +155,11 @@ describe("the environment of listen()", () => {
     }
   };
 
-  it("is production when NODE_ENV says so, and an error's text stays inside", async () => {
+  it("is production when NODE_ENV says so, for Express too", async () => {
     const { env, development, text } = await started("production");
     expect(env).toBe("production");
     expect(development).toBe(false);
-    expect(text).not.toContain("hunter2");
+    expect(text).not.toContain("no such connection");
   });
 
   it("is development without NODE_ENV", async () => {

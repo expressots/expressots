@@ -859,8 +859,8 @@ export class AppExpress implements Server.IWebServer {
   }
 
   /**
-   * Without `bootstrap()`, which sets it, the environment is `NODE_ENV`'s.
-   * Express would take production for development, and send stack traces.
+   * The environment for everything here and for Express: what `bootstrap()`
+   * set, or `NODE_ENV`'s for an application started another way.
    */
   private takeEnvironment(): Env.Environment {
     return (this.environment ||= (process.env.NODE_ENV || "development") as Env.Environment);
