@@ -147,12 +147,9 @@ const STAND_INS: Record<string, string> = {
 
 const compiledTo = fs.mkdtempSync(path.join(os.tmpdir(), "studio-agent-"));
 afterAll(() => fs.promises.rm(compiledTo, { recursive: true, force: true }));
-let compiled: Promise<string> | undefined;
 
 /**
- * Compile the agent and all it uses to one file, once for every test here.
- * An application that compiled and loaded it by itself took over 50 s to
- * start on a Windows machine that was busy with other tests.
+ * Compile the agent and all it uses to one file, for every application here.
  */
 async function compileAgent(): Promise<string> {
   const outfile = path.join(compiledTo, "agent.mjs");
@@ -197,12 +194,22 @@ async function compileAgent(): Promise<string> {
   return outfile;
 }
 
+// While this file loads, as the specs do that import the agent: a test's time
+// is for its messages. A Windows machine that was busy with the tests of the
+// other packages took over 50 s for this, which is half a second elsewhere.
+const compiling = Date.now();
+const stillCompiling = setInterval(
+  () => console.warn(`Still compiling the agent: ${Date.now() - compiling} ms`),
+  30_000,
+);
+const agentFile = await compileAgent().finally(() =>
+  clearInterval(stillCompiling),
+);
+
 async function startApplication(
   mode?: "failing",
   progress = new Progress(),
 ): Promise<Application> {
-  progress.step("compiling the agent");
-  const agentFile = await (compiled ??= compileAgent());
   progress.step("starting the application");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "studio-messages-"));
   const fixture = fileURLToPath(
