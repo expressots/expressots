@@ -4,17 +4,71 @@ ExpressoTS **v5 preview** (4.6): the v5 API from `@expressots/core/next`, with v
 
 ## Writing code
 
-- Import from `@expressots/core/next`; `serve` from `@expressots/micro/node`.
-- Case: what you call is camelCase (`@controller`, `@provideSingleton()`, `createModule`, `requireAuth()`); types are PascalCase with no `I` prefix; HTTP methods are `@GET`, `@POST`, `@PUT`, `@PATCH`, `@DELETE`.
+A whole route, its module and its place in the application:
+
+```ts
+// src/notices/notice.controller.ts
+import {
+    AppError,
+    POST,
+    StatusCode,
+    controller,
+    inject,
+    type Principal,
+} from "@expressots/core/next";
+import { z } from "zod";
+import { Roles } from "../auth/roles";
+import type { Account } from "../auth/token.authenticator";
+import { UserRepository } from "../users/user.repository";
+
+const Params = z.object({ userId: z.coerce.number().int() });
+const Body = z.strictObject({ text: z.string().min(1) });
+
+@controller("/notices")
+export class NoticeController {
+    private readonly users = inject(UserRepository);
+
+    @POST("/:userId", {
+        params: Params,
+        body: Body,
+        guards: [Roles.require<Account>("admin")],
+    })
+    send({
+        params,
+        body,
+        principal,
+    }: {
+        params: z.infer<typeof Params>;
+        body: z.infer<typeof Body>;
+        principal: Principal<Account>;
+    }) {
+        const user = this.users.find(params.userId);
+        if (!user) throw new AppError("No such user", StatusCode.NotFound);
+        return { to: user.name, from: principal.details.name, text: body.text };
+    }
+}
+
+// src/notices/notice.module.ts
+import { createModule } from "@expressots/core/next";
+import { NoticeController } from "./notice.controller";
+
+export const NoticeModule = createModule([NoticeController]);
+
+// src/app.ts: one import, one more module; keep the options
+// import { NoticeModule } from "./notices/notice.module";
+// export const app = createApp([AppModule, UserModule, AuditModule, NoticeModule], {
+```
+
+- `serve` is from `@expressots/micro/node`.
+- Case: what you call is camelCase; types are PascalCase with no `I` prefix; HTTP methods are `@GET`, `@POST`, `@PUT`, `@PATCH`, `@DELETE`.
 - Layout: a feature folder with `x.controller.ts`, `verb-x.usecase.ts`, `x.dto.ts`, `x.entity.ts`, `x.repository.ts`, `x.module.ts`; infrastructure in `src/providers/x.provider.ts`.
-- A use case, repository or provider is `@provideSingleton()` (one per application) unless it keeps per-request state (`@provide()`). No module lists it. Get dependencies with `inject(Class)` in a field. Values use a typed token, `token<string>("NAME")`, listed in a module: `{ provide: NAME, useValue }`.
-- A module: `export const XModule = createModule([XController, XHandler])`, added to `createApp([...])` in `src/app.ts`.
-- A route: `@GET("/:id", { params, query, body, headers, status, guards, interceptors, public })`. Schemas are zod. The handler takes one object, `{ body, params, query, headers, cookies, principal, request, env }`, and returns the response: a value as JSON, a string as plain text (HTML takes a `Response`), or a `Response`. `status` holds for all but a `Response`; without it: 200, or 204 when nothing is returned. With `status: 204` (205, 304) a returned value is dropped.
+- A use case, repository or provider is `@provideSingleton()` (one per application) unless it keeps per-request state (`@provide()`). No module lists it. Values use a typed token, `token<string>("NAME")`, listed in a module: `{ provide: NAME, useValue }`.
+- A route's options: `{ params, query, body, headers, status, guards, interceptors, public }`. The handler takes one object, `{ body, params, query, headers, cookies, principal, request, env }`, and returns the response: a value as JSON, a string as plain text (HTML takes a `Response`), or a `Response`. `status` holds for all but a `Response`; without it: 200, or 204 when nothing is returned. With `status: 204` (205, 304) a returned value is dropped.
 - Upload: `@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, checked by `body: z.object({ avatar: z.file() })`. Without it a body over 1 MiB is a 413.
 - Set a cookie: `return Response.json(data, { headers: { "set-cookie": cookie("theme", "dark", { maxAge: 86400 }) } })`, `cookie` from `@expressots/core/next`, seconds; two: `headers: [["set-cookie", a], ["set-cookie", b]]`; remove: `cookie("theme", "", { maxAge: 0 })`. Not signed: for a session, send only a random id and keep the rest on the server.
-- Errors: `throw new AppError(message, StatusCode.NotFound)`.
 - **Every route needs a caller** (`guards: [requireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
-- To read `principal`, the route names a guard: `guards: [requireAuth<Account>()]` or `Roles.require<Account>("admin")`. Without one it does not compile.
+- Who is calling: `authenticate` in `src/app.ts` takes a class, or an arrow function `(request, env) => ({ details, roles })` when it needs no `inject()`; `undefined` is a 401.
+- To read `principal`, the route names a guard, as above; for any caller, `requireAuth<Account>()`. Without one it does not compile.
 - CORS and security headers: `createApp(..., { middleware: [cors({ origin: "https://app.example.com" }), secureHeaders()] })`, both from `@expressots/micro/middleware`. Not on a route: a preflight matches none. Options have the names of the `cors` package and helmet; `origin` is required, HSTS and CSP are off until given a value.
 - Access log: `requestLog()`, same import, first in `middleware`. In production it, errors and the start are one line of JSON each; there is no logger to inject.
 - Rate limit: on sign-in routes only, `@POST("/sign-in", { public: true, middleware: [rateLimit()] })`, from `@expressots/micro/node`: 100 requests a minute per client, then 429. Behind a proxy, `serve(app, { port, trustProxy: 1 })` (how many proxies), or all clients share one limit. `clientAddress(request)`, same import, is the caller's IP.

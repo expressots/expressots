@@ -325,7 +325,7 @@ describe("v5 guards and the principal", () => {
     expect(error).toBeInstanceOf(FrameworkError);
     expect((error as FrameworkError).code).toBe("EXP1007");
     expect((error as Error).message.split("\n")[0]).toBe(
-      "GET /users/me has guards, but createApp() was given no authenticate.",
+      "GET /users/me has guards, but createApp() has no authenticate it can use.",
     );
   });
 
