@@ -236,6 +236,8 @@ An application with `start()` and `stop()` methods is started before the server 
 
 On SIGTERM and SIGINT, `serve()` stops accepting requests, finishes those in progress and their `waitUntil()` work for up to 10 seconds, runs `stop()`, for up to as long again, and ends the process: with status 0, or 1 when something was cut off or failed. `serve(app, { shutdown: { timeout: 20_000 } })` changes the time; keep twice the timeout below what your platform waits before it kills the process (30 seconds on Kubernetes, 10 for `docker stop`). `serve(app, { shutdown: false })` leaves signals to you. Windows has no SIGTERM: there only Ctrl+C runs this.
 
+In a check run (`expressots check`, or `EXPRESSOTS_CHECK=1`) `serve()` starts nothing and opens no port: it says so and returns a server that does not listen, so `server.address()` is `null`. A v4 application is checked where `main.ts` calls its `getRequestListener()`; one started only under a condition is checked only when the condition holds.
+
 **`serve()` on Bun and Deno:** the behaviour and middleware suites, and `serve()`'s own (bodies, streaming, limits, `fallback`, signals), run on Bun 1.5.0 and Deno 2.9.9 through their `node:http`.
 
 `toNodeHandler(app)` gives a `node:http` request listener for a server you create yourself. Request and response bodies stream in both directions, and a request's `signal` aborts when the client goes away.

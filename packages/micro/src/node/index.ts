@@ -19,6 +19,7 @@ import { Readable } from "node:stream";
 import { CLIENT_ADDRESS, DIRECT, ENVIRONMENT, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
 import { environmentOf, log, requestFields } from "../log.js";
 import type { FetchHandler } from "../micro.js";
+import { isCheckRun, logCheckRun } from "./check-run.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
 import { handOver, lazyBody, stopperOf, type Fallback, type StopFallback } from "./fallback.js";
 import {
@@ -394,6 +395,9 @@ function standardHandler<TEnv>(
  *
  * In production it logs one line of JSON when it listens, when it has
  * stopped, and when it cannot start.
+ *
+ * In a check run (`EXPRESSOTS_CHECK=1`, which `expressots check` sets) it starts
+ * nothing and opens no port: it returns the server without listening.
  * @throws FrameworkError EXP4001 when another process has the port.
  * @returns The listening server, once it listens.
  * @public API
@@ -432,6 +436,14 @@ async function listen<TEnv>(
   const lifecycle = typeof app === "object" ? app : undefined;
   checkShutdown(options.shutdown);
   addressReader(options.trustProxy); // a setting it refuses stops the start here
+  if (isCheckRun()) {
+    // The wiring is checked: createApp() did that. bootstrap() is no part of a
+    // check. The server is given closed, not an error and no exit: what called
+    // serve() may start the v4 application next, or be the CLI's loader, and
+    // either has yet to report. Nothing is open, so the process ends by itself.
+    logCheckRun(environment);
+    return createServer();
+  }
   // First, so an application that cannot start opens nothing: no agent, no port.
   await lifecycle?.start?.();
   const stopApp = async (): Promise<boolean> => {
