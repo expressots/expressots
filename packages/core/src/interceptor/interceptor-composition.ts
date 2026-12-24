@@ -22,10 +22,9 @@ import type {
  * @Get("/api/data")
  * @UseInterceptors(
  *   pipeInterceptors(
- *     ValidationInterceptor,
- *     TransformInterceptor,
- *     CacheInterceptor,
- *     LoggingInterceptor
+ *     LoggingInterceptor,
+ *     HeadersInterceptor,
+ *     AuditInterceptor
  *   )
  * )
  * getData() {}
@@ -35,9 +34,8 @@ import type {
  * ```typescript
  * // Reusable interceptor pipeline
  * const apiPipeline = pipeInterceptors(
- *   ValidationInterceptor,
- *   TransformInterceptor,
- *   LoggingInterceptor
+ *   LoggingInterceptor,
+ *   HeadersInterceptor
  * );
  *
  * @Get("/users")
@@ -70,7 +68,7 @@ export function pipeInterceptors(
 }
 
 /**
- * Combine multiple interceptors with all-must-pass semantics.
+ * Group interceptors that are all required.
  *
  * @layer public
  * @audience application-developers
@@ -78,18 +76,18 @@ export function pipeInterceptors(
  * @difficulty beginner
  *
  * @summary Quick Start
- * Use `combineInterceptors()` to group interceptors that all must complete successfully.
- * Semantically indicates that all interceptors are required.
+ * Does the same as `pipeInterceptors()`: they run one after the other, by
+ * priority, and one that throws ends the request with its error. The name says
+ * that all of them are required.
  *
  * @example
  * ```typescript
- * // All interceptors must pass
+ * // Each of them can refuse the request by throwing
  * @Post("/secure")
  * @UseInterceptors(
  *   combineInterceptors(
- *     AuthInterceptor,
- *     RateLimitInterceptor,
- *     ValidationInterceptor
+ *     CsrfInterceptor,
+ *     RateLimitInterceptor
  *   )
  * )
  * secureEndpoint() {}
@@ -97,15 +95,14 @@ export function pipeInterceptors(
  *
  * @example
  * ```typescript
- * // Reusable security interceptor group
- * const securityInterceptors = combineInterceptors(
- *   AuthInterceptor,
- *   RateLimitInterceptor,
- *   CSRFInterceptor
+ * // Reusable interceptor group
+ * const writeInterceptors = combineInterceptors(
+ *   CsrfInterceptor,
+ *   RateLimitInterceptor
  * );
  *
  * @Post("/api")
- * @UseInterceptors(securityInterceptors)
+ * @UseInterceptors(writeInterceptors)
  * handleApi() {}
  * ```
  *
@@ -119,10 +116,7 @@ export function pipeInterceptors(
  * - Returns a marker object identified by `__isComposed: true`
  * - InterceptorExecutor flattens composed interceptors
  * - All interceptors are executed in pipeline order
- * - `mode: "combine"` indicates all-must-pass semantics
- *
- * **Note**: Functionally identical to `pipeInterceptors()` but semantically
- * indicates that ALL interceptors are required (similar to AND logic).
+ * - `mode: "combine"` is not read: they run as with `pipeInterceptors()`
  *
  * @public API
  */

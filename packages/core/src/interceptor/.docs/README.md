@@ -28,13 +28,6 @@ This directory contains multi-layered documentation for both framework users and
   - Context management
   - Extension points
 
-### Examples
-
-- **[Basic Interceptor](./examples/basic-interceptor.example.ts)** - Simple logging interceptor
-- **[Conditional Interceptor](./examples/conditional-interceptor.example.ts)** - Conditional execution
-- **[Composed Interceptor](./examples/composed-interceptor.example.ts)** - Multiple interceptors
-- **[Performance Interceptor](./examples/performance-interceptor.example.ts)** - Performance monitoring
-
 ---
 
 ## 🚀 Quick Navigation
@@ -46,7 +39,7 @@ This directory contains multi-layered documentation for both framework users and
 - **Create conditional interceptors** → [Public API - Conditional Interceptors](./interceptor-public-api.md#conditional-interceptors)
 - **Compose interceptors** → [Public API - Interceptor Composition](./interceptor-public-api.md#interceptor-composition)
 - **Understand how it works** → [Architecture Guide](./architecture.md)
-- **See code examples** → [Examples Directory](./examples/)
+- **Know what an interceptor can change** → [Public API - What an Interceptor Can Do](./interceptor-public-api.md#what-an-interceptor-can-do)
 
 ---
 
@@ -69,8 +62,7 @@ When updating documentation:
 
 1. **Public API changes** → Update `interceptor-public-api.md`
 2. **Implementation changes** → Update `architecture.md`
-3. **New patterns** → Add example to `examples/`
-4. **Complex flows** → Add diagram to `diagrams/`
+3. **Behaviour changes** → Also update the comments on `CallHandler` and `IInterceptor`; `interceptor-behaviour.spec.ts` in adapter-express checks what they say
 
 ---
 
@@ -85,7 +77,8 @@ When updating documentation:
 ## 💡 Key Concepts
 
 - **AOP Pattern**: Aspect-Oriented Programming for cross-cutting concerns
-- **Pipeline Execution**: Interceptors wrap each other in a pipeline
+- **Pipeline Execution**: Interceptors wrap each other in a pipeline, and run before the route's guards
+- **The Route Answers**: The handler's value is sent by the route, and its errors go to the exception filters
 - **Execution Context**: Access to request, response, and container
 - **Priority System**: Control execution order with priorities
 - **Conditional Execution**: Run interceptors conditionally
@@ -97,10 +90,7 @@ When updating documentation:
 
 - ✅ Public API - Complete
 - ✅ Architecture - Complete
-- ✅ Examples - 4 patterns covered
-- ⏳ Diagrams - Pending
 
 ---
 
-**Last Updated**: 2024-12-27
-
+**Last Updated**: 2026-12-24

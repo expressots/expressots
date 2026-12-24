@@ -13,7 +13,12 @@ export class TimingInterceptor implements IInterceptor {
 
     static lastTimingMs: number | null = null;
 
-    async intercept<T>(context: ExecutionContext, next: CallHandler<T>): Promise<T> {
+    async intercept<T>(
+        context: ExecutionContext,
+        next: CallHandler<T>,
+    ): Promise<T> {
+        // Measures the handler only on a route without a guard. For any route,
+        // measure until the response's "finish" event.
         const start = Date.now();
         const result = await next.handle();
         const timingMs = Date.now() - start;
