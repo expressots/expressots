@@ -96,7 +96,9 @@ export interface ReplayResultPayload {
     statusCode: number;
     statusMessage: string;
     headers: Record<string, string>;
-    body: unknown;
+    body?: unknown;
+    /** Why the body is absent: `leftOutText()` says it. */
+    bodyLeftOut?: string;
     duration?: number;
   };
   error?: string;

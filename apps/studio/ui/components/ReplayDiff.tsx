@@ -4,7 +4,8 @@
  *   - Top-line: status + duration with delta badges
  *   - Headers: per-header added/removed/changed
  *   - Body: JSON-aware change list when both are JSON; raw side-by-side
- *           otherwise.
+ *           otherwise. A body that was left out is not compared; its
+ *           reason stands there instead.
  */
 
 import { useMemo, useState } from "react";
@@ -22,22 +23,30 @@ import {
 } from "lucide-react";
 import { cn, formatDuration } from "../lib/utils";
 import { diffJson, diffHeaders, type Change } from "../lib/diff-objects";
+import { leftOutText } from "../lib/resend";
+import type { RecordedResponse, ReplayResultPayload } from "../types";
+
+interface ComparedResponse {
+  statusCode: number;
+  statusMessage?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+  /** Why the body is absent. It is then not compared: nothing is known of it. */
+  bodyLeftOut?: string;
+  duration: number;
+}
 
 export interface ReplayDiffPayload {
-  original: {
-    statusCode: number;
-    statusMessage?: string;
-    headers?: Record<string, string>;
-    body?: unknown;
-    duration: number;
-  };
-  replay: {
-    statusCode: number;
-    statusMessage?: string;
-    headers?: Record<string, string>;
-    body?: unknown;
-    duration: number;
-  };
+  original: ComparedResponse;
+  replay: ComparedResponse;
+}
+
+/** What is compared of a recorded response and of a replay of its request. */
+export function replayDiffPayload(
+  original: RecordedResponse,
+  replay: NonNullable<ReplayResultPayload["replay"]>,
+): ReplayDiffPayload {
+  return { original, replay: { ...replay, duration: replay.duration ?? 0 } };
 }
 
 export function ReplayDiff({ payload }: { payload: ReplayDiffPayload }) {
@@ -46,9 +55,19 @@ export function ReplayDiff({ payload }: { payload: ReplayDiffPayload }) {
     [payload.original.headers, payload.replay.headers],
   );
 
-  const bodyDiff = useMemo(() => {
-    return diffJson(payload.original.body, payload.replay.body);
-  }, [payload.original.body, payload.replay.body]);
+  const leftOut = (["original", "replay"] as const).flatMap((side) => {
+    const reason = payload[side].bodyLeftOut;
+    return reason ? [{ side, text: leftOutText(reason) }] : [];
+  });
+  const compared = leftOut.length === 0;
+  // `undefined` while a body was left out: there is nothing to compare.
+  const bodyDiff = useMemo(
+    () =>
+      compared
+        ? diffJson(payload.original.body, payload.replay.body)
+        : undefined,
+    [compared, payload.original.body, payload.replay.body],
+  );
 
   const sameStatus = payload.original.statusCode === payload.replay.statusCode;
   const durationDeltaPct =
@@ -98,12 +117,14 @@ export function ReplayDiff({ payload }: { payload: ReplayDiffPayload }) {
           }
         />
         <Pill
-          kind={bodyDiff.identical ? "success" : "warn"}
+          kind={!bodyDiff ? "neutral" : bodyDiff.identical ? "success" : "warn"}
           icon={FileText}
           label={
-            bodyDiff.identical
-              ? "Body identical"
-              : `Body: +${bodyDiff.added} −${bodyDiff.removed} ~${bodyDiff.changed}`
+            !bodyDiff
+              ? "Body not compared"
+              : bodyDiff.identical
+                ? "Body identical"
+                : `Body: +${bodyDiff.added} −${bodyDiff.removed} ~${bodyDiff.changed}`
           }
         />
         <Pill
@@ -156,7 +177,16 @@ export function ReplayDiff({ payload }: { payload: ReplayDiffPayload }) {
       )}
 
       {/* Body diff */}
-      {!bodyDiff.identical && bodyDiff.changes.length > 0 && (
+      {!bodyDiff && (
+        <CollapsibleSection title="Response body" defaultOpen>
+          {leftOut.map(({ side, text }) => (
+            <p key={side} className="text-sm text-gray-500">
+              {side === "original" ? "Original" : "Replay"}: {text}
+            </p>
+          ))}
+        </CollapsibleSection>
+      )}
+      {bodyDiff && !bodyDiff.identical && bodyDiff.changes.length > 0 && (
         <CollapsibleSection title="Response body diff" defaultOpen>
           <BodyDiff changes={bodyDiff.changes} />
         </CollapsibleSection>
@@ -164,7 +194,7 @@ export function ReplayDiff({ payload }: { payload: ReplayDiffPayload }) {
 
       {/* If diff produced no changes but bodies differ in raw form (e.g. when
           one is a string and the other isn't JSON), surface a side-by-side. */}
-      {bodyDiff.identical && !sameStatus && (
+      {bodyDiff?.identical && !sameStatus && (
         <p className="text-xs text-gray-500">
           Bodies are identical — the status code is the only difference between
           the recorded and replayed response.

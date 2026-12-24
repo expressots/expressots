@@ -12,7 +12,11 @@ import {
 } from "../lib/utils";
 import { useAppStore } from "../stores/app-store";
 import { useSocket } from "../contexts/socket-context";
-import { ReplayDiff, type ReplayDiffPayload } from "./ReplayDiff";
+import {
+  ReplayDiff,
+  replayDiffPayload,
+  type ReplayDiffPayload,
+} from "./ReplayDiff";
 import type { RecordedExchange } from "../types";
 
 interface ReplayDisplay {
@@ -65,22 +69,7 @@ export function ReplayView() {
         success: replayResult.success,
         diff:
           replayResult.success && r && original
-            ? {
-                original: {
-                  statusCode: original.response.statusCode,
-                  statusMessage: original.response.statusMessage,
-                  headers: original.response.headers,
-                  body: original.response.body,
-                  duration: original.response.duration,
-                },
-                replay: {
-                  statusCode: r.statusCode,
-                  statusMessage: r.statusMessage,
-                  headers: r.headers,
-                  body: r.body,
-                  duration: r.duration ?? 0,
-                },
-              }
+            ? replayDiffPayload(original.response, r)
             : undefined,
         error: replayResult.error,
       });
