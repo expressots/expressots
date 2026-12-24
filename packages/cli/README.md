@@ -77,8 +77,9 @@ application to find those.
 warnings that have a code, such as `EXP3001` for `@validatedBody()` without a
 schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
-and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. In a v4 project this needs
-`@expressots/core` 4.6 or later.
+and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4013`, about
+what a v4 application runs without or shares, are always listed. In a v4 project
+this needs `@expressots/core` 4.6 or later.
 
 ### Checking a v5 preview project
 
@@ -136,6 +137,10 @@ name, `/create`.) It is taken when another controller answers the same method on
 same path. The new one then gets the folders and its own name, and says so:
 `g s user/find get` is `GET /user/find`. A controller whose routes cannot be read, or
 that has none yet, takes its whole prefix.
+
+With `opinionated: false`, `g s` and `g c` write the route of the method you give,
+`@Post("/")` with an `execute()` that returns `"Ok"`; the use case and the DTO stay
+apart. Without a method the controller is an empty class.
 
 A v5 route always has both, `/user/create`. One that the project answers already, with
 the same method, is refused, since the application would not start (`EXP1009`).

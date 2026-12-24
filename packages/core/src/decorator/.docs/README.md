@@ -28,7 +28,7 @@ This directory contains multi-layered documentation for both framework users and
 ### Examples
 
 - **[Basic Provide](./examples/basic-provide.example.ts)** - Simple service registration
-- **[Custom Scope](./examples/custom-scope.example.ts)** - Tenant-scoped service
+- **[Custom Scope](./examples/custom-scope.example.ts)** - Service for several tenants
 
 ---
 
@@ -37,7 +37,7 @@ This directory contains multi-layered documentation for both framework users and
 **I want to...**
 
 - **Register a service** → [Public API - Quick Start](./decorator-public-api.md#quick-start)
-- **Use custom scope** → [Public API - Custom Scope](./decorator-public-api.md#level-3-custom-scope)
+- **Serve several tenants** → [Public API - Data of One Tenant](./decorator-public-api.md#level-3-data-of-one-tenant)
 - **Understand how it works** → [Architecture Guide](./architecture.md)
 - **See code examples** → [Examples Directory](./examples/)
 
@@ -81,4 +81,3 @@ When updating documentation:
 ---
 
 **Last Updated**: 2024-12-27
-
