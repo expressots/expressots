@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { Application, Request, Response } from "express";
 import type { IRenderService } from "../render-interface.js";
 import { Logger } from "../../provider/logger/logger.provider.js";
