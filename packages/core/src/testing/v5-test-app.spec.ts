@@ -496,6 +496,36 @@ describe("the providers of a v5 test application", () => {
     await other.request.get("/api/users/0").expectStatus(404).execute();
   });
 
+  it("asks a plain authenticate function, or the mock given for it", async () => {
+    const byKey = (request: Request): Identity | undefined =>
+      request.headers.get("x-key") === "good" ? { details: {} } : undefined;
+    const keyed = createApp([createModule([UserController, SentHandler])], {
+      authenticate: byKey,
+      overrides: [{ provide: GREETING, useValue: "overridden" }],
+    });
+    const test = await createTestApp(keyed);
+    await test.request
+      .get("/users")
+      .expectBody({ greeting: "overridden" })
+      .execute();
+    await test.request.get("/users/mine").expectStatus(401).execute();
+    await test.request
+      .get("/users/mine")
+      .set("x-key", "good")
+      .expectStatus(200)
+      .execute();
+    const mocked = await createTestApp(keyed, {
+      mockProviders: [
+        {
+          provide: byKey as never,
+          useValue: { authenticate: () => ({ details: {} }) },
+        },
+      ],
+    });
+    await mocked.request.get("/users/mine").expectStatus(200).execute();
+    await test.request.get("/users/mine").expectStatus(401).execute();
+  });
+
   it.each([
     [
       "overrideProvider",

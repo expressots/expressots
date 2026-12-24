@@ -28,8 +28,9 @@ export interface Principal<T = unknown> {
 }
 
 /**
- * Says who is calling. Named in `createApp(..., { authenticate })`; the
- * container creates it, so it can `inject()`.
+ * Says who is calling, as a class. Named in `createApp(..., { authenticate })`;
+ * the container creates it, so it can `inject()`. Where neither that nor a
+ * `scheme` is needed, `authenticate` takes a plain function instead.
  * @public API
  */
 export interface Authenticator<T = unknown> {

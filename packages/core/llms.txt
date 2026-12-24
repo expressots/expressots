@@ -142,6 +142,14 @@ variable counts as missing. The schema must be synchronous. On Workers pass the
 bindings second: `defineEnv(schema, env)`, with `env` from `cloudflare:workers`.
 To inject it: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`.
 
+## v5 preview: who is calling
+
+`createApp(modules, { guards: [requireAuth()], authenticate: (request, env) => {
+const user = USERS.get(request.headers.get("x-api-key") ?? ""); return user && {
+details: user, roles: user.roles }; } })`. `undefined` is no caller: 401. Use an
+arrow function. To `inject()` a provider or set a `scheme` other than `Bearer`,
+pass a `@provideSingleton()` class with the same `authenticate` method.
+
 ## v5 preview: uploads and cookies
 
 `@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })` replaces the application's

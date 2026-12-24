@@ -94,6 +94,24 @@ export const ENV = token<typeof env>("ENV");
 - **In a class,** list `{ provide: ENV, useValue: env }` in a module and write `inject(ENV)`. A test replaces it: `createTestApp(app, { mockProviders: [{ provide: ENV, useValue }] })`.
 - **On Workers,** pass the bindings: `import { env as bindings } from "cloudflare:workers"`, then `defineEnv(schema, bindings)`.
 
+## Who Is Calling (v5 preview)
+
+`authenticate` says who is calling, on routes with guards. It is a function that gives the caller, or `undefined` for none, at once or as a promise:
+
+```typescript
+export const app = createApp([UserModule], {
+  guards: [requireAuth()], // every route, unless it is marked `public: true`
+  authenticate: (request, env) => {
+    const user = USERS.get(request.headers.get("x-api-key") ?? "");
+    return user && { details: user, roles: user.roles };
+  },
+});
+```
+
+- **No caller is a 401** that names the scheme `Bearer`.
+- **Write a class instead** to `inject()` a provider or to name another scheme: `@provideSingleton() class KeyAuth implements Authenticator`, with the same `authenticate(request, env)` and, if needed, `readonly scheme = "ApiKey"`; then `authenticate: KeyAuth`. `inject()` in the function is a 500 at the first guarded request (`EXP1005`).
+- **Write an arrow function.** A `function` that has no parameter or says `this` may be a class compiled to ES5, so it stops the start (`EXP1007`) if a route has guards.
+
 ## The Application as Data (v5 preview)
 
 `app.describe()` gives a v5 application as data. `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from `@expressots/core/next`, adds the JSON Schema of each route's `body`, `params`, `query` and `headers`: what the route accepts, from the schema's own Standard JSON Schema support (zod 4.6 has it). `"x-incomplete"` marks what JSON Schema cannot say. A bundle carries the converter only if it imports it. It holds the values written in the schemas, defaults included, so do not serve it if one of them is a secret. `expressots openapi` writes an OpenAPI 3.1 document from it.
