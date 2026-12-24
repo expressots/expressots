@@ -84,8 +84,8 @@ function pathTo(from: Resolution, name: string): Array<string> {
  * Builds and keeps an application's instances. (Its members are described
  * here because an unminified bundle ships comments inside a class.)
  *
- * - `created`: application-scoped instances in the order they were made,
- *   dependencies first.
+ * - `singletons`: application-scoped instances by token, in the order they
+ *   were made, dependencies first.
  * - `edges`: who needs whom, by name.
  * - `provided`: providers no module lists, found by `@provide()` when first
  *   injected.
@@ -97,8 +97,7 @@ function pathTo(from: Resolution, name: string): Array<string> {
  */
 export class Container {
   readonly records = new Map<Token, ProviderRecord>();
-  private readonly singletons = new Map<Token, unknown>();
-  readonly created: Array<unknown> = [];
+  readonly singletons = new Map<Token, unknown>();
   readonly edges = new Map<string, { from: string; to: string }>();
   readonly provided: Array<ProviderRecord> = [];
 
@@ -203,7 +202,6 @@ export class Container {
       }
     }
     kept?.set(token, instance);
-    if (lasting) this.created.push(instance);
     return instance;
   }
 }
