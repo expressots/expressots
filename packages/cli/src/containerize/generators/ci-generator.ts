@@ -15,12 +15,18 @@ import {
 	type EndToEnd,
 } from "../../cicd/end-to-end";
 import { circleCiNodeImage, image } from "../../cicd/images";
+import { githubImageScan } from "../../cicd/image-scan";
 import {
-	findTestJob,
+	findProjectChecks,
+	INFORMATIVE,
+	printProjectChecks,
+	type ProjectChecks,
+} from "../../cicd/project-checks";
+import {
 	jenkinsCredentials,
 	printUnread,
 	TEST_VALUES,
-	testStep,
+	testSteps,
 	type TestJob,
 } from "../../cicd/test-job";
 import {
@@ -76,8 +82,8 @@ const PLATFORMS: Record<
 		file: string;
 		content: (
 			options: GeneratorOptions,
+			checks: ProjectChecks,
 			analysis?: ProjectAnalysis,
-			test?: TestJob,
 		) => string;
 	}
 > = {
@@ -120,7 +126,10 @@ export async function generateCIConfig(
 			? (Object.keys(PLATFORMS) as Array<keyof typeof PLATFORMS>)
 			: [platform];
 	const files: Array<WrittenFile> = [];
-	const test = findTestJob(analysis);
+	const checks = findProjectChecks(analysis?.packageManager ?? "npm", {
+		coverage: true,
+		analysis,
+	});
 	for (const each of targets) {
 		if (each !== "github") {
 			printSinglePipelinePlatformWarning(each);
@@ -134,7 +143,7 @@ export async function generateCIConfig(
 		const { file, content } = PLATFORMS[each];
 		const written = await writeProjectFile(
 			file,
-			() => content(options, analysis, test),
+			() => content(options, checks, analysis),
 			{
 				force: options.force,
 				uses: [deployedDockerfile(options.environment)],
@@ -149,8 +158,10 @@ export async function generateCIConfig(
 		)
 			printEndToEnd(findEndToEnd(analysis));
 	}
-	if (test && files.some(({ result }) => result !== "kept"))
-		printTestJob(test);
+	if (files.some(({ result }) => result !== "kept")) {
+		printProjectChecks(checks, true, "containerize");
+		if (checks.job) printTestJob(checks.job);
+	}
 	return files;
 }
 
@@ -182,6 +193,9 @@ function printEndToEnd(e2e: EndToEnd | undefined): void {
 			`Secrets of the end-to-end job, which the application requires: ${e2e.variables.join(", ")}`,
 		);
 	}
+	printBullet(
+		"The end-to-end job does not run for a pull request: one from a fork gets no secrets, and none pushes an image.",
+	);
 }
 
 /** Say what the test job needs. */
@@ -198,8 +212,8 @@ function printTestJob({ variables, unread }: TestJob): void {
 
 function generateGitHubActionsWorkflow(
 	options: GeneratorOptions,
+	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
-	test?: TestJob,
 ): string {
 	const includeSecurityScans = scansSecurity(options);
 	const e2e =
@@ -232,8 +246,16 @@ env:
 jobs:
 `;
 
+	const format = checks.format
+		? `
+      - name: Check formatting
+        run: ${checks.format}
+`
+		: "";
+
 	// Lint Job
-	workflow += `  lint:
+	if (checks.lint) {
+		workflow += `  lint:
     name: Code Quality
     runs-on: ubuntu-latest
     
@@ -251,19 +273,16 @@ jobs:
         run: ${getInstallCommand(packageManager)}
 
       - name: Run linter
-        run: ${packageManager} run lint
-
-      - name: Check formatting
-        run: ${packageManager} run format -- --check || echo "No format script found"
-        continue-on-error: true
-
+        run: ${checks.lint}
+${format}
 `;
+	}
+	const afterLint = checks.lint ? "\n    needs: lint" : "";
 
 	// Test Job
 	workflow += `  test:
     name: Unit Tests
-    runs-on: ubuntu-latest
-    needs: lint
+    runs-on: ubuntu-latest${afterLint}
     
     steps:
       - name: Checkout code
@@ -277,13 +296,11 @@ jobs:
 
       - name: Install dependencies
         run: ${getInstallCommand(packageManager)}
-
-      - name: Run unit tests
-        ${testStep.github(test, `${packageManager} run test`)}
-      - name: Generate coverage report
-        run: ${packageManager} run coverage || echo "No coverage script"
-        continue-on-error: true
-
+${checks.lint ? "" : format}
+${testSteps.github(checks.tests, { plain: "Run unit tests", blank: "\n" })}
+${
+	checks.coverage
+		? `      # Without the upload the pipeline goes on.
       - name: Upload coverage to Codecov
         uses: ${action("codecov/codecov-action")}
         with:
@@ -292,19 +309,24 @@ jobs:
           fail_ci_if_error: false
         continue-on-error: true
 
-`;
+`
+		: ""
+}`;
 
 	// Security Scan Job
 	if (includeSecurityScans) {
 		workflow += `  security:
     name: Security Scans
-    runs-on: ubuntu-latest
-    needs: lint
+    runs-on: ubuntu-latest${afterLint}
+    permissions:
+      contents: read
+      security-events: write
     
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # ${INFORMATIVE}
       - name: Run Trivy vulnerability scanner
         uses: ${action("aquasecurity/trivy-action")}
         with:
@@ -314,12 +336,15 @@ jobs:
           output: 'trivy-results.sarif'
         continue-on-error: true
 
+      # A private repository needs GitHub Advanced Security for this. Without
+      # the upload the pipeline goes on.
       - name: Upload Trivy results to GitHub Security
         uses: ${action("github/codeql-action/upload-sarif")}
         with:
           sarif_file: 'trivy-results.sarif'
         continue-on-error: true
 
+      # ${INFORMATIVE}
       - name: Run Snyk security scan
         uses: ${action("snyk/actions/node")}
         env:
@@ -373,6 +398,7 @@ ${
             type=sha,prefix={{branch}}-
 
       - name: Build and push Docker image
+        id: build
         uses: ${action("docker/build-push-action")}
         with:
           context: .
@@ -387,15 +413,10 @@ ${
 
 ${
 	includeSecurityScans
-		? `      - name: Scan Docker image for vulnerabilities
-        uses: ${action("aquasecurity/trivy-action")}
-        with:
-          image-ref: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}:latest
-          format: 'table'
-          exit-code: '0'
-        continue-on-error: true
-
-`
+		? // A pull request pushes no image.
+			githubImageScan("github.event_name != 'pull_request'")
+				.map((step) => `${step}\n`)
+				.join("")
 		: ""
 }`;
 
@@ -419,7 +440,9 @@ ${
 				].join(" "),
 			}),
 		];
-		workflow += `  e2e:
+		workflow += `  # Not for a pull request: one from a fork gets no secrets, which this job
+  # needs, and none pushes the image that it starts.
+  e2e:
     name: End-to-End Tests
     runs-on: ubuntu-latest
     needs: build
@@ -492,8 +515,8 @@ ${e2e.variables.map((name) => `          ${name}: \${{ secrets.${name} }}\n`).jo
 
 function generateGitLabCIConfig(
 	options: GeneratorOptions,
+	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
-	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -508,8 +531,7 @@ variables:
   DOCKER_IMAGE: expressots-app
   DOCKER_DRIVER: overlay2
 
-stages:
-  - lint
+stages:${checks.lint ? "\n  - lint" : ""}
   - test
   - security
   - build
@@ -520,30 +542,37 @@ cache:
     - node_modules/
     - .${packageManager}/
 
-# Lint Job
+${
+	checks.lint
+		? `# Lint Job
 lint:
   stage: lint
   script:
     - ${getInstallCommand(packageManager)}
-    - ${packageManager} run lint
+    - ${checks.lint}
   rules:
     - if: $CI_MERGE_REQUEST_ID
     - if: $CI_COMMIT_BRANCH
 
-# Test Job
+`
+		: ""
+}# Test Job
 test:
   stage: test
   script:
     - ${getInstallCommand(packageManager)}
-    - ${testStep.list("gitlab", test, `${packageManager} run test`)}
-    - ${packageManager} run coverage || true
-  coverage: '/Statements\\s*:\\s*(\\d+\\.\\d+)%/'
+    - ${testSteps.list("gitlab", checks.tests)}
+${
+	checks.coverage
+		? `  coverage: '/All files[^|]*\\|[^|]*\\s+([\\d\\.]+)/'
   artifacts:
     reports:
       coverage_report:
         coverage_format: cobertura
         path: coverage/cobertura-coverage.xml
-  rules:
+`
+		: ""
+}  rules:
     - if: $CI_MERGE_REQUEST_ID
     - if: $CI_COMMIT_BRANCH
 
@@ -557,6 +586,7 @@ security:
     entrypoint: [""]
   script:
     - trivy fs --severity HIGH,CRITICAL .
+  # ${INFORMATIVE}
   allow_failure: true
   rules:
     - if: $CI_MERGE_REQUEST_ID
@@ -567,6 +597,7 @@ dependency-scanning:
   script:
     - ${getInstallCommand(packageManager)}
     - ${packageManager} audit --audit-level=moderate
+  # ${INFORMATIVE}
   allow_failure: true
   rules:
     - if: $CI_MERGE_REQUEST_ID
@@ -611,8 +642,8 @@ deploy:
 
 function generateCircleCIConfig(
 	options: GeneratorOptions,
+	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
-	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -632,7 +663,9 @@ executors:
       - image: ${circleCiNodeImage(nodeVersion)}
 
 jobs:
-  lint:
+${
+	checks.lint
+		? `  lint:
     executor: node-executor
     steps:
       - checkout
@@ -640,25 +673,25 @@ jobs:
           pkg-manager: ${packageManager}
       - run:
           name: Run linter
-          command: ${packageManager} run lint
+          command: ${checks.lint}
 
-  test:
+`
+		: ""
+}  test:
     executor: node-executor
     steps:
       - checkout
       - node/install-packages:
           pkg-manager: ${packageManager}
-      - run:
-          name: Run tests
-          ${testStep.circleci(test, `${packageManager} run test`)}
-      - run:
-          name: Generate coverage
-          command: ${packageManager} run coverage || true
-      - store_test_results:
+${testSteps.circleci(checks.tests)}${
+		checks.coverage
+			? `      - store_test_results:
           path: ./coverage
       - store_artifacts:
           path: ./coverage
-
+`
+			: ""
+	}
   build-and-push:
     executor: docker/docker
     steps:
@@ -688,11 +721,15 @@ workflows:
   version: 2
   build-test-deploy:
     jobs:
-      - lint
+${
+	checks.lint
+		? `      - lint
       - test:
           requires:
             - lint
-      - build-and-push:
+`
+		: "      - test\n"
+}      - build-and-push:
           requires:
             - test
           filters:
@@ -713,8 +750,8 @@ workflows:
 
 function generateJenkinsfileConfig(
 	options: GeneratorOptions,
+	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
-	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -745,33 +782,44 @@ pipeline {
             }
         }
         
-        stage('Lint') {
+${
+	checks.lint
+		? `        stage('Lint') {
             steps {
-                sh '${packageManager} run lint'
+                sh '${checks.lint}'
             }
         }
         
-        stage('Test') {
-${jenkinsCredentials(test?.variables)}            steps {
-                sh '${test?.known ?? ""}${packageManager} run test'
-                sh '${packageManager} run coverage || true'
-            }
-            post {
+`
+		: ""
+}        stage('Test') {
+${jenkinsCredentials(checks.job?.variables)}            steps {
+${testSteps.jenkins(checks.tests)}            }
+${
+	checks.coverage
+		? `            post {
                 always {
-                    junit 'coverage/junit.xml'
+                    // A report that is missing does not stop the pipeline.
+                    junit allowEmptyResults: true, testResults: 'coverage/junit.xml'
                     publishHTML([
-                        reportDir: 'coverage',
+                        allowMissing: true,
+                        alwaysLinkToLastBuild: true,
+                        keepAll: true,
+                        reportDir: 'coverage/lcov-report',
                         reportFiles: 'index.html',
                         reportName: 'Coverage Report'
                     ])
                 }
             }
-        }
+`
+		: ""
+}        }
         
 ${
 	scansSecurity(options)
 		? `        stage('Security Scan') {
             steps {
+                // ${INFORMATIVE}
                 sh '${packageManager} audit --audit-level=moderate || true'
             }
         }
@@ -836,8 +884,8 @@ ${
 
 function generateBitbucketPipelinesConfig(
 	options: GeneratorOptions,
+	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
-	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -852,25 +900,26 @@ definitions:
     npm-cache: ~/.npm
   
   steps:
-    - step: &lint
+${
+	checks.lint
+		? `    - step: &lint
         name: Lint
         caches:
           - npm-cache
         script:
           - ${getInstallCommand(packageManager)}
-          - ${packageManager} run lint
+          - ${checks.lint}
     
-    - step: &test
+`
+		: ""
+}    - step: &test
         name: Test
         caches:
           - npm-cache
         script:
           - ${getInstallCommand(packageManager)}
-          - ${testStep.list("bitbucket", test, `${packageManager} run test`)}
-          - ${packageManager} run coverage || true
-        artifacts:
-          - coverage/**
-    
+          - ${testSteps.list("bitbucket", checks.tests)}
+${checks.coverage ? "        artifacts:\n          - coverage/**\n" : ""}    
     - step: &build-docker
         name: Build and Push Docker Image
         services:
@@ -891,25 +940,21 @@ definitions:
 
 pipelines:
   default:
-    - step: *lint
-    - step: *test
+${checks.lint ? "    - step: *lint\n" : ""}    - step: *test
   
   branches:
     main:
-      - step: *lint
-      - step: *test
+${checks.lint ? "      - step: *lint\n" : ""}      - step: *test
       - step: *build-docker
       - step: *deploy
     
     develop:
-      - step: *lint
-      - step: *test
+${checks.lint ? "      - step: *lint\n" : ""}      - step: *test
       - step: *build-docker
   
   pull-requests:
     '**':
-      - step: *lint
-      - step: *test
+${checks.lint ? "      - step: *lint\n" : ""}      - step: *test
 `;
 }
 
@@ -917,8 +962,8 @@ pipelines:
 
 function generateAzureDevOpsConfig(
 	options: GeneratorOptions,
+	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
-	test?: TestJob,
 ): string {
 	const nodeVersion = analysis?.nodeVersion || "20";
 	const packageManager = analysis?.packageManager || "npm";
@@ -935,6 +980,8 @@ function generateAzureDevOpsConfig(
 	const dockerReg = "$(dockerRegistryServiceConnection)";
 	const dockerImg = "$(dockerImage)";
 	const buildId = "$(Build.BuildId)";
+
+	const afterLint = checks.lint ? "\n        dependsOn: Lint" : "";
 
 	let content = `# Azure DevOps Pipeline
 # Generated by ExpressoTS CLI
@@ -959,7 +1006,9 @@ stages:
   - stage: Build
     displayName: 'Build & Test'
     jobs:
-      - job: Lint
+${
+	checks.lint
+		? `      - job: Lint
         displayName: 'Lint Code'
         pool:
           vmImage: ${vmImage}
@@ -972,12 +1021,13 @@ stages:
           - script: ${getInstallCommand(azurePackageManager)}
             displayName: 'Install dependencies'
           
-          - script: ${azurePackageManager} run lint
+          - script: ${checks.lint}
             displayName: 'Run linter'
 
-      - job: Test
-        displayName: 'Run Tests'
-        dependsOn: Lint
+`
+		: ""
+}      - job: Test
+        displayName: 'Run Tests'${afterLint}
         pool:
           vmImage: ${vmImage}
         steps:
@@ -989,23 +1039,24 @@ stages:
           - script: ${getInstallCommand(azurePackageManager)}
             displayName: 'Install dependencies'
           
-          - ${testStep.azure(test, `${azurePackageManager} run test`)}          
-          - script: ${azurePackageManager} run coverage || true
-            displayName: 'Generate coverage'
-          
+${testSteps.azure(checks.tests)}${
+		checks.coverage
+			? `          
+          # A report that is not published does not stop the pipeline.
           - task: PublishCodeCoverageResults@1
             displayName: 'Publish code coverage'
             inputs:
               codeCoverageTool: 'Cobertura'
               summaryFileLocation: '${sysDir}/coverage/cobertura-coverage.xml'
             continueOnError: true
-
+`
+			: ""
+	}
 `;
 
 	if (includeSecurityScans) {
 		content += `      - job: Security
-        displayName: 'Security Scan'
-        dependsOn: Lint
+        displayName: 'Security Scan'${afterLint}
         pool:
           vmImage: ${vmImage}
         steps:
@@ -1017,6 +1068,7 @@ stages:
           - script: ${getInstallCommand(azurePackageManager)}
             displayName: 'Install dependencies'
           
+          # ${INFORMATIVE}
           - script: ${azurePackageManager} audit --audit-level=high || true
             displayName: 'npm audit'
 `;
@@ -1036,7 +1088,7 @@ stages:
           - script: ${getInstallCommand(azurePackageManager)}
             displayName: 'Install dependencies'
           
-          - script: ${azurePackageManager} run build
+          - script: ${getRunScriptCommand(azurePackageManager, "build")}
             displayName: 'Build application'
           
           - task: PublishBuildArtifacts@1
@@ -1116,8 +1168,3 @@ function scansSecurity(options: GeneratorOptions): boolean {
 function getInstallCommand(packageManager: string): string {
 	return getCiInstallCommand(packageManager);
 }
-
-// `getRunScriptCommand` is exposed by the shared helper module — we
-// re-export to keep call sites inside this file short. Marked as
-// "used" so eslint/tsc don't complain about the import.
-void getRunScriptCommand;

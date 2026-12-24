@@ -57,7 +57,8 @@ const containerize = (): CommandModule<CommandModuleArgs, any> => {
 			});
 
 			yargs.option("include-ci", {
-				describe: "Include CI/CD pipeline configuration",
+				describe:
+					"Include CI/CD pipeline configuration, for the scripts that package.json has",
 				type: "boolean",
 				default: false,
 			});
@@ -90,7 +91,8 @@ const containerize = (): CommandModule<CommandModuleArgs, any> => {
 			});
 
 			yargs.option("include-security-scans", {
-				describe: "Include security scanning (Trivy, Snyk)",
+				describe:
+					"Include security scanning (Trivy, Snyk). A critical weakness of the pushed image stops the GitHub pipeline when a newer version fixes it",
 				type: "boolean",
 				default: true,
 			});
