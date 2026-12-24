@@ -1,4 +1,5 @@
 import path from "path";
+import { checkVariables, endToEndScript } from "../end-to-end";
 import { image } from "../images";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
@@ -8,6 +9,9 @@ import {
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
+
+/** The `postgres` service of the end-to-end job. */
+const DATABASE_URL = "postgresql://postgres:postgres@postgres:5432/test";
 
 export async function generateGitLabCI(
 	outputDir: string,
@@ -26,7 +30,7 @@ function generateGitLabContent(options: GeneratorOptions): string {
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -38,8 +42,6 @@ function generateGitLabContent(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `# GitLab CI/CD Pipeline
@@ -50,7 +52,7 @@ image: node:${nodeVersion}-alpine
 
 stages:
   - lint
-  - test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? "\n  - security" : ""}${includeE2E ? "\n  - e2e" : ""}
+  - test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? "\n  - security" : ""}${e2e ? "\n  - e2e" : ""}
   - build
   - docker${deployTarget !== "none" ? "\n  - deploy" : ""}
 
@@ -133,20 +135,37 @@ security:
 	}
 
 	// E2E tests
-	if (includeE2E) {
+	if (e2e) {
+		const script = [
+			installCmd,
+			buildCmd,
+			// In the script, because a variable of the project, which may name
+			// a database in use, wins over one of the job.
+			...(e2e.postgres ? [`export DATABASE_URL=${DATABASE_URL}`] : []),
+			...checkVariables(
+				e2e.variables.filter(
+					(name) => !(e2e.postgres && name === "DATABASE_URL"),
+				),
+				"the CI/CD variables of the project",
+			),
+			"apk add --no-cache curl",
+			...endToEndScript(e2e),
+		];
 		content += `# E2E Tests
 e2e:
   stage: e2e
+${
+	e2e.postgres
+		? `  # A database for this job alone, which ends with it
   services:
     - postgres:15-alpine
   variables:
-    DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/test"
-  script:
-    - ${installCmd}
-    - ${buildCmd}
-    - ${startCmd} &
-    - sleep 10
-    - ${e2eCmd}
+    POSTGRES_DB: test
+    POSTGRES_PASSWORD: postgres
+`
+		: ""
+}  script:
+    - ${script.join("\n    - ")}
   only:
     - ${branch}
 

@@ -1,6 +1,7 @@
 import path from "path";
 import { PIPELINE_FILES } from "../pipeline-files";
 import { action } from "../actions";
+import { checkVariables, endToEndScript, type EndToEnd } from "../end-to-end";
 import {
 	getCiInstallCommand,
 	getRunScriptCommand,
@@ -13,7 +14,8 @@ export interface GeneratorOptions {
 	packageManager: string;
 	strategy: string;
 	includeSecurity: boolean;
-	includeE2E: boolean;
+	/** The end-to-end job, if there is one. */
+	e2e?: EndToEnd;
 	includeCoverage: boolean;
 	dockerRegistry?: string;
 	deployTarget: string;
@@ -41,7 +43,7 @@ function generateWorkflowContent(options: GeneratorOptions): string {
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
 		includeCoverage,
 		dockerRegistry,
 		deployTarget,
@@ -53,8 +55,6 @@ function generateWorkflowContent(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	// GitHub-hosted runners ship Node; Bun is provisioned via
 	// `oven-sh/setup-bun`. Other PMs use `actions/setup-node` with its
 	// built-in dependency cache (which does not support Bun).
@@ -193,7 +193,14 @@ ${setupSteps}
 	}
 
 	// E2E tests (if enabled)
-	if (includeE2E) {
+	if (e2e) {
+		const script = [
+			...checkVariables(
+				e2e.variables,
+				"the secrets of the repository, under Actions",
+			),
+			...endToEndScript(e2e),
+		];
 		workflow += `  e2e:
     name: E2E Tests
     runs-on: ubuntu-latest
@@ -209,14 +216,14 @@ ${setupSteps}
       - name: Build application
         run: ${buildCmd}
       
-      - name: Start application
+      - name: Start the application and run E2E tests
         run: |
-          ${startCmd} &
-          sleep 10
-      
-      - name: Run E2E tests
-        run: ${e2eCmd}
-
+          ${script.join("\n          ")}
+${
+	e2e.variables.length > 0
+		? `        env:\n${e2e.variables.map((name) => `          ${name}: \${{ secrets.${name} }}\n`).join("")}`
+		: ""
+}
 `;
 	}
 
@@ -224,7 +231,7 @@ ${setupSteps}
 	workflow += `  build:
     name: Build
     runs-on: ubuntu-latest
-    needs: [test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? ", security" : ""}${includeE2E ? ", e2e" : ""}]
+    needs: [test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? ", security" : ""}${e2e ? ", e2e" : ""}]
     steps:
       - uses: actions/checkout@v4
       

@@ -1,4 +1,5 @@
 import path from "path";
+import { endToEndScript } from "../end-to-end";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -27,7 +28,7 @@ function generateAzureContent(options: GeneratorOptions): string {
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -40,8 +41,6 @@ function generateAzureContent(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	const auditCmd = getAuditCommand(packageManager);
 	const lockfile = getLockfileName(packageManager);
 
@@ -165,7 +164,17 @@ stages:
 	}
 
 	// E2E tests
-	if (includeE2E) {
+	if (e2e) {
+		const script = [
+			// A script goes on after a command that fails.
+			"set -e",
+			// Azure leaves the text $(NAME) for a variable that is not set.
+			...e2e.variables.map(
+				(name) =>
+					`case "$${name}" in ""|\\$\\(*) echo "${name} is not set. Add it to the variables of the pipeline."; exit 1 ;; esac`,
+			),
+			...endToEndScript(e2e),
+		];
 		content += `
       - job: E2E
         displayName: 'E2E Tests'
@@ -185,11 +194,13 @@ stages:
             displayName: 'Build application'
           
           - script: |
-              ${startCmd} &
-              sleep 10
-              ${e2eCmd}
-            displayName: 'Run E2E tests'
-`;
+              ${script.join("\n              ")}
+            displayName: 'Start the application and run E2E tests'
+${
+	e2e.variables.length > 0
+		? `            env:\n${e2e.variables.map((name) => `              ${name}: $(${name})\n`).join("")}`
+		: ""
+}`;
 	}
 
 	// Build job
@@ -208,7 +219,7 @@ stages:
 `;
 	}
 
-	if (includeE2E) {
+	if (e2e) {
 		content += `          - E2E
 `;
 	}
