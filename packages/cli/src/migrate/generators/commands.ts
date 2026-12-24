@@ -56,11 +56,8 @@ const readIfThere = (file: string): string | undefined =>
  */
 export function getPlatformCommands({
 	fromHeroku = false,
-	inImage = false,
 }: {
 	fromHeroku?: boolean;
-	/** The command runs in the project's image, which has npm alone. */
-	inImage?: boolean;
 } = {}): PlatformCommands {
 	const cwd = process.cwd();
 	const packageManager = detectPackageManager(cwd);
@@ -84,7 +81,7 @@ export function getPlatformCommands({
 	if (scripts.start) {
 		return {
 			build,
-			start: inImage ? "npm run start" : run("start"),
+			start: run("start"),
 			startFrom: "the start script of package.json",
 		};
 	}

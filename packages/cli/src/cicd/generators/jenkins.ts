@@ -1,4 +1,6 @@
 import path from "path";
+import { endToEndScript } from "../end-to-end";
+import { jenkinsCredentials } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -26,7 +28,8 @@ function generateJenkinsContent(options: GeneratorOptions): string {
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -38,8 +41,6 @@ function generateJenkinsContent(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `// Jenkinsfile
@@ -85,8 +86,8 @@ pipeline {
         }
         
         stage('Test') {
-            steps {
-                sh '${testCmd}${includeCoverage ? " --coverage" : ""}'
+${jenkinsCredentials(test?.variables)}            steps {
+                sh '${test?.known ?? ""}${testCmd}${includeCoverage ? " --coverage" : ""}'
             }
 `;
 
@@ -136,16 +137,14 @@ pipeline {
 	}
 
 	// E2E tests
-	if (includeE2E) {
+	if (e2e) {
 		content += `        
         stage('E2E Tests') {
-            steps {
+${jenkinsCredentials(e2e.variables)}            steps {
                 script {
                     sh '${buildCmd}'
                     sh '''
-                        ${startCmd} &
-                        sleep 10
-                        ${e2eCmd}
+                        ${endToEndScript(e2e).join("\n                        ")}
                     '''
                 }
             }
