@@ -96,7 +96,18 @@ describe("generate templates", () => {
 		});
 
 		it("renders controller.tpl", () => {
-			expect(renderTpl("nonopinionated/controller.tpl", data)).toMatchSnapshot();
+			expect(
+				renderTpl("nonopinionated/controller.tpl", {
+					...data,
+					method: "",
+				}),
+			).toMatchSnapshot();
+		});
+
+		it("renders controller.tpl with a method", () => {
+			expect(
+				renderTpl("nonopinionated/controller.tpl", data),
+			).toMatchSnapshot();
 		});
 
 		it("renders usecase.tpl", () => {

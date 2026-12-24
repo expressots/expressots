@@ -80,6 +80,8 @@ export function toCurl(
   const body = stringifyBody(exchange.request.body);
 
   const parts: string[] = ['curl', '-X', method, shellEscape(url)];
+  // curl reads brackets as a range: `ids[]=1`, or a blanked `token=[REDACTED]`.
+  if (/[[\]{}]/.test(url)) parts.splice(1, 0, '--globoff');
   for (const [k, v] of headers) {
     parts.push('-H', shellEscape(`${k}: ${v}`));
   }

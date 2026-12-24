@@ -17,6 +17,7 @@ import {
   statusOfError,
   type Logger,
 } from "@expressots/core";
+import { SERVERLESS_HOST_SETTING } from "../micro-api/serverless/serverless-app.js";
 
 /**
  * Whether the request is served in production. The application's own
@@ -26,6 +27,23 @@ import {
  */
 function inProduction(req: Request): boolean {
   return req.app?.get?.("env") === "production" || isProductionEnvironment();
+}
+
+/**
+ * Whether an error passed on in production gets its production answer.
+ *
+ * Express knows production by its `env` setting alone, and that one is
+ * `development` where the framework reads production from something else: a
+ * function deployed without `NODE_ENV`. A serverless adapter and an
+ * application this one is mounted in answer the error themselves.
+ */
+function isAnsweredNext(app: Request["app"] | undefined): boolean {
+  return (
+    !app?.get ||
+    app.get("env") === "production" ||
+    Boolean(app.get(SERVERLESS_HOST_SETTING)) ||
+    Boolean((app as { parent?: unknown }).parent)
+  );
 }
 
 /**
@@ -39,7 +57,11 @@ function inProduction(req: Request): boolean {
  * log's own format.
  *
  * In production Express answers as before, with the headers of a refusal
- * added to a 401 and a 403. That default changes in 5.0.0.
+ * added to a 401 and a 403. That default changes in 5.0.0. Where Express does
+ * not know that it is production, as in a function deployed without
+ * `NODE_ENV`, the answer is the problem document of
+ * `setErrorHandler({ problemJson: true })`: an unexpected error has a fixed
+ * `detail`, and there is no `stack`.
  *
  * @param logger - Where an unexpected error is logged.
  * @param options - What differs between the two kinds of application:
@@ -56,7 +78,8 @@ export function createDefaultErrorHandler(
   const context = options.context ?? "adapter-express";
 
   return (error: unknown, req: Request, res: Response, next: NextFunction): void => {
-    if (res.headersSent || inProduction(req)) {
+    const production = inProduction(req);
+    if (res.headersSent || (production && isAnsweredNext(req.app))) {
       setRefusalHeaders(res, statusOfError(error));
       next(error);
       return;
@@ -66,8 +89,8 @@ export function createDefaultErrorHandler(
     try {
       const problem = problemFromError(error, {
         instance: path,
-        exposeUnexpected: true,
-        includeStack: true,
+        exposeUnexpected: !production,
+        includeStack: !production,
       });
       sendProblem(res, problem);
 
@@ -79,6 +102,7 @@ export function createDefaultErrorHandler(
       return;
     }
 
+    if (production) return;
     devWarning("EXP2002", () => ({
       summary: "No error handler is registered, so the framework answered an error itself.",
       details: {

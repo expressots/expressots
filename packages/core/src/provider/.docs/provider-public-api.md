@@ -44,11 +44,11 @@ The `IProvider` interface provides metadata about your provider:
 
 ```typescript
 interface IProvider {
-  readonly name: string;           // Display name
-  readonly version?: string;        // Semantic version
-  readonly description?: string;    // Brief description
-  readonly author?: string;         // Author name or organization
-  readonly repo?: string;           // Repository URL
+  readonly name: string; // Display name
+  readonly version?: string; // Semantic version
+  readonly description?: string; // Brief description
+  readonly author?: string; // Author name or organization
+  readonly repo?: string; // Repository URL
 }
 ```
 
@@ -82,21 +82,24 @@ interface IHealthCheck {
 ```typescript
 interface HealthCheckResult {
   status: "healthy" | "degraded" | "unhealthy";
-  latency?: number;              // Milliseconds
-  message?: string;              // Status message
+  latency?: number; // Milliseconds
+  message?: string; // Status message
   details?: Record<string, unknown>; // Additional details
-  checkedAt?: number;            // Timestamp
+  checkedAt?: number; // Timestamp
 }
 ```
 
 ### Examples
 
 **Database Provider:**
+
 ```typescript
 @provideSingleton(DatabaseProvider)
 export class DatabaseProvider implements IProvider, IHealthCheck {
   readonly name = "Database Provider";
-  
+
+  constructor(@inject(Logger) private logger: Logger) {}
+
   async healthCheck(): Promise<HealthCheckResult> {
     const start = Date.now();
     try {
@@ -106,14 +109,16 @@ export class DatabaseProvider implements IProvider, IHealthCheck {
         latency: Date.now() - start,
         details: {
           connections: this.pool.totalCount,
-          idle: this.pool.idleCount
-        }
+          idle: this.pool.idleCount,
+        },
       };
     } catch (error) {
+      // The error can name a host or a user: it goes to the log
+      this.logger.error("Health check failed", "database", error);
       return {
         status: "unhealthy",
         latency: Date.now() - start,
-        message: error.message
+        message: "The database does not answer",
       };
     }
   }
@@ -121,33 +126,35 @@ export class DatabaseProvider implements IProvider, IHealthCheck {
 ```
 
 **Cache Provider:**
+
 ```typescript
 @provideSingleton(CacheProvider)
 export class CacheProvider implements IProvider, IHealthCheck {
   readonly name = "Cache Provider";
-  
+
   async healthCheck(): Promise<HealthCheckResult> {
     const start = Date.now();
     const isAlive = await this.redis.ping();
     const latency = Date.now() - start;
-    
+
     return {
       status: isAlive ? "healthy" : "unhealthy",
       latency,
       details: {
         connected: isAlive,
-        memory: await this.redis.info("memory")
-      }
+        memory: await this.redis.info("memory"),
+      },
     };
   }
 }
 ```
 
 **Degraded Status:**
+
 ```typescript
 async healthCheck(): Promise<HealthCheckResult> {
   const responseTime = await this.measureResponseTime();
-  
+
   if (responseTime > 1000) {
     return {
       status: "degraded",
@@ -155,7 +162,7 @@ async healthCheck(): Promise<HealthCheckResult> {
       message: "High response time detected"
     };
   }
-  
+
   return {
     status: "healthy",
     latency: responseTime
@@ -180,11 +187,12 @@ type ProviderMetrics = Record<string, number | string | boolean>;
 ### Examples
 
 **Connection Pool Provider:**
+
 ```typescript
 @provideSingleton(ConnectionPoolProvider)
 export class ConnectionPoolProvider implements IProvider, IMetrics {
   readonly name = "Connection Pool Provider";
-  
+
   getMetrics(): ProviderMetrics {
     return {
       "pool.active": this.pool.activeConnections,
@@ -192,25 +200,26 @@ export class ConnectionPoolProvider implements IProvider, IMetrics {
       "pool.total": this.pool.totalConnections,
       "queries.total": this.stats.totalQueries,
       "queries.failed": this.stats.failedQueries,
-      "avg.query.time": this.stats.averageQueryTime
+      "avg.query.time": this.stats.averageQueryTime,
     };
   }
 }
 ```
 
 **Cache Provider:**
+
 ```typescript
 @provideSingleton(CacheProvider)
 export class CacheProvider implements IProvider, IMetrics {
   readonly name = "Cache Provider";
-  
+
   getMetrics(): ProviderMetrics {
     return {
       "cache.hits": this.stats.hits,
       "cache.misses": this.stats.misses,
       "cache.size": this.cache.size,
       "cache.hit.rate": this.stats.hitRate,
-      "memory.used": this.getMemoryUsage()
+      "memory.used": this.getMemoryUsage(),
     };
   }
 }
@@ -237,6 +246,7 @@ interface ConfigurationResult {
 ### Examples
 
 **Email Provider:**
+
 ```typescript
 interface EmailConfig {
   smtpHost: string;
@@ -249,31 +259,31 @@ interface EmailConfig {
 export class EmailProvider implements IProvider, IConfigurable<EmailConfig> {
   readonly name = "Email Provider";
   private config?: EmailConfig;
-  
+
   configure(config: EmailConfig): ConfigurationResult {
     const errors: Array<string> = [];
     const warnings: Array<string> = [];
-    
+
     if (!config.smtpHost) {
       errors.push("SMTP host is required");
     }
-    
+
     if (!config.smtpPort || config.smtpPort < 1 || config.smtpPort > 65535) {
       errors.push("SMTP port must be between 1 and 65535");
     }
-    
+
     if (!config.username) {
       errors.push("Username is required");
     }
-    
+
     if (!config.password) {
       warnings.push("Password not provided - using environment variable");
     }
-    
+
     if (errors.length > 0) {
       return { valid: false, errors, warnings };
     }
-    
+
     this.config = config;
     return { valid: true, warnings };
   }
@@ -382,7 +392,7 @@ Implement multiple capabilities as needed:
 
 ```typescript
 @provideSingleton(FullFeaturedProvider)
-export class FullFeaturedProvider 
+export class FullFeaturedProvider
   implements IProvider, IHealthCheck, IMetrics, IConfigurable<Config> {
   // ... all capabilities
 }
@@ -395,6 +405,7 @@ export class FullFeaturedProvider
 **Problem:** Health check is not being executed.
 
 **Solutions:**
+
 1. Ensure provider implements `IHealthCheck`
 2. Call `manager.discover()` after container initialization
 3. Verify provider is registered in container
@@ -404,6 +415,7 @@ export class FullFeaturedProvider
 **Problem:** Metrics are not being collected.
 
 **Solutions:**
+
 1. Ensure provider implements `IMetrics`
 2. Call `manager.discover()` after container initialization
 3. Check that `getMetrics()` returns valid data
@@ -413,7 +425,7 @@ export class FullFeaturedProvider
 **Problem:** Configuration validation is not running.
 
 **Solutions:**
+
 1. Ensure provider implements `IConfigurable`
 2. Call `configure()` method before using provider
 3. Check validation result for errors
-

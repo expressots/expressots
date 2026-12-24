@@ -467,6 +467,59 @@ test("Windows: npm and pnpm start without their .cmd files", () => {
   for (const other of ["", "C:\\npm\\bin\\npm-cli.js"])
     assert.throws(() => windows("pnpm", other), /pnpm release$/);
 
-  for (const program of ["npm", "pnpm", "git"])
+  for (const program of ["npm", "pnpm", "yarn", "bun", "git"])
     assert.deepEqual(programFile(program, { platform: "linux" }), [program]);
+});
+
+test("Windows: yarn and bun are found on PATH, and start without their .cmd files", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "with space "));
+  try {
+    const write = (file, text = "") => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), text);
+    };
+    const windows = (program, ...dirs) =>
+      programFile(program, {
+        platform: "win32",
+        node: "/n/node.exe",
+        searchPath: ["", ...dirs.map((dir) => path.join(root, dir))].join(
+          path.delimiter,
+        ),
+      });
+    // The lines that matter of the files that npm and corepack write.
+    const npm = (file) =>
+      `@ECHO off\r\nSET dp0=%~dp0\r\n  SET "_prog=%dp0%\\node.exe"\r\nendLocal & "%_prog%"  "%dp0%\\${file}" %*\r\n`;
+    write("npm/yarn.cmd", npm("node_modules\\yarn\\bin\\yarn.js"));
+    write(
+      "npm/bun.cmd",
+      npm("node_modules\\bun\\bin\\bun.exe").replace('"%_prog%"  ', ""),
+    );
+    write(
+      "corepack/yarn.cmd",
+      '@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\..\\dist\\yarn.js" %*\r\n)\r\n',
+    );
+    write("exe/bun.exe");
+    write("other/yarn.cmd", "@mise x -- yarn %*\r\n");
+
+    const yarn = path.join(root, "npm/node_modules/yarn/bin/yarn.js");
+    assert.deepEqual(windows("yarn", "npm"), ["/n/node.exe", yarn]);
+    assert.deepEqual(windows("yarn", "corepack", "npm"), [
+      "/n/node.exe",
+      path.join(root, "dist/yarn.js"),
+    ]);
+    assert.deepEqual(windows("bun", "npm", "exe"), [
+      path.join(root, "npm/node_modules/bun/bin/bun.exe"),
+    ]);
+    assert.deepEqual(windows("bun", "exe", "npm"), [
+      path.join(root, "exe/bun.exe"),
+    ]);
+    // A .cmd file that does something else needs a shell: the next one is used.
+    assert.deepEqual(windows("yarn", "other", "npm"), ["/n/node.exe", yarn]);
+    assert.throws(
+      () => windows("yarn", "other", "exe"),
+      /npm install --global yarn$/,
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
