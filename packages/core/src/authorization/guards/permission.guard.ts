@@ -15,11 +15,11 @@ import type { ISecurityContext } from "../services/security-context.interface.js
  * @controller("/api/documents")
  * export class DocumentController {
  *   @Get("/")
- *   @UseGuards(PermissionGuard("documents:read"))
+ *   @UseGuards(RequirePermission("documents:read"))
  *   listDocuments() {}
  * }
  * ```
-*/
+ */
 @Guard({ priority: 20, cacheable: true })
 @injectable()
 export class PermissionGuard implements IGuard {
@@ -32,9 +32,8 @@ export class PermissionGuard implements IGuard {
   /**
    * Not set in a guard made with `new`, as `RequirePermission()`,
    * `@RequirePermissions()` and GuardRegistry make it. Only a subclass bound in
-   * the container gets one. GuardRegistry keeps that guard for all requests,
-   * and the framework loads nothing into its SecurityContext: it refuses
-   * everybody until your code adds permissions there.
+   * the container gets one. The framework loads nothing into it, so that guard
+   * refuses everybody, whatever the principal's `hasPermission()` says.
    */
   @inject("ISecurityContext")
   private securityContext?: ISecurityContext;
