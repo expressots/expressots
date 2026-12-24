@@ -74,6 +74,13 @@ describe("generateCrud", () => {
     },
   );
 
+  it("takes a base path with any slashes around it", () => {
+    const basePath = `${"/".repeat(100_000)}api//notes//`;
+    const controller = generateCrud({ entity: "note", basePath }).files[2];
+
+    expect(controller.content).toContain('@controller("/api/notes")');
+  });
+
   it("refuses a base path that is not a route", () => {
     expect(() => generateCrud({ entity: "note", basePath: '/a")b' })).toThrow(
       "is not a route path",

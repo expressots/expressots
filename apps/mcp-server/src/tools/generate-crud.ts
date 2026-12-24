@@ -19,7 +19,7 @@ export function generateCrud(options: GenerateCrudOptions): GeneratedCode {
   const pascal = toPascalCase(entity);
   const camel = toCamelCase(entity);
   const kebab = toKebabCase(entity);
-  const route = `/${basePath.replace(/^\/+|\/+$/g, '')}`;
+  const route = `/${basePath.split('/').filter(Boolean).join('/')}`;
   if (!/^\/[\w\-./:]*$/.test(route)) {
     throw new Error(`"${basePath}" is not a route path. Write it as "/order-items".`);
   }
