@@ -507,10 +507,17 @@ export interface IMiddleware {
    * this.Middleware.add(new AuthMiddleware());
    * ```
    *
+   * With a `path`, the middleware runs for that path and all below it. The
+   * global prefix is put before the path; a path that already begins with the
+   * prefix is taken as it is written too. A path that fits no route is named
+   * at the start (EXP4014).
+   *
    * @example Route-specific
    * ```typescript
+   * // Runs for /users and /users/1; with the global prefix "/api",
+   * // for /api/users and /api/users/1.
    * this.Middleware.add({
-   *   path: '/api',
+   *   path: "/users",
    *   middlewares: [authMiddleware, rateLimiter]
    * });
    * ```

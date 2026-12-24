@@ -54,6 +54,15 @@ import { ExpressHandler, MiddlewareConfig } from "./application-express.types.js
 import { createDefaultErrorHandler } from "./express-utils/default-error-handler.js";
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
 import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
+import {
+  markAnswering,
+  mountPath,
+  mountPaths,
+  normalizePrefix,
+  toHandler,
+  warnOfUnusedPaths,
+  type MountedPath,
+} from "./express-utils/path-middleware.js";
 import { ValidationService } from "./express-utils/validation-service.js";
 import { setEngineEjs, setEngineHandlebars, setEnginePug } from "./render/engine.js";
 import { AddressInfo } from "net";
@@ -505,71 +514,30 @@ export class AppExpress implements Server.IWebServer {
    * Configures the Express application with the provided middleware entries.
    * @param app - The Express application instance.
    * @param middlewareEntries - An array of Express middleware entries to be applied.
+   * @returns The entries that have a path, and where they are.
    */
-  private async configureMiddleware(
+  private configureMiddleware(
     app: express.Application,
     middlewareEntries: Array<ExpressHandler | MiddlewareConfig | ExpressoMiddleware>,
-  ): Promise<void> {
+  ): Array<MountedPath> {
+    const mounted: Array<MountedPath> = [];
+    const warnOfUnusable = (middleware: unknown): void =>
+      this.logger.warn(
+        `Middleware ${middleware?.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
+        "application-express",
+      );
     for (const entry of middlewareEntries) {
-      if (typeof entry === "function") {
-        app.use(entry as express.RequestHandler);
-        // eslint-disable-next-line no-prototype-builtins
-      } else if (entry?.hasOwnProperty("path")) {
-        const { path, middlewares } = entry as MiddlewareConfig;
-        const pathGlobal = this.globalPrefix + path;
-        for (const mid of middlewares) {
-          if (path) {
-            if (typeof mid === "function") {
-              app.use(pathGlobal, mid as express.RequestHandler);
-            } else {
-              const middleware = mid as unknown as ExpressoMiddleware;
-              // Check if it's a BaseMiddleware instance (has handler method, not use)
-              const middlewareRecord = middleware as unknown as Record<string, unknown>;
-              if (middlewareRecord.handler && typeof middlewareRecord.handler === "function") {
-                // BaseMiddleware instance - wrap handler method
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const baseMiddleware = middleware as any;
-                app.use(
-                  pathGlobal,
-                  (req: express.Request, res: express.Response, next: express.NextFunction) => {
-                    baseMiddleware.handler(req, res, next);
-                  },
-                );
-              } else if (middleware.use) {
-                middleware.use = middleware.use.bind(middleware);
-                app.use(pathGlobal, middleware.use);
-              } else {
-                this.logger.warn(
-                  `Middleware ${middleware.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
-                  "application-express",
-                );
-              }
-            }
-          }
-        }
+      const handler = toHandler(entry);
+      if (handler) {
+        app.use(handler);
+      } else if (entry && "middlewares" in entry) {
+        const at = mountPaths(this.globalPrefix, entry.path);
+        mounted.push(mountPath(app, at, entry, warnOfUnusable));
       } else {
-        const middleware = entry as ExpressoMiddleware;
-        // Check if it's a BaseMiddleware instance (has handler method, not use)
-        // BaseMiddleware instances are handled specially in inversify-express-server
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        if ((middleware as any).handler && typeof (middleware as any).handler === "function") {
-          // BaseMiddleware instance - wrap handler method
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const baseMiddleware = middleware as any;
-          app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
-            baseMiddleware.handler(req, res, next);
-          });
-        } else if (middleware.use) {
-          middleware.use = middleware.use.bind(middleware);
-          app.use(middleware.use);
-        } else {
-          this.logger.warn(
-            `Middleware ${middleware.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
-            "application-express",
-          );
-        }
+        warnOfUnusable(entry);
       }
     }
+    return mounted;
   }
 
   /**
@@ -602,7 +570,7 @@ export class AppExpress implements Server.IWebServer {
         {
           ...this.studioConfig,
           appPort: this.port,
-          globalPrefix: this.globalPrefix,
+          globalPrefix: normalizePrefix(this.globalPrefix),
         },
         this.appContainer,
       );
@@ -614,7 +582,10 @@ export class AppExpress implements Server.IWebServer {
     warnOfCustomScopes(this.appContainer.Container);
 
     const sortedMiddlewarePipeline = (this.Middleware as Middleware).getMiddlewarePipeline();
-    const pipeline = sortedMiddlewarePipeline.map((entry) => entry.middleware);
+    const pipeline = sortedMiddlewarePipeline.map(({ middleware, condition }) =>
+      // The function around a conditional middleware hides what is in it.
+      condition ? markAnswering(middleware as object) : middleware,
+    );
 
     this.middlewares.push(...(pipeline as Array<ExpressHandler>));
 
@@ -624,7 +595,7 @@ export class AppExpress implements Server.IWebServer {
     const expressServer = new InversifyExpressServer(
       this.appContainer.Container,
       null,
-      { rootPath: this.globalPrefix as string },
+      { rootPath: normalizePrefix(this.globalPrefix) },
       tempApp, // Pass tempApp to use the same Express app where studio middleware is registered
     );
 
@@ -679,8 +650,9 @@ export class AppExpress implements Server.IWebServer {
       expressServer.setValidationService(validationService);
     }
 
+    let mounted: Array<MountedPath> = [];
     expressServer.setConfig((app: express.Application) => {
-      this.configureMiddleware(app, this.middlewares);
+      mounted = this.configureMiddleware(app, this.middlewares);
     });
 
     // A missing route and a failed validation answer in the shape the
@@ -697,6 +669,7 @@ export class AppExpress implements Server.IWebServer {
     });
 
     this.app = expressServer.build();
+    warnOfUnusedPaths(this.app, expressServer, normalizePrefix(this.globalPrefix), mounted);
     return this;
   }
 
@@ -904,7 +877,7 @@ export class AppExpress implements Server.IWebServer {
         // agent is too old to support it.
         reportStudioRuntimeInfo({
           appPort: this.port,
-          globalPrefix: this.globalPrefix,
+          globalPrefix: normalizePrefix(this.globalPrefix),
           startupMs: Date.now() - listenStartedAt,
           providerCount: this.lastApplicationMetrics?.providers,
           interceptorCount: this.lastApplicationMetrics?.interceptors,

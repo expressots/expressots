@@ -68,6 +68,7 @@ describe("InversifyExpressServer route registration", () => {
     server._app = express();
     server._router = express.Router();
     server._forceControllers = false;
+    server.routes = [];
     server.resolveMiddleware = jest.fn().mockReturnValue([]);
     server.handlerFactory = jest.fn().mockReturnValue((_req, _res, next) => next());
     server.extractInterceptors = jest.fn().mockReturnValue([]);
@@ -108,6 +109,7 @@ describe("InversifyExpressServer route registration", () => {
     server._app = express();
     server._router = express.Router();
     server._forceControllers = false;
+    server.routes = [];
     server.resolveMiddleware = jest.fn().mockReturnValue([]);
     server.handlerFactory = jest.fn().mockReturnValue((_req, _res, next) => next());
     server.extractInterceptors = jest.fn().mockReturnValue([class LoggingInterceptor {}]);

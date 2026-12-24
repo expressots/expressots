@@ -79,6 +79,7 @@ a `Fix:` line above it.
 | EXP4011 | `helmet`, `cors` or `express-rate-limit` is asked for, not installed   | Install it, or write `headers`, `cors` or `rateLimit: false` if meant    |
 | EXP4012 | `csrf` in `security()` does nothing                                    | Add a CSRF package, or `SameSite` cookies and an `Origin` check          |
 | EXP4013 | A custom scope has one instance, shared by all requests and users      | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
+| EXP4014 | The path in `this.Middleware.add({ path, middlewares })` has no route  | Write a route's path as `Fix:` shows, without the global prefix          |
 | EXP4017 | A setting of an interceptor has no effect                              | Follow `Fix:`: often `priority = 1;` as a field of the class             |
 
 Three mistakes to avoid:

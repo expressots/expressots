@@ -184,6 +184,8 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 
 export class InversifyExpressServer {
   private _router: Router;
+  /** The full path of each route of the controllers, once built. */
+  readonly routes: Array<string> = [];
   private _container: interfaces.Container;
   private _app: Application;
   private _configFn!: ConfigFunction;
@@ -562,6 +564,7 @@ export class InversifyExpressServer {
           // Properly join paths to avoid issues like "/api" + "users" = "/apiusers"
           const routePath = joinRoutePaths(versionPrefix, controllerMetadata.path, metadata.path);
           const fullPath = joinRoutePaths(this._routingConfig.rootPath, routePath);
+          this.routes.push(fullPath);
 
           const controllerClass = controller.constructor as NewableFunction;
           const route = `${metadata.method.toUpperCase()} ${fullPath} (${controllerClass.name}.${metadata.key})`;
@@ -610,6 +613,11 @@ export class InversifyExpressServer {
     }
 
     this._app.use(this._routingConfig.rootPath, this._router);
+  }
+
+  /** The router that has the controllers' routes, once built. */
+  get router(): Router {
+    return this._router;
   }
 
   /**

@@ -269,7 +269,7 @@ export interface SecurityConfig {
    * Does nothing: ExpressoTS has no CSRF protection of its own, and the start
    * says so (EXP4012).
    *
-   * @deprecated Add a CSRF package with `this.Middleware.addMiddleware()`, or
+   * @deprecated Add a CSRF package with `this.Middleware.add()`, or
    * set cookies with `SameSite` and check the `Origin` header of requests that
    * change data.
    */
