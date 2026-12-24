@@ -7,6 +7,8 @@
  * and of all cookies are replaced before an exchange is stored.
  */
 
+import { mediaTypeOf } from "../recording/resend.js";
+
 /** Placeholder stored in place of a credential. */
 export const REDACTED = "[REDACTED]";
 
@@ -373,18 +375,28 @@ export function redactTypedBody(
   headers: Record<string, unknown> | undefined,
 ): unknown {
   if (typeof body !== "string") return redactBody(body);
-  const type = mediaType(headers);
+  const type = mediaTypeOf(headers ?? {});
   if (type === "multipart/form-data") return REDACTED;
+  const json = redactJsonText(body);
+  if (json !== undefined) return json;
   return type === "application/x-www-form-urlencoded"
     ? redactForm(body)
     : redactBody(body);
 }
 
-function mediaType(headers: Record<string, unknown> = {}): string {
-  for (const [name, value] of Object.entries(headers)) {
-    if (name.toLowerCase() === "content-type") {
-      return String(value).split(";", 1)[0].trim().toLowerCase();
-    }
+/**
+ * The text of a JSON object or list, whatever its content type says, with
+ * its fields treated like those of a parsed one. It stays as it was written
+ * when there is nothing to replace. `undefined` for any other text.
+ */
+function redactJsonText(text: string): string | undefined {
+  if (!/^\s*[[{]/.test(text)) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
   }
-  return "";
+  const redacted = JSON.stringify(redactBody(value));
+  return redacted === JSON.stringify(value) ? text : redacted;
 }
