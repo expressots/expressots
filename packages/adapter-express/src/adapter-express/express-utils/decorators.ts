@@ -29,7 +29,14 @@ import type {
 import { packageResolver } from "./resolver-multer.js";
 import type { Writable } from "node:stream";
 import { RequestHandler, Request, Response, NextFunction } from "express";
-import { AppError, Logger, Report, StatusCode } from "@expressots/core";
+import {
+  AppError,
+  Logger,
+  Report,
+  sendRefusal,
+  StatusCode,
+  wantsProblemJson,
+} from "@expressots/core";
 import { splitPathConstraints, createPathConstraintMiddleware } from "./path-pattern-compat.js";
 
 // Explicit type annotation: without this, the inferred type pulls a
@@ -883,7 +890,9 @@ function isForCaller(error: unknown, req: Request, multer: { MulterError?: unkno
 /**
  * File upload decorator to handle file uploads.
  *
- * An upload that fails is answered with 400 and `{ error }`. The caller reads
+ * An upload that fails is answered with 400 and `{ error }`, or with a problem
+ * document whose `detail` is the same text when the application called
+ * `setErrorHandler({ problemJson: true })`; it has `error` too in 4.x. The caller reads
  * what multer or the form's parser says, and the error your `fileFilter` calls
  * back with. When the storage fails, or the `fileFilter` throws, the caller reads
  * a fixed sentence and the error is logged. An `AppError` always keeps its message.
@@ -1000,7 +1009,10 @@ export function FileUpload(
 
       return new Promise((resolve, reject) => {
         const answer = (error: string): void => {
-          if (!res.headersSent) res.status(400).json({ error });
+          if (!res.headersSent) {
+            if (wantsProblemJson(req)) sendRefusal(req, res, 400, error, {}, { error });
+            else res.status(400).json({ error });
+          }
           resolve(undefined);
         };
         let multerMiddleware = receive;
