@@ -157,7 +157,8 @@ export class AppExpress implements Server.IWebServer {
    * The environment named in startup output.
    *
    * `environment` is set by `bootstrap()`. An app started another way
-   * (`createTestApp`, a direct `listen()`) takes it from `NODE_ENV`.
+   * (`createTestApp`, a direct `listen()`) takes it from `NODE_ENV`. With
+   * `test` this only affects what is printed, see `listen()`.
    */
   private displayEnvironment: string = "development";
   private appContainer: AppContainer;
@@ -176,6 +177,8 @@ export class AppExpress implements Server.IWebServer {
   private portlessStart: Promise<RequestListener> | undefined;
   /** The shutdown a signal or `stop()` began, so its hooks run once. */
   private stopping: Promise<void> | undefined;
+  /** Those `getRequestListener()` has started and nothing has stopped yet. */
+  private static readonly startedWithoutPort = new Set<AppExpress>();
   private bannerGenerator: BannerGenerator | null = null;
   private bannerConfig: BannerConfig | undefined;
   private shutdownHandlers: Map<NodeJS.Signals, () => void> = new Map();
@@ -851,6 +854,7 @@ export class AppExpress implements Server.IWebServer {
       if (signalledAt !== undefined) await new Promise<never>(() => undefined);
       for (const signal of START_SIGNALS) process.off(signal, onSignal);
     }
+    AppExpress.startedWithoutPort.add(this);
     return Object.assign(this.app, {
       [STOP]: (signal?: NodeJS.Signals): Promise<void> => this.stop(signal),
     });
@@ -884,10 +888,10 @@ export class AppExpress implements Server.IWebServer {
     };
     if (!how) fail(`The start had not ended after ${this.shutdownTimeout} ms.`);
     else if ("error" in how) fail(`The start failed: ${messageOf(how.error)}`);
-    try {
-      await this.stop(signal);
-    } catch (error) {
-      fail(`Error during shutdown: ${messageOf(error)}`);
+    // Those started before this one end with the process too.
+    const all = new Set([this, ...AppExpress.startedWithoutPort]);
+    for (const end of await Promise.allSettled([...all].map((app) => app.stop(signal)))) {
+      if (end.status === "rejected") fail(`Error during shutdown: ${messageOf(end.reason)}`);
     }
     return clean;
   }
@@ -896,8 +900,8 @@ export class AppExpress implements Server.IWebServer {
    * The environment for everything here and for Express: what `bootstrap()`
    * set, or `NODE_ENV`'s for an application started another way.
    */
-  private takeEnvironment(): Env.Environment {
-    return (this.environment ||= (process.env.NODE_ENV || "development") as Env.Environment);
+  private takeEnvironment(): void {
+    this.environment ||= (process.env.NODE_ENV || "development") as Env.Environment;
   }
 
   /**
@@ -919,11 +923,16 @@ export class AppExpress implements Server.IWebServer {
       this.removeShutdownHandlers();
       this.serverInstance = null;
       this.portlessStart = undefined;
+      AppExpress.startedWithoutPort.delete(this);
     }));
   }
 
   /**
-   * Start listening on the given port and environment.
+   * Start listening on the given port.
+   *
+   * Without `bootstrap()` the environment is `NODE_ENV`'s, or `development`
+   * when it is not set. In 4.x it is `development` with `NODE_ENV=test` too.
+   *
    * @param port - The port number to listen on.
    * @param appInfo - Optional message to display the app name and version.
    * @public API
@@ -951,7 +960,11 @@ export class AppExpress implements Server.IWebServer {
     this.stopping = undefined;
 
     // Resolve banner configuration with environment-specific overrides
-    this.displayEnvironment = this.takeEnvironment();
+    this.displayEnvironment = this.environment || process.env.NODE_ENV || "development";
+    // `test` is development here until 5.0, which follows it too: what an
+    // application has behind isDevelopment() would be gone from its tests.
+    if (process.env.NODE_ENV === "test") this.environment ||= "development";
+    this.takeEnvironment();
     const resolvedBannerConfig = resolveBannerConfig(this.bannerConfig, this.displayEnvironment);
 
     // Initialize banner generator with resolved config

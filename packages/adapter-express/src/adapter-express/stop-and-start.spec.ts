@@ -7,6 +7,8 @@
 
 import "reflect-metadata";
 import { CreateModule, inject, Logger, provideSingleton } from "@expressots/core";
+import { createTestApp } from "@expressots/core/testing";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { Server } from "node:http";
 import { connect } from "node:net";
 import * as ts from "typescript";
@@ -182,6 +184,40 @@ describe("the environment of listen()", () => {
 
   it("is development without NODE_ENV", async () => {
     expect(await started(undefined)).toMatchObject({ env: "development", development: true });
+  });
+
+  it("is development with NODE_ENV=test, until 5.0", async () => {
+    expect(await started("test")).toMatchObject({ env: "development", development: true });
+  });
+
+  it("is staging when NODE_ENV says so", async () => {
+    expect(await started("staging")).toMatchObject({ env: "staging", development: false });
+  });
+
+  describe("under createTestApp()", () => {
+    class WithDevRoute extends App {
+      protected async configureServices(): Promise<void> {
+        if (!(await this.isDevelopment())) return;
+        this.Middleware.add(((req: Request, res: Response, next: NextFunction) =>
+          req.path === "/dev" ? res.json({ dev: true }) : next()) as RequestHandler);
+      }
+    }
+    let app: Awaited<ReturnType<typeof createTestApp>>;
+    const before = process.env.NODE_ENV;
+
+    beforeAll(async () => {
+      serverFails = providerFails = undefined;
+      app = await createTestApp(WithDevRoute as never, { autoCleanup: false, shutdown: true });
+    });
+    afterAll(async () => {
+      await app.cleanup();
+      process.env.NODE_ENV = before;
+    });
+
+    it("leaves an application what it has behind isDevelopment()", async () => {
+      const response = await app.request.get("/dev").expectStatus(200).execute();
+      expect(response.body).toEqual({ dev: true });
+    });
   });
 
   it("is the one bootstrap() set, whatever NODE_ENV says", async () => {
@@ -393,6 +429,20 @@ describe("a signal during the start of getRequestListener()", () => {
     },
     90_000,
   );
+
+  it("stops an application that had started before this one too, and ends with 1 when that fails", () => {
+    const { ran, status, stdout } = run({
+      before: "await new App().getRequestListener();",
+      bootstrap: `const nth = (globalThis.nth = (globalThis.nth ?? 0) + 1);
+        if (nth === 2) signal();
+        await later(50);
+        note("bootstrap");`,
+      serverShutdown: `if ((globalThis.stops = (globalThis.stops ?? 0) + 1) === 2) throw new Error("stuck");`,
+    });
+    expect(ran.sort()).toEqual([...everything, ...everything].sort());
+    expect(stdout).toContain("Error during shutdown: stuck");
+    expect(status).toBe(1);
+  }, 90_000);
 
   it("logs a serverShutdown() that fails, and ends with 1", () => {
     const { ran, status, stdout } = run({ serverShutdown: `throw new Error("stuck");` });

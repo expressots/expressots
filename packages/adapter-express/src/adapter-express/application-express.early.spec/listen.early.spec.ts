@@ -139,18 +139,12 @@ describe("AppExpress.listen() method", () => {
       const port = 3000;
       await appExpress.listen(port);
 
-      expect(mockApp.set).toHaveBeenCalledWith("env", "test"); // Jest's NODE_ENV
+      expect(mockApp.set).toHaveBeenCalledWith("env", "development");
       expect(mockApp.listen).toHaveBeenCalledWith(port, expect.any(Function));
     });
 
     it("should set the environment to development by default", async () => {
-      const nodeEnv = process.env.NODE_ENV;
-      delete process.env.NODE_ENV;
-      try {
-        await appExpress.listen(3000);
-      } finally {
-        process.env.NODE_ENV = nodeEnv;
-      }
+      await appExpress.listen(3000);
 
       expect(mockApp.set).toHaveBeenCalledWith("env", "development");
     });

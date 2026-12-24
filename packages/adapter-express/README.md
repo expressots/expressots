@@ -80,6 +80,10 @@ void main();
 - Studio is `serve()`'s too, so `setStudio()` has no effect here.
 - The application starts once: a second call returns the same listener, and a later `listen()` opens a port for the application that is already started.
 
+## Environment
+
+`bootstrap()` sets it. An application started with `listen()` alone takes it from `NODE_ENV`, or is in `development` when that is not set. In 4.x it is in `development` with `NODE_ENV=test` too; 5.0 will follow `test`.
+
 ## Requirements
 
 - Express 5 (the adapter targets the Express 5 API; body parsing uses the Express 5 native parsers)
