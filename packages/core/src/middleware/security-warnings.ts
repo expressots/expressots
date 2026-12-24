@@ -72,7 +72,7 @@ export function warnOfCsrfOption(csrf: SecurityConfig["csrf"]): void {
       "The csrf option of security() does nothing: requests are not checked for CSRF.",
     details: {
       why: "ExpressoTS has no CSRF protection of its own, and nothing reads the option.",
-      fix: "add a CSRF package with this.Middleware.addMiddleware(), or set cookies with SameSite and check the Origin header of requests that change data. Then remove csrf.",
+      fix: "add a CSRF package with this.Middleware.add(), or set cookies with SameSite and check the Origin header of requests that change data. Then remove csrf.",
     },
   }));
 }
