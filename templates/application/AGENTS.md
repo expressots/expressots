@@ -80,6 +80,7 @@ a `Fix:` line above it.
 | EXP4012 | `csrf` in `security()` does nothing                                    | Add a CSRF package, or `SameSite` cookies and an `Origin` check          |
 | EXP4013 | A custom scope has one instance, shared by all requests and users      | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
 | EXP4014 | The path in `this.Middleware.add({ path, middlewares })` has no route  | Write a route's path as `Fix:` shows, without the global prefix          |
+| EXP4015 | An option of `createTestApp()` cannot be applied, or does nothing      | Update the adapter to core's version, or use `mockProviders`             |
 
 Three mistakes to avoid:
 

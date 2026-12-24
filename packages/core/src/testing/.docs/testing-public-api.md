@@ -7,25 +7,22 @@
 Create a test application with minimal setup:
 
 ```typescript
-import { createTestApp } from "@expressots/core";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 
 describe("UserController", () => {
-  const { app, container, request, cleanup } = await createTestApp(App);
-
-  afterAll(async () => {
-    await cleanup();
+  let app: TestAppResult;
+  beforeAll(async () => {
+    app = await createTestApp(App, { autoCleanup: false });
   });
+  afterAll(() => app.cleanup());
 
   test("GET /users returns user list", async () => {
-    const response = await request
+    const response = await app.request
       .get("/users")
       .expectStatus(200)
-      .expectBody<User[]>((users) => {
-        expect(users).toHaveLength(10);
-      })
       .execute();
 
-    expect(response.body).toBeDefined();
+    expect(response.body).toHaveLength(10);
   });
 });
 ```
@@ -50,7 +47,7 @@ await request
   .get("/users")
   .set("Authorization", "Bearer token")
   .expectStatus(200)
-  .expectBody<User[]>()
+  .expectBody<User[]>((users) => users.length > 0)
   .execute();
 ```
 
@@ -77,6 +74,10 @@ const { app, container, request } = await createTestApp(App, {
 });
 ```
 
+A mock is in place before the application starts: the real provider is not
+made, and its `bootstrap()` does not run. This is how to keep a database out of
+a test.
+
 ### With Environment Variables
 
 ```typescript
@@ -93,15 +94,24 @@ const { app, container, request } = await createTestApp(App, {
 ```typescript
 const { app, container, request } = await createTestApp(App, {
   port: 0, // Auto-assign port
-  enableLogging: false,
-  autoCleanup: true,
-  skipModules: ["DatabaseModule"],
+  autoCleanup: false, // call cleanup() yourself; needed inside beforeAll
   shutdown: true, // cleanup() also runs shutdown() and serverShutdown()
 });
 ```
 
 Without `shutdown`, `cleanup()` closes the server and nothing else. 5.0 does all
-of it by default.
+of it by default. An application without `stop()` is refused with EXP4015:
+update `@expressots/adapter-express` to the version of `@expressots/core`.
+
+`skipModules` and `enableLogging` are deprecated: they have no effect, and
+setting one logs a warning (EXP4015).
+
+- Instead of `skipModules`, replace what the module's providers open with
+  `mockProviders`.
+- Instead of `enableLogging`, let the application log its requests:
+  `this.Middleware.logger({ disableInTest: false })` in `configureServices()`.
+  Without that option it is silent in tests. In v5, put `requestLog()` from
+  `@expressots/micro/middleware` in the `middleware` of `createApp()`.
 
 ### A v5 Application
 
@@ -138,9 +148,7 @@ await request
   .post("/users")
   .send({ name: "John", email: "john@example.com" })
   .expectStatus(201)
-  .expectBody<User>((user) => {
-    expect(user.name).toBe("John");
-  })
+  .expectBody<User>({ name: "John" })
   .execute();
 ```
 
@@ -193,16 +201,10 @@ await request.get("/users").expectStatus(200).execute();
 ### Body Assertions
 
 ```typescript
-// Exact match
-await request
-  .get("/users/123")
-  .expectBody<User>({ id: 123, name: "John" })
-  .execute();
-
-// Partial match
+// The body has at least these properties
 await request.get("/users/123").expectBody<User>({ name: "John" }).execute();
 
-// Predicate
+// Predicate: it must return true
 await request
   .get("/users")
   .expectBody<User[]>((users) => users.length > 0)
@@ -215,7 +217,7 @@ await request
 await request
   .get("/users")
   .expectHeaders({
-    "Content-Type": "application/json",
+    "Content-Type": /^application\/json/, // a string must be the whole value
     "X-Request-ID": /^[a-f0-9-]+$/,
   })
   .execute();
@@ -452,7 +454,7 @@ const context = mockContext({ user: { id: 123 } });
 
 // Use in tests
 const controller = container.get(UserController);
-const result = await controller.getUser(context.getRequest());
+const result = await controller.getUser(context.request);
 ```
 
 ## API Reference
@@ -536,7 +538,7 @@ Creates mock context.
 
 1. **Check port**: Ensure port is available
 2. **Check dependencies**: Ensure all dependencies are available
-3. **Check logs**: Enable logging to see errors
+3. **Check the error**: `createTestApp()` rejects with the error of the start
 
 ### Mock Providers Not Working
 
