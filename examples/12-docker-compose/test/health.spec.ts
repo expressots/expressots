@@ -23,7 +23,10 @@ describe("Docker Compose app", () => {
     });
 
     it("GET /api/health returns degraded when postgres is not configured", async () => {
-        const response = await testApp.request.get("/api/health").expectStatus(200).execute();
+        const response = await testApp.request
+            .get("/api/health")
+            .expectStatus(200)
+            .execute();
 
         expect(response.body).toMatchObject({
             status: "degraded",

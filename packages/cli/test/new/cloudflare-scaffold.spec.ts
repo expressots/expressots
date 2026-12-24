@@ -167,7 +167,9 @@ describe("Cloudflare target validation", () => {
 		expect(vitestConfig).toContain("./wrangler.toml");
 
 		// No Express, so no iconv-lite shim, no alias and no nodejs_compat.
-		expect(fs.existsSync(path.join(projectDir, "src", "shims"))).toBe(false);
+		expect(fs.existsSync(path.join(projectDir, "src", "shims"))).toBe(
+			false,
+		);
 		const wrangler = fs.readFileSync(
 			path.join(projectDir, "wrangler.toml"),
 			"utf8",

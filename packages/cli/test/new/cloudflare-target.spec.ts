@@ -194,7 +194,9 @@ describe("applyCloudflareTarget", () => {
 			path.join(targetDir, "README.md"),
 			"utf8",
 		);
-		expect(readme.match(/^# ExpressoTS Cloudflare Worker$/gm)).toHaveLength(1);
+		expect(readme.match(/^# ExpressoTS Cloudflare Worker$/gm)).toHaveLength(
+			1,
+		);
 	});
 
 	it("formats the generated Worker entrypoint", () => {
@@ -360,9 +362,10 @@ describe("applyCloudflareTarget", () => {
 		// Comments survive: the file is rewritten in place, not re-serialized.
 		expect(raw).toContain("// Keep decorators on for ExpressoTS");
 
-		const tsconfig = JSON.parse(
-			raw.replace(/^\s*\/\/.*$/gm, ""),
-		) as Record<string, unknown>;
+		const tsconfig = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, "")) as Record<
+			string,
+			unknown
+		>;
 
 		expect(tsconfig.include).toEqual([
 			"src/**/*.ts",
