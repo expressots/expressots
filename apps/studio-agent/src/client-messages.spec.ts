@@ -1,9 +1,10 @@
 // What the agent answers to the messages of a Studio client, read over a real
 // connection to an agent that runs in a process of its own: the application.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
+import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -109,18 +110,112 @@ interface Application {
   output: () => string;
 }
 
-async function startApplication(mode?: "failing"): Promise<Application> {
+/** What a test has done so far, for the message of one that fails. */
+class Progress {
+  at = "";
+  output = (): string => "";
+  private readonly done: Array<string> = [];
+  private since = Date.now();
+
+  step(next: string): void {
+    const now = Date.now();
+    if (this.at) this.done.push(`${this.at} ${now - this.since} ms`);
+    this.at = next;
+    this.since = now;
+  }
+
+  failure(cause: unknown): Error {
+    const { message } = cause as Error;
+    const before = this.done.join(", ") || "nothing";
+    return new Error(
+      `Failed at ${this.at}: ${message}\nDone before: ${before}\n${this.output()}`,
+      { cause },
+    );
+  }
+}
+
+/**
+ * Loading these two is most of the work of a start. They trace requests, and
+ * the application serves none.
+ */
+const STAND_INS: Record<string, string> = {
+  "@opentelemetry/sdk-node":
+    "export class NodeSDK { start() {} async shutdown() {} }",
+  "@opentelemetry/auto-instrumentations-node":
+    "export const getNodeAutoInstrumentations = () => [];",
+};
+
+const compiledTo = fs.mkdtempSync(path.join(os.tmpdir(), "studio-agent-"));
+afterAll(() => fs.promises.rm(compiledTo, { recursive: true, force: true }));
+let compiled: Promise<string> | undefined;
+
+/**
+ * Compile the agent and all it uses to one file, once for every test here.
+ * An application that compiled and loaded it by itself took over 50 s to
+ * start on a Windows machine that was busy with other tests.
+ */
+async function compileAgent(): Promise<string> {
+  const outfile = path.join(compiledTo, "agent.mjs");
+  // The compiler that vite brings, which it does not export.
+  const { resolve } = createRequire(import.meta.url);
+  const { build } = createRequire(resolve("vite"))("esbuild");
+  await build({
+    stdin: {
+      contents: `
+        export { StudioAgent } from "./agent.ts";
+        export { SecurityEngine } from "./security/index.ts";
+        export { CoverageEngine } from "./coverage/index.ts";`,
+      resolveDir: path.dirname(fileURLToPath(import.meta.url)),
+    },
+    outfile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    // For the packages in it that are CommonJS.
+    banner: {
+      js: `import { createRequire } from "node:module";
+           const require = createRequire(import.meta.url);`,
+    },
+    plugins: [
+      {
+        name: "stand-ins",
+        setup(compiler: any): void {
+          const namespace = "stand-in";
+          compiler.onResolve(
+            { filter: /^@opentelemetry\// },
+            ({ path }: { path: string }) =>
+              Object.hasOwn(STAND_INS, path) ? { path, namespace } : undefined,
+          );
+          compiler.onLoad(
+            { filter: /./, namespace },
+            ({ path }: { path: string }) => ({ contents: STAND_INS[path] }),
+          );
+        },
+      },
+    ],
+  });
+  return outfile;
+}
+
+async function startApplication(
+  mode?: "failing",
+  progress = new Progress(),
+): Promise<Application> {
+  progress.step("compiling the agent");
+  const agentFile = await (compiled ??= compileAgent());
+  progress.step("starting the application");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "studio-messages-"));
   const fixture = fileURLToPath(
     new URL("./client-messages.fixture.mjs", import.meta.url),
   );
-  const args = [fixture, directory, ...(mode ? [mode] : [])];
+  const args = [fixture, agentFile, ...(mode ? [mode] : [])];
   const child = spawn(process.execPath, args, {
-    cwd: path.dirname(path.dirname(fixture)),
+    cwd: directory,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     env: { ...process.env, EXPRESSOTS_STUDIO_FS_WATCH: "false" },
   });
   let output = "";
+  progress.output = () => output;
   child.stdout?.on("data", (chunk) => (output += chunk));
   child.stderr?.on("data", (chunk) => (output += chunk));
   const exited = new Promise<never>((_resolve, reject) =>
@@ -153,6 +248,7 @@ async function startApplication(mode?: "failing"): Promise<Application> {
   const { port } = await told<{ port: number }>();
   const registered =
     told<Pick<Application, "events" | "registeredOtherwise">>();
+  progress.step("connecting to the application");
   const client = await Client.connect(port);
   // What a new client is sent has arrived.
   await client.ping();
@@ -204,18 +300,14 @@ function within<T>(ms: number, work: Promise<T>): Promise<T> {
 describe("the messages of a Studio client", () => {
   for (const mode of [undefined, "failing"] as const) {
     it(`answers after any message${mode ? ", when all it asks fails" : ""}`, async () => {
-      let at = "the start of the application";
-      let output = (): string => "";
+      const progress = new Progress();
       const askEverything = async (): Promise<void> => {
-        const began = Date.now();
-        const app = await startApplication(mode);
-        const startMs = Date.now() - began;
-        output = app.output;
+        const app = await startApplication(mode, progress);
         const events = app.events.filter((event) => event !== "disconnect");
         expect(events.length).toBeGreaterThanOrEqual(30);
 
         for (const event of events) {
-          at = `"${event}" (the start took ${startMs} ms)`;
+          progress.step(`"${event}"`);
           await app.client.sendEach(event, PAYLOADS);
           await app.client.ping();
         }
@@ -226,10 +318,7 @@ describe("the messages of a Studio client", () => {
 
       // Less than the limit of the test, which cannot say where it was.
       await within(50_000, askEverything()).catch((error: unknown) => {
-        const { message } = error as Error;
-        throw new Error(`Failed at ${at}: ${message}\n${output()}`, {
-          cause: error,
-        });
+        throw progress.failure(error);
       });
     }, 60_000);
   }
