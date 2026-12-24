@@ -7,6 +7,7 @@ import {
 } from "../interfaces/content-negotiation.interface.js";
 import { FormatterRegistry } from "./formatter-registry.js";
 import { AcceptHeaderParser } from "./accept-header-parser.js";
+import { sendRefusal, wantsProblemJson } from "../../error/problem.js";
 import {
   JsonFormatter,
   XmlFormatter,
@@ -180,10 +181,14 @@ export class ContentNegotiationService {
 
     if (!result) {
       if (this.options.strictMode) {
-        res.status(406).json({
-          error: "Not Acceptable",
-          message: "The requested content type is not supported",
-        });
+        const message = "The requested content type is not supported";
+        if (wantsProblemJson(req)) {
+          sendRefusal(req, res, 406, message, {
+            availableTypes: this.getOfferedTypes(availableTypes),
+          });
+        } else {
+          res.status(406).json({ error: "Not Acceptable", message });
+        }
         return true;
       }
       return false; // Fall back to default behavior
@@ -286,6 +291,16 @@ export class ContentNegotiationService {
     }
 
     return Array.from(new Set(types));
+  }
+
+  /**
+   * Gets the content types a client can ask a route for: those its decorator
+   * names and a formatter can write, or those of all formatters.
+   */
+  private getOfferedTypes(availableTypes?: Array<string>): Array<string> {
+    return availableTypes?.length
+      ? availableTypes.filter((type) => this.registry.hasFormatter(type))
+      : this.getAllAvailableTypes();
   }
 
   /**
