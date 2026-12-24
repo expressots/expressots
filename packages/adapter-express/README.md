@@ -73,6 +73,8 @@ void main();
 
 - It runs all that `bootstrap(App)` runs except reading `.env` files (`loadEnvSync()` does that), and rejects with the same errors, before `serve()` opens a port. `postServerInitialization()` runs before the server exists: `getHttpServer()` throws there, so attach WebSockets to the server `serve()` returns.
 - `serve()` handles the signals and stops both halves, v5 first, then v4's `shutdown()` and `serverShutdown()`: on a signal, when its server is closed, and when it fails to start. After a signal the exit status is 1 if either half failed to stop; a v4 provider whose `shutdown()` fails is only logged, as with `bootstrap()`. To try again after a `serve()` that failed, make a `new App()`.
+- A SIGTERM or SIGINT while v4 still starts waits for that start, 5 seconds at most, runs v4's shutdown hooks and ends the process: with 0, or with 1 when the start or a hook failed. A second signal ends it at once.
+- `v4.stop()` runs every hook and closes the server also when a hook fails, then rejects with the first error.
 - `serve()`'s `shutdown.timeout` covers both halves together. Within it, v4 still gives its providers, then `serverShutdown()`, 5 seconds each, and goes on without a word when that is over.
 - Give `serve()` the listener itself: it cannot stop what is behind a function around it. With `toNodeHandler()` or your own server, call `v4.stop()` yourself. Calling it as well does no harm: the hooks run once.
 - Studio is `serve()`'s too, so `setStudio()` has no effect here.
@@ -83,6 +85,7 @@ void main();
 - Express 5 (the adapter targets the Express 5 API; body parsing uses the Express 5 native parsers)
 - Node.js >= 20.19.0
 - `@expressots/studio-agent` is an optional peer dependency: install it to enable ExpressoTS Studio integration, or omit it with no impact on the adapter.
+- `@FileUpload()` and `Middleware.upload()` need `multer` 2 or newer, which your application installs.
 
 ## Preview modules
 

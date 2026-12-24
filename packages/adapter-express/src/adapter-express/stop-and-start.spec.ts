@@ -186,8 +186,8 @@ const SERVED = "await serve(app, { port: 0, fallback: await v4.getRequestListene
 function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
   const source = `
     import * as fs from "node:fs";
-    import { AppExpress } from "@expressots/adapter-express";
-    import { CreateModule, provideSingleton } from "@expressots/core";
+    import { AppExpress, controller, Get } from "@expressots/adapter-express";
+    import { CreateModule, inject, provideSingleton } from "@expressots/core";
     import { createApp, createModule, provideSingleton as v5Singleton } from "@expressots/core/next";
     import { serve } from "@expressots/micro/node";
 
@@ -202,8 +202,13 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
       async bootstrap() { ${hooks.bootstrap ?? 'signal(); await later(100); note("bootstrap");'} }
       async shutdown(name) { await later(20); note("shutdown " + name); }
     }
+    @controller("/orders")
+    class OrderController {
+      constructor(@inject(Database) database) {}
+      @Get("/") list() { return []; }
+    }
     class App extends AppExpress {
-      modules = this.configContainer([CreateModule([])]);
+      modules = this.configContainer([CreateModule([OrderController])]);
       configureServices() { note("configureServices"); }
       async serverShutdown(name) {
         await later(20);
@@ -244,7 +249,6 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
     installed: [...defaultInstalled, "@expressots/micro"],
     env: { NO_COLOR: "1" },
   });
-  if (process.env.SHOW) process.stderr.write(result.stdout);
   return { ...result, ran: (result.results as { ran: Array<string> }).ran };
 }
 
@@ -323,7 +327,7 @@ describe("a signal during the start of getRequestListener()", () => {
 
   it("waits no longer for a start that hangs than for a hook, and ends with 1", () => {
     const { ran, status, stdout } = run({
-      bootstrap: `signal(); await new Promise(() => undefined);`,
+      bootstrap: `signal(); await later(60_000);`,
       before: "v4.shutdownTimeout = 200;",
     });
     expect(ran).toEqual(["configureServices", "shutdown SIGTERM", "serverShutdown SIGTERM"]);
