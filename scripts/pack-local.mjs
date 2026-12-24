@@ -356,10 +356,11 @@ function writePnpmOverrides(dir, overrides) {
     /^overrides:\n(?:[ \t]+.*\n?)*/m,
     "",
   );
+  // JSON strings are YAML strings: they escape the `\` of a Windows path.
   const block = [
     "overrides:",
     ...Object.entries(overrides).map(
-      ([name, spec]) => `  "${name}": "${spec}"`,
+      ([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}`,
     ),
     "",
   ].join("\n");
