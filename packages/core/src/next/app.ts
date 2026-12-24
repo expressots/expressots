@@ -33,6 +33,7 @@ import {
   type Guard,
   type GuardContext,
   type GuardInput,
+  type Identity,
   type Principal,
 } from "./auth.js";
 import { Container, scopeOf } from "./container.js";
@@ -615,14 +616,13 @@ export function createApp<Env = unknown>(
         },
       );
 
-  // In development, a write route nobody guards is worth a word, when the
-  // application authenticates at all: it is the mistake of adding an
-  // endpoint and forgetting who may call it.
-  if (
-    authenticator &&
-    !production &&
-    process?.env?.EXPRESSOTS_DEV_WARNINGS !== "off"
-  ) {
+  // Warnings are for development. The one about roles comes once.
+  let quiet = production || process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
+
+  // A write route nobody guards is worth a word, when the application
+  // authenticates at all: it is the mistake of adding an endpoint and
+  // forgetting who may call it.
+  if (authenticator && !quiet) {
     const open = routes
       .filter(
         ({ route, guards }) =>
@@ -775,17 +775,28 @@ export function createApp<Env = unknown>(
       const identify = (
         ctx: RouteContext<Env>,
         input: RouteInput,
-        identity: ReturnType<Authenticator["authenticate"]>,
+        identity: unknown,
       ): unknown => {
         if (isPending(identity))
           return Promise.resolve(identity).then((found) =>
             identify(ctx, input, found),
           );
         // Only an object says who is calling: `true` or a string is no caller.
-        const principal =
-          identity && typeof identity === "object"
-            ? new CallerPrincipal(identity)
-            : undefined;
+        let principal: Principal | undefined;
+        if (identity && typeof identity === "object") {
+          principal = new CallerPrincipal(identity as Identity);
+          if (
+            !quiet &&
+            (identity as Identity).roles &&
+            (identity as Identity).roles !== principal.roles
+          ) {
+            quiet = true;
+            console.warn(
+              `[expressots] ${nameOf(options.authenticate!)} gave roles that are no array.\n` +
+                "  Fix: return an array.",
+            );
+          }
+        }
         input.principal = principal;
         const context = {
           request: input.request,
