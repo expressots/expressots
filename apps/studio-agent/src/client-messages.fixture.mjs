@@ -1,8 +1,9 @@
 // The process that `client-messages.spec.ts` starts: an application with a
 // real agent, whose engines are replaced so that no `npm`, scan or test runs.
 //
-//   node client-messages.fixture.mjs [failing]
+//   node client-messages.fixture.mjs <directory> [failing]
 //
+// It works in the directory, which the spec removes afterwards.
 // With `failing`, whatever the agent asks for its answers fails, with an
 // error that quotes a credential.
 
@@ -10,7 +11,8 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
-const failing = process.argv[2] === "failing";
+const [, , directory, mode] = process.argv;
+const failing = mode === "failing";
 const fail = async () => {
   throw new Error('Unexpected token in "authorization: s3cret-credential"');
 };
@@ -29,6 +31,10 @@ const { StudioAgent } = await vite.ssrLoadModule("/src/agent.ts");
 const { SecurityEngine } = await vite.ssrLoadModule("/src/security/index.ts");
 const { CoverageEngine } = await vite.ssrLoadModule("/src/coverage/index.ts");
 
+// Only now: the compiler vite has started ends a moment after this process,
+// and Windows does not remove a directory that a process still works in.
+process.chdir(directory);
+
 const ran = { exitCode: 0, durationMs: 1, command: "none", summary: "done" };
 Object.assign(SecurityEngine.prototype, {
   runFullScan: failing ? fail : async () => undefined,
@@ -45,7 +51,7 @@ const agent = new StudioAgent({
   port: 0,
   // Nothing listens on the port of the application.
   appPort: 1,
-  dbPath: path.join(process.cwd(), "studio.db"),
+  dbPath: path.join(directory, "studio.db"),
 });
 if (failing) {
   // Before the start, for what is sent to a new client and the first scans.
@@ -64,8 +70,10 @@ const { recorder } = agent;
 for (const name of ["first", "second", "third"]) {
   const { id } = recorder.recordRequest("GET", `/${name}`, `/${name}`, {}, {});
   recorder.recordResponse(id, 200, "OK", {}, { name }, 1);
-  // The list is ordered by time.
-  await new Promise((resolve) => setTimeout(resolve, 2));
+  // The list is ordered by time, and not every clock moves on in 2 ms.
+  for (const recorded = Date.now(); Date.now() <= recorded;) {
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
 }
 if (failing) {
   for (const name of [

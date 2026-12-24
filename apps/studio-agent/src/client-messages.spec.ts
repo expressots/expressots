@@ -50,7 +50,16 @@ class Client {
   }
 
   send(event: string, ...payload: Array<unknown>): Promise<void> {
-    return this.post(`42${JSON.stringify([event, ...payload])}`);
+    return this.sendEach(event, [payload]);
+  }
+
+  /** Send a message for each payload, all in one request. */
+  sendEach(event: string, payloads: Array<Array<unknown>>): Promise<void> {
+    return this.post(
+      payloads
+        .map((payload) => `42${JSON.stringify([event, ...payload])}`)
+        .join("\x1e"),
+    );
   }
 
   /** Read until a message matches; fails when the agent is gone. */
@@ -98,12 +107,13 @@ interface Application {
 }
 
 async function startApplication(mode?: "failing"): Promise<Application> {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "studio-messages-"));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "studio-messages-"));
   const fixture = fileURLToPath(
     new URL("./client-messages.fixture.mjs", import.meta.url),
   );
-  const child = spawn(process.execPath, [fixture, ...(mode ? [mode] : [])], {
-    cwd,
+  const args = [fixture, directory, ...(mode ? [mode] : [])];
+  const child = spawn(process.execPath, args, {
+    cwd: path.dirname(path.dirname(fixture)),
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     env: { ...process.env, EXPRESSOTS_STUDIO_FS_WATCH: "false" },
   });
@@ -121,7 +131,13 @@ async function startApplication(mode?: "failing"): Promise<Application> {
       child.kill();
       await exited.catch(() => undefined);
     }
-    fs.rmSync(cwd, { recursive: true, force: true });
+    // Windows can hold on to the files of a process that has just ended.
+    await fs.promises.rm(directory, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
   });
   const told = <T>(): Promise<T> =>
     Promise.race([
@@ -181,9 +197,7 @@ describe("the messages of a Studio client", () => {
       expect(events.length).toBeGreaterThanOrEqual(30);
 
       for (const event of events) {
-        for (const payload of PAYLOADS) {
-          await app.client.send(event, ...payload);
-        }
+        await app.client.sendEach(event, PAYLOADS);
         await app.client.ping().catch((error: unknown) => {
           throw new Error(`No answer after "${event}":\n${app.output()}`, {
             cause: error,
@@ -326,19 +340,24 @@ describe("the messages of a Studio client", () => {
         type,
         data: { ...(data as object), ...failed(event) },
       });
-      const lines = output().split("\n");
-      expect(
-        lines.filter((line) => line.includes(`Error answering "${event}"`)),
-      ).toHaveLength(1);
+      // What the process writes can arrive later than its answer.
+      await vi.waitFor(() => {
+        const lines = output().split("\n");
+        expect(
+          lines.filter((line) => line.includes(`Error answering "${event}"`)),
+        ).toHaveLength(1);
+      });
     }
 
     // A new client got what could be read, and the log says what could not.
     const types = client.messages.map((message) => message.type);
     expect(types).toContain("routes");
     expect(types).toContain("recording_state");
-    expect(output()).toContain('Error sending "security" to a new client');
-    expect(output()).toContain("Error scanning for security findings");
-    expect(output()).toContain("Error reading the coverage report");
+    await vi.waitFor(() => {
+      expect(output()).toContain('Error sending "security" to a new client');
+      expect(output()).toContain("Error scanning for security findings");
+      expect(output()).toContain("Error reading the coverage report");
+    });
 
     expect(output()).not.toContain("s3cret");
     expect(JSON.stringify(client.messages)).not.toContain("s3cret");
