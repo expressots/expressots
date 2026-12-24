@@ -206,6 +206,54 @@ ${HOME.replace(from, to)}`,
 	});
 });
 
+it.each([
+	["", "/admin", true],
+	["", "admin", true],
+	["", "/", true],
+	["", "/api/admin", false],
+	["/", "/admin", true],
+	["/", "admin", true],
+	["/api", "/admin", true],
+	["/api", "admin", true],
+	["/api", "", true],
+	["/api", "/api/admin", true],
+	["/api", "/API/admin/", true],
+	["/api", "/api", true],
+	["/api", "/apiary", false],
+	["/api/", "/admin", true],
+	["/api/", "/api/admin", true],
+	["api", "/admin", true],
+	["api", "/api/admin", true],
+])(
+	"with the prefix %j, middleware on %j is on the route: %s",
+	(prefix, path, isOn) => {
+		const source = appWith("[CreateModule([Admin])]", {
+			before: `import { Admin } from "./admin";\nimport { limiter } from "./limits";`,
+			configure: `${M}.add({ path: "${path}", middlewares: [limiter] } as never);`,
+		});
+		const [moved] = run(
+			project({
+				"src/admin.ts": HOME.replace('"/")', '"/admin")').replace(
+					"Home",
+					"Admin",
+				),
+				"src/limits.ts": `import rateLimit from "express-rate-limit";\nexport const limiter = rateLimit({ max: 5 });\n`,
+				"src/packages.d.ts": `declare module "express-rate-limit" { const limit: any; export default limit; }\n`,
+				"src/app.ts": source.replace(
+					'this.setGlobalRoutePrefix("/api");',
+					prefix ? `this.setGlobalRoutePrefix("${prefix}");` : "",
+				),
+			}),
+			{ without: ["limiter"] },
+		).findings;
+		const none = "No route that moves was behind it.";
+		if (isOn) {
+			expect(moved.message).toContain("/admin");
+			expect(moved.message).not.toContain(none);
+		} else expect(moved.message).toContain(none);
+	},
+);
+
 it("names secureHeaders() and cors() where they are not written", () => {
 	const configure = `${M}.security("standard"); ${M}.compress();`;
 	const [dropped] = app({ configure }, {}, { without: ["helmet", "cors"] });

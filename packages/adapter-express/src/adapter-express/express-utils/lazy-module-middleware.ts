@@ -9,6 +9,7 @@
 
 import { Request, Response, NextFunction, RequestHandler, Router, Express } from "express";
 import { LazyModuleLoader, ILazyModule, Logger } from "@expressots/core";
+import { joinPrefix, markAnswering } from "./path-middleware.js";
 
 // ============================================================================
 // Types
@@ -93,18 +94,21 @@ export interface LazyModuleMiddlewareConfig {
 export function createLazyModuleMiddleware(config: LazyModuleMiddlewareConfig): RequestHandler {
   const { routes, loader, globalPrefix = "" } = config;
 
-  // Create a map for O(1) prefix lookup
+  // What a path of the module begins with. Not a whole segment: the prefix
+  // guessed for UserModule is /user, and its controller can be at /users.
   const routeMap = new Map<string, LazyRouteMapping>();
+  const root = joinPrefix(globalPrefix, "/").toLowerCase();
   for (const route of routes) {
-    const fullPrefix = globalPrefix + route.prefix;
-    routeMap.set(fullPrefix.toLowerCase(), route);
+    const fullPrefix = joinPrefix(globalPrefix, route.prefix).toLowerCase();
+    // A module of all paths has those below the global prefix, not /apiary.
+    routeMap.set(fullPrefix === root && root !== "/" ? `${root}/` : fullPrefix, route);
   }
 
   // Track modules currently being loaded (to prevent duplicate loads)
   const loadingModules = new Set<string>();
 
-  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const path = req.path.toLowerCase();
+  const autoLoad = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const path = `${req.path.toLowerCase()}/`;
 
     // Find matching route prefix
     let matchedRoute: LazyRouteMapping | undefined;
@@ -231,6 +235,8 @@ export function createLazyModuleMiddleware(config: LazyModuleMiddlewareConfig): 
       });
     }
   };
+  // Routes of a module that is not loaded yet are not known at the start.
+  return markAnswering(autoLoad);
 }
 
 // ============================================================================
