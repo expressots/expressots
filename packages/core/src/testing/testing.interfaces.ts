@@ -61,6 +61,14 @@ export interface CreateTestAppOptions {
   autoCleanup?: boolean;
 
   /**
+   * Have `cleanup()` run the providers' `shutdown()` and the application's
+   * `serverShutdown()` too, and remove its signal handlers. So does a start
+   * that fails. A v5 application's `cleanup()` always does.
+   * @default false, and true from 5.0
+   */
+  shutdown?: boolean;
+
+  /**
    * Port for the test server. A v5 application has none: it is called in process.
    * @default 0 (auto-assign)
    */
@@ -98,7 +106,8 @@ export interface TestAppResult {
   baseUrl: string;
 
   /**
-   * Cleanup function to close the server.
+   * Cleanup function to close the server, and with the `shutdown` option all
+   * that the application opened.
    */
   cleanup: () => Promise<void>;
 }

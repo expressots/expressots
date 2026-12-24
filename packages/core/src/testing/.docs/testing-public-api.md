@@ -96,8 +96,12 @@ const { app, container, request } = await createTestApp(App, {
   enableLogging: false,
   autoCleanup: true,
   skipModules: ["DatabaseModule"],
+  shutdown: true, // cleanup() also runs shutdown() and serverShutdown()
 });
 ```
+
+Without `shutdown`, `cleanup()` closes the server and nothing else. 5.0 does all
+of it by default.
 
 ### A v5 Application
 

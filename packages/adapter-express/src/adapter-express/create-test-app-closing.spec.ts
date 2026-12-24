@@ -1,5 +1,6 @@
-// What createTestApp() leaves open when a start fails. An application runs in
-// a process of its own that nobody ends: it has to end by itself.
+// What createTestApp() leaves open: when a start fails, and after `cleanup()`
+// with `shutdown: true`. An application runs in a process of its own that
+// nobody ends: it has to end by itself, or its status is null.
 
 import * as ts from "typescript";
 import {
@@ -78,6 +79,161 @@ describe("a start that fails", () => {
     });
 
     expect(results).toEqual({ same: true, listening: false, events: [], kept: "before" });
+    expect(status).toBe(0);
+  }, 90_000);
+
+  it("shuts down what had started, with `shutdown: true`", () => {
+    const { status, results } = run({
+      provider: `
+  private timer?: NodeJS.Timeout;
+  bootstrap() { this.timer = setInterval(() => undefined, 1000); throw boom; }
+  shutdown() { events.push("shutdown " + process.env.KEPT); clearInterval(this.timer); }`,
+      app: `serverShutdown() { events.push("serverShutdown"); }`,
+      test: `
+  const before = listeners();
+  const error = await createTestApp(App, { shutdown: true, env: { KEPT: "set" } }).catch((error) => error);
+  save({ same: error === boom, listening: server!.listening, events, left: listeners() - before });`,
+    });
+
+    expect(results).toEqual({
+      same: true,
+      listening: false,
+      events: ["shutdown set", "serverShutdown"],
+      left: 0,
+    });
+    expect(status).toBe(0);
+  }, 90_000);
+
+  it("keeps its error when the shutdown fails too", () => {
+    const { status, stderr, results } = run({
+      provider: `bootstrap() { throw boom; }`,
+      app: `serverShutdown() { throw new Error("nothing to close"); }`,
+      test: `
+  const error = await createTestApp(App, { shutdown: true }).catch((error) => error);
+  save({ same: error === boom, listening: server!.listening });`,
+    });
+
+    expect(results).toEqual({ same: true, listening: false });
+    expect(stderr).toContain("nothing to close");
+    expect(status).toBe(0);
+  }, 90_000);
+});
+
+describe("cleanup()", () => {
+  // Two handles that keep a process running: a timer and a socket.
+  const provider = `
+  private timer?: NodeJS.Timeout;
+  private socket = http.createServer();
+  async bootstrap() {
+    this.timer = setInterval(() => undefined, 1000);
+    await new Promise<void>((resolve) => this.socket.listen(0, resolve));
+  }
+  async shutdown() {
+    events.push("shutdown " + process.env.KEPT);
+    clearInterval(this.timer);
+    await new Promise((resolve) => this.socket.close(resolve));
+  }`;
+
+  it("closes what the providers opened, once, with `shutdown: true`", () => {
+    const { status, results } = run({
+      provider,
+      app: `async serverShutdown() { events.push("serverShutdown"); }`,
+      test: `
+  const before = listeners();
+  const { request, cleanup, app } = await createTestApp(App, { shutdown: true, env: { KEPT: "set" } });
+  await request.get("/hello").expectStatus(200).execute();
+  await Promise.all([cleanup(), cleanup()]);
+  process.env.KEPT = "of the next application";
+  await cleanup();
+  await app.close();
+  save({ events, listening: server!.listening, left: listeners() - before, kept: process.env.KEPT });`,
+    });
+
+    expect(results).toEqual({
+      events: ["shutdown set", "serverShutdown"],
+      listening: false,
+      left: 0,
+      kept: "of the next application",
+    });
+    expect(status).toBe(0);
+  }, 90_000);
+
+  it("closes the server alone without the option", () => {
+    const { status, results } = run({
+      provider,
+      app: `async serverShutdown() { events.push("serverShutdown"); }`,
+      test: `
+  const { cleanup, container } = await createTestApp(App);
+  await cleanup();
+  save({ events: [...events], listening: server!.listening });
+  await container.get(Database).shutdown();`,
+    });
+
+    expect(results).toEqual({ events: [], listening: false });
+    expect(status).toBe(0);
+  }, 90_000);
+
+  it("names a provider whose shutdown() fails, and closes the rest", () => {
+    const { status, stdout, stderr, results } = run({
+      provider: `
+  bootstrap() {}
+  async shutdown() { throw new Error("pool is gone"); }`,
+      app: `
+  async serverShutdown() { events.push("serverShutdown"); }`,
+      test: `
+  const { cleanup } = await createTestApp(App, { shutdown: true });
+  await cleanup();
+  save({ events, listening: server!.listening });`,
+    });
+
+    expect(stdout + stderr).toContain("Shutdown failed for Database: pool is gone");
+    expect(results).toEqual({ events: ["serverShutdown"], listening: false });
+    expect(status).toBe(0);
+  }, 90_000);
+
+  it("closes the server when serverShutdown() fails, and rejects with its error", () => {
+    const { status, results } = run({
+      app: `async serverShutdown() { throw boom; }`,
+      test: `
+  const before = listeners();
+  const { cleanup } = await createTestApp(App, { shutdown: true });
+  const error = await cleanup().catch((error) => error);
+  save({ same: error === boom, listening: server!.listening, left: listeners() - before });`,
+    });
+
+    expect(results).toEqual({ same: true, listening: false, left: 0 });
+    expect(status).toBe(0);
+  }, 90_000);
+
+  it("leaves no signal handlers to pile up over many applications", () => {
+    const { status, stderr, results } = run({
+      provider,
+      test: `
+  const before = listeners();
+  for (let i = 0; i < 12; i++) {
+    const { cleanup } = await createTestApp(App, { shutdown: true });
+    await cleanup();
+  }
+  save({ shutdowns: events.length, left: listeners() - before });`,
+    });
+
+    expect(results).toEqual({ shutdowns: 12, left: 0 });
+    expect(stderr).not.toContain("MaxListenersExceededWarning");
+    expect(status).toBe(0);
+  }, 90_000);
+
+  it("refuses the option before the start when the application has no stop()", () => {
+    const { status, results } = run({
+      app: `stop = undefined as never;`,
+      test: `
+  const error = await createTestApp(App, { shutdown: true }).catch((error) => error);
+  save({ message: error.message, started: server !== undefined });`,
+    });
+
+    expect(results).toEqual({
+      message: expect.stringContaining("Fix: update @expressots/adapter-express to 4.6.0 or later"),
+      started: false,
+    });
     expect(status).toBe(0);
   }, 90_000);
 });
