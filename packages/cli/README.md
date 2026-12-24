@@ -187,8 +187,32 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   the global prefix, from the source, and run none of it. When there is none, when it
   has guards, or when its prefix is worked out at run time, they ask no path and only
   see whether the port is open. The command says which of the two it wrote.
+- The Compose file asks for each variable that the application needs, as
+  `API_KEY: ${API_KEY:?set API_KEY}`: `docker compose up` stops and names the one that
+  is missing. In development it is `${API_KEY:-}`, and the application says so itself.
+  The command reads the names from the source, and runs none of it: the schema of
+  `defineEnv()` in v5, and `envFileConfig.required` of `bootstrap()` in v4. A value of
+  a `.env` file or a default is never written. What it cannot read, such as a schema
+  that a function makes, it leaves out and names in its output.
+- With a database, the Compose file of production and staging asks for
+  `POSTGRES_PASSWORD`, in the shell or in `.env`, and only the application reaches the
+  database and Redis. The password is a part of `DATABASE_URL`, so use letters and
+  digits only: `openssl rand -hex 24`. Development starts with nothing set, and has
+  their ports on `127.0.0.1`, for tools on the same machine.
+- PostgreSQL keeps the password that its volume was first started with. After you set
+  another one, or write an older file again with `--force`, give it to the database:
+
+  ```bash
+  docker compose up -d db
+  docker compose exec db psql -U postgres -c "ALTER USER postgres PASSWORD 'the new one'"
+  ```
+
+  When a Compose file is kept, the command names the lines that a new one has in
+  another way.
 - In the GitHub pipelines, `cicd`'s too, every action that is not GitHub's own
-  `actions/*` is named by the commit of a released version. `cicd validate` checks
+  `actions/*` is named by the commit of a released version. In those of the other
+  platforms, Trivy and kubectl are images at a version and its digest; the official
+  images, such as `node`, are at a major version. `cicd validate` checks
   the files that both commands write, in `--output-dir` when it is given.
 
 ### Development in Docker
@@ -277,6 +301,17 @@ wrong, never what is in it. An application that Heroku says has none is deployed
 Every command names the application: on Fly.io the one in `FLY_APP_NAME`, whatever
 `fly.toml` says; on Railway the service named as in `HEROKU_APP_NAME`, and a second
 run in the same folder goes on with it.
+
+`railway.json` and `render.yaml`, from Docker Compose too, start the application with
+the first of these that there is, and the command says which:
+
+1. the `web` process of `Procfile`, when it moves from Heroku;
+2. the `start` script of `package.json`;
+3. `node` and the compiled entry point, such as `node dist/src/main.js`, as the
+   `Dockerfile` does. `expressots build` resolves the path aliases, so it needs no flag.
+
+The build of `render.yaml` installs the development dependencies too, which
+`expressots build` and `tsc` are among: Render sets `NODE_ENV=production` for it.
 
 ### Moving a v4 project to the v5 API
 

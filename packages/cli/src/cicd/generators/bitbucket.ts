@@ -1,4 +1,5 @@
 import path from "path";
+import { image } from "../images";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -111,12 +112,11 @@ definitions:
 	) {
 		content += `    - step: &security
         name: Security Scan
+        services:
+          - docker
         script:
           - ${auditCmd} || true
-          - pipe: aquasecurity/trivy-pipe:1.0.0
-            variables:
-              imageRef: '.'
-              severity: 'HIGH,CRITICAL'
+          - docker run --rm -v "$BITBUCKET_CLONE_DIR:/project" ${image("aquasec/trivy")} fs --exit-code 0 --severity HIGH,CRITICAL /project
 
 `;
 	}
