@@ -6,7 +6,13 @@
 // process against the built packages. The others use a real server here.
 
 import "reflect-metadata";
-import { CreateModule, inject, Logger, provideSingleton } from "@expressots/core";
+import {
+  CreateModule,
+  inject,
+  LifecycleRegistry,
+  Logger,
+  provideSingleton,
+} from "@expressots/core";
 import { createTestApp } from "@expressots/core/testing";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { Server } from "node:http";
@@ -103,26 +109,29 @@ describe("stop() when a hook fails", () => {
     expect(process.listenerCount("SIGTERM")).toBe(signals);
   });
 
-  it("goes on after a provider's shutdown() that rejects, which is logged", async () => {
-    providerFails = rejects;
+  it.each<[string, Fails]>([
+    ["rejects", rejects],
+    ["rejects without an error", () => Promise.reject()],
+  ])("goes on after a provider's shutdown() that %s, which is logged", async (_, fails) => {
+    providerFails = fails;
     await listen();
     await app.stop();
 
     expect(ran).toEqual(["shutdown", "serverShutdown"]);
     expect(server.listening).toBe(false);
+    expect(jest.mocked(Logger.prototype.error).mock.calls.flat().join()).toContain("Connection");
   });
 
-  it("goes on after a provider's shutdown() that rejects without an error", async () => {
-    providerFails = () => Promise.reject();
+  it("rejects with the first of two errors, and logs the second", async () => {
+    const first = new Error("the providers could not be shut down");
+    jest.spyOn(LifecycleRegistry.prototype, "executeShutdown").mockRejectedValue(first);
     serverFails = throws;
     await listen();
 
-    // The registry cannot log that one, and fails itself.
-    await expect(app.stop()).rejects.toThrow(TypeError);
+    await expect(app.stop()).rejects.toBe(first);
 
-    expect(ran).toEqual(["shutdown", "serverShutdown"]);
+    expect(ran).toEqual(["serverShutdown"]);
     expect(server.listening).toBe(false);
-    // The second error is not lost.
     expect(jest.mocked(Logger.prototype.error).mock.calls.flat().join()).toContain(stuck.message);
   });
 });

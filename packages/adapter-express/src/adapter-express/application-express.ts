@@ -911,8 +911,8 @@ export class AppExpress implements Server.IWebServer {
    * application started with {@link getRequestListener}. The hooks run once,
    * however often it is called, and at once, also while that start still runs.
    *
-   * Every hook runs and the server is closed even when a hook fails. It then
-   * rejects with the first error.
+   * Every hook runs and the server is closed even when a hook fails. A
+   * provider's error is logged; with one from `serverShutdown()` it rejects.
    *
    * @param signal - The signal that ends the process, for the hooks.
    * @public API

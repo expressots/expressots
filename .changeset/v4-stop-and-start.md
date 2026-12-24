@@ -4,7 +4,7 @@
 
 A v4 application stops cleanly and starts in the right environment in three more cases:
 
-- `stop()` closes the HTTP server also when `serverShutdown()` or a provider's shutdown fails. Every later step still runs, and `stop()` then rejects with the first error. A signal logs it and ends the process with 1, as before.
+- `stop()` closes the HTTP server also when `serverShutdown()` or a provider's shutdown fails. Every later step still runs. A provider's error is logged, as before; with one from `serverShutdown()`, `stop()` then rejects. A signal logs it and ends the process with 1, as before.
 - `listen()` without `bootstrap()` takes the environment from `NODE_ENV`, for `isDevelopment()` and Express's `env` too. The environment `bootstrap()` sets still wins.
   - With `staging` or another name of your own, such a `listen()` no longer ends the process that holds its port: it fails with `EXP4001`.
   - `NODE_ENV=test` is not followed yet: such an application, and one started by `createTestApp()`, stays in `development` until 5.0.
