@@ -14,7 +14,7 @@ import { injectable } from "../di/inversify.js";
 import defaultErrorHandler, {
   problemErrorHandler,
 } from "../error/error-handler-middleware.js";
-import { problemInstance } from "../error/problem.js";
+import { problemInstance, sendRefusal } from "../error/problem.js";
 import { ErrorHandlerOptions, IMiddleware } from "./middleware-interface.js";
 import { ExceptionHandlerMiddleware } from "../error/exception-handler-middleware.js";
 import { Logger } from "../provider/logger/logger.provider.js";
@@ -75,6 +75,17 @@ import {
  */
 export type ExpressHandler =
   ErrorRequestHandler | RequestParamHandler | RequestHandler | undefined;
+
+/** The options of `express-rate-limit` that say what a request over the limit gets. */
+interface RateLimitAnswer {
+  message?: unknown;
+  handler?: (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+    options: { statusCode: number; message: string },
+  ) => void;
+}
 
 /**
  * Expresso middleware interface.
@@ -1686,7 +1697,10 @@ export class Middleware implements IMiddleware {
           ? secConfig.rateLimit
           : { windowMs: 60000, max: 100 };
       this.addBuiltInMiddleware("rateLimit", "security", () =>
-        middlewareResolver("rateLimit", rateLimitOpts),
+        middlewareResolver(
+          "rateLimit",
+          this.withProblemAnswer(rateLimitOpts as RateLimitAnswer),
+        ),
       );
     }
 
@@ -1698,6 +1712,26 @@ export class Middleware implements IMiddleware {
     }
 
     this.bufferStartupLog("Security configured");
+  }
+
+  /**
+   * The options of the rate limit, with an answer for a request over it that
+   * follows `setErrorHandler({ problemJson: true })`. The setting is read at
+   * that request, for it may be made after the limit. A `handler` or a
+   * `message` of the application stays the answer.
+   */
+  private withProblemAnswer(options: RateLimitAnswer): RateLimitAnswer {
+    if (options.handler !== undefined || options.message !== undefined) {
+      return options;
+    }
+    return {
+      ...options,
+      // What the package's own handler does, given the options it resolved.
+      handler: (req, res, _next, { statusCode, message }): void => {
+        if (this.problemJson) sendRefusal(req, res, statusCode, message);
+        else res.status(statusCode).send(message);
+      },
+    };
   }
 
   /**

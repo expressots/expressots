@@ -82,7 +82,9 @@ describe("security in the overrides of a preset", () => {
 
   it("does not warn when the limit is repeated, and applies it", () => {
     expect(apply("api", { cors, rateLimit })).toEqual([]);
-    expect(optionsOf("rateLimit")).toEqual([rateLimit]);
+    expect(optionsOf("rateLimit")).toEqual([
+      expect.objectContaining(rateLimit),
+    ]);
   });
 
   it.each<[string, MiddlewareConfig["security"]]>([
