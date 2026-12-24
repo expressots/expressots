@@ -10,6 +10,7 @@ import {
   inject,
   injectable,
   Interceptor,
+  LazyServiceIdentifier,
   Logger,
   LoggingInterceptor,
   PerformanceInterceptor,
@@ -244,6 +245,68 @@ it.each([
   await later(20);
   const calls = [...lines, logged.warn].flatMap((spy) => spy.mock.calls);
   expect(calls.filter(([text]) => /slow|performance/i.test(String(text)))).toHaveLength(times);
+});
+
+describe("a start goes on", () => {
+  const startWith = async (
+    interceptor: new (...args: Array<never>) => Recorded,
+    configure: (container: AppContainer["Container"]) => void = () => undefined,
+  ) => {
+    @controller("/")
+    class HomeController {
+      @UseInterceptors(interceptor) @Get("/") home() {
+        return "ok";
+      }
+    }
+    class App extends AppExpress {
+      readonly modules: AppContainer = this.configContainer([CreateModule([HomeController])], {
+        controllers: "listed",
+      });
+      async configureServices() {
+        configure(this.modules.Container);
+      }
+    }
+    return (app = await createTestApp(App, { autoCleanup: false }));
+  };
+  const warned = () => logged.warn.mock.calls.map(([text]) => String(text)).join("\n");
+
+  it("with a second Logger, and says that no interceptor runs and why", async () => {
+    const app = await startWith(Early, (container) => {
+      container.bind(Logger).toConstantValue(new Logger());
+    });
+
+    expect(await ask(app, "/")).toEqual({ status: 200, ran: [] });
+    expect(warned()).toContain(
+      "The application runs without its interceptors, such as those of GET / (HomeController.home).",
+    );
+    expect(warned()).toContain("Ambiguous match found for serviceIdentifier: Logger");
+    expect(warned().match(/Code: EXP\d+/g)).toEqual(["Code: EXP1013"]);
+  });
+
+  it("with the fix from that warning, and the interceptor runs", async () => {
+    const app = await startWith(Early, (container) => {
+      container.rebind(Logger).toConstantValue(new Logger());
+    });
+
+    expect(await ask(app, "/")).toEqual({ status: 200, ran: ["Early"] });
+    expect(warned()).not.toMatch(/EXP\d/);
+  });
+
+  it("when the check itself throws", async () => {
+    const asked = jest.fn(() => {
+      throw new Error("not loaded yet");
+    });
+    @injectable()
+    class Throws extends Recorded {
+      constructor(@inject(new LazyServiceIdentifier<Clock>(asked)) readonly clock: Clock) {
+        super();
+      }
+    }
+    const app = await startWith(Throws);
+
+    expect(asked).toHaveBeenCalled();
+    expect(await ask(app, "/")).toEqual({ status: 200, ran: ["Throws"] });
+  });
 });
 
 describe("the start", () => {

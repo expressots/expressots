@@ -119,7 +119,7 @@ export class LastInterceptor {} // Runs last (default, innermost)
 
 The number in `@Interceptor()` counts for a class the container has when `setupInterceptorsForExpress()` runs, with
 `@provide()` or in `customInterceptors`. A field always counts: `readonly priority = 1;`. Where a number is not read
-and the order could differ, the start says so (EXP4017).
+and the order differs, the start says so (EXP4017).
 
 ## Execution Context
 

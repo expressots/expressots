@@ -21,6 +21,7 @@ import {
   PerformanceInterceptor,
   PerformanceInterceptorService,
   warnOfInterceptors,
+  warnOfSkippedInterceptors,
   INTERCEPTOR_METADATA_KEY,
   FrameworkError,
   Logger,
@@ -507,6 +508,7 @@ export class InversifyExpressServer {
     const controllers = getControllersFromContainer(this._container, this._forceControllers);
     const guardedRoutes: Array<string> = [];
     const interceptedRoutes = new Map<string, Array<unknown>>();
+    const skippedBy: Array<unknown> = [];
 
     controllers.forEach((controller: BaseController) => {
       const controllerMetadata = getControllerMetadata(controller.constructor);
@@ -547,6 +549,7 @@ export class InversifyExpressServer {
               handler,
               controller.constructor as NewableFunction,
               metadata.key,
+              skippedBy,
             );
           }
 
@@ -595,8 +598,15 @@ export class InversifyExpressServer {
     });
 
     this.refuseUnguardedRoutes(guardedRoutes);
-    if (this.isInterceptorSystemReady()) {
-      warnOfInterceptors(this._container, interceptedRoutes);
+    try {
+      // What runs the interceptors is one object: no route has it, or all.
+      const [firstRoute] = interceptedRoutes.keys();
+      if (skippedBy.length > 0) warnOfSkippedInterceptors(skippedBy[0], firstRoute);
+      else if (this.isInterceptorSystemReady()) {
+        warnOfInterceptors(this._container, interceptedRoutes);
+      }
+    } catch {
+      // It only informs: whatever fails in it, the application starts.
     }
 
     this._app.use(this._routingConfig.rootPath, this._router);
@@ -745,13 +755,15 @@ export class InversifyExpressServer {
   }
 
   /**
-   * Wrap a handler with interceptor middleware
+   * Wrap a handler with interceptor middleware. The error that prevents it
+   * is added to `skippedBy`.
    * @private
    */
   private wrapWithInterceptors(
     handler: express.RequestHandler,
     controllerClass: NewableFunction,
     methodName: string,
+    skippedBy: Array<unknown>,
   ): express.RequestHandler {
     try {
       const interceptorMiddleware = createInterceptorMiddleware(
@@ -762,8 +774,9 @@ export class InversifyExpressServer {
       );
 
       return interceptorMiddleware as express.RequestHandler;
-    } catch {
+    } catch (error) {
       // Fall back to original handler if interceptor wrapping fails
+      skippedBy.push(error);
       return handler;
     }
   }

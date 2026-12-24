@@ -1,6 +1,6 @@
 import * as METADATA_KEY from "../di/constants/metadata_keys.js";
 import { LazyServiceIdentifier } from "../di/annotation/lazy_service_identifier.js";
-import { Container, type interfaces } from "../di/inversify.js";
+import type { interfaces } from "../di/inversify.js";
 import {
   getClassName,
   getConstructorOwner,
@@ -17,6 +17,7 @@ import { InterceptorRegistry } from "./interceptor-registry.js";
 import {
   isComposedInterceptor,
   isConditionalInterceptor,
+  type IInterceptor,
   type InterceptorMetadata,
 } from "./interceptor.interface.js";
 import { LoggingInterceptor } from "./interceptors/logging.interceptor.js";
@@ -26,10 +27,11 @@ import { TimeoutInterceptor } from "./interceptors/timeout.interceptor.js";
 /** Priority of an interceptor that has none. */
 const DEFAULT_PRIORITY = 100;
 
-const BUILT_IN = new Set<unknown>([
-  LoggingInterceptor,
-  PerformanceInterceptor,
-  TimeoutInterceptor,
+/** The priority of the built-ins, to be known without an instance. */
+const BUILT_IN = new Map<unknown, number>([
+  [PerformanceInterceptor, 1],
+  [TimeoutInterceptor, 2],
+  [LoggingInterceptor, 5],
 ]);
 
 /** An interceptor of a route, as far as the start can tell. */
@@ -39,6 +41,34 @@ interface Known {
   runsWith?: number;
   /** The number in its `@Interceptor()`, when nothing reads it. */
   unread?: number;
+  /** Whether a condition decides for each request if it runs. */
+  isConditional: boolean;
+}
+
+/**
+ * Warn, in every environment, that the adapter runs the routes without their
+ * interceptors, because the container cannot create what runs them.
+ *
+ * @param error - What the container threw.
+ * @param route - The first route this happened to.
+ * @internal
+ */
+export function warnOfSkippedInterceptors(error: unknown, route: string): void {
+  const refusal = error instanceof FrameworkError ? error : undefined;
+  const reason = reasonOf(error);
+  // The container's own fix ends in a change to the framework's classes.
+  const isSecondLogger =
+    refusal?.code === "EXP1013" && reason.endsWith(` ${Logger.name}`);
+  startupWarning(refusal?.code ?? "EXP4017", () => ({
+    summary: `The application runs without its interceptors, such as those of ${route}.`,
+    details: {
+      ...refusal?.details,
+      why: `the container cannot create what runs them. ${reason}`,
+      fix: isSecondLogger
+        ? "bind Logger once: container.rebind(Logger) replaces the framework's, where bind() and @provide() add a second."
+        : (refusal?.details.fix ?? "correct this error."),
+    },
+  }));
 }
 
 /**
@@ -47,9 +77,9 @@ interface Known {
  * the priority in `@Interceptor()` is not read. The code is EXP4017, or that
  * of the container's own error where it has the class and cannot create it.
  *
- * It creates none of the application's interceptors, and says only what is
- * certain without that. Call it once the application has registered
- * everything.
+ * It creates nothing and binds nothing, and says only what is certain without
+ * that. Call it once the application has registered everything. It may throw,
+ * from the application's own code: the caller sees to it that the start goes on.
  *
  * @param routes - The interceptors of each route, by the route's name.
  * @internal
@@ -58,26 +88,36 @@ export function warnOfInterceptors(
   container: interfaces.Container,
   routes: ReadonlyMap<string, ReadonlyArray<unknown>>,
 ): void {
-  // A container without the framework's own bindings has no registry to ask.
-  if (routes.size === 0) return;
-  if (![Container, Logger].every((one) => container.isBound(one))) return;
-  const registry = container.get(InterceptorRegistry);
+  if (routes.size === 0 || !container.isBound(InterceptorRegistry)) return;
+  const planned = plannedBinding(container, InterceptorRegistry);
+  // Creating the routes has created it. Without it nothing is certain.
+  if (planned instanceof FrameworkError || !planned?.cache) return;
+  const registry = planned.cache as InterceptorRegistry;
   const incomplete = new Set<unknown>();
+  const bindings = new Map<unknown, ReturnType<typeof bindingOf>>();
 
   for (const [route, interceptors] of routes) {
-    const members = interceptors.flatMap(membersOf).filter(isInterceptor);
+    const known: Array<Known> = [];
 
-    for (const member of members) {
-      if (typeof member !== "function" || registry.created(member)) continue;
-      const missing = getsUndefinedFor(member);
-      if (missing.length === 0) continue;
-      const refusal = container.isBound(member) && refusalOf(container, member);
-      if (refusal === undefined) continue;
-      incomplete.add(member);
-      warnOfMissing(member, missing, route, refusal);
+    for (const interceptor of interceptors) {
+      const isConditional = isConditionalInterceptor(interceptor);
+      for (const member of membersOf(interceptor).filter(isInterceptor)) {
+        // Planned once: most routes share their interceptors.
+        if (!bindings.has(member))
+          bindings.set(member, bindingOf(container, member));
+        const binding = bindings.get(member);
+        known.push({ ...describe(registry, member, binding), isConditional });
+
+        if (typeof member !== "function" || registry.created(member)) continue;
+        // The container creates it, or that is not known.
+        if (binding !== false && !(binding instanceof FrameworkError)) continue;
+        const missing = getsUndefinedFor(member);
+        if (missing.length === 0) continue;
+        incomplete.add(member);
+        warnOfMissing(member, missing, route, binding);
+      }
     }
 
-    const known = members.map((member) => describe(registry, member));
     for (const one of known) {
       // The fix for a class outside the container has its number read too.
       if (one.unread === undefined || incomplete.has(one.type)) continue;
@@ -101,23 +141,65 @@ function isInterceptor(member: unknown): member is Interceptor {
     : typeof member === "object" && member !== null;
 }
 
-function describe(registry: InterceptorRegistry, member: Interceptor): Known {
+type Binding = interfaces.Binding<unknown>;
+
+/**
+ * What the container would create a class from: its binding, its error when it
+ * cannot, or undefined when that is not known. It creates nothing, and what
+ * `autoBindInjectable` binds on the way goes into a child that is dropped.
+ */
+function plannedBinding(
+  container: interfaces.Container,
+  type: interfaces.ServiceIdentifier,
+): Binding | FrameworkError | undefined {
+  try {
+    const child = container.createChild();
+    const context = plan(new MetadataReader(), child, false, "Variable", type);
+    return context.plan.rootRequest.bindings[0];
+  } catch (error) {
+    return error instanceof FrameworkError ? error : undefined;
+  }
+}
+
+/** False for what the container does not have. */
+const bindingOf = (
+  container: interfaces.Container,
+  member: Interceptor,
+): Binding | FrameworkError | false | undefined =>
+  typeof member === "function" &&
+  container.isBound(member) &&
+  plannedBinding(container, member);
+
+/** @param binding - What `bindingOf()` says of it. */
+function describe(
+  registry: InterceptorRegistry,
+  member: Interceptor,
+  binding: Binding | FrameworkError | false | undefined,
+): Omit<Known, "isConditional"> {
   const type =
     typeof member === "function" ? member : (member.constructor ?? Object);
+  // What the container cannot create, the registry creates with `new`.
+  const own = binding && !(binding instanceof FrameworkError) && binding;
   const instance =
     typeof member !== "function"
       ? member
-      : BUILT_IN.has(member)
-        ? registry.get(member)
-        : registry.created(member);
-  if (!instance && mayHavePriority(type)) return { type };
+      : (registry.created(member) ??
+        ((own && own.cache) as IInterceptor | null | undefined | false));
+  if (!instance) {
+    const isOfType =
+      binding !== undefined &&
+      (!own || (own.implementationType === type && !own.onActivation));
+    if (!isOfType) return { type };
+    if (!BUILT_IN.has(type) && mayHavePriority(type)) return { type };
+  }
 
-  const runsWith = instance?.priority ?? DEFAULT_PRIORITY;
+  const priority = instance ? instance.priority : BUILT_IN.get(type);
+  const runsWith = priority ?? DEFAULT_PRIORITY;
   const written = (
     Reflect.getOwnMetadata(INTERCEPTOR_METADATA_KEY.interceptor, type) as
       InterceptorMetadata | undefined
   )?.priority;
-  const isRead = instance?.priority !== undefined || written === runsWith;
+  const isRead = priority !== undefined || written === runsWith;
   return { type, runsWith, unread: isRead ? undefined : written };
 }
 
@@ -132,17 +214,23 @@ function mayHavePriority(type: NewableFunction): boolean {
   );
 }
 
-/** Whether the number would, or could, give `one` another place on the route. */
+/**
+ * Whether the numbers, once read, give `one` another place on the route. False
+ * when that is not certain: the priority of the other is not known, or the two
+ * may never run for the same request.
+ */
 function runsElsewhere(one: Known, route: ReadonlyArray<Known>): boolean {
   const at = route.indexOf(one);
   return route.some((other, index) => {
     if (other.type === one.type) return false;
-    if (other.runsWith === undefined) return true;
-    const isBefore = (mine: number, theirs: number): boolean =>
-      mine === theirs ? at < index : mine < theirs;
+    if (one.isConditional && other.isConditional) return false;
+    const theirs = other.runsWith;
+    if (theirs === undefined) return false;
+    const isBefore = (a: number, b: number): boolean =>
+      a === b ? at < index : a < b;
     return (
-      isBefore(one.runsWith!, other.runsWith) !==
-      isBefore(one.unread!, other.unread ?? other.runsWith)
+      isBefore(one.runsWith!, theirs) !==
+      isBefore(one.unread!, other.unread ?? theirs)
     );
   });
 }
@@ -218,23 +306,17 @@ function askedFor(
   );
 }
 
-/**
- * Why the container cannot create a class it has: the registry then creates
- * it without the container, and logs that only as a debug line. It plans the
- * class and creates nothing.
- */
-function refusalOf(
-  container: interfaces.Container,
-  type: NewableFunction,
-): FrameworkError | undefined {
-  try {
-    plan(new MetadataReader(), container, false, "Variable", type);
-  } catch (error) {
-    if (error instanceof FrameworkError) return error;
-  }
-  return undefined;
-}
+/** The first line of an error: for the container's, what it could not do. */
+const reasonOf = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).split("\n")[0];
 
+/**
+ * Nothing at run time tells `logger?: Logger` from `logger: Logger`, so the
+ * fix has a way to say which one it is.
+ */
+const IF_OPTIONAL = "Where undefined is meant, add @optional() instead.";
+
+/** @param refusal - Of a class the container has and cannot create. */
 function warnOfMissing(
   type: NewableFunction,
   missing: Array<string>,
@@ -244,14 +326,14 @@ function warnOfMissing(
   const name = getClassName(type);
   const summary = `${name} gets undefined for ${listNames(missing)} on ${route}.`;
   if (refusal) {
-    const [reason] = refusal.message.split("\n");
     startupWarning(
       refusal.code,
       () => ({
         summary,
         details: {
           ...refusal.details,
-          why: `the container cannot create ${name}, so it is created without what it asks for. ${reason}`,
+          why: `the container cannot create ${name}, so it is created without what it asks for. ${reasonOf(refusal)}`,
+          fix: [refusal.details.fix, IF_OPTIONAL].filter(Boolean).join(" "),
         },
       }),
       name,
@@ -268,7 +350,7 @@ function warnOfMissing(
       summary,
       details: {
         why: `the container does not have ${name}, so it is created without what it asks for.`,
-        fix,
+        fix: `${fix} ${IF_OPTIONAL}`,
       },
     }),
     name,

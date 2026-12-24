@@ -219,7 +219,7 @@ export const frameworkErrorCodes = {
   EXP4017: {
     title: "Interceptor does not run as written",
     summary:
-      "A setting of an interceptor has no effect: defaultTimeout of setupInterceptorsForExpress(), the priority in @Interceptor(), or what the constructor of a class outside the container asks for.",
+      "A setting of an interceptor has no effect: defaultTimeout of setupInterceptorsForExpress(), the priority in @Interceptor(), or what the constructor of a class outside the container asks for. Or none runs: creating what runs them failed.",
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
