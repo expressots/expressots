@@ -107,8 +107,13 @@ every environment, until fixed or marked as meant.
   gets every error, a guard's 401 and 403 included. A filter that sends nothing
   leaves the answer to the framework: write an error tracker that way.
   `context.next(error)` does the same. Each filter is asked once per error.
+  An answer that fails halfway is ended after the filters are asked.
 - The framework's 401 has `WWW-Authenticate: Bearer`, its 401 and 403 have
   `Cache-Control: no-store`. A header you set on the response stays.
+- The framework's guards answer 403 with `Access denied`. The log says which
+  role or permission was missing. A text your own guard gives is sent.
+- A body or a path that cannot be read has a fixed `detail`; the parser's
+  message is not sent.
 - With no error handler registered, the same document is sent outside
   production only. Production then answers with Express's HTML page.
 - An application built with `micro()` has no decorators. There it is

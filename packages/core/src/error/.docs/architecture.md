@@ -223,7 +223,8 @@ async executeFilters(error, context, next): Promise<void> {
   // context.next() leaves the error to the next filter. With another error
   // it goes on with that one, and the filters that fit it are asked.
   context.next = (passed) => {
-    if (passed) exception = passed;
+    if (response.headersSent) settle(passed);
+    else if (passed) exception = passed;
   };
 
   for (const { filter, type } of this.findFilters(request, exception)) {
@@ -232,13 +233,24 @@ async executeFilters(error, context, next): Promise<void> {
 
     // Execute filter (supports async), stop when it has answered
     await filter.catch(exception, context);
-    if (context.response.headersSent) return;
+    if (response.headersSent) return settle();
   }
 
   // Fallback if no filter handled the error
-  this.defaultHandler(exception, context, next);
+  if (response.headersSent) settle();
+  else this.defaultHandler(exception, context, next);
 }
 ```
+
+`settle()` ends an answer that was begun and not ended: it gives the error to
+Express's `next(error)`, which closes the connection. It does so
+
+- at once when whoever began the answer has failed, or a filter called
+  `context.next()`;
+- after 1 second without a byte sent when a middleware replaced `res.end`, as
+  compression and sessions do to end a complete answer later;
+- after 60 seconds without a byte sent when somebody may still be sending: the
+  filter itself, or a handler that outlived its interceptor.
 
 ## Error Context Building
 

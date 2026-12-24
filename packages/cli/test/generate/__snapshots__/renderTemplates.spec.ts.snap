@@ -8,6 +8,19 @@ export class User {}
 "
 `;
 
+exports[`generate templates nonopinionated renders controller.tpl with a method 1`] = `
+"import { controller, Post } from "@expressots/adapter-express";
+
+@controller("/user")
+export class User {
+    @Post("/")
+    execute() {
+        return "Ok";
+    }
+}
+"
+`;
+
 exports[`generate templates nonopinionated renders dto.tpl 1`] = `
 "export interface IUserRequest {}
 

@@ -10,7 +10,12 @@ import type {
 } from "./exception-filter.interface.js";
 import { AppError, StatusCode } from "./index.js";
 import { GlobalExceptionFilter } from "./filters/global-exception.filter.js";
-import { setRefusalHeaders, statusOfError } from "./problem.js";
+import {
+  isUndecodablePath,
+  setRefusalHeaders,
+  statusOfError,
+  textOf,
+} from "./problem.js";
 import { EXCEPTION_FILTER_METADATA_KEY } from "./exception-filter-constants.js";
 import {
   getErrorHints,
@@ -45,24 +50,69 @@ interface FoundFilter {
 
 /**
  * Whether middleware refused the request with a message for the client, as
- * the body parser does with broken JSON: a 4xx error marked `expose`. The
- * status alone is not enough: the error of an HTTP client carries the one
- * another server answered with.
+ * the body parser does with broken JSON: a 4xx error marked `expose`, or the
+ * router with a path it cannot decode. The status alone is not enough: the
+ * error of an HTTP client carries the one another server answered with.
  */
 function isRefusedRequest(error: unknown): boolean {
   return (
-    (error as { expose?: unknown } | null | undefined)?.expose === true &&
-    statusOfError(error) < 500
+    isUndecodablePath(error) ||
+    ((error as { expose?: unknown } | null | undefined)?.expose === true &&
+      statusOfError(error) < 500)
   );
 }
 
-/** `String(value)`, for a value that may refuse to become one. */
-function textOf(value: unknown): string {
-  try {
-    return String(value);
-  } catch {
-    return `a thrown ${typeof value}`;
+/**
+ * How long nothing may be sent of an answer somebody may still be sending,
+ * in milliseconds, before it is taken for one that nobody will end.
+ */
+const QUIET_LIMIT = 60_000;
+
+/**
+ * The same when its sender has failed, but `res.end` is a middleware's own:
+ * compression and sessions end a complete answer a little later.
+ */
+const LATE_END_LIMIT = 1_000;
+
+/**
+ * Set on a response by the adapter when an interceptor has failed, a timeout
+ * for example, while the handler or its stream still sends the answer. A
+ * registered symbol: the adapter names the same one.
+ */
+const SENDING = Symbol.for("expressots.response.sending");
+
+/**
+ * How long to wait for the rest of an answer that was begun, `0` when nobody
+ * will send it.
+ */
+function quietLimit(response: Response, senderFailed: boolean): number {
+  if (!senderFailed || (response as { [SENDING]?: boolean })[SENDING]) {
+    return QUIET_LIMIT;
   }
+  return Object.prototype.hasOwnProperty.call(response, "end")
+    ? LATE_END_LIMIT
+    : 0;
+}
+
+/** Call `end` once the response has sent nothing for `limit` milliseconds. */
+function endWhenQuiet(
+  response: Response,
+  limit: number,
+  end: () => void,
+): void {
+  let sent = response.socket?.bytesWritten;
+  const timer = setInterval(() => {
+    const { bytesWritten, writableLength } = response.socket ?? {};
+    // Bytes that wait for a slow client are not quiet.
+    if (bytesWritten !== sent || writableLength) {
+      sent = bytesWritten;
+      return;
+    }
+    clearInterval(timer);
+    end();
+  }, limit);
+  timer.unref?.();
+  response.once?.("close", () => clearInterval(timer));
 }
 
 /** The rank of a filter that catches everything: after every named type. */
@@ -480,6 +530,9 @@ export class ExceptionHandlerMiddleware {
    * `context.next()` leaves the error to the next filter, as sending
    * nothing does. Given another error, it goes on with that one: the
    * filters that fit it are asked, less those already asked.
+   *
+   * An answer that was begun and that nobody will end is handed to Express,
+   * which closes the connection, as it does without filters.
    */
   private async executeFilters(
     error: Error,
@@ -489,14 +542,32 @@ export class ExceptionHandlerMiddleware {
     const { request, response } = context;
     let exception = error;
 
+    // Whether whoever began the answer has failed. Half an answer is out
+    // when the first filter is asked: its sender did.
+    let senderFailed = response.headersSent;
+    let settled = false;
+    const settle = (passed?: unknown): void => {
+      if (settled) return;
+      settled = true;
+      const end = (): void => {
+        if (response.writableEnded || response.destroyed) return;
+        // Without an error Express would leave the connection open.
+        next(passed instanceof Error ? passed : error);
+      };
+      const limit = quietLimit(response, senderFailed);
+      if (limit === 0) end();
+      else if (!response.writableEnded) endWhenQuiet(response, limit, end);
+    };
+
     // Express's own `next(error)` would answer the request here and now,
     // while the next filter is asked, and the two answers end in a closed
     // connection. It is right for one case only: half an answer is out,
     // and Express has to end it.
     context.next = ((passed?: Error) => {
-      if (response.writableEnded) return;
-      if (response.headersSent) next(passed);
-      else if (passed) exception = passed;
+      if (response.headersSent) {
+        senderFailed = true;
+        settle(passed);
+      } else if (passed) exception = passed;
     }) as NextFunction;
 
     const asked = new Set<unknown>();
@@ -523,9 +594,11 @@ export class ExceptionHandlerMiddleware {
         await filter.catch(exception, context);
         // If filter handled the exception (response sent), stop processing
         if (context.response.headersSent) {
+          settle();
           return;
         }
       } catch (filterError) {
+        senderFailed ||= response.headersSent;
         // Log filter error but continue to next filter
         if (this.logger) {
           this.logger.error(
@@ -544,9 +617,8 @@ export class ExceptionHandlerMiddleware {
     }
 
     // If no filter handled it, use default
-    if (!context.response.headersSent) {
-      this.defaultHandler(exception, context, next);
-    }
+    if (response.headersSent) settle();
+    else this.defaultHandler(exception, context, next);
   }
 
   /**

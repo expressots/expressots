@@ -24,6 +24,13 @@ import {
 } from "../adapter-hooks.js";
 import type { AddressReader } from "./client-address.js";
 import { handOver, lazyBody, type Fallback } from "./fallback.js";
+import { forward } from "./forward.js";
+import {
+  headersOf,
+  NAME,
+  realHeaders as realRequestHeaders,
+  type Method,
+} from "./light-headers.js";
 
 /** What the adapter's requests share: made once, when the handler is. */
 export interface Adapter {
@@ -43,6 +50,12 @@ export const TO_REQUEST = Symbol.for("expressots.micro.toRequest");
 const REAL = Symbol("real");
 const HEADERS = Symbol("headers");
 const OWNER = Symbol("owner");
+const REQ = Symbol("req");
+const RES = Symbol("res");
+const HREF = Symbol("href");
+const ADAPTER = Symbol("adapter");
+const ABORT = Symbol("abort");
+const BODY = Symbol("body");
 
 /** Set once the fallback has the request: settles as {@link handOver}'s promise does. */
 export const HANDOVER = Symbol("handover");
@@ -55,46 +68,6 @@ export type HeaderRecord = Record<string, string | Array<string>>;
 
 /** What a light response holds until it becomes a real one. */
 export type LightParts = [body: string | null, status: number, headers: HeaderRecord];
-
-/**
- * Forward every property of `real`'s prototype that `light` does not define
- * itself to the object `toReal` builds, so the light object behaves as the
- * real one in everything it does not do faster.
- */
-function forward(light: object, real: object, toReal: (self: object) => object): void {
-  for (const name of Reflect.ownKeys(real)) {
-    if (name === "constructor" || Object.prototype.hasOwnProperty.call(light, name)) continue;
-    const descriptor = Object.getOwnPropertyDescriptor(real, name) as PropertyDescriptor;
-    if (typeof descriptor.value === "function") {
-      Object.defineProperty(light, name, {
-        configurable: true,
-        writable: true,
-        value(this: object, ...args: Array<unknown>) {
-          const target = toReal(this) as Record<PropertyKey, (...a: Array<unknown>) => unknown>;
-          return target[name as string](...args);
-        },
-      });
-    } else if (descriptor.get) {
-      Object.defineProperty(light, name, {
-        configurable: true,
-        get(this: object) {
-          return (toReal(this) as Record<PropertyKey, unknown>)[name as string];
-        },
-      });
-    }
-  }
-}
-
-/** Copy Node's parsed headers, as the adapter always has: a repeated header Node joins stays joined. */
-function headersOf(req: IncomingMessage): Headers {
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(req.headers)) {
-    if (value === undefined) continue;
-    if (Array.isArray(value)) for (const item of value) headers.append(name, item);
-    else headers.append(name, value);
-  }
-  return headers;
-}
 
 /** The body: not read yet, being read by `ctx.body()`, refused, or its chunks once read. */
 type BodyState = "unread" | "reading" | "failed" | Array<Buffer>;
@@ -185,69 +158,75 @@ const FOREIGN_REQUEST = /reading 'window'|private member #state|is not of type R
  * signal, and the body read with `ctx.body()`, need no real `Request`.
  */
 export class NodeRequest implements AdapterRequest {
-  readonly [PARSED_URL]: URL;
-  readonly #req: IncomingMessage;
-  readonly #res: ServerResponse;
-  readonly #href: string;
-  readonly #adapter: Adapter;
-  #headers: Headers | undefined;
-  #abort: AbortController | undefined;
-  #body: BodyState = "unread";
-  [REAL]: Request | undefined;
-  [HANDOVER]: Promise<Response> | undefined;
+  // `declare`: the constructor sets these, so each is written once, not twice.
+  declare readonly [PARSED_URL]: URL;
+  declare readonly [REQ]: IncomingMessage;
+  declare readonly [RES]: ServerResponse;
+  declare readonly [HREF]: string;
+  declare readonly [ADAPTER]: Adapter;
+  declare [HEADERS]: Headers | undefined;
+  declare [ABORT]: AbortController | undefined;
+  declare [BODY]: BodyState;
+  declare [REAL]: Request | undefined;
+  declare [HANDOVER]: Promise<Response> | undefined;
 
   constructor(req: IncomingMessage, res: ServerResponse, url: URL, adapter: Adapter) {
-    this.#req = req;
-    this.#res = res;
+    this[REQ] = req;
+    this[RES] = res;
     this[PARSED_URL] = url;
-    this.#href = url.href;
-    this.#adapter = adapter;
+    this[HREF] = url.href;
+    this[ADAPTER] = adapter;
+    this[HEADERS] = undefined;
+    this[ABORT] = undefined;
+    this[BODY] = "unread";
+    this[REAL] = undefined;
+    this[HANDOVER] = undefined;
   }
 
   get method(): string {
-    return this.#req.method ?? "GET";
+    return this[REQ].method ?? "GET";
   }
 
   get url(): string {
-    return this.#href;
+    return this[HREF];
   }
 
   get headers(): Headers {
-    return this[REAL]?.headers ?? (this.#headers ??= headersOf(this.#req));
+    return this[REAL]?.headers ?? (this[HEADERS] ??= headersOf(this[REQ]));
   }
 
   /** Aborted when the client goes away before the response is sent. */
   get signal(): AbortSignal {
     if (this[REAL]) return this[REAL].signal;
-    if (!this.#abort) {
-      const controller = (this.#abort = new AbortController());
-      const res = this.#res;
+    if (!this[ABORT]) {
+      const controller = (this[ABORT] = new AbortController());
+      const res = this[RES];
       if (res.destroyed && !res.writableFinished) controller.abort();
       else res.once("close", () => res.writableFinished || controller.abort());
     }
-    return this.#abort.signal;
+    return this[ABORT].signal;
   }
 
   get bodyUsed(): boolean {
-    return this[REAL] ? this[REAL].bodyUsed : this.#body !== "unread";
+    return this[REAL] ? this[REAL].bodyUsed : this[BODY] !== "unread";
   }
 
   [READ_BODY](): DirectBody | null | undefined {
     const method = this.method;
     if (method === "GET" || method === "HEAD") return null;
-    if (this[REAL] || this.#body !== "unread") return undefined;
-    const req = this.#req;
+    if (this[REAL] || this[BODY] !== "unread") return undefined;
+    const req = this[REQ];
     const length = req.headers["content-length"];
     const read = <T>(
       limit: number,
       tooLarge: (limit: number) => Error,
       as: (chunks: Array<Buffer>) => T,
     ): Promise<T> => {
-      this.#body = "reading";
-      return collect(req, this.#res, limit, tooLarge).then(
-        (chunks) => as((this.#body = chunks)),
+      this[BODY] = "reading";
+      return collect(req, this[RES], limit, tooLarge).then(
+        (chunks) => as((this[BODY] = chunks)),
         (error: unknown) => {
-          this.#body = "failed";
+          this[BODY] = "failed";
           throw error;
         },
       );
@@ -290,15 +269,15 @@ export class NodeRequest implements AdapterRequest {
   }
 
   [UNMATCHED](): Promise<Response> | undefined {
-    const { fallback, environment } = this.#adapter;
+    const { fallback, environment } = this[ADAPTER];
     if (!fallback) return undefined;
-    return (this[HANDOVER] ??= handOver(this.#req, this.#res, fallback, environment)?.then(
+    return (this[HANDOVER] ??= handOver(this[REQ], this[RES], fallback, environment)?.then(
       sentWith,
     ));
   }
 
   [CLIENT_ADDRESS](): string | undefined {
-    return this.#adapter.addressOf(this.#req);
+    return this[ADAPTER].addressOf(this[REQ]);
   }
 
   /** The real `Request`, built the first time code needs one. */
@@ -307,23 +286,23 @@ export class NodeRequest implements AdapterRequest {
     const method = this.method;
     const init: RequestInit & { duplex?: "half" } = {
       method,
-      headers: this.headers,
+      headers: realRequestHeaders(this.headers),
       signal: this.signal,
     };
     if (method !== "GET" && method !== "HEAD") {
-      const state = this.#body;
+      const state = this[BODY];
       if (state === "reading") {
         throw new TypeError("The request body is being read by ctx.body(): await it first.");
       }
       if (Array.isArray(state)) init.body = toBytes(state);
       else if (state === "unread") {
-        init.body = this.#adapter.fallback
-          ? lazyBody(this.#req)
-          : (Readable.toWeb(this.#req) as ReadableStream);
+        init.body = this[ADAPTER].fallback
+          ? lazyBody(this[REQ])
+          : (Readable.toWeb(this[REQ]) as ReadableStream);
       }
       init.duplex = "half";
     }
-    return (this[REAL] = new FetchRequest(this.#href, init));
+    return (this[REAL] = new FetchRequest(this[HREF], init));
   }
 }
 
@@ -395,9 +374,6 @@ forward(LightResponse.prototype, FetchResponse.prototype, (self) =>
 );
 Object.defineProperty(LightResponse.prototype, Symbol.toStringTag, { value: "Response" });
 
-/** A header name: an HTTP token. */
-const NAME = /^[\w!#$%&'*+.^`|~-]+$/;
-
 /**
  * A value that is sent as it is: printable ASCII, no space at either end. A
  * line break never matches. Text beyond ASCII would go out as UTF-8 when
@@ -411,9 +387,6 @@ const VALUE = /^(?:[!-~](?:[\t -~]*[!-~])?)?$/;
  * light response is sent with, and a plain object cannot hold the last.
  */
 const LEFT_TO_REAL = new Set(["cookie", "transfer-encoding", "trailer", "__proto__"]);
-
-/** A method called with whatever arguments came, wrong ones too, so the errors are its own. */
-type Method = (...args: Iterable<unknown> & Array<unknown>) => never;
 
 /**
  * The headers of a {@link LightResponse}, read and written in its parts. All

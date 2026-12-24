@@ -250,6 +250,62 @@ describe("micro() with no error handler", () => {
   });
 });
 
+describe.each<[string, (app: MicroApp) => void]>([
+  ["no error handler", () => undefined],
+  ["problemJson", (app) => void app.setErrorHandler({ problemJson: true })],
+])("micro(), whatever a route throws and whenever, with %s", (_name, configure) => {
+  let send: Awaited<ReturnType<typeof serve>>;
+
+  beforeAll(async () => {
+    send = await serve((app) => {
+      failingRoutes(app);
+      app.get("/undefined", () => {
+        throw undefined;
+      });
+      app.get("/route", async () => {
+        throw "route";
+      });
+      app.get("/passed-on", (_req, _res, next) => next("route"));
+      app.get("/passed-on", () => ({ from: "the next route" }));
+      app.get("/half", (_req, res) => {
+        res.write("half");
+        throw new Error("too late");
+      });
+      configure(app);
+    });
+  });
+
+  it.each(["/undefined", "/route"])(
+    "answers 500 to what Express takes for go on: %s",
+    async (p) => {
+      expect((await send("GET", p)).body).toMatchObject({
+        status: 500,
+        detail: expect.stringMatching(/ was thrown\. Throw an Error/),
+        errorCode: "EXP2002",
+      });
+    },
+  );
+
+  it("goes on to the next route when a handler calls next with route", async () => {
+    expect((await send("GET", "/passed-on")).body).toEqual({ from: "the next route" });
+  });
+
+  it("ends an answer that fails halfway", async () => {
+    await expect(send("GET", "/half")).rejects.toThrow("terminated");
+  });
+
+  it("answers 400 to a path it cannot decode, and to broken JSON, without quoting them", async () => {
+    const path = await send("GET", "/users/%zz");
+    expect(path.status).toBe(400);
+    expect(path.body.detail).toMatch(/^The path could not be decoded\./);
+
+    const json = await send("POST", "/echo", undefined, "s3cret");
+    expect(json.status).toBe(400);
+    expect(json.body.detail).toMatch(/^The request body could not be parsed\./);
+    expect(json.text).not.toContain("s3cret");
+  });
+});
+
 describe("validateBody() in front of a route", () => {
   const ZodUser = z.object({ name: z.string().min(2), age: z.number().int().optional() });
   const YupUser = yup.object({ name: yup.string().min(2).required() });
