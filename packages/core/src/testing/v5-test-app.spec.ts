@@ -531,6 +531,27 @@ describe("the providers of a v5 test application", () => {
   );
 });
 
+it("takes an application with a controller in its list", async () => {
+  @controller("/loose")
+  class Loose {
+    private readonly users = inject(UserService);
+    @GET("/")
+    first(): unknown {
+      return this.users.find("1");
+    }
+  }
+  const test = await createTestApp(createApp([Loose]), {
+    mockProviders: [
+      { provide: UserService, useValue: { find: () => ({ name: "Mock" }) } },
+    ],
+  });
+  await test.request
+    .get("/loose")
+    .expectStatus(200)
+    .expectBody({ name: "Mock" })
+    .execute();
+});
+
 it("leaves no provider's value where printing an application shows it", () => {
   expect(inspect(app, { depth: 10, showHidden: true })).not.toContain(
     "hello-from-the-module",

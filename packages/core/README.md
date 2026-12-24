@@ -70,6 +70,18 @@ it("is healthy", async () => {
 
 It takes a v5 application too, `createTestApp(app)` with the `app` from `createApp()` in `@expressots/core/next` and no `autoCleanup` to turn off: the same requests and assertions, answered in process with no port, from the client address 127.0.0.1. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A v5 `@POST` answers 200 unless its route names a `status`, where v4 answers 201, and every error is a problem document.
 
+## Modules and Controllers (v5 preview)
+
+`createApp()` takes modules, and beside them controllers that need no module: classes with `@controller`, or records from `defineController`.
+
+```typescript
+export const app = createApp([UserModule, HealthController], {
+  prefix: "/api",
+});
+```
+
+Routes and providers keep the order of the list, and a controller that a module lists too is served once. `describe()`, `expressots inspect` and Studio show these controllers in a module named `createApp`. A provider that needs listing, or an event handler, goes in a `createModule([...])`: in this list it stops the start with `EXP4006`, as does a class without `@controller`.
+
 ## Environment Variables (v5 preview)
 
 `defineEnv()` checks the variables an application needs when it loads, and types them. The schema is any synchronous Standard Schema of an object: zod, valibot, arktype.

@@ -51,7 +51,7 @@ import type {
   SourceLocation,
 } from "./records.js";
 import {
-  combineModules,
+  controllerRecords,
   inferredScope,
   listenerRecords,
   providerRecord,
@@ -335,39 +335,73 @@ function isMutable(value: unknown, known: Set<unknown>): boolean {
 }
 
 /**
- * Make an application from its modules.
+ * What {@link createApp} lists. A type cannot tell a class with `@controller`
+ * from another one whose constructor takes nothing: that shows at the start.
+ */
+type AppEntry = ModuleRecord | ControllerRecord | Class;
+
+/**
+ * Make an application from its modules, and from controllers that need none:
+ * classes with `@controller`, or records from `defineController`. Those are in
+ * the module `createApp` of `describe()`.
  *
  * @example
  * ```typescript
- * export const app = createApp([UserModule, AdminModule], { prefix: "/api" });
+ * export const app = createApp([UserModule, HealthController], { prefix: "/api" });
  * await serve(app, { port: 3000 }); // from @expressots/micro/node
  * ```
  * @throws FrameworkError with its code, when the wiring is wrong: nothing
  *   provides a dependency (EXP1001), a singleton injects a request-scoped
  *   provider (EXP1003), a cycle (EXP1004), a token provided twice (EXP1006),
- *   a controller field every request would share and could change (EXP1010).
+ *   a controller field every request would share and could change (EXP1010),
+ *   something listed that is no module and no controller (EXP4006).
  * @public API
  */
 export function createApp<Env = unknown>(
-  root: ModuleRecord | ReadonlyArray<ModuleRecord>,
+  root: AppEntry | ReadonlyArray<AppEntry>,
   options: CreateAppOptions = {},
 ): App<Env> {
   checkNames(options, APP_NAMES, "createApp()");
   const { environment } = options;
   // Modules in the order their providers are listed: imports first, each once.
-  const modules = new Set<ModuleRecord>();
-  const visiting = new Set<ModuleRecord>();
-  const visit = (record: ModuleRecord): void => {
-    if (visiting.has(record)) return;
-    visiting.add(record);
-    record.imports.forEach(visit);
-    modules.add(record);
+  const modules: Array<ModuleRecord> = [];
+  const visiting = new Set<unknown>();
+  // What is wired, in the order of the list: the modules, and one record for
+  // each controller listed beside them.
+  const wired: Array<ModuleRecord> = [];
+  const items = [root].flat() as Array<ModuleRecord>;
+  // The module of a list: it imports the modules and has the controllers.
+  const own = {
+    name: "createApp",
+    controllers: [] as Array<ControllerRecord>,
+    providers: [],
+    imports: items.filter((item) => item?.imports),
   };
-  visit(
-    Array.isArray(root)
-      ? combineModules(...(root as ReadonlyArray<ModuleRecord>))
-      : (root as ModuleRecord),
-  );
+  const visit = (item: ModuleRecord): void => {
+    // Plain JavaScript can list anything, and an import cycle lists undefined.
+    const entry = (controllerRecords.get(item) ?? item) as
+      (ModuleRecord & ControllerRecord & { provide?: Token }) | undefined;
+    if (visiting.has(entry)) return;
+    visiting.add(entry);
+    if (entry?.imports) {
+      entry.imports.forEach(visit);
+      modules.push(entry);
+      wired.push(entry);
+    } else if (entry?.routes) {
+      own.controllers.push(entry);
+      wired.push({ ...own, controllers: [entry] });
+    } else {
+      throw new FrameworkError(
+        `createApp() lists modules and controllers, not ${entry && nameOf(entry.provide ?? entry)}.`,
+        "EXP4006",
+        {
+          fix: "Mark it with @controller(), or list a provider or event handler in a createModule([...]).",
+        },
+      );
+    }
+  };
+  items.forEach(visit);
+  if (!modules.includes(root as ModuleRecord)) modules.push(own);
   const { process } = globalThis as {
     process?: { env?: Record<string, string | undefined> };
   };
@@ -382,7 +416,7 @@ export function createApp<Env = unknown>(
     providers.set(record.token, { record, module });
   };
   const controllers: Array<ControllerRecord> = [];
-  for (const record of modules) {
+  for (const record of wired) {
     for (const provider of record.providers) {
       const listed = providers.get(provider.token);
       if (listed) {

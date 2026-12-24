@@ -12,10 +12,13 @@ import {
   PUT,
   controller,
   createApp,
+  createModule,
   defineController,
   defineRoles,
+  on,
   requireAuth,
   requireRoles,
+  token,
   type Principal,
   type RouteOptions,
 } from "./index";
@@ -225,6 +228,30 @@ export const DataKept = defineController("/data-kept", {
     ),
   }),
 });
+
+// createApp() lists modules and controllers. TypeScript cannot see
+// @controller on a class, so a class whose constructor takes nothing compiles
+// with or without it: createApp() refuses that one when it starts.
+class TakesArguments {
+  constructor(readonly name: string) {}
+}
+const NAME = token<string>("NAME");
+export const lists = (): Array<unknown> => [
+  createApp([createModule([Checked]), Checked, Data]),
+  createApp(Checked),
+  // @ts-expect-error a class whose constructor takes arguments
+  createApp([TakesArguments]),
+  // @ts-expect-error a provider's object form belongs in createModule()
+  createApp([{ provide: NAME, useValue: "x" }]),
+  // @ts-expect-error so does a listener
+  createApp([on(Date, {}, () => undefined)]),
+  // @ts-expect-error a list in the list
+  createApp([[Data]]),
+  // @ts-expect-error a name
+  createApp(["Checked"]),
+  // @ts-expect-error what an import may not have
+  createApp([undefined]),
+];
 
 describe("handler types", () => {
   it("compiles only where each handler fits its route", () => {
