@@ -881,13 +881,15 @@ it("pack:local stops before it packs what was not built", () => {
 			fs.writeFileSync(at, content);
 		};
 		const script = "scripts/pack-local.mjs";
-		write(
-			script,
-			fs.readFileSync(
-				path.resolve(__dirname, "../../../..", script),
-				"utf8",
-			),
-		);
+		for (const file of [script, "scripts/release/exec.mjs"]) {
+			write(
+				file,
+				fs.readFileSync(
+					path.resolve(__dirname, "../../../..", file),
+					"utf8",
+				),
+			);
+		}
 		write(
 			"packages/one/package.json",
 			`{ "name": "@x/one", "version": "1.0.0", "main": "./lib/index.js" }`,
