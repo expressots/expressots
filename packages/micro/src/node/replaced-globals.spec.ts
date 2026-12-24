@@ -87,10 +87,29 @@ describe("with a global class replaced after the import", () => {
     expect(answers[3]).toMatch(/^409 .*taken/);
     expect(answers[4]).toMatch(/^409 .*taken/);
     expect(answers[5]).toBe(answers[0]);
-    // What a route returns is answered as the handler's promise has it.
-    expect(await ask(app, ["/native", "/value"])).toEqual(
-      await ask((...args) => app.handler(...args), ["/native", "/value"]),
-    );
+    // Over the adapter's own path, and as the handler's promise has it.
+    for (const served of [app, ((...args) => app.handler(...args)) as FetchHandler]) {
+      expect(await ask(served, ["/native", "/value"])).toEqual([
+        "201 native",
+        '200 {"plain":true}',
+      ]);
+    }
+    const response = await app.handler(new Request("http://a.test/native"));
+    expect([response.status, response.headers.get("x-a")]).toEqual([201, "1"]);
+  });
+
+  it("answers what middleware passes on with another Response", async () => {
+    replaceResponse();
+    const app = micro({ environment: "production" })
+      .use((_request, _ctx, next) => next())
+      .get("/value", () => ({ plain: true }))
+      .get("/native", native)
+      .get("/own", () => new Response("own", { status: 202 }));
+    expect(await ask(app, ["/value", "/native", "/own"])).toEqual([
+      '200 {"plain":true}',
+      "201 native",
+      "202 own",
+    ]);
   });
 
   it("answers a native Response from a fetch function with another Response", async () => {

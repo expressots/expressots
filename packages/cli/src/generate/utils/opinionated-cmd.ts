@@ -138,7 +138,10 @@ export async function opinionatedProcess(
 						DECLARES[schematic] ??
 						((name) =>
 							alsoDeclares(schematic, first.moduleName, name)),
-					imports: importedBy(schematic, event?.name),
+					imports:
+						schematic === "guard"
+							? ["IGuard"]
+							: importedBy(schematic, event?.name),
 				}),
 			];
 			if (!isService) return { files, names, module: undefined };

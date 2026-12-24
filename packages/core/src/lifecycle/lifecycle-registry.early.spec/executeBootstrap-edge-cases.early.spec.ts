@@ -94,6 +94,21 @@ describe("LifecycleRegistry.executeBootstrap() executeBootstrap method edge case
       // Assert - should not throw, just skip
       await expect(registry.executeBootstrap()).resolves.toBeUndefined();
     });
+
+    it("should wait for a bootstrap whose promise is another library's", async () => {
+      registerProviderMetadata(TestSyncBootstrap);
+      container.bind(TestSyncBootstrap).toConstantValue({
+        bootstrap: () => ({
+          then: (_: unknown, reject: (error: Error) => void) => {
+            setTimeout(() => reject(new Error("no database")), 1);
+          },
+        }),
+      } as unknown as TestSyncBootstrap);
+
+      registry.discover();
+
+      await expect(registry.executeBootstrap()).rejects.toThrow("no database");
+    });
   });
 });
 

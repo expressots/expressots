@@ -14,48 +14,33 @@ describe("PermissionService.hasPermission() hasPermission method", () => {
     service = new PermissionService(mockLogger);
   });
 
-  describe("Happy Path", () => {
+  it("should return false: the default service knows no permissions", async () => {
+    expect(await service.hasPermission("user123", "read")).toBe(false);
+  });
+
+  describe("when getPermissions() is overridden", () => {
+    let getPermissions: jest.SpyInstance;
+
+    beforeEach(() => {
+      getPermissions = jest
+        .spyOn(service, "getPermissions")
+        .mockResolvedValue(["read", "write"]);
+    });
+
     it("should return true when user has permission", async () => {
-      // Arrange
-      const userId = "user123";
-      const permission = "read";
-      const permissions = ["read", "write"];
-      (service as any).cache.set(`default:${userId}`, permissions);
-
-      // Act
-      const result = await service.hasPermission(userId, permission);
-
-      // Assert
-      expect(result).toBe(true);
+      expect(await service.hasPermission("user123", "read")).toBe(true);
     });
 
     it("should return false when user does not have permission", async () => {
-      // Arrange
-      const userId = "user123";
-      const permission = "delete";
-      const permissions = ["read", "write"];
-      (service as any).cache.set(`default:${userId}`, permissions);
-
-      // Act
-      const result = await service.hasPermission(userId, permission);
-
-      // Assert
-      expect(result).toBe(false);
+      expect(await service.hasPermission("user123", "delete")).toBe(false);
     });
 
     it("should check permissions with tenant scope", async () => {
-      // Arrange
-      const userId = "user123";
-      const tenantId = "tenant1";
-      const permission = "read";
-      const permissions = ["read"];
-      (service as any).cache.set(`${tenantId}:${userId}`, permissions);
-
       // Act
-      const result = await service.hasPermission(userId, permission, tenantId);
+      await service.hasPermission("user123", "read", "tenant1");
 
       // Assert
-      expect(result).toBe(true);
+      expect(getPermissions).toHaveBeenCalledWith("user123", "tenant1");
     });
   });
 });
