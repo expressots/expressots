@@ -433,13 +433,50 @@ describe("the life of a v5 test application", () => {
   });
 
   it("shuts down what a failed start left, with `shutdown: true`", async () => {
-    const failing = { env: { V5_TEST_SECRET: "short" } };
-    await expect(open(failing)).rejects.toThrow("Set V5_TEST_SECRET");
+    @provideSingleton()
+    class Pool {
+      shutdown(): void {
+        log.push("pool closed");
+      }
+    }
+    @provideSingleton()
+    class Migrations {
+      readonly pool = inject(Pool);
+      bootstrap(): void {
+        throw new Error("The migration failed");
+      }
+      shutdown(): void {
+        log.push("never started, never stopped");
+      }
+    }
+    const failing = createApp(createModule([Migrations], { name: "Failing" }));
+    await expect(createTestApp(failing)).rejects.toThrow("migration failed");
     expect(log).toEqual([]);
-    await expect(open({ ...failing, shutdown: true })).rejects.toThrow(
-      "Set V5_TEST_SECRET",
+    await expect(createTestApp(failing, { shutdown: true })).rejects.toThrow(
+      "migration failed",
     );
-    expect(log).toEqual(["shutdown"]);
+    expect(log).toEqual(["pool closed"]);
+  });
+
+  it("rejects its cleanup with the providers that did not stop, once all were asked", async () => {
+    @provideSingleton()
+    class Pool {
+      shutdown(): void {
+        log.push("pool closed");
+      }
+    }
+    @provideSingleton()
+    class Cache {
+      readonly pool = inject(Pool);
+      shutdown(): void {
+        throw new Error("busy");
+      }
+    }
+    const test = await createTestApp(
+      createApp(createModule([Cache], { name: "Root" })),
+    );
+    await expect(test.cleanup()).rejects.toThrow("shutdown() failed: Cache.");
+    expect(log).toEqual(["pool closed"]);
   });
 
   it("sets env before the providers are made, and puts it back", async () => {
@@ -494,6 +531,36 @@ describe("the providers of a v5 test application", () => {
       .execute();
     const other = await open();
     await other.request.get("/api/users/0").expectStatus(404).execute();
+  });
+
+  it("asks a plain authenticate function, or the mock given for it", async () => {
+    const byKey = (request: Request): Identity | undefined =>
+      request.headers.get("x-key") === "good" ? { details: {} } : undefined;
+    const keyed = createApp([createModule([UserController, SentHandler])], {
+      authenticate: byKey,
+      overrides: [{ provide: GREETING, useValue: "overridden" }],
+    });
+    const test = await createTestApp(keyed);
+    await test.request
+      .get("/users")
+      .expectBody({ greeting: "overridden" })
+      .execute();
+    await test.request.get("/users/mine").expectStatus(401).execute();
+    await test.request
+      .get("/users/mine")
+      .set("x-key", "good")
+      .expectStatus(200)
+      .execute();
+    const mocked = await createTestApp(keyed, {
+      mockProviders: [
+        {
+          provide: byKey as never,
+          useValue: { authenticate: () => ({ details: {} }) },
+        },
+      ],
+    });
+    await mocked.request.get("/users/mine").expectStatus(200).execute();
+    await test.request.get("/users/mine").expectStatus(401).execute();
   });
 
   it.each([

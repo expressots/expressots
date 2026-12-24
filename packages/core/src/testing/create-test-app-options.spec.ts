@@ -11,6 +11,11 @@ import { createApp, createModule } from "../next/index";
 import { Logger } from "../provider/logger/logger.provider";
 import { createTestApp, type CreateTestAppOptions } from "./index";
 
+// What another test file of this process has logged does not count here.
+jest.mock("node:diagnostics_channel", () =>
+  jest.requireActual("../../test/support/own-channels"),
+);
+
 let started = 0;
 let holdsOutput = false;
 

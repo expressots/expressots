@@ -7,6 +7,11 @@ import type { MiddlewareConfig, SecurityConfig } from "./middleware-config";
 import { middlewareResolver } from "./middleware-resolver";
 import { Middleware } from "./middleware-service";
 
+// What another test file of this process has logged does not count here.
+jest.mock("node:diagnostics_channel", () =>
+  jest.requireActual("../../test/support/own-channels"),
+);
+
 jest.mock("./middleware-resolver", () => ({
   ...jest.requireActual("./middleware-resolver"),
   middlewareResolver: jest.fn(() => jest.fn()),
@@ -30,6 +35,7 @@ beforeEach(() => {
 afterEach(() => {
   warn.mockRestore();
   process.env = { ...environment };
+  resetDevWarnings();
 });
 
 /** Apply `preset` and return the EXP4010 warnings it printed. */

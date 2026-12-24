@@ -216,6 +216,11 @@ export const frameworkErrorCodes = {
     summary:
       'A class is registered with a custom scope, such as @provideInScope(X, "tenant"). It has one instance for the whole application, shared by all requests and all users.',
   },
+  EXP4014: {
+    title: "Middleware path fits no route",
+    summary:
+      "this.Middleware.add() was given a path that no route of the application has, so its middleware runs for none of them. A path Express cannot read refuses the start.",
+  },
   EXP4015: {
     title: "createTestApp() cannot do what an option asks",
     summary:

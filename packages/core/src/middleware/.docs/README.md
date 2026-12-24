@@ -59,7 +59,7 @@ class AuthMiddleware extends ExpressoMiddleware {
 }
 
 // Use in application
-services.Middleware.addMiddleware(new AuthMiddleware());
+services.Middleware.add(new AuthMiddleware());
 ```
 
 ### Middleware Presets

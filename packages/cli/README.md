@@ -77,7 +77,7 @@ application to find those.
 warnings that have a code, such as `EXP3001` for `@validatedBody()` without a
 schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
-and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4013`, about
+and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4014`, about
 what a v4 application runs without or shares, are always listed. In a v4 project
 this needs `@expressots/core` 4.6 or later.
 
@@ -215,6 +215,61 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   images, such as `node`, are at a major version. `cicd validate` checks
   the files that both commands write, in `--output-dir` when it is given.
 
+### What a pipeline runs
+
+`expressots cicd` and `containerize --include-ci` read `package.json` when they write a
+pipeline. After a change of its scripts, run the command again with `--force`.
+
+| Step | Written when the project has | Runs |
+| --- | --- | --- |
+| Lint | a `lint` script | that script |
+| Format (`containerize`, GitHub) | a script such as `format:check`, or Prettier | that script, or `prettier --check` |
+| Coverage | a `coverage`, `test:coverage` or `test:cov` script, or a `test` script that ends in Jest, or in Vitest with a `@vitest/coverage-*` package | that script, or `test` with `--coverage` |
+
+- The command says which of the lint job and the coverage step it left out, and how to
+  get it. Tests that the coverage runs too are run once.
+- A lockfile has to be committed: the pipeline installs from it. The command says so
+  when there is none, or when `.gitignore` lists it.
+- A critical weakness in the image that the run pushed stops the pipeline before a
+  deployment, when a newer version fixes it: on GitHub, and on Azure with `cicd`. The
+  others, and those in the npm of the base image, are listed. The other platforms scan
+  no image.
+- The audits and scans of the dependencies stop nothing, and neither does an upload of
+  a report that fails. A comment in the file says so.
+
+### Tests in CI
+
+When the project's `test` script runs `expressots check`, as in a new v5 project, the
+tests need the variables that the application requires. The pipelines of `cicd` and of
+`containerize --include-ci` then take them from the secrets of the platform, for the
+step that runs the tests alone.
+
+- Both commands list the variables. No value is written to a file or printed.
+- Make values for tests, not those of production: a test job runs the code of every
+  branch.
+- The job stops before the tests and names a variable that has no value; Jenkins names
+  the credential that it does not find.
+- Pull requests from forks get no secrets on GitHub, GitLab, CircleCI and Azure, nor do
+  those of Dependabot on GitHub. Their test job fails, and its message says so. For
+  Dependabot, add the same names to the Dependabot secrets of the repository.
+
+### End-to-end tests in CI
+
+`expressots cicd generate <platform> --include-e2e` adds a job that starts the
+application and runs the `test:e2e` script of `package.json`. A project without that
+script gets no such job, and the command says so.
+
+- The application starts with the `start` script or, without one, with `node` and the
+  compiled entry point. The job asks its health route until it answers, for a minute
+  at most, and shows what the application wrote at the end.
+- Each variable that the application requires comes from the secrets of the platform:
+  the command lists them. The job stops and names the one that has no value.
+- GitLab's job has a PostgreSQL of its own, in `DATABASE_URL`, when the project uses
+  PostgreSQL. On the other platforms, add a database to the job yourself.
+- With `containerize --include-ci --include-e2e`, the GitHub pipeline tests the image
+  that it pushed. The pipelines of the other platforms have no such job. It does not
+  run for a pull request: one from a fork gets no secrets, and none pushes an image.
+
 ### Development in Docker
 
 `expressots dev -c` starts the project's containers; `-b` rebuilds them first and
@@ -273,13 +328,16 @@ In a v5 preview project the document comes from the application itself
   checks valibot runs after a `transform()` are not marked.
 - A body with a file (`z.file()`), or a list of them, among its fields is
   `multipart/form-data`; any other is `application/json`.
-- Every route that reads a body lists 413: a POST, PUT, PATCH or DELETE, and a GET
-  with a `body` schema. The limit is 1 MiB where you set none. An application with
-  `maxBodySize: 0` has none, and its routes list 413 all the same.
+- Every route that reads a body lists 400, which malformed JSON gets without a schema
+  too, and 413: a POST, PUT, PATCH or DELETE, and a GET with a `body` schema. The
+  limit is 1 MiB where you set none. With `createApp(..., { maxBodySize: 0 })` only
+  the routes that set their own list 413.
 - `"x-guarded": true` marks a route with guards, `security: []` one open to anyone.
-  Role names are never written. The scheme callers sign in with is not known: add
-  yours to the document, or to a copy. The drift check ignores it and keeps it;
-  writing the document again replaces the file.
+  Role names are never written. A guarded route's `security` names the scheme its 401
+  does: your authenticator's `scheme`, or `Bearer`. One that is
+  [not registered](https://www.iana.org/assignments/http-authschemes), as `Cookie`, is
+  not written: add yours to the document, or to a copy. The drift check ignores a
+  scheme you added; writing the document again replaces the file.
 - Response bodies are not declared in v5, so they are not described.
 - A schema that holds a secret from the environment stops the command.
 - While some modules are still on v4, the document has the v5 routes only. The
@@ -302,13 +360,16 @@ Every command names the application: on Fly.io the one in `FLY_APP_NAME`, whatev
 `fly.toml` says; on Railway the service named as in `HEROKU_APP_NAME`, and a second
 run in the same folder goes on with it.
 
-`railway.json` and `render.yaml`, from Docker Compose too, start the application with
-the first of these that there is, and the command says which:
+`railway.json` and `render.yaml` start the application with the first of these that
+there is, and the command says which:
 
-1. the `web` process of `Procfile`, when it moves from Heroku;
+1. the `web` process of `Procfile`;
 2. the `start` script of `package.json`;
 3. `node` and the compiled entry point, such as `node dist/src/main.js`, as the
    `Dockerfile` does. `expressots build` resolves the path aliases, so it needs no flag.
+
+From Docker Compose, both build the project's image, which starts itself: they name no
+command.
 
 The build of `render.yaml` installs the development dependencies too, which
 `expressots build` and `tsc` are among: Render sets `NODE_ENV=production` for it.
@@ -365,9 +426,12 @@ What the code becomes:
   `status: 204` if it returns a value, which v4 dropped; `notes` names those routes,
   and deleting the setting sends the value. `param-type`, `string-html` and
   `guard-status` name each answer that will differ.
-- A guard class moves if it reads only the caller and the path. One that reads the
-  caller refuses an anonymous one first, with 401. An interceptor class moves if it
-  returns what `next.handle()` gives.
+- A guard class moves if it reads only the caller and the path. In it,
+  `await principal.isAuthenticated()` becomes `principal !== undefined`, if v4's method
+  asks only whether there is a caller. A question you move into `getUser()` belongs in
+  `authenticate()` too, as does the look at the id: `upgrade` cannot check that. A guard
+  that reads the caller and does not ask refuses an anonymous one first, with 401. An
+  interceptor class moves if it returns what `next.handle()` gives.
 - An application with an authenticator denies by default, with
   `guards: [requireAuth()]`, and each route v4 left open says `public: true`.
 - `package.json` gets `@expressots/micro` and loses the Express packages nothing

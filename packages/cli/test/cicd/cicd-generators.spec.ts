@@ -31,8 +31,17 @@ const baseOptions: GeneratorOptions = {
 	packageManager: "npm",
 	strategy: "comprehensive",
 	includeSecurity: true,
-	includeE2E: false,
-	includeCoverage: true,
+	checks: {
+		lint: "npm run lint",
+		tests: [
+			{
+				run: "npm run coverage",
+				cobertura: "npm run coverage",
+				coverage: true,
+			},
+		],
+		coverage: true,
+	},
 	deployTarget: "none",
 	branch: "main",
 	port: 3000,

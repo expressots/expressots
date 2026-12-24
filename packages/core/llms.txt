@@ -69,7 +69,7 @@ await bootstrap(App); // App extends AppExpress
 
 A framework error or development warning ends with a `Code: EXPnnnn` line, with
 a `Fix:` line above it. Development warnings are off in production and with
-`EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4013 are logged at every start, in
+`EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4014 are logged at every start, in
 every environment, until fixed or marked as meant.
 
 | Code | What happened | Fix |
@@ -93,8 +93,9 @@ every environment, until fixed or marked as meant.
 | EXP4009 | Two decorators register one class: `@provide(X)` or `@provideSingleton(X)` beside `@controller()`, or two of the `@provide` family. The application stops when the file loads | Remove the one named in the message: `@controller()` alone registers a controller |
 | EXP4010 | Warning: `security` in the overrides of `applyPreset()` replaces the preset's and leaves out settings it has, such as the rate limit, so they do not apply | Repeat what you keep, as in `security: { cors: {...}, rateLimit: { windowMs: 60_000, max: 100 } }`, or write `rateLimit: false` if you mean it |
 | EXP4011 | Warning: `security()` or a preset asks for `helmet`, `cors` or `express-rate-limit`, and the package is not installed, so that middleware is not applied | Run the `npm install` of the message, or write `headers: false`, `cors: false` or `rateLimit: false` if you mean it |
-| EXP4012 | Warning: the `csrf` option of `security()` does nothing | Add a CSRF package with `this.Middleware.addMiddleware()`, or set cookies with `SameSite` and check the `Origin` header. Then remove `csrf` |
+| EXP4012 | Warning: the `csrf` option of `security()` does nothing | Add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header. Then remove `csrf` |
 | EXP4013 | Warning: a class has a custom scope, as in `@provideInScope(X, "tenant")`. It has one instance for the application, shared by all requests and all users | Keep no user's or customer's data in it: pass the id in each call. `@provideSingleton()` is the same without the warning |
+| EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself is fine: `express.Router().use(middleware)` ends the message, for an object `.use(object.use.bind(object))` |
 | EXP4015 | `createTestApp()` was given `shutdown: true` and the application has no `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Update `@expressots/adapter-express` to the version of `@expressots/core`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
 
 ## Error responses (4.4+)
@@ -147,6 +148,14 @@ EXP4008, naming each one that is missing or wrong and showing no value. An empty
 variable counts as missing. The schema must be synchronous. On Workers pass the
 bindings second: `defineEnv(schema, env)`, with `env` from `cloudflare:workers`.
 To inject it: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`.
+
+## v5 preview: who is calling
+
+`createApp(modules, { guards: [requireAuth()], authenticate: (request, env) => {
+const user = USERS.get(request.headers.get("x-api-key") ?? ""); return user && {
+details: user, roles: user.roles }; } })`. `undefined` is no caller: 401. Use an
+arrow function. To `inject()` a provider or set a `scheme` other than `Bearer`,
+pass a `@provideSingleton()` class with the same `authenticate` method.
 
 ## v5 preview: uploads and cookies
 

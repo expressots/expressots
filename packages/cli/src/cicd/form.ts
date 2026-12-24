@@ -15,8 +15,15 @@ import {
 	generateBitbucketPipelines,
 	generateAzureDevOps,
 } from "./generators";
+import { findEndToEnd, NO_END_TO_END, type EndToEnd } from "./end-to-end";
+import {
+	findProjectChecks,
+	printProjectChecks,
+	type ProjectChecks,
+} from "./project-checks";
+import { printUnread, TEST_VALUES } from "./test-job";
 import { GITHUB_DOCKER_PIPELINE, PIPELINE_FILES } from "./pipeline-files";
-import { printSection } from "../utils/cli-ui";
+import { printSection, printWarning } from "../utils/cli-ui";
 import { printOutcome, type WrittenFile } from "../utils/write-file";
 
 export interface CICDOptions {
@@ -206,13 +213,29 @@ async function generatePlatforms(
 	analysis: ProjectAnalysis,
 ): Promise<void> {
 	const files: Array<WrittenFile> = [];
+	const e2e = options.includeE2E ? findEndToEnd(analysis) : undefined;
+	const checks = findProjectChecks(analysis.packageManager, {
+		coverage: options.includeCoverage,
+		analysis,
+	});
 	for (const platform of platforms) {
-		files.push(await generatePlatformConfig(platform, options, analysis));
+		files.push(
+			await generatePlatformConfig(
+				platform,
+				options,
+				analysis,
+				checks,
+				e2e,
+			),
+		);
 	}
 
 	printOutcome(files, "CI/CD configuration", "cicd");
 	if (files.some(({ result }) => result !== "kept")) {
-		printNextSteps(options);
+		if (options.includeE2E && !e2e) printWarning(NO_END_TO_END, "cicd");
+		printProjectChecks(checks, options.includeCoverage, "cicd");
+		printUnread(checks.job?.unread ?? [], "cicd");
+		printNextSteps(options, checks, e2e?.variables);
 	}
 	console.log();
 }
@@ -356,6 +379,8 @@ async function generatePlatformConfig(
 	platform: CIPlatform,
 	options: CICDOptions,
 	analysis: ProjectAnalysis,
+	checks: ProjectChecks,
+	e2e?: EndToEnd,
 ): Promise<WrittenFile> {
 	const outputDir = options.outputDir || "";
 
@@ -365,8 +390,8 @@ async function generatePlatformConfig(
 		packageManager: analysis?.packageManager || "npm",
 		strategy: options.strategy,
 		includeSecurity: options.includeSecurity,
-		includeE2E: options.includeE2E,
-		includeCoverage: options.includeCoverage,
+		e2e,
+		checks,
 		dockerRegistry: options.dockerRegistry,
 		deployTarget: options.deployTarget,
 		branch: options.branch,
@@ -393,7 +418,12 @@ async function generatePlatformConfig(
 /**
  * Print next steps after generation
  */
-function printNextSteps(options: CICDOptions): void {
+function printNextSteps(
+	options: CICDOptions,
+	{ coverage, job }: ProjectChecks,
+	forEndToEnd: Array<string> = [],
+): void {
+	const forTests = job?.variables ?? [];
 	console.log(chalk.bold("\n📖 Next Steps:\n"));
 
 	console.log(chalk.white("1. Review generated configuration files"));
@@ -411,7 +441,7 @@ function printNextSteps(options: CICDOptions): void {
 		secrets.push("SNYK_TOKEN - Snyk API token (optional)");
 	}
 
-	if (options.includeCoverage) {
+	if (coverage) {
 		secrets.push("CODECOV_TOKEN - Codecov upload token (optional)");
 	}
 
@@ -425,9 +455,17 @@ function printNextSteps(options: CICDOptions): void {
 		secrets.push("FLY_API_TOKEN - Fly.io API token");
 	}
 
+	const required = new Set([...forTests, ...forEndToEnd]);
+	for (const name of required) {
+		secrets.push(
+			`${name} - The application requires it: a value for the ${forTests.includes(name) ? "" : "end-to-end "}tests`,
+		);
+	}
+
 	for (const secret of secrets) {
 		console.log(chalk.gray(`   • ${secret}`));
 	}
+	if (required.size > 0) console.log(chalk.gray(`\n   ${TEST_VALUES}`));
 
 	console.log(chalk.white("\n3. Commit and push to trigger the pipeline"));
 

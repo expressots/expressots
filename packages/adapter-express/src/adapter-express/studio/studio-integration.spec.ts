@@ -1,3 +1,4 @@
+import { Logger } from "@expressots/core";
 import {
   initializeStudio,
   stopStudio,
@@ -183,18 +184,37 @@ describe("studio-integration", () => {
     expect(mockAgent.stop).toHaveBeenCalled();
   });
 
-  it("returns false when the agent cannot bind its WebSocket port", async () => {
+  it.each([
+    [
+      "by an agent that says what to set",
+      "Port 3334 on 127.0.0.1 is taken, probably by the Studio agent of another application. " +
+        "This application runs on without Studio. To have both, set EXPRESSOTS_STUDIO_PORT, " +
+        "or the Studio port given in the code, to a free port.",
+    ],
+    [
+      "by the agent of 4.6.0, which passes Node's error on",
+      "listen EADDRINUSE: address already in use 127.0.0.1:3334",
+    ],
+  ])("says each thing about a taken port once: %s", async (_agent, message) => {
     process.env.NODE_ENV = "development";
     mockAgent.start.mockRejectedValueOnce(
-      Object.assign(new Error("port in use"), { code: "EADDRINUSE" }),
+      Object.assign(new Error(message), { code: "EADDRINUSE" }),
     );
+    const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const fakeApp: any = { use: jest.fn() };
 
     const started = await initializeStudio(fakeApp, { enabled: true });
+    const said = warn.mock.calls.map(([text]) => String(text));
+    warn.mockRestore();
 
     expect(started).toBe(false);
     expect(isStudioEnabled()).toBe(false);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(message);
+    for (const once of [/without Studio/g, /EXPRESSOTS_STUDIO_PORT/g, /probably/g, /3334/g]) {
+      expect(said[0].match(once)).toHaveLength(1);
+    }
   });
 
   it("returns false when agent startup fails for an unexpected reason", async () => {

@@ -13,6 +13,7 @@ import type { Class } from "./tokens.js";
  */
 export interface Identity<T = unknown> {
   readonly details: T;
+  /** An array of names. Anything else counts as no roles. */
   readonly roles?: ReadonlyArray<string>;
 }
 
@@ -28,8 +29,9 @@ export interface Principal<T = unknown> {
 }
 
 /**
- * Says who is calling. Named in `createApp(..., { authenticate })`; the
- * container creates it, so it can `inject()`.
+ * Says who is calling, as a class. Named in `createApp(..., { authenticate })`;
+ * the container creates it, so it can `inject()`. Where neither that nor a
+ * `scheme` is needed, `authenticate` takes a plain function instead.
  * @public API
  */
 export interface Authenticator<T = unknown> {
@@ -43,7 +45,7 @@ export interface Authenticator<T = unknown> {
   authenticate(
     request: Request,
     env: unknown,
-  ): Identity<T> | undefined | Promise<Identity<T> | undefined>;
+  ): Identity<T> | undefined | PromiseLike<Identity<T> | undefined>;
   /** The scheme a 401 names in `WWW-Authenticate`. Defaults to `"Bearer"`. */
   readonly scheme?: string;
 }
@@ -73,7 +75,7 @@ export interface Guard<T = unknown> {
    * Exactly `true`, or a promise of it, lets the request through. Anything
    * else refuses it as `false` does, an object such as v4's `GuardResult` too.
    */
-  check(context: GuardContext<T>): boolean | Promise<boolean>;
+  check(context: GuardContext<T>): boolean | PromiseLike<boolean>;
 }
 
 /**
@@ -93,7 +95,8 @@ export class CallerPrincipal<T> implements Principal<T> {
   declare readonly roles: ReadonlyArray<string>;
   constructor(identity: Identity<T>) {
     this.details = identity.details;
-    this.roles = identity.roles ?? NO_ROLES;
+    // Searching a string for a role would find it inside a longer one.
+    this.roles = Array.isArray(identity.roles) ? identity.roles : NO_ROLES;
   }
   isInRole(role: string): boolean {
     return this.roles.includes(role);
