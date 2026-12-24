@@ -90,3 +90,21 @@ it("optimize leaves them out too", async () => {
 	expect(output).toContain("Add HEALTHCHECK");
 	expect(output).not.toMatch(/non-root|multi-stage|\.dockerignore/);
 });
+
+it("report says that its score is of no scanned image, in JSON that stands alone", async () => {
+	output = "";
+	await showProfileReport(options({ format: "json" }));
+	expect(JSON.parse(output).scan).toEqual({
+		scanned: false,
+		reason: expect.stringContaining("was not scanned"),
+		fix: expect.stringContaining("expressots profile image"),
+	});
+
+	output = "";
+	await showProfileReport(options());
+	expect(output).toContain("was not scanned for vulnerabilities");
+
+	output = "";
+	await showProfileReport(options({ format: "json", includeSecurity: false }));
+	expect(JSON.parse(output)).not.toHaveProperty("scan");
+});

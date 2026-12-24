@@ -24,7 +24,7 @@ interface IPrototype {
 }
 
 // Request-scoped service
-provide(IUserService);
+@provide(UserService)
 export class UserService implements IUserService {
   getUsers(): string[] {
     return ["user1", "user2"];
@@ -32,7 +32,7 @@ export class UserService implements IUserService {
 }
 
 // Singleton-scoped service
-provideSingleton(ICache);
+@provideSingleton(CacheService)
 export class CacheService implements ICache {
   private cache = new Map<string, string>();
 
@@ -42,7 +42,7 @@ export class CacheService implements ICache {
 }
 
 // Transient-scoped service
-provideTransient(IPrototype);
+@provideTransient(PrototypeService)
 export class PrototypeService implements IPrototype {
   id = Math.random();
 }
@@ -63,5 +63,3 @@ export function runExample() {
 if (require.main === module) {
   runExample();
 }
-
-export { runExample, UserService, CacheService, PrototypeService };

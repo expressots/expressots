@@ -39,10 +39,12 @@ curl -s -X POST http://localhost:3000/api/users \
 curl -s http://localhost:3000/api/users
 ```
 
+`POST /api/users` takes the fields of `CreateUserSchema` and removes any other. A body that breaks the schema answers 400 with the errors. An email that exists already answers 409: the repository reads it from the unique violation of the database, so of two requests sent together one gets the address.
+
 ## Tests
 
 ```bash
-# Without a database: the integration tests skip
+# Without a database: the tests of the connection skip
 npm test
 
 # Against the local postgres instance above

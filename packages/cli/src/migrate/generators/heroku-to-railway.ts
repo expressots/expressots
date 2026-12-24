@@ -1,5 +1,6 @@
 import type { MigrationOptions } from "../form";
 import type { WrittenFile } from "../../utils/write-file";
+import { findHealthCheck } from "../../containerize/analyzers/health-check";
 import { writeMigrationFiles } from "./write-files";
 import { getPlatformCommands } from "./commands";
 import { migrationScripts } from "./heroku-script";
@@ -37,6 +38,7 @@ export async function generateHerokuToRailway(
 	outputDir: string,
 	options: MigrationOptions,
 ): Promise<Array<WrittenFile>> {
+	const health = findHealthCheck();
 	const railwayConfig = {
 		$schema: "https://railway.app/railway.schema.json",
 		build: {
@@ -44,28 +46,38 @@ export async function generateHerokuToRailway(
 		},
 		deploy: {
 			startCommand: getPlatformCommands().start,
-			healthcheckPath: "/health",
-			healthcheckTimeout: 300,
+			// Without a path, Railway asks nothing of the application.
+			...(health.path && {
+				healthcheckPath: health.path,
+				healthcheckTimeout: 300,
+			}),
 			restartPolicyType: "ON_FAILURE",
 			restartPolicyMaxRetries: 10,
 		},
 	};
 
-	return writeMigrationFiles(outputDir, options, {
-		"railway.json": () => JSON.stringify(railwayConfig, null, 2),
-		...(options.includeSecrets && { "env-mapping.md": generateEnvMapping }),
-		"MIGRATION_CHECKLIST.md": generateChecklist,
-		...migrationScripts({
-			name: "Railway",
-			programs: ["railway"],
-			install: ["npm i -g @railway/cli"],
-			create: CREATE_SERVICE,
-			// The folder may be linked to another service of the project.
-			set: "['variables', 'set', pair, '--service', HEROKU_APP]",
-			status: "['status']",
-			deploy: "['up', '--service', HEROKU_APP]",
-		}),
-	});
+	return writeMigrationFiles(
+		outputDir,
+		options,
+		{
+			"railway.json": () => JSON.stringify(railwayConfig, null, 2),
+			...(options.includeSecrets && {
+				"env-mapping.md": generateEnvMapping,
+			}),
+			"MIGRATION_CHECKLIST.md": generateChecklist,
+			...migrationScripts({
+				name: "Railway",
+				programs: ["railway"],
+				install: ["npm i -g @railway/cli"],
+				create: CREATE_SERVICE,
+				// The folder may be linked to another service of the project.
+				set: "['variables', 'set', pair, '--service', HEROKU_APP]",
+				status: "['status']",
+				deploy: "['up', '--service', HEROKU_APP]",
+			}),
+		},
+		health,
+	);
 }
 
 function generateEnvMapping(): string {

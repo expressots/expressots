@@ -1,5 +1,6 @@
 import type { MigrationOptions } from "../form";
 import type { WrittenFile } from "../../utils/write-file";
+import { findHealthCheck } from "../../containerize/analyzers/health-check";
 import { writeMigrationFiles } from "./write-files";
 import { getPlatformCommands } from "./commands";
 
@@ -7,6 +8,7 @@ export async function generateComposeToRailway(
 	outputDir: string,
 	options: MigrationOptions,
 ): Promise<Array<WrittenFile>> {
+	const health = findHealthCheck();
 	const railwayConfig = {
 		$schema: "https://railway.app/railway.schema.json",
 		build: {
@@ -15,18 +17,26 @@ export async function generateComposeToRailway(
 		},
 		deploy: {
 			startCommand: getPlatformCommands().start,
-			healthcheckPath: "/health",
-			healthcheckTimeout: 300,
+			// Without a path, Railway asks nothing of the application.
+			...(health.path && {
+				healthcheckPath: health.path,
+				healthcheckTimeout: 300,
+			}),
 			restartPolicyType: "ON_FAILURE",
 			restartPolicyMaxRetries: 10,
 		},
 	};
 
-	return writeMigrationFiles(outputDir, options, {
-		"railway.json": () => JSON.stringify(railwayConfig, null, 2),
-		"service-mapping.md": generateServiceMapping,
-		"MIGRATION_CHECKLIST.md": generateRailwayFromComposeChecklist,
-	});
+	return writeMigrationFiles(
+		outputDir,
+		options,
+		{
+			"railway.json": () => JSON.stringify(railwayConfig, null, 2),
+			"service-mapping.md": generateServiceMapping,
+			"MIGRATION_CHECKLIST.md": generateRailwayFromComposeChecklist,
+		},
+		health,
+	);
 }
 
 function generateServiceMapping(): string {

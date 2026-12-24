@@ -14,7 +14,7 @@ import { UserRepository } from "./user.repository";
  * repository. Properties the schema does not list are removed.
  */
 export const CreateUserSchema = z.object({
-    email: z.email(),
+    email: z.email().max(255),
     name: z.string().min(1).max(120),
 });
 

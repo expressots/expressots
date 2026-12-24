@@ -159,10 +159,12 @@ describe("security in the overrides of a preset", () => {
 
   it.each([
     ["NODE_ENV", "production"],
+    ["NODE_ENV", "staging"],
+    ["NODE_ENV", "test"],
     ["EXPRESSOTS_DEV_WARNINGS", "off"],
-  ])("does not warn with %s=%s", (name, value) => {
+  ])("warns with %s=%s too", (name, value) => {
     process.env[name] = value;
 
-    expect(apply("api", { cors })).toEqual([]);
+    expect(apply("api", { cors })).toHaveLength(1);
   });
 });

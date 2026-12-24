@@ -44,7 +44,7 @@ function makeAnalysis(
 		hasCors: false,
 		estimatedMemory: "256Mi",
 		estimatedCpu: "250m",
-		healthCheckPaths: [],
+		healthCheck: { path: "/health" },
 		port: 3000,
 		hasLocalDependencies: false,
 		localDependencyPaths: [],

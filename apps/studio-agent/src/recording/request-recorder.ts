@@ -208,6 +208,9 @@ export class RequestRecorder {
 
     this.db = new sqlite.DatabaseSync(this.dbPath);
     this.db.exec("PRAGMA journal_mode = WAL");
+    // Without this every write waits for the disk, on the request's time.
+    // With WAL the file stays sound; a power cut can lose the last writes.
+    this.db.exec("PRAGMA synchronous = NORMAL");
 
     // Create tables
     this.db.exec(`
@@ -385,17 +388,24 @@ export class RequestRecorder {
    *
    * @param traceId - Trace id; an existing row with the same id is replaced.
    * @param trace - Complete trace (root span plus children).
-   * @param requestId - Optional recorded request to associate the trace with.
+   * @param requestId - Recorded request the trace belongs to, and is
+   *   deleted with. Default: the request recorded with this trace id.
    */
   recordTrace(traceId: string, trace: TraceInfo, requestId?: string): void {
     if (!this.db) return;
 
     const stmt = this.db.prepare(`
       INSERT OR REPLACE INTO traces (trace_id, request_id, data, timestamp)
-      VALUES (?, ?, ?, ?)
+      VALUES (?, COALESCE(?, (SELECT id FROM requests WHERE trace_id = ?)), ?, ?)
     `);
 
-    stmt.run(traceId, requestId || null, JSON.stringify(trace), Date.now());
+    stmt.run(
+      traceId,
+      requestId || null,
+      traceId,
+      JSON.stringify(trace),
+      Date.now(),
+    );
   }
 
   /**
