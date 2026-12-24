@@ -207,21 +207,16 @@ export function createModule(callback: BindingsCallback): ContainerModule {
 }
 
 /**
- * Decorator to set binding scope for a class.
+ * Has no effect: requests make a controller in the container's default
+ * scope, and a service is not registered, so asking for it fails (EXP1001).
+ *
+ * @deprecated Use `@provideSingleton()` on a service. For controllers, only
+ * `configContainer([...], { defaultScope })` sets the scope.
  *
  * @layer public
  * @audience application-developers
  * @concept scope-decorator
  * @difficulty intermediate
- *
- * @summary Quick Start
- * Set the binding scope for a class using a decorator.
- *
- * @example
- * ```typescript
- * @scope(Scope.Singleton)
- * export class CacheService { }
- * ```
  *
  * @param binding - Binding scope (Singleton, Transient, Request, or custom string)
  * @returns A class decorator
@@ -230,13 +225,9 @@ export function createModule(callback: BindingsCallback): ContainerModule {
  * @audience framework-developers
  *
  * **Internal Behavior**
- * - Stores binding type in metadata
- * - Applies appropriate `@provide()` decorator based on scope
- * - Singleton → `@provideSingleton()`
- * - Transient → `@provideTransient()`
- * - Request/Other → `@provide()`
+ * - Stores the scope in metadata, which only `bindToScope()` reads
  *
- * @see {@link Scope} for built-in scopes
+ * @see {@link provideSingleton} for a service with one instance
  *
  * @public API
  */
@@ -321,6 +312,7 @@ export class BaseModule {
 
   /**
    * Bind a controller symbol to its target class using the given scope.
+   * Requests do not use this binding, so the scope has no effect on them.
    * Built-in scopes (Singleton, Transient, Request) map to their Inversify
    * equivalents; any other string is treated as a custom scope. Invalid
    * values fall back to request scope.
@@ -373,30 +365,22 @@ export class BaseModule {
    * @difficulty beginner
    *
    * @summary Quick Start
-   * Create a container module from controllers. Supports optional scope and custom bindings.
+   * Create a container module from controllers, with optional custom bindings.
    *
    * @example
    * ```typescript
    * // Simple usage - just controllers
    * const module = CreateModule([UserController, AuthController]);
    *
-   * // With scope
-   * const module = CreateModule([UserController], Scope.Singleton);
-   *
    * // With custom bindings (simple callback)
    * const module = CreateModule([UserController], (bind) => {
-   *   bind<ILogger>("ILogger").to(ConsoleLogger);
-   * });
-   *
-   * // With scope AND custom bindings
-   * const module = CreateModule([UserController], Scope.Singleton, (bind) => {
    *   bind<ILogger>("ILogger").to(ConsoleLogger);
    * });
    * ```
    *
    * @param controllers - An array of controller classes.
-   * @param scopeOrBindings - An optional binding scope or custom bindings callback.
-   * @param customBindings - An optional callback for additional custom bindings (only used if scopeOrBindings is a scope).
+   * @param scopeOrBindings - An optional custom bindings callback. A scope here is deprecated: it has no effect on a controller. For a service, use `@provideSingleton()`.
+   * @param customBindings - The custom bindings callback when scopeOrBindings is a scope.
    * @returns A ContainerModule with the controller bindings.
    *
    * @layer internal
@@ -405,22 +389,21 @@ export class BaseModule {
    * **Internal Behavior**
    *
    * 1. Creates symbols for each controller
-   * 2. Determines scope (from parameter or metadata)
-   * 3. Binds controllers with appropriate scope
-   * 4. Executes custom bindings callback if provided
+   * 2. Binds each symbol to its controller; requests do not use these bindings
+   * 3. Executes custom bindings callback if provided
    *
    * **Parameter Resolution**
    * - If `scopeOrBindings` is a function → treated as bindings callback
-   * - If `scopeOrBindings` is a scope → uses that scope, `customBindings` as callback
-   * - If `scopeOrBindings` is undefined → uses metadata-based scope
+   * - If `scopeOrBindings` is a scope → `customBindings` is the callback
    *
-   * @see {@link scope} decorator for setting scope via metadata
+   * @see {@link provideSingleton} for a service with one instance
    * @see {@link combineModules} for combining multiple modules
    *
    * @public API
    */
   public static createContainerModule(
     controllers: Array<any>,
+    /** @deprecated As a scope: it has no effect on a controller. For a service, use `@provideSingleton()`. */
     scopeOrBindings?: interfaces.BindingScope | BindingsCallback,
     customBindings?: BindingsCallback,
   ): ContainerModule {
@@ -472,8 +455,8 @@ export class BaseModule {
 
 /**
  * Convenience alias for {@link BaseModule.createContainerModule}.
- * Creates a ContainerModule from an array of controllers, with optional
- * scope and custom bindings callback.
+ * Creates a ContainerModule from an array of controllers, with an optional
+ * custom bindings callback.
  *
  * @example
  * ```typescript

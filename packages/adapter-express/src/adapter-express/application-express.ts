@@ -859,7 +859,7 @@ export class AppExpress implements Server.IWebServer {
         holders.length > 0 ? ` by process ${holders.join(", ")}` : " by another process";
       throw new FrameworkError(`Port ${this.port} is in use${heldBy}.`, "EXP4001", {
         why: `outside development the framework does not stop another process to take its port, and this is ${this.displayEnvironment}.`,
-        fix: `stop that process, or start on another port, for example PORT=${this.port + 1}.`,
+        fix: `stop that process, or start on another port: change PORT in .env, or set it in the shell when no .env file has it, for example PORT=${this.port + 1}.`,
       });
     }
     if (!portAvailable) {
