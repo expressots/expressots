@@ -215,6 +215,38 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   images, such as `node`, are at a major version. `cicd validate` checks
   the files that both commands write, in `--output-dir` when it is given.
 
+### Tests in CI
+
+When the project's `test` script runs `expressots check`, as in a new v5 project, the
+tests need the variables that the application requires. The pipelines of `cicd` and of
+`containerize --include-ci` then take them from the secrets of the platform, for the
+step that runs the tests alone.
+
+- Both commands list the variables. No value is written to a file or printed.
+- Make values for tests, not those of production: a test job runs the code of every
+  branch.
+- The job stops before the tests and names a variable that has no value; Jenkins names
+  the credential that it does not find.
+- Pull requests from forks get no secrets on GitHub, GitLab, CircleCI and Azure, nor do
+  those of Dependabot on GitHub. Their test job fails, and its message says so. For
+  Dependabot, add the same names to the Dependabot secrets of the repository.
+
+### End-to-end tests in CI
+
+`expressots cicd generate <platform> --include-e2e` adds a job that starts the
+application and runs the `test:e2e` script of `package.json`. A project without that
+script gets no such job, and the command says so.
+
+- The application starts with the `start` script or, without one, with `node` and the
+  compiled entry point. The job asks its health route until it answers, for a minute
+  at most, and shows what the application wrote at the end.
+- Each variable that the application requires comes from the secrets of the platform:
+  the command lists them. The job stops and names the one that has no value.
+- GitLab's job has a PostgreSQL of its own, in `DATABASE_URL`, when the project uses
+  PostgreSQL. On the other platforms, add a database to the job yourself.
+- With `containerize --include-ci --include-e2e`, the GitHub pipeline tests the image
+  that it pushed. The pipelines of the other platforms have no such job.
+
 ### Development in Docker
 
 `expressots dev -c` starts the project's containers; `-b` rebuilds them first and
@@ -302,13 +334,16 @@ Every command names the application: on Fly.io the one in `FLY_APP_NAME`, whatev
 `fly.toml` says; on Railway the service named as in `HEROKU_APP_NAME`, and a second
 run in the same folder goes on with it.
 
-`railway.json` and `render.yaml`, from Docker Compose too, start the application with
-the first of these that there is, and the command says which:
+`railway.json` and `render.yaml` start the application with the first of these that
+there is, and the command says which:
 
-1. the `web` process of `Procfile`, when it moves from Heroku;
+1. the `web` process of `Procfile`;
 2. the `start` script of `package.json`;
 3. `node` and the compiled entry point, such as `node dist/src/main.js`, as the
    `Dockerfile` does. `expressots build` resolves the path aliases, so it needs no flag.
+
+From Docker Compose, both build the project's image, which starts itself: they name no
+command.
 
 The build of `render.yaml` installs the development dependencies too, which
 `expressots build` and `tsc` are among: Render sets `NODE_ENV=production` for it.

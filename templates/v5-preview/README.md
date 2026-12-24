@@ -90,6 +90,8 @@ Open http://localhost:3333 while `npm run dev` runs:
 | `npm run check`                  | Loads the app without starting it; reports wiring mistakes with their EXP code. In CI, set the variables of `src/env.ts` |
 | `npm run inspect`                | Lists routes, guards, public routes, providers and modules                                                               |
 
+With Bun, use `bun run test`: `bun test` skips the script, and with it the check.
+
 Started another way, such as `node dist/main.js`, the application needs `NODE_ENV=production` in its environment. Without it, it runs as in development: the Studio agent starts and records request bodies.
 
 ## On Cloudflare Workers
