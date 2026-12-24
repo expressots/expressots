@@ -11,7 +11,10 @@ import {
   redactBody,
   redactCookies,
   redactHeaders,
+  redactQuery,
+  redactUrl,
 } from "../access/redaction.js";
+import { keptTrace } from "../instrumentation/kept-attributes.js";
 import type {
   RecordedRequest,
   RecordedResponse,
@@ -730,14 +733,14 @@ export class RequestRecorder {
    * Remove credentials from exchanges that are already stored.
    *
    * New exchanges are redacted before they reach the recorder; this
-   * covers the ones written by a version that did not redact. Header,
-   * cookie and JSON body values are replaced in place, then the database
-   * is compacted
-   * so the previous values do not linger in the write-ahead log or in
+   * covers the ones written by a version that did not redact, or redacted
+   * less. Values in headers, cookies, queries and JSON bodies are replaced
+   * in place, stored traces lose the attributes that are not kept any more,
+   * then the database is compacted so the previous values do not linger in the write-ahead log or in
    * freed pages. Safe to call on every start: once everything is
    * redacted it changes nothing.
    *
-   * @returns The number of request and response rows rewritten.
+   * @returns The number of request, response and trace rows rewritten.
    */
   redactStoredCredentials(): number {
     const db = this.db;
@@ -762,15 +765,17 @@ export class RequestRecorder {
     };
 
     const requests = db
-      .prepare("SELECT id, headers, cookies, body FROM requests")
+      .prepare("SELECT id, url, query, headers, cookies, body FROM requests")
       .all() as Array<{
       id: string;
+      url: string;
+      query: string;
       headers: string;
       cookies: string | null;
       body: string | null;
     }>;
     const updateRequest = db.prepare(
-      "UPDATE requests SET headers = ?, cookies = ?, body = ? WHERE id = ?",
+      "UPDATE requests SET url = ?, query = ?, headers = ?, cookies = ?, body = ? WHERE id = ?",
     );
     for (const row of requests) {
       const headers = parse<Record<string, unknown>>(row.headers);
@@ -782,12 +787,24 @@ export class RequestRecorder {
         ? JSON.stringify(redactCookies(cookies))
         : row.cookies;
       const nextBody = cleanBody(row.body);
+      const nextUrl = redactUrl(row.url);
+      const query = parse<Record<string, unknown>>(row.query);
+      const nextQuery = query ? JSON.stringify(redactQuery(query)) : row.query;
       if (
+        nextUrl !== row.url ||
+        nextQuery !== row.query ||
         nextHeaders !== row.headers ||
         nextCookies !== row.cookies ||
         nextBody !== row.body
       ) {
-        updateRequest.run(nextHeaders, nextCookies, nextBody, row.id);
+        updateRequest.run(
+          nextUrl,
+          nextQuery,
+          nextHeaders,
+          nextCookies,
+          nextBody,
+          row.id,
+        );
         rewritten++;
       }
     }
@@ -806,6 +823,21 @@ export class RequestRecorder {
       const nextBody = cleanBody(row.body);
       if (nextHeaders !== row.headers || nextBody !== row.body) {
         updateResponse.run(nextHeaders, nextBody, row.id);
+        rewritten++;
+      }
+    }
+
+    const traces = db
+      .prepare("SELECT trace_id, data FROM traces")
+      .all() as Array<Pick<SqliteTraceRow, "trace_id" | "data">>;
+    const updateTrace = db.prepare(
+      "UPDATE traces SET data = ? WHERE trace_id = ?",
+    );
+    for (const row of traces) {
+      const trace = parse<TraceInfo>(row.data);
+      const nextData = trace ? JSON.stringify(keptTrace(trace)) : row.data;
+      if (nextData !== row.data) {
+        updateTrace.run(nextData, row.trace_id);
         rewritten++;
       }
     }

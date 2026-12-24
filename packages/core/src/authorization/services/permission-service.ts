@@ -10,35 +10,28 @@ import type { IPermissionService } from "./permission-service.interface.js";
  */
 @injectable()
 export class PermissionService implements IPermissionService {
-  private cache = new Map<string, Array<string>>(); // User ID -> Permissions
+  private warned = false;
 
   constructor(@inject(Logger) private logger?: Logger) {}
 
   /**
-   * Get all permissions for a user
-   * Results are cached by tenant ID and user ID
+   * Get all permissions for a user: none, in a new array for each call.
+   * The first call logs that this is not implemented.
    */
   async getPermissions(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     userId: string,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     tenantId?: string,
   ): Promise<Array<string>> {
-    const cacheKey = `${tenantId || "default"}:${userId}`;
-
-    if (this.cache.has(cacheKey)) {
-      return this.cache.get(cacheKey)!;
+    if (!this.warned) {
+      this.warned = true;
+      this.logger?.warn(
+        `PermissionService.getPermissions() is not implemented and finds no permissions: bind your own "IPermissionService" before setupAuthorization().`,
+        "permission-service",
+      );
     }
-
-    // In a real implementation, load from database/repository
-    // For now, return empty array (to be implemented by user)
-    this.logger?.warn(
-      `PermissionService.getPermissions() not implemented. Override with your own implementation.`,
-      "permission-service",
-    );
-
-    const permissions: Array<string> = [];
-    this.cache.set(cacheKey, permissions);
-
-    return permissions;
+    return [];
   }
 
   /**

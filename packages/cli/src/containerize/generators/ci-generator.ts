@@ -7,6 +7,7 @@ import {
 } from "../../utils/package-manager-commands";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
 import { action } from "../../cicd/actions";
+import { circleCiNodeImage, image } from "../../cicd/images";
 import {
 	GITHUB_DOCKER_PIPELINE,
 	PIPELINE_FILES,
@@ -476,7 +477,9 @@ ${
 		? `# Security Scan Job
 security:
   stage: security
-  image: aquasec/trivy:latest
+  image:
+    name: ${image("aquasec/trivy")}
+    entrypoint: [""]
   script:
     - trivy fs --severity HIGH,CRITICAL .
   allow_failure: true
@@ -500,9 +503,9 @@ dependency-scanning:
 # Build Docker Image
 build:
   stage: build
-  image: docker:latest
+  image: docker:29
   services:
-    - docker:dind
+    - docker:29-dind
   before_script:
     - docker login -u $DOCKER_USERNAME -p $DOCKER_PASSWORD
   script:
@@ -517,7 +520,7 @@ build:
 # Deploy Job
 deploy:
   stage: deploy
-  image: alpine:latest
+  image: alpine:3
   script:
     - echo "Deploying $DOCKER_IMAGE to ${options.environment || "production"}"
     - echo "Add your deployment commands here"
@@ -550,7 +553,7 @@ orbs:
 executors:
   node-executor:
     docker:
-      - image: cimg/node:${nodeVersion}
+      - image: ${circleCiNodeImage(nodeVersion)}
 
 jobs:
   lint:

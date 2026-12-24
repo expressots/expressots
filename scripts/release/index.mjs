@@ -32,7 +32,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { exec } from "./exec.mjs";
+import { exec, failure, stopTree, stoppedBy } from "./exec.mjs";
 import {
   RESUME,
   hasRelease,
@@ -96,10 +96,9 @@ function check(stage, name, program, args, { cwd = ROOT, failStatus = "fail" } =
     record(stage, name, "pass", "", (Date.now() - start) / 1000);
     return true;
   } catch (err) {
-    // No output: the program did not start, and only the message says why.
-    const out = (`${err.stdout ?? ""}${err.stderr ?? ""}`.trim() || err.message).split("\n").slice(-15).join("\n");
-    record(stage, name, failStatus, out.split("\n")[0] ?? "", (Date.now() - start) / 1000);
-    if (out) console.log(c.dim(out.replace(/^/gm, "      ")));
+    const { detail, tail } = failure(err);
+    record(stage, name, failStatus, detail, (Date.now() - start) / 1000);
+    console.log(c.dim(tail.replace(/^/gm, "      ")));
     return false;
   }
 }
@@ -255,7 +254,7 @@ async function smokeTest(tarballs) {
     sh("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: app });
     record("smoke", "npm install from tarballs", "pass", "", (Date.now() - start) / 1000);
   } catch (err) {
-    record("smoke", "npm install from tarballs", "fail", `${err.stderr ?? err.message}`.split("\n")[0]);
+    record("smoke", "npm install from tarballs", "fail", stoppedBy(err) ?? `${err.stderr || err.message}`.split("\n")[0]);
     return false;
   }
 
@@ -274,12 +273,13 @@ async function smokeTest(tarballs) {
     for (const route of ["/api/health", "/health", "/api/"]) {
       try {
         const res = await fetch(`http://127.0.0.1:${PORT}${route}`);
-        if (res.ok) { healthy = true; body = `${route} -> ${res.status}`; break; }
+        if (res.ok) { healthy = true; body = `${route} -> 2xx`; break; }
       } catch { /* not up yet */ }
     }
     if (server.exitCode !== null) break;
   }
-  try { process.kill(-server.pid, "SIGTERM"); } catch { /* already gone */ }
+  const running = stopTree(server);
+  if (running) record("smoke", "server stopped", "warn", `process ${server.pid} may still use port ${PORT}, end it with: taskkill /pid ${server.pid} /T /F (${running})`);
 
   if (healthy) record("smoke", "server boots and responds", "pass", body, (Date.now() - start) / 1000);
   else {

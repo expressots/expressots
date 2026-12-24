@@ -27,12 +27,16 @@ await bootstrap(App); // App extends AppExpress
 - Providers: `@provide(ClassName)` class decorator; constructor injection via `@inject`.
 - Modules: `CreateModule([Controller])`; app container wires modules.
 - Config: `expressots.config.ts` typed by `ExpressoConfig` from `@expressots/shared`.
+- No `.env` file (container): `bootstrap(App, { envFileConfig: { required: ["DATABASE_URL"],
+  validateFile: false } })` starts when `process.env` has a value for every `required`
+  variable; without `validateFile: false` a missing `.env.{environment}` stops the start.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,
   then `await request.get("/path").expectStatus(200).execute()`, and `cleanup()`
-  in `afterAll`. A v5 `app` from `createApp()` works the same, with no port
-  and no `autoCleanup` to pass.
+  in `afterAll`. With `shutdown: true` `cleanup()` also runs the providers'
+  `shutdown()` and `serverShutdown()` (default in 5.0). A v5 `app` from
+  `createApp()` works the same, with no port and no `autoCleanup` to pass.
 
 ## Check your work (4.4+)
 
@@ -116,7 +120,8 @@ every environment, until fixed or marked as meant.
 - A body or a path that cannot be read has a fixed `detail`; the parser's
   message is not sent.
 - With no error handler registered, the same document is sent outside
-  production only. Production then answers with Express's HTML page.
+  production only. Production then answers with Express's HTML page, and a
+  function deployed without `NODE_ENV` with the document, without a `stack`.
 - An application built with `micro()` has no decorators. There it is
   `app.setErrorHandler({ problemJson: true })`, and a body is validated by
   middleware in front of the handler:

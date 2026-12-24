@@ -6,6 +6,10 @@ import type { JestConfigWithTsJest } from "ts-jest";
 // is tested in both modes too; the v4 code it imports keeps legacy ones.
 const config: JestConfigWithTsJest = {
   testEnvironment: "node",
+  // On GitHub a failed test names itself in the job's annotations.
+  reporters: process.env.GITHUB_ACTIONS
+    ? ["default", "github-actions"]
+    : ["default"],
   roots: ["<rootDir>/src/next", "<rootDir>/src/testing"],
   testRegex: "/(next/.*|testing/v5-test-app)\\.spec\\.ts$",
   testPathIgnorePatterns: ["/node_modules/", "/lib/"],

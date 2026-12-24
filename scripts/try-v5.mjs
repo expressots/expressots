@@ -12,11 +12,11 @@
  * GitHub), then hands over to `pack-local.mjs --link`, which points the
  * application at tarballs of this build and installs it.
  */
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { exec, quotePath } from "./release/exec.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"];
@@ -30,20 +30,20 @@ function fail(message) {
 /** Run an argv array; stop with the step's name when it fails. */
 function step(title, file, args, { quiet = false, cwd = ROOT, env } = {}) {
   console.log(`\n> ${title}`);
-  const result = spawnSync(file, args, {
-    cwd,
-    env: { ...process.env, ...env },
-    encoding: "utf8",
-    stdio: quiet
-      ? ["ignore", "pipe", "pipe"]
-      : ["ignore", "inherit", "inherit"],
-    // Windows package-manager shims are .cmd files, which need the shell.
-    shell: process.platform === "win32" && file !== process.execPath,
-  });
-  if (result.status !== 0) {
-    if (quiet) console.error(`${result.stdout ?? ""}${result.stderr ?? ""}`);
+  try {
+    exec(file, args, {
+      cwd,
+      env: { ...process.env, ...env },
+      encoding: "utf8",
+      stdio: quiet
+        ? ["ignore", "pipe", "pipe"]
+        : ["ignore", "inherit", "inherit"],
+    });
+  } catch (error) {
+    if (quiet) console.error(`${error.stdout ?? ""}${error.stderr ?? ""}`);
+    // No exit status: it did not start, and only the message says why.
     fail(
-      `"${title}" failed${result.error ? `: ${result.error.message}` : ""}.`,
+      `"${title}" failed${error.status == null ? `: ${error.message}` : ""}.`,
     );
   }
 }
@@ -82,7 +82,7 @@ if (
   );
 if (fs.existsSync(app))
   fail(
-    `${app} already exists. Pick another name, or update that application to this build:\n  pnpm pack:local --link ${app}`,
+    `${app} already exists. Pick another name, or update that application to this build:\n  pnpm pack:local --link ${quotePath(app)}`,
   );
 
 step("Install the monorepo", "pnpm", ["install", "--frozen-lockfile"]);
@@ -116,11 +116,11 @@ step("Pack this build and install it in the application", process.execPath, [
 console.log(`
 The v5 application is ready:
 
-  cd ${app}
+  cd ${quotePath(app)}
   ${pm} run dev
   curl http://localhost:3000/api/health
 
 Its README.md has more requests to try. After a change in the monorepo:
-  pnpm pack:local --link ${app}
+  pnpm pack:local --link ${quotePath(app)}
 To remove it, delete ${app}
 `);

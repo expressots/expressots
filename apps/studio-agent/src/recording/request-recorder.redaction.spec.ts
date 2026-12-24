@@ -77,6 +77,59 @@ describe("RequestRecorder.redactStoredCredentials", () => {
     });
   });
 
+  it("replaces the credentials of stored queries, and those in stored traces", (ctx) => {
+    if (!recorder.isAvailable()) return ctx.skip();
+    const span = {
+      traceId: "t1",
+      spanId: "s1",
+      name: "GET",
+      kind: "SERVER" as const,
+      startTime: 1,
+      endTime: 2,
+      duration: 1,
+      status: "OK" as const,
+      attributes: {
+        "http.target": "/reset?token=SECRET-QUERY",
+        "url.query": "token=SECRET-QUERY",
+        "http.status_code": 200,
+      },
+      events: [],
+    };
+    const { id } = recorder.recordRequest(
+      "GET",
+      "/reset",
+      "/reset?token=SECRET-QUERY&page=2",
+      { referer: "http://app.test/reset?token=SECRET-QUERY" },
+      { token: "SECRET-QUERY", page: "2" },
+      undefined,
+      undefined,
+      "t1",
+    );
+    recorder.recordTrace("t1", {
+      traceId: "t1",
+      rootSpan: span,
+      spans: [span],
+      startTime: 1,
+      endTime: 2,
+      duration: 1,
+    });
+
+    expect(recorder.redactStoredCredentials()).toBe(2);
+    expect(recorder.redactStoredCredentials()).toBe(0);
+
+    const exchange = recorder.getExchange(id);
+    expect(exchange?.request).toMatchObject({
+      url: `/reset?token=${REDACTED}&page=2`,
+      query: { token: REDACTED, page: "2" },
+      headers: { referer: `http://app.test/reset?token=${REDACTED}` },
+    });
+    expect(exchange?.trace?.spans[0].attributes).toEqual({
+      "http.target": "/reset",
+      "http.status_code": 200,
+    });
+    expect(JSON.stringify(exchange)).not.toContain("SECRET-");
+  });
+
   it("changes nothing on a second run", (ctx) => {
     if (!recorder.isAvailable()) return ctx.skip();
     recordUnredacted();
