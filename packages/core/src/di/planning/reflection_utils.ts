@@ -30,6 +30,45 @@ function getBaseClass(func: NewableFunction): NewableFunction {
   return Object.getPrototypeOf(func.prototype).constructor;
 }
 
+// What the source of a class says about it never changes, and is slow to read.
+const constructorInSource = new WeakMap<NewableFunction, boolean>();
+
+/**
+ * False only when it is certain that the class has no constructor of its own.
+ *
+ * A constructor with parameters shows in `length`. `constructor()` does not,
+ * and neither do parameters with a default, so the source of the class
+ * decides. A class compiled to an ES5 function says nothing: it counts as one
+ * that has a constructor.
+ */
+function mayHaveOwnConstructor(func: NewableFunction): boolean {
+  if (func.length > 0) {
+    return true;
+  }
+  let result = constructorInSource.get(func);
+  if (result === undefined) {
+    const source = Function.prototype.toString.call(func);
+    result = !source.startsWith("class") || source.includes("constructor");
+    constructorInSource.set(func, result);
+  }
+  return result;
+}
+
+/**
+ * The class whose constructor runs with the arguments given to `func`: the
+ * first one, from `func` up to `last`, that has a constructor.
+ */
+function getConstructorOwner(
+  func: NewableFunction,
+  last: NewableFunction,
+): NewableFunction {
+  let owner = func;
+  while (owner !== last && !mayHaveOwnConstructor(owner)) {
+    owner = getBaseClass(owner);
+  }
+  return owner;
+}
+
 // Not getFunctionName: for a class without a name it returns the source code.
 function getClassName(func: NewableFunction): string {
   return func.name || "<anonymous>";
@@ -80,6 +119,112 @@ function missingInjectableError(
   );
 }
 
+// Types that say nothing about what to inject.
+const UNINJECTABLE_TYPES: ReadonlyArray<unknown> = [
+  undefined,
+  Object,
+  Function,
+  Array,
+  String,
+  Number,
+  Boolean,
+];
+
+// A loop, and no closure: this runs for each class of each container.get().
+function isUnmanaged(marks: Array<interfaces.Metadata> | undefined): boolean {
+  if (marks !== undefined) {
+    for (const mark of marks) {
+      if (mark.key === METADATA_KEY.UNMANAGED_TAG) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function hasUnmanaged(
+  keys: Array<string>,
+  metadata: interfaces.MetadataMap,
+): boolean {
+  for (const key of keys) {
+    if (isUnmanaged(metadata[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * What to inject into a constructor that has no parameter decorators, when the
+ * class it extends has `@unmanaged()` on its own parameters. That mark is
+ * about the arguments of that class's `super()` call. Read as if it were about
+ * this constructor, it would leave a parameter `undefined` without an error.
+ *
+ * An inherited `@inject()` still counts: `constructor(repo) { super(repo) }`
+ * may rely on it.
+ *
+ * @returns `null` when the marks belong to the constructor that runs.
+ */
+function withoutInheritedUnmanaged(
+  metadataReader: interfaces.MetadataReader,
+  func: NewableFunction,
+  serviceIdentifiers: Array<interfaces.ServiceIdentifier>,
+  inherited: interfaces.MetadataMap,
+  request: interfaces.Request,
+): {
+  serviceIdentifiers: Array<interfaces.ServiceIdentifier>;
+  metadata: interfaces.MetadataMap;
+  length: number;
+} | null {
+  let marked = func;
+  for (
+    let base = getBaseClass(func);
+    (base as unknown) !== Object &&
+    metadataReader.getConstructorMetadata(base).userGeneratedMetadata ===
+      inherited;
+    base = getBaseClass(base)
+  ) {
+    marked = base;
+  }
+  const owner = getConstructorOwner(func, marked);
+  if (owner === marked) {
+    return null;
+  }
+
+  const ownTypes: Array<interfaces.ServiceIdentifier> =
+    Reflect.getOwnMetadata(METADATA_KEY.DESIGN_PARAM_TYPES, owner) || [];
+  const types = [...serviceIdentifiers];
+  const marks = { ...inherited };
+  for (let index = 0; index < owner.length; index++) {
+    if (!isUnmanaged(marks[index])) {
+      continue;
+    }
+    const type = ownTypes[index] as interfaces.ServiceIdentifier;
+    if (UNINJECTABLE_TYPES.includes(type)) {
+      const name = getClassName(owner);
+      const markedName = getClassName(marked);
+      // Not before an injected parameter, which would take its place.
+      const orUnmanaged =
+        index === owner.length - 1
+          ? ", or @unmanaged() if it has to stay undefined"
+          : "";
+      throw new FrameworkError(
+        `${ERROR_MSGS.MISSING_INJECT_ANNOTATION} argument ${index} in class ${name}.`,
+        "EXP1002",
+        {
+          requestedBy: describeRequester(request.parentRequest, request.target),
+          why: `the parameter has no decorator, and its type does not say what to inject. The @unmanaged() on argument ${index} of ${markedName} counts for the constructor of ${markedName} only.`,
+          fix: `add @inject(<Type or token>) to argument ${index} of the ${name} constructor${orUnmanaged}.`,
+        },
+      );
+    }
+    types[index] = type;
+    delete marks[index];
+  }
+
+  return { serviceIdentifiers: types, metadata: marks, length: owner.length };
+}
+
 function getTargets(
   metadataReader: interfaces.MetadataReader,
   constructorName: string,
@@ -91,7 +236,8 @@ function getTargets(
   const metadata = metadataReader.getConstructorMetadata(func);
 
   // TypeScript compiler generated annotations
-  const serviceIdentifiers = metadata.compilerGeneratedMetadata;
+  let serviceIdentifiers: Array<interfaces.ServiceIdentifier> | undefined =
+    metadata.compilerGeneratedMetadata;
 
   // All types resolved must be annotated with @injectable
   if (serviceIdentifiers === undefined) {
@@ -99,16 +245,30 @@ function getTargets(
   }
 
   // User generated annotations
-  const constructorArgsMetadata = metadata.userGeneratedMetadata;
+  let constructorArgsMetadata = metadata.userGeneratedMetadata;
+  let keys = Object.keys(constructorArgsMetadata);
+  let length = func.length;
 
-  const keys = Object.keys(constructorArgsMetadata);
-  const hasUserDeclaredUnknownInjections = func.length === 0 && keys.length > 0;
-  const hasOptionalParameters = keys.length > func.length;
+  // A base class is only counted, and counts as it did.
+  if (!isBaseClass && hasUnmanaged(keys, constructorArgsMetadata)) {
+    const own = withoutInheritedUnmanaged(
+      metadataReader,
+      func,
+      serviceIdentifiers,
+      constructorArgsMetadata,
+      request,
+    );
+    if (own !== null) {
+      serviceIdentifiers = own.serviceIdentifiers;
+      constructorArgsMetadata = own.metadata;
+      keys = Object.keys(constructorArgsMetadata);
+      length = own.length;
+    }
+  }
 
-  const iterations =
-    hasUserDeclaredUnknownInjections || hasOptionalParameters
-      ? keys.length
-      : func.length;
+  // A constructor without parameters, or with optional ones, can have more
+  // decorated parameters than its length says.
+  const iterations = Math.max(keys.length, length);
 
   // Target instances that represent constructor arguments to be injected
   const constructorTargets = getConstructorArgsAsTargets(
