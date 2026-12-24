@@ -195,7 +195,9 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   a `.env` file or a default is never written. What it cannot read, such as a schema
   that a function makes, it leaves out and names in its output.
 - In the GitHub pipelines, `cicd`'s too, every action that is not GitHub's own
-  `actions/*` is named by the commit of a released version. `cicd validate` checks
+  `actions/*` is named by the commit of a released version. In those of the other
+  platforms, Trivy and kubectl are images at a version and its digest; the official
+  images, such as `node`, are at a major version. `cicd validate` checks
   the files that both commands write, in `--output-dir` when it is given.
 
 ### Development in Docker
