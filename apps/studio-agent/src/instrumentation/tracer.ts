@@ -18,6 +18,7 @@ import {
   ProxyTracerProvider,
   type TracerProvider,
 } from "@opentelemetry/api";
+import { guarded } from "../client-messages.js";
 import { keptAttributes } from "./kept-attributes.js";
 import type { SpanInfo, TraceInfo } from "../types/index.js";
 
@@ -90,7 +91,7 @@ export class StudioSpanProcessor implements SpanProcessor {
     clearTimeout(pending.timer);
     if (pending.openRoots > 0) return;
     pending.timer = setTimeout(() => {
-      this.completeTrace(traceId);
+      void guarded("reporting a trace", () => this.completeTrace(traceId));
     }, this.traceCompletionDelay);
   }
 

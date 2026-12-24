@@ -24,6 +24,7 @@ import { openInEditor } from "../lib/open-in-editor";
 import { ExportMenu } from "./ExportMenu";
 import { ErrorInspector } from "./ErrorInspector";
 import { TraceLogs } from "./TraceLogs";
+import { leftOutText } from "../lib/resend";
 import { exportSnapshot } from "../lib/snapshot";
 import { traceWaitLeft } from "../lib/trace-state";
 import type { RecordedExchange } from "../types";
@@ -243,6 +244,10 @@ export function TraceDetail() {
           <CollapsibleSection title="Request Body">
             <JsonViewer data={request.body} />
           </CollapsibleSection>
+        ) : request.bodyLeftOut ? (
+          <CollapsibleSection title="Request Body" defaultOpen>
+            <LeftOutBody reason={request.bodyLeftOut} />
+          </CollapsibleSection>
         ) : null}
 
         <CollapsibleSection title="Response Headers">
@@ -252,6 +257,10 @@ export function TraceDetail() {
         {response.body ? (
           <CollapsibleSection title="Response Body" defaultOpen>
             <JsonViewer data={response.body} />
+          </CollapsibleSection>
+        ) : response.bodyLeftOut ? (
+          <CollapsibleSection title="Response Body" defaultOpen>
+            <LeftOutBody reason={response.bodyLeftOut} />
           </CollapsibleSection>
         ) : null}
 
@@ -494,6 +503,11 @@ function CollapsibleSection({
       {isOpen && <div className="px-4 pb-4">{children}</div>}
     </div>
   );
+}
+
+/** Stands where the body would be. */
+function LeftOutBody({ reason }: { reason: string }) {
+  return <p className="text-sm text-gray-500">{leftOutText(reason)}</p>;
 }
 
 interface HeaderTableProps {

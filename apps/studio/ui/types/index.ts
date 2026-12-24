@@ -2,7 +2,8 @@
  * Types for ExpressoTS Studio UI
  */
 
-export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS';
+export type HttpMethod =
+  "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
 
 export interface RouteInfo {
   path: string;
@@ -29,11 +30,11 @@ export interface SpanInfo {
   spanId: string;
   parentSpanId?: string;
   name: string;
-  kind: 'SERVER' | 'CLIENT' | 'INTERNAL' | 'PRODUCER' | 'CONSUMER';
+  kind: "SERVER" | "CLIENT" | "INTERNAL" | "PRODUCER" | "CONSUMER";
   startTime: number;
   endTime: number;
   duration: number;
-  status: 'OK' | 'ERROR' | 'UNSET';
+  status: "OK" | "ERROR" | "UNSET";
   attributes: Record<string, string | number | boolean>;
   events: SpanEvent[];
 }
@@ -63,6 +64,8 @@ export interface RecordedRequest {
   headers: Record<string, string>;
   query: Record<string, string>;
   body?: unknown;
+  /** Why the body that was sent is not recorded: `leftOutText()` says it. */
+  bodyLeftOut?: string;
 }
 
 export interface RecordedResponse {
@@ -74,6 +77,8 @@ export interface RecordedResponse {
   statusMessage: string;
   headers: Record<string, string>;
   body?: unknown;
+  /** Why the body that was sent is not recorded: `leftOutText()` says it. */
+  bodyLeftOut?: string;
   duration: number;
 }
 
@@ -91,7 +96,9 @@ export interface ReplayResultPayload {
     statusCode: number;
     statusMessage: string;
     headers: Record<string, string>;
-    body: unknown;
+    body?: unknown;
+    /** Why the body is absent: `leftOutText()` says it. */
+    bodyLeftOut?: string;
     duration?: number;
   };
   error?: string;
@@ -132,7 +139,7 @@ export interface EndpointStats {
 export interface DependencyInfo {
   source: string;
   target: string;
-  type: 'controller' | 'service' | 'provider' | 'middleware' | 'repository';
+  type: "controller" | "service" | "provider" | "middleware" | "repository";
 }
 
 export interface ControllerInfo {
@@ -154,11 +161,7 @@ export interface ServiceInfo {
  * full semantics; mirrored here so the UI can render scope-aware
  * badges/edges without depending on the agent package.
  */
-export type MiddlewareScope =
-  | 'global'
-  | 'controller'
-  | 'route'
-  | 'unknown';
+export type MiddlewareScope = "global" | "controller" | "route" | "unknown";
 
 export interface MiddlewareInfo {
   name: string;
@@ -207,21 +210,21 @@ export interface OpenApiDocument {
     title: string;
     version: string;
     description?: string;
-    'x-expressots-generated'?: 'inferred' | 'extracted' | 'mixed';
+    "x-expressots-generated"?: "inferred" | "extracted" | "mixed";
   };
   paths: Record<string, Record<string, unknown>>;
   components?: { schemas?: Record<string, Record<string, unknown>> };
   tags?: Array<{ name: string; description?: string }>;
 }
 
-export type SpecDriftSeverity = 'info' | 'warning' | 'error';
+export type SpecDriftSeverity = "info" | "warning" | "error";
 
 export interface SpecDriftFinding {
   rule:
-    | 'route-missing-in-spec'
-    | 'route-missing-in-code'
-    | 'undocumented-status'
-    | 'required-field-drift';
+    | "route-missing-in-spec"
+    | "route-missing-in-code"
+    | "undocumented-status"
+    | "required-field-drift";
   severity: SpecDriftSeverity;
   method: string;
   path: string;
@@ -241,41 +244,41 @@ export interface SpecDriftError {
 }
 
 export type WSMessageType =
-  | 'routes'
-  | 'trace'
-  | 'request'
-  | 'response'
-  | 'metrics'
-  | 'error'
-  | 'replay_result'
-  | 'health'
-  | 'structure'
-  | 'exchanges'
-  | 'exchange'
-  | 'stats'
-  | 'endpoint_stats'
-  | 'cleared'
-  | 'container'
-  | 'container_resolutions'
-  | 'recording_state'
-  | 'log'
-  | 'logs'
-  | 'logs_cleared'
-  | 'pong_studio'
-  | 'runtime'
-  | 'security'
-  | 'fix_progress'
-  | 'fix_result'
-  | 'database'
-  | 'database_table'
-  | 'openapi'
-  | 'openapi_drift'
-  | 'coverage'
-  | 'coverage_source'
-  | 'coverage_run_progress'
-  | 'coverage_run_result'
-  | 'coverage_tests'
-  | 'api_response';
+  | "routes"
+  | "trace"
+  | "request"
+  | "response"
+  | "metrics"
+  | "error"
+  | "replay_result"
+  | "health"
+  | "structure"
+  | "exchanges"
+  | "exchange"
+  | "stats"
+  | "endpoint_stats"
+  | "cleared"
+  | "container"
+  | "container_resolutions"
+  | "recording_state"
+  | "log"
+  | "logs"
+  | "logs_cleared"
+  | "pong_studio"
+  | "runtime"
+  | "security"
+  | "fix_progress"
+  | "fix_result"
+  | "database"
+  | "database_table"
+  | "openapi"
+  | "openapi_drift"
+  | "coverage"
+  | "coverage_source"
+  | "coverage_run_progress"
+  | "coverage_run_result"
+  | "coverage_tests"
+  | "api_response";
 
 export interface WSMessage<T = unknown> {
   type: WSMessageType;
@@ -310,17 +313,17 @@ export interface ApiProxyResponse {
 }
 
 export type ViewMode =
-  | 'status'
-  | 'requests'
-  | 'architecture'
-  | 'metrics'
-  | 'replay'
-  | 'api-client'
-  | 'container'
-  | 'logs'
-  | 'security'
-  | 'coverage'
-  | 'database';
+  | "status"
+  | "requests"
+  | "architecture"
+  | "metrics"
+  | "replay"
+  | "api-client"
+  | "container"
+  | "logs"
+  | "security"
+  | "coverage"
+  | "database";
 
 // ────────────────────────────────────────────────────────────────────────
 // In-memory database introspection
@@ -341,7 +344,7 @@ export interface DatabaseFieldSchema {
 
 export interface DatabaseRelationSchema {
   field: string;
-  type: 'hasOne' | 'hasMany' | 'belongsTo' | 'manyToMany';
+  type: "hasOne" | "hasMany" | "belongsTo" | "manyToMany";
   target: string;
   foreignKey?: string;
   through?: string;
@@ -422,7 +425,7 @@ export interface ContainerResolutions {
 // Live logs
 // ────────────────────────────────────────────────────────────────────────
 
-export type LogLevel = 'log' | 'info' | 'warn' | 'error' | 'debug';
+export type LogLevel = "log" | "info" | "warn" | "error" | "debug";
 
 export interface LogEntry {
   level: LogLevel;
@@ -495,10 +498,12 @@ export interface MiddlewarePresetInfo {
       methods?: string[];
       allowedHeaders?: string[];
     };
-    rateLimit?: {
-      windowMs?: number;
-      max?: number;
-    } | false;
+    rateLimit?:
+      | {
+          windowMs?: number;
+          max?: number;
+        }
+      | false;
   };
   compress?: {
     enabled: boolean;
@@ -528,7 +533,7 @@ export interface RuntimeItem {
 export interface MiddlewarePipelineItem {
   name: string;
   category: string;
-  type: 'built-in' | 'custom';
+  type: "built-in" | "custom";
   order: number;
   path?: string;
 }
@@ -542,14 +547,14 @@ export interface MiddlewarePipelineItem {
  * `packages/studio-agent/src/types/index.ts` for the canonical
  * definition + the rationale around `INFO`.
  */
-export type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO';
+export type Severity = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO";
 
 /**
  * Mirror of the agent's `Reachability` enum. Combines static (imports
  * in `src/`) and runtime (recorded HTTP exchanges) signals to weight
  * findings by actual exposure.
  */
-export type Reachability = 'confirmed' | 'likely' | 'unreachable' | 'unknown';
+export type Reachability = "confirmed" | "likely" | "unreachable" | "unknown";
 
 /** Reasoning + evidence for the `Reachability` label on a finding. */
 export interface ReachabilityInfo {
@@ -562,7 +567,7 @@ export interface ReachabilityInfo {
 
 /** Concrete remediation a user can paste or one-click apply. */
 export interface FixSpec {
-  kind: 'install' | 'audit-fix' | 'audit-fix-force' | 'override' | 'none';
+  kind: "install" | "audit-fix" | "audit-fix-force" | "override" | "none";
   command: string;
   breaking: boolean;
   label: string;
@@ -615,7 +620,7 @@ export interface FixGroup {
 /** Streaming line from an in-flight Apply-fix job. */
 export interface FixProgressMessage {
   targetId: string;
-  stream: 'stdout' | 'stderr';
+  stream: "stdout" | "stderr";
   line: string;
   timestamp: number;
 }
@@ -633,10 +638,10 @@ export interface FixResultMessage {
 
 /** Where a posture finding came from. Drives "Open evidence" deep-links. */
 export type PostureEvidence =
-  | { kind: 'exchange'; exchangeId: string }
-  | { kind: 'route'; method: string; path: string }
-  | { kind: 'log'; logIndex: number }
-  | { kind: 'file'; filePath: string; lineNumber?: number };
+  | { kind: "exchange"; exchangeId: string }
+  | { kind: "route"; method: string; path: string }
+  | { kind: "log"; logIndex: number }
+  | { kind: "file"; filePath: string; lineNumber?: number };
 
 /** Runtime posture finding produced by the agent's rule-based analyzer. */
 export interface PostureFinding {
@@ -653,18 +658,18 @@ export interface PostureFinding {
 /** Top-level security report broadcast on the `security` WS message. */
 export interface SecurityReport {
   generatedAt: number;
-  score: 'A' | 'B' | 'C' | 'D' | 'F';
+  score: "A" | "B" | "C" | "D" | "F";
   counts: Record<Severity, number>;
   dependencies: DependencyFinding[];
   posture: PostureFinding[];
   fixGroups: FixGroup[];
   scanState: {
-    audit: 'idle' | 'running' | 'error';
+    audit: "idle" | "running" | "error";
     postureLastRunAt: number;
     auditError?: string;
     missingLockfile?: boolean;
     fix?: {
-      state: 'running' | 'success' | 'error';
+      state: "running" | "success" | "error";
       targetId: string;
       command: string;
       error?: string;
@@ -703,7 +708,7 @@ export interface FileCoverage {
 export interface CoverageTreeNode {
   name: string;
   path: string;
-  type: 'dir' | 'file';
+  type: "dir" | "file";
   metrics: CoverageMetrics;
   children?: CoverageTreeNode[];
 }
@@ -728,7 +733,7 @@ export interface DiffCoverage {
   reason?: string;
 }
 
-export type CoverageProvider = 'istanbul' | 'v8' | 'lcov' | 'unknown';
+export type CoverageProvider = "istanbul" | "v8" | "lcov" | "unknown";
 
 export interface CoverageHistoryPoint {
   at: number;
@@ -755,8 +760,8 @@ export interface CoverageReport {
   };
   history?: CoverageHistoryPoint[];
   scanState: {
-    source: 'watch' | 'run';
-    state: 'idle' | 'parsing' | 'running' | 'error';
+    source: "watch" | "run";
+    state: "idle" | "parsing" | "running" | "error";
     lastRunAt: number;
     runner?: string;
     detectedRunners?: string[];
@@ -776,7 +781,7 @@ export interface CoverageSource {
 }
 
 export interface CoverageRunProgressMessage {
-  stream: 'stdout' | 'stderr';
+  stream: "stdout" | "stderr";
   line: string;
   timestamp: number;
 }
@@ -794,7 +799,7 @@ export interface CoverageRunResultMessage {
 export interface TestCaseResult {
   name: string;
   suite?: string;
-  status: 'passed' | 'failed' | 'skipped';
+  status: "passed" | "failed" | "skipped";
   durationMs: number;
   message?: string;
   filePath?: string;
@@ -808,9 +813,9 @@ export interface TestRunSummary {
   skipped: number;
   durationMs: number;
   cases: TestCaseResult[];
-  source: 'junit' | 'tap' | 'json' | 'unknown';
+  source: "junit" | "tap" | "json" | "unknown";
   scanState: {
-    state: 'idle' | 'parsing' | 'error';
+    state: "idle" | "parsing" | "error";
     lastRunAt: number;
     error?: string;
     missingArtifact?: boolean;

@@ -120,7 +120,7 @@ export function toOpenApi(exchange: RecordedExchange): string {
       [String(status)]: {
         description: exchange.response?.statusMessage || 'Response',
         ...(responseSchema && {
-          content: { 'application/json': { schema: responseSchema } },
+          content: { [typeOf(exchange.response)]: { schema: responseSchema } },
         }),
       },
     },
@@ -128,12 +128,17 @@ export function toOpenApi(exchange: RecordedExchange): string {
   if (requestSchema && method !== 'get' && method !== 'head') {
     op.requestBody = {
       required: true,
-      content: { 'application/json': { schema: requestSchema } },
+      content: { [typeOf(exchange.request)]: { schema: requestSchema } },
     };
   }
 
   const doc = { paths: { [path]: { [method]: op } } };
   return JSON.stringify(doc, null, 2);
+}
+
+/** The recorded media type; JSON where a body was recorded without one. */
+function typeOf(message: { headers?: Record<string, string> }): string {
+  return mediaTypeOf(message.headers ?? {}) || 'application/json';
 }
 
 function inferSchema(value: unknown): Record<string, unknown> | null {
