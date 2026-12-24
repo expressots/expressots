@@ -22,6 +22,8 @@ curl -X POST http://localhost:3000/api/users \
   -d '{"email":"ada@example.com"}'
 ```
 
+A body without an email address answers 400, and emits no event.
+
 ## Tests
 
 ```bash
@@ -30,7 +32,7 @@ npm test
 
 ## Related examples
 
-| Example | Topic |
-| --- | --- |
-| [09-message-queue](../09-message-queue/) | BullMQ jobs |
-| [11-testing](../11-testing/) | Testing patterns |
+| Example                                  | Topic            |
+| ---------------------------------------- | ---------------- |
+| [09-message-queue](../09-message-queue/) | BullMQ jobs      |
+| [11-testing](../11-testing/)             | Testing patterns |

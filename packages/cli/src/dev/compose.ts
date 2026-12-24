@@ -43,6 +43,29 @@ function findCompose(
 }
 
 /**
+ * Whether Compose would build, or pull, an image of the file because this
+ * machine does not have it. True as well when Compose cannot tell its images,
+ * as v1 cannot.
+ */
+export function isImageMissing(composeFile: string, cwd: string): boolean {
+	const { command, prefix } = findCompose(cwd, process.env);
+	const { error, status, stdout } = safeSpawnSync(
+		command,
+		[...prefix, "-f", composeFile, "config", "--images"],
+		{ cwd, stdio: ["ignore", "pipe", "ignore"] },
+	);
+	if (error || status !== 0) return true;
+	const images = stdout.toString("utf-8").split(/\r?\n/).filter(Boolean);
+	if (images.length === 0) return false;
+	return (
+		safeSpawnSync("docker", ["image", "inspect", ...images], {
+			cwd,
+			stdio: "ignore",
+		}).status !== 0
+	);
+}
+
+/**
  * Run docker-compose command synchronously
  */
 export function runDockerCompose(

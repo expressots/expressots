@@ -26,6 +26,8 @@ import {
  *
  * @example
  * ```typescript
+ * // MyCustomError extends AppError, so its message is written for the client.
+ * // Any other error gets a fixed sentence: its message is for the log.
  * @Catch(MyCustomError)
  * export class MyCustomErrorFilter extends BaseExceptionFilter {
  *   catch(exception: MyCustomError, context: ExceptionContext): void {

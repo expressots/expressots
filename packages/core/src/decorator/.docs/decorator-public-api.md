@@ -38,11 +38,19 @@ export class MyService {}
 export class CacheService {}
 ```
 
-### Level 3: Custom Scope
+### Level 3: Data of One Tenant
+
+One instance serves every tenant, and the id is an argument:
 
 ```typescript
-@provideInScope(ITenantService, "tenant")
-export class TenantService {}
+@provideSingleton(TenantSettings)
+export class TenantSettings {
+  constructor(@inject(SettingsStore) private readonly store: SettingsStore) {}
+
+  find(tenantId: string) {
+    return this.store.findByTenant(tenantId);
+  }
+}
 ```
 
 ### Level 4: Rich Metadata
@@ -116,21 +124,21 @@ export class PrototypeService {}
 
 ### `provideInScope(identifier, scopeName, source?)`
 
-Provides a custom-scoped binding.
+**Deprecated.** One instance for the whole application, shared by all requests and all users. The start names each class registered this way (EXP4013). Use `@provideSingleton()`, which is the same without the warning.
 
 **Parameters:**
 
 - `identifier` - Service identifier
-- `scopeName` - Custom scope name (e.g., "tenant", "transaction")
+- `scopeName` - Custom scope name. It has no values: `"tenant"` does not give each tenant an instance
 - `source` - Optional provider source (default: "user")
 
-**Scope:** Custom (shared within scope context)
+**Scope:** Custom (one instance for each scope name)
 
 **Example:**
 
 ```typescript
-@provideInScope(ITenantService, "tenant")
-export class TenantService {}
+@provideInScope(ReportService, "reports")
+export class ReportService {}
 ```
 
 **Note:** Cannot use built-in scope names ("Singleton", "Request", "Transient"). Use corresponding decorators instead.
@@ -203,15 +211,15 @@ export class MyService {}
 ### Custom Scope
 
 ```typescript
-@provideInScope(IService, "tenant")
-export class MyService {}
+@provideInScope(ReportService, "reports")
+export class ReportService {}
 ```
 
 **Behavior:**
 
-- Instances shared within same scope context
-- Different instances for different scope values
-- Useful for multi-tenant or transaction-scoped services
+- One instance for each scope name, so one for the application, as with Singleton
+- The same instance for every tenant, user and transaction
+- Deprecated: use Singleton, and pass the id in each call
 
 ---
 
@@ -220,10 +228,16 @@ export class MyService {}
 ### 🏢 Scenario: Multi-Tenant Service
 
 ```typescript
-@provideInScope(IPermissionService, "tenant")
-export class PermissionService {
-  // One instance per tenant
-  // Shared across requests for same tenant
+@provideSingleton(TenantPermissions)
+export class TenantPermissions {
+  constructor(
+    @inject(PermissionStore) private readonly store: PermissionStore,
+  ) {}
+
+  // One instance for all tenants: the id is an argument, never a field
+  of(tenantId: string, userId: string) {
+    return this.store.find({ tenantId, userId });
+  }
 }
 ```
 
@@ -281,11 +295,17 @@ export class UserService {}
 export class RedisCache {}
 ```
 
-### Pattern 3: Tenant-Scoped Service
+### Pattern 3: Service for Several Tenants
 
 ```typescript
-@provideInScope(ITenantConfig, "tenant")
-export class TenantConfig {}
+@provideSingleton(TenantConfig)
+export class TenantConfig {
+  constructor(@inject(ConfigStore) private readonly store: ConfigStore) {}
+
+  get(tenantId: string) {
+    return this.store.get(tenantId);
+  }
+}
 ```
 
 ### Pattern 4: Provider with Metadata
@@ -321,7 +341,7 @@ export class DatabaseProvider {}
 **Solutions**:
 
 1. Check decorator matches expected scope
-2. Verify scope context is set correctly (for custom scopes)
+2. A custom scope has one instance for the application: pass a tenant's or user's id in each call
 3. Use explicit scope decorators for clarity
 
 ### ❌ Custom Scope Error
@@ -341,7 +361,7 @@ export class DatabaseProvider {}
 1. **Use Request Scope by Default**: Best for most services (stateless, scalable)
 2. **Singleton for Stateless Services**: Use for caches, loggers, configs
 3. **Transient Sparingly**: Only when you need fresh instances every time
-4. **Custom Scopes for Multi-Tenancy**: Use for tenant/transaction-scoped services
+4. **Ids as Arguments for Multi-Tenancy**: Pass the tenant's id in each call; no scope keeps tenants apart
 5. **Rich Metadata for Plugins**: Use `@Provider()` for external providers
 
 ---

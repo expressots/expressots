@@ -50,6 +50,8 @@ ExpressoTS v4 application (opinionated layout) with the type-safe Event Bus wire
 - Errors are answered as `application/problem+json`
   (`setErrorHandler({ problemJson: true })` in `src/app.ts`). Throw
   `new AppError(message, status)` for a failure you expect.
+- A guard's 403 says `Access denied`. The log says which role or permission
+  was missing.
 
 ## Errors and warnings
 
@@ -74,6 +76,9 @@ a `Fix:` line above it.
 | EXP4005 | CORS allows credentials for any origin                                 | List the allowed origins in `cors.origin`                                |
 | EXP4009 | Two decorators register one class, e.g. `@provide` and `@controller`   | Remove the one it names: `@controller()` alone is enough                 |
 | EXP4010 | `security` in `applyPreset()` overrides drops the preset's rate limit  | Add `rateLimit: { windowMs: 60_000, max: 100 }`, or `false` if meant     |
+| EXP4011 | `helmet`, `cors` or `express-rate-limit` is asked for, not installed   | Install it, or write `headers`, `cors` or `rateLimit: false` if meant    |
+| EXP4012 | `csrf` in `security()` does nothing                                    | Add a CSRF package, or `SameSite` cookies and an `Origin` check          |
+| EXP4013 | A custom scope has one instance, shared by all requests and users      | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
 
 Three mistakes to avoid:
 

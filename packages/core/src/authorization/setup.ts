@@ -119,7 +119,7 @@ function warnOfPermissionHierarchy(): void {
  * - `ISecurityContext`: Request scope (one per lookup in the container)
  * - `GuardRegistry`: Singleton scope (shared registry)
  * - `GuardExecutor`: Singleton scope (shared executor)
- * - `IPermissionService`: Tenant scope (per-tenant permissions)
+ * - `IPermissionService`: Singleton scope (the tenant's id is an argument)
  * - `IPermissionHierarchy`: Singleton scope (for code that asks it; no guard does)
  *
  * @see {@link AuthorizationConfig} for configuration options
@@ -169,15 +169,11 @@ export function setupAuthorization(
 
   // Register optional services (can be overridden by user)
   if (!container.isBound("IPermissionService")) {
-    // Bind with custom scope - inScope() returns BindingWhenOnSyntax which is chainable
-    (
-      container
-        .bind<IPermissionService>("IPermissionService")
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .to(PermissionService as any) as unknown as {
-        inScope: (s: string) => void;
-      }
-    ).inScope("tenant");
+    container
+      .bind<IPermissionService>("IPermissionService")
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .to(PermissionService as any)
+      .inSingletonScope();
   }
 
   if (!container.isBound("IPermissionHierarchy")) {

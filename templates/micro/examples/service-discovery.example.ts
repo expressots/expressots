@@ -7,7 +7,11 @@
  * Run with: npm run example:service-discovery
  */
 
-import { micro, ServiceDiscovery, ServiceClient } from "@expressots/adapter-express";
+import {
+    micro,
+    ServiceDiscovery,
+    ServiceClient,
+} from "@expressots/adapter-express";
 
 const app = micro();
 
@@ -77,7 +81,9 @@ app.get("/users", async () => {
     } catch (error) {
         // Mark instance as unhealthy on failure
         discovery.updateHealth(instance.name, instance.id, "unhealthy");
-        return { error: (error as Error).message };
+        // The message can name a host or a table: it goes to the log.
+        console.error(`${instance.id} failed:`, error);
+        return { error: "The user service could not answer" };
     }
 });
 

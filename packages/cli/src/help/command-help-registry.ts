@@ -242,7 +242,7 @@ const SPECS: CommandHelpSpec[] = [
 					),
 					o(
 						"--format",
-						"Output format of report",
+						"Output format of report; json for image too",
 						"text, json, html · default: text",
 					),
 					o(
@@ -255,10 +255,7 @@ const SPECS: CommandHelpSpec[] = [
 						"Apply safe optimizations (optimize)",
 						"default: false",
 					),
-					o(
-						"-o, --output",
-						"File of report, for --format json or html",
-					),
+					o("-o, --output", "Output file, for --format json or html"),
 					o(
 						"--include-security",
 						"Security issues, and the trivy scan of an image",

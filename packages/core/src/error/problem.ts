@@ -104,6 +104,8 @@ export interface ProblemOptions {
 }
 
 interface ErrorLike {
+  name?: unknown;
+  type?: unknown;
   message?: unknown;
   stack?: unknown;
   status?: unknown;
@@ -164,13 +166,73 @@ export function messageOf(error: unknown): string {
 }
 
 /**
+ * `String(value)`, for a thrown value that may refuse to become one.
+ * @internal
+ */
+export function textOf(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return `a thrown ${typeof value}`;
+  }
+}
+
+/**
+ * What the client is told when the body parser cannot read a body, by the
+ * `type` of its error. The parser's own messages quote what was sent.
+ */
+const UNREADABLE_BODY = new Map<unknown, string>([
+  [
+    "entity.parse.failed",
+    "The request body could not be parsed. Send a body that is valid for its Content-Type, such as a JSON object or array for application/json.",
+  ],
+  [
+    "charset.unsupported",
+    "The charset in the Content-Type is not supported. Send the body in UTF-8.",
+  ],
+  [
+    "encoding.unsupported",
+    "The Content-Encoding is not supported. Send the body without compression.",
+  ],
+]);
+
+/**
+ * Whether this is the router's error for a path parameter that cannot be
+ * decoded, as in `/users/%zz`. It carries a status, and no `expose`.
+ * @internal
+ */
+export function isUndecodablePath(error: unknown): boolean {
+  const like = (error ?? {}) as ErrorLike;
+  return (
+    like.name === "URIError" &&
+    like.status === 400 &&
+    messageOf(error).startsWith("Failed to decode param")
+  );
+}
+
+/**
+ * What the client is told about a request that could not be read, when the
+ * error's own message quotes a piece of it. `undefined` for any other error.
+ * @internal
+ */
+export function unreadableRequest(error: unknown): string | undefined {
+  if (isUndecodablePath(error)) {
+    return "The path could not be decoded. Percent-encode its parameters as UTF-8, a % as %25.";
+  }
+  if (error instanceof AppError || statusOfError(error) >= 500) return;
+  return UNREADABLE_BODY.get((error as ErrorLike).type);
+}
+
+/**
  * Build the problem document for an error.
  *
  * - `status` is the error's own (see {@link statusOfError}).
  * - `title` is the status's reason phrase, the same for every occurrence.
  * - `detail` is the error's message when it was meant for the client. For
  *   an unexpected error it is a fixed sentence, unless
- *   {@link ProblemOptions.exposeUnexpected} is set.
+ *   {@link ProblemOptions.exposeUnexpected} is set. A body or a path that
+ *   could not be read has a fixed sentence too, and no stack trace: the
+ *   parser's message quotes what was sent.
  * - `errorCode` is the error's own code when it has one, and `EXP2002`
  *   for an unexpected error.
  *
@@ -197,7 +259,8 @@ export function problemFromError(
 ): ProblemDetails {
   const status = statusOfError(error);
   const meantForClient = isMeantForClient(error, status);
-  const message = messageOf(error);
+  const unreadable = unreadableRequest(error);
+  const message = unreadable ?? messageOf(error);
   const appError = error instanceof AppError ? error : undefined;
 
   const problem: ProblemDetails = {
@@ -228,7 +291,7 @@ export function problemFromError(
   if (appError?.validationErrors)
     problem.validationErrors = appError.validationErrors;
 
-  if (options.includeStack) {
+  if (options.includeStack && !unreadable) {
     const stack = (error as ErrorLike | null)?.stack;
     if (typeof stack === "string" && stack.length > 0) {
       problem.stack = stack.split("\n").slice(0, STACK_LINES);

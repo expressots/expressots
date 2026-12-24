@@ -145,14 +145,14 @@ const authModule = CreateModule([AuthController], (bind) => {
 const appModule = combineModules(userModule, authModule);
 ```
 
-### 🔐 Scenario: Custom Scope
+### 🔐 Scenario: Service for Several Tenants
 
 ```typescript
-// Tenant-scoped service
+// One instance; the tenant's id is an argument of each call
 const tenantModule = createModule((bind) => {
   bind<IPermissionService>("IPermissionService")
     .to(PermissionService)
-    .inScope("tenant");
+    .inSingletonScope();
 });
 ```
 
@@ -223,9 +223,11 @@ const module = createModule((bind) => {
 
 ```typescript
 const module = createModule((bind) => {
-  bind<IService>("IService").to(Service).inScope("tenant");
+  bind<IService>("IService").to(Service).inScope("reports");
 });
 ```
+
+One instance for the application, as with `inSingletonScope()`: the name gives none for each tenant or user. The start warns about it (EXP4013), as it does about `@provideInScope(X, "reports")`.
 
 ---
 

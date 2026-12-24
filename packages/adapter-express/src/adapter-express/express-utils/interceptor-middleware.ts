@@ -12,6 +12,13 @@ import {
 import type { InterceptorClass, IInterceptor } from "@expressots/core";
 import { INTERCEPTOR_METADATA_KEY } from "@expressots/core";
 import "reflect-metadata";
+import { thrownError } from "./thrown-error.js";
+
+/**
+ * Says that a handler is still sending its answer, although an interceptor
+ * has failed. Core's `ExceptionHandlerMiddleware` reads it by the same symbol.
+ */
+const SENDING = Symbol.for("expressots.response.sending");
 
 /**
  * Express middleware that executes interceptors around route handler
@@ -56,7 +63,7 @@ export class InterceptorMiddleware {
         // No interceptors, proceed directly
         return handler(req, res, next)
           .then(() => {})
-          .catch(next);
+          .catch((error) => next(thrownError(error)));
       }
 
       // Get interceptor names for tracking
@@ -76,6 +83,12 @@ export class InterceptorMiddleware {
         });
       }
 
+      let handlerRuns = false;
+      let failed = false;
+      const handlerDone = (): void => {
+        handlerRuns = false;
+        if (failed) (res as { [SENDING]?: boolean })[SENDING] = false;
+      };
       try {
         // Create execution context
         const context = createExecutionContext(
@@ -89,8 +102,15 @@ export class InterceptorMiddleware {
         // Execute interceptors with handler
         const result = await this.executor.execute(interceptors, context, async () => {
           // This is the actual handler execution
-          const handlerResult = await handler(req, res, next);
-          return handlerResult;
+          handlerRuns = true;
+          try {
+            return await handler(req, res, (error?: unknown) => {
+              handlerDone();
+              next(error);
+            });
+          } finally {
+            handlerDone();
+          }
         });
 
         // End interceptor step with success
@@ -109,7 +129,13 @@ export class InterceptorMiddleware {
         if (flowTracker?.isEnabled()) {
           flowTracker.failStep(error instanceof Error ? error : undefined);
         }
-        next(error);
+        // A timeout fails while the handler goes on, or the stream it piped
+        // into the response does (`pipe()` listens for "unpipe" until then).
+        // What they have begun to send is not cut off.
+        failed = true;
+        if (handlerRuns || res.listenerCount?.("unpipe") > 0)
+          (res as { [SENDING]?: boolean })[SENDING] = true;
+        next(thrownError(error));
       }
     };
   }

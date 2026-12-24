@@ -5,6 +5,9 @@ node_modules/
 dist/
 *.tsbuildinfo
 
+# Files the example receives
+uploads/
+
 # Environment files (except examples)
 .env
 .env.local
