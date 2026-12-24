@@ -33,6 +33,7 @@ import { CoverageEngine } from "./coverage/index.js";
 import { buildOpenApiDocument, diffOpenApiSpec } from "./openapi/index.js";
 import { resolveInstallId } from "./identity/install-id.js";
 import {
+  booleanField,
   countField,
   guarded,
   type MessageFields,
@@ -1568,8 +1569,8 @@ export class StudioAgent {
         this.broadcast("endpoint_stats", this.getEndpointStats());
       });
 
-      on("set_recording", ({ enabled }) => {
-        this.config.enableRecording = Boolean(enabled);
+      on("set_recording", (fields) => {
+        this.config.enableRecording = booleanField(fields, "enabled");
         this.broadcast("recording_state", {
           enabled: this.config.enableRecording,
         });

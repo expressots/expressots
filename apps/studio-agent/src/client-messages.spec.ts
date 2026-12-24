@@ -292,6 +292,43 @@ describe("the messages of a Studio client", () => {
     30_000,
   );
 
+  it("turns recording on and off for `true` and `false` only", async () => {
+    const { client } = await startApplication();
+    const state = async (): Promise<unknown> => {
+      // A new client is told the state first; after that only its changes.
+      const [answer] = await client.ask("get_runtime");
+      return (answer.data as { recordingEnabled: unknown }).recordingEnabled;
+    };
+    const unreadable = {
+      type: "error",
+      data: {
+        event: "set_recording",
+        success: false,
+        error: '"enabled" has to be true or false.',
+      },
+    };
+
+    for (const enabled of [true, false, true]) {
+      const answers = await client.ask("set_recording", { enabled });
+      expect(answers[0]).toMatchObject({
+        type: "recording_state",
+        data: { enabled },
+      });
+      const wrong = [
+        [],
+        [null],
+        [{}],
+        ...[0, 1, "", "false", null, []].map((value) => [{ enabled: value }]),
+      ];
+      for (const payload of wrong) {
+        expect(await client.ask("set_recording", ...payload)).toEqual([
+          expect.objectContaining(unreadable),
+        ]);
+      }
+      expect(await state()).toBe(enabled);
+    }
+  }, 30_000);
+
   it("answers and logs a handler that fails, without its error's text", async () => {
     const { client, output } = await startApplication("failing");
     const failed = (event: string): Record<string, unknown> => ({
