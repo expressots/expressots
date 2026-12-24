@@ -4,7 +4,6 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
-import { afterAll, beforeAll, describe, expect, it, jest } from "@jest/globals";
 import { DatabaseError } from "pg";
 import { App } from "../src/app";
 import { PostgresProvider } from "../src/providers/postgres.provider";

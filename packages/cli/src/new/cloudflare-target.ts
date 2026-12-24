@@ -18,6 +18,11 @@ export const WRANGLER_VERSION = "^4.115.0";
  * every request goes green; and undici rejects a 204 `Response` body that
  * workerd accepts, so a correct endpoint fails its own suite. The pool's
  * vitest peer range is narrow, so these three move together.
+ *
+ * The fourth, @vitest/coverage-istanbul, takes VITEST_VERSION itself: each
+ * release of it accepts only the vitest of the same version. It is Istanbul,
+ * because V8 coverage stops inside workerd: No such module
+ * "node:inspector/promises".
  */
 export const VITEST_VERSION = "^4.1.0";
 export const VITEST_POOL_WORKERS_VERSION = "^0.20.1";
@@ -124,6 +129,10 @@ export default defineConfig({
             wrangler: { configPath: "./wrangler.toml" },
         }),
     ],
+    test: {
+        // V8 coverage, the default, stops: workerd has no node:inspector/promises.
+        coverage: { provider: "istanbul", include: ["src/**/*.ts"] },
+    },
 });
 `;
 
@@ -136,6 +145,10 @@ export default defineConfig({
 function createCloudflareAgentsDoc(packageManager: string): string {
 	const devCommand = getRunScriptCommand(packageManager, "dev");
 	const testCommand = getRunScriptCommand(packageManager, "test");
+	const coverageCommand = getRunScriptCommand(
+		packageManager,
+		"test:coverage",
+	);
 	const buildCommand = getRunScriptCommand(packageManager, "build");
 	const deployCommand = getRunScriptCommand(packageManager, "deploy");
 	const typesCommand = getRunScriptCommand(packageManager, "types");
@@ -197,6 +210,8 @@ single-file, functional style. No DI container. Runs on workerd, not Node.js.
 
 - \`${devCommand}\`: \`wrangler dev\` on the local Workers runtime.
 - \`${testCommand}\`: Vitest inside workerd via \`@cloudflare/vitest-pool-workers\`.
+- \`${coverageCommand}\`: the same, with Istanbul coverage of \`src/\`. V8
+  coverage does not work inside workerd.
 - \`${buildCommand}\`: \`wrangler deploy --dry-run\` to validate the bundle.
 - \`${deployCommand}\`: deploy to Cloudflare.
 - \`${typesCommand}\`: regenerate \`${WORKER_TYPES_FILE}\` after editing
@@ -231,6 +246,10 @@ function createCloudflareReadme(packageManager: string): string {
 	const buildCommand = getRunScriptCommand(packageManager, "build");
 	const deployCommand = getRunScriptCommand(packageManager, "deploy");
 	const testCommand = getRunScriptCommand(packageManager, "test");
+	const coverageCommand = getRunScriptCommand(
+		packageManager,
+		"test:coverage",
+	);
 	const typesCommand = getRunScriptCommand(packageManager, "types");
 	const login = getExecCommand(packageManager, "wrangler", ["login"]);
 	const loginCommand = [login.command, ...login.args].join(" ");
@@ -323,6 +342,10 @@ Tests run **inside workerd**, not Node, using
 [\`@cloudflare/vitest-pool-workers\`](https://developers.cloudflare.com/workers/testing/vitest-integration/).
 \`SELF.fetch()\` dispatches through the real Worker, so the suite exercises the
 runtime this project deploys to.
+
+\`${coverageCommand}\` also reports the coverage of \`src/\`, and writes it to
+\`coverage/\`, which Git ignores. It uses Istanbul, because V8 coverage does not
+work inside workerd.
 
 ## Generate binding types
 
@@ -602,6 +625,7 @@ export function applyCloudflareTarget({
 	pkg.devDependencies = {
 		...pkg.devDependencies,
 		"@cloudflare/vitest-pool-workers": VITEST_POOL_WORKERS_VERSION,
+		"@vitest/coverage-istanbul": VITEST_VERSION,
 		vitest: VITEST_VERSION,
 		wrangler: WRANGLER_VERSION,
 	};

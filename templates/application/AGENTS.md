@@ -59,7 +59,7 @@ a `Fix:` line above it.
 | Code    | What happened                                                          | Fix                                                                      |
 | ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | EXP1001 | A class asked the container for a dependency nothing provides          | Put `@provide(X)` on the class, or bind it in a module                   |
-| EXP1002 | A parameter has no `@inject(X)`, or a class or its base no decorator   | Add `@inject(X)` or `@injectable()`, as the `Fix:` line says             |
+| EXP1002 | No `@inject(X)`: none or another's argument; class or base undecorated | Add `@inject(X)` or `@injectable()`, as the `Fix:` line says             |
 | EXP1013 | Two or more bindings match one dependency                              | Remove one, or name each and ask with `@named("<name>")`                 |
 | EXP2001 | `@body()` is `undefined` although the request carried a body           | Call `this.Middleware.parse()` in `configureServices()`                  |
 | EXP2002 | A handler threw an error that nothing caught                           | Fix the error named in the response's `detail`                           |
@@ -79,6 +79,8 @@ a `Fix:` line above it.
 | EXP4011 | `helmet`, `cors` or `express-rate-limit` is asked for, not installed   | Install it, or write `headers`, `cors` or `rateLimit: false` if meant    |
 | EXP4012 | `csrf` in `security()` does nothing                                    | Add a CSRF package, or `SameSite` cookies and an `Origin` check          |
 | EXP4013 | A custom scope has one instance, shared by all requests and users      | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
+| EXP4014 | The path in `this.Middleware.add({ path, middlewares })` has no route  | Write a route's path as `Fix:` shows, without the global prefix          |
+| EXP4015 | An option of `createTestApp()` cannot be applied, or does nothing      | Update the adapter to core's version, or use `mockProviders`             |
 
 Three mistakes to avoid:
 

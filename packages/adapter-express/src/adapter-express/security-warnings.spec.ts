@@ -1,6 +1,6 @@
 // What a start says about a protection the application asked for and does not
-// have (EXP4010 to EXP4012), and about a class that is shared by all requests
-// (EXP4013). It is said in every environment.
+// have (EXP4010 to EXP4012), about a class that is shared by all requests
+// (EXP4013), and about a middleware whose path no route has (EXP4014). It is said in every environment.
 //
 // Applications are started in their own process, through bootstrap(), from a
 // folder that has only the packages a test gives it.
@@ -50,6 +50,7 @@ class App extends AppExpress {
     const security = APP_SECURITY && JSON.parse(APP_SECURITY);
     if (APP_PRESET) this.Middleware.applyPreset(APP_PRESET, { compress: false, ...(security && { security }) });
     else if (security) this.Middleware.security(security);
+    this.Middleware.add({ path: "/admin", middlewares: [(_req, _res, next) => next()] });
   }
   async postServerInitialization() {}
   async serverShutdown() {}
@@ -161,6 +162,7 @@ describe.each<[string, Record<string, string>]>([
     expect(times(run, "EXP4011")).toBe(1);
     expect(times(run, "EXP4012")).toBe(1);
     expect(times(run, "EXP4013")).toBe(1);
+    expect(times(run, "EXP4014")).toBe(1);
   });
 
   it("names what is missing, and not again after the banner", () => {
@@ -196,6 +198,7 @@ it("logs them in production as JSON lines at WARN, which LOG_LEVEL can leave out
     "WARN EXP4011",
     "WARN EXP4012",
     "WARN EXP4013",
+    "WARN EXP4014",
   ]);
 
   const quiet = start({ ...asked, env: { NODE_ENV: "production", LOG_LEVEL: "ERROR" } });
@@ -224,6 +227,7 @@ it("lists them in the outcome of a check, which passes", () => {
     "EXP4011",
     "EXP4012",
     "EXP4013",
+    "EXP4014",
   ]);
   for (const { summary, why, fix } of check.warnings) {
     expect([summary, why, fix]).not.toContain(undefined);

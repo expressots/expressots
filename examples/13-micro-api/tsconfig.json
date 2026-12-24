@@ -39,7 +39,7 @@
         "forceConsistentCasingInFileNames": true,
 
         // Type Definitions
-        "types": ["node"]
+        "types": ["node", "jest"]
     },
     "include": ["src/**/*.ts", "test/**/*.ts", "expressots.config.ts"],
     "exclude": ["node_modules", "dist"]

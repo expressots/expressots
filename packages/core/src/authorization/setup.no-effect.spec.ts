@@ -54,9 +54,9 @@ describe("setupAuthorization() with options that have no effect", () => {
     );
     for (const instead of [
       "hasPermission()",
-      "cacheable: true",
+      "enableCaching: set cacheable: true in the @Guard() of a guard you pass as a class, and as a property of one you pass as an instance.",
       "IScopeExtractor",
-      "set priority",
+      "defaultGuardPriority: set priority in the @Guard() of a guard you pass as a class, and as a property of one you pass as an instance.",
     ])
       expect(logged[0][0]).toContain(instead);
   });

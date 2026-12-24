@@ -1286,6 +1286,37 @@ describe("onSignIn", () => {
     }
   });
 
+  it.each([
+    ["{}", {}],
+    ["roles alone", { roles: ["admin"] }],
+    ["an AppError", new AppError("Suspended", 403)],
+    ["an AppError with details", new AppError("Suspended", 403, { details: { name: "Ada" } })],
+    ["an Error", new Error("Suspended")],
+  ])("refuses the sign-in when it gives %s", async (_, result) => {
+    class Partial {
+      handle() {
+        return result as { details: unknown };
+      }
+    }
+    app = appWith({ onSignIn: singleton(Partial) });
+    await expectRefusal(await browser.signIn("/api/auth/corp"), 500, "EXP2002");
+    expect(logText()).toContain("onSignIn gave an Error or no details.");
+    expect(logText()).toContain("Return { details, roles }, or undefined to refuse the sign-in.");
+    expect(logText()).toContain("Throw an error, do not return it.");
+    expect([...browser.cookies.keys()]).toEqual([]);
+  });
+
+  it("keeps a caller whose details are undefined", async () => {
+    class Nameless {
+      handle() {
+        return { details: undefined, roles: ["admin"] };
+      }
+    }
+    app = appWith({ onSignIn: singleton(Nameless) });
+    await browser.signIn("/api/auth/corp");
+    expect(await me()).toEqual({ details: null, roles: ["admin"] });
+  });
+
   it("says when the session does not fit in a cookie", async () => {
     class Big {
       handle() {

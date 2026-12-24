@@ -112,7 +112,7 @@ export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 		version: projectVersion(),
 	});
 	if (committed) {
-		const changes = diffV5Documents(committed, document);
+		const changes = diffV5Documents(committed, document, app.scheme);
 		if (changes.length > 0) {
 			const status = failed(
 				[

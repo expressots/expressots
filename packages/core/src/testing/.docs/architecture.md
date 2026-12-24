@@ -140,7 +140,6 @@ Cleanup
 - **Mock Providers**: Override providers with mocks
 - **Environment Variables**: Set test environment
 - **Port**: Configure test server port
-- **Logging**: Enable/disable logging
 - **Auto Cleanup**: Automatic cleanup after tests
 
 ## Fluent Request Builder

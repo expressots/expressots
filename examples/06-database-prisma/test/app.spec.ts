@@ -5,7 +5,6 @@ import {
     TestAppResult,
 } from "@expressots/core";
 import { Prisma } from "@prisma/client";
-import { afterAll, beforeAll, describe, expect, it, jest } from "@jest/globals";
 import { App } from "../src/app";
 import { PrismaProvider } from "../src/providers/prisma.provider";
 import { UserRepository } from "../src/users/user.repository";
