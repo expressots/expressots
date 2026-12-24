@@ -1,4 +1,4 @@
-import { provide, inject, EventEmitter } from "@expressots/core";
+import { provideSingleton, inject, EventEmitter } from "@expressots/core";
 import { randomUUID } from "node:crypto";
 import { UserCreatedEvent } from "@events/user-created.event";
 
@@ -7,11 +7,13 @@ export interface UserRecord {
     email: string;
 }
 
-@provide(UserService)
+@provideSingleton(UserService)
 export class UserService {
     private readonly users = new Map<string, UserRecord>();
 
-    constructor(@inject(EventEmitter) private readonly eventEmitter: EventEmitter) {}
+    constructor(
+        @inject(EventEmitter) private readonly eventEmitter: EventEmitter,
+    ) {}
 
     async create(email: string): Promise<UserRecord> {
         const user: UserRecord = { id: randomUUID(), email };

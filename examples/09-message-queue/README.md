@@ -10,12 +10,13 @@ cp .env.example .env
 npm run dev
 ```
 
-Without Redis, jobs run through the in-memory fallback (ideal for local dev and tests).
+Without `REDIS_URL`, or when Redis does not answer at the start, jobs run through the in-memory fallback (ideal for local dev and tests).
 
 With Redis:
 
 ```bash
-# start redis locally, then set REDIS_URL in .env
+# Or set REDIS_URL in .env
+docker run --name expressots-redis -p 6379:6379 -d redis:7-alpine
 REDIS_URL=redis://localhost:6379 npm run dev
 ```
 
@@ -27,6 +28,8 @@ curl -X POST http://localhost:3000/api/jobs/email \
   -d '{"to":"user@example.com","subject":"Hello","body":"Queued message"}'
 ```
 
+A body that breaks `EmailJobSchema` answers 400, and nothing is queued.
+
 ## Tests
 
 ```bash
@@ -35,8 +38,8 @@ npm test
 
 ## Related examples
 
-| Example | Topic |
-| --- | --- |
-| [08-events](../08-events/) | Domain events |
-| [10-redis-cache](../10-redis-cache/) | Redis cache |
+| Example                                    | Topic                       |
+| ------------------------------------------ | --------------------------- |
+| [08-events](../08-events/)                 | Domain events               |
+| [10-redis-cache](../10-redis-cache/)       | Redis cache                 |
 | [12-docker-compose](../12-docker-compose/) | Postgres + Redis via Docker |
