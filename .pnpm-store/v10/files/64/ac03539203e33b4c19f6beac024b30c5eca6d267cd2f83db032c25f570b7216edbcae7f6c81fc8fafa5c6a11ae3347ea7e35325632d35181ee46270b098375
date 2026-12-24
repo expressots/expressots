@@ -1,2 +1,0 @@
-import { b as QueryCacheNotifyEvent, v as QueryCache, x as QueryStore, y as QueryCacheConfig } from "./hydration-Bo1t3fN1.cjs";
-export { QueryCache, QueryCacheConfig, QueryCacheNotifyEvent, QueryStore };

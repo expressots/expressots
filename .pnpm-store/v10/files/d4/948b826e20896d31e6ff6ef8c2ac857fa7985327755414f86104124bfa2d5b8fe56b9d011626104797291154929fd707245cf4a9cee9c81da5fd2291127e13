@@ -1,2 +1,0 @@
-import './tsgoModules';
-import '../index';

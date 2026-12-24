@@ -1,5 +1,0 @@
-/**
- * Adapter Module Exports
- * @module db-in-memory/adapter
- */
-export { InMemoryAdapter, InMemoryDatabase, } from "./in-memory.adapter.js";

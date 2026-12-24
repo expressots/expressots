@@ -1,1 +1,0 @@
-export declare function getFirstArrayDuplicate<T>(array: Array<T>): T | undefined;

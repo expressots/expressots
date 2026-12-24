@@ -1,3 +1,0 @@
-import { UndiciInstrumentation } from "./undici.cjs";
-import { IgnoreRequestFunction, RequestHookFunction, ResponseHookFunction, StartSpanHookFunction, UndiciInstrumentationConfig, UndiciRequest, UndiciResponse } from "./types.cjs";
-export { type IgnoreRequestFunction, type RequestHookFunction, type ResponseHookFunction, type StartSpanHookFunction, UndiciInstrumentation, type UndiciInstrumentationConfig, type UndiciRequest, type UndiciResponse };

@@ -1,7 +1,0 @@
-import { Request, Response, NextFunction } from "express";
-/**
- * ExpressoTS Class middleware interface.
- */
-export interface IExpressoMiddleware {
-    use(req: Request, res: Response, next: NextFunction): Promise<void> | void;
-}

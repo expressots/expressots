@@ -1,3 +1,0 @@
-import { MongooseInstrumentation } from "./mongoose.mjs";
-import { DbStatementSerializer, MongooseInstrumentationConfig, MongooseResponseCustomAttributesFunction, ResponseInfo, SerializerPayload } from "./types.mjs";
-export { type DbStatementSerializer, MongooseInstrumentation, type MongooseInstrumentationConfig, type MongooseResponseCustomAttributesFunction, type ResponseInfo, type SerializerPayload };

@@ -1,8 +1,0 @@
-import { AppError, type ValidationError as ValidationErrorType } from "./app-error.js";
-/**
- * ValidationError - Specific error type for validation failures
- */
-export declare class ValidationError extends AppError {
-    errors: Array<ValidationErrorType>;
-    constructor(errors: Array<ValidationErrorType>);
-}

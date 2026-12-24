@@ -1,3 +1,0 @@
-import { DecoratorTarget } from "./decorator_utils.js";
-import { ServiceIdentifierOrFunc } from "./lazy_service_identifier.js";
-export declare function injectBase(metadataKey: string): <T = unknown>(serviceIdentifier: ServiceIdentifierOrFunc<T>) => (target: DecoratorTarget, targetKey?: string | symbol, indexOrPropertyDescriptor?: number | TypedPropertyDescriptor<T>) => void;
