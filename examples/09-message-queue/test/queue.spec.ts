@@ -3,7 +3,14 @@ import {
     setupExpressoTSMatchers,
     TestAppResult,
 } from "@expressots/core";
-import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    describe,
+    expect,
+    it,
+} from "@jest/globals";
 import { App } from "../src/app";
 import { QueueProvider } from "../src/providers/queue/queue.provider";
 
@@ -54,5 +61,53 @@ describe("Message queue", () => {
                 }),
             ]),
         );
+    });
+
+    it("queues the fields of the schema only", async () => {
+        const job = { to: "test@expressots.dev", subject: "Welcome" };
+
+        const { body } = await testApp.request
+            .post("/api/jobs/email")
+            .send({ ...job, from: "chosen-by-the-caller@example.com" })
+            .expectStatus(202)
+            .execute();
+
+        const queue = testApp.container.get(QueueProvider);
+        expect(queue.getMemoryJob(body.jobId)?.payload).toEqual(job);
+    });
+
+    it("answers 400 for a body that breaks the schema, and queues nothing", async () => {
+        const queue = testApp.container.get(QueueProvider);
+        const before = queue.getProcessedJobs().length;
+
+        const rejected = await testApp.request
+            .post("/api/jobs/email")
+            .send({ to: "nobody", subject: "" })
+            .expectStatus(400)
+            .execute();
+
+        expect(
+            rejected.body.errors.map((error: { field: string }) => error.field),
+        ).toEqual(["to", "subject"]);
+        expect(queue.getProcessedJobs()).toHaveLength(before);
+    });
+});
+
+describe("QueueProvider", () => {
+    const { REDIS_URL } = process.env;
+
+    afterEach(() => {
+        if (REDIS_URL === undefined) delete process.env.REDIS_URL;
+        else process.env.REDIS_URL = REDIS_URL;
+    });
+
+    it("runs jobs in memory when Redis does not answer", async () => {
+        process.env.REDIS_URL = "redis://127.0.0.1:1";
+        const queue = new QueueProvider();
+
+        await queue.bootstrap();
+
+        expect(queue.mode).toBe("memory");
+        await queue.shutdown();
     });
 });

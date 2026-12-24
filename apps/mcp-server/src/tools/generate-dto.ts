@@ -1,156 +1,124 @@
 /**
  * DTO Generator Tool
- * Generates Data Transfer Objects with validation
+ * Generates a zod schema and the type of what it accepts
  */
 
-import type { GenerateDtoOptions, GeneratedCode, DtoField } from '../types/index.js';
+import type {
+  GenerateDtoOptions,
+  GeneratedCode,
+  DtoField,
+} from "../types/index.js";
+import { toKebabCase, toPascalCase } from "./names.js";
 
-/** Convert string to PascalCase */
-function toPascalCase(str: string): string {
-  return str
-    .replace(/[-_](.)/g, (_, c) => c.toUpperCase())
-    .replace(/^(.)/, (_, c) => c.toUpperCase());
-}
+const TYPES: Record<DtoField["type"], string> = {
+  string: "string",
+  number: "number",
+  boolean: "boolean",
+  date: "Date",
+  array: "Array<unknown>",
+  object: "Record<string, unknown>",
+};
 
-/** Convert string to kebab-case */
-function toKebabCase(str: string): string {
-  return str
-    .replace(/([a-z])([A-Z])/g, '$1-$2')
-    .replace(/[_\s]+/g, '-')
-    .toLowerCase();
-}
+/** The zod schema of a field */
+function schemaOf(field: DtoField): string {
+  const v = field.validation ?? {};
+  const rules: string[] = [];
 
-/** Map field type to TypeScript type */
-function mapType(type: DtoField['type']): string {
-  switch (type) {
-    case 'string':
-      return 'string';
-    case 'number':
-      return 'number';
-    case 'boolean':
-      return 'boolean';
-    case 'date':
-      return 'Date';
-    case 'array':
-      return 'any[]';
-    case 'object':
-      return 'Record<string, any>';
-    default:
-      return 'any';
-  }
-}
-
-/** Generate validation decorators for a field */
-function generateValidationDecorators(field: DtoField): string[] {
-  const decorators: string[] = [];
-  const v = field.validation;
-
-  // Type validators
   switch (field.type) {
-    case 'string':
-      decorators.push('@IsString()');
-      if (v?.email) decorators.push('@IsEmail()');
-      if (v?.url) decorators.push('@IsUrl()');
-      if (v?.minLength !== undefined) decorators.push(`@MinLength(${v.minLength})`);
-      if (v?.maxLength !== undefined) decorators.push(`@MaxLength(${v.maxLength})`);
-      if (v?.pattern) decorators.push(`@Matches(/${v.pattern}/)`);
+    case "string": {
+      if (v.email) rules.push("z.email()");
+      else if (v.url) rules.push("z.url({ protocol: /^https?$/ })");
+      else rules.push("z.string()");
+      // A required string is not an empty one.
+      const min =
+        v.minLength ??
+        (field.required === false || v.email || v.url ? undefined : 1);
+      if (min !== undefined) rules.push(`min(${Number(min)})`);
+      if (v.maxLength !== undefined) rules.push(`max(${Number(v.maxLength)})`);
+      if (v.pattern) rules.push(`regex(${new RegExp(v.pattern)})`);
       break;
-    case 'number':
-      decorators.push('@IsNumber()');
-      if (v?.min !== undefined) decorators.push(`@Min(${v.min})`);
-      if (v?.max !== undefined) decorators.push(`@Max(${v.max})`);
+    }
+    case "number":
+      rules.push("z.number()");
+      if (v.min !== undefined) rules.push(`min(${Number(v.min)})`);
+      if (v.max !== undefined) rules.push(`max(${Number(v.max)})`);
       break;
-    case 'boolean':
-      decorators.push('@IsBoolean()');
+    case "boolean":
+      rules.push("z.boolean()");
       break;
-    case 'date':
-      decorators.push('@IsDate()');
+    case "date":
+      // JSON has no dates: the body carries an ISO 8601 string.
+      rules.push(
+        "z.iso.datetime({ offset: true })",
+        "transform((value) => new Date(value))",
+      );
       break;
-    case 'array':
-      decorators.push('@IsArray()');
+    case "array":
+      rules.push("z.array(z.unknown())");
       break;
-    case 'object':
-      decorators.push('@IsObject()');
+    case "object":
+      rules.push("z.record(z.string(), z.unknown())");
       break;
+    default:
+      throw new Error(
+        `Field "${field.name}" has the unknown type "${field.type}". Use ${Object.keys(TYPES).join(", ")}.`,
+      );
   }
 
-  // Required/Optional
-  if (field.required !== false) {
-    decorators.push('@IsNotEmpty()');
-  } else {
-    decorators.push('@IsOptional()');
-  }
-
-  return decorators;
+  if (field.required === false) rules.push("optional()");
+  return rules.join(".");
 }
 
-/** Generate DTO class */
+/** Generate a DTO */
 export function generateDto(options: GenerateDtoOptions): GeneratedCode {
-  const {
-    name,
-    fields,
-    validation = true,
-    outputDir = 'src/dtos',
-  } = options;
+  const { name, fields, validation = true, outputDir = "src/dtos" } = options;
 
-  const namePascal = toPascalCase(name);
-  const nameKebab = toKebabCase(name);
+  const pascal = toPascalCase(name);
+  const key = (field: DtoField): string =>
+    /^[A-Za-z_$][\w$]*$/.test(field.name)
+      ? field.name
+      : JSON.stringify(field.name);
 
-  // Collect all needed imports
-  const validatorImports = new Set<string>();
-  if (validation) {
-    for (const field of fields) {
-      const decorators = generateValidationDecorators(field);
-      for (const dec of decorators) {
-        // Extract decorator name from @DecoratorName(...)
-        const match = dec.match(/@(\w+)/);
-        if (match) {
-          validatorImports.add(match[1]);
-        }
-      }
-    }
-  }
+  const content = validation
+    ? `import { z } from "zod";
 
-  // Build imports section
-  let imports = '';
-  if (validation && validatorImports.size > 0) {
-    imports = `import { ${Array.from(validatorImports).sort().join(', ')} } from 'class-validator';\n\n`;
-  }
+export const ${pascal}Schema = z.object({
+${fields.map((field) => `    ${key(field)}: ${schemaOf(field)},`).join("\n")}
+});
 
-  // Build class fields
-  const fieldLines: string[] = [];
-  for (const field of fields) {
-    const tsType = mapType(field.type);
-    const optional = field.required === false ? '?' : '!';
-    
-    if (validation) {
-      const decorators = generateValidationDecorators(field);
-      for (const dec of decorators) {
-        fieldLines.push(`  ${dec}`);
-      }
-    }
-    
-    fieldLines.push(`  ${field.name}${optional}: ${tsType};`);
-    fieldLines.push('');
-  }
-
-  const content = `${imports}/**
- * ${namePascal} DTO
- * Auto-generated by ExpressoTS Studio
- */
-export class ${namePascal}DTO {
-${fieldLines.join('\n').trimEnd()}
+export type ${pascal}DTO = z.infer<typeof ${pascal}Schema>;
+`
+    : `export interface ${pascal}DTO {
+${fields
+  .map(
+    (field) =>
+      `    ${key(field)}${field.required === false ? "?" : ""}: ${TYPES[field.type]};`,
+  )
+  .join("\n")}
 }
 `;
 
   return {
     files: [
       {
-        path: `${outputDir}/${nameKebab}.dto.ts`,
+        path: `${outputDir}/${toKebabCase(name)}.dto.ts`,
         content,
-        action: 'create',
+        action: "create",
       },
     ],
-    summary: `Generated ${namePascal}DTO with ${fields.length} fields`,
+    summary: `Generated ${pascal}DTO with ${fields.length} fields`,
+    nextSteps: validation
+      ? [
+          {
+            text: "Name the schema in the handler. A body that breaks it is answered with 400, and properties it does not list are removed.",
+            code: `@Post("/")
+create(@validatedBody(${pascal}Schema) data: ${pascal}DTO) {`,
+          },
+        ]
+      : [
+          {
+            text: `${pascal}DTO is a type and checks nothing at runtime: use it for what you send. For a request body, generate it with validation.`,
+          },
+        ],
   };
 }

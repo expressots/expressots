@@ -84,16 +84,7 @@ Builds ContainerModule from all `@provide()` decorated classes (used internally)
 
 ### `ScopeRegistry`
 
-Manages custom scope stores for multi-tenant applications.
-
-**Example:**
-
-```typescript
-import { ScopeRegistry } from "@expressots/core";
-
-const registry = new ScopeRegistry();
-const tenantScope = registry.getScopeStore("tenant");
-```
+Keeps the instances of classes registered with a custom scope: one store for each scope name, shared by all requests and all users. It has none for each value, such as each tenant.
 
 ---
 
@@ -166,8 +157,10 @@ container.bind<IService>("IService").to(Service).inRequestScope();
 ### Custom Scope
 
 ```typescript
-container.bind<IService>("IService").to(Service).inScope("tenant");
+container.bind<IService>("IService").to(Service).inScope("reports");
 ```
+
+One instance for the application, as with `inSingletonScope()`. The start warns about it (EXP4013), because the name gives no instance for each tenant or user.
 
 ---
 
