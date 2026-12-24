@@ -58,6 +58,7 @@ import {
   redactTypedBody,
   redactUrl,
 } from "./access/redaction.js";
+import { isUtf8 } from "node:buffer";
 import * as fs from "node:fs";
 import type { FSWatcher } from "node:fs";
 import * as path from "node:path";
@@ -2739,7 +2740,7 @@ export class StudioAgent {
       // Capture response
       const originalEnd = res.end.bind(res);
       const originalWrite = res.write;
-      let responseBody: string | undefined;
+      let responseBody: string | LeftOut | undefined;
       let inPieces = false;
 
       res.write = function (this: MiddlewareResponse, ...args: unknown[]) {
@@ -2748,14 +2749,11 @@ export class StudioAgent {
       };
 
       res.end = ((chunk?: unknown, ...args: unknown[]) => {
-        if (chunk !== undefined && chunk !== null) {
-          responseBody =
-            typeof chunk === "string"
-              ? chunk
-              : Buffer.isBuffer(chunk)
-                ? chunk.toString()
-                : String(chunk);
-        }
+        // Asked before the original runs: that of HTTP/2 calls `write()`.
+        // A second `end()` sends nothing.
+        responseBody ??= inPieces
+          ? LEFT_OUT.stream
+          : textOfChunk(chunk, args[0]);
         return originalEnd(chunk, ...args);
       }) as MiddlewareResponse["end"];
 
@@ -2768,13 +2766,6 @@ export class StudioAgent {
         const duration = Date.now() - startTime;
 
         try {
-          let parsedBody: unknown;
-          try {
-            parsedBody = responseBody ? JSON.parse(responseBody) : undefined;
-          } catch {
-            parsedBody = responseBody;
-          }
-
           // This middleware runs ahead of the application's body parser,
           // so `req.body` was not set when the request was recorded. By
           // now the chain has run; store the parsed body if there is one.
@@ -2800,6 +2791,8 @@ export class StudioAgent {
           }
 
           const responseHeaders = res.getHeaders() as Record<string, string>;
+          // HEAD is answered without a body, whatever the handler wrote.
+          const body = req.method === "HEAD" ? undefined : responseBody;
           this.finishExchange({
             recorded: recordedRequest,
             method: req.method,
@@ -2807,12 +2800,12 @@ export class StudioAgent {
             status: res.statusCode,
             statusText: res.statusMessage || "",
             headers: responseHeaders,
-            body: parsedBody,
+            body: typeof body === "string" ? parsedText(body) : undefined,
             bodyLeftOut:
-              inPieces && responseBody === undefined && req.method !== "HEAD"
+              body instanceof LeftOut
                 ? responseHeaders["content-encoding"]
                   ? "packed"
-                  : "stream"
+                  : body.reason
                 : undefined,
             duration,
             traceId,
@@ -2927,6 +2920,33 @@ const LEFT_OUT = {
   stream: new LeftOut("stream"),
   failed: new LeftOut("failed"),
 };
+
+/**
+ * The text of a body that Node's `res.end(chunk, encoding)` sends whole. Bytes
+ * that are no UTF-8 are left out: decoded as text they would be other bytes.
+ */
+function textOfChunk(
+  chunk: unknown,
+  encoding: unknown,
+): string | LeftOut | undefined {
+  if (typeof chunk === "string") {
+    // `end("aGk=", "base64")` sends "hi".
+    if (
+      typeof encoding !== "string" ||
+      /^utf-?8$/i.test(encoding) ||
+      !Buffer.isEncoding(encoding)
+    ) {
+      return chunk;
+    }
+    chunk = Buffer.from(chunk, encoding);
+  }
+  // `end()` and `end(callback)` send nothing.
+  if (!(chunk instanceof Uint8Array)) return undefined;
+  if (!isUtf8(chunk)) return LEFT_OUT.type;
+  return Buffer.isBuffer(chunk)
+    ? chunk.toString()
+    : Buffer.from(chunk).toString();
+}
 
 /** Whether the headers of a request say that a body comes with it. */
 function sentBody(headers: Record<string, unknown>): boolean {
