@@ -17,11 +17,11 @@ import {
 } from "./generators";
 import { findEndToEnd, NO_END_TO_END, type EndToEnd } from "./end-to-end";
 import {
-	findTestJob,
-	printUnread,
-	TEST_VALUES,
-	type TestJob,
-} from "./test-job";
+	findProjectChecks,
+	printProjectChecks,
+	type ProjectChecks,
+} from "./project-checks";
+import { printUnread, TEST_VALUES } from "./test-job";
 import { GITHUB_DOCKER_PIPELINE, PIPELINE_FILES } from "./pipeline-files";
 import { printSection, printWarning } from "../utils/cli-ui";
 import { printOutcome, type WrittenFile } from "../utils/write-file";
@@ -214,15 +214,18 @@ async function generatePlatforms(
 ): Promise<void> {
 	const files: Array<WrittenFile> = [];
 	const e2e = options.includeE2E ? findEndToEnd(analysis) : undefined;
-	const test = findTestJob(analysis);
+	const checks = findProjectChecks(analysis.packageManager, {
+		coverage: options.includeCoverage,
+		analysis,
+	});
 	for (const platform of platforms) {
 		files.push(
 			await generatePlatformConfig(
 				platform,
 				options,
 				analysis,
+				checks,
 				e2e,
-				test,
 			),
 		);
 	}
@@ -230,8 +233,9 @@ async function generatePlatforms(
 	printOutcome(files, "CI/CD configuration", "cicd");
 	if (files.some(({ result }) => result !== "kept")) {
 		if (options.includeE2E && !e2e) printWarning(NO_END_TO_END, "cicd");
-		printUnread(test?.unread ?? [], "cicd");
-		printNextSteps(options, e2e?.variables, test?.variables);
+		printProjectChecks(checks, options.includeCoverage, "cicd");
+		printUnread(checks.job?.unread ?? [], "cicd");
+		printNextSteps(options, checks, e2e?.variables);
 	}
 	console.log();
 }
@@ -375,8 +379,8 @@ async function generatePlatformConfig(
 	platform: CIPlatform,
 	options: CICDOptions,
 	analysis: ProjectAnalysis,
+	checks: ProjectChecks,
 	e2e?: EndToEnd,
-	test?: TestJob,
 ): Promise<WrittenFile> {
 	const outputDir = options.outputDir || "";
 
@@ -387,8 +391,7 @@ async function generatePlatformConfig(
 		strategy: options.strategy,
 		includeSecurity: options.includeSecurity,
 		e2e,
-		test,
-		includeCoverage: options.includeCoverage,
+		checks,
 		dockerRegistry: options.dockerRegistry,
 		deployTarget: options.deployTarget,
 		branch: options.branch,
@@ -417,9 +420,10 @@ async function generatePlatformConfig(
  */
 function printNextSteps(
 	options: CICDOptions,
+	{ coverage, job }: ProjectChecks,
 	forEndToEnd: Array<string> = [],
-	forTests: Array<string> = [],
 ): void {
+	const forTests = job?.variables ?? [];
 	console.log(chalk.bold("\n📖 Next Steps:\n"));
 
 	console.log(chalk.white("1. Review generated configuration files"));
@@ -437,7 +441,7 @@ function printNextSteps(
 		secrets.push("SNYK_TOKEN - Snyk API token (optional)");
 	}
 
-	if (options.includeCoverage) {
+	if (coverage) {
 		secrets.push("CODECOV_TOKEN - Codecov upload token (optional)");
 	}
 
