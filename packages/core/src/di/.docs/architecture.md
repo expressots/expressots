@@ -40,11 +40,13 @@ di/
 **Purpose**: Simplify provider registration with decorators
 
 **Key Components**:
+
 - `fluentProvide()` - Fluent API for bindings
 - `provide()` - Simple decorator
 - `buildProviderModule()` - Auto-discovery module
 
 **How It Works**:
+
 1. Classes decorated with `@provide()` store metadata
 2. `buildProviderModule()` reads metadata
 3. Creates ContainerModule with all bindings
@@ -54,11 +56,12 @@ di/
 
 **Location**: `scope/scope-registry.ts`
 
-**Purpose**: Manage custom scope stores
+**Purpose**: Keep the instances of classes registered with a custom scope
 
 **Key Features**:
-- Per-scope instance storage
-- Scope store lifecycle management
+
+- One store for each scope name, shared by all requests and all users
+- `clearScope(name)` empties a store for the whole process, so not at the end of a request
 - Used by InversifyJS for custom scope resolution
 
 ---
@@ -70,7 +73,7 @@ di/
 ```typescript
 // 1. Decorate class
 @provide(IService)
-export class MyService { }
+export class MyService {}
 
 // 2. buildProviderModule() discovers it
 const module = buildProviderModule();
@@ -81,17 +84,17 @@ container.load(buildProviderModule());
 
 ### Custom Scopes
 
+A custom scope is a name. `inScope("tenant")` and `@provideInScope(X, "tenant")` give one instance for the application, not one for each tenant, and the start says so (EXP4013). Register a singleton, which is the same, and pass the id in each call:
+
 ```typescript
-// 1. Register service with custom scope
-provideInScope(IService, "tenant")
-export class TenantService { }
+@provideSingleton(TenantSettings)
+export class TenantSettings {
+  constructor(@inject(SettingsStore) private readonly store: SettingsStore) {}
 
-// 2. ScopeRegistry manages instances
-const registry = globalScopeRegistry;
-const tenantStore = registry.getScopeStore("tenant");
-
-// 3. Container resolves from scope store
-const instance = container.get<IService>("IService");
+  find(tenantId: string) {
+    return this.store.findByTenant(tenantId);
+  }
+}
 ```
 
 ---
@@ -108,4 +111,3 @@ const instance = container.get<IService>("IService");
 
 - [Public API](./di-public-api.md) - User-facing documentation
 - [InversifyJS Docs](https://github.com/inversify/InversifyJS) - Complete InversifyJS guide
-

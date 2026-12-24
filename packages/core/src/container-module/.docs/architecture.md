@@ -140,6 +140,8 @@ createModule((bind) => {
 });
 ```
 
+One instance for the application, as with `inSingletonScope()`. The start warns about it (EXP4013).
+
 ### Extended Callbacks
 
 ```typescript
