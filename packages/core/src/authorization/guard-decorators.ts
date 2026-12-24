@@ -28,7 +28,8 @@ import type { IGuard, GuardClass, GuardMetadata } from "./guard.interface.js";
  * @param options - Guard options
  * @param options.priority - Execution priority (lower = earlier). Default: 100.
  *   Counts for a guard passed as a class; on an instance set `priority` itself
- * @param options.cacheable - Whether result can be cached. Default: false
+ * @param options.cacheable - Whether result can be cached. Default: false.
+ *   Counts for a guard passed as a class; on an instance set `cacheable` itself
  * @returns ClassDecorator
  *
  * @layer internal

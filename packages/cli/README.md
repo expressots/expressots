@@ -337,7 +337,9 @@ In a v5 preview project the document comes from the application itself
   does: your authenticator's `scheme`, or `Bearer`. One that is
   [not registered](https://www.iana.org/assignments/http-authschemes), as `Cookie`, is
   not written: add yours to the document, or to a copy. The drift check ignores a
-  scheme you added; writing the document again replaces the file.
+  scheme you added, unless it is to the letter what the command writes for a
+  registered one (`bearerAuth`): name yours otherwise. Writing the document again
+  replaces the file.
 - Response bodies are not declared in v5, so they are not described.
 - A schema that holds a secret from the environment stops the command.
 - While some modules are still on v4, the document has the v5 routes only. The

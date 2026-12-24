@@ -297,13 +297,13 @@ describe("serve() on a signal while the application starts", () => {
   const until = "starting\n";
 
   it.each(["SIGTERM", "SIGINT"] as const)(
-    "on %s lets start() end, stops the application, then the fallback, opens no port and exits 0",
+    "on %s calls stop() at once, waits for start(), stops the fallback last, opens no port and exits 0",
     async (name) => {
       const app = await run("{ fallback }", { before, start: slow, until });
       app.signal(name);
       const { code, out, err } = await app.ended;
       expect(out).toContain(`${name}: the application is still starting`);
-      expect(out).toMatch(new RegExp(`\\nstarted\\nstopped\\nv4 ${name}\\n$`));
+      expect(out).toMatch(new RegExp(`\\nstopped\\nstarted\\nv4 ${name}\\n$`));
       expect(out).not.toMatch(/opened|port=/);
       expect(err).toBe("");
       expect(code).toBe(0);
@@ -316,7 +316,7 @@ describe("serve() on a signal while the application starts", () => {
     await app.printed("still starting");
     app.signal();
     const { code, out, err } = await app.ended;
-    expect(out).toMatch(/\nstarted\nstopped\n$/);
+    expect(out).toMatch(/\nstopped\nstarted\n$/);
     expect(err).toBe("");
     expect(code).toBe(0);
   });
@@ -332,33 +332,64 @@ describe("serve() on a signal while the application starts", () => {
     app.signal(name);
     const { code, out, err, ms } = await app.ended;
     expect(code).toBe(status);
-    expect(out).not.toMatch(/\nstopped|opened/);
+    expect(out).not.toContain("opened");
     expect(err).toBe("");
     expect(ms).toBeLessThan(4000);
   });
 
-  it("waits for a start() that hangs as long as the timeout, stops what it started, and exits 1", async () => {
-    const options = "{ fallback, shutdown: { timeout: 300 } }";
-    const app = await run(options, { before, start: hanging, until });
-    app.signal();
-    const { code, out, err, ms } = await app.ended;
-    expect(err).toContain("start() took longer than 300 ms");
-    expect(out).toContain("\nstopped\nv4 SIGTERM\n");
-    expect(out + err).not.toContain("opened");
-    expect(code).toBe(1);
-    expect(ms).toBeGreaterThanOrEqual(290);
-    expect(ms).toBeLessThan(4000);
-  });
+  // As createApp()'s: stop() waits for the bootstrap() that runs.
+  it.each([
+    ["does not wait for it", ""],
+    ["waits for it", "await new Promise(() => {});"],
+  ])(
+    "ends one timeout after the signal when start() hangs and stop() %s, stops the fallback, and exits 1",
+    async (_, stop) => {
+      const options = "{ fallback, shutdown: { timeout: 1500 } }";
+      const app = await run(options, { before, start: hanging, stop, until });
+      app.signal();
+      const { code, out, err, ms } = await app.ended;
+      expect(err).toContain(
+        "The application's start() took longer than 1500 ms. " +
+          "Give a bootstrap() that can hang a time limit of its own.",
+      );
+      expect(err.trim().split("\n")).toHaveLength(1);
+      expect(out).toMatch(/v4 SIGTERM\n$/);
+      expect(out + err).not.toContain("opened");
+      expect(code).toBe(1);
+      expect(ms).toBeGreaterThanOrEqual(1490);
+      // Twice the timeout would be 3000.
+      expect(ms).toBeLessThan(2900);
+    },
+  );
 
-  it("bounds a stop() that hangs after it too", async () => {
-    const app = await run("{ shutdown: { timeout: 700 } }", {
-      ...{ before, until, start: slow, stop: "await wait(9000);" },
+  it.each([
+    ["the application's stop()", "await wait(9000);", "", "The application's stop()"],
+    ["the fallback", "", "await wait(9000);", "Stopping the fallback"],
+  ])("names %s when that is what hangs", async (_, stop, stopV4, what) => {
+    const app = await run("{ fallback, shutdown: { timeout: 1200 } }", {
+      ...{ until, start: slow, stop },
+      before: before
+        .replace("async (signal) =>", `async (signal) => { ${stopV4}`)
+        .replace('"v4 " + signal)', '"v4 " + signal); }'),
     });
     app.signal();
-    const { code, err, ms } = await app.ended;
-    expect(err).toContain("The application's stop() took longer than 700 ms");
+    const { code, out, err, ms } = await app.ended;
+    expect(err).toContain(`${what} took longer than 1200 ms.\n`);
+    expect(err.trim().split("\n")).toHaveLength(1);
+    expect(out.includes("v4 SIGTERM")).toBe(stopV4 === "");
     expect(code).toBe(1);
-    expect(ms).toBeLessThan(5000);
+    expect(ms).toBeLessThan(2300);
+  });
+
+  it("does not take a start() that gives up because stop() was called for one that failed", async () => {
+    const app = await run("{ fallback }", {
+      ...{ before, until, start: `${slow} throw new Error("stop() was called.");` },
+    });
+    app.signal();
+    const { code, out, err } = await app.ended;
+    expect(out).toMatch(/\nstopped\nstarted\nv4 SIGTERM\n$/);
+    expect(err).toBe("");
+    expect(code).toBe(0);
   });
 
   it("stops everything also when start() then fails, says why, and exits 1", async () => {
@@ -370,7 +401,7 @@ describe("serve() on a signal while the application starts", () => {
     const { code, out, err } = await app.ended;
     expect(err).toContain("The server did not start");
     expect(err).toContain("no database");
-    expect(out).toContain("\nstopped\nv4 SIGTERM\n");
+    expect(out).toContain("\nstopped\nstarted\nv4 SIGTERM\n");
     expect(code).toBe(1);
   });
 
@@ -398,7 +429,7 @@ describe("serve() on a signal while the application starts", () => {
     app.signal();
     expect(await slowAnswer).toBe('{"slow":true}');
     const { code, out, err } = await app.ended;
-    expect(out).toMatch(/\nstarted\nstopped\n$/);
+    expect(out).toMatch(/\nstopped\n.*finishing the requests.*\nstarted\n$/);
     expect(err).toBe("");
     expect(code).toBe(0);
   });

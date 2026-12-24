@@ -213,6 +213,56 @@ describe("a guard cache of the application's own", () => {
   });
 });
 
+// As the comments of IGuardCache and GuardCache say.
+describe("a class that extends GuardCache", () => {
+  class ExtendedCache extends GuardCache {
+    readonly calls: Array<string> = [];
+    override get(scope: string, key: string): GuardResult | null {
+      this.calls.push("get");
+      return super.get(scope, key);
+    }
+    override set(scope: string, key: string, result: GuardResult): void {
+      this.calls.push("set");
+      super.set(scope, key, result);
+    }
+    override clearScope(scope: string): void {
+      this.calls.push("clearScope");
+      super.clearScope(scope);
+    }
+  }
+
+  it("is taken for the framework's own, and none of its methods is called", async () => {
+    const { ask, cache } = setUp(new ExtendedCache());
+    const response = new Closable();
+    const canActivate = jest.fn(async () => true);
+    const once = { cacheable: true, canActivate };
+
+    await ask(response, [once, once]);
+    response.close();
+
+    expect(canActivate).toHaveBeenCalledTimes(1);
+    expect(cache.calls).toEqual([]);
+  });
+});
+
+it("a GuardCache from another copy of the package is told when a request ends", async () => {
+  let Other = GuardCache;
+  jest.isolateModules(() => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    Other = require("../services/guard-cache").GuardCache;
+  });
+  const { ask, cache } = setUp(new Other());
+  const kept = (cache as unknown as { cache: Map<string, unknown> }).cache;
+  const response = new Closable();
+
+  await ask(response);
+  expect(cache).not.toBeInstanceOf(GuardCache);
+  expect(kept.size).toBe(1);
+
+  response.close();
+  expect(kept.size).toBe(0);
+});
+
 describe("no listener is added", () => {
   it.each([
     ["with the framework's cache", new GuardCache(), true],
