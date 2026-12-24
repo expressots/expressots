@@ -65,7 +65,7 @@ import {
  *
  *     // Add middleware - that's it!
  *     if (middleware) {
- *       this.Middleware.addMiddleware(middleware);
+ *       this.Middleware.add(middleware);
  *     }
  *   }
  * }
@@ -323,7 +323,7 @@ export interface LazyLoadingExpressResult extends LazyLoadingSetupResult {
    * ```typescript
    * const { middleware } = setupLazyLoadingForExpress(container, options);
    * if (middleware) {
-   *   this.Middleware.addMiddleware(middleware);
+   *   this.Middleware.add(middleware);
    * }
    * ```
    */

@@ -178,7 +178,7 @@ services.Middleware.addServeFavicon("public/favicon.ico");
 Add a simple Express handler:
 
 ```typescript
-services.Middleware.addMiddleware((req, res, next) => {
+services.Middleware.add((req, res, next) => {
   // Custom logic
   req.customProperty = "value";
   next();
@@ -204,7 +204,7 @@ class AuthMiddleware extends ExpressoMiddleware {
 }
 
 // Use in application
-services.Middleware.addMiddleware(new AuthMiddleware());
+services.Middleware.add(new AuthMiddleware());
 ```
 
 ### Middleware Configuration
@@ -212,7 +212,7 @@ services.Middleware.addMiddleware(new AuthMiddleware());
 Add middleware for specific routes:
 
 ```typescript
-services.Middleware.addMiddleware({
+services.Middleware.add({
   path: "/api",
   middlewares: [authMiddleware, rateLimiter],
 });
@@ -394,7 +394,7 @@ services.Middleware.addBodyParser();
 services.Middleware.addUrlEncodedParser();
 
 // 3. Custom middleware
-services.Middleware.addMiddleware(authMiddleware);
+services.Middleware.add(authMiddleware);
 
 // 4. Error handler last
 services.Middleware.setErrorHandler({});
