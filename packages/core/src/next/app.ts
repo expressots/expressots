@@ -5,6 +5,9 @@
  * calls before it listens.
  */
 
+// For `new Error(message, { cause })`, which the CommonJS build's ES2021 lacks.
+/// <reference lib="es2022.error" />
+
 import {
   adapterHooks,
   checkLimit,
@@ -167,7 +170,19 @@ export interface App<Env = unknown> {
   describe(options?: { schemas?: SchemaConverter }): AppDescription;
   /** Run the providers' `bootstrap()`, once, dependencies first. `serve()` calls it before listening. */
   start(): Promise<void>;
-  /** Run the providers' `shutdown()`, in reverse. `serve()` calls it when the server closes. */
+  /**
+   * Run the `shutdown()` of every provider the start got past, in reverse and
+   * once, however often this is called. One whose `bootstrap()` failed or never
+   * ran is left out. One that throws does not keep the others from stopping:
+   * this then rejects, naming each that failed, with the first error as `cause`.
+   *
+   * During the start, the `bootstrap()` that is running ends, no other is
+   * called, `start()` rejects, and what had started stops. (So a `bootstrap()`
+   * must not wait for this.) Before any start there is nothing to stop, and the
+   * application does not start any more. `serve()` calls this when the server
+   * closes, and `createTestApp()`, which always starts the application, at its
+   * cleanup.
+   */
   stop(): Promise<void>;
 }
 
@@ -630,7 +645,7 @@ export function createApp<Env = unknown>(
   });
   if (options.middleware?.length) router.use(...options.middleware);
 
-  const known = new Set(container.created);
+  const known = new Set(container.singletons.values());
   for (const entry of controllers) {
     // Frozen: a handler that keeps a caller's data on the controller would
     // hand it to the next caller, so that throws instead. A freeze is one
@@ -814,21 +829,47 @@ export function createApp<Env = unknown>(
   // The life cycle, as v4's IBootstrap and IShutdown: bootstrap() in the
   // order instances were made, which puts every dependency before what
   // needs it; shutdown() in reverse. Only what lives once per application.
-  const runHooks = async (
+  const runHook = (
+    instance: Partial<Bootstrap & Shutdown> | null,
     hook: "bootstrap" | "shutdown",
-    instances: ReadonlyArray<unknown>,
-  ): Promise<void> => {
-    for (const instance of instances) {
-      const method = (instance as Partial<Bootstrap & Shutdown> | null)?.[hook];
-      if (typeof method === "function") await method.call(instance);
-    }
-  };
+  ): unknown => typeof instance?.[hook] === "function" && instance[hook]();
+  // What the start has passed, the last first, as stop() goes through it.
+  const finished: Array<[Token, object]> = [];
   let starting: Promise<void> | undefined;
+  let stopping: Promise<void> | undefined;
   let started = false;
   const start = (): Promise<void> =>
-    (starting ??= runHooks("bootstrap", container.created).then(() => {
+    (starting ??= (async (): Promise<void> => {
+      for (const entry of container.singletons as Map<Token, object>) {
+        if (stopping) throw new Error("stop() was called during the start.");
+        await runHook(entry[1], "bootstrap");
+        finished.unshift(entry);
+      }
       started = true;
-    }));
+    })());
+  const stop = (): Promise<void> =>
+    (stopping ??= (async (): Promise<void> => {
+      // A tick first: a bootstrap() that calls this may run before `starting`
+      // is set.
+      await Promise.resolve();
+      try {
+        await starting;
+      } catch {
+        // The caller of start() has the error.
+      }
+      let failed = "";
+      let cause: unknown;
+      for (const [token, instance] of finished) {
+        try {
+          await runHook(instance, "shutdown");
+        } catch (error) {
+          if (failed) failed += ", ";
+          else cause = error;
+          failed += nameOf(token);
+        }
+      }
+      if (failed) throw new Error(`shutdown() failed in ${failed}.`, { cause });
+    })());
 
   // What answers once bootstrap() has failed: the application's middleware,
   // so a browser can read the answer, around a 503.
@@ -947,9 +988,7 @@ export function createApp<Env = unknown>(
       };
     },
     start,
-    stop() {
-      return runHooks("shutdown", [...container.created].reverse());
-    },
+    stop,
     [PARTS]: () => ({ container, createApp, root, options }),
   });
 }
