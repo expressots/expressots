@@ -14,6 +14,14 @@ import { StudioTracer } from "./instrumentation/tracer.js";
 import { openServerSpan, untraced } from "./instrumentation/server-span.js";
 import { RouteScanner } from "./discovery/route-scanner.js";
 import { RequestRecorder } from "./recording/request-recorder.js";
+import { replay } from "./recording/replay.js";
+import {
+  announcesBody,
+  isEmptyObject,
+  isJsonType,
+  isSenderHeader,
+  mediaTypeOf,
+} from "./recording/resend.js";
 import {
   ContainerIntrospector,
   type ContainerSnapshot,
@@ -33,14 +41,12 @@ import {
   resolveAccessPolicy,
 } from "./access/access-policy.js";
 import {
-  isRedacted,
   redactCookies,
   redactHeaders,
   redactQuery,
   redactText,
   redactTypedBody,
   redactUrl,
-  withoutRedactedParams,
 } from "./access/redaction.js";
 import * as fs from "node:fs";
 import type { FSWatcher } from "node:fs";
@@ -1993,72 +1999,21 @@ export class StudioAgent {
     }
 
     try {
-      // The recorder stores only the request path (e.g. "/users/1"). To
-      // replay we need an absolute URL — reconstruct it from the original
-      // `host` header captured at record time.
-      const recordedHeaders = (exchange.request.headers || {}) as Record<
-        string,
-        string
-      >;
-      const host =
-        recordedHeaders["host"] || recordedHeaders["Host"] || "localhost";
-      // A blanked parameter is left out, like a blanked header below.
-      const recordedUrl = withoutRedactedParams(
-        exchange.request.url || exchange.request.path || "/",
-      );
-      const targetUrl = /^https?:\/\//i.test(recordedUrl)
-        ? recordedUrl
-        : `http://${host}${recordedUrl.startsWith("/") ? "" : "/"}${recordedUrl}`;
-
-      // Strip hop-by-hop and content-length headers so fetch can compute its
-      // own. Also drop `host` (browsers/Node set it from the URL).
-      const replayHeaders: Record<string, string> = {};
-      for (const [k, v] of Object.entries(recordedHeaders)) {
-        const key = k.toLowerCase();
-        if (
-          key === "host" ||
-          key === "content-length" ||
-          key === "connection" ||
-          key.startsWith("sec-") ||
-          key === "origin" ||
-          key === "referer"
-        ) {
-          continue;
-        }
-        // A redacted credential cannot be replayed; sending the
-        // placeholder would only produce a misleading auth failure.
-        if (isRedacted(v)) {
-          continue;
-        }
-        replayHeaders[k] = String(v);
-      }
-
       const replayStart = Date.now();
-      const response = await untraced(() =>
-        fetch(targetUrl, {
-          method: exchange.request.method,
-          headers: replayHeaders,
-          body: exchange.request.body
-            ? JSON.stringify(exchange.request.body)
-            : undefined,
-        }),
+      const answer = await untraced(() =>
+        replay(
+          exchange.request,
+          this.config.appPort,
+          AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        ),
       );
-
-      const responseBody = await response.text();
       const replayDuration = Date.now() - replayStart;
-      let parsedBody: unknown;
-      try {
-        parsedBody = JSON.parse(responseBody);
-      } catch {
-        parsedBody = responseBody;
-      }
+      let parsedBody = parsedText(answer.text);
 
       // The original was redacted when it was recorded. Redact the replay
       // the same way, so the comparison shows real differences only and
       // a fresh credential is not handed back.
-      let replayResponseHeaders: Record<string, string> = Object.fromEntries(
-        response.headers.entries(),
-      );
+      let replayResponseHeaders = answer.headers;
       if (this.config.redactSecrets) {
         replayResponseHeaders = redactHeaders(replayResponseHeaders) as Record<
           string,
@@ -2074,8 +2029,8 @@ export class StudioAgent {
           success: true,
           original: exchange,
           replay: {
-            statusCode: response.status,
-            statusMessage: response.statusText,
+            statusCode: answer.status,
+            statusMessage: answer.statusText,
             headers: replayResponseHeaders,
             body: parsedBody,
             duration: replayDuration,
@@ -2088,7 +2043,7 @@ export class StudioAgent {
         timestamp: Date.now(),
         data: {
           success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
+          error: failureText(error),
         },
       });
     }
@@ -2144,23 +2099,12 @@ export class StudioAgent {
     // the HTTP client (or that would make the app reject us on CORS).
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(params?.headers ?? {})) {
-      const key = k.toLowerCase();
-      if (
-        key === "host" ||
-        key === "content-length" ||
-        key === "connection" ||
-        key === "origin" ||
-        key === "referer" ||
-        key.startsWith("sec-")
-      ) {
-        continue;
-      }
-      headers[k] = String(v);
+      if (!isSenderHeader(k)) headers[k] = String(v);
     }
 
     const hasBody = method !== "GET" && method !== "HEAD";
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     const start = Date.now();
 
     try {
@@ -2183,13 +2127,7 @@ export class StudioAgent {
         durationMs: Date.now() - start,
       });
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.name === "AbortError"
-            ? "Request timed out after 30s."
-            : error.message
-          : "Request failed";
-      reply({ success: false, error: message });
+      reply({ success: false, error: failureText(error) });
     } finally {
       clearTimeout(timer);
     }
@@ -2727,12 +2665,14 @@ export class StudioAgent {
 
     // A parser that found nothing leaves `undefined` or `{}`; raw buffers
     // are skipped because they do not serialise to anything readable.
-    const hasRecordableBody = (body: unknown): boolean => {
-      if (body === undefined || body === null || Buffer.isBuffer(body)) {
-        return false;
-      }
-      if (typeof body === "object" && !Array.isArray(body)) {
-        return Object.keys(body).length > 0;
+    // `null` and `{}` count when the request did send JSON.
+    const hasRecordableBody = (
+      body: unknown,
+      headers: MiddlewareRequest["headers"],
+    ): boolean => {
+      if (body === undefined || Buffer.isBuffer(body)) return false;
+      if (body === null || (typeof body === "object" && isEmptyObject(body))) {
+        return isJsonType(mediaTypeOf(headers)) && announcesBody(headers);
       }
       return true;
     };
@@ -2817,7 +2757,7 @@ export class StudioAgent {
           // now the chain has run; store the parsed body if there is one.
           if (
             recordedRequest.body === undefined &&
-            hasRecordableBody(req.body)
+            hasRecordableBody(req.body, req.headers)
           ) {
             recordedRequest.body = redact
               ? redactTypedBody(req.body, req.headers)
@@ -2916,6 +2856,17 @@ function matchedRoute(
   return segments(route) === segments(path) ? route : undefined;
 }
 
+/** How long a request that Studio sends may take. */
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/** Why a request that Studio sent has no answer. */
+function failureText(error: unknown): string {
+  if (!(error instanceof Error)) return "Request failed";
+  return error.name === "AbortError"
+    ? "Request timed out after 30s."
+    : error.message;
+}
+
 /** The largest request or response body {@link StudioAgent.wrapFetch} keeps. */
 const RECORDED_BODY_LIMIT = 1024 * 1024;
 
@@ -2975,12 +2926,18 @@ function textOfRequest(
   if (method === "GET" || method === "HEAD") return Promise.resolve(undefined);
   if (!recordableText(headers["content-type"]))
     return Promise.resolve(undefined);
+  // Packed bytes are no text: decoded as such they could not be read again.
+  if ((headers["content-encoding"] ?? "identity") !== "identity") {
+    return Promise.resolve(undefined);
+  }
   const length = Number(headers["content-length"]);
   if (Number.isFinite(length) && length > RECORDED_BODY_LIMIT) {
     return Promise.resolve(undefined);
   }
+  // Only JSON is recorded parsed: `1.0` in a text is not the number 1.
+  const json = isJsonType(mediaTypeOf(headers));
   return readUpTo(request.clone()).then((text) =>
-    text === undefined ? undefined : parsedText(text),
+    json && text !== undefined ? parsedText(text) : text || undefined,
   );
 }
 
