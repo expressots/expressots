@@ -8,10 +8,12 @@ import {
   useEffect,
   useRef,
   useCallback,
+  useState,
   type ReactNode,
 } from "react";
 import { io, Socket } from "socket.io-client";
 import { useAppStore } from "../stores/app-store";
+import { scanErrorAfter } from "../lib/scan-error";
 import type {
   WSMessage,
   TraceInfo,
@@ -60,6 +62,8 @@ interface SocketContextValue {
   searchExchanges: (query: string, method?: string, limit?: number) => void;
   replayRequest: (exchangeId: string) => void;
   rescan: () => void;
+  /** Why the last scan that was asked for failed, until one works. */
+  scanError: string | null;
   clearRecordings: () => void;
   setRecording: (enabled: boolean) => void;
   requestEndpointStats: () => void;
@@ -123,6 +127,7 @@ const SocketContext = createContext<SocketContextValue | null>(null);
 
 export function SocketProvider({ children }: { children: ReactNode }) {
   const socketRef = useRef<Socket | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const {
     agentUrl,
     setConnected,
@@ -165,6 +170,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const handleMessage = useCallback(
     (message: WSMessage) => {
       incrementEventCount();
+      setScanError((before) => scanErrorAfter(before, message));
       switch (message.type) {
         case "routes":
           setRoutes(message.data as RouteInfo[]);
@@ -469,6 +475,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const value: SocketContextValue = {
     emit,
     sendApiRequest,
+    scanError,
     requestRoutes: useCallback(() => emit("get_routes"), [emit]),
     requestMetrics: useCallback(() => emit("get_metrics"), [emit]),
     requestStructure: useCallback(() => emit("get_structure"), [emit]),

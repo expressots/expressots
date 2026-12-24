@@ -56,6 +56,7 @@ export function Header() {
   } = useAppStore();
   const {
     rescan,
+    scanError,
     requestMetrics,
     requestExchanges,
     clearRecordings,
@@ -205,6 +206,16 @@ export function Header() {
               <Trash2 className="w-[18px] h-[18px]" />
             </button>
           </div>
+        )}
+
+        {scanError && (
+          <span
+            role="alert"
+            title={scanError}
+            className="max-w-xs truncate text-xs text-error-400"
+          >
+            {scanError}
+          </span>
         )}
 
         <button
