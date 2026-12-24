@@ -21,8 +21,18 @@ interface ConstructorFunction<T = Record<string, unknown>> {
 }
 
 export type DecoratorTarget<T = unknown> =
-  | ConstructorFunction<T>
-  | Prototype<T>;
+  ConstructorFunction<T> | Prototype<T>;
+
+/**
+ * A decorator for a constructor parameter or a property. It is stricter than
+ * `ParameterDecorator & PropertyDecorator`, which TypeScript accepts on a
+ * method too.
+ */
+export type InjectionDecorator = (
+  target: object,
+  propertyKey: string | symbol | undefined,
+  parameterIndex?: number,
+) => void;
 
 function _throwIfMethodParameter(
   parameterName: string | symbol | undefined,

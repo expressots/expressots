@@ -8,10 +8,10 @@ import * as path from "path";
 import { randomUUID } from "crypto";
 import { ensureStudioDirIgnored } from "../access/studio-dir.js";
 import {
-  redactBody,
   redactCookies,
   redactHeaders,
   redactQuery,
+  redactTypedBody,
   redactUrl,
 } from "../access/redaction.js";
 import { keptTrace } from "../instrumentation/kept-attributes.js";
@@ -144,6 +144,16 @@ async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
 }
 
 /**
+ * The `user_version` of a database that was compacted under today's rules
+ * for credentials. Raise it when the rules change, so that what an earlier
+ * version has recorded and deleted since is compacted away once.
+ */
+const COMPACTED = 2;
+
+/** The most requests recorded between two clean-ups. */
+const CLEANUP_INTERVAL = 50;
+
+/**
  * Persists request/response/trace exchanges to a local SQLite database
  * so the Studio UI can browse, search, and replay recorded traffic.
  *
@@ -151,7 +161,8 @@ async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
  * runtimes the recorder degrades gracefully: writes become no-ops and
  * reads return empty results, while the rest of Studio keeps working.
  * Storage is bounded; once the exchange count exceeds `maxExchanges`,
- * the oldest entries are deleted.
+ * the oldest entries are deleted, in batches: up to 50 more, or 5 % of the
+ * limit when that is less, are stored in between.
  *
  * Lifecycle: construct, `await initialize()`, check `isAvailable()`,
  * and `close()` on shutdown.
@@ -161,6 +172,8 @@ export class RequestRecorder {
   private dbPath: string;
   private maxExchanges: number;
   private initialized: boolean = false;
+  /** Requests still to come before the next {@link cleanup}. */
+  private untilCleanup: number = 0;
 
   /**
    * Create a recorder.
@@ -168,7 +181,7 @@ export class RequestRecorder {
    * @param dbPath - Path to the SQLite database file. The parent
    *   directory is created on `initialize()`. Default: ".studio/studio.db".
    * @param maxExchanges - Maximum number of recorded requests to keep
-   *   before the oldest are evicted. Default: 1000.
+   *   before the oldest are evicted, give or take a batch. Default: 1000.
    */
   constructor(
     dbPath: string = ".studio/studio.db",
@@ -255,6 +268,9 @@ export class RequestRecorder {
       CREATE INDEX IF NOT EXISTS idx_requests_trace_id ON requests(trace_id);
       CREATE INDEX IF NOT EXISTS idx_requests_path ON requests(path);
       CREATE INDEX IF NOT EXISTS idx_responses_request_id ON responses(request_id);
+      -- A deleted request takes its trace along; without this, SQLite reads
+      -- every stored trace to find it.
+      CREATE INDEX IF NOT EXISTS idx_traces_request_id ON traces(request_id);
     `);
   }
 
@@ -321,8 +337,8 @@ export class RequestRecorder {
       cookies ? JSON.stringify(cookies) : null,
     );
 
-    // Cleanup old entries if needed
-    this.cleanup();
+    if (this.untilCleanup > 0) this.untilCleanup--;
+    else this.cleanup();
 
     return request;
   }
@@ -387,7 +403,9 @@ export class RequestRecorder {
   }
 
   /**
-   * Record (or replace) the OpenTelemetry trace for a trace id.
+   * Record (or replace) the OpenTelemetry trace for a trace id. Nothing is
+   * stored when its request is not, or is no longer: it would never be
+   * shown, nor deleted.
    *
    * @param traceId - Trace id; an existing row with the same id is replaced.
    * @param trace - Complete trace (root span plus children).
@@ -399,15 +417,16 @@ export class RequestRecorder {
 
     const stmt = this.db.prepare(`
       INSERT OR REPLACE INTO traces (trace_id, request_id, data, timestamp)
-      VALUES (?, COALESCE(?, (SELECT id FROM requests WHERE trace_id = ?)), ?, ?)
+      SELECT ?, id, ?, ? FROM requests
+      WHERE id = COALESCE(?, (SELECT id FROM requests WHERE trace_id = ?))
     `);
 
     stmt.run(
       traceId,
-      requestId || null,
-      traceId,
       JSON.stringify(trace),
       Date.now(),
+      requestId || null,
+      traceId,
     );
   }
 
@@ -692,9 +711,17 @@ export class RequestRecorder {
     this.db.exec("DELETE FROM requests");
   }
 
-  /** Cleanup old entries if exceeding max */
+  /**
+   * Cleanup old entries if exceeding max. Up to {@link CLEANUP_INTERVAL}
+   * requests, or a twentieth of the limit when that is less, are recorded
+   * between two runs, so at most that many are stored beyond the limit.
+   */
   private cleanup(): void {
     if (!this.db) return;
+    this.untilCleanup = Math.min(
+      CLEANUP_INTERVAL,
+      Math.floor(this.maxExchanges / 20),
+    );
 
     const countStmt = this.db.prepare("SELECT COUNT(*) as count FROM requests");
     const row = countStmt.get() as SqliteCountRow;
@@ -734,10 +761,11 @@ export class RequestRecorder {
    *
    * New exchanges are redacted before they reach the recorder; this
    * covers the ones written by a version that did not redact, or redacted
-   * less. Values in headers, cookies, queries and JSON bodies are replaced
+   * less. Values in headers, cookies, queries, JSON bodies and forms are replaced
    * in place, stored traces lose the attributes that are not kept any more,
-   * then the database is compacted so the previous values do not linger in the write-ahead log or in
-   * freed pages. Safe to call on every start: once everything is
+   * then the database is compacted so the previous values do not linger in
+   * the write-ahead log or in freed pages; that also happens once for a
+   * database of an earlier version. Safe to call on every start: once everything is
    * redacted it changes nothing.
    *
    * @returns The number of request, response and trace rows rewritten.
@@ -757,11 +785,15 @@ export class RequestRecorder {
 
     let rewritten = 0;
 
-    // A stored body is JSON text; one that is not an object or array
-    // comes back from `redactBody` unchanged.
-    const cleanBody = (json: string | null): string | null => {
+    // A stored body is JSON text, a string when it was not JSON.
+    const cleanBody = (
+      json: string | null,
+      headers: Record<string, unknown> | undefined,
+    ): string | null => {
       const body = parse<unknown>(json);
-      return body === undefined ? json : JSON.stringify(redactBody(body));
+      return body === undefined
+        ? json
+        : JSON.stringify(redactTypedBody(body, headers));
     };
 
     const requests = db
@@ -786,7 +818,7 @@ export class RequestRecorder {
       const nextCookies = cookies
         ? JSON.stringify(redactCookies(cookies))
         : row.cookies;
-      const nextBody = cleanBody(row.body);
+      const nextBody = cleanBody(row.body, headers);
       const nextUrl = redactUrl(row.url);
       const query = parse<Record<string, unknown>>(row.query);
       const nextQuery = query ? JSON.stringify(redactQuery(query)) : row.query;
@@ -820,7 +852,7 @@ export class RequestRecorder {
       const nextHeaders = headers
         ? JSON.stringify(redactHeaders(headers))
         : row.headers;
-      const nextBody = cleanBody(row.body);
+      const nextBody = cleanBody(row.body, headers);
       if (nextHeaders !== row.headers || nextBody !== row.body) {
         updateResponse.run(nextHeaders, nextBody, row.id);
         rewritten++;
@@ -842,10 +874,14 @@ export class RequestRecorder {
       }
     }
 
-    if (rewritten > 0) {
+    const { user_version: compacted } = db
+      .prepare("PRAGMA user_version")
+      .get() as { user_version: number };
+    if (rewritten > 0 || compacted < COMPACTED) {
       try {
         db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
         db.exec("VACUUM");
+        db.exec(`PRAGMA user_version = ${COMPACTED}`);
         db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
       } catch {
         // Compaction is best-effort; the rows themselves are already clean.

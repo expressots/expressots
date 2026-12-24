@@ -27,6 +27,9 @@ await bootstrap(App); // App extends AppExpress
 - Providers: `@provide(ClassName)` class decorator; constructor injection via `@inject`.
 - Modules: `CreateModule([Controller])`; app container wires modules.
 - Config: `expressots.config.ts` typed by `ExpressoConfig` from `@expressots/shared`.
+- No `.env` file (container): `bootstrap(App, { envFileConfig: { required: ["DATABASE_URL"],
+  validateFile: false } })` starts when `process.env` has a value for every `required`
+  variable; without `validateFile: false` a missing `.env.{environment}` stops the start.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,
@@ -72,7 +75,8 @@ every environment, until fixed or marked as meant.
 | Code | What happened | Fix |
 | --- | --- | --- |
 | EXP1001 | A class asked the container for a dependency nothing provides | Put `@provide(X)` on the class, or bind it in a module, and make sure its file is imported before the application starts |
-| EXP1002 | The container cannot tell what to inject into a constructor parameter, or a class or its base class has no decorator | Add `@inject(X)` to the parameter. For a class, follow the `Fix:` line: `@injectable()` on your own, a field instead of `extends` for one from a library |
+| EXP1002 | The container cannot tell what to inject into a constructor parameter, a class or its base class has no decorator, or a class takes fewer arguments than its base class. As a warning: a parameter without `@inject()` is `undefined`, and 5.0 will refuse it | Add `@inject(X)` to the parameter. For a class, follow the `Fix:` line: `@injectable()` on your own, a field instead of `extends` for one from a library. In a base class, `@unmanaged()` on each parameter that `super()` fills |
+| EXP1013 | A class asked for one dependency, and two or more bindings match. `Why:` lists them | Remove all but one: a class with `@provide()` needs no `bind()` too. Or give each a name, `bind(X).to(A).whenTargetNamed("a")`, and ask with `@inject(X) @named("a")` |
 | EXP2001 | `@body()` is `undefined` although the request carried a body | Call `this.Middleware.parse()` in `configureServices()`, or add a parser for the content type |
 | EXP2002 | A handler threw an error nothing caught. With no error handler registered, the response is a problem document outside production and Express's HTML page in production | Fix the error named in the response's `detail`, and call `this.Middleware.setErrorHandler({ problemJson: true })` so every environment answers the same way |
 | EXP2003 | No route matches the request's method and path | Check the path, the method and the global prefix. Outside production the response lists close matches in `suggestions` |

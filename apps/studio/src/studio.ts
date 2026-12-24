@@ -204,7 +204,17 @@ export class Studio {
       enableProfiling: true,
     });
 
-    await this.agent.start();
+    try {
+      await this.agent.start();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+      // The agent names the setting of an application; here it is an option.
+      throw new Error(
+        `Port ${this.config.agentPort} is taken, probably by the Studio agent of an application. ` +
+          "Leave out --standalone to connect to that one, or choose a free port with --agent-port.",
+        { cause: error },
+      );
+    }
   }
 
   /** Start the UI server */

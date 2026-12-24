@@ -20,21 +20,17 @@
  * Run with: npm run example:full-di-api
  */
 
-import {
-    createMicroAPI,
-    type ICreateMicroAPI,
-} from "@expressots/adapter-express";
-import { Logger } from "@expressots/core";
+import { createMicroAPI } from "@expressots/adapter-express";
+import { injectable, Logger } from "@expressots/core";
 
-const microAPI: ICreateMicroAPI = createMicroAPI({
-    showBanner: true,
-});
+const microAPI = createMicroAPI();
 
 microAPI.setGlobalRoutePrefix("/api/v1");
 
 const container = microAPI.Container;
 const logger = new Logger().withContext("FullDiApi");
 
+@injectable()
 class UserRepository {
     private users = [
         { id: "1", name: "Alice", email: "alice@example.com" },
@@ -62,7 +58,7 @@ const app = microAPI.build();
 
 app.Middleware.parse();
 
-app.Middleware.addMiddleware((req, _res, next) => {
+app.Middleware.add((req, _res, next) => {
     logger.info(`${req.method} ${req.url}`);
     next();
 });
@@ -81,7 +77,7 @@ app.Route.get("/users", (_req, res) => {
 
 app.Route.get("/users/:id", (req, res) => {
     const repo = container.get(UserRepository);
-    const user = repo.findById(req.params.id);
+    const user = repo.findById(String(req.params.id));
 
     if (!user) {
         res.status(404).json({ error: "User not found" });
