@@ -262,7 +262,6 @@ function controllerTest(
   outputDir: string,
 ): string {
   return `import { createTestApp, type TestAppResult } from "@expressots/core/testing";
-import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { App } from "../${outputDir}/app";
 
 ${TEST_PREFIX}
