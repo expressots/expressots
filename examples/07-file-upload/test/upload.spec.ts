@@ -88,6 +88,7 @@ describe("Upload API", () => {
             method: "POST",
             body: form,
         });
-        return { status: response.status, body: await response.json() };
+        const body = (await response.json()) as Record<string, string>;
+        return { status: response.status, body };
     }
 });
