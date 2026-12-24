@@ -1,0 +1,37 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+/* eslint-disable @typescript-eslint/no-explicit-any */
+require("reflect-metadata");
+const inversify_js_1 = require("../../inversify.js");
+const constants_js_1 = require("../constants.js");
+function provide(serviceIdentifier, force) {
+    return function (target) {
+        const isAlreadyDecorated = Reflect.hasOwnMetadata(inversify_js_1.METADATA_KEY.PARAM_TYPES, target);
+        const redecorateWithInject = force === true;
+        if (redecorateWithInject === true && isAlreadyDecorated === false) {
+            (0, inversify_js_1.decorate)((0, inversify_js_1.injectable)(), target);
+        }
+        else if (redecorateWithInject === true && isAlreadyDecorated === true) {
+            // Do nothing
+        }
+        else {
+            try {
+                (0, inversify_js_1.decorate)((0, inversify_js_1.injectable)(), target);
+            }
+            catch (e) {
+                throw new Error("Cannot apply @provide decorator multiple times but is has been used " +
+                    `multiple times in ${target.name} ` +
+                    "Please use @provide(ID, true) if you are trying to declare multiple bindings!");
+            }
+        }
+        const currentMetadata = {
+            constraint: (bind, bindTarget) => bind(serviceIdentifier).to(bindTarget),
+            implementationType: target,
+        };
+        const previousMetadata = Reflect.getMetadata(constants_js_1.METADATA_KEY.provide, Reflect) || [];
+        const newMetadata = [currentMetadata, ...previousMetadata];
+        Reflect.defineMetadata(constants_js_1.METADATA_KEY.provide, newMetadata, Reflect);
+        return target;
+    };
+}
+exports.default = provide;

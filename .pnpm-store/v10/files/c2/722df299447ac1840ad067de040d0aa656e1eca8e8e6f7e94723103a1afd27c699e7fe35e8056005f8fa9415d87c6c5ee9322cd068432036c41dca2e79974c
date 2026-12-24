@@ -1,0 +1,34 @@
+import { IContentFormatter, CsvFormatOptions } from "../../interfaces/content-negotiation.interface.js";
+/**
+ * CSV formatter for content negotiation.
+ * Formats data as CSV with configurable options.
+ */
+export declare class CsvFormatter implements IContentFormatter {
+    private options;
+    constructor(options?: CsvFormatOptions);
+    canFormat(contentType: string): boolean;
+    format<T>(data: T): string;
+    getContentType(): string;
+    getSupportedTypes(): Array<string>;
+    getPriority(): number;
+    /**
+     * Formats an array of objects as CSV.
+     */
+    private formatArray;
+    /**
+     * Extracts field names from an object.
+     */
+    private extractFields;
+    /**
+     * Gets a field value from an object.
+     */
+    private getFieldValue;
+    /**
+     * Formats a row of values as CSV.
+     */
+    private formatRow;
+    /**
+     * Escapes a CSV value.
+     */
+    private escapeCsvValue;
+}

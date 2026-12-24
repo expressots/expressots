@@ -1,0 +1,80 @@
+{
+  "name": "@opentelemetry/instrumentation-redis",
+  "version": "0.75.0",
+  "description": "OpenTelemetry instrumentation for `redis` database client for Redis",
+  "main": "./dist/index.cjs",
+  "types": "./dist/index.d.cts",
+  "exports": {
+    ".": {
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      },
+      "default": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/open-telemetry/opentelemetry-js-contrib.git",
+    "directory": "packages/instrumentation-redis"
+  },
+  "scripts": {
+    "clean": "rimraf dist build",
+    "compile": "tsdown",
+    "compile:with-dependencies": "nx run-many -t compile -p @opentelemetry/instrumentation-redis",
+    "lint:readme": "node ../../scripts/lint-readme.js",
+    "prepublishOnly": "npm run compile",
+    "tdd": "npm test -- --watch --watch-files \"**/*.ts\"",
+    "test-v2-v3": "nyc --no-clean mocha --require '@opentelemetry/contrib-test-utils' 'test/v2-v3/*.test.ts'",
+    "test": "nyc --no-clean mocha --require '@opentelemetry/contrib-test-utils' 'test/v4-v5/*.test.ts' 'test/*.test.ts'",
+    "test:debug": "cross-env RUN_REDIS_TESTS=true mocha --inspect-brk --no-timeouts 'test/**/*.test.ts'",
+    "test:with-services-env": "cross-env NODE_OPTIONS='-r dotenv/config' DOTENV_CONFIG_PATH=../../test/test-services.env npm test",
+    "test-all-versions": "tav",
+    "test-all-versions:with-services-env": "cross-env NODE_OPTIONS='-r dotenv/config' DOTENV_CONFIG_PATH=../../test/test-services.env npm run test-all-versions",
+    "test-services:ls": "echo redis",
+    "test-services:start": "cd ../.. && npm run test-services:start redis",
+    "test-services:stop": "cd ../.. && npm run test-services:stop redis",
+    "version:update": "node ../../scripts/version-update.js"
+  },
+  "keywords": [
+    "instrumentation",
+    "nodejs",
+    "opentelemetry",
+    "profiling",
+    "redis",
+    "tracing"
+  ],
+  "author": "OpenTelemetry Authors",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "files": [
+    "README.md",
+    "LICENSE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@opentelemetry/api": "^1.10.0"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/context-async-hooks": "^3.0.0",
+    "@opentelemetry/contrib-test-utils": "^0.74.0",
+    "@opentelemetry/core": "^3.0.0",
+    "redis": "^5.6.0"
+  },
+  "dependencies": {
+    "@opentelemetry/instrumentation": "^0.303.0",
+    "@opentelemetry/redis-common": "^0.39.0",
+    "@opentelemetry/semantic-conventions": "^1.27.0"
+  },
+  "homepage": "https://github.com/open-telemetry/opentelemetry-js-contrib/tree/main/packages/instrumentation-redis#readme",
+  "gitHead": "9d8032a2f65aef1b9fb8150ca3e8f62d394aa0ee"
+}

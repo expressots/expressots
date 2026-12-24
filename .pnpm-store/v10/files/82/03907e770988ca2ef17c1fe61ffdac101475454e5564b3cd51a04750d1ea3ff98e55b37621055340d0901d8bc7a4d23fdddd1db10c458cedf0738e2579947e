@@ -1,0 +1,17 @@
+import { id } from "../utils/id.js";
+export class ContainerModule {
+    id;
+    registry;
+    constructor(registry) {
+        this.id = id();
+        this.registry = registry;
+    }
+}
+export class AsyncContainerModule {
+    id;
+    registry;
+    constructor(registry) {
+        this.id = id();
+        this.registry = registry;
+    }
+}

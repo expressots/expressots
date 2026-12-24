@@ -1,0 +1,17 @@
+/**
+ * Metadata keys for interceptor decorators
+ */
+export declare const INTERCEPTOR_METADATA_KEY: {
+    /**
+     * Key for @Interceptor() decorator metadata
+     */
+    readonly interceptor: "expressots:interceptor";
+    /**
+     * Key for controller-level interceptors via @UseInterceptors()
+     */
+    readonly controllerInterceptors: "expressots:controller_interceptors";
+    /**
+     * Key for method-level interceptors via @UseInterceptors()
+     */
+    readonly methodInterceptors: "expressots:method_interceptors";
+};

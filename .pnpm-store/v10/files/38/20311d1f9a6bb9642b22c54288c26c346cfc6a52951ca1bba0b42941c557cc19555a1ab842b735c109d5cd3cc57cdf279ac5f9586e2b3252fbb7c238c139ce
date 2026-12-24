@@ -1,0 +1,139 @@
+/**
+ * LazyLoadMetrics Implementation
+ *
+ * Usage analytics and recommendations for lazy loading optimization.
+ *
+ * @module lazy-loading
+ */
+import { ILazyLoadMetrics, ModuleRecommendation, ApplyRecommendationsOptions } from "./lazy.interfaces.js";
+import { LazyModuleLoader } from "./lazy-module-loader.js";
+/**
+ * Usage analytics and recommendations for lazy loading.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept lazy-loading
+ *
+ * Framework tracks module load times and provides actionable
+ * recommendations based on actual usage patterns.
+ *
+ * @example
+ * ```typescript
+ * const metrics = container.get(LazyLoadMetrics);
+ *
+ * // Get recommendations for all modules
+ * const recommendations = metrics.getRecommendations();
+ * console.log(recommendations);
+ *
+ * // Apply recommendations automatically
+ * await metrics.applyRecommendations({
+ *   autoOptimize: true,
+ *   maxStartupTime: 1000 // Max 1s startup
+ * });
+ *
+ * // Export metrics for analysis
+ * const json = metrics.export();
+ * ```
+ *
+ * @public API
+ */
+export declare class LazyLoadMetrics implements ILazyLoadMetrics {
+    private readonly loader;
+    private readonly startupTime;
+    private readonly accessRecords;
+    private readonly loadTimes;
+    private startupTimeSaved;
+    constructor(loader: LazyModuleLoader);
+    /**
+     * Record a module access event.
+     *
+     * @param moduleName - Name of the accessed module
+     *
+     * @internal Called automatically by the framework
+     */
+    recordAccess(moduleName: string): void;
+    /**
+     * Record module load time.
+     *
+     * @param moduleName - Name of the module
+     * @param timeMs - Time taken to load (ms)
+     *
+     * @internal Called automatically by the framework
+     */
+    recordLoadTime(moduleName: string, timeMs: number): void;
+    /**
+     * Get recommendations for all modules.
+     *
+     * @returns Object mapping module names to recommendations
+     *
+     * @example
+     * ```typescript
+     * const recommendations = metrics.getRecommendations();
+     * // {
+     * //   "AdminModule": {
+     * //     currentStrategy: "lazy",
+     * //     loadTime: "234ms",
+     * //     suggestion: "Keep lazy - rarely accessed early",
+     * //     ...
+     * //   }
+     * // }
+     * ```
+     */
+    getRecommendations(): Record<string, ModuleRecommendation>;
+    /**
+     * Get recommendation for a specific module.
+     *
+     * @param moduleName - Name of the module
+     * @returns Recommendation or undefined if module not found
+     */
+    getRecommendation(moduleName: string): ModuleRecommendation | undefined;
+    /**
+     * Apply recommendations.
+     *
+     * @param options - Options for applying recommendations
+     *
+     * @example
+     * ```typescript
+     * await metrics.applyRecommendations({
+     *   autoOptimize: true,
+     *   maxStartupTime: 1000
+     * });
+     * ```
+     */
+    applyRecommendations(options: ApplyRecommendationsOptions): Promise<void>;
+    /**
+     * Get total startup time saved by lazy loading.
+     *
+     * @returns Time saved in milliseconds
+     */
+    getStartupTimeSaved(): number;
+    /**
+     * Reset all metrics.
+     */
+    reset(): void;
+    /**
+     * Export metrics as JSON.
+     *
+     * @returns JSON string of all metrics
+     */
+    export(): string;
+    /**
+     * Calculate metrics for each module.
+     * @private
+     */
+    private calculateModuleMetrics;
+    /**
+     * Generate recommendation for a module.
+     * @private
+     */
+    private generateRecommendation;
+}
+/**
+ * Create a new LazyLoadMetrics instance.
+ *
+ * @param loader - The LazyModuleLoader to use
+ * @returns LazyLoadMetrics instance
+ *
+ * @public API
+ */
+export declare function createLazyLoadMetrics(loader: LazyModuleLoader): LazyLoadMetrics;

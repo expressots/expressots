@@ -1,0 +1,68 @@
+/**
+ * Class-Validator Adapter
+ * @module @expressots/core/validation
+ *
+ * Adapter for class-validator library - wraps existing ValidateDTO logic
+ */
+import { IValidationAdapter, ValidationOptions, ValidationResult } from "../validation.interface.js";
+/**
+ * Validation adapter for class-validator library
+ *
+ * Uses the existing packageResolver pattern to optionally load
+ * class-validator and class-transformer packages.
+ *
+ * @example
+ * ```typescript
+ * // Register the adapter
+ * validationRegistry.register(new ClassValidatorAdapter());
+ *
+ * // Use with a decorated DTO class
+ * class CreateUserDTO {
+ *     @IsEmail()
+ *     email: string;
+ *
+ *     @MinLength(2)
+ *     name: string;
+ * }
+ *
+ * const result = await adapter.validate(data, CreateUserDTO);
+ * ```
+ */
+export declare class ClassValidatorAdapter implements IValidationAdapter<NewableFunction> {
+    readonly name = "class-validator";
+    readonly priority = 100;
+    private classValidator;
+    private classTransformer;
+    private packagesLoaded;
+    /**
+     * Check if this adapter can handle the given schema
+     * Class-validator works with class constructors that have validation decorators
+     */
+    canHandle(schema: unknown): boolean;
+    /**
+     * Validate data against a class-validator decorated class
+     */
+    validate(data: unknown, schema: NewableFunction, options?: ValidationOptions): Promise<ValidationResult>;
+    /**
+     * Transform data without validation
+     */
+    transform(data: unknown, schema: NewableFunction): Promise<unknown>;
+    /**
+     * Map class-validator errors to our ValidationFieldError format
+     */
+    private mapErrors;
+    /**
+     * Get helpful information (example and hint) based on the error type
+     */
+    private getHelpfulInfo;
+    /**
+     * Ensure class-validator and class-transformer packages are loaded
+     */
+    private ensurePackagesLoaded;
+    /**
+     * Try to get the class-validator metadata storage
+     */
+    private getMetadataStorage;
+}
+type NewableFunction = new (...args: Array<unknown>) => unknown;
+export {};

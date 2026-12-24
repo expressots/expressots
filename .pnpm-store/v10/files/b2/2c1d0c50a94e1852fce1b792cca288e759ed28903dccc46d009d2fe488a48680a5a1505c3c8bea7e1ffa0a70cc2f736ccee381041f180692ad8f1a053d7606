@@ -1,0 +1,26 @@
+import { Logger } from "../provider/logger/logger.provider.js";
+import type { IGuard, GuardClass, GuardContext } from "./guard.interface.js";
+import { GuardResult } from "./guard.interface.js";
+import { GuardRegistry } from "./guard-registry.js";
+import type { IGuardCache } from "./services/guard-cache.interface.js";
+/**
+ * Executor for running guards in priority order with caching support
+ */
+export declare class GuardExecutor {
+    private registry;
+    private cache;
+    private logger;
+    constructor(registry: GuardRegistry, cache: IGuardCache, logger: Logger);
+    /**
+     * Execute guards in priority order with caching support
+     * @param guards - Array of guard classes or instances
+     * @param context - Guard context with request, principal, container, and scope
+     * @returns GuardResult indicating if access is allowed
+     */
+    execute(guards: Array<GuardClass | IGuard>, context: GuardContext): Promise<GuardResult>;
+    /**
+     * Generate default cache key for guard
+     * @private
+     */
+    private defaultCacheKey;
+}

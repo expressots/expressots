@@ -1,0 +1,1 @@
+{"version":3,"file":"types.d.cts","names":["Context","OtelContext"],"sources":["../src/types.d.ts"],"mappings":";;;YAGY,eAAe,MAAM,MAAM;EACnC;EACA,SAASA;;YAED,gBAAgB,MAAM,MAAM;EACpC,MAAM;EACN;;YAEQ,yBAAyB,YAAY,SAASA,cAAYC;iBACrD,uCAAuC;EACpD,cAAc;EACd,eAAe;EACf,wBAAwB;EACxB;EACA;EACA"}

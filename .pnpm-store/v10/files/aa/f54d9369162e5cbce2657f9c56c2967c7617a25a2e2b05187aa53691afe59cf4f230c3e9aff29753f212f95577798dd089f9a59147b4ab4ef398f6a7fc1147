@@ -1,0 +1,71 @@
+/**
+ * Zero-Config Test Application Setup
+ *
+ * @module testing
+ *
+ * Creates a fully functional test application with DI container,
+ * fluent request builder, and automatic cleanup.
+ *
+ * @example
+ * ```typescript
+ * describe("UserController", () => {
+ *   const { app, container, request } = await createTestApp(App);
+ *
+ *   test("GET /users returns user list", async () => {
+ *     const response = await request.get("/users");
+ *     expect(response.status).toBe(200);
+ *   });
+ * });
+ * ```
+ */
+import { IWebServer, IWebServerConstructor } from "@expressots/shared";
+import { CreateTestAppOptions, TestAppResult } from "./testing.interfaces.js";
+/**
+ * Create a fully functional test application with zero configuration.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept testing
+ *
+ * This function provides:
+ * - One-line test app creation
+ * - Full DI container access
+ * - Fluent HTTP request builder
+ * - Automatic cleanup
+ *
+ * @param AppClass - The application class to test
+ * @param options - Optional configuration
+ * @returns Test app result with app, container, and request builder
+ *
+ * @example
+ * ```typescript
+ * // Simplest usage - zero config
+ * const { app, container, request } = await createTestApp(App);
+ *
+ * // With mock providers
+ * const { app, request } = await createTestApp(App, {
+ *   mockProviders: [
+ *     { provide: UserService, useValue: mockUserService }
+ *   ]
+ * });
+ *
+ * // With custom environment
+ * const { app, request } = await createTestApp(App, {
+ *   env: {
+ *     DATABASE_URL: "memory://test",
+ *     JWT_SECRET: "test-secret"
+ *   }
+ * });
+ * ```
+ */
+export declare function createTestApp<T extends IWebServer>(AppClass: IWebServerConstructor<T>, options?: CreateTestAppOptions): Promise<TestAppResult>;
+/**
+ * Cleanup all active test apps.
+ * Useful for cleanup in test teardown.
+ */
+export declare function cleanupAllTestApps(): Promise<void>;
+/**
+ * Get the count of active test apps.
+ * Useful for debugging test cleanup issues.
+ */
+export declare function getActiveTestAppCount(): number;

@@ -1,0 +1,3 @@
+import { KafkaJsInstrumentation } from "./instrumentation.mjs";
+import { KafkaConsumerCustomAttributeFunction, KafkaJsInstrumentationConfig, KafkaProducerCustomAttributeFunction, KafkajsMessage, MessageInfo } from "./types.mjs";
+export { type KafkaConsumerCustomAttributeFunction, KafkaJsInstrumentation, type KafkaJsInstrumentationConfig, type KafkaProducerCustomAttributeFunction, type KafkajsMessage, type MessageInfo };

@@ -1,0 +1,64 @@
+"use strict";
+/**
+ * Interceptor module - AOP (Aspect-Oriented Programming) for ExpressoTS
+ *
+ * @module interceptor
+ *
+ * Interceptors provide a powerful way to handle cross-cutting concerns like:
+ * - Logging
+ * - Caching
+ * - Response transformation
+ * - Performance tracking
+ * - Error handling
+ *
+ * @example
+ * ```typescript
+ * // Create a custom interceptor
+ * @Interceptor({ priority: 10 })
+ * @provide(MyInterceptor)
+ * export class MyInterceptor implements IInterceptor {
+ *   async intercept(context: ExecutionContext, next: CallHandler) {
+ *     console.log('Before...');
+ *     const result = await next.handle();
+ *     console.log('After...');
+ *     return result;
+ *   }
+ * }
+ *
+ * // Apply to a route
+ * @Get("/data")
+ * @UseInterceptors(MyInterceptor)
+ * getData() {}
+ * ```
+ */
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __exportStar = (this && this.__exportStar) || function(m, exports) {
+    for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+// Core interfaces and types
+__exportStar(require("./interceptor.interface.js"), exports);
+__exportStar(require("./interceptor-constants.js"), exports);
+// Decorators
+__exportStar(require("./interceptor-decorators.js"), exports);
+// Registry and Executor
+__exportStar(require("./interceptor-registry.js"), exports);
+__exportStar(require("./interceptor-executor.js"), exports);
+// Conditional interceptors
+__exportStar(require("./conditional-interceptor.js"), exports);
+// Composition utilities
+__exportStar(require("./interceptor-composition.js"), exports);
+// Execution context
+__exportStar(require("./execution-context.js"), exports);
+// Built-in interceptors
+__exportStar(require("./interceptors/index.js"), exports);

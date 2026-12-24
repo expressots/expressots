@@ -1,0 +1,7 @@
+"use strict";
+/**
+ * Content negotiation interfaces and types for ExpressoTS.
+ * Provides type-safe content negotiation with support for multiple formats,
+ * quality values, and custom formatters.
+ */
+Object.defineProperty(exports, "__esModule", { value: true });

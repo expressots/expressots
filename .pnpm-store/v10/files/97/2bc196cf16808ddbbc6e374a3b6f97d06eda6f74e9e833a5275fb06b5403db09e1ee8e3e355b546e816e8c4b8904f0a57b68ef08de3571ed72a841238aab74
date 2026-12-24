@@ -1,0 +1,144 @@
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.BaseExceptionFilter = void 0;
+const inversify_js_1 = require("../di/inversify.js");
+const logger_provider_js_1 = require("../provider/logger/logger.provider.js");
+const report_js_1 = require("./report.js");
+const logger_suggestions_js_1 = require("../provider/logger/logger.suggestions.js");
+/**
+ * Base exception filter with common functionality.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept exception-filter-base
+ * @difficulty intermediate
+ *
+ * @summary Quick Start
+ * Extend this class to create custom exception filters.
+ *
+ * @example
+ * ```typescript
+ * @Catch(MyCustomError)
+ * export class MyCustomErrorFilter extends BaseExceptionFilter {
+ *   catch(exception: MyCustomError, context: ExceptionContext): void {
+ *     this.logError(exception, context);
+ *     this.sendErrorResponse(context, 400, { message: exception.message });
+ *   }
+ * }
+ * ```
+ *
+ * **Provided Helpers:**
+ * - `logError()` - Logs error with context
+ * - `sendErrorResponse()` - Sends HTTP error response
+ * - Injected `logger` and `report` services
+ *
+ * @layer internal
+ * @audience framework-developers
+ *
+ * **Internal Architecture**
+ *
+ * BaseExceptionFilter provides:
+ * - Logger injection for error logging
+ * - Report injection for error reporting
+ * - Helper methods for common operations
+ * - Error suggestions integration
+ *
+ * **Design Decisions**
+ * - Abstract class (must implement `catch()`)
+ * - Dependency injection for logger/report
+ * - Helper methods reduce boilerplate
+ * - Integrates with logger suggestions system
+ *
+ * @see {@link Catch} for registering filters
+ * @see {@link IExceptionFilter} for interface definition
+ *
+ * @public API
+ */
+let BaseExceptionFilter = class BaseExceptionFilter {
+    /**
+     * Sends an error response.
+     *
+     * Error bodies follow RFC 7807 (Problem Details), so the response is
+     * tagged with the `application/problem+json` media type. A filter can
+     * override this by setting its own Content-Type before calling this
+     * helper, since an explicitly set type is preserved.
+     *
+     * @param context - The exception context
+     * @param statusCode - HTTP status code
+     * @param body - Response body
+     */
+    sendErrorResponse(context, statusCode, body) {
+        if (!context.response.headersSent) {
+            if (!context.response.get?.("Content-Type")) {
+                context.response.type?.("application/problem+json");
+            }
+            context.response.status(statusCode).json(body);
+        }
+    }
+    /**
+     * Logs the error
+     * @param exception - The exception
+     * @param context - The exception context
+     */
+    logError(exception, context) {
+        const controllerName = context.controller?.name || "unknown";
+        const handlerName = context.handler || "unknown";
+        const service = context.controller?.name || "exception-filter";
+        this.logger?.error(`Exception in ${controllerName}.${handlerName}: ${exception.message}`, service);
+        // Only log stack trace if showStackTrace is explicitly enabled
+        if (context.showStackTrace === true && exception.stack) {
+            this.logger?.error(exception.stack, service);
+        }
+        // Show error suggestions if enabled
+        // Get config from logger if available, otherwise use default
+        let suggestionsConfig = (0, logger_suggestions_js_1.getDefaultSuggestionsConfig)();
+        if (this.logger) {
+            try {
+                const loggerConfig = this.logger.getConfig?.();
+                if (loggerConfig?.suggestions) {
+                    suggestionsConfig = {
+                        ...suggestionsConfig,
+                        ...loggerConfig.suggestions,
+                    };
+                }
+            }
+            catch {
+                // If getConfig fails, use default config
+            }
+        }
+        if (suggestionsConfig.enabled) {
+            const hints = (0, logger_suggestions_js_1.getErrorHints)(exception, {
+                path: context.request.path,
+                method: context.method,
+                statusCode: exception instanceof Error && "statusCode" in exception
+                    ? exception.statusCode
+                    : undefined,
+            }, suggestionsConfig);
+            if (hints.length > 0) {
+                const suggestionsText = (0, logger_suggestions_js_1.formatSuggestions)(hints);
+                this.logger?.info(suggestionsText, service);
+            }
+        }
+    }
+};
+exports.BaseExceptionFilter = BaseExceptionFilter;
+__decorate([
+    (0, inversify_js_1.inject)(logger_provider_js_1.Logger),
+    __metadata("design:type", logger_provider_js_1.Logger)
+], BaseExceptionFilter.prototype, "logger", void 0);
+__decorate([
+    (0, inversify_js_1.inject)(report_js_1.Report),
+    __metadata("design:type", report_js_1.Report)
+], BaseExceptionFilter.prototype, "report", void 0);
+exports.BaseExceptionFilter = BaseExceptionFilter = __decorate([
+    (0, inversify_js_1.injectable)()
+], BaseExceptionFilter);

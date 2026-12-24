@@ -1,0 +1,80 @@
+{
+  "name": "@opentelemetry/instrumentation-mongoose",
+  "version": "0.73.0",
+  "description": "OpenTelemetry instrumentation for `mongoose` database object data modeling (ODM) library for MongoDB",
+  "main": "./dist/index.cjs",
+  "types": "./dist/index.d.cts",
+  "exports": {
+    ".": {
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      },
+      "default": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/open-telemetry/opentelemetry-js-contrib.git",
+    "directory": "packages/instrumentation-mongoose"
+  },
+  "scripts": {
+    "clean": "rimraf dist build",
+    "compile": "tsdown",
+    "compile:with-dependencies": "nx run-many -t compile -p @opentelemetry/instrumentation-mongoose",
+    "lint:readme": "node ../../scripts/lint-readme.js",
+    "prepublishOnly": "npm run compile",
+    "tdd": "npm test -- --watch --watch-files \"**/*.ts\"",
+    "test": "npm run test-v7-v9",
+    "test-v5-v6": "nyc mocha --require '@opentelemetry/contrib-test-utils' 'test/mongoose-common.test.ts' 'test/**/mongoose-v5-v6.test.ts'",
+    "test-v7-v9": "nyc mocha --require '@opentelemetry/contrib-test-utils' 'test/mongoose-common.test.ts' 'test/**/mongoose-v7-v9.test.ts'",
+    "test:with-services-env": "cross-env NODE_OPTIONS='-r dotenv/config' DOTENV_CONFIG_PATH=../../test/test-services.env npm test",
+    "test-all-versions": "tav",
+    "test-all-versions:with-services-env": "cross-env NODE_OPTIONS='-r dotenv/config' DOTENV_CONFIG_PATH=../../test/test-services.env npm run test-all-versions",
+    "test-services:ls": "echo mongodb",
+    "test-services:start": "cd ../.. && npm run test-services:start mongodb",
+    "test-services:stop": "cd ../.. && npm run test-services:stop mongodb",
+    "version:update": "node ../../scripts/version-update.js"
+  },
+  "keywords": [
+    "mongodb",
+    "mongoose",
+    "orm",
+    "instrumentation",
+    "nodejs",
+    "opentelemetry",
+    "tracing"
+  ],
+  "author": "OpenTelemetry Authors",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "files": [
+    "README.md",
+    "LICENSE",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@opentelemetry/api": "^1.10.0"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/contrib-test-utils": "^0.74.0",
+    "@opentelemetry/sdk-trace": "^3.0.0",
+    "mongoose": "^9.1.5"
+  },
+  "dependencies": {
+    "@opentelemetry/core": "^3.0.0",
+    "@opentelemetry/instrumentation": "^0.303.0",
+    "@opentelemetry/semantic-conventions": "^1.33.0"
+  },
+  "homepage": "https://github.com/open-telemetry/opentelemetry-js-contrib/tree/main/packages/instrumentation-mongoose#readme",
+  "gitHead": "9d8032a2f65aef1b9fb8150ca3e8f62d394aa0ee"
+}

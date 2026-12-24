@@ -1,0 +1,11 @@
+import { SocketIoInstrumentationConfig } from "./types.mjs";
+import { InstrumentationBase, InstrumentationNodeModuleDefinition } from "@opentelemetry/instrumentation";
+export declare class SocketIoInstrumentation extends InstrumentationBase<SocketIoInstrumentationConfig> {
+  constructor(config?: SocketIoInstrumentationConfig);
+  protected init(): InstrumentationNodeModuleDefinition[];
+  setConfig(config?: SocketIoInstrumentationConfig): void;
+  private _patchOn;
+  private endSpan;
+  private _patchEmit;
+}
+//# sourceMappingURL=socket.io.d.mts.map

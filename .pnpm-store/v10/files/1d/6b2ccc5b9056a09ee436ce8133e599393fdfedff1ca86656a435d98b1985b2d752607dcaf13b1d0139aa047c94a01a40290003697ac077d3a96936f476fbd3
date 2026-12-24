@@ -1,0 +1,66 @@
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.TimeoutInterceptor = void 0;
+const inversify_js_1 = require("../../di/inversify.js");
+const interceptor_decorators_js_1 = require("../interceptor-decorators.js");
+const app_error_js_1 = require("../../error/app-error.js");
+const status_code_js_1 = require("../../error/status-code.js");
+/**
+ * Built-in timeout interceptor to prevent long-running requests.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept timeout-interceptor
+ * @difficulty beginner
+ *
+ * @summary Quick Start
+ * Use TimeoutInterceptor to automatically timeout slow requests.
+ *
+ * @example
+ * ```typescript
+ * @Get("/slow-operation")
+ * @UseInterceptors(new TimeoutInterceptor({ timeout: 5000 }))
+ * slowOperation() {}
+ * ```
+ *
+ * @public API
+ */
+let TimeoutInterceptor = class TimeoutInterceptor {
+    constructor(options) {
+        this.priority = 2;
+        this.timeout = options?.timeout ?? 30000;
+        this.message = options?.message ?? "Request timed out";
+    }
+    async intercept(_context, next) {
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                reject(new app_error_js_1.AppError(this.message, status_code_js_1.StatusCode.RequestTimeout));
+            }, this.timeout);
+            next
+                .handle()
+                .then((result) => {
+                clearTimeout(timer);
+                resolve(result);
+            })
+                .catch((error) => {
+                clearTimeout(timer);
+                reject(error);
+            });
+        });
+    }
+};
+exports.TimeoutInterceptor = TimeoutInterceptor;
+exports.TimeoutInterceptor = TimeoutInterceptor = __decorate([
+    (0, interceptor_decorators_js_1.Interceptor)({ priority: 2 }),
+    (0, inversify_js_1.injectable)(),
+    __metadata("design:paramtypes", [Object])
+], TimeoutInterceptor);

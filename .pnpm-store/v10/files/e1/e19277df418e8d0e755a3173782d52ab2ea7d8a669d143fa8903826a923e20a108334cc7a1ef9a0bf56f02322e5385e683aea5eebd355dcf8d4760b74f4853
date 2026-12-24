@@ -1,0 +1,16 @@
+import { ResourceDetectionConfig } from "./config.cjs";
+import { detectResources } from "./detect-resources.cjs";
+import "./detectors/index.cjs";
+import { Resource } from "./Resource.cjs";
+import { resourceAttributesEnvDetector } from "./detectors/ResourceAttributesEnvDetector.cjs";
+import { envDetector } from "./detectors/EnvDetector.cjs";
+import { serviceNameEnvDetector } from "./detectors/ServiceNameEnvDetector.cjs";
+import { hostDetector } from "./detectors/platform/node/HostDetector.cjs";
+import { osDetector } from "./detectors/platform/node/OSDetector.cjs";
+import { processDetector } from "./detectors/platform/node/ProcessDetector.cjs";
+import { serviceInstanceIdDetector } from "./detectors/platform/node/ServiceInstanceIdDetector.cjs";
+import { defaultServiceName } from "./detectors/platform/node/default-service-name.cjs";
+import { defaultResource, emptyResource, resourceFromAttributes } from "./ResourceImpl.cjs";
+import "./detectors/platform/node/index.cjs";
+import { DetectedResource, DetectedResourceAttributes, MaybePromise, RawResourceAttribute, ResourceDetector } from "./types.cjs";
+export { type DetectedResource, type DetectedResourceAttributes, type MaybePromise, type RawResourceAttribute, type Resource, type ResourceDetectionConfig, type ResourceDetector, defaultResource, defaultServiceName, detectResources, emptyResource, envDetector, hostDetector, osDetector, processDetector, resourceAttributesEnvDetector, resourceFromAttributes, serviceInstanceIdDetector, serviceNameEnvDetector };

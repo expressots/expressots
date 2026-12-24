@@ -1,0 +1,28 @@
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+import { AppError } from "../app-error.js";
+import { BaseExceptionFilter } from "../base-exception-filter.js";
+import { Catch } from "../exception-filter-decorators.js";
+/**
+ * Built-in exception filter for AppError instances.
+ * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [AppErrorFilter] })`.
+ */
+let AppErrorFilter = class AppErrorFilter extends BaseExceptionFilter {
+    catch(exception, context) {
+        this.logError(exception, context);
+        const problemDetails = exception.toProblemDetails();
+        // Set instance to request path if not provided
+        if (!problemDetails.instance) {
+            problemDetails.instance = context.request.path;
+        }
+        this.sendErrorResponse(context, exception.statusCode, problemDetails);
+    }
+};
+AppErrorFilter = __decorate([
+    Catch(AppError)
+], AppErrorFilter);
+export { AppErrorFilter };

@@ -1,0 +1,184 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.MetricsCollector = void 0;
+const logger_metrics_js_1 = require("./logger.metrics.js");
+const constants_js_1 = require("../../di/binding-decorator/constants.js");
+const guard_registry_js_1 = require("../../authorization/guard-registry.js");
+const exception_filter_registry_js_1 = require("../../error/exception-filter-registry.js");
+const interceptor_registry_js_1 = require("../../interceptor/interceptor-registry.js");
+const event_registry_js_1 = require("../../event/event-registry.js");
+const lazy_module_loader_js_1 = require("../../lazy-loading/lazy-module-loader.js");
+const interceptor_constants_js_1 = require("../../interceptor/interceptor-constants.js");
+const event_interfaces_js_1 = require("../../event/event.interfaces.js");
+/**
+ * Collect application metrics from container and metadata.
+ * @public API
+ */
+class MetricsCollector {
+    /**
+     * Collect metrics from the application.
+     * @param container - InversifyJS container
+     * @param options - Collection options
+     * @returns Application metrics and features status
+     */
+    static collect(container, options) {
+        // Count controllers
+        const controllers = options.getControllersFromMetadata();
+        const controllerCount = controllers.length;
+        // Count routes by iterating through controllers
+        let routeCount = 0;
+        try {
+            const controllerInstances = options.getControllersFromContainer();
+            controllerInstances.forEach((controller) => {
+                const constructor = controller
+                    .constructor;
+                const methods = options.getControllerMethodMetadata(constructor);
+                if (methods) {
+                    routeCount += methods.length;
+                }
+            });
+        }
+        catch {
+            // Fallback: estimate routes (assume 4 routes per controller on average)
+            routeCount = controllerCount * 4;
+        }
+        // Count providers from metadata
+        const provideMetadata = Reflect.getMetadata(constants_js_1.METADATA_KEY.provide, Reflect) || [];
+        const providerCount = provideMetadata.length;
+        // Count bootstrap/shutdown providers
+        let bootstrapCount = 0;
+        let shutdownCount = 0;
+        provideMetadata.forEach((metadata) => {
+            const target = metadata.implementationType;
+            if (target?.prototype) {
+                if (typeof target.prototype.bootstrap === "function") {
+                    bootstrapCount++;
+                }
+                if (typeof target.prototype.shutdown === "function") {
+                    shutdownCount++;
+                }
+            }
+        });
+        // Count middleware
+        const middlewareCount = options.getMiddlewareCount();
+        // Count guards (check if GuardRegistry is bound)
+        let guardsCount = 0;
+        try {
+            if (container.isBound(guard_registry_js_1.GuardRegistry)) {
+                // GuardRegistry doesn't expose count, so we check metadata
+                const guardMetadata = Reflect.getMetadata("guard", Reflect) || [];
+                guardsCount = guardMetadata.length;
+            }
+        }
+        catch {
+            // Guards not available
+        }
+        // Count exception filters (check if ExceptionFilterRegistry is bound)
+        let filtersCount = 0;
+        try {
+            if (container.isBound(exception_filter_registry_js_1.ExceptionFilterRegistry)) {
+                // ExceptionFilterRegistry doesn't expose count, so we check metadata
+                const filterMetadata = Reflect.getMetadata("exception-filter", Reflect) || [];
+                filtersCount = filterMetadata.length;
+            }
+        }
+        catch {
+            // Filters not available
+        }
+        // Count interceptors (check metadata and registry)
+        let interceptorsCount = 0;
+        let hasInterceptors = false;
+        try {
+            // Check metadata for registered interceptors
+            const interceptorMetadata = Reflect.getMetadata(interceptor_constants_js_1.INTERCEPTOR_METADATA_KEY.interceptor, Reflect) ||
+                [];
+            interceptorsCount = interceptorMetadata.length;
+            hasInterceptors = interceptorsCount > 0;
+            // Also check if InterceptorRegistry is bound and has interceptors
+            if (!hasInterceptors && container.isBound(interceptor_registry_js_1.InterceptorRegistry)) {
+                const registry = container.get(interceptor_registry_js_1.InterceptorRegistry);
+                const allInterceptors = registry.getAll();
+                interceptorsCount = allInterceptors.length;
+                hasInterceptors = interceptorsCount > 0;
+            }
+        }
+        catch {
+            // Interceptors not available
+        }
+        // Count event handlers (check EventRegistry)
+        let eventHandlersCount = 0;
+        let hasEventSystem = false;
+        try {
+            if (container.isBound(event_registry_js_1.EventRegistry)) {
+                const registry = container.get(event_registry_js_1.EventRegistry);
+                const handlers = registry.getHandlerClasses();
+                eventHandlersCount = handlers.length;
+                hasEventSystem = eventHandlersCount > 0;
+            }
+            else {
+                // Fallback: check metadata for event handlers
+                const provideMetadataForEvents = Reflect.getMetadata(constants_js_1.METADATA_KEY.provide, Reflect) || [];
+                provideMetadataForEvents.forEach((metadata) => {
+                    const target = metadata.implementationType;
+                    if (target) {
+                        const isHandler = Reflect.getMetadata(event_interfaces_js_1.EVENT_METADATA.IS_EVENT_HANDLER, target);
+                        if (isHandler) {
+                            eventHandlersCount++;
+                            hasEventSystem = true;
+                        }
+                    }
+                });
+            }
+        }
+        catch {
+            // Event system not available
+        }
+        // Count lazy modules (check LazyModuleLoader)
+        let lazyModulesCount = 0;
+        let hasLazyLoading = false;
+        try {
+            if (container.isBound(lazy_module_loader_js_1.LazyModuleLoader)) {
+                const loader = container.get(lazy_module_loader_js_1.LazyModuleLoader);
+                const allModules = loader.getAll();
+                lazyModulesCount = allModules.length;
+                hasLazyLoading = lazyModulesCount > 0;
+            }
+        }
+        catch {
+            // Lazy loading not available
+        }
+        // Detect enhanced configuration
+        const hasEnhancedConfiguration = options.hasEnhancedConfiguration?.() ?? false;
+        const metrics = {
+            controllers: controllerCount,
+            providers: providerCount,
+            middleware: middlewareCount,
+            guards: guardsCount,
+            filters: filtersCount,
+            routes: routeCount,
+            bootstrapProviders: bootstrapCount > 0 ? bootstrapCount : undefined,
+            shutdownProviders: shutdownCount > 0 ? shutdownCount : undefined,
+            interceptors: interceptorsCount > 0 ? interceptorsCount : undefined,
+            eventHandlers: eventHandlersCount > 0 ? eventHandlersCount : undefined,
+            lazyModules: lazyModulesCount > 0 ? lazyModulesCount : undefined,
+        };
+        const features = (0, logger_metrics_js_1.detectFeaturesStatus)({
+            hasContentNegotiation: options.hasContentNegotiation(),
+            hasSmartValidation: options.hasSmartValidation(),
+            hasAuthorization: options.hasAuthorization(),
+            hasExceptionFilters: options.hasExceptionFilters(),
+            hasLifecycleHooks: bootstrapCount > 0 || shutdownCount > 0,
+            hasCustomScopes: options.hasCustomScopes?.() ?? false,
+            hasApiVersioning: options.hasApiVersioning?.() ?? false,
+            hasGlobalRoutePrefix: options.hasGlobalRoutePrefix?.() ?? false,
+            hasErrorHandler: options.hasErrorHandler?.() ?? false,
+            hasRequestLogging: options.hasRequestLogging?.() ?? false,
+            hasInterceptors,
+            hasEventSystem,
+            hasLazyLoading,
+            hasEnhancedConfiguration,
+        });
+        return { metrics, features };
+    }
+}
+exports.MetricsCollector = MetricsCollector;

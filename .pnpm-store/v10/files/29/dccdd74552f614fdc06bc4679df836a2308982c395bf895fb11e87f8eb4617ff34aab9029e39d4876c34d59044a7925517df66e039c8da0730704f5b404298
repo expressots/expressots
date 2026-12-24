@@ -1,0 +1,9 @@
+/**
+ * Query Types for ExpressoTS In-Memory Database
+ *
+ * Prisma-inspired type-safe query interfaces that provide
+ * a familiar, intuitive API for database operations.
+ *
+ * @module db-in-memory/query
+ */
+export {};

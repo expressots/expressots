@@ -1,0 +1,29 @@
+import type { IGuard, GuardContext } from "../guard.interface.js";
+import { GuardResult } from "../guard.interface.js";
+/**
+ * Guard that requires resource ownership
+ * Checks if principal owns the resource specified by route parameter
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/documents")
+ * export class DocumentController {
+ *   @Delete("/:id")
+ *   @UseGuards(ResourceOwnerGuard("id"))
+ *   deleteDocument(@param("id") id: string) {
+ *     // Only resource owner can delete
+ *   }
+ * }
+ * ```
+ * Note: Guards are instantiated dynamically by GuardRegistry, not via DI
+ */
+export declare class ResourceOwnerGuard implements IGuard {
+    private resourceIdParam;
+    constructor(resourceIdParam?: string);
+    canActivate(context: GuardContext): Promise<GuardResult>;
+}
+/**
+ * Factory function for convenience
+ * @param paramName - Route parameter name containing resource ID (default: "id")
+ */
+export declare const RequireResourceOwner: (paramName?: string) => ResourceOwnerGuard;

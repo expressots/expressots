@@ -1,0 +1,110 @@
+/**
+ * Helpful Error Formatter
+ * @module @expressots/core/validation
+ *
+ * Formats validation errors with helpful information including
+ * examples, hints, and received values - making debugging easier.
+ */
+import { ValidationFieldError } from "./validation.interface.js";
+/**
+ * Error format options
+ */
+export type ErrorFormat = "helpful" | "simple" | "rfc7807" | "flat";
+/**
+ * Formatted error response structure
+ */
+export interface FormattedErrorResponse {
+    type?: string;
+    title?: string;
+    status: number;
+    message?: string;
+    detail?: string;
+    errors: Array<Record<string, unknown>>;
+    documentation?: string;
+}
+/**
+ * Helpful Error Formatter
+ *
+ * Transforms validation errors into user-friendly formats with
+ * examples, hints, and contextual information.
+ *
+ * @example
+ * ```typescript
+ * const formatter = new HelpfulErrorFormatter();
+ *
+ * // Format errors with helpful information
+ * const response = formatter.format(errors, "helpful");
+ * // Returns:
+ * // {
+ * //   type: "validation-error",
+ * //   title: "Validation Failed",
+ * //   status: 400,
+ * //   errors: [{
+ * //     field: "email",
+ * //     message: "Must be a valid email address",
+ * //     received: "not-an-email",
+ * //     example: "user@example.com",
+ * //     hint: "Check for missing @ symbol"
+ * //   }]
+ * // }
+ * ```
+ */
+export declare class HelpfulErrorFormatter {
+    private documentationBaseUrl?;
+    /**
+     * Set the base URL for documentation links in error responses
+     * @param url - Base URL for API documentation
+     */
+    setDocumentationUrl(url: string): void;
+    /**
+     * Format validation errors into a response object
+     * @param errors - Array of validation errors
+     * @param format - Output format (helpful, simple, rfc7807, flat)
+     * @returns Formatted error response
+     */
+    format(errors: Array<ValidationFieldError>, format?: ErrorFormat): FormattedErrorResponse;
+    /**
+     * Format errors in the "helpful" format with examples and hints
+     */
+    private formatHelpful;
+    /**
+     * Format errors in a simple format (just field and message)
+     */
+    private formatSimple;
+    /**
+     * Format errors according to RFC 7807 (Problem Details for HTTP APIs)
+     */
+    private formatRfc7807;
+    /**
+     * Format errors as a flat object (field -> message)
+     */
+    private formatFlat;
+    /**
+     * Generate a human-readable summary of the errors
+     */
+    private getSummary;
+    /**
+     * Sanitize a value for display in error messages
+     * (hide sensitive data, truncate long strings)
+     */
+    private sanitizeValue;
+    /**
+     * Create a custom error response with the given format
+     * @param errors - Validation errors
+     * @param customizer - Function to customize each error
+     * @returns Customized error response
+     */
+    formatCustom(errors: Array<ValidationFieldError>, customizer: (error: ValidationFieldError) => Record<string, unknown>): FormattedErrorResponse;
+    /**
+     * Group errors by field path
+     * @param errors - Validation errors
+     * @returns Errors grouped by field
+     */
+    groupByField(errors: Array<ValidationFieldError>): Record<string, Array<ValidationFieldError>>;
+    /**
+     * Get the first error for each field
+     * @param errors - Validation errors
+     * @returns First error per field
+     */
+    getFirstErrorPerField(errors: Array<ValidationFieldError>): Array<ValidationFieldError>;
+}

@@ -1,0 +1,106 @@
+import type { CacheConfig } from "../render-config.js";
+/**
+ * Cache Manager
+ *
+ * @description Manages view caching with configurable strategies.
+ * Supports memory caching with TTL and LRU eviction.
+ *
+ * @public API
+ */
+export declare class CacheManager {
+    private cache;
+    private config;
+    private maxSize;
+    constructor(config?: CacheConfig);
+    /**
+     * Get a cached value.
+     *
+     * @param key - Cache key
+     * @returns Cached value or undefined if not found/expired
+     */
+    get<T>(key: string): T | undefined;
+    /**
+     * Set a cached value.
+     *
+     * @param key - Cache key
+     * @param value - Value to cache
+     * @param ttl - Time-to-live in seconds (optional, uses config default)
+     */
+    set<T>(key: string, value: T, ttl?: number): void;
+    /**
+     * Check if a key exists in cache (and is not expired).
+     *
+     * @param key - Cache key
+     * @returns Whether the key exists and is valid
+     */
+    has(key: string): boolean;
+    /**
+     * Delete a cached value.
+     *
+     * @param key - Cache key
+     * @returns Whether the key was deleted
+     */
+    delete(key: string): boolean;
+    /**
+     * Clear all cached values.
+     */
+    clear(): void;
+    /**
+     * Get the number of cached items.
+     *
+     * @returns Cache size
+     */
+    get size(): number;
+    /**
+     * Get cache statistics.
+     *
+     * @returns Cache statistics
+     */
+    getStats(): CacheStats;
+    /**
+     * Remove expired entries.
+     *
+     * @returns Number of entries removed
+     */
+    cleanup(): number;
+    /**
+     * Update the cache configuration.
+     *
+     * @param config - New configuration
+     */
+    updateConfig(config: Partial<CacheConfig>): void;
+    /**
+     * Check if an entry is expired.
+     *
+     * @param entry - Cache entry
+     * @returns Whether the entry is expired
+     */
+    private isExpired;
+    /**
+     * Evict the least recently used entry.
+     */
+    private evictLRU;
+}
+/**
+ * Cache statistics.
+ * @public API
+ */
+export interface CacheStats {
+    /** Current cache size */
+    size: number;
+    /** Maximum cache size */
+    maxSize: number;
+    /** Total cache hits */
+    totalHits: number;
+    /** Number of expired entries */
+    expiredCount: number;
+    /** Whether caching is enabled */
+    enabled: boolean;
+}
+/**
+ * Get the cache manager singleton.
+ *
+ * @param config - Optional configuration
+ * @returns Cache manager instance
+ */
+export declare function getCacheManager(config?: CacheConfig): CacheManager;

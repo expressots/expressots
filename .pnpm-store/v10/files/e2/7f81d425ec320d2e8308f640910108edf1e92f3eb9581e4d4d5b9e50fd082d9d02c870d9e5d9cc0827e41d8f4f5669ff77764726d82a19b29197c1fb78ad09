@@ -1,0 +1,3 @@
+import { interfaces } from "../../inversify.js";
+declare function autoProvide(container: interfaces.Container, ...modules: Array<any>): void;
+export default autoProvide;

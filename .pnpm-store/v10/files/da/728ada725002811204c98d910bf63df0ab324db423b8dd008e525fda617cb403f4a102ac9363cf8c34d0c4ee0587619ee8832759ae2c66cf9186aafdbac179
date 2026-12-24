@@ -1,0 +1,216 @@
+"use strict";
+/**
+ * Render Engine Presets
+ *
+ * @module render/presets
+ * @description Pre-configured render configurations for common scenarios.
+ * @public API
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.apiPreset = exports.edgePreset = exports.ssrPreset = exports.productionPreset = exports.developmentPreset = void 0;
+exports.getPreset = getPreset;
+exports.getPresetNames = getPresetNames;
+exports.hasPreset = hasPreset;
+exports.registerPreset = registerPreset;
+exports.mergePreset = mergePreset;
+exports.autoSelectPreset = autoSelectPreset;
+/**
+ * Development Preset
+ *
+ * Optimized for development with:
+ * - No caching (see changes immediately)
+ * - Hot reload enabled
+ * - Debug mode with /__views endpoint
+ * - Streaming disabled for easier debugging
+ *
+ * @public API
+ */
+exports.developmentPreset = {
+    cache: false,
+    watch: true,
+    debug: true,
+    streaming: false,
+    ssr: {
+        hydrate: true,
+        streaming: false,
+        preload: false,
+    },
+};
+/**
+ * Production Preset
+ *
+ * Optimized for production with:
+ * - View caching enabled
+ * - No hot reload
+ * - Debug mode disabled
+ * - Streaming enabled for performance
+ *
+ * @public API
+ */
+exports.productionPreset = {
+    cache: true,
+    watch: false,
+    debug: false,
+    streaming: true,
+    ssr: {
+        hydrate: true,
+        streaming: true,
+        preload: true,
+    },
+};
+/**
+ * SSR Preset
+ *
+ * Optimized for server-side rendering with:
+ * - Caching enabled
+ * - Streaming enabled
+ * - Full hydration support
+ * - Progressive rendering
+ *
+ * @public API
+ */
+exports.ssrPreset = {
+    cache: true,
+    streaming: true,
+    watch: false,
+    debug: false,
+    ssr: {
+        hydrate: true,
+        streaming: true,
+        preload: true,
+        progressive: true,
+    },
+};
+/**
+ * Edge Preset
+ *
+ * Optimized for edge computing environments with:
+ * - Memory-only caching
+ * - Streaming enabled
+ * - Minimal runtime overhead
+ *
+ * @public API
+ */
+exports.edgePreset = {
+    cache: true,
+    streaming: true,
+    watch: false,
+    debug: false,
+    ssr: {
+        hydrate: true,
+        streaming: true,
+        preload: false,
+    },
+};
+/**
+ * API Preset
+ *
+ * Optimized for API-first applications with:
+ * - Minimal view configuration
+ * - Caching based on environment
+ *
+ * @public API
+ */
+exports.apiPreset = {
+    cache: "auto",
+    watch: "auto",
+    debug: false,
+    streaming: false,
+};
+/**
+ * All available presets
+ */
+const presets = {
+    development: exports.developmentPreset,
+    production: exports.productionPreset,
+    ssr: exports.ssrPreset,
+    edge: exports.edgePreset,
+    api: exports.apiPreset,
+};
+/**
+ * Get a preset by name.
+ *
+ * @param name - Preset name
+ * @returns Preset configuration
+ * @throws Error if preset not found
+ *
+ * @public API
+ */
+function getPreset(name) {
+    const preset = presets[name];
+    if (!preset) {
+        throw new Error(`Unknown render preset: '${name}'. Available presets: ${Object.keys(presets).join(", ")}`);
+    }
+    // Return a copy to prevent mutations
+    return { ...preset, ssr: preset.ssr ? { ...preset.ssr } : undefined };
+}
+/**
+ * Get all available preset names.
+ *
+ * @returns Array of preset names
+ *
+ * @public API
+ */
+function getPresetNames() {
+    return Object.keys(presets);
+}
+/**
+ * Check if a preset exists.
+ *
+ * @param name - Preset name
+ * @returns Whether the preset exists
+ *
+ * @public API
+ */
+function hasPreset(name) {
+    return name in presets;
+}
+/**
+ * Register a custom preset.
+ *
+ * @param name - Preset name
+ * @param config - Preset configuration
+ *
+ * @public API
+ */
+function registerPreset(name, config) {
+    presets[name] = config;
+}
+/**
+ * Merge multiple presets.
+ *
+ * @param basePreset - Base preset name
+ * @param overrides - Configuration overrides
+ * @returns Merged configuration
+ *
+ * @public API
+ */
+function mergePreset(basePreset, overrides) {
+    const base = getPreset(basePreset);
+    return {
+        ...base,
+        ...overrides,
+        ssr: {
+            ...base.ssr,
+            ...overrides.ssr,
+        },
+    };
+}
+/**
+ * Auto-select preset based on environment.
+ *
+ * @returns Appropriate preset for current environment
+ *
+ * @public API
+ */
+function autoSelectPreset() {
+    const env = process.env.NODE_ENV || "development";
+    switch (env) {
+        case "production":
+            return getPreset("production");
+        case "test":
+            return getPreset("development");
+        default:
+            return getPreset("development");
+    }
+}

@@ -1,0 +1,65 @@
+/**
+ * Hot Reload
+ *
+ * @description Watches view files for changes and triggers reloads in development.
+ *
+ * @public API
+ */
+export declare class HotReload {
+    private watcher;
+    private viewsDir;
+    private logger;
+    private isRunning;
+    private onChange;
+    constructor(viewsDir: string | Array<string>);
+    /**
+     * Set the change handler.
+     *
+     * @param handler - Function to call when files change
+     */
+    setOnChange(handler: () => void): void;
+    /**
+     * Start watching for file changes.
+     */
+    start(): void;
+    /**
+     * Stop watching for file changes.
+     */
+    stop(): void;
+    /**
+     * Check if hot reload is running.
+     *
+     * @returns Whether hot reload is active
+     */
+    isActive(): boolean;
+    /**
+     * Handle file change event.
+     *
+     * @param filePath - Path to changed file
+     */
+    private onFileChange;
+    /**
+     * Handle file add event.
+     *
+     * @param filePath - Path to added file
+     */
+    private onFileAdd;
+    /**
+     * Handle file delete event.
+     *
+     * @param filePath - Path to deleted file
+     */
+    private onFileDelete;
+    /**
+     * Clear a file from Node's require cache.
+     *
+     * @param filePath - Path to clear
+     */
+    private clearRequireCache;
+    /**
+     * Try to resolve chokidar package.
+     *
+     * @returns Chokidar module or null
+     */
+    private resolveChokidar;
+}

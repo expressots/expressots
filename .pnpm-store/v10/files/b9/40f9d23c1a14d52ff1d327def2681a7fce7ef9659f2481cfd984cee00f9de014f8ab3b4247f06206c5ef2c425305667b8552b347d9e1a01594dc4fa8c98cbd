@@ -1,0 +1,16 @@
+import { ResourceDetectionConfig } from "./config.mjs";
+import { detectResources } from "./detect-resources.mjs";
+import { hostDetector } from "./detectors/platform/node/HostDetector.mjs";
+import { osDetector } from "./detectors/platform/node/OSDetector.mjs";
+import { processDetector } from "./detectors/platform/node/ProcessDetector.mjs";
+import { serviceInstanceIdDetector } from "./detectors/platform/node/ServiceInstanceIdDetector.mjs";
+import { defaultServiceName } from "./detectors/platform/node/default-service-name.mjs";
+import "./detectors/index.mjs";
+import { Resource } from "./Resource.mjs";
+import { defaultResource, emptyResource, resourceFromAttributes } from "./ResourceImpl.mjs";
+import { resourceAttributesEnvDetector } from "./detectors/ResourceAttributesEnvDetector.mjs";
+import { envDetector } from "./detectors/EnvDetector.mjs";
+import { serviceNameEnvDetector } from "./detectors/ServiceNameEnvDetector.mjs";
+import "./detectors/platform/node/index.mjs";
+import { DetectedResource, DetectedResourceAttributes, MaybePromise, RawResourceAttribute, ResourceDetector } from "./types.mjs";
+export { type DetectedResource, type DetectedResourceAttributes, type MaybePromise, type RawResourceAttribute, type Resource, type ResourceDetectionConfig, type ResourceDetector, defaultResource, defaultServiceName, detectResources, emptyResource, envDetector, hostDetector, osDetector, processDetector, resourceAttributesEnvDetector, resourceFromAttributes, serviceInstanceIdDetector, serviceNameEnvDetector };

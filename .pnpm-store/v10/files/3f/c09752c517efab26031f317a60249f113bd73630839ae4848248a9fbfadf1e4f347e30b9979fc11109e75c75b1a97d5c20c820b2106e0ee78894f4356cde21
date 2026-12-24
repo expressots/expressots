@@ -1,0 +1,38 @@
+import "reflect-metadata";
+import { interfaces } from "../di/inversify.js";
+import { Logger } from "../provider/logger/logger.provider.js";
+import type { IExceptionFilter, ErrorConstructor } from "./exception-filter.interface.js";
+/**
+ * Registry for managing exception filters with automatic discovery
+ * Supports exception type inheritance matching
+ */
+export declare class ExceptionFilterRegistry {
+    private container;
+    private logger;
+    private filters;
+    private initialized;
+    constructor(container: interfaces.Container, logger: Logger);
+    /**
+     * Initialize the registry by auto-discovering all filters decorated with @Catch
+     * This should be called after the container is fully configured
+     */
+    initialize(): void;
+    /**
+     * Get filters for a specific exception type
+     * Supports inheritance - filters for parent types will handle child exceptions
+     * @param exception - The exception instance
+     * @returns Array of matching exception filters
+     */
+    getFilters(exception: Error): Array<IExceptionFilter>;
+    /**
+     * Manually register a filter for specific exception types
+     * Useful for programmatic registration
+     * @param exceptionTypes - Exception types to register for
+     * @param filter - Filter instance
+     */
+    registerFilter(exceptionTypes: Array<ErrorConstructor>, filter: IExceptionFilter): void;
+    /**
+     * Clear all registered filters
+     */
+    clear(): void;
+}

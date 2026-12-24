@@ -1,0 +1,46 @@
+import { Logger } from "../provider/logger/logger.provider.js";
+import type { IInterceptor, InterceptorClass, ExecutionContext } from "./interceptor.interface.js";
+import { InterceptorRegistry } from "./interceptor-registry.js";
+/**
+ * Executor for running interceptors in pipeline order
+ *
+ * @layer internal
+ * @audience framework-developers
+ * @concept interceptor-executor
+ *
+ * @summary Quick Start
+ * InterceptorExecutor runs interceptors in a pipeline pattern where each
+ * interceptor wraps the next. Lower priority interceptors run first (outermost).
+ *
+ * **Execution Flow**
+ * ```
+ * Request → Interceptor1.before → Interceptor2.before → Handler
+ *                                                         ↓
+ * Response ← Interceptor1.after ← Interceptor2.after ← Result
+ * ```
+ *
+ * @internal
+ */
+export declare class InterceptorExecutor {
+    private registry;
+    private logger;
+    constructor(registry: InterceptorRegistry, logger: Logger);
+    /**
+     * Execute interceptors in pipeline order
+     * @param interceptors - Array of interceptor classes, instances, or conditional/composed
+     * @param context - Execution context with request, response, container info
+     * @param handler - The actual route handler to execute at the end
+     * @returns The (optionally transformed) result
+     */
+    execute<T>(interceptors: Array<InterceptorClass | IInterceptor | unknown>, context: ExecutionContext, handler: () => Promise<T>): Promise<T>;
+    /**
+     * Resolve all interceptors including conditional and composed
+     * @private
+     */
+    private resolveInterceptors;
+    /**
+     * Evaluate conditional interceptor condition
+     * @private
+     */
+    private evaluateCondition;
+}

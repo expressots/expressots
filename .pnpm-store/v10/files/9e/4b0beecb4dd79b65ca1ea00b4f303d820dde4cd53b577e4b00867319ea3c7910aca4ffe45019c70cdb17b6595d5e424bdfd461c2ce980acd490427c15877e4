@@ -1,0 +1,29 @@
+import type { IGuard, GuardContext } from "../guard.interface.js";
+import { GuardResult } from "../guard.interface.js";
+/**
+ * Guard that requires specific permission
+ * Uses SecurityContext for permission checking (request-scoped caching)
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/documents")
+ * export class DocumentController {
+ *   @Get("/")
+ *   @UseGuards(PermissionGuard("documents:read"))
+ *   listDocuments() {}
+ * }
+ * ```
+ * Note: Guards are instantiated dynamically by GuardRegistry, not via DI
+ */
+export declare class PermissionGuard implements IGuard {
+    private permission;
+    constructor(permission: string);
+    private securityContext?;
+    canActivate(context: GuardContext): Promise<GuardResult>;
+    cacheKey(context: GuardContext): string;
+}
+/**
+ * Factory function for convenience
+ * @param permission - Permission to require
+ */
+export declare const RequirePermission: (permission: string) => PermissionGuard;

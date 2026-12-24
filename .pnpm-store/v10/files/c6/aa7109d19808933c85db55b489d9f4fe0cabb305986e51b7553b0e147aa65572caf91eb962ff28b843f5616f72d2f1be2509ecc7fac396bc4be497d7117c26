@@ -1,0 +1,75 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.GuardResult = void 0;
+const app_error_js_1 = require("../error/app-error.js");
+/**
+ * Guard result indicating whether access is allowed.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept guard-result
+ * @difficulty beginner
+ *
+ * @summary Quick Start
+ * Use `GuardResult.allow()` or `GuardResult.deny()` to return guard decisions.
+ *
+ * @example
+ * ```typescript
+ * async canActivate(context: GuardContext): Promise<GuardResult> {
+ *   if (await context.principal.isAuthenticated()) {
+ *     return GuardResult.allow();
+ *   }
+ *   return GuardResult.deny(AppError.unauthorized("Please login"));
+ * }
+ * ```
+ *
+ * @public API
+ */
+class GuardResult {
+    constructor(allowed, error) {
+        this.allowed = allowed;
+        this.error = error;
+    }
+    /**
+     * Create an allow result.
+     *
+     * @layer public
+     * @audience application-developers
+     *
+     * @returns GuardResult with allowed = true
+     *
+     * @example
+     * ```typescript
+     * return GuardResult.allow();
+     * ```
+     *
+     * @public API
+     */
+    static allow() {
+        return new GuardResult(true);
+    }
+    /**
+     * Create a deny result.
+     *
+     * @layer public
+     * @audience application-developers
+     *
+     * @param error - Optional error to throw (defaults to forbidden)
+     * @returns GuardResult with allowed = false
+     *
+     * @example
+     * ```typescript
+     * // Default error (403 Forbidden)
+     * return GuardResult.deny();
+     *
+     * // Custom error
+     * return GuardResult.deny(AppError.unauthorized("Please login"));
+     * ```
+     *
+     * @public API
+     */
+    static deny(error) {
+        return new GuardResult(false, error || app_error_js_1.AppError.forbidden("Access denied"));
+    }
+}
+exports.GuardResult = GuardResult;

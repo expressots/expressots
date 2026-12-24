@@ -1,0 +1,255 @@
+"use strict";
+/**
+ * @file logger.flow.ts
+ * @description Request flow tracking and visualization system
+ * @module @expressots/core
+ *
+ * Features:
+ * - Track request flow through middleware, guards, controllers
+ * - Structured JSON data for web UI consumption
+ * - ASCII visualization for console display
+ * - Timing data for each step
+ * - Memory tracking
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.FlowTracker = void 0;
+exports.getDefaultFlowConfig = getDefaultFlowConfig;
+exports.getFlowTracker = getFlowTracker;
+exports.findFlowTracker = findFlowTracker;
+exports.removeFlowTracker = removeFlowTracker;
+/**
+ * Default flow configuration.
+ */
+function getDefaultFlowConfig() {
+    const isDevelopment = process.env.NODE_ENV !== "production";
+    return {
+        enabled: isDevelopment, // Enabled in dev, disabled in prod by default
+        showVisualization: isDevelopment,
+        trackMemory: true,
+        trackNested: true,
+    };
+}
+/**
+ * Flow tracker for a single request.
+ * Tracks the complete lifecycle of a request through the application.
+ * @public API
+ */
+class FlowTracker {
+    /**
+     * Create a new flow tracker for a request.
+     */
+    constructor(requestId, method, path, config) {
+        this.currentStep = null;
+        this.stepStack = [];
+        this.config = { ...getDefaultFlowConfig(), ...config };
+        this.startMemory = process.memoryUsage().heapUsed;
+        const startTime = performance.now();
+        this.flow = {
+            requestId,
+            method,
+            path,
+            startTime,
+            endTime: startTime,
+            totalDuration: 0,
+            steps: [],
+            memoryDelta: 0,
+        };
+    }
+    /**
+     * Start tracking a new step.
+     */
+    startStep(type, name, metadata) {
+        if (!this.config.enabled) {
+            return;
+        }
+        const startTime = performance.now();
+        const step = {
+            type,
+            name,
+            duration: 0,
+            status: "success",
+            metadata,
+            children: this.config.trackNested ? [] : undefined,
+            startTime,
+            endTime: startTime,
+        };
+        if (this.currentStep && this.config.trackNested) {
+            // Add as child of current step
+            if (!this.currentStep.children) {
+                this.currentStep.children = [];
+            }
+            this.currentStep.children.push(step);
+            this.stepStack.push(this.currentStep);
+        }
+        else {
+            // Add as top-level step
+            this.flow.steps.push(step);
+        }
+        this.currentStep = step;
+    }
+    /**
+     * End the current step.
+     */
+    endStep(status = "success", error) {
+        if (!this.config.enabled || !this.currentStep) {
+            return;
+        }
+        const endTime = performance.now();
+        this.currentStep.endTime = endTime;
+        this.currentStep.duration = endTime - this.currentStep.startTime;
+        this.currentStep.status = status;
+        if (error && this.currentStep.metadata) {
+            this.currentStep.metadata.error = {
+                message: error.message,
+                name: error.name,
+                stack: error.stack,
+            };
+        }
+        // Pop from stack if we have nested steps
+        if (this.stepStack.length > 0) {
+            this.currentStep = this.stepStack.pop() || null;
+        }
+        else {
+            this.currentStep = null;
+        }
+    }
+    /**
+     * Mark current step as skipped.
+     */
+    skipStep() {
+        this.endStep("skipped");
+    }
+    /**
+     * Mark current step as failed.
+     */
+    failStep(error) {
+        this.endStep("failure", error);
+    }
+    /**
+     * Finalize the flow and return the complete flow data.
+     */
+    finalize(statusCode, error) {
+        if (!this.config.enabled) {
+            return this.flow;
+        }
+        // End any remaining steps
+        while (this.currentStep) {
+            this.endStep("success");
+        }
+        const endTime = performance.now();
+        this.flow.endTime = endTime;
+        this.flow.totalDuration = endTime - this.flow.startTime;
+        if (this.config.trackMemory) {
+            const endMemory = process.memoryUsage().heapUsed;
+            this.flow.memoryDelta = endMemory - this.startMemory;
+        }
+        if (statusCode !== undefined) {
+            this.flow.statusCode = statusCode;
+        }
+        if (error) {
+            this.flow.error = {
+                message: error.message,
+                name: error.name,
+                stack: error.stack,
+            };
+        }
+        return this.flow;
+    }
+    /**
+     * Get the current flow data (without finalizing).
+     */
+    getFlow() {
+        return this.flow;
+    }
+    /**
+     * Check if flow tracking is enabled.
+     */
+    isEnabled() {
+        return this.config.enabled;
+    }
+    /**
+     * Check if visualization should be shown.
+     */
+    shouldShowVisualization() {
+        if (!this.config.enabled || !this.config.showVisualization) {
+            return false;
+        }
+        // Check min duration threshold
+        if (this.config.minDuration !== undefined) {
+            const currentDuration = performance.now() - this.flow.startTime;
+            return currentDuration >= this.config.minDuration;
+        }
+        return true;
+    }
+}
+exports.FlowTracker = FlowTracker;
+/**
+ * Flow tracker storage using AsyncLocalStorage for request-scoped tracking.
+ */
+class FlowTrackerStorage {
+    constructor() {
+        this.storage = new Map();
+    }
+    /**
+     * Store a flow tracker for a request.
+     */
+    set(requestId, tracker) {
+        this.storage.set(requestId, tracker);
+    }
+    /**
+     * Get a flow tracker for a request.
+     */
+    get(requestId) {
+        return this.storage.get(requestId);
+    }
+    /**
+     * Remove a flow tracker (cleanup).
+     */
+    remove(requestId) {
+        this.storage.delete(requestId);
+    }
+    /**
+     * Clear all trackers (for testing/cleanup).
+     */
+    clear() {
+        this.storage.clear();
+    }
+}
+/**
+ * Global flow tracker storage instance.
+ */
+const flowTrackerStorage = new FlowTrackerStorage();
+/**
+ * Get or create a flow tracker for a request.
+ * @param requestId - Request identifier
+ * @param method - HTTP method
+ * @param path - HTTP path
+ * @param config - Flow configuration
+ * @returns FlowTracker instance
+ * @public API
+ */
+function getFlowTracker(requestId, method, path, config) {
+    let tracker = flowTrackerStorage.get(requestId);
+    if (!tracker) {
+        tracker = new FlowTracker(requestId, method, path, config);
+        flowTrackerStorage.set(requestId, tracker);
+    }
+    return tracker;
+}
+/**
+ * Get existing flow tracker for a request.
+ * @param requestId - Request identifier
+ * @returns FlowTracker instance or undefined
+ * @public API
+ */
+function findFlowTracker(requestId) {
+    return flowTrackerStorage.get(requestId);
+}
+/**
+ * Remove flow tracker (cleanup after request completes).
+ * @param requestId - Request identifier
+ * @public API
+ */
+function removeFlowTracker(requestId) {
+    flowTrackerStorage.remove(requestId);
+}

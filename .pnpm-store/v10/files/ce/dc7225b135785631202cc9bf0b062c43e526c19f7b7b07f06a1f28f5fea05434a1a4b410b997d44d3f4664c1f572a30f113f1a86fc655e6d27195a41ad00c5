@@ -1,0 +1,111 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Console = void 0;
+const process_1 = require("process");
+const color_codes_js_1 = require("./color-codes.js");
+/**
+ * Console class for displaying styled startup messages.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept console-output
+ * @difficulty beginner
+ *
+ * @summary Quick Start
+ * Used internally by the framework to display startup banners.
+ * Typically you don't need to use this directly.
+ *
+ * @example
+ * ```typescript
+ * // Used internally by bootstrap()
+ * const console = container.get(Console);
+ * await console.messageServer(3000, "development", {
+ *   appName: "My App",
+ *   appVersion: "1.0.0"
+ * });
+ * ```
+ *
+ * @layer internal
+ * @audience framework-developers
+ *
+ * **Internal Architecture**
+ *
+ * Console provides:
+ * - ANSI color code support for terminal output
+ * - Environment-based color coding (dev=yellow, prod=green, other=red)
+ * - Startup banner formatting
+ *
+ * **Design Decisions**
+ * - Uses ANSI escape codes for cross-platform compatibility
+ * - Environment-based colors for quick visual feedback
+ * - Async methods for consistency with framework patterns
+ *
+ * @see {@link ColorStyle} for available colors
+ *
+ * @public API
+ */
+class Console {
+    /**
+     * Print a message to the console with the specified color style.
+     *
+     * @layer internal
+     * @audience framework-developers
+     *
+     * @param message - The message to be printed.
+     * @param colorStyle - The color style for the message.
+     *
+     * @internal
+     */
+    async printColor(message, colorStyle) {
+        const textColor = "black";
+        const bgColor = colorStyle;
+        process_1.stdout.write(`${color_codes_js_1.bgColorCodes[bgColor]}${color_codes_js_1.colorCodes[textColor]}${message}\x1b[0m\n`);
+    }
+    /**
+     * Display a message in the console with details about the running server.
+     *
+     * @layer public
+     * @audience application-developers
+     *
+     * @param port - The port number the server is running on.
+     * @param environment - The server environment.
+     * @param consoleMessage - Optional application message details for console output.
+     *
+     * **Color Coding:**
+     * - `development` → Yellow background
+     * - `production` → Green background
+     * - Other → Red background
+     *
+     * @example
+     * ```typescript
+     * await console.messageServer(3000, "development", {
+     *   appName: "My API",
+     *   appVersion: "2.0.0"
+     * });
+     * // Output: [My API] version [2.0.0] is running on port [3000] - Environment: [development]
+     * ```
+     *
+     * @public API
+     */
+    async messageServer(port, environment, consoleMessage) {
+        const appConsoleMessage = {
+            appName: consoleMessage?.appName || "App",
+            appVersion: consoleMessage?.appVersion || "not provided",
+        };
+        let terminalColor = color_codes_js_1.ColorStyle.None;
+        switch (environment.toLowerCase()) {
+            case "development":
+                terminalColor = color_codes_js_1.ColorStyle.Yellow;
+                break;
+            case "production":
+                terminalColor = color_codes_js_1.ColorStyle.Green;
+                break;
+            default:
+                terminalColor = color_codes_js_1.ColorStyle.Red;
+                break;
+        }
+        await this.printColor(`[${appConsoleMessage.appName}] version [${appConsoleMessage.appVersion}] is running on ` +
+            `port [${port}] - Environment: [${environment}]`, terminalColor);
+    }
+}
+exports.Console = Console;

@@ -1,0 +1,7 @@
+import { AppError } from "./app-error.js";
+/**
+ * NotFoundError - Specific error type for resource not found scenarios
+ */
+export declare class NotFoundError extends AppError {
+    constructor(resource: string, id?: string);
+}

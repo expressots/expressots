@@ -1,0 +1,17 @@
+class ContainerSnapshot {
+    bindings;
+    activations;
+    deactivations;
+    middleware;
+    moduleActivationStore;
+    static of(bindings, middleware, activations, deactivations, moduleActivationStore) {
+        const snapshot = new ContainerSnapshot();
+        snapshot.bindings = bindings;
+        snapshot.middleware = middleware;
+        snapshot.deactivations = deactivations;
+        snapshot.activations = activations;
+        snapshot.moduleActivationStore = moduleActivationStore;
+        return snapshot;
+    }
+}
+export { ContainerSnapshot };

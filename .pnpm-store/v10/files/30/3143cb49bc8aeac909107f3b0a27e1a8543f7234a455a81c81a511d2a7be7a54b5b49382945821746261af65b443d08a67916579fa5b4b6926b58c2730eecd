@@ -1,0 +1,21 @@
+"use strict";
+/**
+ * Schema Module Exports
+ * @module db-in-memory/schema
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.DB_METADATA_KEYS = exports.SchemaRegistry = exports.ManyToMany = exports.BelongsTo = exports.HasOne = exports.HasMany = exports.Default = exports.Nullable = exports.Unique = exports.Index = exports.AutoGenerate = exports.PrimaryKey = exports.Entity = void 0;
+var decorators_js_1 = require("./decorators.js");
+Object.defineProperty(exports, "Entity", { enumerable: true, get: function () { return decorators_js_1.Entity; } });
+Object.defineProperty(exports, "PrimaryKey", { enumerable: true, get: function () { return decorators_js_1.PrimaryKey; } });
+Object.defineProperty(exports, "AutoGenerate", { enumerable: true, get: function () { return decorators_js_1.AutoGenerate; } });
+Object.defineProperty(exports, "Index", { enumerable: true, get: function () { return decorators_js_1.Index; } });
+Object.defineProperty(exports, "Unique", { enumerable: true, get: function () { return decorators_js_1.Unique; } });
+Object.defineProperty(exports, "Nullable", { enumerable: true, get: function () { return decorators_js_1.Nullable; } });
+Object.defineProperty(exports, "Default", { enumerable: true, get: function () { return decorators_js_1.Default; } });
+Object.defineProperty(exports, "HasMany", { enumerable: true, get: function () { return decorators_js_1.HasMany; } });
+Object.defineProperty(exports, "HasOne", { enumerable: true, get: function () { return decorators_js_1.HasOne; } });
+Object.defineProperty(exports, "BelongsTo", { enumerable: true, get: function () { return decorators_js_1.BelongsTo; } });
+Object.defineProperty(exports, "ManyToMany", { enumerable: true, get: function () { return decorators_js_1.ManyToMany; } });
+Object.defineProperty(exports, "SchemaRegistry", { enumerable: true, get: function () { return decorators_js_1.SchemaRegistry; } });
+Object.defineProperty(exports, "DB_METADATA_KEYS", { enumerable: true, get: function () { return decorators_js_1.DB_METADATA_KEYS; } });

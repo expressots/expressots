@@ -1,0 +1,232 @@
+import { LogEntry } from "./utils/log-entry.js";
+import { LogLevel } from "./utils/log-levels.js";
+/**
+ * Configuration for log query and export features.
+ * @public API
+ */
+export interface QueryConfig {
+    /** Enable in-memory log buffer (default: true in dev, false in prod) */
+    enabled?: boolean;
+    /** Maximum number of logs to keep in buffer (default: 1000) */
+    bufferSize?: number;
+    /** Enable markdown export (default: true) */
+    enableExport?: boolean;
+}
+/**
+ * Log query options for filtering logs.
+ * @public API
+ */
+export interface LogQueryOptions {
+    /** Filter by log level */
+    level?: LogLevel | Array<LogLevel>;
+    /** Filter by context (exact match or regex) */
+    context?: string | RegExp;
+    /** Start time (timestamp or Date) */
+    startTime?: number | Date;
+    /** End time (timestamp or Date) */
+    endTime?: number | Date;
+    /** Search term (searches message and data) */
+    search?: string;
+    /** Regex pattern for message matching */
+    messageRegex?: RegExp | string;
+    /** Maximum number of results */
+    limit?: number;
+    /** Sort order: 'asc' (oldest first) or 'desc' (newest first, default) */
+    sort?: "asc" | "desc";
+}
+/**
+ * Log query builder for chainable queries.
+ * @public API
+ */
+export declare class LogQuery {
+    private entries;
+    private results;
+    constructor(entries: Array<LogEntry>);
+    /**
+     * Filter by log level(s).
+     * @param level - Single level or array of levels
+     * @returns Query builder instance
+     * @public API
+     */
+    level(level: LogLevel | Array<LogLevel>): LogQuery;
+    /**
+     * Filter by context (exact match or regex).
+     * @param context - Context string or regex pattern
+     * @returns Query builder instance
+     * @public API
+     */
+    context(context: string | RegExp): LogQuery;
+    /**
+     * Filter by time range.
+     * @param start - Start time (timestamp or Date)
+     * @param end - End time (timestamp or Date)
+     * @returns Query builder instance
+     * @public API
+     */
+    timeRange(start?: number | Date, end?: number | Date): LogQuery;
+    /**
+     * Search in message and data fields.
+     * @param term - Search term (case-insensitive)
+     * @returns Query builder instance
+     * @public API
+     */
+    search(term: string): LogQuery;
+    /**
+     * Filter by regex pattern on message.
+     * @param pattern - Regex pattern (string or RegExp)
+     * @returns Query builder instance
+     * @public API
+     */
+    messageRegex(pattern: RegExp | string): LogQuery;
+    /**
+     * Limit the number of results.
+     * @param limit - Maximum number of results
+     * @returns Query builder instance
+     * @public API
+     */
+    limit(limit: number): LogQuery;
+    /**
+     * Sort results by timestamp.
+     * @param order - Sort order: 'asc' (oldest first) or 'desc' (newest first)
+     * @returns Query builder instance
+     * @public API
+     */
+    sort(order?: "asc" | "desc"): LogQuery;
+    /**
+     * Execute the query and return results.
+     * @returns Array of log entries matching the query
+     * @public API
+     */
+    execute(): Array<LogEntry>;
+    /**
+     * Get the count of matching results.
+     * @returns Number of matching entries
+     * @public API
+     */
+    count(): number;
+    /**
+     * Get statistics about the query results.
+     * @returns Query statistics
+     * @public API
+     */
+    stats(): QueryStats;
+}
+/**
+ * Query statistics.
+ * @public API
+ */
+export interface QueryStats {
+    total: number;
+    byLevel: Record<string, number>;
+    byContext: Record<string, number>;
+    oldest: number | null;
+    newest: number | null;
+}
+/**
+ * Circular buffer for storing log entries in memory.
+ * Thread-safe for single-threaded Node.js (no concurrent access needed).
+ * @public API
+ */
+export declare class LogBuffer {
+    private buffer;
+    private maxSize;
+    private writeIndex;
+    constructor(maxSize?: number);
+    /**
+     * Add a log entry to the buffer.
+     * Uses circular buffer logic for efficient memory usage.
+     * @param entry - Log entry to add
+     */
+    add(entry: LogEntry): void;
+    /**
+     * Query logs with options.
+     * @param options - Query options
+     * @returns Array of matching log entries
+     */
+    query(options?: LogQueryOptions): Array<LogEntry>;
+    /**
+     * Create a chainable query builder.
+     * @returns LogQuery instance
+     */
+    createQuery(): LogQuery;
+    /**
+     * Get all logs in the buffer.
+     * @returns Array of all log entries in chronological order (oldest first)
+     */
+    getAll(): Array<LogEntry>;
+    /**
+     * Clear all logs from the buffer.
+     */
+    clear(): void;
+    /**
+     * Get statistics about the buffer.
+     * @returns Buffer statistics
+     */
+    getStats(): QueryStats;
+    /**
+     * Get the current buffer size.
+     * @returns Number of entries in buffer
+     */
+    size(): number;
+}
+/**
+ * Log query manager for managing in-memory log buffer and queries.
+ * @public API
+ */
+export declare class LogQueryManager {
+    private buffer;
+    private config;
+    constructor(config?: Partial<QueryConfig>);
+    /**
+     * Add a log entry to the buffer (if enabled).
+     * @param entry - Log entry to add
+     */
+    addEntry(entry: LogEntry): void;
+    /**
+     * Query logs with options.
+     * @param options - Query options
+     * @returns Array of matching log entries
+     */
+    query(options?: LogQueryOptions): Array<LogEntry>;
+    /**
+     * Create a chainable query builder.
+     * @returns LogQuery instance
+     */
+    createQuery(): LogQuery;
+    /**
+     * Get all logs in the buffer.
+     * @returns Array of all log entries
+     */
+    getAll(): Array<LogEntry>;
+    /**
+     * Clear all logs from the buffer.
+     */
+    clear(): void;
+    /**
+     * Get statistics about the buffer.
+     * @returns Buffer statistics
+     */
+    getStats(): QueryStats;
+    /**
+     * Check if query features are enabled.
+     * @returns True if enabled
+     */
+    isEnabled(): boolean;
+    /**
+     * Configure the query manager.
+     * @param config - Partial configuration
+     */
+    configure(config: Partial<QueryConfig>): void;
+}
+/**
+ * Export logs to markdown format.
+ * @param entries - Log entries to export
+ * @param options - Export options
+ * @returns Markdown string
+ * @public API
+ */
+export declare function exportToMarkdown(entries: Array<LogEntry>, options?: {
+    title?: string;
+    includeStats?: boolean;
+    groupBy?: "level" | "context" | "none";
+}): string;

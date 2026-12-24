@@ -1,0 +1,4 @@
+import "reflect-metadata";
+import { interfaces as inversifyInterfaces } from "../../../di/inversify.js";
+declare function provide(serviceIdentifier: inversifyInterfaces.ServiceIdentifier<any>, force?: boolean): any;
+export default provide;

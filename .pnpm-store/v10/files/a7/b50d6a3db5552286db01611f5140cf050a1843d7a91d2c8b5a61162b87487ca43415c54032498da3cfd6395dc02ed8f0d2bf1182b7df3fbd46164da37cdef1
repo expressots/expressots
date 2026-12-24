@@ -1,0 +1,26 @@
+import type { IGuard, GuardContext } from "../guard.interface.js";
+import { GuardResult } from "../guard.interface.js";
+/**
+ * Guard that requires authentication
+ * Checks if principal is authenticated
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/users")
+ * export class UserController {
+ *   @Get("/profile")
+ *   @UseGuards(AuthenticatedGuard)
+ *   getProfile(@principal() principal: Principal) {
+ *     return principal.details;
+ *   }
+ * }
+ * ```
+ * Note: Guards are instantiated dynamically by GuardRegistry, not via DI
+ */
+export declare class AuthenticatedGuard implements IGuard {
+    canActivate(context: GuardContext): Promise<GuardResult>;
+}
+/**
+ * Factory function for convenience
+ */
+export declare const RequireAuth: () => AuthenticatedGuard;

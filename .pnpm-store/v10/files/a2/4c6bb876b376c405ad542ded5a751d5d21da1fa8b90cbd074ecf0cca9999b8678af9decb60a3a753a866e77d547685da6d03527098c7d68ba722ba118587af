@@ -1,0 +1,44 @@
+import { AwsLambdaInstrumentationConfig } from "./types.mjs";
+import { InstrumentationBase, InstrumentationNodeModuleDefinition } from "@opentelemetry/instrumentation";
+import { LoggerProvider, MeterProvider, TracerProvider } from "@opentelemetry/api";
+export declare const lambdaMaxInitInMilliseconds = 10000;
+export declare class AwsLambdaInstrumentation extends InstrumentationBase<AwsLambdaInstrumentationConfig> {
+  private readonly _xrayPropagator;
+  private _traceForceFlusher?;
+  private _metricForceFlusher?;
+  private _logForceFlusher?;
+  constructor(config?: AwsLambdaInstrumentationConfig);
+  init(): InstrumentationNodeModuleDefinition[];
+  private _getHandler;
+  private _getPatchHandler;
+  private _createSpanForRequest;
+  private _applyRequestHook;
+  private _handlePromiseResult;
+  private _startEventSourceSpans;
+  private _isSqsEvent;
+  private _determineEventSource;
+  private _startSqsProcessSpan;
+  private static _parseSqsQueueArn;
+  private static _extractSqsQueueUrl;
+  private _extractSqsSpanLinks;
+  private _extractLinksFromAWSTraceHeader;
+  private static _extractLinksFromMessageAttributes;
+  private _determineParent;
+  private _isStreamingHandler;
+  setTracerProvider(tracerProvider: TracerProvider): void;
+  private _traceForceFlush;
+  setMeterProvider(meterProvider: MeterProvider): void;
+  private _metricForceFlush;
+  setLoggerProvider(loggerProvider: LoggerProvider): void;
+  private _logForceFlush;
+  private _wrapCallback;
+  private _endSpan;
+  private _endInvocationSpanAndFlush;
+  private _applyResponseHook;
+  private static _extractAccountId;
+  private static _defaultEventContextExtractor;
+  private static _extractOtherEventFields;
+  private static _extractFullUrl;
+  private static _determineParent;
+}
+//# sourceMappingURL=instrumentation.d.mts.map

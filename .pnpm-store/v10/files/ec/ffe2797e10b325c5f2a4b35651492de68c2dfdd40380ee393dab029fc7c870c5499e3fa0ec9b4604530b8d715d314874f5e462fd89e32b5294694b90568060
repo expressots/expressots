@@ -1,0 +1,329 @@
+import "reflect-metadata";
+import { Container, ContainerModule, interfaces } from "../di/inversify.js";
+import { BindingInfo, BindingsSummary, BindingsFilterOptions, ContainerIntrospection } from "./application.types.js";
+/**
+ * Dependency injection container wrapper for ExpressoTS applications.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept dependency-injection
+ * @difficulty intermediate
+ *
+ * @summary Quick Start
+ * AppContainer wraps InversifyJS container with ExpressoTS-specific defaults.
+ * Typically used internally by the framework, but available for advanced use cases.
+ *
+ * @example
+ * ```typescript
+ * // Basic usage
+ * const container = new AppContainer();
+ * container.create([new MyModule()]);
+ *
+ * // With custom options
+ * const container = new AppContainer({
+ *   defaultScope: Scope.Singleton
+ * });
+ * container.create([new MyModule()]);
+ * ```
+ *
+ * @layer internal
+ * @audience framework-developers
+ *
+ * **Internal Architecture**
+ *
+ * AppContainer wraps InversifyJS Container with:
+ * - Default request scope (one instance per HTTP request)
+ * - Auto-binding of injectable classes
+ * - Integration with ExpressoTS provider system
+ * - Built-in provider module loading
+ *
+ * **Design Decisions**
+ * - Request scope by default (stateless, scalable)
+ * - Auto-bind injectable for convenience
+ * - Wraps InversifyJS for type safety
+ * - Provides debugging utilities (getFormattedBindingsView)
+ *
+ * **Default Behavior**
+ * - `defaultScope`: `Scope.Request` (one per request)
+ * - `autoBindInjectable`: `true` (automatic binding)
+ * - Loads `buildProviderModule()` automatically
+ *
+ * @see {@link ContainerModule} for creating modules
+ * @see {@link buildProviderModule} for provider registration
+ *
+ * @layer advanced
+ * @audience power-users
+ *
+ * **Advanced Usage**
+ *
+ * Custom scope configuration:
+ * ```typescript
+ * const container = new AppContainer({
+ *   defaultScope: Scope.Singleton,  // One instance for app lifetime
+ *   skipBaseClassChecks: true
+ * });
+ * container.create([new MyModule()]);
+ * ```
+ *
+ * Debugging container bindings:
+ * ```typescript
+ * container.create([new MyModule()]);
+ * console.log(container.getFormattedBindingsView());  // Formatted view of all bindings
+ * ```
+ *
+ * Accessing underlying InversifyJS container:
+ * ```typescript
+ * const inversifyContainer = container.Container;
+ * // Use InversifyJS APIs directly if needed
+ * ```
+ *
+ * @public API
+ */
+export declare class AppContainer {
+    private container;
+    private options;
+    private logger?;
+    /**
+     * Constructs the AppContainer instance.
+     *
+     * @layer public
+     * @audience application-developers
+     *
+     * @param options - Optional container configuration options.
+     *
+     * @default
+     * ```typescript
+     * {
+     *   defaultScope: Scope.Request,
+     *   autoBindInjectable: true
+     * }
+     * ```
+     *
+     * **Common Options:**
+     * - `defaultScope`: Binding scope (Request, Singleton, Transient)
+     * - `skipBaseClassChecks`: Skip base class validation
+     * - `autoBindInjectable`: Auto-bind classes with @injectable()
+     *
+     * @example
+     * ```typescript
+     * // Default (request scope)
+     * const container = new AppContainer();
+     *
+     * // Singleton scope
+     * const container = new AppContainer({
+     *   defaultScope: Scope.Singleton
+     * });
+     * ```
+     *
+     * @public API
+     */
+    constructor(options?: interfaces.ContainerOptions);
+    /**
+     * Gets or creates the logger instance (lazy initialization).
+     * @returns Logger instance
+     * @private
+     */
+    private getLogger;
+    /**
+     * Creates and configures the dependency injection container.
+     *
+     * @layer public
+     * @audience application-developers
+     *
+     * @param modules - Array of ContainerModule instances to load.
+     *
+     * **What Happens:**
+     * 1. Creates InversifyJS container with configured options
+     * 2. Binds container to itself (for injection)
+     * 3. Loads built-in provider module
+    4. Loads your custom modules
+     *
+     * @example
+     * ```typescript
+     * const container = new AppContainer();
+     * container.create([
+     *   new AppModule(),
+     *   new UserModule(),
+     *   new ProductModule()
+     * ]);
+     * ```
+     *
+     * @layer internal
+     * @audience framework-developers
+     *
+     * **Implementation Details**
+     * - Always loads `buildProviderModule()` first
+     * - Then loads provided modules in order
+     * - Container is ready for resolution after this call
+     *
+     * @public API
+     */
+    create(modules: Array<ContainerModule>): void;
+    /**
+     * Retrieves detailed information about all container bindings.
+     *
+     * @layer public
+     * @audience application-developers, studio
+     * @concept introspection
+     *
+     * @returns Array of binding information objects.
+     *
+     * @example
+     * ```typescript
+     * const bindings = container.getBindingsInfo();
+     * bindings.forEach(b => {
+     *   console.log(`${b.serviceIdentifier}: ${b.scope} (${b.type})`);
+     * });
+     * ```
+     *
+     * @public API
+     */
+    getBindingsInfo(): Array<BindingInfo>;
+    /**
+     * Retrieves summary statistics about container bindings.
+     *
+     * @layer public
+     * @audience application-developers, studio
+     * @concept introspection
+     *
+     * @returns Summary statistics object.
+     *
+     * @example
+     * ```typescript
+     * const summary = container.getBindingsSummary();
+     * console.log(`Total bindings: ${summary.total}`);
+     * console.log(`Singletons: ${summary.byScope['Singleton'] || 0}`);
+     * ```
+     *
+     * @public API
+     */
+    getBindingsSummary(): BindingsSummary;
+    /**
+     * Filters bindings based on specified criteria.
+     *
+     * @layer public
+     * @audience application-developers
+     * @concept introspection
+     *
+     * @param options - Filter options
+     * @returns Filtered array of binding information.
+     *
+     * @example
+     * ```typescript
+     * // Get only singleton bindings
+     * const singletons = container.filterBindings({ scope: 'Singleton' });
+     *
+     * // Get cached bindings
+     * const cached = container.filterBindings({ cached: true });
+     *
+     * // Find by identifier pattern
+     * const controllers = container.filterBindings({ identifier: 'Controller' });
+     * ```
+     *
+     * @public API
+     */
+    filterBindings(options: BindingsFilterOptions): Array<BindingInfo>;
+    /**
+     * Returns a formatted string view of container bindings.
+     *
+     * @layer public
+     * @audience application-developers
+     * @concept introspection
+     *
+     * @param options - Optional filter options
+     * @returns Formatted string representation of bindings.
+     *
+     * @example
+     * ```typescript
+     * console.log(container.getFormattedBindingsView());
+     *
+     * // With filter
+     * console.log(container.getFormattedBindingsView({ scope: 'Singleton' }));
+     * ```
+     *
+     * @public API
+     */
+    getFormattedBindingsView(options?: BindingsFilterOptions): string;
+    /**
+     * Complete container introspection for ExpressoTS Studio and external tools.
+     *
+     * @layer public
+     * @audience application-developers, studio
+     * @concept introspection
+     *
+     * @returns Complete introspection data including bindings, summary, and options.
+     *
+     * @example
+     * ```typescript
+     * const data = container.introspect();
+     * // Send to ExpressoTS Studio
+     * studioClient.send('container:introspection', data);
+     * ```
+     *
+     * @public API
+     */
+    introspect(): ContainerIntrospection;
+    /**
+     * Formats a service identifier for display.
+     * Handles string, Symbol, class constructor, and other identifier types.
+     * @private
+     */
+    private formatServiceIdentifier;
+    /**
+     * Strip the `[class Name]` wrapper used by some DI stringifiers.
+     * @private
+     */
+    private unwrapClassIdentifierString;
+    /**
+     * Groups bindings by a property and returns counts.
+     * @private
+     */
+    private groupByProperty;
+    /**
+     * Retrieves the container configuration options.
+     *
+     * @layer public
+     * @audience application-developers
+     *
+     * @returns The container options, or undefined if container not created yet.
+     *
+     * @example
+     * ```typescript
+     * const container = new AppContainer({
+     *   defaultScope: Scope.Singleton
+     * });
+     * container.create([new MyModule()]);
+     *
+     * const options = container.getContainerOptions();
+     * console.log(options.defaultScope);  // Scope.Singleton
+     * ```
+     *
+     * @public API
+     */
+    getContainerOptions(): interfaces.ContainerOptions | undefined;
+    /**
+     * Retrieves the underlying InversifyJS container instance.
+     *
+     * @layer public
+     * @audience power-users
+     *
+     * **Use Cases:**
+     * - Accessing InversifyJS-specific APIs
+     * - Advanced container manipulation
+     * - Integration with InversifyJS plugins
+     *
+     * @returns The InversifyJS Container instance.
+     *
+     * @example
+     * ```typescript
+     * const container = new AppContainer();
+     * container.create([new MyModule()]);
+     *
+     * const inversifyContainer = container.Container;
+     * // Use InversifyJS APIs directly
+     * ```
+     *
+     * @public API
+     */
+    get Container(): Container;
+}
