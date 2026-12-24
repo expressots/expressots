@@ -125,13 +125,13 @@ const SPECS: CommandHelpSpec[] = [
 					),
 					o(
 						"--include-security",
-						"Security scanning (Trivy, Snyk)",
+						"Security scanning (Trivy, Snyk); a critical weakness of the pushed image stops the pipeline",
 						"default: true",
 					),
 					o("--include-e2e", "End-to-end tests", "default: false"),
 					o(
 						"--include-coverage",
-						"Coverage reporting",
+						"Coverage, by the project's script, or by Jest or Vitest",
 						"default: true",
 					),
 					o(
@@ -312,7 +312,7 @@ const SPECS: CommandHelpSpec[] = [
 					),
 					o(
 						"--include-ci",
-						"Include CI/CD pipeline",
+						"Include CI/CD pipeline, for the scripts of package.json",
 						"default: false",
 					),
 					o(
@@ -327,7 +327,7 @@ const SPECS: CommandHelpSpec[] = [
 					),
 					o(
 						"--include-security-scans",
-						"Security scanning (Trivy, Snyk)",
+						"Security scanning (Trivy, Snyk); a critical weakness of the pushed image stops GitHub's pipeline",
 						"default: true",
 					),
 					o(

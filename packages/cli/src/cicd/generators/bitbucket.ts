@@ -1,7 +1,8 @@
 import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { image } from "../images";
-import { testStep } from "../test-job";
+import { INFORMATIVE } from "../project-checks";
+import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
@@ -29,8 +30,7 @@ function generateBitbucketContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
-		test,
-		includeCoverage,
+		checks,
 		deployTarget,
 		branch,
 	} = options;
@@ -38,9 +38,7 @@ function generateBitbucketContent(options: GeneratorOptions): string {
 	const installCmd = getCiInstallCommand(packageManager, {
 		bootstrapBun: true,
 	});
-	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
-	const lintCmd = getRunScriptCommand(packageManager, "lint");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `# Bitbucket Pipelines
@@ -54,26 +52,30 @@ definitions:
     npm: ~/.npm
   
   steps:
-    - step: &lint
+${
+	checks.lint
+		? `    - step: &lint
         name: Lint
         caches:
           - npm
           - node
         script:
           - ${installCmd}
-          - ${lintCmd}
+          - ${checks.lint}
     
-    - step: &test
+`
+		: ""
+}    - step: &test
         name: Test
         caches:
           - npm
           - node
         script:
           - ${installCmd}
-          - ${testStep.list("bitbucket", test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
+          - ${testSteps.list("bitbucket", checks.tests)}
 `;
 
-	if (includeCoverage) {
+	if (checks.coverage) {
 		content += `        artifacts:
           - coverage/**
 `;
@@ -116,7 +118,9 @@ definitions:
         services:
           - docker
         script:
+          # ${INFORMATIVE}
           - ${auditCmd} || true
+          # ${INFORMATIVE}
           - docker run --rm -v "$BITBUCKET_CLONE_DIR:/project" ${image("aquasec/trivy")} fs --exit-code 0 --severity HIGH,CRITICAL /project
 
 `;
@@ -149,8 +153,7 @@ definitions:
 	// Pipelines configuration
 	content += `pipelines:
   default:
-    - step: *lint
-    - step: *test
+${checks.lint ? "    - step: *lint\n" : ""}    - step: *test
 `;
 
 	if (
@@ -165,8 +168,7 @@ definitions:
 
   branches:
     ${branch}:
-      - step: *lint
-      - step: *test
+${checks.lint ? "      - step: *lint\n" : ""}      - step: *test
 `;
 
 	if (
@@ -195,8 +197,7 @@ definitions:
 	content += `
   pull-requests:
     '**':
-      - step: *lint
-      - step: *test
+${checks.lint ? "      - step: *lint\n" : ""}      - step: *test
 `;
 
 	return content;
