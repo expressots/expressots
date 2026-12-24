@@ -21,7 +21,14 @@ import { environmentOf, log, requestFields } from "../log.js";
 import type { FetchHandler } from "../micro.js";
 import { isCheckRun, logCheckRun } from "./check-run.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
-import { handOver, lazyBody, stopperOf, type Fallback, type StopFallback } from "./fallback.js";
+import {
+  handOver,
+  isV4,
+  lazyBody,
+  stopperOf,
+  type Fallback,
+  type StopFallback,
+} from "./fallback.js";
 import {
   HANDOVER,
   installRequestShim,
@@ -102,6 +109,10 @@ export interface NodeHandlerOptions<TEnv = unknown> {
    * {@link serve} stops the listener of `AppExpress.getRequestListener()`
    * (ExpressoTS v4) after the application, however the server ends. Pass that
    * listener itself: a function around it is not stopped.
+   *
+   * Studio, where {@link serve} runs it, records what that listener answers
+   * too. Any other listener may have an agent of its own, so what it answers
+   * is not in Studio.
    */
   fallback?: Fallback;
   /**
@@ -519,11 +530,11 @@ async function listen<TEnv>(
   }
   if (isStopping(options)) return never;
   let handler = typeof app === "function" ? app : app.handler;
+  let { fallback } = options;
   if (studio) {
-    // Studio reads a copy of the body before the handler runs, which would
-    // leave the fallback none: with one, it records what a route answers.
     const recorded = studio.wrap(handler);
-    handler = options.fallback ? onlyRoutes(routes, recorded, handler) : recorded;
+    handler = fallback ? onlyRoutes(routes, recorded, handler) : recorded;
+    if (fallback && isV4(fallback)) fallback = studio.wrapFallback(fallback);
   }
   // Work that outlives its response, such as a deferred event listener: the
   // application is stopped only after it.
@@ -545,7 +556,7 @@ async function listen<TEnv>(
   );
   const direct = DIRECT.get(handler);
   if (direct) DIRECT.set(served, (request, env) => direct(request, env, context));
-  const server = createServer(toNodeHandler(served, options));
+  const server = createServer(toNodeHandler(served, { ...options, fallback }));
   // Before the port opens, and before the start's own handling ends: a signal
   // in between must not find none.
   const release =
