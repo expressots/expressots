@@ -1,4 +1,5 @@
 import path from "path";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
@@ -13,7 +14,7 @@ export async function generateAzureDevOps(
 	options: GeneratorOptions,
 ): Promise<WrittenFile> {
 	return writeProjectFile(
-		path.join(outputDir, "azure-pipelines.yml"),
+		path.join(outputDir, PIPELINE_FILES.azure),
 		() => generateAzureContent(options),
 		{ force: options.force },
 	);

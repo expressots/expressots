@@ -7,6 +7,8 @@ import type { Guard } from "@expressots/core/next";
 export const {{guardName}}: Guard = {
     name: "{{guardName}}",
     check(context) {
-        return context.principal !== undefined;
+        // TODO: it refuses all. Return true for who may pass, as in
+        // context.principal?.isInRole("admin") === true.
+        return false;
     },
 };

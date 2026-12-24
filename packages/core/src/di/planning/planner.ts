@@ -242,6 +242,7 @@ function _createSubRequests(
       const dependencies = getDependencies(
         metadataReader,
         binding.implementationType as NewableFunction,
+        childRequest,
       );
 
       if (!context.container.options.skipBaseClassChecks) {
@@ -251,6 +252,7 @@ function _createSubRequests(
         const baseClassDependencyCount = getBaseClassDependencyCount(
           metadataReader,
           binding.implementationType as NewableFunction,
+          childRequest,
         );
 
         if (dependencies.length < baseClassDependencyCount) {

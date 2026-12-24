@@ -1,4 +1,5 @@
 import path from "path";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
 	getCiInstallCommand,
@@ -12,7 +13,7 @@ export async function generateBitbucketPipelines(
 	options: GeneratorOptions,
 ): Promise<WrittenFile> {
 	return writeProjectFile(
-		path.join(outputDir, "bitbucket-pipelines.yml"),
+		path.join(outputDir, PIPELINE_FILES.bitbucket),
 		() => generateBitbucketContent(options),
 		{ force: options.force },
 	);

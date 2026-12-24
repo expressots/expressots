@@ -1,4 +1,5 @@
 import path from "path";
+import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getCiInstallCommand,
 	getLockfileName,
@@ -12,7 +13,7 @@ export async function generateCircleCI(
 	options: GeneratorOptions,
 ): Promise<WrittenFile> {
 	return writeProjectFile(
-		path.join(outputDir, ".circleci/config.yml"),
+		path.join(outputDir, PIPELINE_FILES.circleci),
 		() => generateCircleCIContent(options),
 		{ force: options.force },
 	);

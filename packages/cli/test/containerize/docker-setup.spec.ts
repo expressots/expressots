@@ -140,3 +140,115 @@ describe.each(["commonjs", "module"])('in a project of "type": "%s"', (type) => 
 		expect(stderr).toContain(path.join(root, "lib"));
 	});
 });
+
+describe("a folder in a git repository", () => {
+	const git = (...args: string[]) =>
+		execFileSync("git", args, { cwd: path.join(root, "lib"), stdio: "pipe" });
+	const files = () =>
+		packed("-tzf")
+			.trim()
+			.split(/\r?\n/)
+			.map((name) => name.replace("package/", ""))
+			.sort();
+
+	beforeEach(async () => {
+		put("app/package.json", {
+			name: "app",
+			dependencies: { "@my/lib": "file:../lib" },
+		});
+		process.chdir(project);
+		await containerizeProject({
+			target: "docker",
+			environment: "production",
+			preset: "standard",
+			analyze: true,
+			skipCompose: true,
+			includeCi: false,
+		});
+		git("init", "--quiet");
+		put("lib/.gitignore", "dist\n*.log\nsecrets/\nkey.json\n");
+		put("lib/dist/deep/other.json", "{}");
+		put("lib/npm.log", "");
+		put("lib/secrets/token", "");
+		put("lib/src/key.json", "");
+		put("lib/src/index.ts", "");
+	});
+
+	it("leaves out what git ignores but the built files, and names it", () => {
+		const { status, stdout, stderr } = setUp();
+
+		expect([status, stderr]).toEqual([0, ""]);
+		expect(files()).toEqual([
+			"dist/deep/other.json",
+			"dist/index.js",
+			"old-1.0.0.tgz",
+			"package.json",
+			"src/index.ts",
+		]);
+		expect(stdout).toMatch(
+			/Left out, as git ignores them: npm\.log, secrets\/, src\/key\.json/,
+		);
+	});
+
+	it.each([
+		["exports", { exports: { ".": { import: "./dist/index.js" } } }],
+		["a pattern in exports", { exports: { "./*": "./dist/*.js" } }],
+		["bin", { bin: { lib: "dist/index.js" } }],
+		["main without an extension", { main: "dist/index" }],
+		["main that is a folder", { main: "./dist" }],
+	])("keeps the built files that %s names", (_, manifest) => {
+		put("lib/package.json", { name: "@my/lib", ...manifest });
+
+		setUp();
+
+		expect(files()).toContain("dist/index.js");
+		expect(files()).not.toContain("npm.log");
+	});
+
+	it("keeps built files that are ignored one by one, beside their source", () => {
+		put("lib/.gitignore", "*.js\n*.d.ts\n*.pem\n");
+		put("lib/package.json", { name: "@my/lib", main: "src/index.js" });
+		for (const name of ["index.js", "index.d.ts", "deep/a.js", "key.pem"])
+			put(`lib/src/${name}`, "");
+		put("lib/src/deep/a.ts", "");
+
+		setUp();
+
+		expect(files().filter((name) => name.startsWith("src/"))).toEqual([
+			"src/deep/a.js",
+			"src/deep/a.ts",
+			"src/index.d.ts",
+			"src/index.js",
+			"src/index.ts",
+			"src/key.json",
+		]);
+	});
+
+	it("packs the `files` of package.json, also ignored ones", () => {
+		put("lib/package.json", {
+			name: "@my/lib",
+			main: "dist/index.js",
+			files: ["dist", "secrets"],
+		});
+
+		setUp();
+
+		expect(files()).toEqual([
+			"dist/deep/other.json",
+			"dist/index.js",
+			"package.json",
+			"secrets/token",
+		]);
+	});
+
+	it("packs all of a folder that is ignored itself", () => {
+		fs.renameSync(path.join(root, "lib/.git"), path.join(root, ".git"));
+		put(".gitignore", "lib\n");
+		fs.rmSync(path.join(root, "lib/.gitignore"));
+
+		setUp();
+
+		expect(files()).toContain("dist/index.js");
+		expect(files()).toContain("src/index.ts");
+	});
+});

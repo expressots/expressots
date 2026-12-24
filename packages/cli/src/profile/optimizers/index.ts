@@ -1,4 +1,9 @@
 import fs from "fs";
+import {
+	findHealthCheck,
+	healthCheckInstruction,
+	NO_PATH,
+} from "../../containerize/analyzers/health-check";
 import type { DockerfileAnalysis } from "../analyzers/dockerfile-analyzer";
 
 export interface Optimization {
@@ -50,26 +55,24 @@ export function generateOptimizations(
 
 	// Health check
 	if (!analysis.hasHealthCheck) {
+		const health = findHealthCheck();
 		optimizations.push({
 			id: "OPT003",
 			priority: "medium",
 			category: "Reliability",
 			title: "Add HEALTHCHECK instruction",
-			description:
-				"Health checks allow orchestrators to detect and restart unhealthy containers.",
+			description: `Health checks allow orchestrators to detect and restart unhealthy containers. ${health.path ? `This one asks for GET ${health.path}, a route of the project.` : `${health.reason} ${NO_PATH}`}`,
 			impact: "Faster failure detection, better uptime",
 			autoFixable: true,
 			fix: (content) => {
 				// Add health check before CMD
 				const cmdMatch = content.match(/^CMD\s+.*/m);
 				if (cmdMatch) {
-					const healthCheck = `HEALTHCHECK --interval=30s --timeout=3s --start-period=40s \\
-  CMD node -e "require('http').get('http://localhost:3000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
-
-`;
+					const healthCheck = `${healthCheckInstruction(health, 3000)}\n`;
+					// A function: "$" in the CMD is no pattern then.
 					return content.replace(
 						cmdMatch[0],
-						healthCheck + cmdMatch[0],
+						() => healthCheck + cmdMatch[0],
 					);
 				}
 				return content;
