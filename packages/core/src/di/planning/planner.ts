@@ -11,6 +11,7 @@ import {
   listRegisteredBindingsForServiceIdentifier,
 } from "../utils/serialization.js";
 import { FrameworkError } from "../../diagnostics/framework-error.js";
+import { getClassName } from "./class_info.js";
 import { Context } from "./context.js";
 import {
   describeDependencyChain,
@@ -20,14 +21,10 @@ import {
 } from "./describe_request.js";
 import { Metadata } from "./metadata.js";
 import { Plan } from "./plan.js";
-import {
-  getBaseClassDependencyCount,
-  getClassName,
-  getDependencies,
-  tooFewArgumentsError,
-} from "./reflection_utils.js";
+import { getDependencies } from "./reflection_utils.js";
 import { Request } from "./request.js";
 import { Target } from "./target.js";
+import { warnUndecoratedParameter } from "./undecorated_parameter.js";
 
 function getBindingDictionary(
   cntnr: interfaces.Container,
@@ -231,6 +228,83 @@ function _validateActiveBindingCount(
   }
 }
 
+// How many undecorated parameters the plan is inside of.
+let undecoratedDepth = 0;
+
+/**
+ * Stop at a class that is being built already, before it fills the stack:
+ * it was `undefined` in the parameter that closes the cycle.
+ */
+function _refuseCycle(
+  binding: interfaces.Binding<unknown>,
+  request: interfaces.Request,
+): void {
+  for (let r = request.parentRequest; r !== null; r = r.parentRequest) {
+    // A request for many has all their bindings, and builds one at a time.
+    if (r.bindings.length === 1 && r.bindings[0] === binding) {
+      throw new Error(
+        `${ERROR_MSGS.CIRCULAR_DEPENDENCY} ${describeDependencyChain(request).join(" --> ")}`,
+      );
+    }
+  }
+}
+
+/**
+ * Plan a parameter that was `undefined` until 4.6.0. Nothing that goes wrong
+ * with it may stop what was built without it.
+ */
+function _createUndecoratedSubRequests(
+  metadataReader: interfaces.MetadataReader,
+  context: interfaces.Context,
+  parentRequest: interfaces.Request,
+  target: interfaces.Target,
+): void {
+  const siblings = parentRequest.childRequests;
+  const position = siblings.length;
+  let reason: unknown;
+
+  undecoratedDepth++;
+  try {
+    _createSubRequests(
+      metadataReader,
+      false,
+      target.serviceIdentifier,
+      context,
+      parentRequest,
+      target,
+    );
+  } catch (error) {
+    // A cycle that was there without this parameter.
+    if (isStackOverflowExeption(error)) {
+      throw error;
+    }
+    reason = error;
+    siblings.length = position;
+    parentRequest.addChildRequest(target.serviceIdentifier, [], target);
+  } finally {
+    undecoratedDepth--;
+  }
+
+  const request = siblings[position] as interfaces.Request;
+  if (request.bindings.length > 0) {
+    return;
+  }
+  const instead = target.undecorated?.instead;
+  if (instead !== undefined) {
+    siblings.length = position;
+    _createSubRequests(
+      metadataReader,
+      false,
+      instead.serviceIdentifier,
+      context,
+      parentRequest,
+      instead,
+    );
+  } else {
+    warnUndecoratedParameter(request, reason);
+  }
+}
+
 function _createSubRequests(
   metadataReader: interfaces.MetadataReader,
   avoidConstraints: boolean,
@@ -296,32 +370,27 @@ function _createSubRequests(
       binding.type === BindingTypeEnum.Instance &&
       binding.implementationType !== null
     ) {
+      if (undecoratedDepth > 0) {
+        _refuseCycle(binding, childRequest);
+      }
+
       const dependencies = getDependencies(
         metadataReader,
         binding.implementationType as NewableFunction,
         childRequest,
+        !context.container.options.skipBaseClassChecks,
       );
 
-      if (!context.container.options.skipBaseClassChecks) {
-        // Throw if a derived class does not implement its constructor explicitly
-        // We do this to prevent errors when a base class (parent) has dependencies
-        // and one of the derived classes (children) has no dependencies
-        const baseClassDependencyCount = getBaseClassDependencyCount(
-          metadataReader,
-          binding.implementationType as NewableFunction,
-          childRequest,
-        );
-
-        if (dependencies.length < baseClassDependencyCount) {
-          throw tooFewArgumentsError(
-            metadataReader,
-            binding.implementationType as NewableFunction,
-            childRequest,
-          );
-        }
-      }
-
       dependencies.forEach((dependency: interfaces.Target) => {
+        if (dependency.undecorated !== undefined) {
+          _createUndecoratedSubRequests(
+            metadataReader,
+            context,
+            subChildRequest as interfaces.Request,
+            dependency,
+          );
+          return;
+        }
         _createSubRequests(
           metadataReader,
           false,

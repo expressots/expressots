@@ -202,6 +202,16 @@ namespace interfaces {
     ): Request;
   }
 
+  /** A parameter without a decorator, under a base class with `@unmanaged()`. */
+  export interface UndecoratedParameter {
+    /** The class whose constructor has the parameter. */
+    owner: NewableFunction;
+    /** The class that has the `@unmanaged()`. */
+    marked: NewableFunction;
+    /** What is passed in its place when its own type cannot be injected. */
+    instead?: Target;
+  }
+
   export interface Target {
     id: number;
     serviceIdentifier: ServiceIdentifier;
@@ -211,6 +221,8 @@ namespace interfaces {
     metadata: Array<Metadata>;
     /** Position of the constructor parameter, for constructor targets. */
     index?: number;
+    /** Set for a parameter that inherits `@unmanaged()` from a base class. */
+    undecorated?: UndecoratedParameter;
     getNamedTag(): interfaces.Metadata<string> | null;
     getCustomTags(): Array<interfaces.Metadata> | null;
     hasTag(key: string | number | symbol): boolean;

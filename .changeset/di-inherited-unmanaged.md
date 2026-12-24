@@ -2,6 +2,6 @@
 "@expressots/core": patch
 ---
 
-A constructor parameter without `@inject()` is no longer `undefined` without an error when the class it extends has `@unmanaged()` on its own parameter at that place. The container read the base class's mark as if it were the provider's. It now injects by the parameter's type, or fails with `EXP1002`, which names the parameter and the fix. A class without a constructor still uses the constructor and the marks of the class it extends, and an `@inject()` of the base class still counts for `constructor(repo) { super(repo) }`.
+A constructor parameter without `@inject()` could be `undefined`, and nothing said so, when the class it extends has `@unmanaged()` on its own parameters: the container read the mark of the base class as if it were the provider's. The parameter is now injected when its type names something that is bound. When it does not, as in `constructor(size?: number)`, or when the container cannot build it, the parameter stays `undefined` and the application starts as before. A development warning with `EXP1002` names the parameter and the fix, once. ExpressoTS 5.0 will refuse it.
 
-If a parameter of yours was meant to stay `undefined`, as in `constructor(size?: number)`, put `@unmanaged()` on it.
+To end the warning, put `@inject()` on the parameter, or `@unmanaged()` if it is meant to be `undefined`. A class without a constructor still uses the constructor and the marks of the class it extends, and an `@inject()` of the base class still counts for `constructor(repo) { super(repo) }`.
