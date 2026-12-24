@@ -8,6 +8,8 @@
  * Runs once before the first request: connect, warm a cache. Dependencies
  * run theirs first. A failure answers every request with 503 (EXP4003). One
  * that fails closes what it had opened itself: its `shutdown()` is not called.
+ * A singleton that a request makes first, because its `inject()` is under a
+ * condition, gets neither method: list it in a module, so `createApp()` makes it.
  * @public API
  */
 export interface Bootstrap {
