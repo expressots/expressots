@@ -1,12 +1,14 @@
 import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { image } from "../images";
+import { gitlabImageScan } from "../image-scan";
+import { otherImage } from "../other-image";
+import { ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
 import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
-	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
@@ -38,9 +40,7 @@ function generateGitLabContent(options: GeneratorOptions): string {
 		branch,
 	} = options;
 
-	const installCmd = getCiInstallCommand(packageManager, {
-		bootstrapBun: true,
-	});
+	const installCmd = ciInstall(packageManager);
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const auditCmd = getAuditCommand(packageManager);
 
@@ -53,7 +53,7 @@ image: node:${nodeVersion}-alpine
 stages:${checks.lint ? "\n  - lint" : ""}
   - test${includeSecurity && (strategy === "comprehensive" || strategy === "security-focused") ? "\n  - security" : ""}${e2e ? "\n  - e2e" : ""}
   - build
-  - docker${deployTarget !== "none" ? "\n  - deploy" : ""}
+  - docker${includeSecurity ? "\n  - scan" : ""}${deployTarget !== "none" ? "\n  - deploy" : ""}
 
 variables:
   npm_config_cache: "$CI_PROJECT_DIR/.npm"
@@ -210,6 +210,15 @@ docker:
 
 `;
 
+	// Container scan
+	if (includeSecurity) {
+		content += gitlabImageScan(
+			"$DOCKER_IMAGE:$CI_COMMIT_SHA",
+			{ user: "$CI_REGISTRY_USER", password: "$CI_REGISTRY_PASSWORD" },
+			[branch],
+		);
+	}
+
 	// Deploy stage
 	if (deployTarget !== "none") {
 		content += generateGitLabDeployJob(deployTarget, branch, nodeVersion);
@@ -254,7 +263,7 @@ deploy:
   image: node:${nodeVersion}-alpine
   script:
     - npm install -g @railway/cli
-    - railway up
+${otherImage("railway", "    ")}    - railway up
   environment:
     name: production
   only:
@@ -268,7 +277,7 @@ deploy:
 deploy:
   stage: deploy
   script:
-    - echo "Deploy to ${target}"
+    - echo "Deploy $DOCKER_IMAGE:$CI_COMMIT_SHA to ${target}"
   environment:
     name: production
   only:

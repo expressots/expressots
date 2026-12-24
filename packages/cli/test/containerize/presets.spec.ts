@@ -84,7 +84,7 @@ const lastStage = (text: string) => text.slice(text.lastIndexOf("\nFROM "));
 it("minimal: Node without npm in one layer, and trimmed dependencies", async () => {
 	const text = await dockerfile("minimal");
 
-	expect(text).toMatch(/FROM node:20-alpine AS runtime\nRUN rm -rf [^]*bin\/npm /);
+	expect(text).toMatch(/FROM node:24-alpine AS runtime\nRUN rm -rf [^]*bin\/npm /);
 	expect(lastStage(text)).toMatch(/^\nFROM scratch\nCOPY --from=runtime \/ \/\n/);
 	expect(text).toContain(
 		"RUN find node_modules -type f \\( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.map' \\) -delete",
@@ -141,8 +141,8 @@ describe("fast-startup", () => {
 		expect(() => new Function(script)).not.toThrow();
 	});
 
-	it("takes Node 22, the first with the cache, where the project allows it", async () => {
-		expect(await dockerfile("fast-startup")).toContain("FROM node:22-alpine");
+	it("needs no other Node version than the images have", async () => {
+		expect(await dockerfile("fast-startup")).toContain("FROM node:24-alpine");
 
 		manifest({ engines: { node: ">=24" } });
 		expect(await dockerfile("fast-startup")).toContain("FROM node:24-alpine");
@@ -169,10 +169,10 @@ describe("multi-arch", () => {
 		const text = await dockerfile("multi-arch");
 
 		expect(text).toContain(
-			"FROM --platform=$BUILDPLATFORM node:20-alpine AS builder",
+			"FROM --platform=$BUILDPLATFORM node:24-alpine AS builder",
 		);
 		expect(text).toMatch(
-			/FROM node:20-alpine AS dependencies\n[^]*RUN npm ci --omit=dev\n/,
+			/FROM node:24-alpine AS dependencies\n[^]*RUN npm ci --omit=dev\n/,
 		);
 		expect(text).toContain(
 			"COPY --from=dependencies --chown=nodejs:nodejs /app/node_modules",

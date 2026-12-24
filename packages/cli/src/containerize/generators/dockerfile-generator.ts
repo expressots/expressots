@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { stdout } from "process";
 import chalk from "chalk";
+import { DEFAULT_NODE } from "../analyzers/node-version";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import { getPresetConfig, type PresetConfig } from "../presets/preset-registry";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
@@ -151,13 +152,13 @@ function generateDockerfileContent(
 /** The first Node version that keeps compiled code on disk. */
 const COMPILE_CACHE_NODE = 22;
 
-/** The Node version of an image, which is newer where the preset needs it. */
+/** The Node version of an image, with a warning where the preset needs more. */
 function nodeVersionFor(
 	preset: PresetConfig,
 	environment: string,
 	analysis?: ProjectAnalysis,
 ): string {
-	const version = analysis?.nodeVersion || "22";
+	const version = analysis?.nodeVersion || DEFAULT_NODE;
 	if (
 		!preset.compileCache ||
 		!isProductionLikeEnv(environment) ||
@@ -165,7 +166,6 @@ function nodeVersionFor(
 	) {
 		return version;
 	}
-	if (analysis?.allowsNewerNode) return String(COMPILE_CACHE_NODE);
 	printWarning(
 		`The fast-startup preset needs Node ${COMPILE_CACHE_NODE}, and engines.node in package.json asks for ${version}: this image starts no faster than the standard one.`,
 		"containerize",
@@ -445,7 +445,7 @@ RUN find node_modules -type f \\( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.
 # ============================================
 # Stage 2: Production
 # ============================================
-FROM ${preset.nodeOnly ? "scratch\nCOPY --from=runtime / /" : runtimeImage}
+FROM ${preset.nodeOnly ? "scratch\nCOPY --from=runtime / /" : `${runtimeImage}\n\n${WITHOUT_NPM}`}
 ${
 	preset.locked && isAlpine
 		? `
@@ -527,6 +527,15 @@ const WARM_UP =
 	"const load = type === 'module' ? (name) => import(name) : async (name) => require(name); " +
 	"Promise.allSettled(Object.keys(dependencies).map(load)).then(() => process.exit())";
 
+/** npm, Yarn and Corepack in an official Node image. */
+const NPM = `/usr/local/lib/node_modules /opt/yarn* \\
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn*`;
+
+/** Takes npm out of an image in which nothing calls it: the app runs on node. */
+const WITHOUT_NPM = `# The app starts with node alone. Take npm, Yarn and Corepack out: a weakness
+# in them would be one of the image
+RUN rm -rf ${NPM}`;
+
 /**
  * The runtime image without what only a build needs. The last stage copies it
  * as one layer: a file that a layer removes still counts in the one below.
@@ -537,8 +546,7 @@ function getNodeOnlyStage(runtimeImage: string): string {
 # Node without npm, Yarn and Corepack
 # ============================================
 FROM ${runtimeImage} AS runtime
-RUN rm -rf /usr/local/lib/node_modules /usr/local/include /usr/local/share /opt/yarn* \\
-    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn*
+RUN rm -rf /usr/local/include /usr/local/share ${NPM}
 `;
 }
 
@@ -619,6 +627,8 @@ COPY . .
 ${getRunScriptCommand(packageManager, "build")}
 
 ${pruneCommand}
+
+${WITHOUT_NPM}
 
 # Expose port
 EXPOSE ${port}

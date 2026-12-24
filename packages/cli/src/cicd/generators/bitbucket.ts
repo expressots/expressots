@@ -1,12 +1,14 @@
 import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { image } from "../images";
+import { bitbucketImageScan } from "../image-scan";
+import { otherImage } from "../other-image";
+import { ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
 import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
-	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
@@ -35,9 +37,7 @@ function generateBitbucketContent(options: GeneratorOptions): string {
 		branch,
 	} = options;
 
-	const installCmd = getCiInstallCommand(packageManager, {
-		bootstrapBun: true,
-	});
+	const installCmd = ciInstall(packageManager);
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const auditCmd = getAuditCommand(packageManager);
 
@@ -105,7 +105,7 @@ ${
           - echo \${DOCKER_PASSWORD} | docker login -u \${DOCKER_USERNAME} --password-stdin
           - docker push \${DOCKER_IMAGE}:\${BITBUCKET_COMMIT}
           - docker push \${DOCKER_IMAGE}:latest
-
+${includeSecurity ? bitbucketImageScan("${DOCKER_IMAGE}:${BITBUCKET_COMMIT}") : ""}
 `;
 
 	// Security step
@@ -118,6 +118,7 @@ ${
         services:
           - docker
         script:
+          - ${ciInstall(packageManager)}
           # ${INFORMATIVE}
           - ${auditCmd} || true
           # ${INFORMATIVE}
@@ -227,7 +228,7 @@ function generateBitbucketDeployStep(target: string): string {
         deployment: production
         script:
           - npm install -g @railway/cli
-          - railway up
+${otherImage("railway", "          ")}          - railway up
 
 `;
 
@@ -236,7 +237,7 @@ function generateBitbucketDeployStep(target: string): string {
         name: Deploy
         deployment: production
         script:
-          - echo "Deploying to ${target}"
+          - echo "Deploying \${DOCKER_IMAGE}:\${BITBUCKET_COMMIT} to ${target}"
 
 `;
 	}
