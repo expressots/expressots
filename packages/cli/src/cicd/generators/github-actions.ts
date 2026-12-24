@@ -2,7 +2,9 @@ import path from "path";
 import { PIPELINE_FILES } from "../pipeline-files";
 import { action } from "../actions";
 import { checkVariables, endToEndScript, type EndToEnd } from "../end-to-end";
-import { testStep, type TestJob } from "../test-job";
+import { githubImageScan } from "../image-scan";
+import { INFORMATIVE, type ProjectChecks } from "../project-checks";
+import { testSteps } from "../test-job";
 import {
 	getCiInstallCommand,
 	getRunScriptCommand,
@@ -17,9 +19,8 @@ export interface GeneratorOptions {
 	includeSecurity: boolean;
 	/** The end-to-end job, if there is one. */
 	e2e?: EndToEnd;
-	/** What the `test` script needs, if it loads the application. */
-	test?: TestJob;
-	includeCoverage: boolean;
+	/** What the project has scripts for. */
+	checks: ProjectChecks;
 	dockerRegistry?: string;
 	deployTarget: string;
 	branch: string;
@@ -47,8 +48,7 @@ function generateWorkflowContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
-		test,
-		includeCoverage,
+		checks,
 		dockerRegistry,
 		deployTarget,
 		branch,
@@ -56,9 +56,7 @@ function generateWorkflowContent(options: GeneratorOptions): string {
 
 	const registry = dockerRegistry || "ghcr.io";
 	const installCmd = getCiInstallCommand(packageManager);
-	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
-	const lintCmd = getRunScriptCommand(packageManager, "lint");
 	// GitHub-hosted runners ship Node; Bun is provisioned via
 	// `oven-sh/setup-bun`. Other PMs use `actions/setup-node` with its
 	// built-in dependency cache (which does not support Bun).
@@ -95,7 +93,8 @@ jobs:
 `;
 
 	// Lint job
-	workflow += `  lint:
+	if (checks.lint) {
+		workflow += `  lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
@@ -107,15 +106,16 @@ ${setupSteps}
         run: ${installCmd}
       
       - name: Run linter
-        run: ${lintCmd}
+        run: ${checks.lint}
 
 `;
+	}
+	const afterLint = checks.lint ? "\n    needs: lint" : "";
 
 	// Test job
 	workflow += `  test:
     name: Test
-    runs-on: ubuntu-latest
-    needs: lint
+    runs-on: ubuntu-latest${afterLint}
     steps:
       - uses: actions/checkout@v4
       
@@ -124,14 +124,11 @@ ${setupSteps}
       - name: Install dependencies
         run: ${installCmd}
       
-      - name: Run tests
-        ${testStep.github(test, testCmd)}`;
+${testSteps.github(checks.tests)}`;
 
 	// Add coverage if enabled
-	if (includeCoverage) {
+	if (checks.coverage) {
 		workflow += `      
-      - name: Run tests with coverage
-        ${testStep.github(test, `${testCmd} -- --coverage`, false)}      
       - name: Upload coverage to Codecov
         uses: ${action("codecov/codecov-action")}
         with:
@@ -151,11 +148,14 @@ ${setupSteps}
 	) {
 		workflow += `  security:
     name: Security Scan
-    runs-on: ubuntu-latest
-    needs: lint
+    runs-on: ubuntu-latest${afterLint}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v4
       
+      # ${INFORMATIVE}
       - name: Run Trivy vulnerability scanner
         uses: ${action("aquasecurity/trivy-action")}
         with:
@@ -164,15 +164,19 @@ ${setupSteps}
           format: 'sarif'
           output: 'trivy-results.sarif'
       
+      # A private repository needs GitHub Advanced Security for this. Without
+      # the upload the pipeline goes on.
       - name: Upload Trivy scan results
         uses: ${action("github/codeql-action/upload-sarif")}
         if: always()
+        continue-on-error: true
         with:
           sarif_file: 'trivy-results.sarif'
 `;
 
 		if (strategy === "security-focused") {
 			workflow += `      
+      # ${INFORMATIVE}
       - name: Run Snyk security scan
         uses: ${action("snyk/actions/node")}
         continue-on-error: true
@@ -181,6 +185,7 @@ ${setupSteps}
         with:
           args: --severity-threshold=high
       
+      # ${INFORMATIVE}
       - name: OWASP Dependency Check
         uses: ${action("dependency-check/Dependency-Check_Action")}
         with:
@@ -287,6 +292,7 @@ ${setupSteps}
             type=raw,value=latest,enable={{is_default_branch}}
       
       - name: Build and push
+        id: build
         uses: ${action("docker/build-push-action")}
         with:
           context: .
@@ -299,20 +305,9 @@ ${setupSteps}
 
 	// Add container vulnerability scan
 	if (includeSecurity) {
-		workflow += `      
-      - name: Scan container for vulnerabilities
-        uses: ${action("aquasecurity/trivy-action")}
-        with:
-          image-ref: \${{ env.REGISTRY }}/\${{ env.IMAGE_NAME }}:latest
-          format: 'sarif'
-          output: 'container-scan.sarif'
-      
-      - name: Upload container scan results
-        uses: ${action("github/codeql-action/upload-sarif")}
-        if: always()
-        with:
-          sarif_file: 'container-scan.sarif'
-`;
+		workflow += githubImageScan()
+			.map((step) => `      \n${step}`)
+			.join("");
 	}
 
 	workflow += `

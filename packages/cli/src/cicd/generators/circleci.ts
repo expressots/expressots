@@ -1,7 +1,8 @@
 import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { circleCiNodeImage, image } from "../images";
-import { testStep } from "../test-job";
+import { INFORMATIVE } from "../project-checks";
+import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getCiInstallCommand,
@@ -29,8 +30,7 @@ function generateCircleCIContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
-		test,
-		includeCoverage,
+		checks,
 		deployTarget,
 		branch,
 	} = options;
@@ -38,9 +38,7 @@ function generateCircleCIContent(options: GeneratorOptions): string {
 	const installCmd = getCiInstallCommand(packageManager, {
 		bootstrapBun: true,
 	});
-	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
-	const lintCmd = getRunScriptCommand(packageManager, "lint");
 	const lockfile = getLockfileName(packageManager);
 
 	let content = `# CircleCI Configuration
@@ -75,33 +73,34 @@ commands:
             - node_modules
 
 jobs:
-  lint:
+${
+	checks.lint
+		? `  lint:
     executor: node-executor
     steps:
       - checkout
       - install-deps
       - run:
           name: Run linter
-          command: ${lintCmd}
+          command: ${checks.lint}
 
-  test:
+`
+		: ""
+}  test:
     executor: node-executor
     steps:
       - checkout
       - install-deps
-      - run:
-          name: Run tests
-          ${testStep.circleci(test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
-`;
+${testSteps.circleci(checks.tests)}`;
 
-	if (includeCoverage) {
+	if (checks.coverage) {
 		content += `      - store_artifacts:
           path: coverage
       - run:
           name: Upload coverage
           command: |
             if [ -n "$CODECOV_TOKEN" ]; then
-              npx codecov
+              npx codecov || echo "The upload failed. It does not stop the pipeline."
             fi
 
 `;
@@ -120,6 +119,7 @@ jobs:
       - image: ${image("aquasec/trivy")}
     steps:
       - checkout
+      # ${INFORMATIVE}
       - run:
           name: Run security scan
           command: trivy fs --exit-code 0 --severity HIGH,CRITICAL .
@@ -188,28 +188,30 @@ jobs:
 	}
 
 	// Workflows
-	content += `workflows:
-  build-and-deploy:
-    jobs:
-      - lint:
-          filters:
+	const filters = `          filters:
             branches:
               only:
                 - ${branch}
                 - /^feature/.*/
-      - test:
-          requires:
-            - lint
 `;
+	// The first jobs have the filter; one that waits for them needs none.
+	const afterLint = checks.lint
+		? `          requires:
+            - lint
+`
+		: filters;
+	content += `workflows:
+  build-and-deploy:
+    jobs:
+${checks.lint ? `      - lint:\n${filters}` : ""}      - test:
+${afterLint}`;
 
 	if (
 		includeSecurity &&
 		(strategy === "comprehensive" || strategy === "security-focused")
 	) {
 		content += `      - security:
-          requires:
-            - lint
-`;
+${afterLint}`;
 	}
 
 	if (e2e) {

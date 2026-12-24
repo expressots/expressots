@@ -93,7 +93,7 @@ const project = (scripts: object, env = "") => {
 const testCommands = (file: string): Array<string> =>
 	[
 		...file.matchAll(
-			/^\s*(?:(?:- )?(?:run|command|script): |- |sh ')?((?:set -e$|test -n |case |(?:\w+=\S+ )*npm run test\b).*?)'?$/gm,
+			/^\s*(?:(?:- )?(?:run|command|script): |- |sh ')?((?:set -e$|test -n |case |(?:\w+=\S+ )*npm run (?:test|coverage)\b).*?)'?$/gm,
 		),
 	].map(([, line]) => line);
 
@@ -142,7 +142,7 @@ describe.each(CASES)("$command, $platform", ({ command, platform }) => {
 	it("leaves the pipeline of a v4 project as it is", async () => {
 		starter("application");
 		const file = await generate();
-		expect(file).not.toMatch(/is not set|npm run test\n\s+env:/);
+		expect(file).not.toMatch(/is not set|npm run (test|coverage)\n\s+env:/);
 
 		// Not even where the application requires variables: jest does not start it.
 		put(
@@ -191,27 +191,26 @@ describe.each(CASES)("$command, $platform", ({ command, platform }) => {
 
 it.each([true, false])("runs the bare command for a v4 project, coverage: %s", async (includeCoverage) => {
 	starter("application");
-	const flag = includeCoverage ? " --coverage" : "";
-	const expected = {
-		github: ["npm run test", ...(includeCoverage ? ["npm run test -- --coverage"] : [])],
-		azure: [`npm run test${flag && " --coverage --coverageReporters=cobertura"}`],
-	};
+	const plain = includeCoverage ? "npm run coverage" : "npm run test";
+	// These two show the coverage from a file in Cobertura's format.
+	const cobertura = includeCoverage
+		? "npm run coverage -- --coverageReporters=cobertura --coverageReporters=text"
+		: plain;
+	const expected = { gitlab: cobertura, azure: cobertura };
 	for (const platform of Object.keys(FILES) as Array<Platform>) {
 		const commands = testCommands(await cicd(platform, true, includeCoverage));
-		expect(commands).toEqual(
-			expected[platform as keyof typeof expected] ?? [`npm run test${flag}`],
-		);
+		expect(commands).toEqual([expected[platform as keyof typeof expected] ?? plain]);
 	}
 });
 
 it("asks for no value of PORT and NODE_ENV, which are no secrets", async () => {
 	project({ test: "expressots check && jest" }, "PORT: z.string(), NODE_ENV: z.string()");
-	expect(await cicd("github")).toContain("run: PORT=3000 NODE_ENV=test npm run test\n");
-	expect(await cicd("jenkins")).toContain("sh 'PORT=3000 NODE_ENV=test npm run test --coverage'");
+	expect(await cicd("github")).toContain("run: PORT=3000 NODE_ENV=test npm run test -- --coverage\n");
+	expect(await cicd("jenkins")).toContain("sh 'PORT=3000 NODE_ENV=test npm run test -- --coverage'");
 	expect(output).not.toContain("Make values for tests");
 });
 
-it("gives GitHub's step for the coverage the variables too", async () => {
+it("gives GitHub's step for the coverage the variables", async () => {
 	project({ test: "expressots check && jest" }, "API_KEY: z.string()");
 	expect(await cicd("github")).toMatch(
 		/run: npm run test -- --coverage\n {8}env:\n {10}API_KEY: \$\{\{ secrets\.API_KEY \}\}\n/,
