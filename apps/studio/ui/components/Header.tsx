@@ -212,7 +212,7 @@ export function Header() {
           <span
             role="alert"
             title={scanError}
-            className="max-w-xs truncate text-xs text-error-400"
+            className="max-w-xs truncate text-xs text-error-500"
           >
             {scanError}
           </span>
