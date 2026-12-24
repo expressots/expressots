@@ -1,5 +1,6 @@
 // Unit tests for: ProviderRegistry.getBySource
 
+import { METADATA_KEY } from "../../di/binding-decorator/constants";
 import { interfaces } from "../../di/inversify";
 import { ProviderRegistry } from "../provider-registry";
 import { ProviderInfo, ProviderSource } from "../provider.interface";
@@ -19,6 +20,9 @@ describe("ProviderRegistry.getBySource() getBySource method", () => {
 
   describe("Happy Path", () => {
     it("should return empty array when no providers match source", () => {
+      // Arrange: the registry's own import provides the Logger
+      Reflect.deleteMetadata(METADATA_KEY.provide, Reflect);
+
       // Act
       const providers = registry.getBySource("builtin");
 

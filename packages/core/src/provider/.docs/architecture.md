@@ -258,11 +258,15 @@ public async checkHealth(): Promise<HealthDashboard> {
           };
         }
       } catch (error) {
+        this.logger.error(
+          `Health check of ${provider.name} failed`, "provider-registry", error
+        );
         return {
           name: provider.name,
           result: {
             status: "unhealthy",
-            message: `Health check failed: ${error.message}`
+            message: "The health check failed. The application's log says why.",
+            checkedAt: Date.now()
           }
         };
       }
@@ -280,19 +284,10 @@ public async checkHealth(): Promise<HealthDashboard> {
 }
 ```
 
-The `message` of a check that threw is for the application's own use: it can
-name a host or a file. A health route sends the `status`, not the `message`:
-
-```typescript
-const { overall, providers } = await manager.checkHealth();
-res.json({
-  overall,
-  providers: providers.map(({ name, result }) => ({
-    name,
-    status: result.status,
-  })),
-});
-```
+A check that throws gets a fixed `message`: the error can name a host or a
+file, so it goes to the log with the provider. A `message` that the provider
+returns itself is kept, so write one that may be read by whoever reads the
+dashboard.
 
 ### Overall Status Determination
 
