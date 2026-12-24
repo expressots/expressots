@@ -179,8 +179,7 @@ export const frameworkErrorCodes = {
   EXP4008: {
     title: "Environment is not valid",
     summary:
-      "defineEnv() found environment variables that are missing or that its schema refuses, or it cannot use the schema, so the application does not start.",
-    preview: true,
+      "A variable or .env file that envFileConfig of bootstrap() asks for is missing, or in v5 defineEnv() found variables that are missing or that its schema refuses, or cannot use the schema, so the application does not start.",
   },
   EXP4004: {
     title: "Guarded route without authorization set up",

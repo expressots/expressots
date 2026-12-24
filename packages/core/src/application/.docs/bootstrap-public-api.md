@@ -329,7 +329,7 @@ expect(server.port).toBeGreaterThan(0);
 
 ### ❌ Missing .env File
 
-**Error**: `Missing required environment file: .env.development`
+**Error**: `Missing required environment file: .env.development` (`EXP4008`)
 
 **Solutions**:
 
@@ -339,7 +339,7 @@ expect(server.port).toBeGreaterThan(0);
 
 ### ❌ CI Validation Fails
 
-**Error**: `CI/CD Environment Validation Failed`
+**Error**: `CI/CD Environment Validation Failed. Missing values in process.env: DATABASE_URL` (`EXP4008`)
 
 **Solutions**:
 
@@ -349,7 +349,7 @@ expect(server.port).toBeGreaterThan(0);
 
 ### ❌ Empty Environment Variables
 
-**Error**: `Environment validation failed - Missing values`
+**Error**: `Environment validation failed. Missing values in .env.production: DATABASE_URL` (`EXP4008`)
 
 **Solutions**:
 
