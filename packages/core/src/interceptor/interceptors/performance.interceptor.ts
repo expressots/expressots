@@ -48,7 +48,7 @@ export interface EndpointMetrics {
 }
 
 /**
- * All performance metrics keyed by endpoint
+ * All performance metrics keyed by route: `GET /users/:id`
  */
 export type PerformanceMetrics = Record<string, EndpointMetrics>;
 
@@ -133,6 +133,9 @@ export class PerformanceInterceptorService {
 
   /**
    * Record a call for an endpoint
+   *
+   * @param key - The method and the route's pattern, `GET /users/:id`, not the
+   * address that was called: each different key is kept until `clearMetrics()`.
    */
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   recordCall(key: string, duration: number, _isError: boolean): void {
@@ -183,7 +186,7 @@ export class PerformanceInterceptorService {
   }
 
   /**
-   * Get metrics for a specific endpoint
+   * Get metrics for a specific endpoint, by its key: `GET /users/:id`
    */
   getEndpointMetrics(key: string): EndpointMetrics | undefined {
     return this.metrics[key];
@@ -245,6 +248,19 @@ export class PerformanceInterceptorService {
 }
 
 /**
+ * What a call is recorded under: the method and the route's pattern, without a
+ * global prefix. Without a matched route, the controller and its handler.
+ */
+function routeKey(
+  request: { method: string; route?: { path: unknown } },
+  context: ExecutionContext,
+): string {
+  return request.route
+    ? `${request.method} ${request.route.path}`
+    : `${context.getClass().name}.${context.getHandler()}`;
+}
+
+/**
  * Built-in performance interceptor: records how long a route takes.
  *
  * @layer public
@@ -282,7 +298,7 @@ export class PerformanceInterceptorService {
  * // Access metrics
  * const perfService = container.get(PerformanceInterceptorService);
  * const metrics = perfService.getMetrics();
- * console.log(metrics["GET /users"]);
+ * console.log(metrics["GET /users/:id"]); // all calls of the route
  * // { avgTime: 123, maxTime: 456, minTime: 45, callCount: 100, slowCalls: 5 }
  * ```
  *
@@ -304,9 +320,7 @@ export class PerformanceInterceptor implements IInterceptor {
     next: CallHandler<T>,
   ): Promise<T> {
     const request = context.getRequest();
-    const method = request.method;
-    const path = request.path;
-    const key = `${method} ${path}`;
+    const key = routeKey(request, context);
 
     const startTime = Date.now();
 
@@ -317,10 +331,10 @@ export class PerformanceInterceptor implements IInterceptor {
       // Record metrics
       this.metricsService.recordCall(key, duration, false);
 
-      // Log slow calls
+      // Log slow calls, with the address that was called
       if (this.metricsService.isSlowCall(duration)) {
         this.logger.warn(
-          `⚠️ Slow endpoint: ${key} took ${duration}ms (threshold: ${this.metricsService.getSlowThreshold()}ms)`,
+          `⚠️ Slow endpoint: ${request.method} ${request.path} took ${duration}ms (threshold: ${this.metricsService.getSlowThreshold()}ms)`,
           "performance-interceptor",
         );
       }

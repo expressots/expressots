@@ -220,6 +220,16 @@ import { PerformanceInterceptor } from "@expressots/core";
 export class UserController {}
 ```
 
+The numbers stand per route, under the method and the route's path with its version and without the global prefix:
+
+```typescript
+const metrics = container.get(PerformanceInterceptorService).getMetrics();
+metrics["GET /users/:id"]; // { avgTime, maxTime, minTime, callCount, slowCalls, … } of all users
+```
+
+The warning about a slow call names the address that was called. When you call `recordCall(key, …)` yourself, pass
+the route's pattern: each different key is kept until `clearMetrics()`.
+
 ### Timeout Interceptor
 
 For routes without a guard. On a route with one it has no effect. It answers 408; the handler is not stopped.
