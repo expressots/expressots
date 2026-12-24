@@ -173,18 +173,6 @@ export function setupInterceptorsForExpress(
     }
   }
 
-  const timeout = config.builtIn?.timeout;
-  if (timeout) {
-    if (!container.isBound(TimeoutInterceptor)) {
-      // Not toSelf(): the container has nothing for the options it can take.
-      container.bind(TimeoutInterceptor).toConstantValue(new TimeoutInterceptor());
-      interceptorsRegistered++;
-    }
-    if (typeof timeout === "object" && timeout.defaultTimeout !== undefined) {
-      warnOfDefaultTimeout(timeout.defaultTimeout);
-    }
-  }
-
   // Register custom interceptors
   if (config.customInterceptors && config.customInterceptors.length > 0) {
     for (const interceptorClass of config.customInterceptors) {
@@ -204,6 +192,20 @@ export function setupInterceptorsForExpress(
     registry.initialize();
     // Update count from registry
     interceptorsRegistered = registry.getAll().length;
+  }
+
+  const timeout = config.builtIn?.timeout;
+  if (timeout) {
+    // After initialize(), which would keep it: a rebind() by the application
+    // before the first request still counts.
+    if (!container.isBound(TimeoutInterceptor)) {
+      // Not toSelf(): the container has nothing for the options it can take.
+      container.bind(TimeoutInterceptor).toConstantValue(new TimeoutInterceptor());
+      interceptorsRegistered++;
+    }
+    if (typeof timeout === "object" && timeout.defaultTimeout !== undefined) {
+      warnOfDefaultTimeout(timeout.defaultTimeout);
+    }
   }
 
   return {

@@ -6,8 +6,13 @@ import type {
   ExecutionContext,
   CallHandler,
 } from "../interceptor.interface";
-import type { Container, interfaces } from "../../di/inversify";
-import type { Logger } from "../../provider/logger/logger.provider";
+import { Container, type interfaces } from "../../di/inversify";
+import { Logger } from "../../provider/logger/logger.provider";
+import { LoggingInterceptor } from "../interceptors/logging.interceptor";
+import {
+  PerformanceInterceptor,
+  PerformanceInterceptorService,
+} from "../interceptors/performance.interceptor";
 
 // Mock interceptor class
 class MockInterceptor implements IInterceptor {
@@ -275,5 +280,59 @@ describe("InterceptorRegistry", () => {
 
       expect(registry.getAll().length).toBe(0);
     });
+  });
+});
+
+describe("a built-in the container has no binding for", () => {
+  let container: Container;
+  let registry: InterceptorRegistry;
+
+  beforeEach(() => {
+    container = new Container();
+    container.bind(Container).toConstantValue(container);
+    container.bind(Logger).toConstantValue(new Logger());
+    container.bind(InterceptorRegistry).toSelf().inSingletonScope();
+    registry = container.get(InterceptorRegistry);
+  });
+
+  it("is created once with what the container has, and not bound", () => {
+    const logger = new Logger();
+    const service = new PerformanceInterceptorService();
+    container.rebind(Logger).toConstantValue(logger);
+    container.bind(PerformanceInterceptorService).toConstantValue(service);
+
+    const logging = registry.get(LoggingInterceptor);
+    const performance = registry.get(PerformanceInterceptor);
+
+    expect(logging).toBeInstanceOf(LoggingInterceptor);
+    expect(logging).toHaveProperty("logger", logger);
+    expect(performance).toBeInstanceOf(PerformanceInterceptor);
+    expect(performance).toHaveProperty("logger", logger);
+    expect(performance).toHaveProperty("metricsService", service);
+    expect(registry.get(LoggingInterceptor)).toBe(logging);
+    expect(container.isBound(LoggingInterceptor)).toBe(false);
+    expect(container.isBound(PerformanceInterceptor)).toBe(false);
+  });
+
+  it("gets a service of its own when the container has none", () => {
+    expect(registry.get(PerformanceInterceptor)).toHaveProperty(
+      "metricsService",
+      expect.any(PerformanceInterceptorService),
+    );
+    expect(container.isBound(PerformanceInterceptorService)).toBe(false);
+  });
+
+  it("keeps the registry's logger after a second binding for Logger", () => {
+    const [first] = container.getAll(Logger);
+    container.bind(Logger).toConstantValue(new Logger());
+
+    expect(registry.get(LoggingInterceptor)).toHaveProperty("logger", first);
+  });
+
+  it("gives way to a binding made before the first use", () => {
+    const own = new AnotherInterceptor();
+    container.bind<IInterceptor>(LoggingInterceptor).toConstantValue(own);
+
+    expect(registry.get(LoggingInterceptor)).toBe(own);
   });
 });

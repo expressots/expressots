@@ -228,6 +228,8 @@ const metrics = container.get(PerformanceInterceptorService).getMetrics();
 metrics["GET /users/:id"]; // { avgTime, maxTime, minTime, callCount, slowCalls, … } of all users
 ```
 
+The container has this service once `setupInterceptorsForExpress()` has run, or after you bind it yourself.
+
 The warning about a slow call names the address that was called. When you call `recordCall(key, …)` yourself, pass
 the route's pattern: each different key is kept until `clearMetrics()`.
 

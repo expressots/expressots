@@ -247,6 +247,100 @@ it.each([
   expect(calls.filter(([text]) => /slow|performance/i.test(String(text)))).toHaveLength(times);
 });
 
+describe("an interceptor of the application's own, in place of a built-in", () => {
+  type Hook = "configureServices" | "postServerInitialization";
+  type Changes = Partial<Record<Hook, (container: AppContainer["Container"]) => void>>;
+
+  const builtIns = [LoggingInterceptor, PerformanceInterceptor, TimeoutInterceptor];
+  const paths = new Map<unknown, string>([
+    [LoggingInterceptor, "/open/logging"],
+    [PerformanceInterceptor, "/open/performance"],
+    [TimeoutInterceptor, "/open/timeout"],
+  ]);
+  class Mine extends Recorded {}
+  class Replaced extends Recorded {}
+
+  const startWith = async (changes: Changes, options?: InterceptorSystemOptions) => {
+    class App extends application(options) {
+      override async configureServices() {
+        await super.configureServices();
+        changes.configureServices?.(this.modules.Container);
+      }
+      async postServerInitialization() {
+        changes.postServerInitialization?.(this.modules.Container);
+      }
+    }
+    return (app = await createTestApp(App, { autoCleanup: false }));
+  };
+
+  describe.each([
+    ["without setupInterceptorsForExpress()", undefined],
+    ["with setupInterceptorsForExpress()", {}],
+  ])("%s", (_setup, options) => {
+    describe.each(builtIns.map((type) => [type.name, type] as const))("%s", (_name, type) => {
+      const bindMine = (container: AppContainer["Container"]) =>
+        container.bind<unknown>(type).toConstantValue(new Mine());
+
+      it.each<[string, Changes]>([
+        ["bind() in postServerInitialization()", { postServerInitialization: bindMine }],
+        ["bind() in configureServices()", { configureServices: bindMine }],
+        [
+          "rebind() of its own binding",
+          {
+            configureServices: (container) =>
+              container.bind<unknown>(type).toConstantValue(new Replaced()),
+            postServerInitialization: (container) =>
+              container.rebind<unknown>(type).toConstantValue(new Mine()),
+          },
+        ],
+      ])("runs after %s", async (_how, changes) => {
+        const app = await startWith(changes, options);
+
+        expect(await ask(app, paths.get(type)!)).toEqual({ status: 200, ran: ["Mine"] });
+        await later(20);
+        expect(logged.error).not.toHaveBeenCalled();
+      });
+    });
+
+    it("the container has no built-in that the application did not ask for", async () => {
+      const app = await start(options);
+      for (const path of paths.values()) expect((await ask(app, path)).status).toBe(200);
+
+      expect(builtIns.filter((type) => app.container.isBound(type))).toEqual([]);
+      // The setup has always bound this one.
+      expect(app.container.isBound(PerformanceInterceptorService)).toBe(options !== undefined);
+      expect(logged.warn.mock.calls.flat().join("\n")).not.toMatch(/EXP4017/);
+    });
+  });
+
+  it.each<Hook>(["configureServices", "postServerInitialization"])(
+    "rebind() in %s replaces the one of builtIn.timeout",
+    async (hook) => {
+      const app = await startWith(
+        {
+          [hook]: (container: AppContainer["Container"]) =>
+            container.rebind<unknown>(TimeoutInterceptor).toConstantValue(new Mine()),
+        },
+        { builtIn: { timeout: true } },
+      );
+
+      expect(await ask(app, "/open/timeout")).toEqual({ status: 200, ran: ["Mine"] });
+    },
+  );
+
+  it.each<[string, InterceptorSystemOptions]>([
+    ["builtIn.performance", { builtIn: { performance: true } }],
+    ["the setup alone", {}],
+  ])("with %s, PerformanceInterceptorService has what was recorded", async (_name, options) => {
+    const app = await start(options);
+    expect((await ask(app, "/open/performance")).status).toBe(200);
+    await later(20);
+
+    const metrics = app.container.get(PerformanceInterceptorService).getMetrics();
+    expect(Object.values(metrics).map(({ callCount }) => callCount)).toEqual([1]);
+  });
+});
+
 describe("a start goes on", () => {
   const startWith = async (
     interceptor: new (...args: Array<never>) => Recorded,

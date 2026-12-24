@@ -53,7 +53,6 @@ beforeEach(() => {
   container.bind(Container).toConstantValue(container);
   container.bind(Logger).toSelf().inSingletonScope();
   container.bind(InterceptorRegistry).toSelf().inSingletonScope();
-  container.bind(LoggingInterceptor).toSelf().inSingletonScope();
   // As the adapter does with the first route that has an interceptor.
   container.get(InterceptorRegistry);
 });
@@ -294,11 +293,14 @@ it("creates and binds nothing, also with autoBindInjectable", () => {
   expect(registry.getAll()).toEqual([]);
 });
 
+it("is silent about a built-in outside the container, and does not create it", () => {
+  expect(warnings(LoggingInterceptor, PerformanceInterceptor)).toEqual([]);
+  expect(container.get(InterceptorRegistry).getAll()).toEqual([]);
+});
+
 it("knows the priority of each built-in without an instance", () => {
   const logger = new Logger();
   const service = new PerformanceInterceptorService();
-  container.bind(PerformanceInterceptorService).toConstantValue(service);
-  container.bind(PerformanceInterceptor).toSelf().inSingletonScope();
   for (const instance of [
     new PerformanceInterceptor(logger, service),
     new TimeoutInterceptor(),

@@ -17,9 +17,6 @@ import {
   NotFoundError,
   InterceptorExecutor,
   InterceptorRegistry,
-  LoggingInterceptor,
-  PerformanceInterceptor,
-  PerformanceInterceptorService,
   warnOfInterceptors,
   warnOfSkippedInterceptors,
   INTERCEPTOR_METADATA_KEY,
@@ -697,18 +694,6 @@ export class InversifyExpressServer {
       // Bind InterceptorMiddleware if not already bound
       if (!this._container.isBound(InterceptorMiddleware)) {
         this._container.bind(InterceptorMiddleware).toSelf().inSingletonScope();
-      }
-
-      // A route may name these without `builtIn` in the setup. Without the
-      // container they would have no logger, and fail each request.
-      for (const service of [
-        PerformanceInterceptorService,
-        PerformanceInterceptor,
-        LoggingInterceptor,
-      ]) {
-        if (!this._container.isBound(service)) {
-          this._container.bind<unknown>(service).toSelf().inSingletonScope();
-        }
       }
     } catch {
       // Interceptor system initialization failed (non-critical)

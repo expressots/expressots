@@ -111,6 +111,8 @@ export function warnOfInterceptors(
         if (typeof member !== "function" || registry.created(member)) continue;
         // The container creates it, or that is not known.
         if (binding !== false && !(binding instanceof FrameworkError)) continue;
+        // The registry gives a built-in what it asks for.
+        if (binding === false && BUILT_IN.has(member)) continue;
         const missing = getsUndefinedFor(member);
         if (missing.length === 0) continue;
         incomplete.add(member);

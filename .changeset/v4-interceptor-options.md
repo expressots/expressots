@@ -5,7 +5,7 @@
 
 The options of the v4 interceptors work, or the start says that they do not. No order changes.
 
-- A route may name `LoggingInterceptor` or `PerformanceInterceptor` without `builtIn` in `setupInterceptorsForExpress()`. Without it, such a route answered 500 (`PerformanceInterceptor`: with a guard) or logged an error.
+- A route may name `LoggingInterceptor` or `PerformanceInterceptor` without `builtIn` in `setupInterceptorsForExpress()`. It is created for the first request, unless the application has bound its own by then. Until now such a route answered 500 (`PerformanceInterceptor`: with a guard) or logged an error.
 - New warning EXP4017, once for each class or option, at every start and in `expressots check`:
   - `builtIn.timeout.defaultTimeout` limits no route. Put `new TimeoutInterceptor({ timeout })` on the route.
   - The number in `@Interceptor({ priority })` is not read, and the order differs. Write `priority = 1;` as a field of the class.
