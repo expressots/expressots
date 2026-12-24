@@ -325,7 +325,7 @@ describe("v5 guards and the principal", () => {
     expect(error).toBeInstanceOf(FrameworkError);
     expect((error as FrameworkError).code).toBe("EXP1007");
     expect((error as Error).message.split("\n")[0]).toBe(
-      "GET /users/me has guards, but createApp() was given no authenticate.",
+      "GET /users/me has guards, but createApp() has no authenticate it can use.",
     );
   });
 
@@ -706,5 +706,89 @@ describe("v5 events", () => {
     expect(emitter).toEqual([
       { event: "UserCreated", listener: "store", priority: 0 },
     ]);
+  });
+});
+
+describe("roles that are no array", () => {
+  const saved = process.env.EXPRESSOTS_DEV_WARNINGS;
+  let warnings: jest.SpyInstance;
+  beforeEach(() => {
+    delete process.env.EXPRESSOTS_DEV_WARNINGS;
+    warnings = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    warnings.mockRestore();
+    if (saved === undefined) delete process.env.EXPRESSOTS_DEV_WARNINGS;
+    else process.env.EXPRESSOTS_DEV_WARNINGS = saved;
+  });
+
+  /** An application whose every caller has these roles. */
+  const appWith = (roles: unknown, environment = "development") => {
+    class Loose implements Authenticator {
+      authenticate(): Identity {
+        return { details: {}, roles: roles as Array<string> };
+      }
+    }
+    const controller = defineController("/", {
+      routes: (route) => ({
+        admin: route.GET(
+          "/admin",
+          { guards: [requireRoles("admin")] },
+          () => "in",
+        ),
+        roles: route.GET(
+          "/roles",
+          { guards: [requireAuth()] },
+          ({ principal }) => ({
+            roles: principal.roles,
+            part: principal.isInRole("min"),
+            whole: principal.isInRole("admin"),
+          }),
+        ),
+      }),
+    });
+    return createApp(createModule([controller], { name: "Root" }), {
+      authenticate: Loose,
+      environment,
+    });
+  };
+
+  it.each([
+    ["a string", "superadmin"],
+    ["the very name", "admin"],
+    ["a Set", new Set(["admin"])],
+    ["an object", { admin: true }],
+  ])("count as none: %s", async (_, roles) => {
+    const app = appWith(roles);
+    expect((await call(app, "/admin")).status).toBe(403);
+    expect(await (await call(app, "/roles")).json()).toEqual({
+      roles: [],
+      part: false,
+      whole: false,
+    });
+  });
+
+  it("are told of once, with the authenticator and the fix", async () => {
+    const app = appWith("admin");
+    await call(app, "/roles");
+    await call(app, "/roles");
+    expect(warnings.mock.calls).toEqual([
+      [
+        "[expressots] Loose gave roles that are no array.\n  Fix: return an array.",
+      ],
+    ]);
+  });
+
+  it("are not told of in production, nor with EXPRESSOTS_DEV_WARNINGS=off", async () => {
+    await call(appWith("admin", "production"), "/roles");
+    process.env.EXPRESSOTS_DEV_WARNINGS = "off";
+    await call(appWith("admin"), "/roles");
+    expect(warnings).not.toHaveBeenCalled();
+  });
+
+  it("an array, or no roles at all, is no mistake", async () => {
+    expect((await call(appWith(["admin"]), "/admin")).status).toBe(200);
+    expect((await call(appWith(undefined), "/admin")).status).toBe(403);
+    expect(warnings).not.toHaveBeenCalled();
   });
 });

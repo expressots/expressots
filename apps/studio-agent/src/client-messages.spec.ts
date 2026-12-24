@@ -1,9 +1,10 @@
 // What the agent answers to the messages of a Studio client, read over a real
 // connection to an agent that runs in a process of its own: the application.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
+import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,8 +69,11 @@ class Client {
       const found = this.messages.slice(from).find(matches);
       if (found) return found;
       from = this.messages.length;
-      const packets = (await (await fetch(this.session)).text()).split("\x1e");
-      for (const packet of packets) {
+      const response = await fetch(this.session);
+      const text = await response.text();
+      // Asking again would get the same answer for ever.
+      if (!response.ok) throw new Error(`The connection is closed: ${text}`);
+      for (const packet of text.split("\x1e")) {
         if (packet === "2") await this.post("3");
         if (!packet.startsWith("42")) continue;
         const [, message] = JSON.parse(packet.slice(2)) as [string, Message];
@@ -106,18 +110,142 @@ interface Application {
   output: () => string;
 }
 
-async function startApplication(mode?: "failing"): Promise<Application> {
+/** What a test has done so far, for the message of one that fails. */
+class Progress {
+  at = "";
+  output = (): string => "";
+  private readonly done: Array<string> = [];
+  private since = Date.now();
+
+  step(next: string): void {
+    const now = Date.now();
+    if (this.at) this.done.push(`${this.at} ${now - this.since} ms`);
+    this.at = next;
+    this.since = now;
+  }
+
+  failure(cause: unknown): Error {
+    const { message } = cause as Error;
+    const before = this.done.join(", ") || "nothing";
+    return new Error(
+      `Failed at ${this.at}: ${message}\nDone before: ${before}\n${this.output()}`,
+      { cause },
+    );
+  }
+}
+
+/**
+ * More than four fifths of what a start would load. These packages trace
+ * requests, and the application serves none.
+ */
+const STAND_INS: Record<string, string> = {
+  "@opentelemetry/sdk-node":
+    "export class NodeSDK { start() {} async shutdown() {} }",
+  "@opentelemetry/auto-instrumentations-node":
+    "export const getNodeAutoInstrumentations = () => [];",
+  "@opentelemetry/resources":
+    "export const resourceFromAttributes = (attributes) => ({ attributes });",
+  "@opentelemetry/core": `
+    export const RPCType = { HTTP: "http" };
+    export const getRPCMetadata = () => undefined;
+    export const setRPCMetadata = (context) => context;
+    export const suppressTracing = (context) => context;`,
+};
+
+const compiledTo = fs.mkdtempSync(path.join(os.tmpdir(), "studio-agent-"));
+afterAll(() => fs.promises.rm(compiledTo, { recursive: true, force: true }));
+
+// The one that vite brings, which it does not export.
+const compiler = createRequire(createRequire(import.meta.url).resolve("vite"))(
+  "esbuild",
+);
+
+/**
+ * Compile the agent and all it uses to one file, for every application here.
+ */
+async function compileAgent(progress: Progress): Promise<string> {
+  const outfile = path.join(compiledTo, "agent.mjs");
+  const began = Date.now();
+  progress.step("starting the compiler");
+  // Its process runs when it answers.
+  await compiler.transform("");
+  const startMs = Date.now() - began;
+  progress.step("compiling the agent");
+  const { metafile } = await compiler.build({
+    metafile: true,
+    stdin: {
+      contents: `
+        export { StudioAgent } from "./agent.ts";
+        export { SecurityEngine } from "./security/index.ts";
+        export { CoverageEngine } from "./coverage/index.ts";`,
+      resolveDir: path.dirname(fileURLToPath(import.meta.url)),
+    },
+    outfile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    // For the packages in it that are CommonJS.
+    banner: {
+      js: `import { createRequire } from "node:module";
+           const require = createRequire(import.meta.url);`,
+    },
+    plugins: [
+      {
+        name: "stand-ins",
+        setup(build: any): void {
+          const namespace = "stand-in";
+          build.onResolve(
+            { filter: /^@opentelemetry\// },
+            ({ path }: { path: string }) =>
+              Object.hasOwn(STAND_INS, path) ? { path, namespace } : undefined,
+          );
+          build.onLoad(
+            { filter: /./, namespace },
+            ({ path }: { path: string }) => ({ contents: STAND_INS[path] }),
+          );
+        },
+      },
+    ],
+  });
+  const read = Object.values<{ bytes: number }>(metafile.inputs);
+  const kilobytes = read.reduce((sum, { bytes }) => sum + bytes, 0) / 1024;
+  console.log(
+    `The compiler started in ${startMs} ms and compiled the agent in ` +
+      `${Date.now() - began - startMs} ms: ${read.length} files, ${Math.round(kilobytes)} KB`,
+  );
+  return outfile;
+}
+
+// While this file loads, as the specs do that import the agent: a test's time
+// is for its messages. A Windows machine that was busy with the tests of the
+// other packages took over 50 s for this, which is half a second elsewhere.
+const compilation = new Progress();
+const agentFile = await within(300_000, compileAgent(compilation))
+  .catch((error: unknown) => {
+    // No hook runs when a file cannot be loaded.
+    fs.rmSync(compiledTo, { recursive: true, force: true });
+    throw compilation.failure(error);
+  })
+  // Its process, also when it does not answer.
+  .finally(() => compiler.stop());
+
+async function startApplication(
+  mode?: "failing",
+  progress = new Progress(),
+): Promise<Application> {
+  progress.step("starting the application");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "studio-messages-"));
   const fixture = fileURLToPath(
     new URL("./client-messages.fixture.mjs", import.meta.url),
   );
-  const args = [fixture, directory, ...(mode ? [mode] : [])];
+  const args = [fixture, agentFile, ...(mode ? [mode] : [])];
   const child = spawn(process.execPath, args, {
-    cwd: path.dirname(path.dirname(fixture)),
+    cwd: directory,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     env: { ...process.env, EXPRESSOTS_STUDIO_FS_WATCH: "false" },
   });
   let output = "";
+  progress.output = () => output;
   child.stdout?.on("data", (chunk) => (output += chunk));
   child.stderr?.on("data", (chunk) => (output += chunk));
   const exited = new Promise<never>((_resolve, reject) =>
@@ -150,6 +278,7 @@ async function startApplication(mode?: "failing"): Promise<Application> {
   const { port } = await told<{ port: number }>();
   const registered =
     told<Pick<Application, "events" | "registeredOtherwise">>();
+  progress.step("connecting to the application");
   const client = await Client.connect(port);
   // What a new client is sent has arrived.
   await client.ping();
@@ -189,24 +318,38 @@ const PAYLOADS: Array<Array<unknown>> = [
   [{ targetKind: "finding", targetId: 5 }],
 ];
 
+/** Fails when the work takes longer, and leaves the work to itself. */
+function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Not done in ${ms} ms`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 describe("the messages of a Studio client", () => {
   for (const mode of [undefined, "failing"] as const) {
     it(`answers after any message${mode ? ", when all it asks fails" : ""}`, async () => {
-      const app = await startApplication(mode);
-      const events = app.events.filter((event) => event !== "disconnect");
-      expect(events.length).toBeGreaterThanOrEqual(30);
+      const progress = new Progress();
+      const askEverything = async (): Promise<void> => {
+        const app = await startApplication(mode, progress);
+        const events = app.events.filter((event) => event !== "disconnect");
+        expect(events.length).toBeGreaterThanOrEqual(30);
 
-      for (const event of events) {
-        await app.client.sendEach(event, PAYLOADS);
-        await app.client.ping().catch((error: unknown) => {
-          throw new Error(`No answer after "${event}":\n${app.output()}`, {
-            cause: error,
-          });
-        });
-      }
+        for (const event of events) {
+          progress.step(`"${event}"`);
+          await app.client.sendEach(event, PAYLOADS);
+          await app.client.ping();
+        }
 
-      // Somebody else can still connect.
-      expect(app.process.exitCode).toBeNull();
+        // Somebody else can still connect.
+        expect(app.process.exitCode).toBeNull();
+      };
+
+      // Less than the limit of the test, which cannot say where it was.
+      await within(50_000, askEverything()).catch((error: unknown) => {
+        throw progress.failure(error);
+      });
     }, 60_000);
   }
 

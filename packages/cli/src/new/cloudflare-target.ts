@@ -293,7 +293,7 @@ export default { fetch: app.handler };
 \`\`\`
 
 What a handler returns is the response: a \`Response\` as it is, a string as
-HTML, \`undefined\` as 204, anything else as JSON. \`await ctx.body()\` parses
+text, \`undefined\` as 204, anything else as JSON. \`await ctx.body()\` parses
 the body by its content type (JSON, forms, text, or bytes); bodies over 1 MiB
 are answered with 413, and \`micro({ maxBodySize })\` changes the limit. Every
 error is answered with a problem document (\`application/problem+json\`).

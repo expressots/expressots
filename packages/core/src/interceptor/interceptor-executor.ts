@@ -25,9 +25,7 @@ import { InterceptorRegistry } from "./interceptor-registry.js";
  *
  * **Execution Flow**
  * ```
- * Request → Interceptor1.before → Interceptor2.before → Handler
- *                                                         ↓
- * Response ← Interceptor1.after ← Interceptor2.after ← Result
+ * Request → Interceptor1 → Interceptor2 → Guards → Handler → Response
  * ```
  *
  * @internal
@@ -43,8 +41,8 @@ export class InterceptorExecutor {
    * Execute interceptors in pipeline order
    * @param interceptors - Array of interceptor classes, instances, or conditional/composed
    * @param context - Execution context with request, response, container info
-   * @param handler - The actual route handler to execute at the end
-   * @returns The (optionally transformed) result
+   * @param handler - Runs the route, which sends its own answer
+   * @returns What the outermost interceptor returned; the adapter does not send it
    */
   async execute<T>(
     interceptors: Array<InterceptorClass | IInterceptor | unknown>,

@@ -161,20 +161,26 @@ export function getLockfileName(packageManager: string): string {
 /**
  * Shell invocation that runs an npm-style script (e.g. `lint`,
  * `test`, `build`). Used in CI scripts and informational comments.
+ *
+ * `args` go to the script. npm alone needs a `--` before them, and keeps
+ * them for itself without it; pnpm hands the `--` on to the script, which
+ * takes what follows for file names.
  */
 export function getRunScriptCommand(
 	packageManager: string,
 	scriptName: string,
+	args: string[] = [],
 ): string {
+	const script = [scriptName, ...args].join(" ");
 	switch (packageManager) {
 		case "pnpm":
-			return `pnpm run ${scriptName}`;
+			return `pnpm run ${script}`;
 		case "yarn":
-			return `yarn ${scriptName}`;
+			return `yarn ${script}`;
 		case "bun":
-			return `bun run ${scriptName}`;
+			return `bun run ${script}`;
 		default:
-			return `npm run ${scriptName}`;
+			return `npm run ${[scriptName, ...(args.length > 0 ? ["--", ...args] : [])].join(" ")}`;
 	}
 }
 

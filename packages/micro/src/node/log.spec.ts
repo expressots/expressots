@@ -24,14 +24,15 @@ function run(script: string, env: Record<string, string> = {}) {
   const child = spawn(process.execPath, ["-e", REQUIRE + script], {
     env: { ...process.env, NODE_ENV: "production", ...env },
   });
+  // Two pipes: nothing tells which came first of a line in `out` and one in `err`.
   let out = "";
+  let err = "";
   const heard: Array<() => void> = [];
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.on("data", (chunk) => {
-      out += String(chunk);
-      heard.forEach((check) => check());
-    });
-  }
+  child.stdout.on("data", (chunk) => {
+    out += String(chunk);
+    heard.forEach((check) => check());
+  });
+  child.stderr.on("data", (chunk) => (err += String(chunk)));
   return {
     child,
     printed: (text: string) =>
@@ -40,8 +41,8 @@ function run(script: string, env: Record<string, string> = {}) {
         heard.push(check);
         check();
       }),
-    ended: new Promise<{ code: number | null; out: string }>((resolve) =>
-      child.once("close", (code) => resolve({ code, out })),
+    ended: new Promise<{ code: number | null; out: string; err: string }>((resolve) =>
+      child.once("close", (code) => resolve({ code, out, err })),
     ),
     port: () => Number(/"port":(\d+)/.exec(out)?.[1]),
   };
@@ -89,11 +90,11 @@ describe("serve() in production", () => {
       await raw(app.port(), '/x%0A%1B[2J{"level":"info"}?token=s3cret');
       await raw(app.port(), `/${"a".repeat(8000)}`);
       app.child.kill("SIGTERM");
-      const { code, out } = await app.ended;
+      const { code, out, err } = await app.ended;
       expect(code).toBe(0);
-      expect(out).not.toContain("s3cret");
+      expect(out + err).not.toContain("s3cret");
       // eslint-disable-next-line no-control-regex -- what must not be there
-      expect(out).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
+      expect(out + err).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
       const lines = linesOf(out);
       expect(lines[0]).toMatchObject({
         level: "info",
@@ -103,14 +104,20 @@ describe("serve() in production", () => {
         routes: 4,
         environment: "production",
       });
-      expect(lines.map(({ message }) => String(message).slice(0, 40))).toEqual(
+      const messagesOf = (printed: string): Array<string> =>
+        linesOf(printed).map(({ message }) => String(message).slice(0, 40));
+      expect(messagesOf(err)).toEqual(
+        expect.arrayContaining([
+          "Unhandled error in GET /boom",
+          "A waitUntil() promise failed",
+          "Could not answer GET /bad",
+        ]),
+      );
+      expect(messagesOf(out)).toEqual(
         expect.arrayContaining([
           "GET /ok 200",
           "GET /none 404",
-          "Unhandled error in GET /boom",
           "GET /boom 500",
-          "A waitUntil() promise failed",
-          "Could not answer GET /bad",
           "GET /x%0A%1B[2J%7B%22level%22:%22info%22%7D 404".slice(0, 40),
           `GET /${"a".repeat(35)}`,
         ]),
@@ -128,10 +135,11 @@ describe("serve() in production", () => {
     ["a caller goes on from it", `serve(micro(), { port: 70000 }).then(() => console.log("x"))`],
     ["an ES module awaits it", `import("data:text/javascript,await globalThis.go()")`],
   ])("writes one line and exits 1 when %s", async (_, start) => {
-    const { code, out } = await run(
+    const { code, out, err } = await run(
       `globalThis.go = () => serve(micro(), { trustProxy: true }); ${start};`,
     ).ended;
-    expect(linesOf(out)).toEqual([
+    expect(out).toBe("");
+    expect(linesOf(err)).toEqual([
       expect.objectContaining({ level: "error", message: "The server did not start" }),
     ]);
     expect(code).toBe(1);
@@ -176,7 +184,7 @@ describe("serve() in production", () => {
     ["the port is none", "options.port = 'abc';", ["v5", "v4", "The server did not start"], 1],
     ["the port is taken", "taken = true;", ["v5", "v4", "The server did not start"], 1],
   ])("logs each thing once, in order, when %s", async (_, change, expected, status) => {
-    const { code, out } = await run(
+    const { code, out, err } = await run(
       `console.error = console.warn = console.info = console.log;
       const later = () => new Promise((resolve) => setTimeout(resolve, 20));
       const say = (message) => async () => { await later(); console.log(JSON.stringify({ message })); };
@@ -193,6 +201,7 @@ describe("serve() in production", () => {
       });`,
       { NODE_ENV: "development" },
     ).ended;
+    expect(err).toBe("");
     const messages = linesOf(out).map(({ message }) => String(message));
     const started = !expected.includes("The server did not start");
     if (started) expect(messages.shift()).toMatch(/^Listening on /);
@@ -214,7 +223,7 @@ describe("serve() in production", () => {
     ).ended;
     expect(other.code).toBe(1);
     // Node prints this one itself, which on Windows ends its lines with \r\n.
-    expect(other.out).toMatch(/Error: other\r?\n {4}at/);
+    expect(other.err).toMatch(/Error: other\r?\n {4}at/);
   });
 
   it("follows the application's environment, not NODE_ENV alone", async () => {

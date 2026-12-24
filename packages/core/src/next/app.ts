@@ -5,6 +5,9 @@
  * calls before it listens.
  */
 
+// For `new Error(message, { cause })`, which the CommonJS build's ES2021 lacks.
+/// <reference lib="es2022.error" />
+
 import {
   adapterHooks,
   checkLimit,
@@ -30,6 +33,7 @@ import {
   type Guard,
   type GuardContext,
   type GuardInput,
+  type Identity,
   type Principal,
 } from "./auth.js";
 import { Container, scopeOf } from "./container.js";
@@ -86,10 +90,33 @@ export interface CreateAppOptions {
   /** Providers that replace the modules' own for the same token: for tests. */
   overrides?: ReadonlyArray<ProviderInput>;
   /**
-   * Says who is calling, on routes with guards: a provider class the
-   * container creates. A guarded route needs one (EXP1007).
+   * Says who is calling, on routes with guards: a function, or a provider
+   * class the container creates. A guarded route needs one (EXP1007).
+   *
+   * The function is {@link Authenticator.authenticate}: it gives the caller,
+   * or `undefined` for none, at once or as a promise. Write it as an arrow
+   * function: a `function` that has no parameter or says `this` may be a
+   * class compiled to ES5, and stops the start (EXP1007).
+   *
+   * Write a class that implements {@link Authenticator} for either of these:
+   *
+   * - A provider. `inject()` in the function throws during the request, which
+   *   answers 500: "inject(UserRepository) was called outside the
+   *   application." (EXP1005).
+   * - Another scheme than `Bearer` in a 401's `WWW-Authenticate`: the class
+   *   has `scheme`.
+   *
+   * @example
+   * ```typescript
+   * export const app = createApp([UserModule], {
+   *   authenticate: (request) => {
+   *     const user = USERS.get(request.headers.get("x-api-key") ?? "");
+   *     return user && { details: user, roles: user.roles };
+   *   },
+   * });
+   * ```
    */
-  authenticate?: Class<Authenticator>;
+  authenticate?: Class<Authenticator> | Authenticator["authenticate"];
   /**
    * Guards for every route but those marked `public: true`. With
    * `[requireAuth()]`, every route needs a caller unless it says otherwise.
@@ -107,6 +134,8 @@ export interface CreateAppOptions {
 export interface AppDescription {
   version: 1;
   prefix: string;
+  /** The application's `maxBodySize`, which a route's own replaces. */
+  maxBodySize?: number;
   modules: Array<{
     name: string;
     controllers: Array<string>;
@@ -142,8 +171,10 @@ export interface AppDescription {
   }>;
   edges: Array<{ from: string; to: string }>;
   middleware: Array<string>;
-  /** The provider named in `authenticate`, if any. */
+  /** The class or function named in `authenticate`, if any. A function with no name is `authenticate`. */
   authenticator?: string;
+  /** What a 401 says in `WWW-Authenticate`: the authenticator's `scheme`. */
+  scheme: string;
   /** Who reacts to which event, in the order they run. */
   listeners: Array<{ event: string; listener: string; priority: number }>;
 }
@@ -167,7 +198,19 @@ export interface App<Env = unknown> {
   describe(options?: { schemas?: SchemaConverter }): AppDescription;
   /** Run the providers' `bootstrap()`, once, dependencies first. `serve()` calls it before listening. */
   start(): Promise<void>;
-  /** Run the providers' `shutdown()`, in reverse. `serve()` calls it when the server closes. */
+  /**
+   * Run the `shutdown()` of every provider the start got past, in reverse and
+   * once, however often this is called. One whose `bootstrap()` failed or never
+   * ran is left out. One that throws does not keep the others from stopping:
+   * this then rejects, naming each that failed, with the first error as `cause`.
+   *
+   * During the start, the `bootstrap()` that is running ends, no other is
+   * called, `start()` rejects, and what had started stops. (So a `bootstrap()`
+   * must not wait for this.) Before any start there is nothing to stop, and the
+   * application does not start any more. `serve()` calls this when the server
+   * closes, and `createTestApp()`, which always starts the application, at its
+   * cleanup.
+   */
   stop(): Promise<void>;
 }
 
@@ -353,7 +396,7 @@ export function createApp<Env = unknown>(
   options: CreateAppOptions = {},
 ): App<Env> {
   checkNames(options, APP_NAMES, "createApp()");
-  const { environment } = options;
+  const { environment, middleware: outer = [] } = options;
   // Modules in the order their providers are listed: imports first, each once.
   const modules = new Set<ModuleRecord>();
   const visiting = new Set<ModuleRecord>();
@@ -418,6 +461,17 @@ export function createApp<Env = unknown>(
   // Guards, interceptors and the authenticator given as classes are
   // provided by createApp itself: no module has to list them.
   // They are made once, at start, so they cannot be made per request.
+  //
+  // `authenticate` may be a plain function. It becomes what a class gives,
+  // here and once: from now on it is an authenticator like any other. Nothing
+  // given is run to tell the two apart. A class is known by its decorator, by
+  // the method on its prototype, or by its source. What is left is a function,
+  // but for two kinds, which get no authenticator, so that a guarded route
+  // stops the start (EXP1007):
+  // - a `function` with no parameter or with `this`: it may be a constructor
+  //   compiled to ES5, or a bound one, whose source is `function () {...}`;
+  // - a generator: its result, an object, would pass for a caller.
+  const authenticate = options.authenticate as Class<Authenticator> | undefined;
   const provideClasses = (
     from: Pick<CreateAppOptions, "authenticate" | "guards" | "interceptors">,
     owner: string,
@@ -427,8 +481,8 @@ export function createApp<Env = unknown>(
       ...(from.guards ?? []),
       ...(from.interceptors ?? []),
     ]) {
-      if (typeof item !== "function" || providers.has(item)) continue;
-      const cls: Class = item;
+      const cls = item as Class;
+      if (typeof item !== "function" || providers.has(cls)) continue;
       const scope = provideScopes.get(cls) ?? "application";
       if (scope === "request") {
         throw new FrameworkError(
@@ -440,7 +494,23 @@ export function createApp<Env = unknown>(
           },
         );
       }
-      list({ token: cls, useClass: cls, scope }, owner);
+      const source = cls as unknown as string;
+      list(
+        {
+          token: cls,
+          useClass: cls,
+          scope,
+          ...(item === authenticate &&
+            !provideScopes.has(cls) &&
+            !cls.prototype?.authenticate &&
+            !/^class/.test(source) && {
+              useValue: !/^[a-z ]*\*|^function([^(]*\(\)|.*\bthis)/s.test(
+                source,
+              ) && { authenticate },
+            }),
+        },
+        owner,
+      );
     }
   };
   provideClasses(options, "createApp");
@@ -524,9 +594,9 @@ export function createApp<Env = unknown>(
     typeof input === "function"
       ? container.get(input as Token<T>)
       : (input as T);
-  const authenticator = options.authenticate
-    ? container.get(options.authenticate as Token<Authenticator>)
-    : undefined;
+  const authenticator = authenticate && container.get(authenticate);
+  const authenticatorName =
+    authenticate && (authenticate.name || "authenticate");
   const scheme = authenticator?.scheme ?? "Bearer";
 
   // Every route, with its whole path as a caller writes it, and the guards
@@ -590,24 +660,23 @@ export function createApp<Env = unknown>(
 
   // A guarded route needs to know who is calling (EXP1007).
   for (const { route, path, handler, guards } of routes)
-    if (!authenticator && guards.length > 0)
+    if (!authenticator?.authenticate && guards.length > 0)
       throw new FrameworkError(
-        `${route.method} ${path} has guards, but createApp() was given no authenticate.`,
+        `${route.method} ${path} has guards, but createApp() has no authenticate it can use.`,
         "EXP1007",
         {
           requestedBy: handler,
-          fix: "Pass createApp(..., { authenticate: YourAuthenticator }), a provider class with authenticate(request).",
+          fix: "Pass authenticate: (request) => ..., or a @provideSingleton() class with authenticate(request).",
         },
       );
 
-  // In development, a write route nobody guards is worth a word, when the
-  // application authenticates at all: it is the mistake of adding an
-  // endpoint and forgetting who may call it.
-  if (
-    authenticator &&
-    !production &&
-    process?.env?.EXPRESSOTS_DEV_WARNINGS !== "off"
-  ) {
+  // Warnings are for development. The one about roles comes once.
+  let quiet = production || process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
+
+  // A write route nobody guards is worth a word, when the application
+  // authenticates at all: it is the mistake of adding an endpoint and
+  // forgetting who may call it.
+  if (authenticator && !quiet) {
     const open = routes
       .filter(
         ({ route, guards }) =>
@@ -628,9 +697,9 @@ export function createApp<Env = unknown>(
     ...options,
     globalPrefix: options.prefix,
   });
-  if (options.middleware?.length) router.use(...options.middleware);
+  if (outer.length > 0) router.use(...outer);
 
-  const known = new Set(container.created);
+  const known = new Set(container.singletons.values());
   for (const entry of controllers) {
     // Frozen: a handler that keeps a caller's data on the controller would
     // hand it to the next caller, so that throws instead. A freeze is one
@@ -760,17 +829,28 @@ export function createApp<Env = unknown>(
       const identify = (
         ctx: RouteContext<Env>,
         input: RouteInput,
-        identity: ReturnType<Authenticator["authenticate"]>,
+        identity: unknown,
       ): unknown => {
         if (isPending(identity))
           return Promise.resolve(identity).then((found) =>
             identify(ctx, input, found),
           );
         // Only an object says who is calling: `true` or a string is no caller.
-        const principal =
-          identity && typeof identity === "object"
-            ? new CallerPrincipal(identity)
-            : undefined;
+        let principal: Principal | undefined;
+        if (identity && typeof identity === "object") {
+          principal = new CallerPrincipal(identity as Identity);
+          if (
+            !quiet &&
+            (identity as Identity).roles &&
+            (identity as Identity).roles !== principal.roles
+          ) {
+            quiet = true;
+            console.warn(
+              `[expressots] ${authenticatorName} gave roles that are no array.\n` +
+                "  Fix: return an array.",
+            );
+          }
+        }
         input.principal = principal;
         const context = {
           request: input.request,
@@ -799,11 +879,12 @@ export function createApp<Env = unknown>(
           return result;
         });
       };
-      const register = router[route.method.toLowerCase() as "get"] as (
-        path: string,
-        ...handlers: Array<unknown>
-      ) => unknown;
-      register(
+      (
+        router[route.method.toLowerCase() as "get"] as (
+          path: string,
+          ...handlers: Array<unknown>
+        ) => unknown
+      )(
         `${entry.prefix}/${route.path}`,
         ...middleware,
         Object.assign(handler, { maxBodySize }),
@@ -814,21 +895,22 @@ export function createApp<Env = unknown>(
   // The life cycle, as v4's IBootstrap and IShutdown: bootstrap() in the
   // order instances were made, which puts every dependency before what
   // needs it; shutdown() in reverse. Only what lives once per application.
-  const runHooks = async (
-    hook: "bootstrap" | "shutdown",
-    instances: ReadonlyArray<unknown>,
-  ): Promise<void> => {
-    for (const instance of instances) {
-      const method = (instance as Partial<Bootstrap & Shutdown> | null)?.[hook];
-      if (typeof method === "function") await method.call(instance);
-    }
-  };
+  const finished: Array<[Token, Partial<Shutdown> | null]> = [];
   let starting: Promise<void> | undefined;
+  let stopping: Promise<void> | undefined;
   let started = false;
   const start = (): Promise<void> =>
-    (starting ??= runHooks("bootstrap", container.created).then(() => {
+    (starting ??= (async (): Promise<void> => {
+      for (const entry of container.singletons) {
+        if (stopping) throw new Error("stop() was called.");
+        const instance = entry[1] as Partial<Bootstrap> | null;
+        if (typeof instance?.bootstrap === "function")
+          await instance.bootstrap();
+        // The last first, as stop() goes through them.
+        finished.unshift(entry as [Token, object]);
+      }
       started = true;
-    }));
+    })());
 
   // What answers once bootstrap() has failed: the application's middleware,
   // so a browser can read the answer, around a 503.
@@ -853,7 +935,7 @@ export function createApp<Env = unknown>(
                   ? `: ${error instanceof Error ? error.message : String(error)}`
                   : ". The error is in its log.";
               down = micro<Env>({ environment }).use(
-                ...(options.middleware ?? []),
+                ...outer,
                 (_request, ctx) =>
                   problem(
                     undefined,
@@ -885,6 +967,7 @@ export function createApp<Env = unknown>(
       return {
         version: 1,
         prefix: options.prefix ?? "",
+        maxBodySize: options.maxBodySize,
         modules: [...modules].map((record) => ({
           name: record.name,
           controllers: record.controllers.map(nameOf),
@@ -892,28 +975,29 @@ export function createApp<Env = unknown>(
           imports: record.imports.map(nameOf),
           source: record.source,
         })),
-        routes: routes.map(({ entry, route, path, guards, interceptors }) => ({
-          method: route.method,
-          path,
-          controller: entry.name,
-          handler: route.name,
-          status: route.options.status ?? 200,
-          validates: PART_NAMES.filter((part) => route.options[part]),
-          scope: perRequest.has(entry) ? "request" : "application",
-          guards: guards.map(nameOf),
-          interceptors: interceptors.map(nameOf),
-          public: route.options.public === true,
-          ...(schemas && {
-            schemas: Object.fromEntries(
-              PART_NAMES.filter((part) => route.options[part]).map((part) => [
-                part,
-                schemas(route.options[part]!),
-              ]),
-            ),
-          }),
-          maxBodySize: route.options.maxBodySize,
-          source: entry.source,
-        })),
+        routes: routes.map(({ entry, route, path, guards, interceptors }) => {
+          const { options: own } = route;
+          const validates = PART_NAMES.filter((part) => own[part]);
+          return {
+            method: route.method,
+            path,
+            controller: entry.name,
+            handler: route.name,
+            status: own.status ?? 200,
+            validates,
+            scope: perRequest.has(entry) ? "request" : "application",
+            guards: guards.map(nameOf),
+            interceptors: interceptors.map(nameOf),
+            public: own.public === true,
+            ...(schemas && {
+              schemas: Object.fromEntries(
+                validates.map((part) => [part, schemas(own[part]!)]),
+              ),
+            }),
+            maxBodySize: own.maxBodySize,
+            source: entry.source,
+          };
+        }),
         providers: [
           ...providers.values(),
           ...container.provided.map((record) => ({
@@ -939,16 +1023,36 @@ export function createApp<Env = unknown>(
             module: owner,
           })),
         edges: [...container.edges.values()],
-        ...(options.authenticate && {
-          authenticator: options.authenticate.name,
-        }),
+        authenticator: authenticatorName,
+        scheme,
         listeners: [...listenerList],
-        middleware: (options.middleware ?? []).map(nameOf),
+        middleware: outer.map(nameOf),
       };
     },
     start,
     stop() {
-      return runHooks("shutdown", [...container.created].reverse());
+      return (stopping ??= (async (): Promise<void> => {
+        // Read a tick later: a bootstrap() that calls this may run before
+        // `starting` is set. Who called start() has its error.
+        await Promise.resolve()
+          .then(() => starting)
+          .catch(() => {});
+        const failed: Array<string> = [];
+        let cause: unknown;
+        for (const [token, instance] of finished) {
+          try {
+            if (typeof instance?.shutdown === "function")
+              await instance.shutdown();
+          } catch (error) {
+            cause ??= error;
+            failed.push(nameOf(token));
+          }
+        }
+        if (failed.length > 0)
+          throw new Error(`shutdown() failed: ${failed.join(", ")}.`, {
+            cause,
+          });
+      })());
     },
     [PARTS]: () => ({ container, createApp, root, options }),
   });

@@ -155,7 +155,7 @@ export function startOnSignal<T>(
       log(
         environment,
         "error",
-        `The application's start() took longer than ${timeout} ms. What it did start is stopped.`,
+        `The application's start() took longer than ${timeout} ms. Its stop() is called now.`,
       );
     }
     return (await stopWithin(stop, timeout, environment, slow)) && begun === true;
