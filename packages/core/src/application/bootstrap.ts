@@ -82,8 +82,8 @@ export interface EnvironmentFileConfig {
    *
    * @default `.env.{currentEnvironment}` (convention-based)
    *
-   * **Runtime behavior:** Only the file for the CURRENT environment (from `currentEnvironment`)
-   * will be loaded at runtime. The mapping allows you to use custom file names.
+   * **Runtime behavior:** The name mapped to `currentEnvironment` replaces `.env.{env}`, the
+   * last of the files loaded: see `currentEnvironment` for the order.
    *
    * **Template creation:** If `autoCreateTemplate: true` and `files` mapping is provided,
    * templates will be created for ALL mapped environments, not just the current one.
@@ -251,9 +251,10 @@ export interface EnvironmentFileConfig {
  * Options for {@link loadEnvSync}.
  *
  * `loadEnvSync()` is the recommended way to populate `process.env` before
- * `bootstrap()` runs. Call it at the top of `src/main.ts` (or your config
- * module) so every subsequent `Env.*` builder, `defineConfig()` call, and
- * DI binding can read the loaded values.
+ * `bootstrap()` runs. Call it in a file of its own, `src/env.ts`, and make
+ * that the first import of `src/main.ts`: every file loaded after it sees the
+ * values, also in a constant at its top. A call below the imports of `main.ts`
+ * runs after those files, which is too late for such a constant.
  *
  * ### File-loading order (last wins)
  *
@@ -351,16 +352,24 @@ export interface LoadEnvSyncOptions {
  *
  * @example Zero-config (recommended for most apps)
  * ```typescript
- * // src/main.ts
- * import { bootstrap, loadEnvSync } from "@expressots/core";
- * import { App } from "./app";
+ * // src/env.ts
+ * import { loadEnvSync } from "@expressots/core";
  *
  * loadEnvSync();          // .env + .env.development (or .env.production, etc.)
+ * ```
+ * ```typescript
+ * // src/main.ts
+ * import "./env"; // stays first, with the empty line: loads .env before any other file
+ *
+ * import { bootstrap } from "@expressots/core";
+ * import { App } from "./app";
+ *
  * void bootstrap(App);
  * ```
  *
  * @example Custom file mapping
  * ```typescript
+ * // src/env.ts
  * loadEnvSync({
  *   files: {
  *     development: ".env",
@@ -374,10 +383,8 @@ export interface LoadEnvSyncOptions {
  *
  * @example With defineConfig()
  * ```typescript
- * // src/config.ts
- * import { defineConfig, Env, loadEnvSync } from "@expressots/core";
- *
- * loadEnvSync({ files: { production: ".env.prod" } });
+ * // src/config.ts: main.ts imports "./env" first, so the values are loaded
+ * import { defineConfig, Env } from "@expressots/core";
  *
  * export const appConfig = defineConfig({
  *   server: { port: Env.port("PORT", { default: 3000 }) },
@@ -606,11 +613,13 @@ export interface BootstrapOptions {
    *
    * @default process.env.NODE_ENV ?? "development"
    *
-   * **This determines which .env file to load:**
+   * **This determines the `{env}` file to load:**
    * - If `envFileConfig.files` is provided, uses the mapping
    * - Otherwise, uses convention: `.env.{currentEnvironment}`
    *
-   * **Only ONE file is loaded** - the file corresponding to this environment.
+   * Up to four files are loaded, and the last one that sets a variable wins: `.env`,
+   * `.env.local`, `.env.{env}.local`, `.env.{env}`. A value in a file also replaces a
+   * variable already set in the environment, except `NODE_ENV`.
    *
    * @example
    * ```typescript
@@ -1074,7 +1083,7 @@ async function loadAndValidateEnvironment(
   }
 
   // 🎯 STEP 2: Determine and load the file for the current environment
-  // Only ONE file is loaded at runtime - the file for the current environment
+  // It is loaded last, after the optional files below, so its values win
   const envFileName =
     envFileConfig.files?.[currentEnvironment] ?? `.env.${currentEnvironment}`;
 
@@ -1343,10 +1352,11 @@ export async function bootstrap(
  *
  * @example
  * ```typescript
- * import { bootstrap, loadEnvSync } from "@expressots/core";
+ * import "./env"; // optional, first: a file that calls loadEnvSync()
+ *
+ * import { bootstrap } from "@expressots/core";
  * import { App } from "./app";
  *
- * loadEnvSync();           // optional: load .env files first
  * await bootstrap(App);    // starts on PORT from .env or 3000
  * ```
  *

@@ -32,6 +32,7 @@ import {
   getMiddlewareRegistry,
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
+import { warnOfDroppedSecurity } from "./preset-overrides.js";
 import { setGlobalUploadConfig } from "./upload-registry.js";
 import type {
   ParseOptions,
@@ -1981,6 +1982,10 @@ export class Middleware implements IMiddleware {
 
   /**
    * Apply a preset configuration.
+   *
+   * `parse` and `logger` in the overrides are merged into the preset's. Any
+   * other category replaces it: a `security` object has to repeat what it
+   * keeps, and EXP4010 warns in development when it does not.
    */
   public applyPreset(
     preset: string,
@@ -2029,6 +2034,17 @@ export class Middleware implements IMiddleware {
       } else {
         this.security(finalConfig.security);
       }
+    }
+
+    // After security(), so that settings it refuses (EXP4005) come first.
+    const base = config.security === true ? "standard" : config.security;
+    const given = overrides?.security;
+    if (base && given && typeof given === "object") {
+      warnOfDroppedSecurity(
+        preset,
+        typeof base === "string" ? this.getSecurityPreset(base) : base,
+        given,
+      );
     }
 
     if (finalConfig.compress) {
@@ -2170,7 +2186,8 @@ export class Middleware implements IMiddleware {
   }
 
   /**
-   * Merge two configs.
+   * Merge two configs. `parse` and `logger` are merged one level deep; the
+   * rest of the override replaces the base.
    */
   private mergeConfigs(
     base: V4MiddlewareConfig,
@@ -2179,7 +2196,6 @@ export class Middleware implements IMiddleware {
     return {
       ...base,
       ...override,
-      // Deep merge for nested objects
       parse:
         override.parse !== undefined
           ? typeof override.parse === "object" && typeof base.parse === "object"

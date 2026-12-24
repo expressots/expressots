@@ -15,6 +15,8 @@ export class App extends AppExpress {
 
     async configureServices(): Promise<void> {
         this.Middleware.applyPreset("api");
+        // A rejected body is answered with 400 as application/problem+json.
+        this.Middleware.setErrorHandler({ problemJson: true });
     }
 
     async postServerInitialization(): Promise<void> {}

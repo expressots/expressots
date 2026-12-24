@@ -116,7 +116,9 @@ describe.each([
     expect(output).toContain(
       "outside development the framework does not stop another process to take its port",
     );
-    expect(output).toContain(`start on another port, for example PORT=${holder.port + 1}`);
+    expect(output).toContain(
+      `start on another port: change PORT in .env, or set it in the shell when no .env file has it, for example PORT=${holder.port + 1}`,
+    );
     expect(output).toContain("EXP4001");
   });
 });

@@ -5,6 +5,7 @@ import { GuardResult } from "../../guard.interface";
 import type { GuardContext, Principal } from "../../guard.interface";
 import type { ISecurityContext } from "../../services/security-context.interface";
 import { AppError, StatusCode } from "../../../error";
+import { Logger } from "../../../provider/logger/logger.provider";
 
 describe("PermissionGuard.canActivate() canActivate method", () => {
   let guard: PermissionGuard;
@@ -78,9 +79,7 @@ describe("PermissionGuard.canActivate() canActivate method", () => {
       expect(result.allowed).toBe(false);
       expect(result.error).toBeInstanceOf(AppError);
       expect(result.error?.statusCode).toBe(StatusCode.Forbidden);
-      expect(result.error?.message).toContain(
-        "Missing permission: documents:read",
-      );
+      expect(result.error?.message).toBe("Access denied");
     });
 
     it("should use principal.hasPermission when SecurityContext is not available", async () => {
@@ -112,14 +111,15 @@ describe("PermissionGuard.canActivate() canActivate method", () => {
       // Assert
       expect(result).toBeInstanceOf(GuardResult);
       expect(result.allowed).toBe(false);
-      expect(result.error?.message).toContain(
-        "Missing permission: documents:read",
-      );
+      expect(result.error?.message).toBe("Access denied");
     });
   });
 
   describe("Edge Cases", () => {
     it("should deny access when no permission checking is available", async () => {
+      const logged = jest
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => undefined);
       // Arrange
       guard = new PermissionGuard("documents:read");
       (guard as any).securityContext = undefined;
@@ -131,8 +131,12 @@ describe("PermissionGuard.canActivate() canActivate method", () => {
       // Assert
       expect(result).toBeInstanceOf(GuardResult);
       expect(result.allowed).toBe(false);
-      expect(result.error?.message).toContain(
-        "Permission check not available: documents:read",
+      expect(result.error?.message).toBe("Access denied");
+      expect(logged).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "cannot check documents:read: the principal has no hasPermission()",
+        ),
+        "authorization",
       );
     });
   });

@@ -1,33 +1,15 @@
-import fs from "fs";
-import path from "path";
-import chalk from "chalk";
 import type { MigrationOptions } from "../form";
+import type { WrittenFile } from "../../utils/write-file";
+import { writeMigrationFiles } from "./write-files";
 
 export async function generateComposeToRender(
 	outputDir: string,
 	options: MigrationOptions,
-): Promise<void> {
-	console.log(
-		chalk.yellow("  Generating Docker Compose → Render migration..."),
-	);
-
-	// Generate render.yaml blueprint
-	const renderConfig = generateRenderBlueprint();
-	fs.writeFileSync(
-		path.join(outputDir, "render.yaml"),
-		renderConfig,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created render.yaml"));
-
-	// Generate checklist
-	const checklist = generateRenderFromComposeChecklist();
-	fs.writeFileSync(
-		path.join(outputDir, "MIGRATION_CHECKLIST.md"),
-		checklist,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created MIGRATION_CHECKLIST.md"));
+): Promise<Array<WrittenFile>> {
+	return writeMigrationFiles(outputDir, options, {
+		"render.yaml": generateRenderBlueprint,
+		"MIGRATION_CHECKLIST.md": generateRenderFromComposeChecklist,
+	});
 }
 
 function generateRenderBlueprint(): string {

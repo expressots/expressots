@@ -1,13 +1,8 @@
-import fs from "fs";
-import path from "path";
-import chalk from "chalk";
 import type { MigrationOptions } from "../form";
-import { writeMigrationScripts } from "./heroku-script";
-import {
-	loadMigrationTemplate,
-	buildMigrationVars,
-	logTemplateSource,
-} from "./template-loader";
+import type { WrittenFile } from "../../utils/write-file";
+import { writeMigrationFiles } from "./write-files";
+import { getPlatformCommands } from "./commands";
+import { migrationScripts } from "./heroku-script";
 
 /**
  * `railway init` creates a project without a service, and a variable needs
@@ -41,18 +36,14 @@ const CREATE_SERVICE = String.raw`// This lists variables, so it is not shown. I
 export async function generateHerokuToRailway(
 	outputDir: string,
 	options: MigrationOptions,
-): Promise<void> {
-	console.log(chalk.yellow("  Generating Heroku → Railway migration..."));
-	const vars = buildMigrationVars(options);
-
-	// Generate railway.json
+): Promise<Array<WrittenFile>> {
 	const railwayConfig = {
 		$schema: "https://railway.app/railway.schema.json",
 		build: {
 			builder: "NIXPACKS",
 		},
 		deploy: {
-			startCommand: String(vars.startCommand),
+			startCommand: getPlatformCommands().start,
 			healthcheckPath: "/health",
 			healthcheckTimeout: 300,
 			restartPolicyType: "ON_FAILURE",
@@ -60,49 +51,20 @@ export async function generateHerokuToRailway(
 		},
 	};
 
-	fs.writeFileSync(
-		path.join(outputDir, "railway.json"),
-		JSON.stringify(railwayConfig, null, 2),
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created railway.json"));
-
-	// Generate environment variable mapping
-	if (options.includeSecrets) {
-		const envMapping = generateEnvMapping();
-		fs.writeFileSync(
-			path.join(outputDir, "env-mapping.md"),
-			envMapping,
-			"utf-8",
-		);
-		console.log(chalk.green("    ✓ Created env-mapping.md"));
-	}
-
-	// Generate migration checklist (try remote template first)
-	const checklistResult = await loadMigrationTemplate(
-		"heroku",
-		"railway",
-		"checklist",
-		vars,
-		() => generateChecklist(options),
-	);
-	logTemplateSource("MIGRATION_CHECKLIST.md", checklistResult.source);
-	fs.writeFileSync(
-		path.join(outputDir, "MIGRATION_CHECKLIST.md"),
-		checklistResult.content,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created MIGRATION_CHECKLIST.md"));
-
-	writeMigrationScripts(outputDir, {
-		name: "Railway",
-		programs: ["railway"],
-		install: ["npm i -g @railway/cli"],
-		create: CREATE_SERVICE,
-		// The folder may be linked to another service of the project.
-		set: "['variables', 'set', pair, '--service', HEROKU_APP]",
-		status: "['status']",
-		deploy: "['up', '--service', HEROKU_APP]",
+	return writeMigrationFiles(outputDir, options, {
+		"railway.json": () => JSON.stringify(railwayConfig, null, 2),
+		...(options.includeSecrets && { "env-mapping.md": generateEnvMapping }),
+		"MIGRATION_CHECKLIST.md": generateChecklist,
+		...migrationScripts({
+			name: "Railway",
+			programs: ["railway"],
+			install: ["npm i -g @railway/cli"],
+			create: CREATE_SERVICE,
+			// The folder may be linked to another service of the project.
+			set: "['variables', 'set', pair, '--service', HEROKU_APP]",
+			status: "['status']",
+			deploy: "['up', '--service', HEROKU_APP]",
+		}),
 	});
 }
 
@@ -141,7 +103,7 @@ railway variables set 'KEY=value' --service your-app
 `;
 }
 
-function generateChecklist(options: MigrationOptions): string {
+function generateChecklist(): string {
 	return `# Migration Checklist: Heroku → Railway
 
 ## Pre-Migration

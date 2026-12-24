@@ -56,14 +56,13 @@ void bootstrap(App); // starts on process.env.PORT or 3000
 
 ## Behind a v5 application
 
-While an application moves to the v5 preview a module at a time, `getRequestListener()` starts the v4 half without a port, and v5's `serve()` hands it every request no v5 route matches. In `src/main.ts`:
+While an application moves to the v5 preview a module at a time, `getRequestListener()` starts the v4 half without a port, and v5's `serve()` hands it every request no v5 route matches. `src/env.ts` holds `loadEnvSync()` from `@expressots/core` and is the first import of `src/main.ts`, because `./app` calls `createApp()` while it is loaded:
 
 ```typescript
-import { loadEnvSync } from "@expressots/core";
+import "./env"; // stays first, with the empty line: loads .env before any other file
+
 import { serve } from "@expressots/micro/node";
 import { App, app } from "./app"; // App extends AppExpress; app is createApp([...])
-
-loadEnvSync();
 
 async function main() {
   const v4 = new App();

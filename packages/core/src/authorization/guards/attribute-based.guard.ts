@@ -2,7 +2,8 @@ import { Guard } from "../guard-decorators.js";
 import { injectable } from "../../di/inversify.js";
 import type { IGuard, GuardContext } from "../guard.interface.js";
 import { GuardResult } from "../guard.interface.js";
-import { AppError } from "../../error/app-error.js";
+import { textOf } from "../../error/problem.js";
+import { refuse } from "../refuse.js";
 
 /**
  * Attribute set for ABAC (Attribute-Based Access Control)
@@ -64,9 +65,7 @@ export class AttributeBasedGuard implements IGuard {
 
   async canActivate(context: GuardContext): Promise<GuardResult> {
     const userDetails = context.principal.details as
-      | { id?: string; department?: string }
-      | null
-      | undefined;
+      { id?: string; department?: string } | null | undefined;
     // Get resource ID from route params or query params
     const resourceId = context.route.params.id || context.route.query.id || "";
     const attributes: AttributeSet = {
@@ -92,10 +91,13 @@ export class AttributeBasedGuard implements IGuard {
 
       return allowed
         ? GuardResult.allow()
-        : GuardResult.deny(AppError.forbidden("Policy evaluation failed"));
+        : refuse(context, "AttributeBasedGuard", "the policy did not allow it");
     } catch (error) {
-      return GuardResult.deny(
-        AppError.forbidden(`Policy evaluation error: ${error}`),
+      return refuse(
+        context,
+        "AttributeBasedGuard",
+        `the policy threw: ${textOf(error)}`,
+        "error",
       );
     }
   }

@@ -1,76 +1,21 @@
-import fs from "fs";
-import path from "path";
-import chalk from "chalk";
 import type { MigrationOptions } from "../form";
-import {
-	loadMigrationTemplate,
-	buildMigrationVars,
-	logTemplateSource,
-} from "./template-loader";
+import type { WrittenFile } from "../../utils/write-file";
+import { writeMigrationFiles } from "./write-files";
 
 export async function generateComposeToK8s(
 	outputDir: string,
 	options: MigrationOptions,
-): Promise<void> {
-	console.log(
-		chalk.yellow("  Generating Docker Compose → Kubernetes migration..."),
-	);
-	const vars = buildMigrationVars(options);
-
-	const k8sDir = path.join(outputDir, "k8s");
-	fs.mkdirSync(k8sDir, { recursive: true });
-
-	// Generate deployment.yaml
-	const deployment = generateDeployment();
-	fs.writeFileSync(path.join(k8sDir, "deployment.yaml"), deployment, "utf-8");
-	console.log(chalk.green("    ✓ Created k8s/deployment.yaml"));
-
-	// Generate service.yaml
-	const service = generateService();
-	fs.writeFileSync(path.join(k8sDir, "service.yaml"), service, "utf-8");
-	console.log(chalk.green("    ✓ Created k8s/service.yaml"));
-
-	// Generate configmap.yaml
-	const configMap = generateConfigMap();
-	fs.writeFileSync(path.join(k8sDir, "configmap.yaml"), configMap, "utf-8");
-	console.log(chalk.green("    ✓ Created k8s/configmap.yaml"));
-
-	// Generate secrets.yaml template
-	const secrets = generateSecrets();
-	fs.writeFileSync(path.join(k8sDir, "secrets.yaml"), secrets, "utf-8");
-	console.log(chalk.green("    ✓ Created k8s/secrets.yaml"));
-
-	// Generate ingress.yaml
-	const ingress = generateIngress();
-	fs.writeFileSync(path.join(k8sDir, "ingress.yaml"), ingress, "utf-8");
-	console.log(chalk.green("    ✓ Created k8s/ingress.yaml"));
-
-	// Generate kustomization.yaml
-	const kustomization = generateKustomization();
-	fs.writeFileSync(
-		path.join(k8sDir, "kustomization.yaml"),
-		kustomization,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created k8s/kustomization.yaml"));
-
-	// Generate migration checklist
-	const checklist = generateK8sChecklist();
-	fs.writeFileSync(
-		path.join(outputDir, "MIGRATION_CHECKLIST.md"),
-		checklist,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created MIGRATION_CHECKLIST.md"));
-
-	// Generate kompose command reference
-	const komposeRef = generateKomposeReference();
-	fs.writeFileSync(
-		path.join(outputDir, "kompose-reference.md"),
-		komposeRef,
-		"utf-8",
-	);
-	console.log(chalk.green("    ✓ Created kompose-reference.md"));
+): Promise<Array<WrittenFile>> {
+	return writeMigrationFiles(outputDir, options, {
+		"k8s/deployment.yaml": generateDeployment,
+		"k8s/service.yaml": generateService,
+		"k8s/configmap.yaml": generateConfigMap,
+		"k8s/secrets.yaml": generateSecrets,
+		"k8s/ingress.yaml": generateIngress,
+		"k8s/kustomization.yaml": generateKustomization,
+		"MIGRATION_CHECKLIST.md": generateK8sChecklist,
+		"kompose-reference.md": generateKomposeReference,
+	});
 }
 
 function generateDeployment(): string {

@@ -198,7 +198,9 @@ export async function resolveFile(fp: FilePreparation): Promise<FileOutput> {
 	);
 
 	const suffix = fileSuffixes(scaffoldSchematics)[fp.schematic];
-	const validateFileSchema = file.replace(fp.schematic, suffix);
+	// Only the end is the schematic's: `provider-x` keeps its own name.
+	const end = `.${fp.schematic}.ts`;
+	const validateFileSchema = `${file.slice(0, -end.length)}.${suffix}.ts`;
 
 	ensureWithinSourceRoot(
 		folderToScaffold,
