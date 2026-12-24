@@ -3,6 +3,7 @@ import path from "path";
 import chalk from "chalk";
 import { execSync } from "child_process";
 import { runDockerCompose, spawnDockerCompose } from "./compose";
+import { prepareLocalPackages } from "./local-packages";
 
 export interface DevOptions {
 	container: boolean;
@@ -43,6 +44,11 @@ export async function startDevContainer(options: DevOptions): Promise<void> {
 	}
 
 	console.log(chalk.yellow(`📄 Using ${options.composeFile}`));
+
+	if (!prepareLocalPackages({ cwd, composeFile, build: options.build })) {
+		process.exitCode = 1;
+		return;
+	}
 
 	// Build arguments
 	const args: string[] = ["-f", composeFile];

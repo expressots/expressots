@@ -274,7 +274,7 @@ async function smokeTest(tarballs) {
     for (const route of ["/api/health", "/health", "/api/"]) {
       try {
         const res = await fetch(`http://127.0.0.1:${PORT}${route}`);
-        if (res.ok) { healthy = true; body = `${route} -> ${res.status}`; break; }
+        if (res.ok) { healthy = true; body = `${route} -> 2xx`; break; }
       } catch { /* not up yet */ }
     }
     if (server.exitCode !== null) break;

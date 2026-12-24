@@ -1,37 +1,40 @@
 /**
- * @example Custom Scope Provider
- * @description Tenant-scoped service registration
+ * @example Service for Several Tenants
+ * @description One instance for all tenants, with the tenant's id as an argument
  * @runnable true
  */
 
-import { provideInScope } from "../../scope-binding.js";
+import { provideSingleton } from "../../scope-binding.js";
 
-// Service interface
-interface ITenantService {
-  getTenantId(): string;
+interface TenantSettings {
+  theme: string;
 }
 
-// Tenant-scoped service
-provideInScope(ITenantService, "tenant");
-export class TenantService implements ITenantService {
-  constructor(private tenantId: string) {
-    this.tenantId = tenantId;
-  }
+// A custom scope, as in @provideInScope(X, "tenant"), has one instance for the
+// whole application too, so it keeps no tenants apart. What belongs to one
+// tenant is looked up by its id in each call, and is never kept in a field
+// such as `currentTenant`.
+@provideSingleton(TenantSettingsService)
+class TenantSettingsService {
+  private readonly settings = new Map<string, TenantSettings>([
+    ["acme", { theme: "dark" }],
+    ["globex", { theme: "light" }],
+  ]);
 
-  getTenantId(): string {
-    return this.tenantId;
+  find(tenantId: string): TenantSettings | undefined {
+    return this.settings.get(tenantId);
   }
 }
 
 /**
  * Example usage
  */
-export function runExample() {
-  console.log("📘 Example: Custom Scope Provider");
+function runExample() {
+  const service = new TenantSettingsService();
+  console.log("📘 Example: Service for Several Tenants");
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-  console.log("✅ TenantService registered with 'tenant' scope");
-  console.log("   - One instance per tenant");
-  console.log("   - Shared across requests for same tenant");
+  console.log("acme:", service.find("acme"));
+  console.log("globex:", service.find("globex"));
   console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 }
 
@@ -39,4 +42,4 @@ if (require.main === module) {
   runExample();
 }
 
-export { runExample, TenantService };
+export { runExample, TenantSettingsService };

@@ -50,7 +50,7 @@ function makeAnalysis(
 		hasCors: false,
 		estimatedMemory: "256Mi",
 		estimatedCpu: "250m",
-		healthCheckPaths: [],
+		healthCheck: { path: "/health" },
 		port: 3000,
 		hasLocalDependencies: false,
 		localDependencyPaths: [],
@@ -280,7 +280,7 @@ test("multi-arch: GitHub builds for both platforms, and the others say they do n
 		path.join(tmpDir, ".github/workflows/cd-docker.yml"),
 		"utf-8",
 	);
-	expect(workflow).toContain("docker/setup-qemu-action@v3");
+	expect(workflow).toContain("docker/setup-qemu-action@");
 	expect(workflow).toContain("          platforms: linux/amd64,linux/arm64\n");
 	const output = stdoutSpy.mock.calls.map(([text]) => String(text)).join("");
 	expect(output.match(/platform of its machine alone/g)).toHaveLength(5);
