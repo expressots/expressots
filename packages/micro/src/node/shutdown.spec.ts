@@ -20,9 +20,21 @@ jest.setTimeout(20_000);
 
 interface Run {
   port: number;
-  /** Resolves when the process ends, to its exit code and what it printed. */
-  ended: Promise<{ code: number | null; signal: string | null; out: string; ms: number }>;
+  /**
+   * Resolves when the process ends, to its exit code and what it printed.
+   * `out` has what the application and the framework's `info` lines say, `err`
+   * its warnings and errors. They arrive through two pipes, so nothing tells
+   * which of two lines came first when they are not in the same one.
+   */
+  ended: Promise<{
+    code: number | null;
+    signal: string | null;
+    out: string;
+    err: string;
+    ms: number;
+  }>;
   signal(name?: NodeJS.Signals): void;
+  /** Resolves once `out` has `text`. */
   printed(text: string): Promise<void>;
 }
 
@@ -54,17 +66,17 @@ async function run(
   });
   running.push(() => child.kill("SIGKILL"));
   let out = "";
+  let err = "";
   const heard: Array<() => void> = [];
-  const listen = (chunk: Buffer): void => {
+  child.stdout?.on("data", (chunk) => {
     out += String(chunk);
     heard.forEach((check) => check());
-  };
-  child.stdout?.on("data", listen);
-  child.stderr?.on("data", listen);
+  });
+  child.stderr?.on("data", (chunk) => (err += String(chunk)));
   let signalled = 0;
   const ended = new Promise<Awaited<Run["ended"]>>((resolve) =>
     child.once("close", (code, signal) =>
-      resolve({ code, signal, out, ms: Date.now() - signalled }),
+      resolve({ code, signal, out, err, ms: Date.now() - signalled }),
     ),
   );
   const printed = (text: string): Promise<void> =>
@@ -108,8 +120,9 @@ describe("serve() on a signal", () => {
         ),
       ).rejects.toThrow("ECONNREFUSED");
       expect(await slow).toBe('{"slow":true}');
-      const { code, out, ms } = await app.ended;
+      const { code, out, err, ms } = await app.ended;
       expect(out).toMatch(/stopped\n$/);
+      expect(err).toBe("");
       expect(code).toBe(0);
       expect(ms).toBeLessThan(4000);
     },
@@ -121,8 +134,9 @@ describe("serve() on a signal", () => {
     await new Promise((resolve) => socket.once("connect", resolve));
     await answerOf(app.port, "/fast");
     app.signal();
-    const { code, out, ms } = await app.ended;
+    const { code, out, err, ms } = await app.ended;
     expect([code, out.split(";\n")[1]]).toEqual([0, "stopped\n"]);
+    expect(err).toBe("");
     expect(ms).toBeLessThan(4000);
   });
 
@@ -130,22 +144,26 @@ describe("serve() on a signal", () => {
     const app = await run();
     await answerOf(app.port, "/later");
     app.signal();
-    const { code, out } = await app.ended;
+    const { code, out, err } = await app.ended;
     expect(code).toBe(0);
     expect(out).toMatch(/written\nstopped\n$/);
+    expect(err).toBe("");
   });
 
   it("cuts off what outlasts the timeout, still stops the application, and exits 1", async () => {
-    const app = await run("{ shutdown: { timeout: 50 } }");
+    const app = await run("{ shutdown: { timeout: 50 } }", {
+      // One stream, to keep the order: the warning comes before stop().
+      before: "console.warn = console.log;",
+    });
     const slow = answerOf(app.port, "/slow");
     slow.catch(() => undefined);
     await app.printed("begun");
     app.signal();
     await expect(slow).rejects.toThrow();
-    const { code, out, ms } = await app.ended;
+    const { code, out, err, ms } = await app.ended;
     expect(code).toBe(1);
-    expect(out).toContain("shutdown: { timeout }");
-    expect(out).toMatch(/stopped\n$/);
+    expect(out).toMatch(/shutdown: \{ timeout \}.*\nstopped\n$/);
+    expect(err).toBe("");
     expect(ms).toBeLessThan(4000);
   });
 
@@ -155,9 +173,9 @@ describe("serve() on a signal", () => {
   ])("exits 1 when stop() %s, and says so", async (_, stop, message) => {
     const app = await run("{ shutdown: { timeout: 50 } }", { stop });
     app.signal();
-    const { code, out } = await app.ended;
+    const { code, err } = await app.ended;
     expect(code).toBe(1);
-    expect(out).toContain(message);
+    expect(err).toContain(message);
   });
 
   // The listener of a v4 application, as far as serve() knows one.
@@ -174,32 +192,47 @@ describe("serve() on a signal", () => {
     await app.printed("\nbegun");
     app.signal();
     expect(await Promise.all(answers)).toEqual(['{"slow":true}', "v4"]);
-    const { code, out } = await app.ended;
+    const { code, out, err } = await app.ended;
     expect(out).toMatch(/\nstopped\nv4 SIGTERM\n$/);
+    expect(err).toBe("");
     expect(code).toBe(0);
   });
 
   it.each([
-    ["the application's stop() fails", "throw new Error('stuck');", "", "v4 SIGTERM"],
-    ["the fallback's fails", "", "throw new Error('stuck');", "The fallback did not stop cleanly"],
+    ["the application's stop() fails", "throw new Error('stuck');", "", "out", "v4 SIGTERM"],
+    [
+      "the fallback's fails",
+      "",
+      "throw new Error('stuck');",
+      "err",
+      "The fallback did not stop cleanly",
+    ],
     [
       "the fallback's hangs",
       "",
       "await wait(9000);",
+      "err",
       "Stopping the fallback took longer than 300 ms",
     ],
-    ["both share the time", "await wait(200);", "await wait(200);", "Stopping the fallback took"],
+    [
+      "both share the time",
+      "await wait(200);",
+      "await wait(200);",
+      "err",
+      "Stopping the fallback took",
+    ],
     [
       "the application's takes all the time",
       "await wait(9000);",
       "",
+      "err",
       "The fallback was not stopped: the application's stop() took longer than 300 ms",
     ],
-  ])("exits 1 when %s, and says so", async (_, stop, stopV4, message) => {
+  ] as const)("exits 1 when %s, and says so", async (_, stop, stopV4, stream, message) => {
     const app = await run("{ fallback, shutdown: { timeout: 300 } }", { stop, ...v4(stopV4) });
     app.signal();
-    const { code, out, ms } = await app.ended;
-    expect(out).toContain(message);
+    const { code, ms, ...printed } = await app.ended;
+    expect(printed[stream]).toContain(message);
     expect(code).toBe(1);
     expect(ms).toBeLessThan(4000);
   });
@@ -219,9 +252,10 @@ describe("serve() on a signal", () => {
   (WINDOWS ? it.skip : it)("with shutdown: false leaves signals to the process", async () => {
     const app = await run("{ shutdown: false }");
     app.signal();
-    const { signal, out } = await app.ended;
+    const { signal, out, err } = await app.ended;
     expect(signal).toBe("SIGTERM");
     expect(out).not.toContain("stopped");
+    expect(err).toBe("");
   });
 
   it("handles signals only while a server is open", async () => {
@@ -267,10 +301,11 @@ describe("serve() on a signal while the application starts", () => {
     async (name) => {
       const app = await run("{ fallback }", { before, start: slow, until });
       app.signal(name);
-      const { code, out } = await app.ended;
+      const { code, out, err } = await app.ended;
       expect(out).toContain(`${name}: the application is still starting`);
       expect(out).toMatch(new RegExp(`\\nstarted\\nstopped\\nv4 ${name}\\n$`));
       expect(out).not.toMatch(/opened|port=/);
+      expect(err).toBe("");
       expect(code).toBe(0);
     },
   );
@@ -280,8 +315,9 @@ describe("serve() on a signal while the application starts", () => {
     app.signal();
     await app.printed("still starting");
     app.signal();
-    const { code, out } = await app.ended;
+    const { code, out, err } = await app.ended;
     expect(out).toMatch(/\nstarted\nstopped\n$/);
+    expect(err).toBe("");
     expect(code).toBe(0);
   });
 
@@ -294,9 +330,10 @@ describe("serve() on a signal while the application starts", () => {
     await app.printed("still starting");
     await new Promise((resolve) => setTimeout(resolve, 400));
     app.signal(name);
-    const { code, out, ms } = await app.ended;
+    const { code, out, err, ms } = await app.ended;
     expect(code).toBe(status);
     expect(out).not.toMatch(/\nstopped|opened/);
+    expect(err).toBe("");
     expect(ms).toBeLessThan(4000);
   });
 
@@ -304,10 +341,10 @@ describe("serve() on a signal while the application starts", () => {
     const options = "{ fallback, shutdown: { timeout: 300 } }";
     const app = await run(options, { before, start: hanging, until });
     app.signal();
-    const { code, out, ms } = await app.ended;
-    expect(out).toContain("start() took longer than 300 ms");
+    const { code, out, err, ms } = await app.ended;
+    expect(err).toContain("start() took longer than 300 ms");
     expect(out).toContain("\nstopped\nv4 SIGTERM\n");
-    expect(out).not.toContain("opened");
+    expect(out + err).not.toContain("opened");
     expect(code).toBe(1);
     expect(ms).toBeGreaterThanOrEqual(290);
     expect(ms).toBeLessThan(4000);
@@ -318,8 +355,8 @@ describe("serve() on a signal while the application starts", () => {
       ...{ before, until, start: slow, stop: "await wait(9000);" },
     });
     app.signal();
-    const { code, out, ms } = await app.ended;
-    expect(out).toContain("The application's stop() took longer than 700 ms");
+    const { code, err, ms } = await app.ended;
+    expect(err).toContain("The application's stop() took longer than 700 ms");
     expect(code).toBe(1);
     expect(ms).toBeLessThan(5000);
   });
@@ -330,9 +367,9 @@ describe("serve() on a signal while the application starts", () => {
       ...{ before, until, start: `${slow} throw new Error("no database");` },
     });
     app.signal();
-    const { code, out } = await app.ended;
-    expect(out).toContain("The server did not start");
-    expect(out).toContain("no database");
+    const { code, out, err } = await app.ended;
+    expect(err).toContain("The server did not start");
+    expect(err).toContain("no database");
     expect(out).toContain("\nstopped\nv4 SIGTERM\n");
     expect(code).toBe(1);
   });
@@ -343,8 +380,9 @@ describe("serve() on a signal while the application starts", () => {
       before: `${before} globalThis.onListen = () => process.emit("SIGTERM", "SIGTERM");`,
       until: "v4 SIGTERM",
     });
-    const { code, out } = await app.ended;
+    const { code, out, err } = await app.ended;
     expect(out).toBe("stopped\nv4 SIGTERM\n");
+    expect(err).toBe("");
     expect(code).toBe(0);
   });
 
@@ -359,8 +397,9 @@ describe("serve() on a signal while the application starts", () => {
     await new Promise((resolve) => setTimeout(resolve, 250));
     app.signal();
     expect(await slowAnswer).toBe('{"slow":true}');
-    const { code, out } = await app.ended;
+    const { code, out, err } = await app.ended;
     expect(out).toMatch(/\nstarted\nstopped\n$/);
+    expect(err).toBe("");
     expect(code).toBe(0);
   });
 
@@ -368,9 +407,10 @@ describe("serve() on a signal while the application starts", () => {
   (WINDOWS ? it.skip : it)("with shutdown: false leaves the signal to the process", async () => {
     const app = await run("{ shutdown: false }", { start: hanging, until });
     app.signal();
-    const { signal, out } = await app.ended;
+    const { signal, out, err } = await app.ended;
     expect(signal).toBe("SIGTERM");
     expect(out).toBe("starting\n");
+    expect(err).toBe("");
   });
 
   it("handles signals from before start() on, and no more once it has failed", async () => {
