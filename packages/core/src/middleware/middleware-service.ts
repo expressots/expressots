@@ -119,7 +119,7 @@ interface IExpressoMiddleware {
  * }
  *
  * // Use in application
- * services.Middleware.addMiddleware(new AuthMiddleware());
+ * services.Middleware.add(new AuthMiddleware());
  * ```
  *
  * @layer internal
@@ -130,7 +130,7 @@ interface IExpressoMiddleware {
  * - Abstract `use()` method must be implemented
  * - Compatible with Express middleware signature
  *
- * @see {@link IMiddleware.addMiddleware} for adding middleware
+ * @see {@link IMiddleware.add} for adding middleware
  *
  * @public API
  */
@@ -328,7 +328,7 @@ const CATEGORY_ICONS: Record<MiddlewareCategory, string> = {
  *     services.Middleware.addHelmet();
  *
  *     // Add custom middleware
- *     services.Middleware.addMiddleware((req, res, next) => {
+ *     services.Middleware.add((req, res, next) => {
  *       // Custom logic
  *       next();
  *     });

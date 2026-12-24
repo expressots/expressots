@@ -77,7 +77,7 @@ application to find those.
 warnings that have a code, such as `EXP3001` for `@validatedBody()` without a
 schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
-and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4013`, about
+and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4014`, about
 what a v4 application runs without or shares, are always listed. In a v4 project
 this needs `@expressots/core` 4.6 or later.
 
@@ -337,7 +337,9 @@ In a v5 preview project the document comes from the application itself
   does: your authenticator's `scheme`, or `Bearer`. One that is
   [not registered](https://www.iana.org/assignments/http-authschemes), as `Cookie`, is
   not written: add yours to the document, or to a copy. The drift check ignores a
-  scheme you added; writing the document again replaces the file.
+  scheme you added, unless it is to the letter what the command writes for a
+  registered one (`bearerAuth`): name yours otherwise. Writing the document again
+  replaces the file.
 - Response bodies are not declared in v5, so they are not described.
 - A schema that holds a secret from the environment stops the command.
 - While some modules are still on v4, the document has the v5 routes only. The
