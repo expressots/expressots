@@ -10,29 +10,12 @@
 /** Placeholder stored in place of a credential. */
 export const REDACTED = "[REDACTED]";
 
-/** Header names whose values are credentials. Compared lower-cased. */
-const SENSITIVE_HEADERS: ReadonlySet<string> = new Set([
-  "authorization",
-  "proxy-authorization",
-  "cookie",
-  "set-cookie",
-  "x-api-key",
-  "x-auth-token",
-  "x-csrf-token",
-  "x-xsrf-token",
-]);
-
 /** Headers whose whole value is an address; the others may contain one. */
 const ADDRESS_HEADERS: ReadonlySet<string> = new Set([
   "referer",
   "location",
   "content-location",
 ]);
-
-/** Whether a header name carries a credential. */
-export function isSensitiveHeader(name: string): boolean {
-  return SENSITIVE_HEADERS.has(name.toLowerCase());
-}
 
 /** Whether a stored value is the redaction placeholder. */
 export function isRedacted(value: unknown): boolean {
@@ -49,21 +32,18 @@ export function redactHeaders<T>(
 ): Record<string, T | string> {
   const out: Record<string, T | string> = {};
   for (const [name, value] of Object.entries(headers)) {
-    out[name] = isSensitiveHeader(name)
-      ? REDACTED
-      : (redactHeaderValue(name, value) as T);
+    out[name] = value === "" ? value : redactHeader(name, value);
   }
   return out;
 }
 
-function redactHeaderValue(name: string, value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => redactHeaderValue(name, item));
-  }
-  if (typeof value !== "string") return value;
-  return ADDRESS_HEADERS.has(name.toLowerCase())
-    ? redactUrl(value)
-    : redactText(value);
+function redactHeader<T>(name: string, value: T): T | string {
+  const kind = nameKind(name);
+  if (kind === "secret") return REDACTED;
+  const inText = ADDRESS_HEADERS.has(name.toLowerCase())
+    ? redactUrl
+    : redactText;
+  return redactFields(value, inText, kind === "ambiguous") as T | string;
 }
 
 /** Copy of a parsed cookie map with every value replaced. */
@@ -78,102 +58,147 @@ export function redactCookies(
   return out;
 }
 
-/**
- * Body property names whose values are credentials. Compared after
- * lower-casing and dropping separators, so `access_token`, `accessToken`
- * and `Access-Token` are one entry.
+/*
+ * Which names carry a credential: one rule for headers, bodies, queries and
+ * forms. Names are compared after lower-casing and dropping separators, so
+ * `access_token`, `accessToken` and `Access-Token` are one name.
  */
-const SENSITIVE_BODY_KEYS: ReadonlySet<string> = new Set([
+
+const CREDENTIAL_NAMES: ReadonlySet<string> = new Set([
   "authorization",
-  "token",
-  "accesstoken",
-  "refreshtoken",
-  "idtoken",
-  "authtoken",
-  "sessiontoken",
-  "bearertoken",
-  "resettoken",
-  "csrftoken",
+  "proxyauthorization",
+  "cookie",
+  "setcookie",
   "jwt",
-  "apikey",
   "privatekey",
   "passwd",
   "pwd",
+  "otp",
+  "sig",
 ]);
 
-/** Suffixes that mark a credential whatever precedes them. */
-const SENSITIVE_BODY_SUFFIXES: ReadonlyArray<string> = ["password", "secret"];
+/** Endings that mark a credential whatever precedes them. */
+const CREDENTIAL_SUFFIXES: ReadonlyArray<string> = [
+  "password",
+  "secret",
+  "apikey",
+  "signature",
+  "hmac",
+];
+
+/**
+ * A name that ends in `token` is a credential too, unless this word stands
+ * right before it: the place in a list (`nextPageToken`, `sync_token`), or
+ * an amount (`costPerToken`).
+ */
+const PLAIN_BEFORE_TOKEN: ReadonlySet<string> = new Set([
+  "page",
+  "next",
+  "nextpage",
+  "prev",
+  "previous",
+  "cursor",
+  "pagination",
+  "continuation",
+  "sync",
+  "skip",
+  "delta",
+  "per",
+  "max",
+  "total",
+]);
+
+/**
+ * Ordinary words that also name a credential: the `code` and `state` of a
+ * sign-in, an API `key`, a sign-in `ticket`. Only a value that looks
+ * generated is replaced, so `?code=DE`, `?state=open` and `?key=name` stay
+ * readable.
+ */
+const AMBIGUOUS_NAMES: ReadonlySet<string> = new Set([
+  "code",
+  "state",
+  "key",
+  "ticket",
+]);
 
 function bareKey(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-function isSensitiveBareKey(key: string): boolean {
+function isCredential(name: string): boolean {
+  const key = bareKey(name);
   return (
-    SENSITIVE_BODY_KEYS.has(key) ||
-    SENSITIVE_BODY_SUFFIXES.some((suffix) => key.endsWith(suffix))
+    CREDENTIAL_NAMES.has(key) ||
+    CREDENTIAL_SUFFIXES.some((suffix) => key.endsWith(suffix)) ||
+    (key.endsWith("token") && !PLAIN_BEFORE_TOKEN.has(wordBeforeToken(name)))
   );
 }
 
-/** Whether a JSON property name carries a credential. */
-export function isSensitiveBodyKey(name: string): boolean {
-  return isSensitiveBareKey(bareKey(name));
+/** `page` for `nextPageToken` and `next_page_token`, `nextpage` for `nextpagetoken`. */
+function wordBeforeToken(name: string): string {
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]/)
+    .filter(Boolean);
+  const last = words.pop() ?? "";
+  return last === "token"
+    ? (words.pop() ?? "")
+    : last.slice(0, -"token".length);
 }
-
-/**
- * What credentials are called in addresses besides the names above: the
- * signature of a signed link (`sig`, `X-Amz-Signature`) and the session
- * token beside it. Not applied to the fields of a body.
- */
-const SENSITIVE_QUERY_SUFFIXES: ReadonlyArray<string> = [
-  "signature",
-  "securitytoken",
-];
-
-/**
- * Ordinary words that also name a credential: the `code` and `state` of a
- * sign-in, an API `key`. Only a value that looks generated is replaced, so
- * `?code=DE`, `?state=open` and `?key=name` stay readable.
- */
-const AMBIGUOUS_QUERY_KEYS: ReadonlySet<string> = new Set([
-  "code",
-  "state",
-  "key",
-]);
 
 /** Shortest value of an ambiguous name taken for a generated one. */
 const GENERATED_LENGTH = 16;
 
+/** Whether a value holds a long run with a digit and no space; a sentence does not. */
 function looksGenerated(value: string): boolean {
-  return value.length >= GENERATED_LENGTH && /\d/.test(value);
+  return value
+    .split(/\s/)
+    .some((run) => run.length >= GENERATED_LENGTH && /\d/.test(run));
 }
 
+/** The place of an item in a list: `code[]`, `code[0]`. */
+const LIST_INDEX = /^\d*$/;
+
+type NameKind = "secret" | "ambiguous" | "plain";
+
+/** Decisions already made: an application's names repeat with every request. */
+const known = new Map<string, NameKind>();
+const MAX_KNOWN = 1000;
+const MAX_KNOWN_LENGTH = 64;
+
 /**
- * How a parameter's name is judged. Every part of a nested name counts:
+ * How a name is judged. Every part of a nested one counts as a credential:
  * `user[password]`, `token[]`, `auth.token`, and `amp;token`, what
- * `&amp;token` in HTML gives.
+ * `&amp;token` in HTML gives. An ambiguous word has to be the last part:
+ * `ticket[title]` is a title.
  */
-function queryKeyKind(name: string): "secret" | "ambiguous" | "plain" {
-  let ambiguous = false;
-  for (const part of /[[\].;]/.test(name)
-    ? [name, ...name.split(/[[\].;]/)]
-    : [name]) {
-    const key = bareKey(part);
-    if (
-      key === "sig" ||
-      isSensitiveBareKey(key) ||
-      SENSITIVE_QUERY_SUFFIXES.some((suffix) => key.endsWith(suffix))
-    ) {
-      return "secret";
-    }
-    if (AMBIGUOUS_QUERY_KEYS.has(key)) ambiguous = true;
+export function nameKind(name: string): NameKind {
+  let kind = known.get(name);
+  if (kind === undefined) {
+    kind = judgeName(name);
+    if (known.size >= MAX_KNOWN) known.clear();
+    if (name.length <= MAX_KNOWN_LENGTH) known.set(name, kind);
   }
-  return ambiguous ? "ambiguous" : "plain";
+  return kind;
+}
+
+function judgeName(name: string): NameKind {
+  if (isCredential(name)) return "secret";
+  let last = name;
+  if (/[[\].;]/.test(name)) {
+    const parts = name
+      .split(/[[\].;]/)
+      .filter((part) => !LIST_INDEX.test(part));
+    if (parts.some(isCredential)) return "secret";
+    last = parts.pop() ?? "";
+  }
+  return AMBIGUOUS_NAMES.has(bareKey(last)) ? "ambiguous" : "plain";
 }
 
 /** Percent-decode the way a server does; a broken encoding never throws. */
 function decodeQuery(text: string): string {
-  return text.includes("%")
+  return /[%+]/.test(text)
     ? (new URLSearchParams(`v=${text}`).get("v") ?? text)
     : text;
 }
@@ -211,7 +236,7 @@ function redactPairs(text: string, pair: RegExp, nested: number): string {
 /** The value of one parameter as it stands in the address, still encoded. */
 function redactRawValue(name: string, value: string, nested: number): string {
   if (value === "") return value;
-  const kind = queryKeyKind(decodeQuery(name));
+  const kind = nameKind(decodeQuery(name));
   if (kind === "secret") return REDACTED;
   if (kind === "ambiguous" && looksGenerated(decodeQuery(value))) {
     return REDACTED;
@@ -248,37 +273,7 @@ function redactForm(text: string): string {
  * A parser may give strings, arrays and nested objects.
  */
 export function redactQuery<T>(query: Record<string, T>): Record<string, T> {
-  return redactParsed(query, false, 0) as Record<string, T>;
-}
-
-function redactParsed(
-  value: unknown,
-  ambiguous: boolean,
-  depth: number,
-): unknown {
-  if (typeof value === "string") {
-    return ambiguous && looksGenerated(value) ? REDACTED : redactUrl(value);
-  }
-  if (depth > MAX_BODY_DEPTH || value === null || typeof value !== "object") {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactParsed(item, ambiguous, depth + 1));
-  }
-  return Object.fromEntries(
-    Object.entries(value).map(([name, item]: [string, unknown]) => {
-      if (item === "" || item === null || item === undefined) {
-        return [name, item];
-      }
-      const kind = queryKeyKind(name);
-      return [
-        name,
-        kind === "secret"
-          ? REDACTED
-          : redactParsed(item, ambiguous || kind === "ambiguous", depth + 1),
-      ];
-    }),
-  );
+  return redactFields(query, redactUrl) as Record<string, T>;
 }
 
 /**
@@ -299,36 +294,64 @@ export function withoutRedactedParams(url: string): string {
   );
 }
 
-/** Nesting depth past which a body is recorded as it is. */
-const MAX_BODY_DEPTH = 32;
+/** Nesting depth past which a value is recorded as it is. */
+const MAX_DEPTH = 32;
 
 /**
  * Copy of a parsed JSON body with credential values replaced, at any
- * depth. Only plain objects and arrays are walked. An address in any
- * string, such as the `instance` of an error, is treated like
- * {@link redactText} does. The text of a form needs its content type, see
- * {@link redactTypedBody}.
+ * depth. An address in any string, such as the `instance` of an error, is
+ * treated like {@link redactText} does. The text of a form needs its
+ * content type, see {@link redactTypedBody}.
  */
-export function redactBody(body: unknown, depth: number = 0): unknown {
-  if (typeof body === "string") return redactText(body);
-  if (depth > MAX_BODY_DEPTH || body === null || typeof body !== "object") {
-    return body;
+export function redactBody(body: unknown): unknown {
+  return redactFields(body, redactText);
+}
+
+/**
+ * Copy of a value with the credentials among its fields replaced. An empty
+ * one stays, so it is visible that nothing was sent.
+ *
+ * @param inText - What to do with a string that is not a credential.
+ * @param ambiguous - Whether the value's own name is an ambiguous one.
+ */
+function redactFields(
+  value: unknown,
+  inText: (text: string) => string,
+  ambiguous: boolean = false,
+  depth: number = 0,
+): unknown {
+  if (typeof value === "string") {
+    return ambiguous && looksGenerated(value) ? REDACTED : inText(value);
   }
-  if (Array.isArray(body)) {
-    return body.map((item) => redactBody(item, depth + 1));
+  if (depth > MAX_DEPTH || value === null || typeof value !== "object") {
+    return value;
   }
-  const prototype = Object.getPrototypeOf(body) as unknown;
+  if (Array.isArray(value)) {
+    return value.map((item) =>
+      redactFields(item, inText, ambiguous, depth + 1),
+    );
+  }
+  const prototype = Object.getPrototypeOf(value) as unknown;
   if (prototype !== Object.prototype && prototype !== null) {
-    return body;
+    // An instance, such as a validated DTO: judged as it will be stored.
+    if (ArrayBuffer.isView(value)) return value;
+    const json = JSON.stringify(value) as string | undefined;
+    return json === undefined
+      ? undefined
+      : redactFields(JSON.parse(json), inText, ambiguous, depth);
   }
-  const out: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(body)) {
-    out[name] =
-      isSensitiveBodyKey(name) && value !== null && value !== undefined
-        ? REDACTED
-        : redactBody(value, depth + 1);
-  }
-  return out;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, item]: [string, unknown]) => {
+      if (item === "" || item === null || item === undefined) {
+        return [name, item];
+      }
+      const kind = nameKind(name);
+      if (kind === "secret") return [name, REDACTED];
+      // A parser may give a list as an object: `{ "0": … }`.
+      const same = kind === "ambiguous" || (ambiguous && LIST_INDEX.test(name));
+      return [name, redactFields(item, inText, same, depth + 1)];
+    }),
+  );
 }
 
 /**

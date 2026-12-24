@@ -146,19 +146,23 @@ it only accepts local connections by default.
   may connect. Any other origin has to be listed in
   `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS` (comma-separated).
 - **Redaction.** Before an exchange is recorded, credentials are replaced with
-  `[REDACTED]`: the values of `Authorization`, `Cookie`, `Set-Cookie` and
-  API-key headers, all cookie values, and well-known credential fields in JSON
-  bodies (`password`, `token`, `access_token`, `client_secret`, `apiKey` and
-  similar), in requests and responses. Set `EXPRESSOTS_STUDIO_REDACT=false` to
-  record everything as sent.
-  - **Queries.** The values of query parameters with the same names are blanked,
-    and those of `sig`, `signature`, `X-Amz-Signature` and similar. `code`,
-    `state` and `key` are ordinary words too, so they are blanked only when the
-    value looks generated: 16 characters or more, with a digit. The name stays,
-    and so does an empty value. This applies to the recorded address and query,
-    and to any address in a header (`Referer`, `Location`), in a string of a body
-    (the `instance` of an error) and in a captured log line. What stands in the
-    path itself (`/reset/abc`), and anything else your code logs, is kept.
+  `[REDACTED]`, in requests and responses. Set `EXPRESSOTS_STUDIO_REDACT=false`
+  to record everything as sent. All cookie values are blanked. Elsewhere the name
+  decides, by one rule for headers, JSON bodies, queries and forms, whatever its
+  case and separators:
+
+  | Names                                                                                                     | Value                                                                                |
+  | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+  | `authorization`, `cookie`, `jwt`, `private_key`, `passwd`, `pwd`, `otp`, `sig`                            | blanked                                                                              |
+  | ending in `password`, `secret`, `api_key`, `signature`, `hmac` or `token` (`inviteToken`, `X-CSRF-Token`) | blanked                                                                              |
+  | a token for pages or sync: `pageToken`, `next_token`, `cursorToken`, `continuationToken`, `syncToken`     | kept                                                                                 |
+  | amounts: `max_tokens`, `totalTokens`, `tokenCount`, `costPerToken`                                        | kept                                                                                 |
+  | `code`, `state`, `key`, `ticket`                                                                          | blanked when it looks generated: 16 characters or more without a space, with a digit |
+  - **Queries.** The name stays, and so does an empty value. The rule applies to
+    the recorded address and query, and to any address in a header (`Referer`,
+    `Location`), in a string of a body (the `instance` of an error) and in a
+    captured log line. What stands in the path itself (`/reset/abc`), and
+    anything else your code logs, is kept.
   - **Forms.** The fields of an `application/x-www-form-urlencoded` body are
     treated like the parameters of a query, as text or parsed. Of a
     `multipart/form-data` body the text fields that a parser such as multer put
@@ -168,6 +172,7 @@ it only accepts local connections by default.
     sends `[REDACTED]` in the place of a blanked body field.
   - **Earlier versions.** Exchanges and traces recorded by an earlier version are
     cleaned the first time the agent starts.
+
 - **Request bodies.** The parsed request body is recorded once the request has
   been handled, because the agent's middleware runs before the application's
   body parser. Raw buffers are not recorded.
