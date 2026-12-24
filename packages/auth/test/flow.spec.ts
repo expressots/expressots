@@ -1289,6 +1289,9 @@ describe("onSignIn", () => {
   it.each([
     ["{}", {}],
     ["roles alone", { roles: ["admin"] }],
+    ["an AppError", new AppError("Suspended", 403)],
+    ["an AppError with details", new AppError("Suspended", 403, { details: { name: "Ada" } })],
+    ["an Error", new Error("Suspended")],
   ])("refuses the sign-in when it gives %s", async (_, result) => {
     class Partial {
       handle() {
@@ -1297,8 +1300,10 @@ describe("onSignIn", () => {
     }
     app = appWith({ onSignIn: singleton(Partial) });
     await expectRefusal(await browser.signIn("/api/auth/corp"), 500, "EXP2002");
-    expect(logText()).toContain("onSignIn gave an object without details.");
+    expect(logText()).toContain("onSignIn gave an Error or no details.");
     expect(logText()).toContain("Return { details, roles }, or undefined to refuse the sign-in.");
+    expect(logText()).toContain("Throw an error, do not return it.");
+    expect([...browser.cookies.keys()]).toEqual([]);
   });
 
   it("keeps a caller whose details are undefined", async () => {

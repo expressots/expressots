@@ -218,10 +218,11 @@ export class SignIn {
         : { details: profile };
       if (!result) throw refused("This account may not sign in here.", 403);
       if (result instanceof LoadedResponse || result instanceof Response) return result;
-      if (!("details" in result))
-        throw new FrameworkError("onSignIn gave an object without details.", "EXP4016", {
+      // An AppError has `details` too, and has to be thrown.
+      if (!("details" in result) || result instanceof Error)
+        throw new FrameworkError("onSignIn gave an Error or no details.", "EXP4016", {
           why: "that is no caller.",
-          fix: "Return { details, roles }, or undefined to refuse the sign-in.",
+          fix: "Return { details, roles }, or undefined to refuse the sign-in. Throw an error, do not return it.",
         });
       const session = await this.cookies.sign(
         "session",
