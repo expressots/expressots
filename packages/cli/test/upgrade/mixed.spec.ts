@@ -198,20 +198,170 @@ describe("module by module", () => {
 				expect([401, 403]).toContain(mixed[n].status);
 	});
 
-	it("says in check and inspect what they do not cover", () => {
-		const line = /Not covered: the routes and providers of App, .*v4/;
+	it("checks both halves, and lists the routes of both", () => {
 		const check = expressots(root, "check");
-		expect(check.stdout).toMatch(/Check passed.*\n.*Not covered/);
-		expect(check.stdout).toMatch(line);
-		expect(
-			JSON.parse(expressots(root, "check", "--json").stdout).notCovered,
-		).toMatch(line);
-		expect(expressots(root, "inspect").stdout).toMatch(line);
-		const { notCovered, routes } = JSON.parse(
+		expect(check.status).toBe(0);
+		expect(check.stdout).toMatch(
+			/^✔ Check of the v5 half passed in .*\n✔ Check of the v4 half passed in \d+ ms: 2 controllers, 3 routes, /,
+		);
+		const json = JSON.parse(expressots(root, "check", "--json").stdout);
+		expect(json).toMatchObject({
+			ok: true,
+			modules: 3,
+			v4: { ok: true, controllers: 2, routes: 3 },
+		});
+		expect(json).not.toHaveProperty("notCovered");
+		expect(json.v4).not.toHaveProperty("served");
+
+		const text = expressots(root, "inspect").stdout;
+		expect(text).toContain("Routes on v4 (3), asked after v5's");
+		expect(text).toMatch(/GET +\/api\/orders +OrderController\.\w+\n/);
+		const { notCovered, routes, v4 } = JSON.parse(
 			expressots(root, "inspect", "--json").stdout,
 		);
-		expect(notCovered).toMatch(line);
+		expect(notCovered).toBeUndefined();
+		// Those of v4 have no guards to read, so they are not among v5's.
 		expect(JSON.stringify(routes)).not.toContain("/api/orders");
+		expect(v4.routes).toHaveLength(3);
+		expect(v4.routes).toContainEqual({
+			method: "GET",
+			path: "/api/orders",
+			controller: "OrderController",
+			handler: expect.any(String),
+		});
+	});
+
+	describe("with one half broken", () => {
+		const ORDERS = "src/order/order.controller.ts";
+		const HEALTH = "src/health/health.controller.ts";
+		const MAIN = "src/main.ts";
+		const before = new Map<string, string>();
+
+		const edit = (file: string, change: (text: string) => string): void => {
+			const text = read(root, file);
+			if (!before.has(file)) before.set(file, text);
+			const next = change(text);
+			expect(next).not.toBe(text);
+			fs.writeFileSync(path.join(root, file), next);
+		};
+		const failed = (command = "check") => {
+			const { status, stdout } = expressots(root, command, "--json");
+			expect(status).toBe(1);
+			return JSON.parse(stdout);
+		};
+		const breakV4 = (): void =>
+			edit(ORDERS, (text) =>
+				text
+					.replace(
+						/(export class OrderController.*\{)/,
+						'$1\n    @need("Mailer") mailer: unknown;',
+					)
+					.concat(
+						'\nimport { inject as need } from "@expressots/core";\n',
+					),
+			);
+		const breakV5 = (): void =>
+			edit(HEALTH, (text) =>
+				text
+					.replace(
+						/(export class HealthController.*\{)/,
+						"$1\n    private readonly clock = need(class Clock {});",
+					)
+					.concat(
+						'\nimport { inject as need } from "@expressots/core/next";\n',
+					),
+			);
+
+		afterEach(() => {
+			for (const [file, text] of before)
+				fs.writeFileSync(path.join(root, file), text);
+			before.clear();
+		});
+
+		it("says that v4's failed, and lists v5's routes all the same", () => {
+			breakV4();
+			const text = expressots(root, "check");
+			expect(text.status).toBe(1);
+			expect(text.stdout).toContain("Check of the v5 half passed");
+			expect(text.stderr).toMatch(
+				/^Check of the v4 half failed: .*Mailer[^]*Code: EXP1001/,
+			);
+			expect(failed()).toMatchObject({
+				ok: false,
+				modules: 3,
+				v4: { ok: false },
+				error: { half: "v4", code: "EXP1001" },
+			});
+			const { routes, v4 } = failed("inspect");
+			expect(routes.length).toBeGreaterThan(0);
+			expect(v4).toEqual({
+				error: expect.objectContaining({ code: "EXP1001" }),
+			});
+			expect(expressots(root, "inspect").stderr).toContain(
+				"Its routes are not listed.",
+			);
+		});
+
+		it("says that v5's failed, and that v4's cannot be checked before", () => {
+			breakV5();
+			const text = expressots(root, "check");
+			expect(text.status).toBe(1);
+			expect(text.stdout).toBe("");
+			expect(text.stderr).toMatch(
+				/^Check of the v5 half failed: HealthController needs Clock[^]*The v4 half was not checked/,
+			);
+			expect(failed()).toMatchObject({
+				ok: false,
+				v4: { ok: false, error: { name: "NotChecked" } },
+				error: { half: "v5", code: "EXP1001" },
+			});
+		});
+
+		it("puts a file that is no TypeScript in both", () => {
+			edit(ORDERS, (text) => `${text}\nexport const = 1;\n`);
+			expect(failed()).toMatchObject({
+				v4: { ok: false, error: { name: "NotChecked" } },
+				error: { half: "both" },
+			});
+			expect(expressots(root, "check").stderr).toMatch(
+				/^Check failed in what both halves load: [^]*order\.controller\.ts:\d+/,
+			);
+		});
+
+		it("does not run a main.ts that would listen", () => {
+			edit(
+				MAIN,
+				() => `import "./server"; // getRequestListener()
+throw new Error("main.ts ran");
+`,
+			);
+			const { status, stdout, stderr } = expressots(root, "check");
+			expect(status).toBe(0);
+			expect(stdout + stderr).not.toContain("main.ts ran");
+			expect(stdout).toMatch(
+				/Not covered: .*App.* src\/main\.ts does not start it with getRequestListener\(\)/,
+			);
+		});
+
+		it("shows which routes of v4 are answered by v5", () => {
+			edit(ORDERS, (text) =>
+				text
+					.replace('controller("/orders")', 'controller("/users")')
+					.replace(/@Get\("\/"\)/, '@Get("/:orderId")'),
+			);
+			const { v4 } = JSON.parse(
+				expressots(root, "inspect", "--json").stdout,
+			);
+			expect(v4.routes).toContainEqual(
+				expect.objectContaining({
+					path: "/api/users/:orderId",
+					answeredBy: ["GET /api/users/:id"],
+				}),
+			);
+			expect(expressots(root, "inspect").stdout).toContain(
+				"v5 answers GET /api/users/:id",
+			);
+		});
 	});
 
 	it("says in openapi, on stderr, what the document misses", () => {

@@ -104,7 +104,7 @@ graph TD
 
 **Key Design**:
 
-- Request scope (one per HTTP request)
+- Request scope (one per lookup in the container)
 - Extracts scope from request headers/params
 - Provides helper methods
 

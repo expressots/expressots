@@ -26,12 +26,13 @@
  *   8. GitHub        tag vX.Y.Z, push the commit and tags, gh release create
  *                    with generated notes (changesets only tags per-package)
  */
-import { execSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import { exec } from "./exec.mjs";
 import {
   RESUME,
   hasRelease,
@@ -39,10 +40,12 @@ import {
   planResume,
   previousVersion as versionBefore,
   pushTags,
+  releaseArgs,
   releaseCommand,
   syncTemplates,
   tagByHand,
   templatesByHand,
+  templatesReleaseArgs,
   templatesReleaseCommand,
   waitForTarballs,
 } from "./steps.mjs";
@@ -80,19 +83,21 @@ function record(stage, name, status, detail = "", seconds) {
   console.log(`  ${icon} ${name}${time}${detail ? c.dim(` — ${detail}`) : ""}`);
 }
 
-function sh(cmd, opts = {}) {
-  return execSync(cmd, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts }).trim();
+/** Run a program and return its trimmed output. */
+function sh(program, args, opts = {}) {
+  return exec(program, args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts }).trim();
 }
 
-/** Run a command as a timed check. Returns true on success. */
-function check(stage, name, cmd, { cwd = ROOT, failStatus = "fail" } = {}) {
+/** Run a program as a timed check. Returns true on success. */
+function check(stage, name, program, args, { cwd = ROOT, failStatus = "fail" } = {}) {
   const start = Date.now();
   try {
-    execSync(cmd, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    sh(program, args, { cwd });
     record(stage, name, "pass", "", (Date.now() - start) / 1000);
     return true;
   } catch (err) {
-    const out = `${err.stdout ?? ""}${err.stderr ?? ""}`.trim().split("\n").slice(-15).join("\n");
+    // No output: the program did not start, and only the message says why.
+    const out = (`${err.stdout ?? ""}${err.stderr ?? ""}`.trim() || err.message).split("\n").slice(-15).join("\n");
     record(stage, name, failStatus, out.split("\n")[0] ?? "", (Date.now() - start) / 1000);
     if (out) console.log(c.dim(out.replace(/^/gm, "      ")));
     return false;
@@ -133,17 +138,17 @@ function preflight() {
   header("Stage 1 · Preflight");
   let ok = true;
 
-  const dirty = sh("git status --porcelain");
+  const dirty = sh("git", ["status", "--porcelain"]);
   if (dirty) { record("preflight", "clean working tree", "fail", `${dirty.split("\n").length} uncommitted file(s)`); ok = false; }
   else record("preflight", "clean working tree", "pass");
 
-  const branch = sh("git branch --show-current");
+  const branch = sh("git", ["branch", "--show-current"]);
   if (branch !== "main") record("preflight", `on main branch`, "warn", `currently on '${branch}'`);
   else record("preflight", "on main branch", "pass");
 
   try {
-    sh("git rev-parse --abbrev-ref @{upstream}");
-    const behind = sh("git rev-list --count HEAD..@{upstream}");
+    sh("git", ["rev-parse", "--abbrev-ref", "@{upstream}"]);
+    const behind = sh("git", ["rev-list", "--count", "HEAD..@{upstream}"]);
     if (behind !== "0") { record("preflight", "up to date with upstream", "fail", `${behind} commit(s) behind`); ok = false; }
     else record("preflight", "up to date with upstream", "pass");
   } catch {
@@ -156,11 +161,11 @@ function preflight() {
 
   // Warn-only here so the version stage can be rehearsed while logged out;
   // publishStage() re-checks and hard-fails before anything leaves the machine.
-  try { record("preflight", "npm authenticated", "pass", sh("npm whoami")); }
+  try { record("preflight", "npm authenticated", "pass", sh("npm", ["whoami"])); }
   catch { record("preflight", "npm authenticated", "warn", "run `npm login` before publishing"); }
 
   try {
-    sh(`git ls-remote --heads ${TEMPLATES_REPO} main`);
+    sh("git", ["ls-remote", "--heads", TEMPLATES_REPO, "main"]);
     record("preflight", "templates repo reachable", "pass");
   } catch {
     const needed = !REPORT_ONLY && !SKIP_TEMPLATES;
@@ -169,7 +174,7 @@ function preflight() {
   }
 
   // Warn-only: githubReleaseStage() prints manual recovery steps on failure.
-  try { sh("gh auth status"); record("preflight", "gh CLI authenticated", "pass"); }
+  try { sh("gh", ["auth", "status"]); record("preflight", "gh CLI authenticated", "pass"); }
   catch { record("preflight", "gh CLI authenticated", "warn", "run `gh auth login` — needed for the GitHub release stage"); }
 
   return ok;
@@ -179,9 +184,9 @@ function preflight() {
 function verify() {
   header("Stage 2 · Build, lint, test");
   let ok = true;
-  ok = check("verify", "turbo build (all packages, dependency order)", "pnpm build") && ok;
-  ok = check("verify", "turbo lint", "pnpm lint") && ok;
-  ok = check("verify", "turbo test", "pnpm test") && ok;
+  ok = check("verify", "turbo build (all packages, dependency order)", "pnpm", ["build"]) && ok;
+  ok = check("verify", "turbo lint", "pnpm", ["lint"]) && ok;
+  ok = check("verify", "turbo test", "pnpm", ["test"]) && ok;
   return ok;
 }
 
@@ -196,7 +201,7 @@ function packChecks(packDir) {
   for (const { dir, pkg } of publishable) {
     const start = Date.now();
     try {
-      const out = sh(`pnpm pack --pack-destination ${JSON.stringify(packDir)}`, { cwd: path.join(ROOT, dir) });
+      const out = sh("pnpm", ["pack", "--pack-destination", packDir], { cwd: path.join(ROOT, dir) });
       const tgz = out.split("\n").pop().trim();
       tarballs[pkg.name] = tgz;
       record("pack", `pack ${pkg.name}`, "pass", path.basename(tgz), (Date.now() - start) / 1000);
@@ -207,7 +212,7 @@ function packChecks(packDir) {
   }
 
   for (const { dir, pkg } of publishable) {
-    ok = check("pack", `publint ${pkg.name}`, `pnpm exec publint ${JSON.stringify(path.join(ROOT, dir))}`) && ok;
+    ok = check("pack", `publint ${pkg.name}`, "pnpm", ["exec", "publint", path.join(ROOT, dir)]) && ok;
     if (!tarballs[pkg.name]) continue;
 
     // Bin-only packages (no main/exports/types) have no importable surface;
@@ -221,9 +226,9 @@ function packChecks(packDir) {
     // Node >= 20.19, where require(esm) works natively). Tell attw the
     // supported profile instead of warning about resolutions we don't claim.
     const esmOnly = pkg.type === "module" && !JSON.stringify(pkg.exports ?? {}).includes('"require"');
-    const profile = esmOnly ? " --profile esm-only" : "";
+    const profile = esmOnly ? ["--profile", "esm-only"] : [];
     // attw is advisory: strict resolution nits should be visible, not blocking
-    check("pack", `attw ${pkg.name}`, `pnpm exec attw ${JSON.stringify(tarballs[pkg.name])} --format table-flipped${profile}`, { failStatus: "warn" });
+    check("pack", `attw ${pkg.name}`, "pnpm", ["exec", "attw", tarballs[pkg.name], "--format", "table-flipped", ...profile], { failStatus: "warn" });
   }
   return { ok, tarballs };
 }
@@ -247,14 +252,14 @@ async function smokeTest(tarballs) {
   fs.writeFileSync(pkgPath, JSON.stringify(linkTarballs(pkg, tarballs), null, 2));
 
   try {
-    execSync("npm install --no-audit --no-fund --loglevel=error", { cwd: app, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+    sh("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: app });
     record("smoke", "npm install from tarballs", "pass", "", (Date.now() - start) / 1000);
   } catch (err) {
     record("smoke", "npm install from tarballs", "fail", `${err.stderr ?? err.message}`.split("\n")[0]);
     return false;
   }
 
-  if (!check("smoke", "expressots build (via packed CLI)", "npm run build", { cwd: app })) return false;
+  if (!check("smoke", "expressots build (via packed CLI)", "npm", ["run", "build"], { cwd: app })) return false;
 
   const PORT = 3123;
   const server = spawn("node", ["dist/src/main.js"], { cwd: app, env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -369,11 +374,11 @@ async function versionStage(currentVersion) {
   header("Stage 5 · Version bump");
 
   let range = "";
-  try { range = `${sh("git describe --tags --abbrev=0")}..HEAD`; }
+  try { range = `${sh("git", ["describe", "--tags", "--abbrev=0"])}..HEAD`; }
   catch { range = "HEAD~50..HEAD"; }
-  const subjects = sh(`git log ${range} --pretty=%s`).split("\n").filter(Boolean);
+  const subjects = sh("git", ["log", range, "--pretty=%s"]).split("\n").filter(Boolean);
   const breaking = subjects.filter((s) => /^\w+(\(.+\))?!:/.test(s)).length
-    + Number(sh(`git log ${range} --grep="BREAKING CHANGE" --pretty=%H | wc -l`));
+    + sh("git", ["log", range, "--grep=BREAKING CHANGE", "--pretty=%H"]).split("\n").filter(Boolean).length;
   const feats = subjects.filter((s) => /^feat(\(.+\))?:/.test(s)).length;
   const fixes = subjects.filter((s) => /^fix(\(.+\))?:/.test(s)).length;
 
@@ -401,9 +406,9 @@ async function versionStage(currentVersion) {
   const frontmatter = fixedGroup().filter((n) => publishableNames.has(n)).map((n) => `"${n}": ${type}`).join("\n");
   fs.writeFileSync(path.join(ROOT, `.changeset/release-${requestedVersion}.md`), `---\n${frontmatter}\n---\n\n${summary}\n`);
 
-  // execSync directly: sh() trims the captured output, but inherited stdio
-  // makes execSync return null.
-  execSync("pnpm changeset version", { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
+  // exec directly: sh() trims the captured output, but with inherited stdio
+  // there is none.
+  exec("pnpm", ["changeset", "version"], { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
 
   // Read the version back rather than trusting the bump we asked for.
   // `changeset version` takes the MAXIMUM bump across every changeset — ours
@@ -436,14 +441,14 @@ async function versionStage(currentVersion) {
   // of leaving it as a stray diff in the next contributor's build.
   // (--publish-only skips this stage: there stage 2 already built the bumped
   // version.)
-  const rebuilt = check("version", `core rebuilt at v${newVersion} (framework-version.ts re-synced)`, "pnpm --filter @expressots/core build");
+  const rebuilt = check("version", `core rebuilt at v${newVersion} (framework-version.ts re-synced)`, "pnpm", ["--filter", "@expressots/core", "build"]);
   if (!rebuilt) {
     console.log(c.red("  Core failed to build after the version bump. Nothing was committed; inspect the tree, then `git checkout .` to undo the bump."));
     return null;
   }
 
-  sh("git add -A");
-  sh(`git commit -m "chore(release): v${newVersion}"`, { stdio: ["ignore", "pipe", "pipe"] });
+  sh("git", ["add", "-A"]);
+  sh("git", ["commit", "-m", `chore(release): v${newVersion}`]);
   record("version", `bumped to v${newVersion} and committed`, "pass", `changelogs updated`);
   return newVersion;
 }
@@ -492,7 +497,7 @@ async function publishStage(newVersion, unpublished) {
   header("Stage 6 · Publish to npm");
 
   if (unpublished.length) {
-    try { sh("npm whoami"); }
+    try { sh("npm", ["whoami"]); }
     catch {
       record("publish", "npm authenticated", "fail", `run \`npm login\`, then: ${RESUME}`);
       return false;
@@ -517,7 +522,7 @@ async function publishStage(newVersion, unpublished) {
 
   if (unpublished.length) {
     try {
-      execSync("pnpm changeset publish", { cwd: ROOT, stdio: "inherit" });
+      exec("pnpm", ["changeset", "publish"], { cwd: ROOT, stdio: "inherit" });
       record("publish", `published v${newVersion}`, "pass");
     } catch {
       record("publish", `published v${newVersion}`, "fail", "see the output of changeset publish above");
@@ -531,7 +536,7 @@ async function publishStage(newVersion, unpublished) {
   try {
     await waitForTarballs({
       packages: publicPackages(),
-      registry: sh("npm config get registry"),
+      registry: sh("npm", ["config", "get", "registry"]),
       fetch,
       log: (line) => console.log(c.dim(`  … ${line}`)),
     });
@@ -577,7 +582,7 @@ function templatesSyncStage(newVersion) {
   try {
     if (hasRelease({ version: newVersion, run: sh, repo: "expressots/templates" })) record("templates", name, "pass", "exists already");
     else {
-      sh(templatesReleaseCommand(newVersion));
+      sh("gh", templatesReleaseArgs(newVersion));
       record("templates", name, "pass");
     }
   } catch (err) {
@@ -604,7 +609,7 @@ function githubReleaseStage(newVersion, previousVersion) {
     tagged = true;
     record("github", `tagged v${newVersion}`, "pass", pushed.length ? `pushed ${pushed.join(", ")}` : "the tags exist already", (Date.now() - start) / 1000);
     const exists = hasRelease({ version: newVersion, run: sh });
-    if (!exists) sh(releaseCommand(newVersion, previousVersion));
+    if (!exists) sh("gh", releaseArgs(newVersion, previousVersion));
     record("github", `released v${newVersion}`, "pass", exists ? "exists already" : "");
     return true;
   } catch (err) {
@@ -627,7 +632,7 @@ async function resumePlan(version) {
       packages: publicPackages(),
       lockedNames: lockedNames(),
       pendingChangesets: pendingChangesets(),
-      registry: sh("npm config get registry"),
+      registry: sh("npm", ["config", "get", "registry"]),
       templatesRepo: SKIP_TEMPLATES ? undefined : TEMPLATES_REPO,
       run: sh,
       fetch,

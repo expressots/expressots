@@ -16,7 +16,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { Readable } from "node:stream";
-import { CLIENT_ADDRESS, ENVIRONMENT, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
+import { CLIENT_ADDRESS, DIRECT, ENVIRONMENT, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
 import { environmentOf, log, requestFields } from "../log.js";
 import type { FetchHandler } from "../micro.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
@@ -28,6 +28,7 @@ import {
   sentWith,
   type LightResponse,
 } from "./light.js";
+import { urlReader } from "./light-url.js";
 import { listenError } from "./port-in-use.js";
 import { checkShutdown, finishOnSignal, stoppingOn, type ShutdownOptions } from "./shutdown.js";
 import { endQuietly } from "./start-failure.js";
@@ -229,10 +230,12 @@ export function toNodeHandler<TEnv = unknown>(
     environment,
     addressOf: addressReader(options.trustProxy, "toNodeHandler", environment),
   };
+  const readUrl = urlReader();
+  const answerTo = DIRECT.get(fetch) ?? fetch;
   return (req, res) => {
     let url: URL;
     try {
-      url = urlOf(req);
+      url = readUrl(req);
     } catch {
       res.statusCode = 400;
       res.end();
@@ -240,14 +243,32 @@ export function toNodeHandler<TEnv = unknown>(
     }
     const head = req.method === "HEAD";
     const request = new NodeRequest(req, res, url, adapter);
-    fetch(request as unknown as Request, env)
-      .then((response) => {
-        const handover = request[HANDOVER];
-        return handover
-          ? unlessAnswered(handover, () => writeLight(response, res, head))
-          : writeLight(response, res, head);
-      })
-      .catch((error) => failUnlessAnswered(request[HANDOVER], error, req, res, environment));
+    const failed = (error: unknown): void =>
+      failUnlessAnswered(request[HANDOVER], error, req, res, environment);
+    const write = (response: Response): Promise<void> | void => {
+      const handover = request[HANDOVER];
+      if (handover) {
+        return unlessAnswered(handover, () => writeLight(response, res, head)).catch(failed);
+      }
+      try {
+        return writeLight(response, res, head)?.catch(failed);
+      } catch (error) {
+        return failed(error);
+      }
+    };
+    try {
+      const answer = answerTo(request as unknown as Request, env);
+      // An answer that is there is written at once, in the event of its request.
+      // Told by its `then`, not by class: a library may have replaced the global
+      // `Response` or `Promise`. What is no answer at all fails in write().
+      if (typeof (answer as Partial<Promise<Response>> | undefined)?.then === "function") {
+        (answer as Promise<Response>).then(write, failed);
+      } else {
+        void write(answer as Response);
+      }
+    } catch (error) {
+      failed(error);
+    }
   };
 }
 
@@ -341,7 +362,8 @@ function standardHandler<TEnv>(
         value: () => (handover ??= handOver(req, res, fallback, environment)?.then(sentWith)),
       });
     }
-    fetch(request, env)
+    // Async, so a function that throws, or returns no promise, is a 500 too.
+    (async (): Promise<Response> => fetch(request, env))()
       .then((response) => {
         const write = (): Promise<void> => writeResponse(response, res, request.method === "HEAD");
         return handover ? unlessAnswered(handover, write) : write();
@@ -451,6 +473,8 @@ async function listen<TEnv>(
     (request: Request, env?: TEnv) => handler(request, env, context),
     { [ENVIRONMENT]: environment },
   );
+  const direct = DIRECT.get(handler);
+  if (direct) DIRECT.set(served, (request, env) => direct(request, env, context));
   const server = createServer(toNodeHandler(served, options));
   // Once, whichever comes first: the server closed, or a signal's time is up.
   let stopped: Promise<boolean> | undefined;

@@ -65,7 +65,7 @@ describe("ResourceOwnerGuard.canActivate() canActivate method", () => {
       expect(result.allowed).toBe(false);
       expect(result.error).toBeInstanceOf(AppError);
       expect(result.error?.statusCode).toBe(StatusCode.Forbidden);
-      expect(result.error?.message).toBe("Not resource owner");
+      expect(result.error?.message).toBe("Access denied");
     });
 
     it("should use custom param name", async () => {

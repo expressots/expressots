@@ -116,7 +116,7 @@ function warnOfPermissionHierarchy(): void {
  *
  * **Service Registration:**
  * - `IGuardCache`: Singleton scope (shared cache)
- * - `ISecurityContext`: Request scope (per-request context)
+ * - `ISecurityContext`: Request scope (one per lookup in the container)
  * - `GuardRegistry`: Singleton scope (shared registry)
  * - `GuardExecutor`: Singleton scope (shared executor)
  * - `IPermissionService`: Tenant scope (per-tenant permissions)
