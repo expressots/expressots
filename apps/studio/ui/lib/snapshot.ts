@@ -40,7 +40,8 @@ export function buildSnapshot(input: SnapshotInput): SnapshotJson {
   return {
     generatedAt: new Date().toISOString(),
     studioVersion: input.studioVersion ?? 'dev',
-    agentUrl: input.agentUrl,
+    // Without its query, which holds the agent's token.
+    agentUrl: input.agentUrl.split('?')[0],
     request: input.exchange.request,
     response: input.exchange.response,
     matchedRoute: input.route,
