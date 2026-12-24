@@ -159,9 +159,12 @@ describe("RequestRecorder.redactStoredCredentials", () => {
     expect(recorder.redactStoredCredentials()).toBe(0);
   });
 
-  it("leaves no trace of the credentials in the database files", (ctx) => {
-    if (!recorder.isAvailable()) return ctx.skip();
-    recordUnredacted();
+  it.each([
+    ["stored", () => undefined],
+    ["deleted since", (id: string) => recorder.deleteExchange(id)],
+  ])("leaves no trace of credentials %s in the database files", (_, then) => {
+    if (!recorder.isAvailable()) return;
+    then(recordUnredacted());
 
     recorder.redactStoredCredentials();
     recorder.close();

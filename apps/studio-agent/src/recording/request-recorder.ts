@@ -143,6 +143,13 @@ async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
   }
 }
 
+/**
+ * The `user_version` of a database that was compacted under today's rules
+ * for credentials. Raise it when the rules change, so that what an earlier
+ * version has recorded and deleted since is compacted away once.
+ */
+const COMPACTED = 1;
+
 /** The most requests recorded between two clean-ups. */
 const CLEANUP_INTERVAL = 50;
 
@@ -756,8 +763,9 @@ export class RequestRecorder {
    * covers the ones written by a version that did not redact, or redacted
    * less. Values in headers, cookies, queries, JSON bodies and forms are replaced
    * in place, stored traces lose the attributes that are not kept any more,
-   * then the database is compacted so the previous values do not linger in the write-ahead log or in
-   * freed pages. Safe to call on every start: once everything is
+   * then the database is compacted so the previous values do not linger in
+   * the write-ahead log or in freed pages; that also happens once for a
+   * database of an earlier version. Safe to call on every start: once everything is
    * redacted it changes nothing.
    *
    * @returns The number of request, response and trace rows rewritten.
@@ -866,10 +874,14 @@ export class RequestRecorder {
       }
     }
 
-    if (rewritten > 0) {
+    const { user_version: compacted } = db
+      .prepare("PRAGMA user_version")
+      .get() as { user_version: number };
+    if (rewritten > 0 || compacted < COMPACTED) {
       try {
         db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
         db.exec("VACUUM");
+        db.exec(`PRAGMA user_version = ${COMPACTED}`);
         db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
       } catch {
         // Compaction is best-effort; the rows themselves are already clean.
