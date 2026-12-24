@@ -247,6 +247,10 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
 
     const note = (step) => fs.appendFileSync("ran.txt", step + "\\n");
     const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    // For an order that a machine busy with something else does not change.
+    const until = async (step) => {
+      while (!fs.readFileSync("ran.txt", "utf-8").includes(step)) await later(10);
+    };
     // Windows has no signal to send: process.kill() ends the process there.
     const signal = (name = "SIGTERM") =>
       process.platform === "win32" ? process.emit(name, name) : process.kill(process.pid, name);
@@ -369,11 +373,13 @@ describe("a signal during the start of getRequestListener()", () => {
     (add) => {
       const before = `process.${add}("SIGTERM", async () => {
         await v4.stop();
-        await later(300);
+        await until("started");
         note("cleaned up");
         process.exit(7);
       });`;
-      const { ran, status, stdout } = run({ before });
+      // stop() does not wait for the start: this one ends only after it.
+      const bootstrap = `signal(); await until("serverShutdown"); note("bootstrap");`;
+      const { ran, status, stdout } = run({ before, bootstrap });
       expect(ran).toEqual([
         "configureServices",
         "shutdown undefined",
