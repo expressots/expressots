@@ -87,8 +87,10 @@ describe("AttributeBasedGuard.canActivate() canActivate method", () => {
       expect(result.allowed).toBe(true);
     });
 
-    it("should build attributes correctly from context", async () => {
+    // The comments on AttributeSet say what each attribute holds: change both.
+    it("should give the policy these attributes and no others", async () => {
       // Arrange
+      mockPrincipal.isInRole = jest.fn().mockResolvedValue(true);
       const policy = jest.fn().mockResolvedValue(true);
       guard = new AttributeBasedGuard(policy);
 
@@ -96,16 +98,24 @@ describe("AttributeBasedGuard.canActivate() canActivate method", () => {
       await guard.canActivate(mockContext);
 
       // Assert
-      const attributes = policy.mock.calls[0][0];
-      expect(attributes.user.id).toBe("user123");
-      expect(attributes.user.department).toBe("IT");
-      expect(attributes.user.roles).toContain("admin");
-      expect(attributes.user.roles).toContain("user");
-      expect(attributes.resource.id).toBe("doc123");
-      expect(attributes.resource.type).toBe("DocumentController");
-      expect(attributes.environment.time).toBeInstanceOf(Date);
-      expect(attributes.environment.ip).toBe("192.168.1.1");
-      expect(attributes.environment.tenant).toBe("tenant1");
+      // toStrictEqual also sees that `owner` is there and undefined.
+      expect(policy.mock.calls[0][0]).toStrictEqual({
+        user: {
+          id: "user123",
+          roles: ["admin", "moderator", "user"],
+          department: "IT",
+        },
+        resource: {
+          id: "doc123",
+          type: "DocumentController",
+          owner: undefined,
+        },
+        environment: {
+          time: expect.any(Date),
+          ip: "192.168.1.1",
+          tenant: "tenant1",
+        },
+      });
     });
   });
 

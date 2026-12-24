@@ -10,6 +10,11 @@ import {
   startupWarning,
 } from "./dev-warning";
 
+// What another test file of this process has logged does not count here.
+jest.mock("node:diagnostics_channel", () =>
+  jest.requireActual("../../test/support/own-channels"),
+);
+
 describe("devWarning", () => {
   const environment = { ...process.env };
   let printed: Array<{ message: string; module?: string }>;

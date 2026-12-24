@@ -26,7 +26,8 @@ import type { IGuard, GuardClass, GuardMetadata } from "./guard.interface.js";
  * ```
  *
  * @param options - Guard options
- * @param options.priority - Execution priority (lower = earlier). Default: 100
+ * @param options.priority - Execution priority (lower = earlier). Default: 100.
+ *   Counts for a guard passed as a class; on an instance set `priority` itself
  * @param options.cacheable - Whether result can be cached. Default: false
  * @returns ClassDecorator
  *
@@ -87,26 +88,19 @@ export function Guard(options?: {
  *
  * @example
  * ```typescript
- * // Controller-level guards
- * @UseGuards(AuthenticatedGuard, RoleGuard)
- * @controller("/users")
- * export class UserController {
+ * // A method's guards add to the controller's: all must allow the request
+ * @UseGuards(AuthenticatedGuard)
+ * @controller("/documents")
+ * export class DocumentController {
  *   @Get("/")
- *   getUsers() {
- *     // Both guards apply to all methods
+ *   listDocuments() {
+ *     // AuthenticatedGuard allowed the request
  *   }
- * }
- * ```
  *
- * @example
- * ```typescript
- * // Method-level guards (overrides controller-level)
- * @controller("/users")
- * export class UserController {
  *   @Get("/:id")
- *   @UseGuards(ResourceOwnerGuard) // Only this guard applies
- *   getUser(@param("id") id: string) {
- *     // Only ResourceOwnerGuard applies
+ *   @UseGuards(ResourceOwnerGuard)
+ *   getDocument(@param("id") id: string) {
+ *     // AuthenticatedGuard and ResourceOwnerGuard both allowed the request
  *   }
  * }
  * ```
@@ -119,9 +113,18 @@ export function Guard(options?: {
  *
  * **Internal Behavior**
  * - Stores guard metadata on controller/method
- * - Method-level guards override controller-level guards
+ * - A route runs its controller's guards and its method's: all must allow
  * - Guards are resolved and executed by GuardExecutor
- * - Execution order follows guard priority
+ *
+ * **Execution Order**
+ * - Lower priority first, controller and method guards sorted together. With
+ *   equal priority: the controller's, then the method's, and of stacked
+ *   decorators the lowest first
+ * - The priority in `@Guard()` counts for a guard passed as a class. An
+ *   instance, such as `RequireRole("admin")`, has its `priority` property, or 100
+ * - Put `@RequireAuthentication()` lowest on a method: a guard stacked below it,
+ *   or one with a priority under 100, runs first and can answer an anonymous
+ *   caller 403 instead of 401
  *
  * **Guard Resolution**
  * - GuardRegistry resolves guard instances

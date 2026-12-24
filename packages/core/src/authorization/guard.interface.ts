@@ -299,7 +299,9 @@ export interface IGuard {
   canActivate(context: GuardContext): Promise<GuardResult | boolean>;
 
   /**
-   * Optional: Execution priority (lower = earlier). Default: 100
+   * Optional: Execution priority (lower = earlier). Default: 100.
+   * The one in `@Guard()` counts for a guard passed as a class. An instance
+   * needs this property.
    *
    * @default 100
    *
