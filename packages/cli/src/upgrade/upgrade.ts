@@ -1120,7 +1120,7 @@ class Upgrade {
 			{ file: this.p.path(error.file), line: line + 1 },
 			`${!isBeside ? "Rewritten, this does not compile" : slice === "*" ? "With the application rewritten, this no longer compiles" : `With ${slice.name} rewritten, this no longer compiles`}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
 			// What does not even parse was not put together right.
-			error.code < 2000
+			error.isSyntax
 				? FORMAT_FIRST
 				: error.code === 2554 && /\bnew\b/.test(error.line)
 					? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."

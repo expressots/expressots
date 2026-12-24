@@ -448,6 +448,15 @@ What the code becomes:
   project calls `setupInterceptorsForExpress()`, and a `priority` field always. Where the
   code does not say whether the call runs, and the order depends on it,
   `express-interceptor` blocks and gives both orders.
+- v4 ran interceptors before the guards, v5 runs them after. On a route with both, an
+  interceptor no longer sees the callers a guard refuses, which `express-interceptor`
+  names. To log or count those too, do it in a `middleware` of the route or of
+  `createApp()`: v5 runs it before the guards.
+- Guards keep v4's order on a route. `unknown-code` blocks where that order depends on
+  a `priority` that is not a number in the code, and `guard-status` names a route's
+  guard that v4 asked before the controller's.
+- A file may have several imports or statements on one line. Where two changes meet on
+  it, `unknown-code` names the file: run your formatter on it, then `upgrade` again.
 - An application with an authenticator denies by default, with
   `guards: [requireAuth()]`, and each route v4 left open says `public: true`.
 - `package.json` gets `@expressots/micro` and loses the Express packages nothing

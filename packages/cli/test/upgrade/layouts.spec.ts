@@ -292,3 +292,18 @@ it("names a file it cannot write and the fix, and writes nothing of it", () => {
 	);
 	expect(contents(root)).toEqual(before);
 });
+
+it("gives the same fix where what it wrote does not parse", () => {
+	jest.spyOn(FileEdits.prototype, "linesOf").mockImplementation(
+		(start, end) => [start, end - 3],
+	);
+	const { json } = report(project(SHELF));
+	expect(json.findings).toContainEqual(
+		expect.objectContaining({
+			rule: "type-error",
+			file: "src/orders.ts",
+			message: expect.stringContaining("does not compile: TS1"),
+			fix: expect.stringMatching(/^Run your formatter on it/),
+		}),
+	);
+});
