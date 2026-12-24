@@ -1,3 +1,4 @@
+import fs from "fs";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import { getPresetConfig, type PresetConfig } from "../presets/preset-registry";
 import { dockerfileOf } from "./dockerfile-generator";
@@ -6,7 +7,11 @@ import {
 	getEnvFileForEnvironment,
 	type BootstrapConfig,
 } from "../analyzers/bootstrap-analyzer";
-import { printSection } from "../../utils/cli-ui";
+import {
+	findRequiredVariables,
+	type RequiredVariables,
+} from "../analyzers/required-variables";
+import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 type GeneratorOptions = {
@@ -28,9 +33,17 @@ export async function generateDockerCompose(
 			? ["development", "production"]
 			: [options.environment];
 	const preset = getPresetConfig(options.preset);
+	const required = findRequiredVariables();
 	const files: Array<WrittenFile> = [];
+	const asked = new Set<string>();
 
 	for (const env of environments) {
+		const given = new Set([
+			...Object.keys(variablesOf(env, analysis)),
+			...variablesIn(envFilesOf(env, analysis?.bootstrapConfig)),
+		]);
+		const missing = required.names.filter((name) => !given.has(name));
+		missing.forEach((name) => asked.add(name));
 		const filename =
 			env === "production"
 				? "docker-compose.yml"
@@ -39,23 +52,100 @@ export async function generateDockerCompose(
 		files.push(
 			await writeProjectFile(
 				filename,
-				() => generateDockerComposeContent(env, preset, analysis),
+				() =>
+					generateDockerComposeContent(
+						env,
+						preset,
+						missing,
+						analysis,
+					),
 				{ force: options.force, uses: [dockerfileOf(env)] },
 			),
 		);
 	}
+	printRequiredVariables(files, [...asked], required);
 	return files;
+}
+
+/** Say what a written file asks for, and what its author has to add. */
+function printRequiredVariables(
+	files: Array<WrittenFile>,
+	asked: Array<string>,
+	{ unread }: RequiredVariables,
+): void {
+	const written = files
+		.filter(({ result }) => result !== "kept")
+		.map(({ name }) => name);
+	if (written.length === 0) return;
+	if (asked.length > 0) {
+		printBullet(
+			`Required variables: ${asked.join(", ")}. Set them in the shell or in .env, which Compose reads`,
+		);
+	}
+	if (unread.length > 0) {
+		printWarning(
+			`The source does not say whether the application needs: ${unread.join("; ")}. Add the variables that it needs under "environment" in ${written.join(" and ")}.`,
+			"containerize",
+		);
+	}
+}
+
+/** The variables of the application that the file itself has a value for. */
+function variablesOf(
+	environment: string,
+	analysis?: ProjectAnalysis,
+): Record<string, string> {
+	return {
+		NODE_ENV: environment,
+		PORT: String(analysis?.port || 3000),
+		...(analysis?.hasDatabase && {
+			DATABASE_URL: "postgresql://postgres:password@db:5432/expressots",
+		}),
+		...(analysis?.hasRedis && { REDIS_URL: "redis://redis:6379" }),
+	};
+}
+
+/** The env files that Compose gives the application, if its bootstrap reads them. */
+function envFilesOf(
+	environment: string,
+	bootstrapConfig?: BootstrapConfig,
+): Array<string> {
+	if (!bootstrapConfig || !shouldCopyEnvFiles(bootstrapConfig)) return [];
+	const { existingEnvFiles } = bootstrapConfig;
+	const envFile = getEnvFileForEnvironment(bootstrapConfig, environment);
+	if (!existingEnvFiles.includes(envFile)) return [];
+	return [
+		...new Set([
+			envFile,
+			...existingEnvFiles.filter((file) => file === ".env"),
+		]),
+	];
+}
+
+/** The variables that have a value in one of these env files. */
+function variablesIn(files: Array<string>): Set<string> {
+	return new Set(
+		files.flatMap((file) =>
+			[
+				...fs
+					.readFileSync(file, "utf-8")
+					.matchAll(
+						/^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=[ \t]*(?!["']{2})[^\s#]/gm,
+					),
+			].map(([, name]) => name),
+		),
+	);
 }
 
 function generateDockerComposeContent(
 	environment: string,
 	preset: PresetConfig,
+	missing: Array<string>,
 	analysis?: ProjectAnalysis,
 ): string {
 	const port = analysis?.port || 3000;
 	const hasDatabase = analysis?.hasDatabase || false;
 	const hasRedis = analysis?.hasRedis || false;
-	const bootstrapConfig = analysis?.bootstrapConfig;
 
 	const services: string[] = [];
 
@@ -65,7 +155,9 @@ function generateDockerComposeContent(
 		port,
 		hasDatabase,
 		hasRedis,
-		bootstrapConfig,
+		variablesOf(environment, analysis),
+		missing,
+		envFilesOf(environment, analysis?.bootstrapConfig),
 		preset.locked,
 	);
 	services.push(appService);
@@ -104,18 +196,12 @@ function generateAppService(
 	port: number,
 	hasDatabase: boolean,
 	hasRedis: boolean,
-	bootstrapConfig?: BootstrapConfig,
+	variables: Record<string, string>,
+	missing: Array<string>,
+	envFiles: Array<string>,
 	locked?: boolean,
 ): string {
 	const isDev = environment === "development";
-
-	// Check if we should use env_file
-	const useEnvFile = bootstrapConfig && shouldCopyEnvFiles(bootstrapConfig);
-	const envFile = bootstrapConfig
-		? getEnvFileForEnvironment(bootstrapConfig, environment)
-		: null;
-	const envFileExists =
-		envFile && bootstrapConfig?.existingEnvFiles.includes(envFile);
 
 	let service = `  app:
     build:
@@ -125,50 +211,29 @@ function generateAppService(
     ports:
       - "${port}:${port}"${isDev ? `\n      - "9229:9229"  # Debug port` : ""}`;
 
-	// env_file section (if bootstrap config requires it)
-	if (useEnvFile && envFileExists) {
-		service += `\n    env_file:
-      - ${envFile}`;
-		// Also include .env if it exists
-		if (
-			bootstrapConfig?.existingEnvFiles.includes(".env") &&
-			envFile !== ".env"
-		) {
-			service += `\n      - .env`;
-		}
+	if (envFiles.length > 0) {
+		service += `\n    env_file:${envFiles.map((file) => `\n      - ${file}`).join("")}`;
 	}
 
-	// Environment variables (always include these, they override env_file)
-	service += `\n    environment:
-      - NODE_ENV=${environment}
-      - PORT=${port}`;
-
-	if (hasDatabase) {
-		service += `\n      - DATABASE_URL=postgresql://postgres:password@db:5432/expressots`;
-	}
-
-	if (hasRedis) {
-		service += `\n      - REDIS_URL=redis://redis:6379`;
-	}
-
-	// Add required variables as placeholders if not using env_file
-	if (!useEnvFile && bootstrapConfig?.requiredVariables.length) {
-		service += `\n      # Required variables from bootstrap config (set your values):`;
-		for (const varName of bootstrapConfig.requiredVariables) {
-			// Skip if already added (DATABASE_URL, REDIS_URL)
-			if (varName !== "DATABASE_URL" && varName !== "REDIS_URL") {
-				service += `\n      - ${varName}=\${${varName}:-}`;
-			}
-		}
-	}
+	// These win over the ones of env_file. In development, one that is not set
+	// is left to the application, so that `down` and `logs` work without it.
+	const environmentLines = [
+		...Object.entries(variables).map(
+			([name, value]) => `${name}: ${value}`,
+		),
+		...missing.map(
+			(name) => `${name}: \${${name}${isDev ? ":-" : `:?set ${name}`}}`,
+		),
+	];
+	service += `\n    environment:${environmentLines.map((line) => `\n      ${line}`).join("")}`;
 
 	// Volumes (for dev with hot reload)
 	if (isDev) {
 		service += `\n    volumes:
       - ./src:/app/src`;
 		// Mount env file for hot reload if using env files
-		if (useEnvFile && envFileExists) {
-			service += `\n      - ./${envFile}:/app/${envFile}:ro`;
+		if (envFiles.length > 0) {
+			service += `\n      - ./${envFiles[0]}:/app/${envFiles[0]}:ro`;
 		}
 	}
 

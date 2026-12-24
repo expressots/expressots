@@ -82,7 +82,7 @@ describe("generateDockerCompose", () => {
 			"utf-8",
 		);
 		expect(compose).toMatch(/dockerfile: Dockerfile\b/);
-		expect(compose).toContain("NODE_ENV=production");
+		expect(compose).toContain("NODE_ENV: production");
 		expect(compose).toContain("expressots-app-production");
 	});
 
@@ -100,7 +100,7 @@ describe("generateDockerCompose", () => {
 		// Compose would keep the old packages in it after a rebuild
 		expect(compose).not.toContain("/app/node_modules");
 		expect(compose).toContain("9229:9229");
-		expect(compose).toContain("NODE_ENV=development");
+		expect(compose).toContain("NODE_ENV: development");
 	});
 
 	test("environment=development produces no production compose file", async () => {
@@ -126,7 +126,7 @@ describe("generateDockerCompose", () => {
 			"utf-8",
 		);
 		expect(compose).toContain('"4321:4321"');
-		expect(compose).toContain("PORT=4321");
+		expect(compose).toContain("PORT: 4321");
 	});
 
 	test("includes a postgres service when database deps are detected", async () => {
@@ -140,7 +140,7 @@ describe("generateDockerCompose", () => {
 		);
 		expect(compose).toContain("image: postgres:");
 		expect(compose).toContain("postgres_data:");
-		expect(compose).toContain("DATABASE_URL=postgresql://");
+		expect(compose).toContain("DATABASE_URL: postgresql://");
 	});
 
 	test("includes a redis service when redis deps are detected", async () => {
@@ -153,7 +153,7 @@ describe("generateDockerCompose", () => {
 			"utf-8",
 		);
 		expect(compose).toContain("image: redis:");
-		expect(compose).toContain("REDIS_URL=redis://");
+		expect(compose).toContain("REDIS_URL: redis://");
 	});
 
 	test("omits database and redis services when not detected", async () => {

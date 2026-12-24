@@ -187,6 +187,13 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   the global prefix, from the source, and run none of it. When there is none, when it
   has guards, or when its prefix is worked out at run time, they ask no path and only
   see whether the port is open. The command says which of the two it wrote.
+- The Compose file asks for each variable that the application needs, as
+  `API_KEY: ${API_KEY:?set API_KEY}`: `docker compose up` stops and names the one that
+  is missing. In development it is `${API_KEY:-}`, and the application says so itself.
+  The command reads the names from the source, and runs none of it: the schema of
+  `defineEnv()` in v5, and `envFileConfig.required` of `bootstrap()` in v4. A value of
+  a `.env` file or a default is never written. What it cannot read, such as a schema
+  that a function makes, it leaves out and names in its output.
 - In the GitHub pipelines, `cicd`'s too, every action that is not GitHub's own
   `actions/*` is named by the commit of a released version. `cicd validate` checks
   the files that both commands write, in `--output-dir` when it is given.

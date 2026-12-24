@@ -9,12 +9,20 @@ export interface SourceText {
 	text: string;
 }
 
-/** Strings are matched first, so that a `//` in one is no comment. */
-const STRING_OR_COMMENT =
-	/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+/**
+ * Strings are matched first, so that a `//` in one is no comment. A `/` after
+ * one of these signs starts a pattern, and is no division.
+ */
+const STRING_COMMENT_OR_PATTERN =
+	/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(\/(?<=[(,=:[!&|?{};>]\s*\/)(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/)/g;
 
+/** A pattern becomes `/./`: its quotes and brackets are not those of code. */
 export const withoutComments = (text: string): string =>
-	text.replace(STRING_OR_COMMENT, (_, string?: string) => string ?? "");
+	text.replace(
+		STRING_COMMENT_OR_PATTERN,
+		(_, string?: string, pattern?: string) =>
+			string ?? (pattern ? "/./" : ""),
+	);
 
 /**
  * What `expressots.config.ts` names, read as text: nothing of the project
