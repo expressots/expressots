@@ -10,6 +10,7 @@ jest.mock("@expressots/core", () => {
     },
     isCheckRun: () => false,
     reportCheckResult: jest.fn(),
+    setProblemJson: jest.fn(),
     errorTypeUri: (name: string) => `https://doc.expresso-ts.com/docs/errors/${name}`,
   };
 });

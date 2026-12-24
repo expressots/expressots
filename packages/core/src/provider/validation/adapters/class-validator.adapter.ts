@@ -179,8 +179,9 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
 
   /**
    * Map class-validator errors to our ValidationFieldError format
+   * @internal
    */
-  private mapErrors(
+  mapErrors(
     errors: Array<ClassValidatorError>,
     parentPath = "",
   ): Array<ValidationFieldError> {

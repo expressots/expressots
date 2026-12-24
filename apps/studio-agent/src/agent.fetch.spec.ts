@@ -48,7 +48,10 @@ async function exchanges(
 ): Promise<RecordedExchange[]> {
   for (let i = 0; i < 50; i++) {
     const found = recorder.getRecentExchanges(count);
-    if (found.length >= count && found.every((e) => e.response)) return found;
+    // Until its response is stored, an exchange has one with status 0.
+    if (found.length >= count && found.every((e) => e.response?.statusCode)) {
+      return found;
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   return recorder.getRecentExchanges(count);
@@ -127,6 +130,55 @@ describe("StudioAgent.wrapFetch", () => {
     expect(exchange.response?.headers.location).toBe(
       `/login#access_token=${REDACTED}`,
     );
+  });
+
+  it("blanks the fields of a form, in the request and in an answer", async (ctx) => {
+    const setup = await recordingAgent();
+    if (!setup) return ctx.skip();
+    let seen = "";
+    const type = "application/x-www-form-urlencoded";
+    const handler = setup.agent.wrapFetch(async (request: Request) => {
+      seen = await request.text();
+      return new Response("access_token=SECRET-b&scope=all", {
+        headers: { "content-type": `${type}; charset=utf-8` },
+      });
+    });
+    const body = "user=ada&password=SECRET-a%26&remember=on";
+
+    await handler(
+      new Request("http://app.test/login", {
+        method: "POST",
+        headers: { "content-type": type },
+        body,
+      }),
+    );
+
+    expect(seen).toBe(body);
+    const [exchange] = await exchanges(setup.recorder);
+    expect(exchange.request.body).toBe(
+      `user=ada&password=${REDACTED}&remember=on`,
+    );
+    expect(exchange.response?.body).toBe(`access_token=${REDACTED}&scope=all`);
+  });
+
+  it("does not read a multipart form", async (ctx) => {
+    const setup = await recordingAgent();
+    if (!setup) return ctx.skip();
+    let seen: unknown;
+    const handler = setup.agent.wrapFetch(async (request: Request) => {
+      seen = (await request.formData()).get("password");
+      return new Response(null, { status: 204 });
+    });
+    const body = new FormData();
+    body.set("password", "SECRET-a");
+
+    await handler(
+      new Request("http://app.test/login", { method: "POST", body }),
+    );
+
+    expect(seen).toBe("SECRET-a");
+    const [exchange] = await exchanges(setup.recorder);
+    expect(exchange.request.body).toBeUndefined();
   });
 
   it("reads micro's light response without turning it into a Response", async (ctx) => {

@@ -123,14 +123,16 @@ app.post("/services/register", (req) => {
 
 // Deregister a service instance
 app.delete("/services/:name/:id", (req) => {
-    const { name, id } = req.params;
+    const name = String(req.params.name);
+    const id = String(req.params.id);
     discovery.deregisterService(name, id);
     return { message: `Deregistered ${name} (${id})` };
 });
 
 // Update service health
 app.put("/services/:name/:id/health", (req) => {
-    const { name, id } = req.params;
+    const name = String(req.params.name);
+    const id = String(req.params.id);
     const { health } = req.body;
 
     const updated = discovery.updateHealth(name, id, health);
