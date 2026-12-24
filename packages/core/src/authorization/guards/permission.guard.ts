@@ -7,8 +7,8 @@ import { refuse } from "../refuse.js";
 import type { ISecurityContext } from "../services/security-context.interface.js";
 
 /**
- * Guard that requires specific permission
- * Uses SecurityContext for permission checking (request-scoped caching)
+ * Guard that requires a specific permission. It asks the principal's
+ * `hasPermission()`, which your AuthProvider's `getUser()` returns.
  *
  * @example
  * ```typescript
@@ -19,8 +19,7 @@ import type { ISecurityContext } from "../services/security-context.interface.js
  *   listDocuments() {}
  * }
  * ```
- * Note: Guards are instantiated dynamically by GuardRegistry, not via DI
- */
+*/
 @Guard({ priority: 20, cacheable: true })
 @injectable()
 export class PermissionGuard implements IGuard {
@@ -30,11 +29,18 @@ export class PermissionGuard implements IGuard {
     }
   }
 
+  /**
+   * Not set in a guard made with `new`, as `RequirePermission()`,
+   * `@RequirePermissions()` and GuardRegistry make it. Only a subclass bound in
+   * the container gets one. GuardRegistry keeps that guard for all requests,
+   * and the framework loads nothing into its SecurityContext: it refuses
+   * everybody until your code adds permissions there.
+   */
   @inject("ISecurityContext")
   private securityContext?: ISecurityContext;
 
   async canActivate(context: GuardContext): Promise<GuardResult> {
-    // Try to use SecurityContext if available (request-scoped caching)
+    // Only in a guard the container made: see securityContext
     if (this.securityContext) {
       const hasPermission = await this.securityContext.hasPermission(
         this.permission,
@@ -49,7 +55,7 @@ export class PermissionGuard implements IGuard {
       return GuardResult.allow();
     }
 
-    // Fallback: Check if principal has permission method
+    // Every other guard asks the principal
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const principal = context.principal as any;
     if (typeof principal.hasPermission === "function") {

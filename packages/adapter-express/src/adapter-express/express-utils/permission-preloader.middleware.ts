@@ -10,7 +10,10 @@ import type { HttpContext } from "./interfaces.js";
  * It passes every request on without loading anything: it looks for
  * `req.__expressotsHttpContext`, which nothing sets. No guard needs it:
  * `RequirePermissions()` asks the principal's `hasPermission()`.
- * Load permissions in your AuthProvider's `getUser()`.
+ *
+ * @deprecated It does nothing: remove it. Ask `IPermissionService` with the
+ * user's id (and the tenant's), or answer from the principal's
+ * `hasPermission()`, loaded in your AuthProvider's `getUser()`.
  */
 export class PermissionPreloaderMiddleware extends BaseMiddleware {
   @inject("ISecurityContext")
