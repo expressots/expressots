@@ -161,6 +161,9 @@ async function application(agent: StudioAgent) {
     response.write('{"a":');
     response.end("1}");
   });
+  app.use("/failed-write", (_request, response) => {
+    response.write({ a: 1 });
+  });
   app.use("/binary-pieces", (_request, response) => {
     response.write(PNG.subarray(0, 4));
     response.end(PNG.subarray(4));
@@ -301,6 +304,17 @@ describe("a body that the Express middleware does not record", () => {
 
     const { response } = await last(agent);
     expect(response.body).toEqual(body);
+    expect(response).not.toHaveProperty("bodyLeftOut");
+  });
+
+  it("is not the whole answer after a write that threw", async (ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    await (await application(agent)).send("/failed-write");
+
+    const { response } = await last(agent);
+    expect(response.statusCode).toBe(500);
+    expect(response.body).toContain("<title>Error</title>");
     expect(response).not.toHaveProperty("bodyLeftOut");
   });
 

@@ -302,6 +302,7 @@ The agent emits real-time events to connected clients:
 
 A client asks for a new scan with `rescan`. One scan runs at a time: messages that
 arrive while it runs share one more scan after it, which reads the newest files.
+When a scan fails, every client that waits for it gets `error`.
 
 ## License
 

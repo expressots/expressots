@@ -234,8 +234,8 @@ export class StudioAgent {
   private srcWatcher: FSWatcher | null = null;
   private rescanTimer: NodeJS.Timeout | null = null;
   /** The scan that runs, and the one that starts when it has ended. */
-  private scanning: Promise<void> | null = null;
-  private nextScan: Promise<void> | null = null;
+  private scanning: Promise<boolean> | null = null;
+  private nextScan: Promise<boolean> | null = null;
   /**
    * Periodic metrics-broadcast timer. Captured so `stop()` can clear it
    * cleanly; `.unref()`'d so it never keeps the Node event loop alive in
@@ -688,6 +688,20 @@ export class StudioAgent {
   private async release(): Promise<void> {
     this.released = true;
 
+    // First, so that no scan starts while the rest shuts down.
+    if (this.rescanTimer) {
+      clearTimeout(this.rescanTimer);
+      this.rescanTimer = null;
+    }
+    if (this.srcWatcher) {
+      try {
+        this.srcWatcher.close();
+      } catch {
+        // best-effort
+      }
+      this.srcWatcher = null;
+    }
+
     await this.shutdownWebSocketServer();
 
     try {
@@ -730,19 +744,6 @@ export class StudioAgent {
     if (this.metricsTimer) {
       clearInterval(this.metricsTimer);
       this.metricsTimer = null;
-    }
-
-    if (this.rescanTimer) {
-      clearTimeout(this.rescanTimer);
-      this.rescanTimer = null;
-    }
-    if (this.srcWatcher) {
-      try {
-        this.srcWatcher.close();
-      } catch {
-        // best-effort
-      }
-      this.srcWatcher = null;
     }
   }
 
@@ -811,7 +812,12 @@ export class StudioAgent {
    *
    * @returns Resolves when the scan and broadcast are complete.
    */
-  scanRoutes(): Promise<void> {
+  async scanRoutes(): Promise<void> {
+    await this.rescan();
+  }
+
+  /** {@link scanRoutes}, which also tells whether the scan worked. */
+  private rescan(): Promise<boolean> {
     if (this.nextScan) return this.nextScan;
     if (!this.scanning) {
       this.scanning = this.scanProject().finally(() => {
@@ -819,15 +825,17 @@ export class StudioAgent {
       });
       return this.scanning;
     }
-    const next = (): Promise<void> | undefined => {
+    const next = (): Promise<boolean> | boolean => {
       this.nextScan = null;
-      return this.released ? undefined : this.scanRoutes();
+      // Once the agent has stopped, no client waits any more.
+      return this.released || this.rescan();
     };
     this.nextScan = this.scanning.then(next, next);
     return this.nextScan;
   }
 
-  private async scanProject(): Promise<void> {
+  /** @returns `false` when the scan failed, which is logged here. */
+  private async scanProject(): Promise<boolean> {
     try {
       this.appStructure = await this.scanner.scan();
       this.routes = this.scanner.getRoutes();
@@ -936,6 +944,7 @@ export class StudioAgent {
       if (this.appStructure) {
         this.broadcast("structure", this.appStructure);
       }
+      return true;
     } catch (error) {
       // `console.error('Failed to scan routes:', error)` prints `{}` for any
       // thrown value that isn't a `Error` instance (because plain objects
@@ -951,6 +960,7 @@ export class StudioAgent {
       if (err?.stack && process.env.EXPRESSOTS_STUDIO_DEBUG === "true") {
         console.error(err.stack);
       }
+      return false;
     }
   }
 
@@ -1566,7 +1576,17 @@ export class StudioAgent {
       on("api_request", (params) => this.proxyApiRequest(params, socket));
 
       on("rescan", async () => {
-        await this.scanRoutes();
+        if (await this.rescan()) return;
+        socket.emit("message", {
+          type: "error",
+          timestamp: Date.now(),
+          data: {
+            event: "rescan",
+            success: false,
+            error:
+              "The scan of the project failed, so the routes are those of the last scan. The log of the application says why.",
+          },
+        });
       });
 
       on("get_openapi", (params: { apiVersion?: string | number }) => {
@@ -2744,8 +2764,10 @@ export class StudioAgent {
       let inPieces = false;
 
       res.write = function (this: MiddlewareResponse, ...args: unknown[]) {
+        const written = originalWrite.apply(this, args);
+        // One that throws has sent nothing: an answer may follow whole.
         inPieces = true;
-        return originalWrite.apply(this, args);
+        return written;
       };
 
       res.end = ((chunk?: unknown, ...args: unknown[]) => {

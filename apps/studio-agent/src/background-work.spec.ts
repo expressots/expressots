@@ -279,4 +279,27 @@ describe("scans that are asked for while one runs", () => {
     await second;
     expect(paths()).toEqual(["/old"]);
   }, 30_000);
+
+  it("do not start any more once the agent stops", async () => {
+    vi.useRealTimers();
+    fs.mkdirSync(path.join(dir, "src"));
+    vi.spyOn(process, "cwd").mockReturnValue(dir);
+    const agent = new StudioAgent({ port: 0, enableRecording: false });
+    const inside = agent as unknown as {
+      startSrcWatcher(): void;
+      shutdownWebSocketServer(): Promise<void>;
+      release(): Promise<void>;
+      rescanTimer: NodeJS.Timeout | null;
+      srcWatcher: fs.FSWatcher | null;
+    };
+    inside.startSrcWatcher();
+    inside.rescanTimer = setTimeout(() => undefined, 60_000);
+    let left: unknown;
+    // The first step that can take long.
+    inside.shutdownWebSocketServer = async () => {
+      left = [inside.rescanTimer, inside.srcWatcher];
+    };
+    await inside.release();
+    expect(left).toEqual([null, null]);
+  });
 });

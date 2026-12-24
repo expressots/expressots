@@ -126,6 +126,8 @@ interface Application {
   process: ChildProcess;
   /** Of the agent, for a further client. */
   port: number;
+  /** Where it works. */
+  directory: string;
   client: Client;
   events: Array<string>;
   registeredOtherwise: Array<string>;
@@ -308,6 +310,7 @@ async function startApplication(
   return {
     process: child,
     port,
+    directory,
     client,
     ...(await registered),
     output: () => output,
@@ -548,6 +551,37 @@ describe("the messages of a Studio client", () => {
     for (const [i, each] of [client, other].entries()) {
       await each.until(({ type }) => type === "structure", seen[i]);
       expect(await each.ask("routes", "rescan")).not.toHaveLength(0);
+    }
+  }, 30_000);
+
+  it("tells every client that waits when a scan fails", async () => {
+    const { client, port, directory } = await startApplication();
+    const other = await Client.connect(port);
+    await other.ping();
+    const askBoth = (type: string): Promise<Message[][]> =>
+      Promise.all([client, other].map((each) => each.ask(type, "rescan")));
+
+    const scanFails = path.join(directory, "scan-fails");
+    fs.writeFileSync(scanFails, "");
+    for (const answers of await askBoth("error")) {
+      expect(answers).toEqual([
+        expect.objectContaining({
+          type: "error",
+          data: {
+            event: "rescan",
+            success: false,
+            error:
+              "The scan of the project failed, so the routes are those of the last scan. The log of the application says why.",
+          },
+        }),
+      ]);
+    }
+
+    fs.rmSync(scanFails);
+    for (const answers of await askBoth("routes")) {
+      expect(new Set(answers.map(({ type }) => type))).toEqual(
+        new Set(["routes"]),
+      );
     }
   }, 30_000);
 
