@@ -302,11 +302,15 @@ const { app, container, request } = await createTestApp(App, {
 ```typescript
 import { mockProvider } from "@expressots/core";
 
-const { service, mocks, container } = await mockProvider(UserService, {
+// `mocks` has the dependencies of UserService, by the name of their class.
+const { service, mocks } = mockProvider(UserService, {
   mocks: {
-    findAll: jest.fn().mockResolvedValue([mockUser]),
+    UserRepository: { findById: jest.fn().mockResolvedValue(mockUser) },
   },
 });
+
+await service.getUser("123");
+expect(mocks.UserRepository.findById).toHaveBeenCalledWith("123");
 ```
 
 ## Snapshot Testing
@@ -316,13 +320,13 @@ const { service, mocks, container } = await mockProvider(UserService, {
 ```typescript
 import { snapshotRequest } from "@expressots/core";
 
-await snapshotRequest(app).get("/users").expectSnapshot();
+await snapshotRequest(testApp).get("/users").expectSnapshot();
 ```
 
 ### Snapshot with Options
 
 ```typescript
-await snapshotRequest(app)
+await snapshotRequest(testApp)
   .get("/users")
   .expectSnapshot({
     ignore: ["createdAt", "updatedAt"],
@@ -333,7 +337,7 @@ await snapshotRequest(app)
 ### Update Snapshot
 
 ```typescript
-await snapshotRequest(app).get("/users").updateSnapshot();
+await snapshotRequest(testApp).get("/users").updateSnapshot();
 ```
 
 ## Load Testing
@@ -343,7 +347,7 @@ await snapshotRequest(app).get("/users").updateSnapshot();
 ```typescript
 import { loadTest } from "@expressots/core";
 
-const results = await loadTest(app, {
+const results = await loadTest(testApp, {
   endpoint: "/users",
   method: "GET",
   concurrent: 100,
@@ -358,7 +362,7 @@ console.log(`P95: ${results.p95ResponseTime}ms`);
 ### Load Test with Assertions
 
 ```typescript
-const results = await loadTest(app, {
+const results = await loadTest(testApp, {
   endpoint: "/users",
   concurrent: 1000,
   duration: "30s",
@@ -375,7 +379,7 @@ expect(results.assertionsPassed).toBe(true);
 ### Load Test with Progress
 
 ```typescript
-const results = await loadTest(app, {
+const results = await loadTest(testApp, {
   endpoint: "/users",
   concurrent: 100,
   duration: "10s",
@@ -460,13 +464,13 @@ Creates a test application.
 
 **Returns:** `TestAppResult` - Test app result
 
-### `createFluentRequest(app)`
+### `createFluentRequest(baseUrl)`
 
 Creates fluent request builder.
 
 **Parameters:**
 
-- `app`: Test application
+- `baseUrl`: The `baseUrl` of a test application
 
 **Returns:** `FluentRequestBuilder` - Request builder
 
@@ -481,23 +485,23 @@ Creates mock provider.
 
 **Returns:** `MockProviderResult` - Mock provider result
 
-### `snapshotRequest(app)`
+### `snapshotRequest(testApp)`
 
 Creates snapshot request builder.
 
 **Parameters:**
 
-- `app`: Test application
+- `testApp`: What `createTestApp()` returned
 
 **Returns:** `SnapshotRequestBuilder` - Snapshot builder
 
-### `loadTest(app, options)`
+### `loadTest(testApp, options)`
 
 Runs load test.
 
 **Parameters:**
 
-- `app`: Test application
+- `testApp`: What `createTestApp()` returned
 - `options`: Load test options
 
 **Returns:** `LoadTestResults` - Load test results
