@@ -1,4 +1,7 @@
 import path from "path";
+import { checkVariables, endToEndScript } from "../end-to-end";
+import { circleCiNodeImage, image } from "../images";
+import { testStep } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getCiInstallCommand,
@@ -25,7 +28,8 @@ function generateCircleCIContent(options: GeneratorOptions): string {
 		packageManager,
 		strategy,
 		includeSecurity,
-		includeE2E,
+		e2e,
+		test,
 		includeCoverage,
 		deployTarget,
 		branch,
@@ -37,8 +41,6 @@ function generateCircleCIContent(options: GeneratorOptions): string {
 	const testCmd = getRunScriptCommand(packageManager, "test");
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lintCmd = getRunScriptCommand(packageManager, "lint");
-	const startCmd = getRunScriptCommand(packageManager, "start");
-	const e2eCmd = getRunScriptCommand(packageManager, "test:e2e");
 	const lockfile = getLockfileName(packageManager);
 
 	let content = `# CircleCI Configuration
@@ -54,7 +56,7 @@ orbs:
 executors:
   node-executor:
     docker:
-      - image: cimg/node:${nodeVersion}
+      - image: ${circleCiNodeImage(nodeVersion)}
     working_directory: ~/project
 
 commands:
@@ -89,7 +91,7 @@ jobs:
       - install-deps
       - run:
           name: Run tests
-          command: ${testCmd}${includeCoverage ? ` --coverage` : ""}
+          ${testStep.circleci(test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
 `;
 
 	if (includeCoverage) {
@@ -115,7 +117,7 @@ jobs:
 	) {
 		content += `  security:
     docker:
-      - image: aquasec/trivy:latest
+      - image: ${image("aquasec/trivy")}
     steps:
       - checkout
       - run:
@@ -126,7 +128,14 @@ jobs:
 	}
 
 	// E2E tests
-	if (includeE2E) {
+	if (e2e) {
+		const script = [
+			...checkVariables(
+				e2e.variables,
+				"the environment variables of the project",
+			),
+			...endToEndScript(e2e),
+		];
 		content += `  e2e:
     executor: node-executor
     steps:
@@ -136,15 +145,9 @@ jobs:
           name: Build application
           command: ${buildCmd}
       - run:
-          name: Start application
-          command: ${startCmd}
-          background: true
-      - run:
-          name: Wait for app
-          command: sleep 10
-      - run:
-          name: Run E2E tests
-          command: ${e2eCmd}
+          name: Start the application and run E2E tests
+          command: |
+            ${script.join("\n            ")}
 
 `;
 	}
@@ -168,7 +171,7 @@ jobs:
     steps:
       - checkout
       - setup_remote_docker:
-          version: 20.10.24
+          version: default
       - docker/check
       - docker/build:
           image: $CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME
@@ -209,7 +212,7 @@ jobs:
 `;
 	}
 
-	if (includeE2E) {
+	if (e2e) {
 		content += `      - e2e:
           requires:
             - test
@@ -255,7 +258,7 @@ function generateCircleCIDeployJob(target: string): string {
 		case "kubernetes":
 			return `  deploy:
     docker:
-      - image: bitnami/kubectl:latest
+      - image: ${image("alpine/kubectl")}
     steps:
       - run:
           name: Deploy to Kubernetes

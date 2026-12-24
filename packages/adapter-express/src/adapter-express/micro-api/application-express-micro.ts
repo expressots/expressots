@@ -1,4 +1,11 @@
-import { IMiddleware, interfaces, isCheckRun, Logger, Middleware } from "@expressots/core";
+import {
+  IMiddleware,
+  interfaces,
+  isCheckRun,
+  Logger,
+  Middleware,
+  setProblemJson,
+} from "@expressots/core";
 import { Env, IConsoleMessage } from "@expressots/shared";
 import express from "express";
 import { Server } from "http";
@@ -202,6 +209,7 @@ class AppExpressMicro {
     const normalizedPort = typeof port === "string" ? parseInt(port, 10) : port;
 
     this.configureMiddleware();
+    setProblemJson(this.app, (this.middlewareManager as Middleware).isProblemJsonEnabled());
 
     (this.routeManager as Route).applyRoutes();
 

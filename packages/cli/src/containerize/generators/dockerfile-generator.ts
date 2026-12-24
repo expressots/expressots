@@ -13,7 +13,7 @@ import {
 	findHealthCheck,
 	healthCheckInstruction,
 } from "../analyzers/health-check";
-import { readProjectLayout } from "../analyzers/source-reader";
+import { detectEntryPoint } from "../analyzers/entry-point";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 type GeneratorOptions = {
@@ -36,70 +36,12 @@ export function deployedDockerfile(environment: string): string {
 	return dockerfileOf(environment === "staging" ? "staging" : "production");
 }
 
-/**
- * Detects the entry point path by reading tsconfig.build.json and
- * expressots.config.ts
- * Returns the path relative to /app in the container
- */
-function detectEntryPoint(cwd: string): string {
-	const { sourceRoot, entryPoint } = readProjectLayout(cwd);
-	// Try to read tsconfig.build.json first, then tsconfig.json
-	const tsconfigPaths = [
-		path.join(cwd, "tsconfig.build.json"),
-		path.join(cwd, "tsconfig.json"),
-	];
-
-	for (const tsconfigPath of tsconfigPaths) {
-		if (fs.existsSync(tsconfigPath)) {
-			try {
-				// Read and parse tsconfig (handle comments by stripping them)
-				const content = fs.readFileSync(tsconfigPath, "utf-8");
-				// Simple JSON parse (tsconfig may have comments, so we strip them)
-				const cleanContent = content
-					.replace(/\/\*[\s\S]*?\*\//g, "") // Remove block comments
-					.replace(/\/\/.*/g, ""); // Remove line comments
-
-				const tsconfig = JSON.parse(cleanContent);
-				const outDir = tsconfig.compilerOptions?.outDir || "./dist";
-				const rootDir = tsconfig.compilerOptions?.rootDir || "./";
-
-				// Determine the entry point based on rootDir
-				// If rootDir is "." or "./" (project root), output will be dist/src/main.js
-				// If rootDir is "./src" or "src", output will be dist/main.js
-				const normalizedRootDir = rootDir
-					.replace(/^\.\//, "")
-					.replace(/\/$/, "");
-				const normalizedOutDir = outDir
-					.replace(/^\.\//, "")
-					.replace(/\/$/, "");
-
-				if (normalizedRootDir === "" || normalizedRootDir === ".") {
-					// rootDir is project root, so src/ folder is preserved
-					return `${normalizedOutDir}/${sourceRoot}/${entryPoint}.js`;
-				} else if (normalizedRootDir === sourceRoot) {
-					// rootDir is src/, so main.js is directly in outDir
-					return `${normalizedOutDir}/${entryPoint}.js`;
-				} else {
-					// Custom rootDir, assume src structure is preserved
-					return `${normalizedOutDir}/${sourceRoot}/${entryPoint}.js`;
-				}
-			} catch (err) {
-				// Failed to parse, continue to fallback
-			}
-		}
-	}
-
-	// Default fallback for ExpressoTS projects
-	return `dist/${sourceRoot}/${entryPoint}.js`;
-}
-
 export async function generateDockerfiles(
 	options: GeneratorOptions,
 	analysis?: ProjectAnalysis,
 ): Promise<Array<WrittenFile>> {
-	const cwd = process.cwd();
 	const preset = getPresetConfig(options.preset);
-	const entryPoint = detectEntryPoint(cwd);
+	const entryPoint = detectEntryPoint();
 
 	printSection(
 		`📝 Generating Dockerfile${options.environment !== "all" ? `.${options.environment}` : "s"}`,

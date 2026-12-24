@@ -2,7 +2,6 @@ import type { MigrationOptions } from "../form";
 import type { WrittenFile } from "../../utils/write-file";
 import { findHealthCheck } from "../../containerize/analyzers/health-check";
 import { writeMigrationFiles } from "./write-files";
-import { getPlatformCommands } from "./commands";
 
 export async function generateComposeToRailway(
 	outputDir: string,
@@ -16,7 +15,7 @@ export async function generateComposeToRailway(
 			dockerfilePath: "Dockerfile",
 		},
 		deploy: {
-			startCommand: getPlatformCommands().start,
+			// No start command: the image starts itself.
 			// Without a path, Railway asks nothing of the application.
 			...(health.path && {
 				healthcheckPath: health.path,

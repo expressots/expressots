@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { exec } from "./release/exec.mjs";
+import { exec, quotePath } from "./release/exec.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"];
@@ -82,7 +82,7 @@ if (
   );
 if (fs.existsSync(app))
   fail(
-    `${app} already exists. Pick another name, or update that application to this build:\n  pnpm pack:local --link ${app}`,
+    `${app} already exists. Pick another name, or update that application to this build:\n  pnpm pack:local --link ${quotePath(app)}`,
   );
 
 step("Install the monorepo", "pnpm", ["install", "--frozen-lockfile"]);
@@ -116,11 +116,11 @@ step("Pack this build and install it in the application", process.execPath, [
 console.log(`
 The v5 application is ready:
 
-  cd ${app}
+  cd ${quotePath(app)}
   ${pm} run dev
   curl http://localhost:3000/api/health
 
 Its README.md has more requests to try. After a change in the monorepo:
-  pnpm pack:local --link ${app}
+  pnpm pack:local --link ${quotePath(app)}
 To remove it, delete ${app}
 `);

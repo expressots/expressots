@@ -54,10 +54,14 @@ export interface ErrorHandlerOptions {
    *
    * With it on, every failure the framework answers has one shape: an
    * error a handler throws, an error no exception filter handled, a
-   * request for a route that does not exist, and a request that fails
-   * validation. The document keeps `code` and `error` as extra members,
-   * so a client that reads them keeps working; the media type is what
-   * changes.
+   * request for a route that does not exist, a request that fails
+   * validation (`ValidateDTO` included) or is over the rate limit of
+   * `security()`, an upload `@FileUpload()` refuses, and a format content
+   * negotiation cannot write. The document of an error keeps `code` and
+   * `error` as extra members, so a client that reads them keeps working;
+   * the media type is what changes. An upload, a 406 and `ValidateDTO`
+   * keep their old members in the same way, all but the `errorCode` of
+   * `ValidateDTO`, which is `EXP3003`.
    *
    * It has no effect together with `errorHandler`: a custom handler
    * writes its own response.

@@ -50,7 +50,10 @@ export class AroundRoutes {
 
 		// In v5 an anonymous caller is `undefined`.
 		const [context] = method.parameters;
-		if (context && this.chain.readsCaller(node)) {
+		const asks = this.chain.asksCaller(node);
+		for (const { node: question, v5 } of asks?.questions ?? [])
+			edits.replace(question.getStart(), question.end, v5);
+		if (context && !asks && this.chain.readsCaller(node)) {
 			const caller = this.caller(context);
 			rewrite.before(
 				method.body!.statements[0],

@@ -2,15 +2,17 @@
  * node --test scripts/release/steps.test.mjs   (first part of `pnpm test`)
  *
  * Runs releases against local bare repositories. npm and gh are stand-ins, and
- * `run` refuses every other command, so nothing leaves this machine.
+ * `run` refuses every other command, so nothing leaves this machine. The same
+ * for pack:local and try-v5, whose printed commands are run in a shell.
  */
 import assert from "node:assert/strict";
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { programFile } from "./exec.mjs";
+import { exec, failure, programFile, quotePath, stopTree } from "./exec.mjs";
 import {
   hasRelease,
   linkTarballs,
@@ -522,4 +524,249 @@ test("Windows: yarn and bun are found on PATH, and start without their .cmd file
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ------------------------------------------------- output of a program
+const node = (script, options) =>
+  exec("node", ["-e", script], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    ...options,
+  });
+const failed = (...args) => {
+  try {
+    node(...args);
+  } catch (error) {
+    return failure(error);
+  }
+  return assert.fail("it did not fail");
+};
+
+test("a program can write more than the 1 MiB that Node collects by default", () => {
+  const size = 3 * 2 ** 20;
+  assert.equal(node(`console.log("x".repeat(${size}))`).length, size + 1);
+});
+
+test("the report says why Node stopped a program, and shows its last lines", () => {
+  const log = "for (let i = 1; i <= 20; i++) console.log('line ' + i);";
+  const full = failed(log, { maxBuffer: 100 });
+  assert.match(full.detail, /^ENOBUFS: /);
+  assert.match(full.tail, /^line \d+$/m);
+
+  const late = failed(`${log} setInterval(() => {}, 1000)`, { timeout: 2000 });
+  assert.match(late.detail, /^ETIMEDOUT: /);
+  assert.match(late.tail, /^line 6\n[^]*\nline 20$/);
+
+  assert.match(failed("", { cwd: "/no/such/folder" }).detail, /^ENOENT: /);
+  assert.equal(
+    failure({ status: null, signal: "SIGKILL", stdout: "a line" }).detail,
+    "ended by SIGKILL",
+  );
+
+  // The program itself failed: its output says why.
+  assert.deepEqual(failed("console.error('no'); process.exitCode = 1"), {
+    detail: "no",
+    tail: "no",
+  });
+});
+
+// ------------------------------------------------- pack:local and try-v5
+/** A checkout with two packages, where npm, npx and pnpm write down a call. */
+function checkout() {
+  const root = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), "local $HOME test-")),
+  );
+  folders.push(root);
+  const write = (file, text, mode) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text, { mode });
+  };
+  for (const file of ["pack-local.mjs", "try-v5.mjs", "release/exec.mjs"])
+    write(
+      `work/scripts/${file}`,
+      fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8"),
+    );
+  for (const name of ["cli", "core"])
+    write(
+      `work/packages/${name}/package.json`,
+      JSON.stringify({
+        name: `@expressots/${name}`,
+        version: "1.0.0",
+        main: "bin/cli.js",
+      }),
+    );
+  write("work/packages/core/bin/cli.js", "");
+  // new <name> --preview -p <pm> -d <folder>
+  write(
+    "work/packages/cli/bin/cli.js",
+    `const fs = require("node:fs"), path = require("node:path");
+const [, name, , , , , dir] = process.argv.slice(2);
+fs.mkdirSync(path.join(dir, name));
+fs.writeFileSync(path.join(dir, name, "package.json"), '{"dependencies":{"@expressots/core":"1.0.0"}}');`,
+  );
+  const log = path.join(root, "calls");
+  for (const program of ["npm", "npx", "pnpm"]) {
+    const text = `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path");
+const args = process.argv.slice(2);
+if (args[0] === "pack")
+  fs.writeFileSync(path.join(args[2], "expressots-" + path.basename(process.cwd()) + "-1.0.0.tgz"), "");
+const ref = process.env.EXPRESSOTS_TEMPLATE_REF;
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ program: "${program}", cwd: process.cwd(), args, ref }) + "\\n");`;
+    write(`bin/${program}`, text, 0o755);
+    write(`bin/${program}.cjs`, text);
+  }
+
+  const env = {
+    ...process.env,
+    INIT_CWD: root,
+    npm_execpath: path.join(root, "bin/pnpm.cjs"),
+  };
+  delete env.EXPRESSOTS_TEMPLATE_REF;
+  const windows = process.platform === "win32";
+  if (!windows)
+    env.PATH = [
+      path.join(root, "bin"),
+      path.dirname(process.execPath),
+      env.PATH,
+    ].join(path.delimiter);
+  const start = (script, ...args) =>
+    spawnSync(
+      process.execPath,
+      [path.join(root, "work/scripts", script), ...args],
+      { cwd: root, env, encoding: "utf8" },
+    );
+  /** What a person does: the lines go into a shell. Returns the calls. */
+  const paste = (...lines) => {
+    fs.rmSync(log, { force: true });
+    if (windows) {
+      const stubs = ["npm", "npx", "pnpm"].map(
+        (p) =>
+          `function ${p} { & '${process.execPath}' '${path.join(root, "bin", p)}.cjs' @args }`,
+      );
+      write("paste.ps1", [...stubs, ...lines].join("\r\n"));
+      execFileSync(
+        "powershell",
+        [
+          ...["-NoProfile", "-ExecutionPolicy", "Bypass"],
+          ...["-File", path.join(root, "paste.ps1")],
+        ],
+        { cwd: root, env, stdio: "pipe" },
+      );
+    } else execSync(lines.join("\n"), { cwd: root, env, stdio: "pipe" });
+    return fs
+      .readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  };
+  return { root, start, paste };
+}
+
+/** The one printed line that starts with a command. */
+function printed(text, command) {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(command));
+  assert.equal(lines.length, 1, `${command} in:\n${text}`);
+  return lines[0];
+}
+
+test("the commands pack:local prints work from a folder with a space", () => {
+  const { root, start, paste } = checkout();
+  const { status, stdout, stderr } = start("pack-local.mjs");
+  assert.equal(status, 0, stderr);
+  const [cli, core] = ["cli", "core"].map((name) =>
+    path.join(root, "work/.local-packs", `expressots-${name}-1.0.0.tgz`),
+  );
+
+  const [install] = paste(printed(stdout, "npm install"));
+  assert.deepEqual(install.args, ["install", cli, core]);
+
+  const [scaffold] = paste(
+    printed(
+      stdout,
+      process.platform === "win32" ? "$env:" : "EXPRESSOTS_TEMPLATE_REF",
+    ),
+  );
+  assert.equal(scaffold.program, "npx");
+  assert.equal(scaffold.ref, "main");
+  assert.deepEqual(scaffold.args, [
+    ...["--yes", `--package=${cli}`],
+    ...["expressots", "new", "my-test-app"],
+  ]);
+});
+
+test("the commands try-v5 prints work from a folder with a space", () => {
+  const { root, start, paste } = checkout();
+  const app = path.join(root, "app");
+  const made = start("try-v5.mjs", "app", "--pm", "pnpm");
+  assert.equal(made.status, 0, made.stderr);
+
+  const [dev] = paste(
+    printed(made.stdout, "cd "),
+    printed(made.stdout, "pnpm run dev"),
+  );
+  assert.deepEqual(dev.args, ["run", "dev"]);
+  assert.equal(fs.realpathSync.native(dev.cwd), app);
+
+  const again = start("try-v5.mjs", "app");
+  assert.equal(again.status, 1);
+  for (const text of [made.stdout, again.stderr]) {
+    const [link] = paste(printed(text, "pnpm pack:local"));
+    assert.deepEqual(link.args, ["pack:local", "--link", app]);
+  }
+});
+
+test("a quoted path stays as it is in the shell that takes it", () => {
+  assert.equal(quotePath('/a b/$x`"\\', "linux"), '"/a b/\\$x\\`\\"\\\\"');
+  assert.equal(quotePath("C:\\a b\\$x`", "win32"), '"C:\\a b\\`$x``"');
+});
+
+// ------------------------------------------------ the smoke test's server
+test("stopTree ends a process and what it started", async (t) => {
+  // `close` comes when nobody holds stdout any more: the inner one does too.
+  const inner = "console.log('up'); setInterval(() => {}, 1000)";
+  const outer = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(inner)}], { stdio: "inherit" }); setInterval(() => {}, 1000)`;
+  const child = spawn(process.execPath, ["-e", outer], {
+    detached: true,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(() => stopTree(child));
+  await once(child.stdout, "data");
+  const closed = once(child, "close", { signal: AbortSignal.timeout(20_000) });
+  assert.equal(stopTree(child), undefined);
+  await closed;
+  assert.equal(stopTree(child), undefined);
+});
+
+test("Windows: stopTree ends only the process it is given, or says why not", () => {
+  const calls = [];
+  const stop = (child, error) =>
+    stopTree(
+      { pid: 42, exitCode: null, signalCode: null, ...child },
+      {
+        platform: "win32",
+        run: (program, args) => {
+          calls.push([program, ...args]);
+          if (error) throw Object.assign(new Error("failed"), error);
+        },
+      },
+    );
+  assert.equal(stop(), undefined);
+  assert.deepEqual(calls.splice(0), [["taskkill", "/pid", "42", "/T", "/F"]]);
+
+  // Its number can belong to another process by now.
+  stop({ exitCode: 1 });
+  stop({ signalCode: "SIGTERM" });
+  stop({ pid: undefined });
+  assert.deepEqual(calls, []);
+
+  assert.equal(stop({}, { status: 128, stderr: "not found" }), undefined);
+  assert.equal(
+    stop({}, { status: 1, stderr: "ERROR: no.\r\nAccess is denied.\r\n" }),
+    "ERROR: no. Access is denied.",
+  );
+  assert.equal(stop({}, { code: "ENOENT" }), "failed");
 });
