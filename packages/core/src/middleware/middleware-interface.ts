@@ -386,7 +386,9 @@ export interface IMiddleware {
    * 🌟 Apply a preset configuration (v4 enhanced).
    *
    * @param preset - Preset name (built-in or custom)
-   * @param overrides - Optional overrides for the preset
+   * @param overrides - Optional overrides for the preset. `parse` and `logger`
+   *   are merged into the preset's; any other category replaces it, so a
+   *   `security` object repeats what it keeps (EXP4010 warns when it does not)
    *
    * @example Built-in preset
    * ```typescript
@@ -397,7 +399,10 @@ export interface IMiddleware {
    * ```typescript
    * this.Middleware.usePreset('api', {
    *   logger: { implementation: 'pino' },
-   *   security: { rateLimit: { max: 200 } }
+   *   security: {
+   *     cors: { origin: ['https://app.example.com'] },
+   *     rateLimit: { windowMs: 60_000, max: 200 }
+   *   }
    * });
    * ```
    *

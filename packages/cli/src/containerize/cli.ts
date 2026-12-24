@@ -39,7 +39,7 @@ const containerize = (): CommandModule<CommandModuleArgs, any> => {
 					"multi-arch",
 					"standard",
 				] as const,
-				describe: "Container preset to use",
+				describe: "Container preset, for production and staging",
 				type: "string",
 				default: "standard",
 			});
@@ -83,7 +83,8 @@ const containerize = (): CommandModule<CommandModuleArgs, any> => {
 					"comprehensive",
 					"security-focused",
 				] as const,
-				describe: "CI/CD pipeline strategy",
+				describe:
+					"CI/CD pipeline strategy; basic has no security scans",
 				type: "string",
 				default: "comprehensive",
 			});

@@ -18,12 +18,15 @@ expressots new my-app --template application
 
 ```bash
 npm install
+cp .env.example .env # optional: PORT and NODE_ENV
 npm run dev          # tsx --watch on src/api.ts
 npm run build        # tsc to dist/
 npm run prod         # node dist/src/api.js with NODE_ENV=production
 ```
 
 The default app responds on <http://localhost:3000/>.
+
+`src/api.ts` loads `.env` when it is started, and not when a test imports it. Tests need no `.env`.
 
 ## Project structure
 

@@ -8,6 +8,7 @@ import * as path from "node:path";
 import { devWarning, resetDevWarnings } from "../diagnostics/dev-warning";
 import { FrameworkError } from "../diagnostics/framework-error";
 import { Logger } from "../provider/logger/logger.provider";
+import { getRouteRegistry } from "../provider/logger/logger.suggestions";
 import {
   describeCheckFailure,
   isCheckRun,
@@ -143,6 +144,73 @@ describe("reportCheckResult", () => {
       ok: true,
       routes: 1,
     });
+  });
+
+  it("adds the routes registered when asked, each with the method that declares it", () => {
+    const file = path.join(dir, "result.json");
+    process.env.EXPRESSOTS_CHECK_RESULT = file;
+    process.env.EXPRESSOTS_CHECK_ROUTES = "1";
+    class Base {}
+    class Users extends Base {}
+    class Twin {}
+    const CONTROLLER = "inversify-express-utils:controller";
+    const METHOD = "inversify-express-utils:controller-method";
+    const known = Reflect.getMetadata(CONTROLLER, Reflect);
+    Reflect.defineMetadata(
+      CONTROLLER,
+      [
+        { path: "/users", target: Users, version: "v1" },
+        { path: "/twin", target: Twin },
+      ],
+      Reflect,
+    );
+    Reflect.defineMetadata(
+      METHOD,
+      [{ method: "get", path: "/:id", key: "find" }],
+      Users,
+    );
+    Reflect.defineMetadata(
+      METHOD,
+      [{ method: "all", path: "/", key: "any", version: "v2" }],
+      Base,
+    );
+    Reflect.defineMetadata(
+      METHOD,
+      [
+        { method: "get", path: "/", key: "one" },
+        { method: "get", path: "", key: "two" },
+      ],
+      Twin,
+    );
+    const routes = getRouteRegistry();
+    try {
+      routes.clear();
+      routes.register("get", "/v1/users/:id", "/api/v1/users/:id");
+      routes.register("all", "/v2/users", "/api/v2/users");
+      routes.register("get", "/twin", "/api/twin");
+      routes.register("post", "/by-hand");
+      reportCheckResult({ ok: true, routes: 4 });
+    } finally {
+      routes.clear();
+      Reflect.defineMetadata(CONTROLLER, known, Reflect);
+    }
+
+    expect(JSON.parse(fs.readFileSync(file, "utf-8")).served).toEqual([
+      {
+        method: "GET",
+        path: "/api/v1/users/:id",
+        controller: "Users",
+        handler: "find",
+      },
+      {
+        method: "ALL",
+        path: "/api/v2/users",
+        controller: "Users",
+        handler: "any",
+      },
+      { method: "GET", path: "/api/twin" },
+      { method: "POST", path: "/by-hand" },
+    ]);
   });
 
   it("keeps the first outcome when a failure is caught twice", () => {

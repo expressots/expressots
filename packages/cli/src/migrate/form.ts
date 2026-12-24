@@ -14,6 +14,7 @@ import {
 	generateGenericMigration,
 } from "./generators";
 import { printSection } from "../utils/cli-ui";
+import { printOutcome, type WrittenFile } from "../utils/write-file";
 
 export interface MigrationOptions {
 	from?: MigrationSource;
@@ -22,6 +23,8 @@ export interface MigrationOptions {
 	includeSecrets: boolean;
 	dryRun: boolean;
 	outputDir: string;
+	/** Write files that exist again. Without it they stay as they are. */
+	force?: boolean;
 }
 
 interface MigrationPath {
@@ -222,12 +225,6 @@ export async function generateMigration(
 		),
 	);
 
-	// Create output directory
-	const outputDir = path.resolve(options.outputDir);
-	if (!options.dryRun) {
-		fs.mkdirSync(outputDir, { recursive: true });
-	}
-
 	// Find migration path
 	const migration = SUPPORTED_MIGRATIONS.find(
 		(m) => m.from === options.from && m.to === options.to,
@@ -243,14 +240,16 @@ export async function generateMigration(
 
 	// Generate migration files based on source/target
 	try {
-		await generateMigrationFiles(options, outputDir, migration);
+		const files = await generateMigrationFiles(options, migration);
 
-		console.log(
-			chalk.green(`\n✅ Migration files generated in ${outputDir}\n`),
-		);
-		printNextSteps(options);
+		printOutcome(files, "Migration files", "migrate");
+		console.log();
+		if (files.some(({ result }) => result !== "kept")) {
+			printNextSteps(options);
+		}
 	} catch (error) {
 		console.log(chalk.red(`Error generating migration: ${error}`));
+		process.exitCode = 1;
 	}
 }
 
@@ -381,27 +380,26 @@ export async function analyzeMigration(
  */
 async function generateMigrationFiles(
 	options: MigrationOptions,
-	outputDir: string,
 	migration?: MigrationPath,
-): Promise<void> {
-	const { from, to } = options;
+): Promise<Array<WrittenFile>> {
+	const { from, to, outputDir } = options;
 
 	// Generate based on migration path
 	if (from === "heroku" && to === "railway") {
-		await generateHerokuToRailway(outputDir, options);
+		return generateHerokuToRailway(outputDir, options);
 	} else if (from === "heroku" && to === "render") {
-		await generateHerokuToRender(outputDir, options);
+		return generateHerokuToRender(outputDir, options);
 	} else if (from === "heroku" && to === "fly") {
-		await generateHerokuToFly(outputDir, options);
+		return generateHerokuToFly(outputDir, options);
 	} else if (from === "docker-compose" && to === "kubernetes") {
-		await generateComposeToK8s(outputDir, options);
+		return generateComposeToK8s(outputDir, options);
 	} else if (from === "docker-compose" && to === "railway") {
-		await generateComposeToRailway(outputDir, options);
+		return generateComposeToRailway(outputDir, options);
 	} else if (from === "docker-compose" && to === "render") {
-		await generateComposeToRender(outputDir, options);
+		return generateComposeToRender(outputDir, options);
 	} else {
 		// Generic migration
-		await generateGenericMigration(outputDir, options, migration);
+		return generateGenericMigration(outputDir, options, migration);
 	}
 }
 

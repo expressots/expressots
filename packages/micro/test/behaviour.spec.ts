@@ -263,6 +263,32 @@ describe("micro requests", () => {
     expect(await small.json()).toEqual({ body: "short" });
   });
 
+  it("stops reading a stream that passes the limit, and cancels it", async () => {
+    const app = micro({ maxBodySize: 8 }).post("/echo", (request, ctx) => ctx.body());
+    let pulled = 0;
+    let cancelled = false;
+    // Called directly: over a socket the stream is the client's to cancel.
+    const request = new Request("http://localhost/echo", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          // Without an end: only a reader that stops gets past it.
+          pulled++;
+          controller.enqueue(new Uint8Array(5));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    const response = await app.handler(request);
+    expect(response.status).toBe(413);
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+  });
+
   it.each([NaN, -1, 1.5, Infinity, "5mb"])("does not start with a maxBodySize of %p", (limit) => {
     expect(() => micro({ maxBodySize: limit as number })).toThrow(
       `maxBodySize is ${limit}.\n  Requested by: createApp() or micro()\n` +

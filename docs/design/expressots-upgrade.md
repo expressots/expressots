@@ -467,7 +467,7 @@ await serve(app, { port, fallback: await v4.getRequestListener() });
 | Two containers: a shared provider would exist twice       | `shared-class`: the slices wait for each other; a copy for v4's authenticator                                                        |
 | Two event emitters                                        | An event's emitters and handlers count as one slice                                                                                  |
 | `/users/:id` in v5 hides `/users/export` in v4            | `shadowed-route`, in both directions, also for `@All`, `@Head` and `@Version`                                                        |
-| `check` and `inspect` read only the v5 half               | They say so, with the name of the v4 class; `notCovered` in the JSON, and `openapi` on stderr                                        |
+| `openapi` reads only the v5 half                          | It says so on stderr, with the name of the v4 class. `check` and `inspect` read both: `error.half`, `v4.routes` and `answeredBy`     |
 | A guard or authenticator that is application-wide in v4   | It holds for moved routes too, or the slice is blocked                                                                               |
 | `createApp()` with another prefix than v4's               | `unknown-code` blocks                                                                                                                |
 

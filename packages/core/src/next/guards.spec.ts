@@ -508,6 +508,32 @@ describe("v5 interceptors", () => {
     ]);
   });
 
+  it("has a name in describe() when its class has none", () => {
+    const [route] = createApp(
+      createModule(
+        [
+          defineController("/", {
+            name: "Unnamed",
+            routes: (route) => ({ get: route.GET("/", {}, () => "ok") }),
+          }),
+        ],
+        { name: "Root" },
+      ),
+      {
+        authenticate: TokenAuth,
+        guards: [
+          (() =>
+            class {
+              check = () => true;
+            })() as never,
+        ],
+        interceptors: [{ intercept: (_context, next) => next() }],
+      },
+    ).describe().routes;
+    expect(route.guards).toEqual(["(anonymous)"]);
+    expect(route.interceptors).toEqual(["(anonymous)"]);
+  });
+
   it("can catch what the handler throws", async () => {
     @provideSingleton()
     class Recover implements Interceptor {
