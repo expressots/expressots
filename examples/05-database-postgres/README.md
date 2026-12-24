@@ -18,7 +18,7 @@ sed -i.bak "s|^DB_PASSWORD=.*|DB_PASSWORD=$(openssl rand -hex 24)|" .env && rm .
 docker run --name expressots-05-postgres \
   -e POSTGRES_PASSWORD="$(grep '^DB_PASSWORD=' .env | cut -d= -f2-)" \
   -e POSTGRES_DB=expressots \
-  -p 5433:5432 \
+  -p 127.0.0.1:5433:5432 \
   -d postgres:16
 ```
 
