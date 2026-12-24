@@ -7,6 +7,8 @@ export const SKIPS = {
   bun: {
     "pass for Headers and leave the response light while read and set":
       "Bun's util.inspect() prints no names for any Headers (`Headers {}`); only the last line of the test, on inspect(), fails.",
+    "print as the native ones do":
+      "Bun prints its own Headers natively, and the light ones as the object they are.",
     "say what to do instead when the request goes to fetch() as it is":
       "Bun's fetch() accepts the light request and sends its method, headers and body, so there is no error to explain; the test's route then calls itself without end.",
     "leave the same words from the application's own code as they are":

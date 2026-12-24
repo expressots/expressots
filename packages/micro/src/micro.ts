@@ -7,6 +7,7 @@
 import {
   adapterHooks,
   CLIENT_ADDRESS,
+  DIRECT,
   ENVIRONMENT,
   EXPLAIN_ERROR,
   PARSED_URL,
@@ -255,6 +256,20 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
     ? Response.json(value)
     : respond(json, status, { "content-type": "application/json" }, hooks);
 }
+
+/** Told by its `then`, not by class: a library may have replaced the global `Promise`. */
+const isPending = (value: unknown): value is Promise<unknown> =>
+  typeof (value as { then?: unknown } | null | undefined)?.then === "function";
+
+const afterAwait = async (value: unknown, hooks?: AdapterRequest): Promise<Response> =>
+  toResponse(await value, hooks);
+
+/**
+ * The response to what a handler returned, with no promise where the value is
+ * there already.
+ */
+const answerTo = (value: unknown, hooks?: AdapterRequest): Response | Promise<Response> =>
+  isPending(value) ? afterAwait(value, hooks) : toResponse(value, hooks);
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
 function fieldsOf<T>(source: {
@@ -552,7 +567,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     }
   };
 
-  const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
+  const direct = (
+    request: Request,
+    env?: unknown,
+    executionContext?: ExecutionContextLike,
+  ): Response | Promise<Response> => {
     const hooks = adapterHooks(request);
     const url = hooks ? hooks[PARSED_URL] : new URL(request.url);
     const pathname = url.pathname;
@@ -584,7 +603,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const chain = async (
       middleware: Array<Middleware<TEnv>>,
       index: number,
-      last: () => Promise<Response>,
+      last: () => Response | Promise<Response>,
     ): Promise<Response> => {
       // An error is answered where it is thrown, so the middleware around it
       // gets the response to it from next(), as it gets any other.
@@ -602,7 +621,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     // The layers this request can reach, in stack order: every middleware
     // layer, and only the routes for its method whose paths can match.
     const reachable = index.candidates(method, pathname);
-    const dispatch = async (from: number): Promise<Response> => {
+    const dispatch = (from: number): Response | Promise<Response> => {
       for (let position = from; position < reachable.length; position++) {
         const layer = stack[reachable[position]];
         if (!layer.handler) {
@@ -615,10 +634,8 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         // Before the route's own middleware, which may read the body too.
         ctx.maxBodySize = layer.handler.maxBodySize ?? ctx.maxBodySize;
         return layer.middleware.length === 0
-          ? toResponse(await layer.handler(request, ctx), hooks)
-          : chain(layer.middleware, 0, async () =>
-              toResponse(await layer.handler(request, ctx), hooks),
-            );
+          ? answerTo(layer.handler(request, ctx), hooks)
+          : chain(layer.middleware, 0, () => answerTo(layer.handler(request, ctx), hooks));
       }
       return (
         (method === "OPTIONS" && allowed(pathname)) ||
@@ -627,19 +644,25 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       );
     };
 
-    let response: Response;
+    const failed = (error: unknown): Promise<Response> => answerError(error, request, ctx, hooks);
     try {
-      response = await dispatch(0);
+      const answer = dispatch(0);
+      return isPending(answer) ? answer.catch(failed) : answer;
     } catch (error) {
-      response = await answerError(error, request, ctx, hooks);
+      return failed(error);
     }
+  };
+  const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
+    const response = await direct(request, env, executionContext);
     // An adapter with hooks leaves the body out itself.
-    if (method === "HEAD" && !hooks && response.body !== null) {
+    if (request.method === "HEAD" && !adapterHooks(request) && response.body !== null) {
       void response.body.cancel().catch(() => undefined);
       return new Response(null, response);
     }
     return response;
   };
+
+  DIRECT.set(handler, direct);
 
   const app: MicroApp<TEnv> = {
     get: adder("GET"),

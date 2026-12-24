@@ -8,6 +8,7 @@
 import {
   adapterHooks,
   checkLimit,
+  DIRECT,
   ENVIRONMENT,
   environmentOf,
   joinPath,
@@ -857,6 +858,11 @@ export function createApp<Env = unknown>(
             return down(request, env, ctx);
           },
         );
+
+  const direct = DIRECT.get(router.handler)!;
+  DIRECT.set(handler, (request, env, ctx) =>
+    (started ? direct : (handler as typeof direct))(request, env, ctx),
+  );
 
   return Object.freeze({
     handler: Object.assign(handler, { [ENVIRONMENT]: environment }),

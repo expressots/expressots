@@ -8,6 +8,8 @@
  * the body of a response to HEAD itself.
  */
 
+import type { ExecutionContextLike } from "./micro.js";
+
 /** The request's URL, already parsed by the adapter. */
 export const PARSED_URL = Symbol.for("expressots.micro.parsedUrl");
 
@@ -42,6 +44,22 @@ export const ENVIRONMENT = Symbol.for("expressots.micro.environment");
  * can carry it alone, and only when code asks for the address.
  */
 export const CLIENT_ADDRESS = /* @__PURE__ */ Symbol.for("expressots.micro.clientAddress");
+
+/**
+ * What answers a request as a fetch handler does, by that handler, but
+ * without a promise where the answer is there already: an adapter then writes
+ * it at once. It leaves the body of a response to HEAD to the adapter. A map,
+ * and no property of the handler: code that wraps a handler, to check
+ * something first, and copies its properties would take the way around itself.
+ */
+export const DIRECT = /* @__PURE__ */ new WeakMap<
+  object,
+  (
+    request: Request,
+    env?: unknown,
+    executionContext?: ExecutionContextLike,
+  ) => Response | Promise<Response>
+>();
 
 /** A light response's parts while no code has touched it: body, status and headers. */
 export const LIGHT_PARTS = /* @__PURE__ */ Symbol.for("expressots.micro.lightParts");
