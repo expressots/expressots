@@ -104,7 +104,7 @@ export const NoticeModule = createModule([NoticeController]);
 | EXP1004 | Dependency cycle                                                       | Move what both need into a third class                                                      |
 | EXP1005 | `inject()` outside a field or constructor                              | Call it in a field of a provider or controller                                              |
 | EXP1006 | A token provided twice                                                 | Keep one                                                                                    |
-| EXP1007 | A guarded route, no authenticator                                      | `createApp(..., { authenticate })`                                                          |
+| EXP1007 | A guarded route, and no `authenticate` that `createApp()` can use      | `createApp(..., { authenticate })`                                                          |
 | EXP1008 | An `@onEvent` handler made per request                                 | Remove `@provide()` from it                                                                 |
 | EXP1009 | Two routes answer the same request                                     | Change one path, or merge the two handlers                                                  |
 | EXP1010 | A controller field requests could change                               | Use a local variable or a singleton provider; `Object.freeze()` a constant                  |

@@ -54,7 +54,7 @@ export const frameworkErrorCodes = {
   EXP1007: {
     title: "Guarded route with no authenticator",
     summary:
-      "A route has guards, which need to know who is calling, and createApp() was given no authenticate.",
+      "A route has guards, which need to know who is calling, and createApp() has no authenticate it can use.",
     preview: true,
   },
   EXP1008: {
