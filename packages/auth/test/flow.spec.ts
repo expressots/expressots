@@ -1267,6 +1267,25 @@ describe("onSignIn", () => {
     expect([...browser.cookies.keys()]).toEqual(["sid"]);
   });
 
+  it("may answer with a Response of the class that was global before a library replaced it", async () => {
+    const Native = globalThis.Response;
+    class Answers {
+      handle(): Response {
+        return new Native(null, { status: 303, headers: { location: `${ORIGIN}/welcome` } });
+      }
+    }
+    app = appWith({ onSignIn: singleton(Answers) });
+    globalThis.Response = class extends Native {};
+    try {
+      const done = await browser.signIn("/api/auth/corp");
+      expect(done.status).toBe(303);
+      expect(done.headers.get("location")).toBe(`${ORIGIN}/welcome`);
+      expect([...browser.cookies.keys()]).toEqual([]);
+    } finally {
+      globalThis.Response = Native;
+    }
+  });
+
   it("says when the session does not fit in a cookie", async () => {
     class Big {
       handle() {

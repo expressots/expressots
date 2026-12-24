@@ -107,13 +107,11 @@ const _resolveInScope = <T>(
   binding: interfaces.Binding<T>,
   resolveFromBinding: () => T | Promise<T>,
 ): T | Promise<T> => {
-  let result = tryGetFromScope<T>(requestScope, binding);
+  const result = tryGetFromScope<T>(requestScope, binding);
   if (result !== null) {
     return result;
   }
-  result = resolveFromBinding();
-  saveToScope(requestScope, binding, result);
-  return result;
+  return saveToScope(requestScope, binding, resolveFromBinding());
 };
 
 const _resolveBinding = <T>(

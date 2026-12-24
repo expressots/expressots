@@ -333,7 +333,7 @@ export class RequestRecorder {
       url,
       JSON.stringify(headers),
       JSON.stringify(query),
-      body ? JSON.stringify(body) : null,
+      body === undefined ? null : JSON.stringify(body),
       cookies ? JSON.stringify(cookies) : null,
     );
 
@@ -395,7 +395,7 @@ export class RequestRecorder {
       statusCode,
       statusMessage,
       JSON.stringify(headers),
-      body ? JSON.stringify(body) : null,
+      body === undefined ? null : JSON.stringify(body),
       duration || 0,
     );
 
@@ -750,10 +750,7 @@ export class RequestRecorder {
     if (!this.db) return;
     this.db
       .prepare("UPDATE requests SET body = ? WHERE id = ?")
-      .run(
-        body === undefined || body === null ? null : JSON.stringify(body),
-        requestId,
-      );
+      .run(body === undefined ? null : JSON.stringify(body), requestId);
   }
 
   /**

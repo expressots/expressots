@@ -271,6 +271,19 @@ describe("redactTypedBody", () => {
     expect(redactTypedBody("password=abc", undefined)).toBe("password=abc");
   });
 
+  it.each([
+    "text/plain",
+    "application/json",
+    "application/x-www-form-urlencoded",
+  ])("blanks the fields of JSON that no parser read, sent as %s", (type) => {
+    expect(form('{"user":"ada", "password":"abc"}', type)).toBe(
+      '{"user":"ada","password":"[REDACTED]"}',
+    );
+    // Nothing to blank: the text as it was written.
+    expect(form('[ 1.0, {"page":2} ]', type)).toBe('[ 1.0, {"page":2} ]');
+    expect(form("{ no json", type)).toBe("{ no json");
+  });
+
   it("reads the text fields a parser made of a multipart form", () => {
     // multer gives an object without a prototype.
     const fields = Object.assign(Object.create(null) as object, {
