@@ -32,7 +32,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { exec } from "./exec.mjs";
+import { exec, stopTree } from "./exec.mjs";
 import {
   RESUME,
   hasRelease,
@@ -279,7 +279,8 @@ async function smokeTest(tarballs) {
     }
     if (server.exitCode !== null) break;
   }
-  try { process.kill(-server.pid, "SIGTERM"); } catch { /* already gone */ }
+  const running = stopTree(server);
+  if (running) record("smoke", "server stopped", "warn", `process ${server.pid} may still use port ${PORT}, end it with: taskkill /pid ${server.pid} /T /F (${running})`);
 
   if (healthy) record("smoke", "server boots and responds", "pass", body, (Date.now() - start) / 1000);
   else {

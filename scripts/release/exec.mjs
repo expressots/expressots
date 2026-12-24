@@ -1,6 +1,7 @@
 /**
  * Start a program with a list of arguments and no shell, so that a path, a
- * name or a version stays one argument, whatever characters it has.
+ * name or a version stays one argument, whatever characters it has. Also: stop
+ * what was started, and write a path for a person who does use a shell.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -69,4 +70,48 @@ function findOnPath(program, searchPath, node) {
 export function exec(program, args, options) {
   const [file, ...first] = programFile(program);
   return execFileSync(file, [...first, ...args], options);
+}
+
+/**
+ * Stop a process that was spawned with `detached`, and all it started. Returns
+ * why it could not be stopped, or undefined.
+ */
+export function stopTree(
+  child,
+  { platform = process.platform, run = exec } = {},
+) {
+  if (platform !== "win32") {
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      // Already gone.
+    }
+    return undefined;
+  }
+  // Windows gives the id of a process that ended to another one.
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null)
+    return undefined;
+  try {
+    run("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+    return undefined;
+  } catch (error) {
+    // 128: there is no such process, it ended just now.
+    if (error.status === 128) return undefined;
+    return `${error.stderr ?? ""}`.trim().replace(/\s+/g, " ") || error.message;
+  }
+}
+
+/**
+ * A path as one word of a command that a person copies: for sh, bash and zsh,
+ * and on Windows for PowerShell. A `*` has to stay outside of the quotes.
+ */
+export function quotePath(file, platform = process.platform) {
+  const quoted =
+    platform === "win32"
+      ? file.replace(/[$`]/g, "`$&")
+      : file.replace(/[$`"\\]/g, "\\$&");
+  return `"${quoted}"`;
 }
