@@ -57,7 +57,7 @@ const CASES: Array<[string, string, Array<string>]> = [
 		`@provide(G) class G implements IGuard { async canActivate(context: GuardContext) { return GuardResult.deny(new AppError("no", 403)); } }`, "@UseGuards(G)"), ["blocked express-guard", "changed guard-status"]],
 	["a guard on the principal and the path", route(`@Get("/:id") a(@param("id") id: string) { return { id }; }`,
 		`@Guard({ priority: 5 }) @provide(G) class G implements IGuard { priority = 5; async canActivate(context: GuardContext) { if (context.route.params.id === "x") return GuardResult.deny(); return context.principal.isInRole("a"); } }`, "@UseGuards(G)"), ["changed guard-status"]],
-	["a guard that asks isAuthenticated()", route(`@Get("/") a() { return { a: 1 }; }`,
+	["a guard that asks isAuthenticated(), and no provider that says what it asks", route(`@Get("/") a() { return { a: 1 }; }`,
 		`@provide(G) class G implements IGuard { async canActivate({ principal }: GuardContext) { return principal.isAuthenticated(); } }`, "@RequireAuthentication() @UseGuards(G)"), ["blocked no-v5-form", "changed guard-status"]],
 	["a guard that throws", route(`@Get("/") a() { return { a: 1 }; }`,
 		`@provide(G) class G implements IGuard { async canActivate(context: GuardContext) { if (!context.route.params.id) throw new AppError("no", 423); return true; } }`, "@UseGuards(G)"), ["changed guard-status", "changed guard-status"]],
@@ -257,4 +257,39 @@ it("writes a schema that fits the body's type", () => {
 	).toContain(
 		'z.object({ email: z.string(), age: z.number().optional(), tags: z.array(z.string()), role: z.enum(["a", "b"]), on: z.boolean() })',
 	);
+});
+
+it("lets a guard ask isAuthenticated() where the provider only looks for a caller", () => {
+	const index = CASES.findIndex(([name]) => name.includes("isAuthenticated"));
+	const [, code] = CASES[index];
+	const [blocked, ...others] = findings.filter(
+		({ file, rule }) =>
+			file === `src/cases/case-${index}.ts` && rule === "no-v5-form",
+	);
+	expect(others).toEqual([]);
+	expect(blocked.message).toContain("does not find the AuthProvider");
+
+	const found = run(
+		project({
+			"src/app.ts": appWith("[CASE]", {
+				before: `import { CASE } from "./cases/case";\nimport { Callers } from "./callers";`,
+				configure:
+					"setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, Callers);",
+			}),
+			"src/callers.ts": `import { provide } from "@expressots/core";
+import { type Authenticator, provideSingleton } from "@expressots/core/next";
+@provide(Callers) export class Callers { async getUser(req: any): Promise<any> { return { details: { id: req.id }, isAuthenticated: async () => Boolean(req.id), isInRole: async () => false, isResourceOwner: async () => false }; } }
+@provideSingleton() export class Known implements Authenticator { authenticate() { return undefined; } }
+`,
+			"src/cases/case.ts": `import { controller, Get } from "@expressots/adapter-express";
+import { CreateModule, provide, RequireAuthentication, UseGuards, type GuardContext, type IGuard } from "@expressots/core";
+${code}
+`,
+		}),
+	).findings;
+	expect(rules(found)).toEqual([
+		"changed auth-provider",
+		"changed legacy-decorators",
+		"changed guard-status",
+	]);
 });
