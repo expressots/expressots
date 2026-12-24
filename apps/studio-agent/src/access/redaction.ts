@@ -43,7 +43,7 @@ function redactHeader<T>(name: string, value: T): T | string {
   const inText = ADDRESS_HEADERS.has(name.toLowerCase())
     ? redactUrl
     : redactText;
-  return redactFields(value, inText, kind === "ambiguous") as T | string;
+  return redactFields(value, inText, kind) as T | string;
 }
 
 /** Copy of a parsed cookie map with every value replaced. */
@@ -70,21 +70,19 @@ const CREDENTIAL_NAMES: ReadonlySet<string> = new Set([
   "cookie",
   "setcookie",
   "jwt",
-  "privatekey",
   "passwd",
   "pwd",
   "otp",
   "sig",
 ]);
 
-/** Endings that mark a credential whatever precedes them. */
-const CREDENTIAL_SUFFIXES: ReadonlyArray<string> = [
-  "password",
-  "secret",
-  "apikey",
-  "signature",
-  "hmac",
-];
+/**
+ * Endings that mark a credential whatever precedes them, also when a form
+ * asks for it twice (`password2`, `password_confirmation`) or a number names
+ * its method (`X-Hub-Signature-256`).
+ */
+const CREDENTIAL_ENDING =
+  /(?:(?:password|passphrase|passcode|secret|signature|hmac)(?:confirm(?:ation)?|\d+)?|(?:api|private|secret|secretaccess)key)$/;
 
 /**
  * A name that ends in `token` is a credential too, unless this word stands
@@ -129,7 +127,7 @@ function isCredential(name: string): boolean {
   const key = bareKey(name);
   return (
     CREDENTIAL_NAMES.has(key) ||
-    CREDENTIAL_SUFFIXES.some((suffix) => key.endsWith(suffix)) ||
+    CREDENTIAL_ENDING.test(key) ||
     (key.endsWith("token") && !PLAIN_BEFORE_TOKEN.has(wordBeforeToken(name)))
   );
 }
@@ -160,7 +158,7 @@ function looksGenerated(value: string): boolean {
 /** The place of an item in a list: `code[]`, `code[0]`. */
 const LIST_INDEX = /^\d*$/;
 
-type NameKind = "secret" | "ambiguous" | "plain";
+type NameKind = "secret" | "ambiguous" | "tokens" | "plain";
 
 /** Decisions already made: an application's names repeat with every request. */
 const known = new Map<string, NameKind>();
@@ -192,8 +190,20 @@ function judgeName(name: string): NameKind {
       .filter((part) => !LIST_INDEX.test(part));
     if (parts.some(isCredential)) return "secret";
     last = parts.pop() ?? "";
+    // `tokens[access]`: a field of the object that is blanked as a whole.
+    if (parts.some((part) => bareKey(part) === "tokens")) return "secret";
   }
-  return AMBIGUOUS_NAMES.has(bareKey(last)) ? "ambiguous" : "plain";
+  const key = bareKey(last);
+  if (key === "tokens") return "tokens";
+  return AMBIGUOUS_NAMES.has(key) ? "ambiguous" : "plain";
+}
+
+/** Whether the value decides, and it is a credential: `tokens=512` is a count. */
+function isSecretText(kind: NameKind, value: string): boolean {
+  return (
+    (kind === "ambiguous" && looksGenerated(value)) ||
+    (kind === "tokens" && !/^\d+$/.test(value))
+  );
 }
 
 /** Percent-decode the way a server does; a broken encoding never throws. */
@@ -238,9 +248,7 @@ function redactRawValue(name: string, value: string, nested: number): string {
   if (value === "") return value;
   const kind = nameKind(decodeQuery(name));
   if (kind === "secret") return REDACTED;
-  if (kind === "ambiguous" && looksGenerated(decodeQuery(value))) {
-    return REDACTED;
-  }
+  if (isSecretText(kind, decodeQuery(value))) return REDACTED;
   if (nested >= MAX_NESTED_URLS || !/=|%3d/i.test(value)) return value;
   const asIs = redactPairs(value, PAIR_IN_URL, nested + 1);
   if (asIs !== value || !value.includes("%")) return asIs;
@@ -312,25 +320,24 @@ export function redactBody(body: unknown): unknown {
  * one stays, so it is visible that nothing was sent.
  *
  * @param inText - What to do with a string that is not a credential.
- * @param ambiguous - Whether the value's own name is an ambiguous one.
+ * @param kind - How the value's own name is judged.
  */
 function redactFields(
   value: unknown,
   inText: (text: string) => string,
-  ambiguous: boolean = false,
+  kind: NameKind = "plain",
   depth: number = 0,
 ): unknown {
   if (typeof value === "string") {
-    return ambiguous && looksGenerated(value) ? REDACTED : inText(value);
+    return isSecretText(kind, value) ? REDACTED : inText(value);
   }
   if (depth > MAX_DEPTH || value === null || typeof value !== "object") {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) =>
-      redactFields(item, inText, ambiguous, depth + 1),
-    );
+    return value.map((item) => redactFields(item, inText, kind, depth + 1));
   }
+  if (kind === "tokens") return REDACTED;
   const prototype = Object.getPrototypeOf(value) as unknown;
   if (prototype !== Object.prototype && prototype !== null) {
     // An instance, such as a validated DTO: judged as it will be stored.
@@ -338,18 +345,18 @@ function redactFields(
     const json = JSON.stringify(value) as string | undefined;
     return json === undefined
       ? undefined
-      : redactFields(JSON.parse(json), inText, ambiguous, depth);
+      : redactFields(JSON.parse(json), inText, kind, depth);
   }
   return Object.fromEntries(
     Object.entries(value).map(([name, item]: [string, unknown]) => {
       if (item === "" || item === null || item === undefined) {
         return [name, item];
       }
-      const kind = nameKind(name);
-      if (kind === "secret") return [name, REDACTED];
       // A parser may give a list as an object: `{ "0": … }`.
-      const same = kind === "ambiguous" || (ambiguous && LIST_INDEX.test(name));
-      return [name, redactFields(item, inText, same, depth + 1)];
+      const own =
+        kind !== "plain" && LIST_INDEX.test(name) ? kind : nameKind(name);
+      if (own === "secret") return [name, REDACTED];
+      return [name, redactFields(item, inText, own, depth + 1)];
     }),
   );
 }

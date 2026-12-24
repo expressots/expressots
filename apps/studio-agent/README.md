@@ -168,13 +168,15 @@ it only accepts local connections by default.
   decides, by one rule for headers, JSON bodies, queries and forms, whatever its
   case and separators:
 
-  | Names                                                                                                     | Value                                                                                |
-  | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-  | `authorization`, `cookie`, `jwt`, `private_key`, `passwd`, `pwd`, `otp`, `sig`                            | blanked                                                                              |
-  | ending in `password`, `secret`, `api_key`, `signature`, `hmac` or `token` (`inviteToken`, `X-CSRF-Token`) | blanked                                                                              |
-  | a token for pages or sync: `pageToken`, `next_token`, `cursorToken`, `continuationToken`, `syncToken`     | kept                                                                                 |
-  | amounts: `max_tokens`, `totalTokens`, `tokenCount`, `costPerToken`                                        | kept                                                                                 |
-  | `code`, `state`, `key`, `ticket`                                                                          | blanked when it looks generated: 16 characters or more without a space, with a digit |
+  | Names                                                                                                                                        | Value                                                                                |
+  | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+  | `authorization`, `cookie`, `jwt`, `passwd`, `pwd`, `otp`, `sig`                                                                              | blanked                                                                              |
+  | ending in `password`, `passphrase`, `passcode`, `secret`, `signature` or `hmac`, also with a number or `confirmation` after it (`password2`) | blanked                                                                              |
+  | ending in `token` (`inviteToken`, `X-CSRF-Token`), `api_key`, `private_key`, `secret_key` or `secret_access_key`                             | blanked                                                                              |
+  | `tokens`                                                                                                                                     | blanked as a whole, a number is kept                                                 |
+  | a token for pages or sync: `pageToken`, `next_token`, `cursorToken`, `continuationToken`, `syncToken`                                        | kept                                                                                 |
+  | amounts: `max_tokens`, `totalTokens`, `tokenCount`, `costPerToken`                                                                           | kept                                                                                 |
+  | `code`, `state`, `key`, `ticket`                                                                                                             | blanked when it looks generated: 16 characters or more without a space, with a digit |
   - **Queries.** The name stays, and so does an empty value. The rule applies to
     the recorded address and query, and to any address in a header (`Referer`,
     `Location`), in a string of a body (the `instance` of an error) and in a

@@ -162,6 +162,16 @@ describe("RequestRecorder.redactStoredCredentials", () => {
   it.each([
     ["stored", () => undefined],
     ["deleted since", (id: string) => recorder.deleteExchange(id)],
+    [
+      "deleted since the previous rules",
+      (id: string) => {
+        recorder.deleteExchange(id);
+        const { db } = recorder as unknown as {
+          db: { exec(sql: string): void };
+        };
+        db.exec("PRAGMA user_version = 1");
+      },
+    ],
   ])("leaves no trace of credentials %s in the database files", (_, then) => {
     if (!recorder.isAvailable()) return;
     then(recordUnredacted());

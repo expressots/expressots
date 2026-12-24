@@ -114,17 +114,22 @@ describe("redactBody", () => {
 
 /*
  * The rule, name by name. "generated" is blanked only when the value looks
- * generated.
+ * generated, "no count" unless it is a number.
  */
 const NAMES: ReadonlyArray<
-  ["blanked" | "readable" | "generated", ReadonlyArray<string>]
+  ["blanked" | "readable" | "generated" | "no count", ReadonlyArray<string>]
 > = [
   ["blanked", ["Authorization", "Proxy-Authorization"]],
   ["blanked", ["Cookie", "Set-Cookie", "jwt", "private_key", "passwd", "pwd"]],
   ["blanked", ["password", "newPassword", "current_password"]],
+  ["blanked", ["password_confirmation", "passwordConfirm"]],
+  ["blanked", ["confirm_password", "password1", "password2", "newPassword2"]],
+  ["blanked", ["passphrase", "passcode"]],
   ["blanked", ["client_secret", "webhookSecret"]],
+  ["blanked", ["secretKey", "secret_access_key", "ssh_private_key"]],
   ["blanked", ["apiKey", "X-API-Key", "maps_api_key"]],
   ["blanked", ["sig", "signature", "X-Amz-Signature", "hmac", "body_hmac"]],
+  ["blanked", ["X-Hub-Signature-256"]],
   ["blanked", ["otp", "OTP"]],
   ["blanked", ["token", "access_token", "accessToken", "Refresh-Token"]],
   ["blanked", ["inviteToken", "verification_token", "deviceToken"]],
@@ -134,6 +139,7 @@ const NAMES: ReadonlyArray<
   ["blanked", ["developerToken", "developer-token", "asyncToken"]],
   ["blanked", ["nextRefreshToken", "syncAuthToken", "pageAccessToken"]],
   ["blanked", ["user[password]", "token[]", "auth.token", "amp;token"]],
+  ["blanked", ["tokens[access]", "auth.tokens.refresh"]],
 
   ["readable", ["pageToken", "page_token", "nextPageToken", "nextpagetoken"]],
   ["readable", ["next_token", "NextToken", "prevPageToken", "previousToken"]],
@@ -146,9 +152,13 @@ const NAMES: ReadonlyArray<
   ["readable", ["token_type", "tokenizer", "passwordHint", "otpLength"]],
   ["readable", ["email", "keyboard", "stateId", "postcode", "ticketId"]],
   ["readable", ["ticket[title]", "state.name"]],
+  ["readable", ["passwordResetRequired", "password_updated_at"]],
+  ["readable", ["passwordStrength", "secretary", "signatureCount"]],
+  ["readable", ["public_key"]],
 
   ["generated", ["code", "state", "key", "ticket"]],
   ["generated", ["code[]", "ticket[0]", "oauth.state"]],
+  ["no count", ["tokens", "tokens[]", "auth[tokens]"]],
 ];
 
 describe("the names of credentials", () => {
@@ -158,17 +168,13 @@ describe("the names of credentials", () => {
   const generated = "ST-1856339-aA5Yuvrxzpv8Tau1cYQ7";
 
   it.each(decisions)("%s: %s", (name, decision) => {
-    const kind = { blanked: "secret", readable: "plain" } as const;
-    expect(nameKind(name)).toBe(
-      decision === "generated" ? "ambiguous" : kind[decision],
-    );
-
-    // The same in all four places, for a word and for a generated value.
+    // The same in all four places, for a word, a generated value, a number.
     const type = { "content-type": "application/x-www-form-urlencoded" };
-    for (const value of ["abc", generated]) {
+    for (const value of ["abc", generated, "512"]) {
       const kept =
         decision === "blanked" ||
-        (decision === "generated" && value === generated)
+        (decision === "generated" && value === generated) ||
+        (decision === "no count" && value !== "512")
           ? REDACTED
           : value;
       expect(redactHeaders({ [name]: value })).toEqual({ [name]: kept });
@@ -187,6 +193,23 @@ describe("the names of credentials", () => {
     });
   });
 
+  it("blanks `tokens` as a whole, but for a count", () => {
+    const pair = { access: "abc", refresh: "def" };
+    expect(
+      redactBody([
+        { tokens: pair },
+        { tokens: "abc" },
+        { tokens: ["abc", pair] },
+        { tokens: 512 },
+      ]),
+    ).toEqual([
+      { tokens: REDACTED },
+      { tokens: REDACTED },
+      { tokens: [REDACTED, REDACTED] },
+      { tokens: 512 },
+    ]);
+  });
+
   it("keeps the text and the fields of a ticket", () => {
     const body = {
       ticket: { id: "7d1c2f0e-1111", title: "Printer on floor 3 is broken" },
@@ -198,10 +221,21 @@ describe("the names of credentials", () => {
   });
 
   it("takes linear time on a long name", () => {
-    for (const piece of ["a", "A", "aA", "_", "[", "a.", "0", " "]) {
+    for (const piece of [
+      "a",
+      "A",
+      "aA",
+      "_",
+      "[",
+      "a.",
+      "0",
+      " ",
+      "password1",
+    ]) {
       const start = performance.now();
       nameKind(`${piece.repeat(300_000)}token`);
       nameKind(`${piece.repeat(300_000)}x`);
+      nameKind(`password${piece.repeat(300_000)}x`);
       // Quadratic time would take minutes.
       expect(performance.now() - start).toBeLessThan(5000);
     }
