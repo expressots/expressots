@@ -880,6 +880,7 @@ describe("Custom Matchers", () => {
 // ============================================================================
 
 import { loadTest, benchmark, stressTest } from "./load-test";
+import { closeInProcess, openInProcess } from "./in-process";
 
 describe("Load Test Utilities", () => {
   describe("benchmark", () => {
@@ -921,6 +922,112 @@ describe("Load Test Utilities", () => {
 
       // Default iterations is 1000
       expect(callCount.value).toBe(1000);
+    });
+  });
+
+  describe("loadTest and stressTest on a process that pauses", () => {
+    let baseUrl: string;
+    let requests: number;
+    let status: number;
+    let log: jest.SpyInstance;
+
+    beforeEach(() => {
+      requests = 0;
+      status = 200;
+      baseUrl = openInProcess(() => {
+        requests++;
+        return new Response(null, { status });
+      });
+      log = jest.spyOn(console, "log").mockImplementation(() => undefined);
+      // The process pauses for 60 ms before every look at the clock.
+      let now = 0;
+      jest.spyOn(Date, "now").mockImplementation(() => (now += 60));
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      closeInProcess(baseUrl);
+    });
+
+    const run = (
+      options: Partial<Parameters<typeof loadTest>[1]> = {},
+    ): ReturnType<typeof loadTest> =>
+      loadTest(baseUrl, {
+        endpoint: "/",
+        concurrent: 5,
+        duration: "50ms",
+        warmupRequests: 0,
+        ...options,
+      });
+
+    it("sends one request per worker when the pause outlasts the duration", async () => {
+      const results = await run();
+      expect(results.totalRequests).toBe(5);
+      expect(requests).toBe(5);
+      expect(results.errorRate).toBe(0);
+    });
+
+    it("reports a failing endpoint in spite of the pause", async () => {
+      status = 500;
+      const results = await run({ assertions: { maxErrorRate: 0 } });
+      expect(results.errorRate).toBe(1);
+      expect(results.assertionsPassed).toBe(false);
+    });
+
+    it("sends nothing from a worker whose ramp-up delay ends after the duration", async () => {
+      // The delays are 0, 1, 2 and 3 ms: two of them end within 2 ms.
+      const results = await run({
+        concurrent: 4,
+        duration: "2ms",
+        rampUp: "4ms",
+      });
+      expect(results.totalRequests).toBe(2);
+    });
+
+    it("sends one request from the first worker when the duration is 0", async () => {
+      jest.spyOn(Date, "now").mockReturnValue(0);
+      const results = await run({ duration: "0s" });
+      expect(results.totalRequests).toBe(1);
+      expect(results.throughput).toBe(1000);
+    });
+
+    it.each([0, -1, 0.5, NaN])(
+      "refuses concurrent: %p, which would send nothing",
+      async (concurrent) => {
+        await expect(run({ concurrent, warmupRequests: 1 })).rejects.toThrow(
+          `loadTest() needs at least 1 concurrent worker, got ${concurrent}. Set \`concurrent\` to 1 or more.`,
+        );
+        expect(requests).toBe(0);
+        expect(log).not.toHaveBeenCalled();
+      },
+    );
+
+    it("finds the breaking point of a failing endpoint in stressTest()", async () => {
+      status = 500;
+      const result = await stressTest(baseUrl, {
+        endpoint: "/",
+        startConcurrent: 1,
+        stepSize: 1,
+        maxConcurrent: 3,
+        stepDuration: "50ms",
+      });
+      expect(result.maxConcurrent).toBe(0);
+      expect(result.breakingPoint).toBe(1);
+      expect(result.results).toHaveLength(1);
+      expect(result.results[0].metrics.errorRate).toBe(1);
+    });
+
+    it("starts stressTest() at the first step that sends requests", async () => {
+      const result = await stressTest(baseUrl, {
+        endpoint: "/",
+        startConcurrent: 0,
+        stepSize: 2,
+        maxConcurrent: 4,
+        stepDuration: "50ms",
+        thresholds: { maxErrorRate: 0 },
+      });
+      expect(result.results.map((step) => step.concurrent)).toEqual([2, 4]);
+      expect(result.maxConcurrent).toBe(4);
     });
   });
 });

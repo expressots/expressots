@@ -248,11 +248,14 @@ async function executeRequest(
  * @audience application-developers
  * @concept testing
  *
- * Built-in load testing with percentile metrics.
+ * Built-in load testing with percentile metrics. Every worker whose ramp-up
+ * delay ends within the duration sends at least one request, and the first
+ * worker always does, so a result never stands for a run without requests.
  *
  * @param appOrUrl - Test app or base URL
  * @param options - Load test options
  * @returns Load test results with comprehensive metrics
+ * @throws When `concurrent` is below 1: no worker would send a request
  *
  * @example
  * ```typescript
@@ -301,6 +304,13 @@ export async function loadTest(
     onProgress,
     warmupRequests = 10,
   } = options;
+
+  // Negated, so that NaN is refused too.
+  if (!(concurrent >= 1)) {
+    throw new Error(
+      `loadTest() needs at least 1 concurrent worker, got ${concurrent}. Set \`concurrent\` to 1 or more.`,
+    );
+  }
 
   const durationMs = parseDuration(duration);
   const rampUpMs = parseDuration(rampUp);
@@ -362,8 +372,12 @@ export async function loadTest(
       await new Promise((resolve) => setTimeout(resolve, rampUpDelay));
     }
 
+    // Decided by the planned delay, not by the clock: a process that pauses
+    // here must not end the test before its first request.
+    if (workerId > 0 && rampUpDelay >= durationMs) return;
+
     // Run until duration expires
-    while (Date.now() - testStartTime < durationMs) {
+    do {
       const result = await executeRequest(url, method, body, headers, timeout);
       results.push(result);
       completedRequests++;
@@ -377,7 +391,7 @@ export async function loadTest(
         (statusCodes[result.statusCode] || 0) + 1;
 
       updateProgress();
-    }
+    } while (Date.now() - testStartTime < durationMs);
   };
 
   // Start all workers
@@ -410,7 +424,8 @@ export async function loadTest(
   const p95ResponseTime = percentile(sortedTimes, 95);
   const p99ResponseTime = percentile(sortedTimes, 99);
 
-  const throughput = (totalRequests / totalDuration) * 1000; // requests per second
+  // Requests per second. A run can end within the clock's first millisecond.
+  const throughput = (totalRequests / Math.max(totalDuration, 1)) * 1000;
 
   const loadTestResults: LoadTestResults = {
     totalRequests,
@@ -587,12 +602,13 @@ export async function stressTest(
     metrics: Partial<LoadTestResults>;
   }> = [];
 
-  let currentConcurrent = startConcurrent;
+  // A step without workers sends nothing, so it cannot pass or fail.
+  let currentConcurrent = startConcurrent === 0 ? stepSize : startConcurrent;
   let lastPassingConcurrent = 0;
   let breakingPoint = maxConcurrent;
 
   console.log(`\n🔥 Stress Test: Finding breaking point`);
-  console.log(`   Start: ${startConcurrent} concurrent`);
+  console.log(`   Start: ${currentConcurrent} concurrent`);
   console.log(`   Step: +${stepSize} concurrent every ${stepDuration}`);
   console.log(`   Max: ${maxConcurrent} concurrent`);
   console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`);
