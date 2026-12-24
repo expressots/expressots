@@ -3,8 +3,9 @@ import type { ProjectAnalysis } from "../containerize/analyzers/project-analyzer
 import { findRequiredVariables } from "../containerize/analyzers/required-variables";
 import { printWarning } from "../utils/cli-ui";
 import { checkVariables } from "./end-to-end";
+import type { TestStep } from "./project-checks";
 
-/** What the `test` script needs, in a project where it loads the application. */
+/** What a script needs that runs the tests and loads the application. */
 export interface TestJob {
 	/** What is no secret, to write before the command: `PORT=3000 `. */
 	known: string;
@@ -48,13 +49,16 @@ function runsCheck(
 }
 
 /**
- * What the test job of the project in the current folder has to set.
- * `undefined` when its `test` script does not load the application.
+ * What a script of the project in the current folder that runs the tests has to
+ * set. `undefined` when it does not load the application.
  */
-export function findTestJob(analysis?: ProjectAnalysis): TestJob | undefined {
+export function findTestJob(
+	analysis?: ProjectAnalysis,
+	script = "test",
+): TestJob | undefined {
 	if (!fs.existsSync("package.json")) return undefined;
 	const { scripts } = JSON.parse(fs.readFileSync("package.json", "utf-8"));
-	if (!runsCheck(scripts ?? {}, "test")) return undefined;
+	if (!runsCheck(scripts ?? {}, script)) return undefined;
 
 	const { names, unread } = findRequiredVariables();
 	const values: Record<string, string> = {
@@ -101,53 +105,85 @@ export const checkAzureVariables = (
 			`case "$${name}" in ""|\\$\\(*) echo "${name} is not set. Add it to ${where}."; exit 1 ;; esac`,
 	);
 
-/**
- * The step that runs the tests, for the pipelines of `cicd` and of
- * `containerize`. Only this step gets the secrets, not the one that installs
- * packages. Without a `TestJob` it is the command alone.
- */
-export const testStep = {
-	github: (
-		test: TestJob | undefined,
-		run: string,
-		isFirst = true,
-	): string => {
-		const { known = "", variables = [] } = test ?? {};
-		const checks = isFirst ? checkVariables(variables, WHERE.github) : [];
-		return `run: ${command([...checks, known + run], " ".repeat(10))}
-${variables.length > 0 ? `        env:\n${lines(variables, (name) => `          ${name}: \${{ secrets.${name} }}`)}` : ""}`;
-	},
+const PLAIN = "Run tests";
+const WITH_COVERAGE = "Run tests with coverage";
 
-	circleci: (test: TestJob | undefined, run: string): string => {
-		const { known = "", variables = [] } = test ?? {};
-		return `command: ${command(
-			[...checkVariables(variables, WHERE.circleci), known + run],
-			" ".repeat(12),
-		)}`;
-	},
+/** Each run of the tests, and the variables that no run before it checked. */
+const eachRun = (tests: Array<TestStep>, cobertura = false) =>
+	tests.map(({ job, coverage, ...step }, index) => {
+		const { known = "", variables = [] } = job ?? {};
+		return {
+			name: coverage ? WITH_COVERAGE : PLAIN,
+			run: known + (cobertura ? step.cobertura : step.run),
+			variables,
+			unchecked: tests.slice(0, index).some((other) => other.job)
+				? []
+				: variables,
+		};
+	});
+
+/**
+ * The steps that run the tests, for the pipelines of `cicd` and of
+ * `containerize`. Only these get the secrets, not the one that installs
+ * packages. Without a `TestJob` a step is the command alone.
+ */
+export const testSteps = {
+	github: (
+		tests: Array<TestStep>,
+		{ plain = PLAIN, blank = "      \n" } = {},
+	): string =>
+		eachRun(tests)
+			.map(
+				({ name, run, variables, unchecked }) =>
+					`      - name: ${name === PLAIN ? plain : name}
+        run: ${command(
+			[...checkVariables(unchecked, WHERE.github), run],
+			" ".repeat(10),
+		)}
+${variables.length > 0 ? `        env:\n${lines(variables, (each) => `          ${each}: \${{ secrets.${each} }}`)}` : ""}`,
+			)
+			.join(blank),
+
+	circleci: (tests: Array<TestStep>): string =>
+		eachRun(tests)
+			.map(
+				({ name, run, unchecked }) => `      - run:
+          name: ${name}
+          command: ${command(
+				[...checkVariables(unchecked, WHERE.circleci), run],
+				" ".repeat(12),
+			)}
+`,
+			)
+			.join(""),
 
 	/** Items of a `script:` list. */
-	list: (
-		platform: "gitlab" | "bitbucket",
-		test: TestJob | undefined,
-		run: string,
-	): string => {
-		const { known = "", variables = [] } = test ?? {};
-		return [
-			...checkVariables(variables, WHERE[platform]),
-			known + run,
-		].join(platform === "gitlab" ? "\n    - " : "\n          - ");
-	},
+	list: (platform: "gitlab" | "bitbucket", tests: Array<TestStep>): string =>
+		eachRun(tests, platform === "gitlab")
+			.flatMap(({ run, unchecked }) => [
+				...checkVariables(unchecked, WHERE[platform]),
+				run,
+			])
+			.join(platform === "gitlab" ? "\n    - " : "\n          - "),
 
-	azure: (test: TestJob | undefined, run: string): string => {
-		const { known = "", variables = [] } = test ?? {};
-		const checks = checkAzureVariables(variables, WHERE.azure);
-		// A script goes on after a command that fails.
-		if (checks.length > 0) checks.unshift("set -e");
-		return `script: ${command([...checks, known + run], " ".repeat(14))}
-            displayName: 'Run tests'
-${variables.length > 0 ? `            env:\n${lines(variables, (name) => `              ${name}: $(${name})`)}` : ""}`;
-	},
+	azure: (tests: Array<TestStep>): string =>
+		eachRun(tests, true)
+			.map(({ name, run, variables, unchecked }) => {
+				const checks = checkAzureVariables(unchecked, WHERE.azure);
+				// A script goes on after a command that fails.
+				if (checks.length > 0) checks.unshift("set -e");
+				return `          - script: ${command([...checks, run], " ".repeat(14))}
+            displayName: '${name}'
+${variables.length > 0 ? `            env:\n${lines(variables, (each) => `              ${each}: $(${each})`)}` : ""}`;
+			})
+			.join("          \n"),
+
+	/** Lines of `steps`. */
+	jenkins: (tests: Array<TestStep>): string =>
+		lines(
+			eachRun(tests).map(({ run }) => run),
+			(run) => `                sh '${run}'`,
+		),
 };
 
 /** What a stage of Jenkins needs; one without a value stops, and is named. */
