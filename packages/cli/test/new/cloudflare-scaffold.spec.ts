@@ -200,6 +200,11 @@ describe("Cloudflare target validation", () => {
 		);
 		expect(gitignore).toContain("/worker-configuration.d.ts");
 		expect(gitignore).not.toContain("!.env.example");
+		// Where `test:coverage` writes its reports
+		expect(gitignore).toMatch(/^\/coverage$/m);
+		expect(
+			fs.readFileSync(path.join(projectDir, "eslint.config.mjs"), "utf8"),
+		).toContain('"coverage/**"');
 		const tsconfig = fs.readFileSync(
 			path.join(projectDir, "tsconfig.json"),
 			"utf8",
