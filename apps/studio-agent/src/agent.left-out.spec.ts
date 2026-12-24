@@ -195,9 +195,8 @@ async function application(agent: StudioAgent) {
   app.use("/no-content", (_request, response) => {
     response.status(204).send();
   });
-  app.use("/file", (_request, response) => {
-    response.sendFile(fileURLToPath(import.meta.url));
-  });
+  // Written by the package `send`, as `res.sendFile()` is.
+  app.use("/file", express.static(fileURLToPath(import.meta.url)));
   app.use((_request, response) => void response.json({ ok: true }));
   const server = createServer(app).listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
