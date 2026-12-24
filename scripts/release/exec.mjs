@@ -66,10 +66,37 @@ function findOnPath(program, searchPath, node) {
   );
 }
 
+/**
+ * Node stops a program that writes more than this. Its default is 1 MiB, and
+ * the logs of `pnpm test` have more. Only what is written takes memory.
+ */
+const MAX_OUTPUT = 64 * 2 ** 20;
+
 /** `execFileSync` for a program by name. Throws when the program fails. */
 export function exec(program, args, options) {
   const [file, ...first] = programFile(program);
-  return execFileSync(file, [...first, ...args], options);
+  return execFileSync(file, [...first, ...args], {
+    maxBuffer: MAX_OUTPUT,
+    ...options,
+  });
+}
+
+/**
+ * Why a program has no exit status: Node did not start it, or stopped it
+ * (ENOENT, ENOBUFS, ETIMEDOUT), or a signal ended it. Its output does not say
+ * so. Undefined when the program itself failed.
+ */
+export function stoppedBy(error) {
+  if (error.status != null) return undefined;
+  if (error.code) return `${error.code}: ${error.message}`;
+  return error.signal ? `ended by ${error.signal}` : undefined;
+}
+
+/** For the report: one line that says what failed, and the last lines. */
+export function failure(error) {
+  const output = `${error.stdout ?? ""}${error.stderr ?? ""}`.trim();
+  const lines = (output || error.message).split("\n").slice(-15);
+  return { detail: stoppedBy(error) ?? lines[0], tail: lines.join("\n") };
 }
 
 /**

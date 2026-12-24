@@ -12,7 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { programFile, quotePath, stopTree } from "./exec.mjs";
+import { exec, failure, programFile, quotePath, stopTree } from "./exec.mjs";
 import {
   hasRelease,
   linkTarballs,
@@ -524,6 +524,50 @@ test("Windows: yarn and bun are found on PATH, and start without their .cmd file
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ------------------------------------------------- output of a program
+const node = (script, options) =>
+  exec("node", ["-e", script], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    ...options,
+  });
+const failed = (...args) => {
+  try {
+    node(...args);
+  } catch (error) {
+    return failure(error);
+  }
+  return assert.fail("it did not fail");
+};
+
+test("a program can write more than the 1 MiB that Node collects by default", () => {
+  const size = 3 * 2 ** 20;
+  assert.equal(node(`console.log("x".repeat(${size}))`).length, size + 1);
+});
+
+test("the report says why Node stopped a program, and shows its last lines", () => {
+  const log = "for (let i = 1; i <= 20; i++) console.log('line ' + i);";
+  const full = failed(log, { maxBuffer: 100 });
+  assert.match(full.detail, /^ENOBUFS: /);
+  assert.match(full.tail, /^line \d+$/m);
+
+  const late = failed(`${log} setInterval(() => {}, 1000)`, { timeout: 2000 });
+  assert.match(late.detail, /^ETIMEDOUT: /);
+  assert.match(late.tail, /^line 6\n[^]*\nline 20$/);
+
+  assert.match(failed("", { cwd: "/no/such/folder" }).detail, /^ENOENT: /);
+  assert.equal(
+    failure({ status: null, signal: "SIGKILL", stdout: "a line" }).detail,
+    "ended by SIGKILL",
+  );
+
+  // The program itself failed: its output says why.
+  assert.deepEqual(failed("console.error('no'); process.exitCode = 1"), {
+    detail: "no",
+    tail: "no",
+  });
 });
 
 // ------------------------------------------------- pack:local and try-v5
