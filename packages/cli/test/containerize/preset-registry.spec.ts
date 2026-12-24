@@ -11,7 +11,7 @@ describe("preset-registry", () => {
 	it("returns known presets", () => {
 		const minimal = getPresetConfig("minimal");
 		expect(minimal.name).toBe("Minimal");
-		expect(minimal.baseVariant).toBe("alpine");
+		expect(minimal.nodeOnly).toBe(true);
 	});
 
 	it("falls back to standard for unknown preset names", () => {

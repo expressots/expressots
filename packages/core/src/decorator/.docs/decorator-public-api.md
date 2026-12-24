@@ -8,15 +8,15 @@
 import { provide, provideSingleton, provideTransient } from "@expressots/core";
 
 // Request-scoped (default)
-provide(IService);
+@provide(IService)
 export class MyService {}
 
 // Singleton-scoped
-provideSingleton(IService);
+@provideSingleton(IService)
 export class CacheService {}
 
 // Transient-scoped
-provideTransient(IService);
+@provideTransient(IService)
 export class PrototypeService {}
 ```
 
@@ -27,14 +27,14 @@ export class PrototypeService {}
 ### Level 1: Request Scope (Default)
 
 ```typescript
-provide(IService);
+@provide(IService)
 export class MyService {}
 ```
 
 ### Level 2: Singleton Scope
 
 ```typescript
-provideSingleton(IService);
+@provideSingleton(IService)
 export class CacheService {}
 ```
 
@@ -77,12 +77,12 @@ Provides a request-scoped binding.
 
 - `identifier` - Service identifier (symbol, string, or class)
 
-**Scope:** Request (one instance per HTTP request)
+**Scope:** Request (one instance per lookup in the container)
 
 **Example:**
 
 ```typescript
-provide(IService);
+@provide(IService)
 export class MyService {}
 ```
 
@@ -100,7 +100,7 @@ Provides a singleton-scoped binding.
 **Example:**
 
 ```typescript
-provideSingleton(ICache);
+@provideSingleton(ICache)
 export class CacheService {}
 ```
 
@@ -118,13 +118,13 @@ Provides a transient-scoped binding.
 **Example:**
 
 ```typescript
-provideTransient(IPrototype);
+@provideTransient(IPrototype)
 export class PrototypeService {}
 ```
 
 ### `provideInScope(identifier, scopeName, source?)`
 
-**Deprecated.** One instance for the whole application, shared by all requests and all users. The start names each class registered this way (EXP4013). Use `provideSingleton()`, which is the same without the warning.
+**Deprecated.** One instance for the whole application, shared by all requests and all users. The start names each class registered this way (EXP4013). Use `@provideSingleton()`, which is the same without the warning.
 
 **Parameters:**
 
@@ -133,6 +133,13 @@ export class PrototypeService {}
 - `source` - Optional provider source (default: "user")
 
 **Scope:** Custom (one instance for each scope name)
+
+**Example:**
+
+```typescript
+@provideInScope(ReportService, "reports")
+export class ReportService {}
+```
 
 **Note:** Cannot use built-in scope names ("Singleton", "Request", "Transient"). Use corresponding decorators instead.
 
@@ -165,20 +172,20 @@ export class MyProvider {}
 ### Request Scope (Default)
 
 ```typescript
-provide(IService);
+@provide(IService)
 export class MyService {}
 ```
 
 **Behavior:**
 
-- One instance per HTTP request
+- One instance per lookup in the container: a controller and all it injects share it, a middleware or guard gets its own
 - Stateless and scalable
 - Recommended for most services
 
 ### Singleton Scope
 
 ```typescript
-provideSingleton(IService);
+@provideSingleton(IService)
 export class MyService {}
 ```
 
@@ -191,7 +198,7 @@ export class MyService {}
 ### Transient Scope
 
 ```typescript
-provideTransient(IService);
+@provideTransient(IService)
 export class MyService {}
 ```
 
@@ -202,6 +209,11 @@ export class MyService {}
 - Use sparingly (performance impact)
 
 ### Custom Scope
+
+```typescript
+@provideInScope(ReportService, "reports")
+export class ReportService {}
+```
 
 **Behavior:**
 
@@ -232,7 +244,7 @@ export class TenantPermissions {
 ### 🔐 Scenario: Cache Service
 
 ```typescript
-provideSingleton(ICache);
+@provideSingleton(ICache)
 export class RedisCache {
   // One instance shared across entire application
   // Perfect for connection pools and caches
@@ -242,9 +254,9 @@ export class RedisCache {
 ### 🚀 Scenario: Request-Scoped Service
 
 ```typescript
-provide(IUserService);
+@provide(IUserService)
 export class UserService {
-  // One instance per HTTP request
+  // One instance per lookup in the container
   // Stateless and scalable
 }
 ```
@@ -272,14 +284,14 @@ export class StripeProvider implements IPaymentProvider {
 ### Pattern 1: Request-Scoped Service
 
 ```typescript
-provide(IUserService);
+@provide(IUserService)
 export class UserService {}
 ```
 
 ### Pattern 2: Singleton Cache
 
 ```typescript
-provideSingleton(ICache);
+@provideSingleton(ICache)
 export class RedisCache {}
 ```
 
@@ -318,7 +330,7 @@ export class DatabaseProvider {}
 
 **Solutions**:
 
-1. Ensure decorator is applied: `provide(IService)`
+1. Ensure decorator is applied: `@provide(IService)`
 2. Check service is registered in container: `container.create([module])`
 3. Verify identifier matches injection: `@inject(IService)`
 
@@ -338,9 +350,9 @@ export class DatabaseProvider {}
 
 **Solution**: Use corresponding decorator instead:
 
-- `"Singleton"` → `provideSingleton()`
-- `"Request"` → `provide()`
-- `"Transient"` → `provideTransient()`
+- `"Singleton"` → `@provideSingleton()`
+- `"Request"` → `@provide()`
+- `"Transient"` → `@provideTransient()`
 
 ---
 

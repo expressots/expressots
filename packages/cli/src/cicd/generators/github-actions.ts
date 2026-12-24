@@ -1,11 +1,9 @@
-import fs from "fs";
 import path from "path";
-import chalk from "chalk";
 import {
 	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
-import { loadCICDTemplate, logTemplateSource } from "./template-loader";
+import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export interface GeneratorOptions {
 	projectName: string;
@@ -19,36 +17,22 @@ export interface GeneratorOptions {
 	deployTarget: string;
 	branch: string;
 	port: number;
+	/** Write files that exist again. */
+	force?: boolean;
 }
 
 export async function generateGitHubActions(
 	outputDir: string,
 	options: GeneratorOptions,
-): Promise<void> {
-	const workflowsDir = path.join(outputDir, ".github", "workflows");
-
-	// Create directory if it doesn't exist
-	fs.mkdirSync(workflowsDir, { recursive: true });
-
-	// Try remote template, fall back to embedded
-	const result = await loadCICDTemplate(
-		"github",
-		options.strategy,
-		options,
-		generateWorkflowContentEmbedded,
+): Promise<WrittenFile> {
+	return writeProjectFile(
+		path.join(outputDir, ".github/workflows/ci.yml"),
+		() => generateWorkflowContent(options),
+		{ force: options.force },
 	);
-
-	logTemplateSource("GitHub Actions", result.source);
-
-	const filePath = path.join(workflowsDir, "ci.yml");
-	fs.writeFileSync(filePath, result.content, "utf-8");
-	console.log(chalk.green(`  ✓ Created .github/workflows/ci.yml`));
 }
 
-/**
- * Embedded template generator (fallback when remote templates unavailable)
- */
-function generateWorkflowContentEmbedded(options: GeneratorOptions): string {
+function generateWorkflowContent(options: GeneratorOptions): string {
 	const {
 		projectName,
 		nodeVersion,

@@ -41,9 +41,11 @@ await bootstrap(App); // App extends AppExpress
   dev server. Run it after changing providers, `@inject` or modules. `--json`
   prints one JSON object with the error's code, requester and fix, and
   development warnings under `warnings` (they pass, status 0). No provider's
-  `bootstrap()` runs, so a wrong secret or database passes.
+  `bootstrap()` runs, so a wrong secret or database passes. In a project on v4 and
+  v5 it checks both: `v4` has v4's counts, `error.half` says which half failed.
 - `npx expressots inspect --json`: routes, controllers, providers, middleware,
   modules and who depends on whom, read from source. Needs `@expressots/studio`.
+  On v4 and v5, `v4.routes` has v4's; `answeredBy` names the v5 route that answers first.
 - `npx expressots openapi`: writes `openapi.json`; `--fail-on-drift openapi.json`
   exits 1 when it is out of date. In a v5 project the check writes nothing, and
   the document comes from `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from
@@ -78,7 +80,7 @@ every environment, until fixed or marked as meant.
 | EXP3002 | Validation is on, but class-validator or class-transformer could not be loaded. A request for a class that declares rules is answered with 500, because the rules cannot be applied | Install both packages |
 | EXP3003 | A value in the request broke a rule of its schema | Read `errors` in the response: each entry names the field and the rule, never the value |
 | EXP3004 | A decorator such as `@validatedBody(schema)` names a schema that no registered adapter can apply. class-validator classes, zod schemas and yup schemas work out of the box | Register an adapter for the library: `this.Middleware.addValidation({ adapters: [YourAdapter] })` |
-| EXP4001 | Another process is listening on the application's port. In development the framework stops it and takes the port; anywhere else, and always with `serve()` (v5), the start fails | Stop the process named in the message, or start on another port with `PORT=<n>` |
+| EXP4001 | Another process is listening on the application's port. In development the framework stops it and takes the port; anywhere else, and always with `serve()` (v5), the start fails | Stop the process named in the message, or start on another port: change `PORT` in `.env`, or set it in the shell when no `.env` file has it |
 | EXP4002 | A class decorated with `@controller` is loaded and no module given to `configContainer()` lists it, so the start is refused. An application serves the controllers its modules list. In v5 the application starts, the routes answer 404, and `expressots check` warns | Add it to a module: `CreateModule([XController])`, and give that module to `configContainer()`. In v5: `createModule()` and `createApp()` |
 | EXP4004 | A route or controller declares a guard (`@UseGuards`, `@RequireRoles`, …) and authorization is not set up, so the start is refused | In `configureServices()`, call `setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, YourAuthProvider)` |
 | EXP4005 | CORS is set to allow credentials for any origin (`origin: true` or `"*"` with `credentials: true`), so the start is refused | List the allowed origins: `cors: { origin: ["https://app.example.com"], credentials: true }`, or remove `credentials: true`. In the overrides of a preset, add `rateLimit` too (EXP4010) |
