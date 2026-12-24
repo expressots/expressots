@@ -2,6 +2,7 @@ import { startupWarning } from "../diagnostics/dev-warning.js";
 import { Scope } from "../di/constants/literal_types.js";
 import type { Container } from "../di/inversify.js";
 import { listNames } from "../utils/list-names.js";
+import { CONTROLLER_KEY } from "./check-run.js";
 
 /**
  * Warn, in every environment, that what the application registered with a
@@ -21,6 +22,13 @@ export function warnOfCustomScopes(container: Container): void {
   for (const [identifier, registered] of bindings) {
     for (const { scope, implementationType } of registered) {
       if (builtIn.includes(scope)) continue;
+      // Made anew for each request: its module's scope has no effect on it.
+      if (
+        implementationType &&
+        Reflect.hasMetadata(CONTROLLER_KEY, implementationType)
+      ) {
+        continue;
+      }
       const names = byScope.get(scope) ?? new Set();
       names.add(nameOf(implementationType) ?? nameOf(identifier) ?? "a class");
       byScope.set(scope, names);

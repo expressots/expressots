@@ -40,7 +40,10 @@ class HomeController {
 }
 
 class App extends AppExpress {
-  private readonly container = this.configContainer([CreateModule([HomeController])]);
+  private readonly container = this.configContainer([
+    // The scope of a module has no effect on a controller.
+    CreateModule([HomeController], "tenant"),
+  ]);
   globalConfiguration() {}
   async configureServices() {
     const { APP_PRESET, APP_SECURITY } = process.env;
@@ -169,7 +172,7 @@ describe.each<[string, Record<string, string>]>([
   it("names every class with a custom scope", () => {
     expect(output(run)).toContain("have one instance each, shared by all requests");
     expect(output(run)).toMatch(/Prices and Settings \(scope \\?"tenant\\?"\)/);
-    expect(output(run)).not.toMatch(/PerRequest \(scope/);
+    expect(output(run)).not.toMatch(/PerRequest \(scope|HomeController/);
   });
 
   it("gives two requests the same instance of a class with a custom scope", () => {

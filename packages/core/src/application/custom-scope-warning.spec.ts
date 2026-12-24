@@ -2,10 +2,12 @@
 
 import "reflect-metadata";
 import { setupAuthorization } from "../authorization/setup";
+import { CreateModule } from "../container-module/container-module";
 import { resetDevWarnings } from "../diagnostics/dev-warning";
 import { Container, injectable } from "../di/inversify";
 import { Logger } from "../provider/logger/logger.provider";
 import { ProviderManager } from "../provider/provider-manager";
+import { CONTROLLER_KEY } from "./check-run";
 import { warnOfCustomScopes } from "./custom-scope-warning";
 
 @injectable()
@@ -80,6 +82,23 @@ it("says nothing about the built-in scopes", () => {
   warnOfCustomScopes(container);
 
   expect(warn).not.toHaveBeenCalled();
+});
+
+it("leaves out a controller: requests do not use the binding of its module", () => {
+  @injectable()
+  class SettingsController {}
+  // What @controller() of adapter-express does.
+  Reflect.defineMetadata(CONTROLLER_KEY, { path: "/" }, SettingsController);
+
+  container.load(CreateModule([SettingsController], "tenant"));
+  warnOfCustomScopes(container);
+  expect(warn).not.toHaveBeenCalled();
+
+  container.bind(Settings).toSelf().inScope("tenant");
+  warnOfCustomScopes(container);
+  expect(summaries()).toEqual([
+    'Settings (scope "tenant") has one instance, shared by all requests and all users.',
+  ]);
 });
 
 it("says nothing about what setupAuthorization() registers", () => {
