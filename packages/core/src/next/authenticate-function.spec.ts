@@ -169,7 +169,7 @@ describe("authenticate as a plain function", () => {
     },
   );
 
-  describe("a result without details", () => {
+  describe("a result without details, or an error", () => {
     const CODE = "EXP4016";
     let logged: Array<unknown>;
     beforeEach(() => {
@@ -194,6 +194,17 @@ describe("authenticate as a plain function", () => {
       ["an object of the application's own", new Account()],
       ["a promise of one", Promise.resolve({ id: 1 })],
       ["another library's promise of one", library({ id: 1 })],
+      ["an AppError", new AppError("Suspended", 403)],
+      [
+        "an AppError with details",
+        new AppError("Suspended", 403, { details: { name: "Ada" } }),
+      ],
+      ["an Error", new Error("Suspended")],
+      ["a promise of an AppError", Promise.resolve(new AppError("Suspended"))],
+      [
+        "another library's promise of an AppError",
+        library(new AppError("Suspended", 403)),
+      ],
     ])("%s is refused with a 500 that logs EXP4016", async (_, result) => {
       class ByKey {
         authenticate(): unknown {
@@ -206,14 +217,14 @@ describe("authenticate as a plain function", () => {
         const app = start(authenticate, { environment: "production" });
         const answer = await ask(app, "ada");
         expect(answer.status).toBe(500);
-        expect(await answer.text()).not.toMatch(/details|byKey|Ada/i);
+        expect(await answer.text()).not.toMatch(/details|byKey|Ada|Suspended/i);
         const line = JSON.parse(String(logged[0])) as {
           error: { name: string; message: string };
         };
         expect(logged).toHaveLength(1);
         expect(line.error.name).toBe("FrameworkError");
         expect(line.error.message).toBe(
-          `${authenticate.name} gave an object without details.\n` +
+          `${authenticate.name} gave an Error or no details.\n` +
             "  Why: that is no caller.\n" +
             "  Fix: Return { details, roles }, or undefined for no caller.\n" +
             `  Code: ${CODE}`,

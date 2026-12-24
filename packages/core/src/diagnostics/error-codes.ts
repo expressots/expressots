@@ -227,9 +227,9 @@ export const frameworkErrorCodes = {
       "shutdown: true was given for an application without stop(). As a warning: skipModules or enableLogging was given, which do nothing.",
   },
   EXP4016: {
-    title: "Authenticator gave an object without details",
+    title: "Authenticator gave an error or an object without details",
     summary:
-      "authenticate() returned an object that has no details, so it does not say who is calling, and the request is refused with a 500.",
+      "authenticate() returned an error, or an object that has no details, so it does not say who is calling, and the request is refused with a 500. Throw the error, do not return it.",
     preview: true,
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;

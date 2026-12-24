@@ -839,9 +839,10 @@ export function createApp<Env = unknown>(
         let principal: Principal | undefined;
         if (identity && typeof identity === "object") {
           // One without `details` is a mistake: `{}`, a Response, a bare user.
-          if (!("details" in identity))
+          // So is an error, which has to be thrown: an AppError has `details`.
+          if (!("details" in identity) || identity instanceof Error)
             throw new FrameworkError(
-              `${authenticatorName} gave an object without details.`,
+              `${authenticatorName} gave an Error or no details.`,
               "EXP4016",
               {
                 why: "that is no caller.",

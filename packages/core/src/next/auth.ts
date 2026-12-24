@@ -40,7 +40,8 @@ export interface Authenticator<T = unknown> {
    * `AppError` to answer with it; anything else thrown is a 500, so an
    * outage is never taken for a logged-out caller. A result with a `then` is
    * awaited, whichever library's promise it is; one that is no object, such
-   * as `true`, is no caller. An object without `details` is a 500 (EXP4016).
+   * as `true`, is no caller. An object without `details` is a 500 (EXP4016),
+   * and so is an error that is returned: throw it.
    */
   authenticate(
     request: Request,
