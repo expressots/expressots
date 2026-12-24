@@ -62,11 +62,36 @@ export const saveToScope = <T>(
   if (!isBuiltInScope(binding.scope)) {
     const customScopeStore = globalScopeRegistry.getScopeStore(binding.scope);
     if (!customScopeStore.has(binding.id)) {
-      customScopeStore.set(binding.id, result);
+      const saved = isPromise<T>(result)
+        ? _untilItRejects(customScopeStore, binding.id, result)
+        : result;
+      customScopeStore.set(binding.id, saved);
+      return saved;
     }
   }
 
   return result;
+};
+
+/**
+ * The promise to keep in a custom scope and to hand out, as for a singleton.
+ * When it rejects it leaves the store, so the next request tries again.
+ */
+const _untilItRejects = <T>(
+  store: Map<number, unknown>,
+  id: number,
+  asyncResult: Promise<T>,
+): Promise<T> => {
+  const saved: Promise<T> = Promise.resolve(asyncResult).catch(
+    (ex: unknown) => {
+      // After clearScope() the store can hold another attempt.
+      if (store.get(id) === saved) {
+        store.delete(id);
+      }
+      throw ex;
+    },
+  );
+  return saved;
 };
 
 const _saveToRequestScope = <T>(
