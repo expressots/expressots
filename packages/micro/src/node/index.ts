@@ -31,9 +31,15 @@ import {
 } from "./light.js";
 import { urlReader } from "./light-url.js";
 import { listenError } from "./port-in-use.js";
-import { checkShutdown, finishOnSignal, stoppingOn, type ShutdownOptions } from "./shutdown.js";
+import {
+  checkShutdown,
+  finishOnSignal,
+  startOnSignal,
+  stoppingOn,
+  type ShutdownOptions,
+} from "./shutdown.js";
 import { endQuietly } from "./start-failure.js";
-import { onlyRoutes, startStudio, type StudioOptions } from "./studio.js";
+import { onlyRoutes, startStudio, type StudioOptions, type StudioSession } from "./studio.js";
 
 export { clientAddress } from "../adapter-hooks.js";
 export type { TrustProxy } from "./client-address.js";
@@ -130,6 +136,7 @@ export interface ServeOptions<TEnv = unknown> extends NodeHandlerOptions<TEnv> {
    * On SIGTERM and SIGINT the server stops accepting requests, finishes those
    * in progress and their `waitUntil()` work, for up to 10 seconds, runs the application's `stop()`,
    * stops the v4 application given as `fallback`, and ends the process: with status 1 if anything was cut off or failed.
+   * During the start it stops what has started instead, and opens no port; there a second signal ends the process at once.
    * `{ timeout }` changes how long; `false` leaves signals to you.
    */
   shutdown?: false | ShutdownOptions;
@@ -388,7 +395,8 @@ function standardHandler<TEnv>(
  * ```
  * An application with `start()` is started before the server listens, and
  * one with `stop()` is stopped after it closes, which SIGTERM and SIGINT make
- * it do once it has answered the requests in progress. With `fallback`, an Express
+ * it do once it has answered the requests in progress, and during the start once
+ * that has ended. With `fallback`, an Express
  * application answers what no route matches, on the same port:
  * `serve(app, { port: 3000, fallback: express })`. A v4 application is stopped
  * too, after this one: `fallback: await v4.getRequestListener()`.
@@ -411,6 +419,12 @@ export async function serve<TEnv = unknown>(
   try {
     return await listen(app, options, environment, stopFallback);
   } catch (error) {
+    if (isStopping(options)) {
+      // The signal's handler is stopping what has started, and gives the exit
+      // status. A rejection nobody handles would end the process before that.
+      log(environment, "error", "The server did not start", { error });
+      return new Promise(() => undefined);
+    }
     // The fallback had started already, so whatever failed, it is stopped.
     await stopFallback?.();
     // Elsewhere Node prints it, in colour, when nobody handles it.
@@ -420,6 +434,11 @@ export async function serve<TEnv = unknown>(
     }
     throw error;
   }
+}
+
+/** Whether a signal is ending this process and `serve()` handles it: then no port is opened any more. */
+function isStopping({ shutdown }: Pick<ServeOptions, "shutdown">): boolean {
+  return shutdown !== false && stoppingOn() !== undefined;
 }
 
 async function listen<TEnv>(
@@ -444,8 +463,11 @@ async function listen<TEnv>(
     logCheckRun(environment);
     return createServer();
   }
-  // First, so an application that cannot start opens nothing: no agent, no port.
-  await lifecycle?.start?.();
+  const never = new Promise<never>(() => undefined);
+  if (isStopping(options)) {
+    await stopFallback?.(stoppingOn());
+    return never;
+  }
   const stopApp = async (): Promise<boolean> => {
     try {
       await lifecycle?.stop?.();
@@ -459,7 +481,43 @@ async function listen<TEnv>(
     typeof app === "object" && typeof (app as { describe?: unknown }).describe === "function"
       ? (): unknown => (app as unknown as { describe: () => unknown }).describe()
       : undefined;
-  const studio = await startStudio(routes, options.studio, undefined, describe, environment);
+  let studio: StudioSession | undefined;
+  // Once, whichever comes first: the server closed, or a signal's time is up.
+  let stopped: Promise<boolean> | undefined;
+  let slow = stopFallback
+    ? "The fallback was not stopped: the application's stop()"
+    : "The application's stop()";
+  // The fallback last, as it started first, and also when the application's stop() failed.
+  const stopBoth = async (): Promise<boolean> => {
+    const clean = await stopApp();
+    if (!stopFallback) return clean;
+    slow = "Stopping the fallback";
+    return (await stopFallback(stoppingOn())) && clean;
+  };
+  let listening = false;
+  const production = environmentOf(environment) === "production";
+  const stop = (): Promise<boolean> =>
+    (stopped ??= Promise.all([stopBoth(), studio?.stop().catch(() => undefined)]).then(
+      ([clean]) => {
+        if (production && listening) log(environment, "info", "The server stopped");
+        return clean;
+      },
+    ));
+  const start = async (): Promise<StudioSession | undefined> => {
+    // First, so an application that cannot start opens nothing: no agent, no port.
+    await lifecycle?.start?.();
+    if (isStopping(options)) return undefined;
+    return startStudio(routes, options.studio, undefined, describe, environment);
+  };
+  const { shutdown = {} } = options;
+  const starting = shutdown && startOnSignal(start, shutdown, stop, environment, () => slow);
+  try {
+    studio = await (starting ? starting.started : start());
+  } catch (error) {
+    if (starting) starting.release();
+    throw error;
+  }
+  if (isStopping(options)) return never;
   let handler = typeof app === "function" ? app : app.handler;
   if (studio) {
     // Studio reads a copy of the body before the handler runs, which would
@@ -488,27 +546,11 @@ async function listen<TEnv>(
   const direct = DIRECT.get(handler);
   if (direct) DIRECT.set(served, (request, env) => direct(request, env, context));
   const server = createServer(toNodeHandler(served, options));
-  // Once, whichever comes first: the server closed, or a signal's time is up.
-  let stopped: Promise<boolean> | undefined;
-  let slow = stopFallback
-    ? "The fallback was not stopped: the application's stop()"
-    : "The application's stop()";
-  // The fallback last, as it started first, and also when the application's stop() failed.
-  const stopBoth = async (): Promise<boolean> => {
-    const clean = await stopApp();
-    if (!stopFallback) return clean;
-    slow = "Stopping the fallback";
-    return (await stopFallback(stoppingOn())) && clean;
-  };
-  let listening = false;
-  const production = environmentOf(environment) === "production";
-  const stop = (): Promise<boolean> =>
-    (stopped ??= Promise.all([stopBoth(), studio?.stop().catch(() => undefined)]).then(
-      ([clean]) => {
-        if (production && listening) log(environment, "info", "The server stopped");
-        return clean;
-      },
-    ));
+  // Before the port opens, and before the start's own handling ends: a signal
+  // in between must not find none.
+  const release =
+    shutdown && finishOnSignal(server, shutdown, settled, stop, environment, () => slow);
+  if (starting) starting.release();
   server.once("close", () => void settled().then(stop));
   const port = Number(options.port ?? 3000);
   return new Promise<Server>((resolve, reject) => {
@@ -517,9 +559,6 @@ async function listen<TEnv>(
     });
     server.listen(port, options.hostname, () => {
       server.removeAllListeners("error");
-      if (options.shutdown !== false) {
-        finishOnSignal(server, options.shutdown ?? {}, settled, stop, environment, () => slow);
-      }
       const address = server.address();
       if (studio && address && typeof address === "object") studio.listening(address.port);
       listening = true;
@@ -533,6 +572,7 @@ async function listen<TEnv>(
       resolve(server);
     });
   }).catch(async (error) => {
+    if (release) release();
     await stop(); // listen() throws, and emits nothing, for a port that is none
     throw listenError(error, port, options.hostname);
   });
