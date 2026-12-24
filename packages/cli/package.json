@@ -1,103 +1,103 @@
 {
-  "name": "@expressots/cli",
-  "version": "4.6.0",
-  "description": "Expressots CLI - modern, fast, lightweight nodejs web framework (@cli)",
-  "author": "Richard Zampieri",
-  "license": "MIT",
-  "bugs": {
-    "url": "https://github.com/expressots/expressots/issues"
-  },
-  "bin": {
-    "expressots": "bin/cli.js",
-    "ex": "bin/cli.js"
-  },
-  "engines": {
-    "node": ">=20.19.0"
-  },
-  "funding": {
-    "type": "github",
-    "url": "https://github.com/sponsors/expressots"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/expressots/expressots.git",
-    "directory": "packages/cli"
-  },
-  "homepage": "https://expresso-ts.com",
-  "publishConfig": {
-    "access": "public"
-  },
-  "keywords": [
-    "ExpressoTS",
-    "CLI",
-    "Scaffolding"
-  ],
-  "files": [
-    "README.md",
-    "LICENSE.md",
-    "CHANGELOG.md",
-    "bin/**/*"
-  ],
-  "scripts": {
-    "start:build": "npm run build && npm run start",
-    "start": "node ./bin/cli.js",
-    "start:dev": "tsx ./src/cli.ts",
-    "build": "npm run clean && tsc -p tsconfig.json && npm run cp:templates && node scripts/chmod.js ./bin/cli.js",
-    "cp:templates": "node scripts/cp.js ./src/generate/templates ./bin/generate/",
-    "clean": "node scripts/rm.js bin",
-    "prepublish": "npm run build && npm pack",
-    "prepublishOnly": "node scripts/release/guard-no-file-deps.mjs",
-    "format": "prettier --write \"./src/**/*.ts\" --cache",
-    "lint": "eslint \"./src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
-    "lint:fix": "eslint \"./src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/",
-    "release:prepare": "node scripts/release/prepare-publish.mjs",
-    "release:restore": "node scripts/release/restore-package-json.mjs",
-    "release:publish": "npm run build && npm run release:prepare && npm publish --tag next --access public && npm run release:restore",
-    "test": "jest",
-    "coverage": "jest --coverage",
-    "test:watch": "jest --watch"
-  },
-  "dependencies": {
-    "@expressots/shared": "workspace:*",
-    "chalk": "4.1.2",
-    "cli-progress": "3.12.0",
-    "cross-spawn": "7.1.2",
-    "degit": "2.8.6",
-    "glob": "14.0.7",
-    "inquirer": "^8.2.7",
-    "mustache": "4.2.0",
-    "ora": "5.4.1",
-    "ts-node": "10.9.2",
-    "yargs": "17.7.2"
-  },
-  "devDependencies": {
-    "@commitlint/cli": "19.2.1",
-    "@commitlint/config-conventional": "19.1.0",
-    "@eslint/js": "10.0.1",
-    "@types/cli-progress": "3.11.6",
-    "@types/cross-spawn": "6.0.6",
-    "@types/degit": "2.8.3",
-    "@types/inquirer": "^8.2.13",
-    "@types/jest": "^30.0.0",
-    "@types/mustache": "4.2.6",
-    "@types/node": "20.19.43",
-    "@types/yargs": "17.0.22",
-    "eslint": "10.17.0",
-    "eslint-config-prettier": "10.2.0",
-    "globals": "17.15.0",
-    "husky": "9.1.7",
-    "jest": "^30.5.2",
-    "lint-staged": "^15.2.10",
-    "prettier": "3.10.3",
-    "ts-jest": "29.4.15",
-    "tsx": "^4.23.16",
-    "typescript": "5.2.2",
-    "typescript-eslint": "8.76.0"
-  },
-  "lint-staged": {
-    "src/**/*.ts": [
-      "eslint --cache --cache-location node_modules/.cache/eslint/ --fix",
-      "prettier --write --cache"
-    ]
-  }
+	"name": "@expressots/cli",
+	"version": "4.6.0",
+	"description": "Expressots CLI - modern, fast, lightweight nodejs web framework (@cli)",
+	"author": "Richard Zampieri",
+	"license": "MIT",
+	"bugs": {
+		"url": "https://github.com/expressots/expressots/issues"
+	},
+	"bin": {
+		"expressots": "bin/cli.js",
+		"ex": "bin/cli.js"
+	},
+	"engines": {
+		"node": ">=20.19.0"
+	},
+	"funding": {
+		"type": "github",
+		"url": "https://github.com/sponsors/expressots"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/expressots/expressots.git",
+		"directory": "packages/cli"
+	},
+	"homepage": "https://expresso-ts.com",
+	"publishConfig": {
+		"access": "public"
+	},
+	"keywords": [
+		"ExpressoTS",
+		"CLI",
+		"Scaffolding"
+	],
+	"files": [
+		"README.md",
+		"LICENSE.md",
+		"CHANGELOG.md",
+		"bin/**/*"
+	],
+	"scripts": {
+		"start:build": "npm run build && npm run start",
+		"start": "node ./bin/cli.js",
+		"start:dev": "tsx ./src/cli.ts",
+		"build": "npm run clean && tsc -p tsconfig.json && npm run cp:templates && node scripts/chmod.js ./bin/cli.js",
+		"cp:templates": "node scripts/cp.js ./src/generate/templates ./bin/generate/",
+		"clean": "node scripts/rm.js bin",
+		"prepublish": "npm run build && npm pack",
+		"prepublishOnly": "node scripts/release/guard-no-file-deps.mjs",
+		"format": "prettier --write \"./src/**/*.ts\" --cache",
+		"lint": "eslint \"./src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
+		"lint:fix": "eslint \"./src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/",
+		"release:prepare": "node scripts/release/prepare-publish.mjs",
+		"release:restore": "node scripts/release/restore-package-json.mjs",
+		"release:publish": "npm run build && npm run release:prepare && npm publish --tag next --access public && npm run release:restore",
+		"test": "jest",
+		"coverage": "jest --coverage",
+		"test:watch": "jest --watch"
+	},
+	"dependencies": {
+		"@expressots/shared": "workspace:*",
+		"chalk": "4.1.2",
+		"cli-progress": "3.12.0",
+		"cross-spawn": "7.1.2",
+		"degit": "2.8.6",
+		"glob": "14.0.7",
+		"inquirer": "^8.2.7",
+		"mustache": "4.2.0",
+		"ora": "5.4.1",
+		"ts-node": "10.9.2",
+		"yargs": "17.7.2"
+	},
+	"devDependencies": {
+		"@commitlint/cli": "19.2.1",
+		"@commitlint/config-conventional": "19.1.0",
+		"@eslint/js": "10.0.1",
+		"@types/cli-progress": "3.11.6",
+		"@types/cross-spawn": "6.0.6",
+		"@types/degit": "2.8.3",
+		"@types/inquirer": "^8.2.13",
+		"@types/jest": "^30.0.0",
+		"@types/mustache": "4.2.6",
+		"@types/node": "20.19.43",
+		"@types/yargs": "17.0.22",
+		"eslint": "10.17.0",
+		"eslint-config-prettier": "10.2.0",
+		"globals": "17.15.0",
+		"husky": "9.1.7",
+		"jest": "^30.5.2",
+		"lint-staged": "^15.2.10",
+		"prettier": "3.10.3",
+		"ts-jest": "29.4.15",
+		"tsx": "^4.23.16",
+		"typescript": "5.2.2",
+		"typescript-eslint": "8.76.0"
+	},
+	"lint-staged": {
+		"src/**/*.ts": [
+			"eslint --cache --cache-location node_modules/.cache/eslint/ --fix",
+			"prettier --write --cache"
+		]
+	}
 }
