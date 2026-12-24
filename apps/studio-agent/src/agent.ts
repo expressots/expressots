@@ -232,6 +232,9 @@ export class StudioAgent {
   private learnsPort = false;
   private srcWatcher: FSWatcher | null = null;
   private rescanTimer: NodeJS.Timeout | null = null;
+  /** The scan that runs, and the one that starts when it has ended. */
+  private scanning: Promise<void> | null = null;
+  private nextScan: Promise<void> | null = null;
   /**
    * Periodic metrics-broadcast timer. Captured so `stop()` can clear it
    * cleanly; `.unref()`'d so it never keeps the Node event loop alive in
@@ -802,9 +805,28 @@ export class StudioAgent {
    * provided) adds runtime-only routes the static scan cannot see.
    * Errors are logged and never thrown; the previous route list is kept.
    *
+   * Only one scan runs at a time. All calls that come in while it runs share
+   * one more scan after it, which reads the files as they are then.
+   *
    * @returns Resolves when the scan and broadcast are complete.
    */
-  async scanRoutes(): Promise<void> {
+  scanRoutes(): Promise<void> {
+    if (this.nextScan) return this.nextScan;
+    if (!this.scanning) {
+      this.scanning = this.scanProject().finally(() => {
+        this.scanning = null;
+      });
+      return this.scanning;
+    }
+    const next = (): Promise<void> | undefined => {
+      this.nextScan = null;
+      return this.released ? undefined : this.scanRoutes();
+    };
+    this.nextScan = this.scanning.then(next, next);
+    return this.nextScan;
+  }
+
+  private async scanProject(): Promise<void> {
     try {
       this.appStructure = await this.scanner.scan();
       this.routes = this.scanner.getRoutes();

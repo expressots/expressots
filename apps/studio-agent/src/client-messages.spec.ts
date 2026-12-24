@@ -124,6 +124,8 @@ class Client {
 
 interface Application {
   process: ChildProcess;
+  /** Of the agent, for a further client. */
+  port: number;
   client: Client;
   events: Array<string>;
   registeredOtherwise: Array<string>;
@@ -305,6 +307,7 @@ async function startApplication(
   await client.ping();
   return {
     process: child,
+    port,
     client,
     ...(await registered),
     output: () => output,
@@ -529,6 +532,22 @@ describe("the messages of a Studio client", () => {
         ).toEqual([expect.objectContaining(unreadable)]);
       }
       expect(await state()).toBe(enabled);
+    }
+  }, 30_000);
+
+  it("answers every client that asks for a scan at the same time", async () => {
+    const { client, port } = await startApplication();
+    const other = await Client.connect(port);
+    for (const each of [client, other]) await each.ping();
+    const seen = [client, other].map((each) => each.messages.length);
+
+    const rescans = Array.from({ length: 18 }, () => []);
+    await Promise.all(
+      [client, other].map((each) => each.sendEach("rescan", rescans)),
+    );
+    for (const [i, each] of [client, other].entries()) {
+      await each.until(({ type }) => type === "structure", seen[i]);
+      expect(await each.ask("routes", "rescan")).not.toHaveLength(0);
     }
   }, 30_000);
 
