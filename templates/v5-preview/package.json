@@ -14,7 +14,7 @@
         "studio": "expressots-studio start",
         "check": "expressots check",
         "inspect": "expressots inspect",
-        "test": "jest"
+        "test": "expressots check && jest"
     },
     "dependencies": {
         "@expressots/core": "4.6.0",

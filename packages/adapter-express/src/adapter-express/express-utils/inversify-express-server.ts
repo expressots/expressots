@@ -25,6 +25,7 @@ import {
   getErrorHints,
   getDefaultSuggestionsConfig,
   formatSuggestions,
+  setProblemJson,
 } from "@expressots/core";
 import type { SuggestionsConfig } from "@expressots/core";
 import type { InterceptorClass, IInterceptor } from "@expressots/core";
@@ -277,6 +278,7 @@ export class InversifyExpressServer {
   public setProblemJson(enabled: boolean): InversifyExpressServer {
     this._problemJson = enabled;
     this._validationService?.setProblemJson(enabled);
+    setProblemJson(this._app, enabled);
     return this;
   }
 
