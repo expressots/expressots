@@ -21,7 +21,8 @@ export const WRANGLER_VERSION = "^4.115.0";
  *
  * The fourth, @vitest/coverage-istanbul, takes VITEST_VERSION itself: each
  * release of it accepts only the vitest of the same version. It is Istanbul,
- * because V8 coverage counts nothing inside workerd: it reports 0 of 0.
+ * because V8 coverage stops inside workerd: No such module
+ * "node:inspector/promises".
  */
 export const VITEST_VERSION = "^4.1.0";
 export const VITEST_POOL_WORKERS_VERSION = "^0.20.1";
@@ -129,7 +130,7 @@ export default defineConfig({
         }),
     ],
     test: {
-        // V8 coverage, the default, counts nothing inside workerd.
+        // V8 coverage, the default, stops: workerd has no node:inspector/promises.
         coverage: { provider: "istanbul", include: ["src/**/*.ts"] },
     },
 });
