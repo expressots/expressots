@@ -50,6 +50,14 @@ describe("llms.txt", () => {
     }
   });
 
+  it("says that EXP1002 can be the argument of another parameter", () => {
+    const row = /^\| EXP1002 .+$/m.exec(readFileSync(llmsPath, "utf8"))?.[0];
+    expect(row).toContain("another one's argument");
+    expect(frameworkErrorCodes.EXP1002.summary).toContain(
+      "the argument of another one",
+    );
+  });
+
   it("names the commands and switches that check and inspect a project", () => {
     const text = readFileSync(llmsPath, "utf8");
     for (const name of [
@@ -80,6 +88,7 @@ describe("AGENTS.md in the application templates", () => {
           new RegExp(`^\\| ${code} +\\| .+ \\| .+ \\|$`, "m"),
         );
       }
+      expect(text).toMatch(/^\| EXP1002 .*another's argument/m);
       expect(text).toContain("npx expressots check");
       expect(text).toContain("npx expressots inspect --json");
     },

@@ -7,6 +7,10 @@ import type { GuardResult } from "../guard.interface.js";
  * A scope is one request's alone: an opaque string, not the request's ID nor a
  * tenant's. When the response of that request closes, answered or abandoned,
  * the framework calls `clearScope()` with it once and does not use it again.
+ *
+ * Implement this interface, do not extend `GuardCache`: the framework takes a
+ * class that extends it for its own cache and calls none of its methods. To
+ * reuse what `GuardCache` does, keep one in a field and pass the calls on.
  */
 export interface IGuardCache {
   /**

@@ -103,26 +103,27 @@ describe("trustProxy as a list", () => {
   });
 
   it.each<[string, TrustProxy, (size: number) => string, string]>([
-    ["all of it trusted", list, (size) => "10.0.0.2,".repeat(size / 9), "10.0.0.2"],
+    // As many proxies as entries. Not a list: matching one costs 10 times the walk, and hides it.
+    ["all of it trusted", 16_128 / 9 + 1, (size) => "10.0.0.2,".repeat(size / 9), "10.0.0.2"],
     ["one endless entry", 1, (size) => "9".repeat(size), "10.0.0.1"],
   ])("takes time in proportion to the header's length: %s", (_, trustProxy, make, expected) => {
-    // The same number of characters, in one header and in four: 1 for a
-    // reader that is linear, 4 for one that is quadratic, on any machine.
-    const [whole, quarter] = [make(16_200), make(4_050)].map((text) => `${text}10.0.0.3`);
+    // The same number of characters, in one header and in 16: at most 1 for a
+    // reader that is linear, up to 16 for one that is quadratic, less what it
+    // spends per entry. The long one just fits in Node's 16 KiB of headers.
+    const [long, short] = [make(16_128), make(1_008)].map((text) => `${text}10.0.0.3`);
     const time = (header: string, times: number): number => {
       const started = performance.now();
       for (let i = 0; i < times; i++) read(trustProxy, "10.0.0.1", header);
       return performance.now() - started;
     };
-    expect(read(trustProxy, "10.0.0.1", whole)).toBe(expected);
+    expect(read(trustProxy, "10.0.0.1", long)).toBe(expected);
     // The best of many short runs, in turn: a busy machine slows some, not all.
-    // It may need more of them; a quadratic reader stays near 4 however many.
-    let [one, four] = [Infinity, Infinity];
-    for (let round = 0; round < 15 || (round < 60 && one / four >= 2); round++) {
-      one = Math.min(one, time(whole, 1));
-      four = Math.min(four, time(quarter, 4));
+    let [one, sixteen] = [Infinity, Infinity];
+    for (let round = 0; round < 15; round++) {
+      one = Math.min(one, time(long, 1));
+      sixteen = Math.min(sixteen, time(short, 16));
     }
-    expect(one / four).toBeLessThan(2);
+    expect(one / sixteen).toBeLessThan(3);
   });
 });
 
