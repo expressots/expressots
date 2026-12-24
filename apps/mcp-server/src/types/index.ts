@@ -13,7 +13,7 @@ export interface GenerateCrudOptions {
 
 /** Middleware options */
 export interface AddMiddlewareOptions {
-  type: "auth" | "cors" | "rate-limit" | "logging" | "validation" | "custom";
+  type: 'auth' | 'cors' | 'rate-limit' | 'logging' | 'validation' | 'custom';
   route?: string;
   options?: Record<string, unknown>;
   name?: string;
@@ -30,7 +30,7 @@ export interface GenerateDtoOptions {
 /** DTO field definition */
 export interface DtoField {
   name: string;
-  type: "string" | "number" | "boolean" | "date" | "array" | "object";
+  type: 'string' | 'number' | 'boolean' | 'date' | 'array' | 'object';
   required?: boolean;
   validation?: FieldValidation;
 }
@@ -49,7 +49,7 @@ export interface FieldValidation {
 /** Test generation options */
 export interface GenerateTestOptions {
   targetFile: string;
-  testType: "unit" | "integration" | "e2e";
+  testType: 'unit' | 'integration' | 'e2e';
   outputDir?: string;
 }
 
@@ -62,7 +62,7 @@ export interface CodeAnalysisResult {
 
 /** Code issue detected */
 export interface CodeIssue {
-  type: "error" | "warning" | "info";
+  type: 'error' | 'warning' | 'info';
   message: string;
   line?: number;
   column?: number;
@@ -71,7 +71,7 @@ export interface CodeIssue {
 
 /** Code improvement suggestion */
 export interface CodeSuggestion {
-  type: "performance" | "security" | "best-practice" | "refactor";
+  type: 'performance' | 'security' | 'best-practice' | 'refactor';
   message: string;
   fix?: string;
   line?: number;
@@ -95,7 +95,7 @@ export interface NextStep {
 export interface GeneratedFile {
   path: string;
   content: string;
-  action: "create" | "modify" | "delete";
+  action: 'create' | 'modify' | 'delete';
 }
 
 /** Project context for AI tools */

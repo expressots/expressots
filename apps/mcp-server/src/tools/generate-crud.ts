@@ -3,62 +3,43 @@
  * Generates controller, use case, DTOs, module and tests for an entity
  */
 
-import type {
-  GenerateCrudOptions,
-  GeneratedCode,
-  GeneratedFile,
-} from "../types/index.js";
-import {
-  TEST_PREFIX,
-  toCamelCase,
-  toKebabCase,
-  toPascalCase,
-} from "./names.js";
+import type { GenerateCrudOptions, GeneratedCode, GeneratedFile } from '../types/index.js';
+import { TEST_PREFIX, toCamelCase, toKebabCase, toPascalCase } from './names.js';
 
 /** Generate CRUD files for an entity */
 export function generateCrud(options: GenerateCrudOptions): GeneratedCode {
   const {
     entity,
-    entityPlural = entity + "s",
+    entityPlural = entity + 's',
     withTests = true,
     basePath = `/${toKebabCase(entityPlural)}`,
-    outputDir = "src",
+    outputDir = 'src',
   } = options;
 
   const pascal = toPascalCase(entity);
   const camel = toCamelCase(entity);
   const kebab = toKebabCase(entity);
-  const route = `/${basePath.split("/").filter(Boolean).join("/")}`;
+  const route = `/${basePath.split('/').filter(Boolean).join('/')}`;
   if (!/^\/[\w\-./:]*$/.test(route)) {
-    throw new Error(
-      `"${basePath}" is not a route path. Write it as "/order-items".`,
-    );
+    throw new Error(`"${basePath}" is not a route path. Write it as "/order-items".`);
   }
 
   const dir = `${outputDir}/useCases/${kebab}`;
   const files: GeneratedFile[] = [
-    { path: `${dir}/${kebab}.dto.ts`, content: dto(pascal), action: "create" },
-    {
-      path: `${dir}/${kebab}.usecase.ts`,
-      content: useCase(pascal, camel, kebab),
-      action: "create",
-    },
+    { path: `${dir}/${kebab}.dto.ts`, content: dto(pascal), action: 'create' },
+    { path: `${dir}/${kebab}.usecase.ts`, content: useCase(pascal, camel, kebab), action: 'create' },
     {
       path: `${dir}/${kebab}.controller.ts`,
       content: controller(pascal, camel, kebab, route),
-      action: "create",
+      action: 'create',
     },
-    {
-      path: `${dir}/${kebab}.module.ts`,
-      content: module(pascal, kebab),
-      action: "create",
-    },
+    { path: `${dir}/${kebab}.module.ts`, content: module(pascal, kebab), action: 'create' },
   ];
   if (withTests) {
     files.push({
       path: `test/${kebab}.controller.spec.ts`,
       content: controllerTest(pascal, route, outputDir),
-      action: "create",
+      action: 'create',
     });
   }
 
@@ -178,12 +159,7 @@ export class ${pascal}UseCase {
 `;
 }
 
-function controller(
-  pascal: string,
-  camel: string,
-  kebab: string,
-  route: string,
-): string {
+function controller(pascal: string, camel: string, kebab: string, route: string): string {
   return `import {
     controller,
     Delete,
@@ -256,11 +232,7 @@ export const ${pascal}Module: ContainerModule = CreateModule([
 `;
 }
 
-function controllerTest(
-  pascal: string,
-  route: string,
-  outputDir: string,
-): string {
+function controllerTest(pascal: string, route: string, outputDir: string): string {
   return `import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { App } from "../${outputDir}/app";
