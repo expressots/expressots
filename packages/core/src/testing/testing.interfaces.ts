@@ -28,31 +28,38 @@ import type { TypedToken } from "../next/tokens.js";
  */
 export interface CreateTestAppOptions {
   /**
-   * Override providers with mocks.
-   * Auto-resolved from container if not specified.
+   * Replace providers with mocks, before the application starts: the real one
+   * is not made, and its `bootstrap()` does not run.
    */
   mockProviders?: Array<MockProviderConfig>;
 
   /**
-   * Environment variables for testing.
-   * Merged with process.env.
+   * Variables set on `process.env` before the application is made; `cleanup()`
+   * puts back what they replaced. `NODE_ENV` is `"test"` whatever is given
+   * here, and stays so after a v4 application's `cleanup()` unless named here.
    */
   env?: Record<string, string>;
 
   /**
-   * Skip specific modules from loading.
-   * Useful for isolating tests.
+   * Has no effect: the application loads all its modules. Setting it logs a
+   * warning (EXP4015).
+   * @deprecated To keep a dependency out of a test, such as a database,
+   * replace its provider with `mockProviders`.
    */
   skipModules?: Array<string>;
 
   /**
-   * Enable request logging during tests.
-   * @default false
+   * Has no effect, neither `true` nor `false`. Setting it logs a warning
+   * (EXP4015).
+   * @deprecated Requests are logged by the application's own middleware: in
+   * v4 `this.Middleware.logger({ disableInTest: false })`, which is silent in
+   * tests without that option, and in v5 `requestLog()`.
    */
   enableLogging?: boolean;
 
   /**
-   * Clean up after the tests, through the test framework's `afterAll`. Jest
+   * Clean up after the tests, through the test framework's `afterAll`. Without
+   * a global `afterAll` it does nothing: call `cleanup()` yourself. Jest
    * takes one only while tests are being defined: inside `beforeAll`, pass
    * `false` and call `cleanup()` in your own `afterAll`. A v5 application is
    * made that way unless you pass `true`.
@@ -63,7 +70,8 @@ export interface CreateTestAppOptions {
   /**
    * Have `cleanup()` run the providers' `shutdown()` and the application's
    * `serverShutdown()` too, and remove its signal handlers. So does a start
-   * that fails. A v5 application's `cleanup()` always does.
+   * that fails. The application needs a `stop()`, which `AppExpress` has since
+   * 4.6.0 (EXP4015). A v5 application's `cleanup()` always does.
    * @default false, and true from 5.0
    */
   shutdown?: boolean;
@@ -85,7 +93,8 @@ export interface TestAppResult {
   app: ITestApp;
 
   /**
-   * The DI container with access to all services.
+   * The DI container with access to all services. For a v5 application, `get()`
+   * and `isBound()` only: `bind()`, `rebind()` and `unbind()` throw (EXP4007).
    */
   container: Container;
 
@@ -117,12 +126,14 @@ export interface TestAppResult {
  */
 export interface ITestApp {
   /**
-   * The underlying Express application.
+   * The HTTP server the application listens with. Throws for a v5 application,
+   * which has none (EXP4007).
    */
   getHttpServer(): unknown;
 
   /**
-   * Close the test server.
+   * Close the test server, as `cleanup()` does. For a v4 application it leaves
+   * the variables of `env` set.
    */
   close(): Promise<void>;
 
@@ -137,7 +148,9 @@ export interface ITestApp {
   isBound<T>(serviceIdentifier: ServiceIdentifier<T> | TypedToken<T>): boolean;
 
   /**
-   * Override a provider with a mock.
+   * Replace a provider with a mock. A singleton that was already made keeps the
+   * provider it was given, so prefer `mockProviders`. Throws for a v5
+   * application (EXP4007).
    */
   overrideProvider<T>(
     serviceIdentifier: ServiceIdentifier<T>,
@@ -157,7 +170,9 @@ export type ServiceIdentifier<T = unknown> =
   (new (...args: Array<any>) => T) | symbol | string;
 
 /**
- * Configuration for mocking a provider.
+ * Configuration for mocking a provider: give one of `useValue`, `useFactory`
+ * and `useClass`. With none, a v4 application keeps the real provider and
+ * says nothing; a v5 one throws (EXP4007).
  */
 export interface MockProviderConfig<T = unknown> {
   /**
@@ -172,12 +187,13 @@ export interface MockProviderConfig<T = unknown> {
   useValue?: Partial<T>;
 
   /**
-   * Factory function to create the mock.
+   * Factory function to create the mock. Called once, without arguments.
    */
   useFactory?: () => T | Partial<T>;
 
   /**
-   * Class to use as the mock implementation.
+   * Class to use as the mock implementation. Made once; for a v4 application
+   * with `new` and no arguments, so nothing is injected into its constructor.
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   useClass?: new (...args: Array<any>) => T;
@@ -205,8 +221,8 @@ export interface MockProviderOptions<T> {
   autoMock?: boolean;
 
   /**
-   * Use jest.fn() or vitest's vi.fn() for auto-mocking.
-   * @default "jest"
+   * Has no effect: `jest.fn()` or `vi.fn()` is used where there is one, and a
+   * mock function of this package elsewhere.
    */
   mockFramework?: "jest" | "vitest";
 }
@@ -243,7 +259,8 @@ export interface MockProviderResult<T, D extends Array<any> = Array<any>> {
   clearAllMocks: () => void;
 
   /**
-   * Verify that all expected mock calls were made.
+   * Log a warning for each mocked method that was never called. It never
+   * throws, so it fails no test: use `expect(mock).toHaveBeenCalled()`.
    */
   verifyAllMocks: () => void;
 }
@@ -407,7 +424,8 @@ export interface FluentRequest {
   auth(token: string, type?: "Bearer" | "Basic"): FluentRequest;
 
   /**
-   * Attach file for upload.
+   * Has no effect: the file is not read and not sent. To test an upload, call
+   * `fetch()` with a `FormData` body on the `baseUrl` of a v4 application.
    */
   attach(field: string, filePath: string): FluentRequest;
 
@@ -422,7 +440,9 @@ export interface FluentRequest {
   accept(contentType: string): FluentRequest;
 
   /**
-   * Set timeout for the request.
+   * Fail if the response has not begun after `ms` milliseconds. Reading its
+   * body is not limited.
+   * @default 30000
    */
   timeout(ms: number): FluentRequest;
 
@@ -434,20 +454,24 @@ export interface FluentRequest {
   expectStatus(status: number): FluentRequest;
 
   /**
-   * Assert response body.
-   * Supports exact match, partial match, or predicate.
+   * Assert response body. An object matches when the body has at least its
+   * properties, at every depth; an array needs the same length; any other value
+   * must be equal. A function must return `true`: one that only calls
+   * `expect()` belongs in `.expect()`.
    */
   expectBody<T>(
     expected: T | Partial<T> | ((body: T) => boolean),
   ): FluentRequest;
 
   /**
-   * Assert response body with JSON path.
+   * Assert one value of the body, by a path such as `users[0].name`. This is
+   * not JSONPath.
    */
   expectBodyPath(path: string, expected: unknown): FluentRequest;
 
   /**
-   * Assert response headers.
+   * Assert response headers. A string must be the whole value: Express sends
+   * `application/json; charset=utf-8`, so use a RegExp or `expectContentType()`.
    */
   expectHeaders(headers: Record<string, string | RegExp>): FluentRequest;
 
@@ -463,12 +487,13 @@ export interface FluentRequest {
   expectTime(options: TimeAssertion): FluentRequest;
 
   /**
-   * Assert content type.
+   * Assert content type: a string must be contained in it.
    */
   expectContentType(type: string | RegExp): FluentRequest;
 
   /**
-   * Custom assertion on the response.
+   * Custom assertion on the response. It fails by throwing: what it returns is
+   * ignored, a promise too.
    */
   expect<T>(assertion: (response: FluentResponse<T>) => void): FluentRequest;
 
@@ -561,7 +586,7 @@ export interface FluentResponse<T = any> {
   text: string;
 
   /**
-   * Response time in milliseconds.
+   * Milliseconds until the response began, without reading its body.
    */
   time: number;
 
@@ -607,12 +632,12 @@ export interface SnapshotOptions {
 
   /**
    * Custom snapshot name.
-   * Defaults to test name + request path.
+   * Defaults to the test's name, the method and the path.
    */
   name?: string;
 
   /**
-   * Snapshot directory.
+   * Snapshot directory, from the working directory of the process.
    * @default "__snapshots__"
    */
   directory?: string;
@@ -681,7 +706,8 @@ export interface SnapshotRequest {
 
   // Snapshot-specific methods
   /**
-   * Assert response matches snapshot.
+   * Assert that the response body matches the snapshot. Without one, it is
+   * written and the assertion passes, in CI too.
    */
   expectSnapshot(options?: SnapshotOptions): Promise<void>;
 
@@ -691,7 +717,7 @@ export interface SnapshotRequest {
   updateSnapshot(options?: Omit<SnapshotOptions, "update">): Promise<void>;
 
   /**
-   * Get current snapshot for comparison.
+   * Read the stored snapshot, or `null` without one. Sends no request.
    */
   getSnapshot(options?: SnapshotOptions): Promise<unknown>;
 }
@@ -759,12 +785,13 @@ export interface LoadTestOptions {
   timeout?: number;
 
   /**
-   * Real-time assertions during load test.
+   * Checked once, after the load test. A failed one does not throw: read
+   * `assertionsPassed`.
    */
   assertions?: LoadTestAssertions;
 
   /**
-   * Callback for progress updates.
+   * Callback for progress updates, at most once a second.
    */
   onProgress?: (progress: LoadTestProgress) => void;
 
@@ -776,7 +803,7 @@ export interface LoadTestOptions {
 }
 
 /**
- * Assertions to apply during load test.
+ * Assertions on the results of a load test.
  */
 export interface LoadTestAssertions {
   /**
@@ -981,13 +1008,14 @@ export interface ResponseTimeDistribution {
  */
 export interface CreateTestDatabaseOptions {
   /**
-   * Database type.
+   * Database type. Only `"in-memory"` exists: the others log a warning and give
+   * the same in-memory store.
    * @default "in-memory"
    */
   type?: "in-memory" | "sqlite" | "postgres" | "mysql";
 
   /**
-   * Connection string (for postgres/mysql).
+   * Has no effect: there is no connection to a database.
    */
   connectionString?: string;
 
@@ -997,14 +1025,12 @@ export interface CreateTestDatabaseOptions {
   fixtures?: Array<DatabaseFixture>;
 
   /**
-   * Auto-migrate schema.
-   * @default true
+   * Has no effect: the in-memory store has no schema.
    */
   autoMigrate?: boolean;
 
   /**
-   * Clean database between tests.
-   * @default true
+   * Has no effect: call `reset()` or `clear()` in `beforeEach`.
    */
   cleanBetweenTests?: boolean;
 }
@@ -1024,7 +1050,7 @@ export interface DatabaseFixture<T = unknown> {
   data: Array<T>;
 
   /**
-   * Factory function to generate data.
+   * Generates more data beside `data`. Called with 10.
    */
   factory?: (count: number) => Array<T>;
 }
@@ -1044,7 +1070,7 @@ export interface ITestDatabase {
   clear(): Promise<void>;
 
   /**
-   * Execute raw query.
+   * Run a small subset of SQL. `UPDATE` changes nothing: use `update()`.
    */
   query<T>(sql: string, params?: Array<unknown>): Promise<Array<T>>;
 
@@ -1088,7 +1114,7 @@ export interface ITestDatabase {
   count(table: string, where?: Record<string, unknown>): Promise<number>;
 
   /**
-   * Close database connection.
+   * Empty the store: there is no connection to close.
    */
   close(): Promise<void>;
 }
@@ -1209,7 +1235,8 @@ export interface MockContext {
   reset(): void;
 
   /**
-   * Update context with new values.
+   * Make a new request and response from the options so far and these: read
+   * them from the context again.
    */
   update(options: Partial<MockContextOptions>): void;
 }
