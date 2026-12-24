@@ -125,6 +125,24 @@ describe("stop() when a hook fails", () => {
   });
 });
 
+describe("stop() from a start hook of getRequestListener()", () => {
+  it("runs the shutdown hooks at once, and does not wait for the start it is part of", async () => {
+    ran = [];
+    providerFails = serverFails = undefined;
+    let took = Infinity;
+    class Leaving extends App {
+      protected async postServerInitialization(): Promise<void> {
+        const from = performance.now();
+        await this.stop();
+        took = performance.now() - from;
+      }
+    }
+    await new Leaving().getRequestListener();
+    expect(ran).toEqual(["shutdown", "serverShutdown"]);
+    expect(took).toBeLessThan(1000);
+  });
+});
+
 describe("the environment of listen()", () => {
   const before = process.env.NODE_ENV;
   afterEach(() => {
@@ -207,7 +225,7 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
       constructor(@inject(Database) database) {}
       @Get("/") list() { return []; }
     }
-    class App extends AppExpress {
+    const appOf = (Base) => class extends Base {
       modules = this.configContainer([CreateModule([OrderController])]);
       configureServices() { note("configureServices"); }
       async serverShutdown(name) {
@@ -215,7 +233,16 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
         note("serverShutdown " + name);
         ${hooks.serverShutdown ?? ""}
       }
-    }
+    };
+    const App = appOf(AppExpress);
+    const anotherCopy = () => {
+      for (const file of Object.keys(require.cache)) {
+        if (/adapter-express.lib/.test(file)) delete require.cache[file];
+      }
+      const copy = require("@expressots/adapter-express").AppExpress;
+      if (copy === AppExpress) throw new Error("It is the same copy.");
+      return copy;
+    };
     @v5Singleton()
     class V5Database {
       bootstrap() { note("v5 bootstrap"); }
@@ -239,7 +266,7 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
       "main.cjs": compileApplication(source, ts.ModuleKind.CommonJS),
       "run.cjs": `const { spawnSync } = require("node:child_process");
         const fs = require("node:fs");
-        const child = spawnSync(process.execPath, ["main.cjs"], { encoding: "utf-8" });
+        const child = spawnSync(process.execPath, ["main.cjs"], { encoding: "utf-8", timeout: 20_000 });
         process.stdout.write(child.stdout + child.stderr);
         const ran = fs.readFileSync("ran.txt", "utf-8").trim().split("\\n");
         fs.writeFileSync("results.json", JSON.stringify({ ran, signal: child.signal }));
@@ -301,12 +328,71 @@ describe("a signal during the start of getRequestListener()", () => {
     expect(status).toBe(0);
   }, 90_000);
 
-  it("runs the hooks once, after the start, when the application calls stop() too", () => {
-    const before = `process.on("SIGTERM", () => void v4.stop("SIGTERM"));`;
-    const { ran, status } = run({ before });
-    expect(ran).toEqual(everything);
-    expect(status).toBe(0);
+  it.each(["on", "once"])(
+    "is left to the application's own handler, added with %s(), which stops and cleans up",
+    (add) => {
+      const before = `process.${add}("SIGTERM", async () => {
+        await v4.stop();
+        await later(300);
+        note("cleaned up");
+        process.exit(7);
+      });`;
+      const { ran, status, stdout } = run({ before });
+      expect(ran).toEqual([
+        "configureServices",
+        "shutdown undefined",
+        "serverShutdown undefined",
+        "bootstrap",
+        "started",
+        "cleaned up",
+      ]);
+      expect(status).toBe(7);
+      expect(stdout).not.toContain("still starting");
+    },
+    90_000,
+  );
+
+  it("is ignored when the application ignores it", () => {
+    const { ran, status } = run({
+      before: `process.on("SIGINT", () => note("ignored"));`,
+      bootstrap: `signal("SIGINT"); await later(100); note("bootstrap");`,
+    });
+    expect(ran).toEqual(["configureServices", "ignored", "bootstrap", "started", "not ended"]);
+    expect(status).toBe(9);
   }, 90_000);
+
+  it("still ends the process by a listener that does so only when it is alone", () => {
+    // What signal-exit does, which many packages bring along.
+    const before = `const last = () => {
+      if (process.listeners("SIGTERM").length > 1) return;
+      process.off("SIGTERM", last);
+      process.kill(process.pid, "SIGTERM");
+    };
+    process.on("SIGTERM", last);`;
+    expect(run({ before }).ran).toEqual(["configureServices"]);
+  }, 90_000);
+
+  it.each([
+    ["", ""],
+    [", also with a copy of the package each", "AnotherApp = appOf(anotherCopy());"],
+  ])(
+    "stops two applications that start together, then ends the process%s",
+    (_, before) => {
+      const { ran, status } = run({
+        before: `let AnotherApp = App; ${before}`,
+        // The second takes longer, for its start and for its hooks.
+        bootstrap: `const nth = (globalThis.nth = (globalThis.nth ?? 0) + 1);
+          if (nth === 2) signal();
+          await later(100 * nth);
+          note("bootstrap");`,
+        start:
+          "await Promise.all([v4.getRequestListener(), new AnotherApp().getRequestListener()])",
+      });
+      expect(ran.sort()).toEqual([...everything, ...everything].sort());
+      expect(status).toBe(0);
+    },
+    90_000,
+  );
 
   it("logs a serverShutdown() that fails, and ends with 1", () => {
     const { ran, status, stdout } = run({ serverShutdown: `throw new Error("stuck");` });
