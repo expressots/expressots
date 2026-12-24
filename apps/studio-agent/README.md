@@ -212,8 +212,9 @@ it only accepts local connections by default.
     the agent takes the port that requests come in on (Express, Bun), else `PORT`.
     While none of them is known, the replay is refused with that reason: on Deno
     without `PORT`, and on Express or Bun after each start, until one request has
-    come in. Set `appPort` when the application listens on two ports, such as HTTP
-    and HTTPS, because the agent takes the port of the last request.
+    come in. When the application listens on two ports, such as HTTP and HTTPS, set
+    `appPort` to the HTTP port: a replay uses `http://`, and without the option it
+    goes to the port of the last request.
   - The body is written again in the recorded type: a form as a form, text as that
     text, JSON as JSON, also with `GET`. A request whose body was not recorded is
     refused, with the reason.
