@@ -1,6 +1,6 @@
 /**
  * Interface for permission service
- * Can be tenant-scoped for multi-tenant applications
+ * One instance serves all tenants: the tenant ID is an argument
  */
 export interface IPermissionService {
   /**

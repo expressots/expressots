@@ -1,4 +1,5 @@
 export { AppContainer } from "./application-container.js";
+export { warnOfCustomScopes } from "./custom-scope-warning.js";
 export { ServerEnvironment } from "./application.types.js";
 export {
   bootstrap,

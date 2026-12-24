@@ -23,12 +23,21 @@ describe("Upload API", () => {
     });
 
     it("GET /api/health returns ok", async () => {
-        const response = await testApp.request.get("/api/health").expectStatus(200).execute();
+        const response = await testApp.request
+            .get("/api/health")
+            .expectStatus(200)
+            .execute();
         expect(response.body).toMatchObject({ status: "ok" });
     });
 
-    it("POST /api/upload/avatar responds when no file is sent", async () => {
-        const response = await testApp.request.post("/api/upload/avatar").expectStatus(201).execute();
-        expect(response.body).toMatchObject({ message: "File uploaded successfully" });
+    it("POST /api/upload/avatar answers 400 when no file is sent", async () => {
+        const response = await testApp.request
+            .post("/api/upload/avatar")
+            .expectStatus(400)
+            .execute();
+        expect(response.body).toMatchObject({
+            title: "Bad Request",
+            detail: "Send a file in the form field `avatar`",
+        });
     });
 });

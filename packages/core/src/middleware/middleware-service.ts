@@ -33,6 +33,10 @@ import {
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
 import { warnOfDroppedSecurity } from "./preset-overrides.js";
+import {
+  warnOfCsrfOption,
+  warnOfMissingPackages,
+} from "./security-warnings.js";
 import { setGlobalUploadConfig } from "./upload-registry.js";
 import type {
   ParseOptions,
@@ -1643,6 +1647,20 @@ export class Middleware implements IMiddleware {
         ? this.getSecurityPreset(config)
         : config || this.getSecurityPreset("standard");
 
+    // First, so that one warning names every package that is missing
+    warnOfMissingPackages(
+      (
+        [
+          ["helmet", secConfig.headers !== false],
+          ["cors", secConfig.cors !== false],
+          ["express-rate-limit", Boolean(secConfig.rateLimit)],
+        ] as const
+      ).flatMap(([name, asked]) =>
+        asked && !isPackageAvailable(name) ? [name] : [],
+      ),
+    );
+    warnOfCsrfOption(secConfig.csrf);
+
     // Helmet/security headers
     if (secConfig.headers !== false) {
       const helmetOpts =
@@ -1985,7 +2003,7 @@ export class Middleware implements IMiddleware {
    *
    * `parse` and `logger` in the overrides are merged into the preset's. Any
    * other category replaces it: a `security` object has to repeat what it
-   * keeps, and EXP4010 warns in development when it does not.
+   * keeps, and EXP4010 warns when it does not.
    */
   public applyPreset(
     preset: string,

@@ -1,7 +1,11 @@
 import { controller, Get } from "@expressots/adapter-express";
+import { inject } from "@expressots/core";
+import { QueueProvider } from "@providers/queue/queue.provider";
 
 @controller("/")
 export class AppController {
+    constructor(@inject(QueueProvider) private readonly queue: QueueProvider) {}
+
     @Get("/")
     welcome() {
         return {
@@ -15,7 +19,7 @@ export class AppController {
     health() {
         return {
             status: "ok",
-            queue: process.env.REDIS_URL ? "redis" : "memory",
+            queue: this.queue.mode,
             uptime: process.uptime(),
         };
     }

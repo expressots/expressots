@@ -1,36 +1,17 @@
 /**
- * Registry for managing custom scope stores in dependency injection.
- *
- * @layer public
- * @audience application-developers
- * @concept scope-management
- * @difficulty advanced
- *
- * @summary Quick Start
- * Manages custom scope stores for multi-tenant or transaction-scoped services.
- * Typically used internally by the framework.
- *
- * @example
- * ```typescript
- * const registry = new ScopeRegistry();
- * const tenantScope = registry.getScopeStore("tenant");
- * tenantScope.set(bindingId, instance);
- * ```
+ * Keeps the instances of classes registered with a custom scope.
  *
  * @layer internal
  * @audience framework-developers
+ * @concept scope-management
  *
- * **Internal Architecture**
+ * There is one store for each scope name, and a store has one instance for
+ * each binding. All requests and all users share it until `clearScope(name)`
+ * is called. A name has no values: `"tenant"` is one store, not one for each
+ * tenant.
  *
- * ScopeRegistry maintains separate stores for each custom scope:
- * - Each scope has its own Map of binding IDs to instances
- * - Instances are cached per scope value
- * - Used by InversifyJS container for custom scope resolution
- *
- * **Use Cases**
- * - Multi-tenant applications (tenant scope)
- * - Transaction management (transaction scope)
- * - Workflow orchestration (workflow scope)
+ * To keep something apart by tenant, pass the tenant's id as an argument to a
+ * service registered with `@provideSingleton()`.
  *
  * @see {@link provideInScope} for registering services with custom scopes
  *
@@ -42,18 +23,8 @@ export class ScopeRegistry {
   /**
    * Get or create a scope store for the given scope name.
    *
-   * @layer public
-   * @audience application-developers
-   *
-   * @param scopeName - The name of the custom scope (e.g., "tenant", "transaction")
-   * @returns The scope store Map for the given scope name
-   *
-   * @example
-   * ```typescript
-   * const registry = new ScopeRegistry();
-   * const tenantScope = registry.getScopeStore("tenant");
-   * // Use tenantScope to store/retrieve instances
-   * ```
+   * @param scopeName - The name of the custom scope
+   * @returns The one store of that name: instances by binding id
    *
    * @public API
    */
@@ -74,7 +45,8 @@ export class ScopeRegistry {
   }
 
   /**
-   * Clear all instances from a specific scope store.
+   * Clear all instances from a specific scope store, for the whole process.
+   * Not at the end of a request: other requests use the same store.
    * @param scopeName - The name of the custom scope to clear
    */
   public clearScope(scopeName: string): void {

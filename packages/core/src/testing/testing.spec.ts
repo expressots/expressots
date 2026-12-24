@@ -123,8 +123,7 @@ describe("Mock Provider", () => {
     }
 
     it("should create service with mocked dependencies", () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { service, mocks } = mockProvider(TestService as any, {
+      const { service, mocks } = mockProvider(TestService, {
         mocks: {
           MockDependency: {
             getValue: jest.fn().mockReturnValue("mocked value"),
@@ -138,8 +137,7 @@ describe("Mock Provider", () => {
     });
 
     it("should provide resetAllMocks function", () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { resetAllMocks } = mockProvider(TestService as any, {
+      const { resetAllMocks } = mockProvider(TestService, {
         autoMock: true,
       });
 
@@ -148,8 +146,7 @@ describe("Mock Provider", () => {
     });
 
     it("should provide clearAllMocks function", () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { clearAllMocks } = mockProvider(TestService as any, {
+      const { clearAllMocks } = mockProvider(TestService, {
         autoMock: true,
       });
 
@@ -158,8 +155,7 @@ describe("Mock Provider", () => {
     });
 
     it("should provide verifyAllMocks function", () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { verifyAllMocks } = mockProvider(TestService as any, {
+      const { verifyAllMocks } = mockProvider(TestService, {
         autoMock: true,
       });
 
@@ -1404,8 +1400,7 @@ describe("Mock Provider Extended Tests", () => {
     }
 
     it("should handle multiple dependencies", () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { service, mocks } = mockProvider(ServiceB as any, {
+      const { service, mocks } = mockProvider(ServiceB, {
         mocks: {
           ServiceA: {
             getValue: jest.fn().mockReturnValue("mocked"),

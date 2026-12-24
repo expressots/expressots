@@ -5,6 +5,7 @@ import { GuardExecutor } from "@expressots/core";
 import { GuardContextFactory } from "./guard-context-factory.js";
 import { AppError } from "@expressots/core";
 import { getRouteInfo } from "./route-info-store.js";
+import { recordedError, thrownError } from "./thrown-error.js";
 
 /**
  * Express middleware that executes guards before route handler
@@ -74,8 +75,7 @@ export class GuardMiddleware {
     } catch (error) {
       // Store error on request for flow tracking
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (req as any).__expressotsFlowError =
-        error instanceof Error ? error : new Error(String(error));
+      (req as any).__expressotsFlowError = recordedError(error);
 
       // End guard step with failure if not already ended
       if (flowTracker?.isEnabled()) {
@@ -87,7 +87,7 @@ export class GuardMiddleware {
           flowTracker.failStep(error instanceof Error ? error : undefined);
         }
       }
-      next(error);
+      next(thrownError(error));
     }
   };
 
