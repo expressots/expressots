@@ -2,28 +2,20 @@ export function getBaseClass(func: NewableFunction): NewableFunction {
   return Object.getPrototypeOf(func.prototype).constructor;
 }
 
-// What the source of a class says about it never changes, and is slow to read.
-const constructorInSource = new WeakMap<NewableFunction, boolean>();
-
 /**
  * False only when it is certain that the class has no constructor of its own.
  *
  * A constructor with parameters shows in `length`. `constructor()` does not,
  * and neither do parameters with a default, so the source of the class
  * decides. A class compiled to an ES5 function says nothing: it counts as one
- * that has a constructor.
+ * that has a constructor. Reading the source is slow: only for a message.
  */
 function mayHaveOwnConstructor(func: NewableFunction): boolean {
   if (func.length > 0) {
     return true;
   }
-  let result = constructorInSource.get(func);
-  if (result === undefined) {
-    const source = Function.prototype.toString.call(func);
-    result = !source.startsWith("class") || source.includes("constructor");
-    constructorInSource.set(func, result);
-  }
-  return result;
+  const source = Function.prototype.toString.call(func);
+  return !source.startsWith("class") || source.includes("constructor");
 }
 
 /**

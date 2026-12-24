@@ -7,8 +7,6 @@ import { Scope, TargetTypeEnum } from "../constants/literal_types.js";
 import * as METADATA_KEY from "../constants/metadata_keys.js";
 import { interfaces } from "../interfaces/interfaces.js";
 import { Metadata } from "../planning/metadata.js";
-import { warnUndecoratedParameter } from "../planning/undecorated_parameter.js";
-import { withQuietRejections } from "../scope/scope.js";
 import { isPromise, isPromiseOrContainsPromise } from "../utils/async.js";
 
 interface InstanceCreationInstruction {
@@ -27,58 +25,13 @@ interface CreateInstanceWithInjectionArg<
   constr: interfaces.Newable<T>;
 }
 
-// The bindings that are being built for an undecorated parameter.
-const undecoratedInProgress = new Set<interfaces.Binding<unknown>>();
-
-/**
- * Build a parameter that was `undefined` until 4.6.0. It stays `undefined`
- * when its class fails or takes a promise, so that what was built without it
- * still is.
- */
-function _resolveUndecorated(
-  request: interfaces.Request,
-  resolveRequest: interfaces.ResolveRequestHandler,
-): unknown {
-  const binding = request.bindings[0];
-  if (binding === undefined) {
-    return undefined;
-  }
-  // A factory can ask the container for the class that is being built.
-  if (undecoratedInProgress.has(binding)) {
-    throw new Error("it needs the class that asks for it");
-  }
-
-  let reason: unknown;
-  undecoratedInProgress.add(binding);
-  try {
-    const injection: unknown = withQuietRejections(() =>
-      resolveRequest(request),
-    );
-    if (!isPromise(injection)) {
-      return injection;
-    }
-    // Nobody waits for it, and a rejection would end the process.
-    injection.then(undefined, () => {});
-    reason = "it is built asynchronously";
-  } catch (error) {
-    reason = error;
-  } finally {
-    undecoratedInProgress.delete(binding);
-  }
-  warnUndecoratedParameter(request, reason ?? "it failed");
-  return undefined;
-}
-
 function _resolveRequests(
   childRequests: Array<interfaces.Request>,
   resolveRequest: interfaces.ResolveRequestHandler,
 ): ResolvedRequests {
   return childRequests.reduce<ResolvedRequests>(
     (resolvedRequests, childRequest) => {
-      const injection =
-        childRequest.target.undecorated === undefined
-          ? resolveRequest(childRequest)
-          : _resolveUndecorated(childRequest, resolveRequest);
+      const injection = resolveRequest(childRequest);
       const targetType = childRequest.target.type;
       if (targetType === TargetTypeEnum.ConstructorArgument) {
         resolvedRequests.constructorInjections.push(injection);

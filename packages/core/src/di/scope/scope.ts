@@ -67,22 +67,6 @@ export const saveToScope = <T>(
   }
 };
 
-let quiet = 0;
-
-/**
- * Run `build`, and do not report the rejection of an async singleton that it
- * makes. For a value that nobody depends on: whoever asks for that singleton
- * next gets a new attempt and its error.
- */
-export const withQuietRejections = <T>(build: () => T): T => {
-  quiet++;
-  try {
-    return build();
-  } finally {
-    quiet--;
-  }
-};
-
 const _saveToRequestScope = <T>(
   requestScope: interfaces.RequestScope,
   binding: interfaces.Binding<T>,
@@ -102,10 +86,7 @@ const _saveToSingletonScope = <T>(
   binding.activated = true;
 
   if (isPromise(result)) {
-    const saved = _saveAsyncResultToSingletonScope(binding, result);
-    if (quiet > 0) {
-      saved.catch(() => {});
-    }
+    void _saveAsyncResultToSingletonScope(binding, result);
   }
 };
 

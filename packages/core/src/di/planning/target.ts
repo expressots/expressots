@@ -15,7 +15,6 @@ class Target implements interfaces.Target {
   public metadata!: Array<Metadata>;
   /** Position of the constructor parameter this target stands for. */
   public index?: number;
-  public undecorated?: interfaces.UndecoratedParameter;
 
   public constructor(
     type: interfaces.TargetType,

@@ -13,17 +13,13 @@ import {
 import { describeRequester } from "./describe_request.js";
 import { Metadata } from "./metadata.js";
 import { Target } from "./target.js";
-import {
-  hasUnmanaged,
-  withUndecoratedParameters,
-} from "./undecorated_parameter.js";
+import { warnUndecoratedParameters } from "./undecorated_parameter.js";
 
 // `request` is the request that `func` is built for. Only an error reads it.
 function getDependencies(
   metadataReader: interfaces.MetadataReader,
   func: NewableFunction,
   request: interfaces.Request,
-  checkBaseClasses: boolean,
 ): Array<interfaces.Target> {
   const constructorName = getFunctionName(func);
   return getTargets(
@@ -33,7 +29,6 @@ function getDependencies(
     false,
     request,
     func,
-    checkBaseClasses,
   );
 }
 
@@ -89,7 +84,6 @@ function getTargets(
   isBaseClass: boolean,
   request: interfaces.Request,
   provider: NewableFunction,
-  checkBaseClasses = false,
 ): Array<interfaces.Target> {
   const metadata = metadataReader.getConstructorMetadata(func);
 
@@ -103,20 +97,38 @@ function getTargets(
 
   // User generated annotations
   const constructorArgsMetadata = metadata.userGeneratedMetadata;
-  const keys = Object.keys(constructorArgsMetadata);
 
-  // A constructor without parameters, or with optional ones, can have more
-  // decorated parameters than its length says.
-  const iterations = Math.max(keys.length, func.length);
+  const keys = Object.keys(constructorArgsMetadata);
+  const hasUserDeclaredUnknownInjections = func.length === 0 && keys.length > 0;
+  const hasOptionalParameters = keys.length > func.length;
+
+  const iterations =
+    hasUserDeclaredUnknownInjections || hasOptionalParameters
+      ? keys.length
+      : func.length;
 
   // Target instances that represent constructor arguments to be injected
-  let constructorTargets = getConstructorArgsAsTargets(
+  const constructorTargets = getConstructorArgsAsTargets(
     isBaseClass,
     constructorName,
     serviceIdentifiers,
     constructorArgsMetadata,
     iterations,
   );
+
+  // Only then can a parameter be left out for an inherited @unmanaged().
+  if (
+    !isBaseClass &&
+    (constructorTargets.length < iterations || hasUserDeclaredUnknownInjections)
+  ) {
+    warnUndecoratedParameters(
+      metadataReader,
+      func,
+      constructorArgsMetadata,
+      constructorTargets.length,
+      request,
+    );
+  }
 
   // Target instances that represent properties to be injected
   const propertyTargets = getClassPropsAsTargets(
@@ -126,29 +138,10 @@ function getTargets(
     request,
   );
 
-  // Throw if a derived class does not implement its constructor explicitly
-  // We do this to prevent errors when a base class (parent) has dependencies
-  // and one of the derived classes (children) has no dependencies
-  if (
-    checkBaseClasses &&
-    constructorTargets.length + propertyTargets.length <
-      getBaseClassDependencyCount(metadataReader, func, request)
-  ) {
-    throw tooFewArgumentsError(metadataReader, func, request);
-  }
+  const targets = [...constructorTargets, ...propertyTargets];
 
-  if (!isBaseClass && hasUnmanaged(keys, constructorArgsMetadata)) {
-    constructorTargets = withUndecoratedParameters(
-      metadataReader,
-      func,
-      constructorArgsMetadata,
-      constructorTargets,
-    );
-  }
-
-  return [...constructorTargets, ...propertyTargets];
+  return targets;
 }
-
 function getConstructorArgsAsTarget(
   index: number,
   isBaseClass: boolean,
@@ -450,4 +443,4 @@ function formatTargetMetadata(targetMetadata: Array<interfaces.Metadata>) {
   };
 }
 
-export { getDependencies };
+export { getDependencies, getBaseClassDependencyCount, tooFewArgumentsError };
