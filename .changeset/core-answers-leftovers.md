@@ -5,3 +5,4 @@
 Every answer of the render features ends, and says what the reader needs. No application has to change.
 
 - `RouteRegistry.register()` takes the method in any case: `get` and `GET` of a path are one route.
+- `StreamingRenderer`: when a page's stream fails after part of it was sent, the connection is closed, so the client sees that the page broke off. When it fails before that, the client gets a well-formed 500.
