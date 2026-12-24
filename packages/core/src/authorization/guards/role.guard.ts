@@ -13,7 +13,7 @@ import { refuse } from "../refuse.js";
  * @controller("/api/admin")
  * export class AdminController {
  *   @Get("/users")
- *   @UseGuards(RoleGuard(["admin"]))
+ *   @UseGuards(RequireRole("admin"))
  *   getUsers() {}
  * }
  * ```
