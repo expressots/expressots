@@ -13,6 +13,7 @@ import { AppError, CreateModule, Logger } from "@expressots/core";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { AppExpress } from "./application-express";
 import { controller, Get } from "./express-utils/decorators";
+import { createMicroAPI } from "./micro-api/application-express-micro";
 import { micro, type MicroApp } from "./micro-api/micro";
 import { awsLambdaAdapter, type LambdaContext } from "./micro-api/serverless/aws-lambda.adapter";
 
@@ -65,6 +66,20 @@ class App extends AppExpress {
 
 function failingMicro(): MicroApp {
   return micro({ showBanner: false }).get("/unexpected", unexpected).get("/planned", planned);
+}
+
+type Configure = (app: ReturnType<ReturnType<typeof createMicroAPI>["build"]>) => void;
+
+/** Start an application of createMicroAPI(), which has no other way to be served. */
+async function serveMicroAPI(configure: Configure = () => undefined): Promise<Server> {
+  const app = createMicroAPI().build();
+  app.Route.get("/unexpected", unexpected);
+  app.Route.get("/planned", planned);
+  configure(app);
+  await app.listen(0);
+  const server = (app as unknown as { getHttpServer(): Server }).getHttpServer();
+  servers.push(server);
+  return server;
 }
 
 const servers: Array<Server> = [];
@@ -132,6 +147,7 @@ describe("a function deployed without NODE_ENV, served by a server of its own", 
       },
     ],
     ["micro(), getApp()", () => serve(failingMicro().getApp())],
+    ["createMicroAPI(), listen()", () => serveMicroAPI()],
     ["AppExpress", async () => serve(await new App().getRequestListener())],
   ];
 
@@ -218,5 +234,51 @@ describe("outside a deployed function, without NODE_ENV", () => {
     const answer = await send(await serve(failingMicro().getApp()), "/unexpected");
 
     expect(answer.json()).toMatchObject({ detail: MESSAGE, stack: expect.any(Array) });
+  });
+});
+
+describe("createMicroAPI(), listen(), with NODE_ENV or outside a deployed function", () => {
+  it("leaves the answer to Express with NODE_ENV=production, as it was", async () => {
+    process.env.NODE_ENV = "production";
+    const server = await serveMicroAPI();
+
+    const answer = await send(server, "/unexpected");
+    expect(answer.status).toBe(500);
+    expect(answer.type).toBe("text/html");
+    expect(answer.text).toContain("<pre>Internal Server Error</pre>");
+
+    const refused = await send(server, "/planned");
+    expect(refused.status).toBe(409);
+    expect(refused.text).toContain("<pre>Conflict</pre>");
+  });
+
+  it.each([undefined, "development"])(
+    "answers with the message and the stack in development: NODE_ENV=%s",
+    async (environment) => {
+      delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+      if (environment) process.env.NODE_ENV = environment;
+
+      const answer = await send(await serveMicroAPI(), "/unexpected");
+
+      expect(answer.status).toBe(500);
+      expect(answer.type).toBe(PROBLEM);
+      expect(answer.json()).toMatchObject({ detail: MESSAGE, stack: expect.any(Array) });
+    },
+  );
+
+  it("leaves the answer to an error handler of the application's own", async () => {
+    const answer = await send(
+      await serveMicroAPI((app) =>
+        app.Middleware.setErrorHandler({
+          errorHandler: (error: Error, _req: Request, res: Response, _next: NextFunction) => {
+            res.status(418).json({ mine: error.message });
+          },
+        }),
+      ),
+      "/unexpected",
+    );
+
+    expect(answer.status).toBe(418);
+    expect(answer.json()).toEqual({ mine: MESSAGE });
   });
 });
