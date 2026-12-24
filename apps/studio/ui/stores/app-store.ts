@@ -63,6 +63,14 @@ import { useSettings } from './settings-store';
 
 const MAX_LOGS = 1000;
 
+/** The exchange with its trace, when the trace has arrived before it. */
+function withTrace(exchange: RecordedExchange, traces: TraceInfo[]): RecordedExchange {
+  const { traceId } = exchange.request;
+  if (exchange.trace || !traceId) return exchange;
+  const trace = traces.find((t) => t.traceId === traceId);
+  return trace ? { ...exchange, trace } : exchange;
+}
+
 interface AppState {
   // Connection
   connected: boolean;
@@ -293,17 +301,25 @@ export const useAppStore = create<AppState>((set) => ({
   addTrace: (trace) =>
     set((state) => ({
       traces: [trace, ...state.traces].slice(0, 100), // Keep last 100 traces
+      exchanges: state.exchanges.some((e) => e.request.traceId === trace.traceId)
+        ? state.exchanges.map((e) =>
+            e.request.traceId === trace.traceId ? { ...e, trace } : e,
+          )
+        : state.exchanges,
     })),
   
   setTraces: (traces) => set({ traces }),
   setMetrics: (metrics) => set({ metrics }),
   setEndpointStats: (endpointStats) => set({ endpointStats }),
   setStructure: (structure) => set({ structure }),
-  setExchanges: (exchanges) => set({ exchanges }),
+  setExchanges: (exchanges) =>
+    set((state) => ({
+      exchanges: exchanges.map((e) => withTrace(e, state.traces)),
+    })),
   
   addExchange: (exchange) =>
     set((state) => ({
-      exchanges: [exchange, ...state.exchanges].slice(0, 100),
+      exchanges: [withTrace(exchange, state.traces), ...state.exchanges].slice(0, 100),
       lastEventAt: Date.now(),
     })),
 

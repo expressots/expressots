@@ -2,7 +2,7 @@
  * Trace detail component showing waterfall chart
  */
 
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { X, Copy, FileCode, Boxes, Download, FileText, ChevronDown, GitBranch } from 'lucide-react';
 import { cn, formatDuration, formatTimestamp, copyToClipboard } from '../lib/utils';
 import { useAppStore } from '../stores/app-store';
@@ -11,6 +11,8 @@ import { ExportMenu } from './ExportMenu';
 import { ErrorInspector } from './ErrorInspector';
 import { TraceLogs } from './TraceLogs';
 import { exportSnapshot } from '../lib/snapshot';
+import { traceWaitLeft } from '../lib/trace-state';
+import type { RecordedExchange } from '../types';
 
 export function TraceDetail() {
   const {
@@ -54,7 +56,7 @@ export function TraceDetail() {
     return null;
   }
 
-  const { request, response, trace } = exchange;
+  const { request, response } = exchange;
 
   return (
     <div className="fixed inset-0 z-50 flex">
@@ -186,7 +188,7 @@ export function TraceDetail() {
 
         {response.statusCode >= 400 && <ErrorInspector exchange={exchange} />}
 
-        <TraceWaterfall trace={trace} />
+        <TraceWaterfall key={exchange.id} exchange={exchange} />
 
         <TraceLogs traceId={exchange.request.traceId || exchange.id} />
 
@@ -343,26 +345,33 @@ function routeMatchScore(routePath: string, requestPath: string): number {
   return score;
 }
 
-interface TraceWaterfallProps {
-  trace?: {
-    traceId: string;
-    startTime: number;
-    endTime: number;
-    duration: number;
-    spans: Array<{
-      spanId: string;
-      name: string;
-      startTime: number;
-      duration: number;
-      status: string;
-    }>;
-  };
-}
+function TraceWaterfall({ exchange }: { exchange: RecordedExchange }) {
+  const { trace } = exchange;
+  const [waiting, setWaiting] = useState(() => traceWaitLeft(exchange, Date.now()) > 0);
 
-function TraceWaterfall({ trace }: TraceWaterfallProps) {
+  // The trace arrives by itself; the timer only ends the waiting message.
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setWaiting(false), traceWaitLeft(exchange, Date.now()));
+    return () => clearTimeout(timer);
+  }, [waiting, exchange]);
+
   if (!trace || trace.spans.length === 0) {
-    return null;
+    return (
+      <div className="p-4 border-b border-white/[0.06]">
+        <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-2">
+          Trace Waterfall
+        </h3>
+        <p className="text-sm text-gray-500" role="status">
+          {waiting
+            ? 'Waiting for the trace. It arrives about a second after the last call of the request ends.'
+            : 'No trace has arrived for this request. Studio gets none when its tracer was not running, or when the application has an OpenTelemetry SDK of its own.'}
+        </p>
+      </div>
+    );
   }
+  // A request can start and end within the clock's resolution.
+  const total = trace.duration || 1;
 
   return (
     <div className="p-4 border-b border-white/[0.06]">
@@ -370,11 +379,11 @@ function TraceWaterfall({ trace }: TraceWaterfallProps) {
         Trace Waterfall
       </h3>
       <div className="space-y-2">
-        {trace.spans
+        {[...trace.spans]
           .sort((a, b) => a.startTime - b.startTime)
           .map((span) => {
-            const relativeStart = ((span.startTime - trace.startTime) / trace.duration) * 100;
-            const width = (span.duration / trace.duration) * 100;
+            const relativeStart = ((span.startTime - trace.startTime) / total) * 100;
+            const width = (span.duration / total) * 100;
 
             return (
               <div key={span.spanId} className="flex items-center gap-2">
