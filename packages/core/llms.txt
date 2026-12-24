@@ -153,8 +153,8 @@ To inject it: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`.
 
 `createApp(modules, { guards: [requireAuth()], authenticate: (request, env) => {
 const user = USERS.get(request.headers.get("x-api-key") ?? ""); return user && {
-details: user, roles: user.roles }; } })`. `undefined` is no caller: 401. Use an
-arrow function. To `inject()` a provider or set a `scheme` other than `Bearer`,
+details: user, roles: user.roles }; } })`. `undefined` is no caller: 401; an object without
+`details` or a returned error is a 500 (EXP4016): throw errors. Use an arrow function. To `inject()` a provider or set a `scheme` other than `Bearer`,
 pass a `@provideSingleton()` class with the same `authenticate` method.
 
 ## v5 preview: uploads and cookies

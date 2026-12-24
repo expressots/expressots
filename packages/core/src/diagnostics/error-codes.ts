@@ -54,7 +54,7 @@ export const frameworkErrorCodes = {
   EXP1007: {
     title: "Guarded route with no authenticator",
     summary:
-      "A route has guards, which need to know who is calling, and createApp() was given no authenticate.",
+      "A route has guards, which need to know who is calling, and createApp() has no authenticate it can use.",
     preview: true,
   },
   EXP1008: {
@@ -225,6 +225,12 @@ export const frameworkErrorCodes = {
     title: "createTestApp() cannot do what an option asks",
     summary:
       "shutdown: true was given for an application without stop(). As a warning: skipModules or enableLogging was given, which do nothing.",
+  },
+  EXP4016: {
+    title: "Authenticator gave an error or an object without details",
+    summary:
+      "authenticate() returned an error, or an object that has no details, so it does not say who is calling, and the request is refused with a 500. Throw the error, do not return it.",
+    preview: true,
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
