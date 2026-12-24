@@ -475,7 +475,7 @@ describe("the life of a v5 test application", () => {
     const test = await createTestApp(
       createApp(createModule([Cache], { name: "Root" })),
     );
-    await expect(test.cleanup()).rejects.toThrow("shutdown() failed in Cache.");
+    await expect(test.cleanup()).rejects.toThrow("shutdown() failed: Cache.");
     expect(log).toEqual(["pool closed"]);
   });
 

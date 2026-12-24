@@ -368,7 +368,7 @@ export function createApp<Env = unknown>(
   options: CreateAppOptions = {},
 ): App<Env> {
   checkNames(options, APP_NAMES, "createApp()");
-  const { environment } = options;
+  const { environment, middleware: outer = [] } = options;
   // Modules in the order their providers are listed: imports first, each once.
   const modules = new Set<ModuleRecord>();
   const visiting = new Set<ModuleRecord>();
@@ -643,7 +643,7 @@ export function createApp<Env = unknown>(
     ...options,
     globalPrefix: options.prefix,
   });
-  if (options.middleware?.length) router.use(...options.middleware);
+  if (outer.length > 0) router.use(...outer);
 
   const known = new Set(container.singletons.values());
   for (const entry of controllers) {
@@ -814,11 +814,12 @@ export function createApp<Env = unknown>(
           return result;
         });
       };
-      const register = router[route.method.toLowerCase() as "get"] as (
-        path: string,
-        ...handlers: Array<unknown>
-      ) => unknown;
-      register(
+      (
+        router[route.method.toLowerCase() as "get"] as (
+          path: string,
+          ...handlers: Array<unknown>
+        ) => unknown
+      )(
         `${entry.prefix}/${route.path}`,
         ...middleware,
         Object.assign(handler, { maxBodySize }),
@@ -829,46 +830,21 @@ export function createApp<Env = unknown>(
   // The life cycle, as v4's IBootstrap and IShutdown: bootstrap() in the
   // order instances were made, which puts every dependency before what
   // needs it; shutdown() in reverse. Only what lives once per application.
-  const runHook = (
-    instance: Partial<Bootstrap & Shutdown> | null,
-    hook: "bootstrap" | "shutdown",
-  ): unknown => typeof instance?.[hook] === "function" && instance[hook]();
-  // What the start has passed, the last first, as stop() goes through it.
-  const finished: Array<[Token, object]> = [];
+  const finished: Array<[Token, Partial<Shutdown> | null]> = [];
   let starting: Promise<void> | undefined;
   let stopping: Promise<void> | undefined;
   let started = false;
   const start = (): Promise<void> =>
     (starting ??= (async (): Promise<void> => {
-      for (const entry of container.singletons as Map<Token, object>) {
-        if (stopping) throw new Error("stop() was called during the start.");
-        await runHook(entry[1], "bootstrap");
-        finished.unshift(entry);
+      for (const entry of container.singletons) {
+        if (stopping) throw new Error("stop() was called.");
+        const instance = entry[1] as Partial<Bootstrap> | null;
+        if (typeof instance?.bootstrap === "function")
+          await instance.bootstrap();
+        // The last first, as stop() goes through them.
+        finished.unshift(entry as [Token, object]);
       }
       started = true;
-    })());
-  const stop = (): Promise<void> =>
-    (stopping ??= (async (): Promise<void> => {
-      // A tick first: a bootstrap() that calls this may run before `starting`
-      // is set.
-      await Promise.resolve();
-      try {
-        await starting;
-      } catch {
-        // The caller of start() has the error.
-      }
-      let failed = "";
-      let cause: unknown;
-      for (const [token, instance] of finished) {
-        try {
-          await runHook(instance, "shutdown");
-        } catch (error) {
-          if (failed) failed += ", ";
-          else cause = error;
-          failed += nameOf(token);
-        }
-      }
-      if (failed) throw new Error(`shutdown() failed in ${failed}.`, { cause });
     })());
 
   // What answers once bootstrap() has failed: the application's middleware,
@@ -894,7 +870,7 @@ export function createApp<Env = unknown>(
                   ? `: ${error instanceof Error ? error.message : String(error)}`
                   : ". The error is in its log.";
               down = micro<Env>({ environment }).use(
-                ...(options.middleware ?? []),
+                ...outer,
                 (_request, ctx) =>
                   problem(
                     undefined,
@@ -933,28 +909,29 @@ export function createApp<Env = unknown>(
           imports: record.imports.map(nameOf),
           source: record.source,
         })),
-        routes: routes.map(({ entry, route, path, guards, interceptors }) => ({
-          method: route.method,
-          path,
-          controller: entry.name,
-          handler: route.name,
-          status: route.options.status ?? 200,
-          validates: PART_NAMES.filter((part) => route.options[part]),
-          scope: perRequest.has(entry) ? "request" : "application",
-          guards: guards.map(nameOf),
-          interceptors: interceptors.map(nameOf),
-          public: route.options.public === true,
-          ...(schemas && {
-            schemas: Object.fromEntries(
-              PART_NAMES.filter((part) => route.options[part]).map((part) => [
-                part,
-                schemas(route.options[part]!),
-              ]),
-            ),
-          }),
-          maxBodySize: route.options.maxBodySize,
-          source: entry.source,
-        })),
+        routes: routes.map(({ entry, route, path, guards, interceptors }) => {
+          const { options: own } = route;
+          const validates = PART_NAMES.filter((part) => own[part]);
+          return {
+            method: route.method,
+            path,
+            controller: entry.name,
+            handler: route.name,
+            status: own.status ?? 200,
+            validates,
+            scope: perRequest.has(entry) ? "request" : "application",
+            guards: guards.map(nameOf),
+            interceptors: interceptors.map(nameOf),
+            public: own.public === true,
+            ...(schemas && {
+              schemas: Object.fromEntries(
+                validates.map((part) => [part, schemas(own[part]!)]),
+              ),
+            }),
+            maxBodySize: own.maxBodySize,
+            source: entry.source,
+          };
+        }),
         providers: [
           ...providers.values(),
           ...container.provided.map((record) => ({
@@ -980,15 +957,36 @@ export function createApp<Env = unknown>(
             module: owner,
           })),
         edges: [...container.edges.values()],
-        ...(options.authenticate && {
-          authenticator: options.authenticate.name,
-        }),
+        authenticator: options.authenticate?.name,
         listeners: [...listenerList],
-        middleware: (options.middleware ?? []).map(nameOf),
+        middleware: outer.map(nameOf),
       };
     },
     start,
-    stop,
+    stop() {
+      return (stopping ??= (async (): Promise<void> => {
+        // Read a tick later: a bootstrap() that calls this may run before
+        // `starting` is set. Who called start() has its error.
+        await Promise.resolve()
+          .then(() => starting)
+          .catch(() => {});
+        const failed: Array<string> = [];
+        let cause: unknown;
+        for (const [token, instance] of finished) {
+          try {
+            if (typeof instance?.shutdown === "function")
+              await instance.shutdown();
+          } catch (error) {
+            cause ??= error;
+            failed.push(nameOf(token));
+          }
+        }
+        if (failed.length > 0)
+          throw new Error(`shutdown() failed: ${failed.join(", ")}.`, {
+            cause,
+          });
+      })());
+    },
     [PARTS]: () => ({ container, createApp, root, options }),
   });
 }

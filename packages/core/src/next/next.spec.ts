@@ -553,7 +553,7 @@ describe("stopping a v5 application", () => {
     await app.start();
     const error = await app.stop().catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe("shutdown() failed in C, A.");
+    expect((error as Error).message).toBe("shutdown() failed: C, A.");
     expect((error as Error).cause).toBe(first);
     expect(steps.slice(3)).toEqual(["C.shutdown", "B.shutdown", "A.shutdown"]);
   });
@@ -571,8 +571,8 @@ describe("stopping a v5 application", () => {
       },
     });
     await failing.app.start();
-    await expect(failing.app.stop()).rejects.toThrow("failed in A.");
-    await expect(failing.app.stop()).rejects.toThrow("failed in A.");
+    await expect(failing.app.stop()).rejects.toThrow("failed: A.");
+    await expect(failing.app.stop()).rejects.toThrow("failed: A.");
     expect(failing.steps).toHaveLength(6);
   });
 
@@ -584,9 +584,7 @@ describe("stopping a v5 application", () => {
       },
     });
     const start = app.start();
-    const ended = expect(start).rejects.toThrow(
-      "stop() was called during the start",
-    );
+    const ended = expect(start).rejects.toThrow("stop() was called");
     await pause(1);
     await app.stop();
     await ended;
@@ -607,7 +605,7 @@ describe("stopping a v5 application", () => {
       },
     });
     made.app = app;
-    await expect(app.start()).rejects.toThrow("during the start");
+    await expect(app.start()).rejects.toThrow("stop() was called");
     await made.stopped;
     expect(steps).toEqual(["A.bootstrap", "A.shutdown"]);
   });
