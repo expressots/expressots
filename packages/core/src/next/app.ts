@@ -11,6 +11,7 @@ import {
   DIRECT,
   ENVIRONMENT,
   environmentOf,
+  heldPromise,
   isPending,
   joinPath,
   log,
@@ -684,7 +685,9 @@ export function createApp<Env = unknown>(
             index === interceptors.length
               ? Promise.resolve().then(() => route.call(instance, args))
               : Promise.resolve(
-                  interceptors[index].intercept(context, () => next(index + 1)),
+                  interceptors[index].intercept(context, () =>
+                    heldPromise(next(index + 1)),
+                  ),
                 );
           result = next(0);
         }

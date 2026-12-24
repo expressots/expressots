@@ -4,7 +4,7 @@
  * which part it is `in`. Values sent are never repeated back.
  */
 
-import { isPending } from "@expressots/micro";
+import { heldPromise, isPending } from "@expressots/micro";
 import { problem } from "./problem.js";
 import type { StandardIssue, StandardResult } from "./records.js";
 
@@ -31,15 +31,16 @@ export function take(
   errors: Array<FieldError>,
   pending: Array<Promise<void>>,
 ): void {
-  if (isPending(result)) {
-    const taken = Promise.resolve(result).then((found) =>
-      take(found, input, part, errors, pending),
+  if (isPending(result))
+    // Held: the body is read before anybody awaits it.
+    pending.push(
+      heldPromise(
+        Promise.resolve(result).then((found) =>
+          take(found, input, part, errors, pending),
+        ),
+      ),
     );
-    // Handled from here on, as the body is read before anybody awaits it.
-    // `taken` itself still fails, which is what the caller is answered with.
-    taken.catch(() => undefined);
-    pending.push(taken);
-  } else if (!result.issues) input[part] = result.value;
+  else if (!result.issues) input[part] = result.value;
   else
     for (const issue of result.issues) {
       const { code, keys } = issue as StandardIssue & {

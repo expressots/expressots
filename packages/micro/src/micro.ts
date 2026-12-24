@@ -71,7 +71,8 @@ export interface RouteContext<TEnv = unknown> {
    * The request body, read once and parsed by its `Content-Type`: JSON, a
    * form (an object, a repeated field becoming an array), text, or bytes
    * (`Uint8Array`). `undefined` when there is no body. A malformed JSON body
-   * is answered with 400, and one over {@link maxBodySize} with 413.
+   * is answered with 400, and one over {@link maxBodySize} with 413. The
+   * promise can be kept, and awaited after something else.
    */
   body<T = unknown>(): Promise<T>;
   /**
@@ -269,6 +270,16 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
  */
 export const isPending = (value: unknown): value is Promise<unknown> =>
   typeof (value as { then?: unknown } | null | undefined)?.then === "function";
+
+/**
+ * A promise that whoever gets it may take later: it has a handler from the
+ * start. It still rejects, for whoever awaits it.
+ * @internal
+ */
+export const heldPromise = <T>(promise: Promise<T>): Promise<T> => {
+  promise.catch(() => undefined);
+  return promise;
+};
 
 const afterAwait = async (value: unknown, hooks?: AdapterRequest): Promise<Response> =>
   toResponse(await value, hooks);
@@ -600,13 +611,15 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         }
       },
       <T>() =>
-        (body = body
-          ? body.then((value) => {
-              // Read under a middleware's limit, perhaps: this one may be smaller.
-              checkSize(ctx, ctx[BODY_SIZE]);
-              return value;
-            })
-          : readBody(request, ctx, hooks)) as Promise<T>,
+        (body = heldPromise(
+          body
+            ? body.then((value) => {
+                // Read under a middleware's limit, perhaps: this one may be smaller.
+                checkSize(ctx, ctx[BODY_SIZE]);
+                return value;
+              })
+            : readBody(request, ctx, hooks),
+        )) as Promise<T>,
     );
 
     const chain = async (

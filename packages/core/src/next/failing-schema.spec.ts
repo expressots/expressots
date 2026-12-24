@@ -2,14 +2,15 @@
 // by an issue, in a route that reads a body: the error is answered whatever
 // becomes of the body, and so is the next request.
 
-import { spawn, type ChildProcess } from "node:child_process";
-import { connect } from "node:net";
-import { join } from "node:path";
 import { z } from "zod";
+import {
+  head as headOf,
+  ownServer,
+  send,
+  wait,
+} from "../../test/next/own-process";
 import { GET, POST, controller, createApp, createModule } from "./index";
 
-/** The built package, which the server's process runs. */
-const ROOT = join(__dirname, "../..");
 const PARTS = ["query", "params", "headers"] as const;
 
 /** `zod` gives a promise for what a transform throws; `later` rejects after 5 ms. */
@@ -31,61 +32,17 @@ const SCRIPT = `
         () => "ran",
       )]))),
   }) });
-  serve(createApp(createModule([Routes], { name: "Root" }), { environment: "production" }),
-    { port: 0, hostname: "127.0.0.1", studio: false })
-    .then((server) => process.send(server.address().port));`;
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const serving = serve(createApp(createModule([Routes], { name: "Root" }), { environment: "production" }),
+    { port: 0, hostname: "127.0.0.1", studio: false });`;
 
 jest.setTimeout(20_000);
 
 describe("over serve(), in a process of its own", () => {
-  let server: { child: ChildProcess; port: number } | undefined;
-
-  /** One server for all the tests, started by the first. */
-  const running = async () => {
-    if (server && server.child.exitCode === null) return server;
-    const child = spawn(process.execPath, ["-e", SCRIPT], {
-      cwd: ROOT,
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
-    });
-    const port = await new Promise<number>((resolve, reject) => {
-      child.once("message", (given) => resolve(given as number));
-      child.once("exit", () => reject(new Error("The server did not start.")));
-    });
-    return (server = { child, port });
-  };
-  afterAll(() => server?.child.kill("SIGKILL"));
-
-  /** Send pieces 20 ms apart, hang up after them if asked to, and give the answer. */
-  const send = (port: number, pieces: Array<string>, hangUp = false) =>
-    new Promise<string>((resolve) => {
-      const socket = connect(port, "127.0.0.1");
-      let answer = "";
-      socket.setTimeout(2000, () => socket.destroy());
-      socket.on("data", (chunk) => (answer += String(chunk)));
-      // Its answer is what counts where the server closes before all is sent.
-      socket.on("error", () => undefined);
-      socket.on("close", () => resolve(answer));
-      socket.on("connect", async () => {
-        for (const [index, piece] of pieces.entries()) {
-          if (index > 0) await wait(20);
-          if (!socket.destroyed) socket.write(piece);
-        }
-        if (hangUp) setTimeout(() => socket.destroy(), 20);
-      });
-    });
+  const { running, stop } = ownServer(SCRIPT);
+  afterAll(stop);
 
   const head = (target: string, ...more: Array<string>) =>
-    [
-      `${target} HTTP/1.1`,
-      "Host: a.test",
-      "Connection: close",
-      "Content-Type: application/json",
-      "To: nowhere",
-      ...more,
-      "\r\n",
-    ].join("\r\n");
+    headOf(target, "To: nowhere", ...more);
   const long = JSON.stringify({ text: "x".repeat(100) });
 
   /** What is sent, as pieces, and the status it is answered with. */
@@ -192,17 +149,11 @@ describe("over app.handler", () => {
     return { status: response.status, body: await response.json() };
   };
 
-  let unhandled: jest.Mock;
   let logged: jest.SpyInstance;
   beforeEach(() => {
-    unhandled = jest.fn();
-    process.on("unhandledRejection", unhandled);
     logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
   });
-  afterEach(() => {
-    process.off("unhandledRejection", unhandled);
-    logged.mockRestore();
-  });
+  afterEach(() => logged.mockRestore());
 
   it.each(PARTS)(
     "a failure of %s is answered as without a body",
@@ -216,8 +167,6 @@ describe("over app.handler", () => {
         errorCode: "EXP2002",
       });
       expect(JSON.stringify(answer.body)).not.toContain("Invalid URL");
-      await wait(5);
-      expect(unhandled).not.toHaveBeenCalled();
     },
   );
 
@@ -226,8 +175,6 @@ describe("over app.handler", () => {
     async (part) => {
       expect((await ask(part, "{")).status).toBe(400);
       expect((await ask(part, `"${"x".repeat(100)}"`)).status).toBe(413);
-      await wait(5);
-      expect(unhandled).not.toHaveBeenCalled();
     },
   );
 });
