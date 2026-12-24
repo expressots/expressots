@@ -41,21 +41,21 @@ export const tryGetFromScope = <T>(
   return null;
 };
 
+/** Keep `result` in the scope of its binding, and return what to hand out. */
 export const saveToScope = <T>(
   requestScope: interfaces.RequestScope,
   binding: interfaces.Binding<T>,
   result: T | Promise<T>,
-): void => {
+): T | Promise<T> => {
   // Handle Singleton scope
   if (binding.scope === Scope.Singleton) {
-    _saveToSingletonScope(binding, result);
-    return;
+    return _saveToSingletonScope(binding, result);
   }
 
   // Handle Request scope
   if (binding.scope === Scope.Request) {
     _saveToRequestScope(requestScope, binding, result);
-    return;
+    return result;
   }
 
   // Handle custom scopes
@@ -65,6 +65,8 @@ export const saveToScope = <T>(
       customScopeStore.set(binding.id, result);
     }
   }
+
+  return result;
 };
 
 const _saveToRequestScope = <T>(
@@ -80,27 +82,38 @@ const _saveToRequestScope = <T>(
 const _saveToSingletonScope = <T>(
   binding: interfaces.Binding<T>,
   result: T | Promise<T>,
-): void => {
+): T | Promise<T> => {
+  const saved = isPromise<T>(result)
+    ? _saveAsyncResultToSingletonScope(binding, result, binding.cache)
+    : result;
+
   // store in cache if scope is singleton
-  binding.cache = result;
+  binding.cache = saved;
   binding.activated = true;
 
-  if (isPromise(result)) {
-    void _saveAsyncResultToSingletonScope(binding, result);
-  }
+  return saved;
 };
 
+/**
+ * The promise to hand out. It is the only one that rejects when the creation
+ * fails: who handles it has handled the error, and when nobody does, Node
+ * reports it.
+ *
+ * @param before - What the binding held: the value of a constant, else null.
+ */
 const _saveAsyncResultToSingletonScope = async <T>(
   binding: interfaces.Binding<T>,
   asyncResult: Promise<T>,
-): Promise<void> => {
+  before: T | Promise<T> | null,
+): Promise<T> => {
   try {
     const result = await asyncResult;
 
     binding.cache = result;
+    return result;
   } catch (ex: unknown) {
     // allow binding to retry in future
-    binding.cache = null;
+    binding.cache = before;
     binding.activated = false;
 
     throw ex;

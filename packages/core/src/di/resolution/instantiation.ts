@@ -97,12 +97,12 @@ function createInstanceWithInjections<T>(
 async function createInstanceWithInjectionsAsync<T>(
   args: CreateInstanceWithInjectionArg<T>,
 ): Promise<T> {
-  const constructorInjections = await possiblyWaitInjections(
-    args.constructorInjections,
-  );
-  const propertyInjections = await possiblyWaitInjections(
-    args.propertyInjections,
-  );
+  // Together: a property that fails while the constructor's arguments are
+  // awaited would be a rejection that nothing handles yet.
+  const [constructorInjections, propertyInjections] = await Promise.all([
+    possiblyWaitInjections(args.constructorInjections),
+    possiblyWaitInjections(args.propertyInjections),
+  ]);
   return createInstanceWithInjections<T>({
     ...args,
     constructorInjections,
