@@ -39,8 +39,8 @@ const migrate = async (from: string, to: string): Promise<string> => {
 	});
 	return fs.readFileSync(to === "render" ? "m/render.yaml" : "m/railway.json", "utf8");
 };
-const railwayStart = async (from = "heroku") =>
-	JSON.parse(await migrate(from, "railway")).deploy.startCommand;
+const railwayStart = async () =>
+	JSON.parse(await migrate("heroku", "railway")).deploy.startCommand;
 
 beforeEach(() => {
 	previous = process.cwd();
@@ -71,7 +71,6 @@ it.each([
 
 	expect(await railwayStart()).toBe(`node ${entry}`);
 	expect(output).toContain(`Start command: node ${entry}`);
-	expect(await railwayStart("docker-compose")).toBe(`node ${entry}`);
 	expect(await migrate("heroku", "render")).toContain(`\n    startCommand: node ${entry}\n`);
 	expect(output).not.toContain("no build script");
 });
@@ -93,8 +92,6 @@ it("starts with the start script of package.json", async () => {
 	project({ build: "tsc", start: "node server.js" }, "pnpm-lock.yaml");
 	expect(await railwayStart()).toBe("pnpm run start");
 	expect(await migrate("heroku", "render")).toContain("startCommand: pnpm run start\n");
-	// The image of the Dockerfile has npm, and no pnpm.
-	expect(await railwayStart("docker-compose")).toBe("npm run start");
 });
 
 it("starts with the web process of the Procfile, which Heroku runs before a start script", async () => {
@@ -107,8 +104,16 @@ it("starts with the web process of the Procfile, which Heroku runs before a star
 	expect(await migrate("heroku", "render")).toContain(
 		`startCommand: ${JSON.stringify(command)}\n`,
 	);
-	// Heroku's file says nothing about the image that Compose runs.
-	expect(await railwayStart("docker-compose")).toBe("npm run start");
+});
+
+it("lets the image that Railway builds for a Compose project start itself", async () => {
+	project({ build: "tsc", start: "node server.js" });
+	put("Procfile", "web: node dist/a.js");
+	const { build, deploy } = JSON.parse(await migrate("docker-compose", "railway"));
+
+	expect(build).toEqual({ builder: "DOCKERFILE", dockerfilePath: "Dockerfile" });
+	expect(deploy).toEqual({ restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 10 });
+	expect(output).not.toContain("Start command");
 });
 
 it.each([

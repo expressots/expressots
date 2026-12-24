@@ -5,7 +5,7 @@ import { tagParameter, DecoratorTarget } from "./decorator_utils.js";
 function targetName(name: string) {
   return function (
     target: DecoratorTarget,
-    targetKey: string,
+    targetKey: string | undefined,
     index: number,
   ): void {
     const metadata = new Metadata(METADATA_KEY.NAME_TAG, name);
