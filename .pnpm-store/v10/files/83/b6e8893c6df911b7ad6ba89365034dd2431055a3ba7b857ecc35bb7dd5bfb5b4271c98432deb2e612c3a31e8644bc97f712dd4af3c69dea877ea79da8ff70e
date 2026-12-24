@@ -1,9 +1,0 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.tagged = tagged;
-const metadata_js_1 = require("../planning/metadata.js");
-const decorator_utils_js_1 = require("./decorator_utils.js");
-// Used to add custom metadata which is used to resolve metadata-based contextual bindings.
-function tagged(metadataKey, metadataValue) {
-    return (0, decorator_utils_js_1.createTaggedDecorator)(new metadata_js_1.Metadata(metadataKey, metadataValue));
-}

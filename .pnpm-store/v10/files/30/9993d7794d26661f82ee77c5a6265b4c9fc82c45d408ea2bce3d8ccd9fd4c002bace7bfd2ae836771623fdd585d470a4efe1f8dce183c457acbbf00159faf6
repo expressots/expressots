@@ -1,2 +1,0 @@
-declare const multiInject: <T = unknown>(serviceIdentifier: import("./lazy_service_identifier.js").ServiceIdentifierOrFunc<T>) => (target: import("./decorator_utils.js").DecoratorTarget, targetKey?: string | symbol, indexOrPropertyDescriptor?: number | TypedPropertyDescriptor<T>) => void;
-export { multiInject };

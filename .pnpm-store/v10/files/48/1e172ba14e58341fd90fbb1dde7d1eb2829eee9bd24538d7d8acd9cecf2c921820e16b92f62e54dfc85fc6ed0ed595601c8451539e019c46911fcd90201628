@@ -1,4 +1,0 @@
-import interfaces from "../interfaces/interfaces.js";
-import { interfaces as inversifyInterfaces } from "../../../di/inversify.js";
-declare function fluentProvide(serviceIdentifier: inversifyInterfaces.ServiceIdentifier<any>): interfaces.ProvideInWhenOnSyntax<any>;
-export default fluentProvide;

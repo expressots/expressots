@@ -1,1 +1,0 @@
-{"version":3,"file":"zipkin.d.cts","names":["zipkinTypes.ExporterConfig"],"sources":["../src/zipkin.ts"],"mappings":";;;;;;qBAsBa,0BAA0B;mBACpB;mBACA;mBACA;UACT;UACA;UACA;UACA;UACA;UACA;EAEI,YAAA,SAAQA;;;;EAuBpB,OACE,OAAO,gBACP,iBAAiB,QAAQ;;;;EAoC3B,YAAY;;;;EASZ,cAAc;;;;;;;UAcN;;;;UASA"}

@@ -1,7 +1,0 @@
-/**
- * Marks a class as injectable.
- * @returns A decorator function
- * @public API
- */
-declare function injectable(): <T extends abstract new (...args: any) => unknown>(target: T) => T;
-export { injectable };

@@ -1,5 +1,0 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.RenderEngine = void 0;
-var render_types_js_1 = require("./render/render.types.js");
-Object.defineProperty(exports, "RenderEngine", { enumerable: true, get: function () { return render_types_js_1.RenderEngine; } });
