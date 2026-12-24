@@ -102,6 +102,23 @@ interface AgentConfig {
 }
 ```
 
+## Two applications on one machine
+
+Each application needs an agent port of its own. When the port stays taken for
+about four seconds, `start()` rejects with the code `EADDRINUSE`, and the agent
+stops and records nothing. An application started by `bootstrap()` or `serve()`
+logs which port it is and runs on without Studio; when you call `start()`
+yourself, catch the error. A restart by `tsx watch` finds the port free again
+within that time.
+
+Give the second application another port, and open Studio for it on ports of its
+own. Then set the agent URL in Studio's Settings to `ws://localhost:3335`:
+
+```bash
+EXPRESSOTS_STUDIO_PORT=3335   # in the second application's .env
+npx expressots-studio start --agent-port 3335 --port 3343
+```
+
 ## Tracing
 
 Every request that passes `createMiddleware()` or `wrapFetch()` gives one trace,

@@ -203,6 +203,8 @@ export class StudioAgent {
   private responseTimes: number[] = [];
   private startTime: number = Date.now();
   private isRunning: boolean = false;
+  /** Set once everything is torn down: requests then pass unrecorded. */
+  private released: boolean = false;
   private srcWatcher: FSWatcher | null = null;
   private rescanTimer: NodeJS.Timeout | null = null;
   /**
@@ -299,12 +301,17 @@ export class StudioAgent {
    * engines. Idempotent: calling it while already running is a no-op.
    *
    * @returns Resolves once the WebSocket server is listening.
+   * @throws When it cannot listen, also not after a few tries: everything
+   *   is released, and the application's requests pass unrecorded. For a
+   *   port that is taken the error has the code `EADDRINUSE`, and prints as
+   *   one line that says what to set.
    */
   async start(): Promise<void> {
     if (this.isRunning) {
       console.warn("StudioAgent is already running");
       return;
     }
+    this.released = false;
 
     // Initialize recorder. Best-effort: request recording is backed by
     // Node's built-in `node:sqlite` (Node >=22.5). On older runtimes the
@@ -338,10 +345,15 @@ export class StudioAgent {
       }
     }
 
-    // Start tracer
-    await this.tracer.start((trace) => this.handleTrace(trace));
+    try {
+      // Start tracer
+      await this.tracer.start((trace) => this.handleTrace(trace));
 
-    await untraced(() => this.startServices());
+      await untraced(() => this.startServices());
+    } catch (error) {
+      await this.release();
+      throw error;
+    }
   }
 
   /** Everything `start()` starts after the tracer. */
@@ -628,6 +640,12 @@ export class StudioAgent {
     // Mark stopped up-front so concurrent stop() calls bail and the
     // host's shutdown hook isn't held waiting on a duplicate teardown.
     this.isRunning = false;
+    await this.release();
+  }
+
+  /** Give back all that `start()` took, as far as it came. */
+  private async release(): Promise<void> {
+    this.released = true;
 
     await this.shutdownWebSocketServer();
 
@@ -1329,7 +1347,7 @@ export class StudioAgent {
     this.httpServer.on("error", (err) => {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "EADDRINUSE") {
-        // Surfaced so `start()` can retry / degrade gracefully.
+        // `listenWithRetry()` handles it.
         return;
       }
       console.warn(
@@ -1798,10 +1816,9 @@ export class StudioAgent {
    * process before the previous run has released the agent port. We
    * retry a few times with exponential-ish backoff before giving up.
    *
-   * On final failure throws an `Error` whose `.code` is preserved so
-   * the integration layer (`@expressots/adapter-express`) can decide
-   * whether to surface it; today it just logs a warning and the host
-   * app keeps running (Studio is opt-in dev tooling).
+   * On final failure it throws. The integration layer
+   * (`@expressots/adapter-express`, micro's `serve()`) logs the error and
+   * the host app keeps running (Studio is opt-in dev tooling).
    */
   private async listenWithRetry(
     server: HttpServer,
@@ -1818,13 +1835,9 @@ export class StudioAgent {
         return;
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
-        if (code !== "EADDRINUSE" || i === attempts) {
-          throw err;
-        }
+        if (code !== "EADDRINUSE") throw err;
+        if (i === attempts) throw portTaken(host, port);
         // Hot-reload race — port hasn't been released yet. Wait and retry.
-        console.warn(
-          `[studio-agent] Port ${port} busy (attempt ${i}/${attempts}); retrying in ${delay}ms…`,
-        );
         await new Promise<void>((r) => setTimeout(r, delay));
         delay = Math.min(delay * 2, 2000);
       }
@@ -1851,6 +1864,11 @@ export class StudioAgent {
       // Always pass the host: without it Node binds every interface.
       server.listen(port, host);
     });
+  }
+
+  /** Whether a request that arrives now is recorded. */
+  private isRecording(): boolean {
+    return this.config.enableRecording && !this.released;
   }
 
   /** Handle incoming trace */
@@ -2642,7 +2660,7 @@ export class StudioAgent {
       const url = new URL(request.url);
       const span = openServerSpan(request.method, url.pathname);
       const answer = (): Promise<Response> =>
-        this.config.enableRecording
+        this.isRecording()
           ? recorded(span?.traceId, url, request, ...rest)
           : handler(request, ...rest);
       if (!span) return answer();
@@ -2737,7 +2755,7 @@ export class StudioAgent {
       }
       const proceed = span ? () => span.run(next) : next;
 
-      if (!this.config.enableRecording) {
+      if (!this.isRecording()) {
         return proceed();
       }
 
@@ -2852,6 +2870,21 @@ export class StudioAgent {
       }
     };
   }
+}
+
+/**
+ * Why the agent did not start, for the host's log. The host prints the whole
+ * error, and where in Node it was thrown helps nobody: so it has no stack,
+ * and its code does not show.
+ */
+function portTaken(host: string, port: number): Error {
+  const error = new Error(
+    `Port ${port} on ${host} is taken, probably by the Studio agent of another application. ` +
+      "This application runs on without Studio. To have both, set EXPRESSOTS_STUDIO_PORT, " +
+      "or the Studio port given in the code, to a free port.",
+  );
+  error.stack = error.message;
+  return Object.defineProperty(error, "code", { value: "EADDRINUSE" });
 }
 
 /** micro's light response parts, shared through the global symbol registry. */
