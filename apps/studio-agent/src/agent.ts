@@ -37,6 +37,10 @@ import {
   redactBody,
   redactCookies,
   redactHeaders,
+  redactQuery,
+  redactText,
+  redactUrl,
+  withoutRedactedParams,
 } from "./access/redaction.js";
 import * as fs from "node:fs";
 import type { FSWatcher } from "node:fs";
@@ -259,7 +263,10 @@ export class StudioAgent {
       );
     }
 
-    this.logCapture = new LogCapture(1000);
+    this.logCapture = new LogCapture(
+      1000,
+      this.config.redactSecrets ? redactText : undefined,
+    );
 
     this.tracer = new StudioTracer(this.config.serviceName);
     this.scanner = new RouteScanner();
@@ -312,7 +319,7 @@ export class StudioAgent {
           const cleaned = this.recorder.redactStoredCredentials();
           if (cleaned > 0) {
             console.warn(
-              `[studio-agent] Removed credentials from ${cleaned} previously recorded request/response entries.`,
+              `[studio-agent] Removed credentials from ${cleaned} previously recorded entries.`,
             );
           }
         }
@@ -1977,7 +1984,10 @@ export class StudioAgent {
       >;
       const host =
         recordedHeaders["host"] || recordedHeaders["Host"] || "localhost";
-      const recordedUrl = exchange.request.url || exchange.request.path || "/";
+      // A blanked parameter is left out, like a blanked header below.
+      const recordedUrl = withoutRedactedParams(
+        exchange.request.url || exchange.request.path || "/",
+      );
       const targetUrl = /^https?:\/\//i.test(recordedUrl)
         ? recordedUrl
         : `http://${host}${recordedUrl.startsWith("/") ? "" : "/"}${recordedUrl}`;
@@ -2514,19 +2524,20 @@ export class StudioAgent {
       request.headers.forEach((value, name) => {
         headers[name] = value;
       });
+      const redact = this.config.redactSecrets;
+      const search = redact ? redactUrl(url.search) : url.search;
       const query: Record<string, string> = {};
-      url.searchParams.forEach((value, name) => {
+      new URLSearchParams(search).forEach((value, name) => {
         query[name] = name in query ? `${query[name]}, ${value}` : value;
       });
       const traceId = spanTraceId ?? headers["x-trace-id"] ?? "";
-      const redact = this.config.redactSecrets;
       const cookies = cookiesOf(headers.cookie);
       const requestBody = textOfRequest(request, headers);
 
       const recorded = this.recorder.recordRequest(
         request.method.toUpperCase() as HttpMethod,
         url.pathname,
-        url.pathname + url.search,
+        url.pathname + search,
         redact ? (redactHeaders(headers) as Record<string, string>) : headers,
         query,
         undefined,
@@ -2734,15 +2745,16 @@ export class StudioAgent {
 
       // Record request
       const redact = this.config.redactSecrets;
+      const address = req.originalUrl || req.url;
       const requestHeaders = normalizeHeaders(req.headers);
       const recordedRequest = this.recorder.recordRequest(
         req.method as HttpMethod,
         req.path,
-        req.originalUrl || req.url,
+        redact ? redactUrl(address) : address,
         redact
           ? (redactHeaders(requestHeaders) as Record<string, string>)
           : requestHeaders,
-        req.query || {},
+        redact ? redactQuery(req.query || {}) : req.query || {},
         redact ? redactBody(req.body) : req.body,
         redact ? redactCookies(req.cookies) : req.cookies,
         traceId,

@@ -107,10 +107,9 @@ class ConditionalHandler implements IEventHandler<UserCreatedEvent> {
 
 @provide(MultiEventHandler)
 @OnEvents([UserCreatedEvent, UserUpdatedEvent, UserDeletedEvent])
-class MultiEventHandler
-  implements
-    IEventHandler<UserCreatedEvent | UserUpdatedEvent | UserDeletedEvent>
-{
+class MultiEventHandler implements IEventHandler<
+  UserCreatedEvent | UserUpdatedEvent | UserDeletedEvent
+> {
   public events: Array<unknown> = [];
   handle(event: UserCreatedEvent | UserUpdatedEvent | UserDeletedEvent): void {
     this.events.push(event);
@@ -787,6 +786,27 @@ describe("EventEmitter", () => {
       ).resolves.not.toThrow();
       // Handler should be registered
       expect(registry.hasHandler(UserCreatedEvent, TimeoutHandler)).toBe(true);
+    });
+
+    it("should time out a handler whose promise is another library's", async () => {
+      const errorHandler = jest.fn();
+      const handler = {
+        handle: () => ({
+          then: (resolve: () => void) => {
+            setTimeout(resolve, 60);
+          },
+        }),
+      };
+      class SlowHandler {}
+      container.bind(SlowHandler).toConstantValue(handler);
+      registry.register(
+        UserCreatedEvent,
+        SlowHandler as unknown as new () => IEventHandler<UserCreatedEvent>,
+        { timeout: 10, errorHandler },
+      );
+      await emitter.emit(new UserCreatedEvent("123", "test@test.com"));
+      expect(errorHandler).toHaveBeenCalledTimes(1);
+      expect(errorHandler.mock.calls[0][0].message).toContain("timed out");
     });
 
     it("should use custom error handler", async () => {

@@ -97,6 +97,13 @@ describe("unless() unless function", () => {
   });
 
   describe("Edge Cases", () => {
+    it.each([true, false])("should invert another library's promise of %s", async (value) => {
+      const thenable = { then: (resolve: (value: boolean) => void) => resolve(value) };
+      const config = unless(() => thenable as unknown as Promise<boolean>, mockMiddleware);
+
+      expect(await config.condition(mockRequest as Request)).toBe(!value);
+    });
+
     it("should handle condition that throws an error", async () => {
       // Arrange
       const condition = (req: Request) => {

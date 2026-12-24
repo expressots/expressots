@@ -4,6 +4,7 @@
  * which part it is `in`. Values sent are never repeated back.
  */
 
+import { heldPromise, isPending } from "@expressots/micro";
 import { problem } from "./problem.js";
 import type { StandardIssue, StandardResult } from "./records.js";
 
@@ -30,9 +31,14 @@ export function take(
   errors: Array<FieldError>,
   pending: Array<Promise<void>>,
 ): void {
-  if (result instanceof Promise)
+  if (isPending(result))
+    // Held: the body is read before anybody awaits it.
     pending.push(
-      result.then((found) => take(found, input, part, errors, pending)),
+      heldPromise(
+        Promise.resolve(result).then((found) =>
+          take(found, input, part, errors, pending),
+        ),
+      ),
     );
   else if (!result.issues) input[part] = result.value;
   else

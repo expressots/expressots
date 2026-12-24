@@ -249,6 +249,10 @@ export interface IMiddleware {
    * 🌟 Enhanced file upload handling.
    * Replaces: setupMulter
    *
+   * Every option counts for the handlers this returns. For `@FileUpload()` only
+   * the `limits` do: a limit in the decorator wins over the one of the same name
+   * here. `destination` has no effect on `@FileUpload()` in v4; 5.0 will use it.
+   *
    * @param config - Upload configuration
    * @returns Upload handler with single, array, fields, any, none methods
    *
