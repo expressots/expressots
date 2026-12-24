@@ -2628,6 +2628,9 @@ export class StudioAgent {
       baseUrl?: string;
       route?: { path?: unknown };
       socket?: { localPort?: number };
+      complete?: boolean;
+      readableDidRead?: boolean;
+      readableLength?: number;
     };
     type MiddlewareResponse = {
       end: (...args: unknown[]) => unknown;
@@ -2766,7 +2769,8 @@ export class StudioAgent {
             );
           } else if (
             recordedRequest.body === undefined &&
-            sentBody(req.headers)
+            sentBody(req.headers) &&
+            broughtBytes(req)
           ) {
             const reason = Buffer.isBuffer(req.body) ? "raw" : "unread";
             recordedRequest.bodyLeftOut = reason;
@@ -2907,6 +2911,21 @@ function sentBody(headers: Record<string, unknown>): boolean {
   return (
     Number(headers["content-length"]) > 0 ||
     headers["transfer-encoding"] !== undefined
+  );
+}
+
+/**
+ * Whether a body had anything in it, asked when the response has ended: a
+ * chunked request can end without one byte. Bytes were read, wait to be read,
+ * or may still come.
+ */
+function broughtBytes(request: {
+  complete?: boolean;
+  readableDidRead?: boolean;
+  readableLength?: number;
+}): boolean {
+  return Boolean(
+    request.readableDidRead || request.readableLength || !request.complete,
   );
 }
 

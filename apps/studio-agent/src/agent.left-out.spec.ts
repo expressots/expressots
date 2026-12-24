@@ -56,6 +56,7 @@ async function last(agent: StudioAgent): Promise<RecordedExchange> {
 
 const JSON_TYPE = { "content-type": "application/json" };
 const BINARY = { "content-type": "application/octet-stream" };
+const CHUNKED = { "transfer-encoding": "chunked" };
 const large = `"${"a".repeat(1024 * 1024)}"`;
 const broken = (): ReadableStream =>
   new ReadableStream({ pull: (stream) => stream.error(new Error("gone")) });
@@ -136,7 +137,11 @@ async function application(agent: StudioAgent) {
     asked.push(request.url);
     next();
   });
-  app.use(express.json(), express.raw({ type: "image/png" }));
+  app.use(
+    express.json(),
+    express.urlencoded(),
+    express.raw({ type: "image/png" }),
+  );
   app.use("/stream", (_request, response) => {
     Readable.from(["a", "b"]).pipe(response);
   });
@@ -179,6 +184,18 @@ describe("a body that the Express middleware does not record", () => {
     ["recorded", JSON_TYPE, undefined, "{}"],
     ["absent", {}, undefined],
     ["absent under a type", JSON_TYPE, undefined],
+    ["chunked, that no parser read", CHUNKED, "unread", "a"],
+    ["chunked and empty", CHUNKED, undefined],
+    [
+      "chunked and empty, read as a form",
+      { ...CHUNKED, "content-type": "application/x-www-form-urlencoded" },
+      undefined,
+    ],
+    [
+      "chunked and empty, read as raw bytes",
+      { ...CHUNKED, "content-type": "image/png" },
+      undefined,
+    ],
   ])("%s, in a request", async ([, headers, reason, body], ctx) => {
     const agent = await recordingAgent();
     if (!agent) return ctx.skip();

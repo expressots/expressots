@@ -379,6 +379,17 @@ describe("a replayed request", () => {
     expect(error).toMatch(/not known.*PORT variable\.$/);
   });
 
+  it("is sent when its chunked body was empty", async (ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    const { seen, port } = await application(agent);
+
+    await send(port, "POST", { "transfer-encoding": "chunked" });
+    expect(await replayLast(agent)).toMatchObject({ success: true });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toEqual(seen[0]);
+  });
+
   it("does not follow a redirect, which is the answer", async (ctx) => {
     const agent = await recordingAgent();
     if (!agent) return ctx.skip();
