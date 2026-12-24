@@ -55,9 +55,17 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function recordingAgent(): Promise<StudioAgent | null> {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-replay-"));
+const folders = new WeakMap<StudioAgent, string>();
+
+/** An agent that records, on the recordings of an earlier one if given. */
+async function recordingAgent(
+  earlier?: StudioAgent,
+): Promise<StudioAgent | null> {
+  const dir =
+    (earlier && folders.get(earlier)) ??
+    fs.mkdtempSync(path.join(os.tmpdir(), "studio-replay-"));
   const agent = new StudioAgent({ port: 0, dbPath: path.join(dir, "s.db") });
+  folders.set(agent, dir);
   const { recorder } = agent as unknown as AgentInside;
   await recorder.initialize();
   cleanups.push(() => {
@@ -317,12 +325,58 @@ describe("a replayed request", () => {
     cleanups.push(() => vi.unstubAllEnvs());
     const { success, error } = await replayLast(agent);
     expect(success).toBe(false);
-    expect(error).toMatch(/port .* not known.*`appPort`.*PORT/);
+    expect(error).toMatch(/port .* not known.*`appPort`.*PORT variable\.$/);
     expect(seen).toEqual([]);
 
     vi.stubEnv("PORT", String(port));
     expect(await replayLast(agent)).toMatchObject({ success: true });
     expect(seen.map(({ url }) => url)).toEqual(["/deno"]);
+  });
+
+  it("needs one request after a restart, and says so", async (ctx) => {
+    const first = await recordingAgent();
+    if (!first) return ctx.skip();
+    vi.stubEnv("PORT", undefined);
+    cleanups.push(() => vi.unstubAllEnvs());
+    await send((await application(first)).port, "GET", {}, undefined, "/old");
+
+    // The agent of the next run reads the same recordings.
+    const agent = await recordingAgent(first);
+    const { seen, port } = await application(agent!);
+    expect(await replayLast(agent!)).toMatchObject({
+      success: false,
+      error: expect.stringMatching(
+        /`appPort`.* PORT variable\. One request to the application is enough/,
+      ) as string,
+    });
+    expect(seen).toEqual([]);
+
+    await send(port, "GET", {}, undefined, "/first");
+    expect(await replayLast(agent!)).toMatchObject({ success: true });
+    expect(seen.map(({ url }) => url)).toEqual(["/first", "/first"]);
+  });
+
+  it("asks for the port alone when a request did not tell it", async (ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    vi.stubEnv("PORT", undefined);
+    cleanups.push(() => vi.unstubAllEnvs());
+    const server = createServer(
+      express().use(
+        agent.createMiddleware() as unknown as express.RequestHandler,
+        (_request, response) => void response.end(),
+      ),
+    );
+    // As on a Unix socket, which has no port.
+    server.on("connection", (socket) =>
+      Object.defineProperty(socket, "localPort", { value: undefined }),
+    );
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    cleanups.push(() => server.close());
+    await send((server.address() as AddressInfo).port, "GET", {});
+
+    const { error } = await replayLast(agent);
+    expect(error).toMatch(/not known.*PORT variable\.$/);
   });
 
   it("does not follow a redirect, which is the answer", async (ctx) => {

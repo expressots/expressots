@@ -194,6 +194,7 @@ function resolveOwnVersion(): string {
  *   dbPath: '.studio/studio.db',
  *   serviceName: 'expressots-app',
  *   enableRecording: true,
+ *   appPort: 3000, // where the application listens
  * });
  * await agent.start();
  * ```
@@ -222,8 +223,13 @@ export class StudioAgent {
   private isRunning: boolean = false;
   /** Set once everything is torn down: requests then pass unrecorded. */
   private released: boolean = false;
-  /** The port the last request came in on, while the host gave none. */
-  private seenPort: number | undefined;
+  /**
+   * The port the last request came in on, while the host gave none: `null`
+   * when that request did not tell, `undefined` before the first one.
+   */
+  private seenPort: number | null | undefined;
+  /** Whether a request is expected to tell the port: on Express and on Bun. */
+  private learnsPort = false;
   private srcWatcher: FSWatcher | null = null;
   private rescanTimer: NodeJS.Timeout | null = null;
   /**
@@ -1976,6 +1982,7 @@ export class StudioAgent {
           exchange.request,
           this.replayPort(),
           AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          this.learnsPort && this.seenPort === undefined,
         ),
       );
       const replayDuration = Date.now() - replayStart;
@@ -2434,6 +2441,7 @@ export class StudioAgent {
   wrapFetch<Rest extends Array<unknown>>(
     handler: (request: Request, ...rest: Rest) => Promise<Response>,
   ): (request: Request, ...rest: Rest) => Promise<Response> {
+    if (process.versions.bun) this.learnsPort = true;
     const recorded = async (
       spanTraceId: string | undefined,
       url: URL,
@@ -2572,7 +2580,7 @@ export class StudioAgent {
 
     return async (request, ...rest) => {
       const url = new URL(request.url);
-      if (!this.config.appPort) this.seenPort = portOf(rest[0]);
+      if (!this.config.appPort) this.seenPort = portOf(rest[0]) ?? null;
       const span = openServerSpan(request.method, url.pathname);
       const answer = (): Promise<Response> =>
         this.isRecording()
@@ -2607,6 +2615,7 @@ export class StudioAgent {
    * @returns An Express-compatible `(req, res, next)` middleware function.
    */
   createMiddleware() {
+    this.learnsPort = true;
     type MiddlewareRequest = {
       method: string;
       path: string;
@@ -2661,7 +2670,9 @@ export class StudioAgent {
       res: MiddlewareResponse,
       next: MiddlewareNext,
     ) => {
-      if (!this.config.appPort) this.seenPort = req.socket?.localPort;
+      if (!this.config.appPort) {
+        this.seenPort = req.socket?.localPort ?? null;
+      }
       const span = openServerSpan(req.method, req.path);
       if (span) {
         const { path } = req;

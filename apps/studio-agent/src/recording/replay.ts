@@ -24,18 +24,24 @@ export interface ReplayAnswer {
  * `node:http` and not `fetch`, which sends a `Host` of its own and refuses a
  * body with `GET` and `HEAD`.
  *
- * @throws With one sentence that says why, when it cannot be sent.
+ * @param learnsPort - Whether the next request to the application tells the
+ *   agent its port.
+ * @throws With the reason, when it cannot be sent.
  */
 export async function replay(
   recorded: RecordedRequest,
   appPort: number | undefined,
   signal: AbortSignal,
+  learnsPort = false,
 ): Promise<ReplayAnswer> {
   const { headers: resent, body, refused } = resendOf(recorded);
   if (refused) throw new Error(refused);
   if (!appPort) {
     throw new Error(
-      "The port of the application is not known, so nothing was sent: give the Studio agent the port as its `appPort` option, or set the PORT variable.",
+      "The port of the application is not known, so nothing was sent: give the Studio agent the port as its `appPort` option, or set the PORT variable." +
+        (learnsPort
+          ? " One request to the application is enough too: the agent learns the port from it."
+          : ""),
     );
   }
 

@@ -44,6 +44,7 @@ const agent = new StudioAgent({
   port: 3334,
   serviceName: "my-app",
   enableRecording: true,
+  appPort: 3000, // the port your application listens on, for replays
 });
 
 // Start the agent
@@ -207,9 +208,12 @@ it only accepts local connections by default.
   once, and waits 30 seconds for the answer. A redirect is shown, not followed.
   - It goes to the port the application listens on, with the recorded `Host`, so
     virtual hosts answer as they did. The ExpressoTS adapters and `serve()` tell
-    the agent the port. An agent you build yourself takes `appPort`, else the port
-    that requests come in on (Express, Bun), else `PORT`. While none of them is
-    known, as on Deno without `PORT`, the replay is refused with that reason.
+    the agent the port. Pass `appPort` to an agent you build yourself. Without it
+    the agent takes the port that requests come in on (Express, Bun), else `PORT`.
+    While none of them is known, the replay is refused with that reason: on Deno
+    without `PORT`, and on Express or Bun after each start, until one request has
+    come in. Set `appPort` when the application listens on two ports, such as HTTP
+    and HTTPS, because the agent takes the port of the last request.
   - The body is written again in the recorded type: a form as a form, text as that
     text, JSON as JSON, also with `GET`. A request whose body was not recorded is
     refused, with the reason.
