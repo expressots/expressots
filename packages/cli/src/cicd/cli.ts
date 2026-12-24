@@ -54,7 +54,7 @@ const cicdCommand = (): CommandModule<CommandModuleArgs, any> => {
 
 			yargs.option("include-security", {
 				describe:
-					"Include security scanning (Trivy, Snyk). A critical weakness of the pushed image stops the GitHub and Azure pipelines when a newer version fixes it",
+					"Include security scanning (Trivy, Snyk). A critical weakness of the pushed image stops the pipeline when a newer version fixes it",
 				type: "boolean",
 				default: true,
 			});
@@ -101,9 +101,9 @@ const cicdCommand = (): CommandModule<CommandModuleArgs, any> => {
 			});
 
 			yargs.option("node-version", {
-				describe: "Node.js version for CI",
+				describe:
+					"Node.js version for CI (default: 24, or the one that engines.node in package.json asks for)",
 				type: "string",
-				default: "20",
 			});
 
 			yargs.option("output-dir", {

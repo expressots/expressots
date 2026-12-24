@@ -22,7 +22,7 @@ const REPO = path.resolve(
 );
 const MODULES = [
   path.join(REPO, "packages/adapter-express/node_modules"),
-  // What another package depends on: @jest/globals and express-rate-limit.
+  // What another package depends on: express-rate-limit.
   path.join(REPO, "node_modules/.pnpm/node_modules"),
 ];
 
@@ -94,7 +94,6 @@ export class OrdersController {
 const REQUESTS = `import { AppExpress, setupAuthorizationForExpress } from "@expressots/adapter-express";
 import { type AppContainer, CreateModule } from "@expressots/core";
 import { createTestApp, type TestAppResult } from "@expressots/core/testing";
-import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import { App } from "../src/app";
 import { SessionAuthProvider } from "../src/auth/session-auth.provider";
 import { OrdersController } from "../src/orders.controller";
@@ -235,7 +234,6 @@ beforeAll(() => {
     link(`@expressots/${name}`, path.join(REPO, "packages", name));
   }
   for (const name of [
-    "@jest/globals",
     "@types/express",
     "@types/jest",
     "@types/node",
@@ -423,6 +421,32 @@ describe.concurrent(
       ]);
       expect(output.trim()).toBe("");
     }, 180_000);
+
+    // Written out, because npm hides it: it hoists what others depend on.
+    it("imports in its tests only packages the project declares", ({
+      expect,
+    }) => {
+      const { dependencies, devDependencies } = JSON.parse(
+        fs.readFileSync(path.join(project, "package.json"), "utf8"),
+      );
+      const declared = Object.keys({ ...dependencies, ...devDependencies });
+      const undeclared = fs
+        .readdirSync(path.join(project, "test"), {
+          recursive: true,
+          encoding: "utf8",
+        })
+        .filter((file) => file.endsWith(".ts"))
+        .flatMap((file) =>
+          [
+            ...fs
+              .readFileSync(path.join(project, "test", file), "utf8")
+              .matchAll(/from "((?:@[^/"]+\/)?[^./"][^/"]*)/g),
+          ]
+            .filter(([, name]) => !declared.includes(name))
+            .map(([, name]) => `${file} imports ${name}`),
+        );
+      expect(undeclared).toEqual([]);
+    });
 
     it("passes its own tests, and answers as it says", async ({ expect }) => {
       // The template's jest.config.ts sets no limit; two workers fit in CI.

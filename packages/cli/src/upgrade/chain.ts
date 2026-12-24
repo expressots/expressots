@@ -5,7 +5,8 @@
 
 import type TS from "typescript";
 import type { Class, Classes } from "./classes";
-import type { Project } from "./project";
+import { InterceptorSetup } from "./interceptor-setup";
+import { type Project, UNKNOWN } from "./project";
 import { type CallerReading, readGuard } from "./signed-in";
 
 export interface GuardUse {
@@ -25,6 +26,8 @@ export interface InterceptorUse {
 	named: TS.Expression;
 	class: Class;
 	priority: number;
+	/** v4 counts the priority of the decorator in one case and not in another. */
+	depends?: "call" | "list";
 }
 
 /** What v4 sorts a guard or an interceptor without a priority as. */
@@ -116,21 +119,55 @@ export class Chain {
 	}
 
 	interceptors(target: TS.Node): Array<InterceptorUse> {
+		return this.named(target).sort(byPriority);
+	}
+
+	/**
+	 * The orders v4 can run the interceptors around a route in: it sorts
+	 * those of the controller and of the route as one list. More than one
+	 * where the code does not say which decorators count.
+	 */
+	orders(owner: Class, member: TS.Node): Array<Array<InterceptorUse>> {
+		const uses = [...this.named(owner), ...this.named(member)];
+		// Whether the setup is called is one question, what is in its list one for each class.
+		const questions = new Set<unknown>(
+			uses.flatMap((one) =>
+				one.depends ? [one.depends === "call" || one.class] : [],
+			),
+		);
+		let states: Array<Array<InterceptorUse>> = [uses];
+		for (const question of questions)
+			states = states.flatMap((state) => [
+				state,
+				state.map((one) =>
+					one.depends &&
+					(one.depends === "call" || one.class) === question
+						? { ...one, priority: V4_PRIORITY }
+						: one,
+				),
+			]);
+		const orders = new Map<string, Array<InterceptorUse>>();
+		for (const state of states) {
+			const order = [...state].sort(byPriority);
+			const key = order
+				.map(({ named }) =>
+					uses.findIndex((one) => one.named === named),
+				)
+				.join();
+			if (!orders.has(key)) orders.set(key, order);
+		}
+		return [...orders.values()];
+	}
+
+	private named(target: TS.Node): Array<InterceptorUse> {
 		return this.applied(target, "UseInterceptors")
 			.flatMap(({ args }) => [...args])
 			.flatMap((named) => {
 				const found = this.p.classOf(named);
 				return found
-					? [
-							{
-								named,
-								class: found,
-								priority: this.interceptorPriority(found),
-							},
-						]
+					? [{ named, class: found, ...this.sortedAs(found) }]
 					: [];
-			})
-			.sort(byPriority);
+			});
 	}
 
 	/** v4's decorators add to a list, and the lowest runs first. */
@@ -146,14 +183,77 @@ export class Chain {
 			: (this.fieldPriority(node) ?? V4_PRIORITY);
 	}
 
-	/** `@Interceptor()` sets one only where the class has no field. */
-	private interceptorPriority(node: Class): number {
+	/** What v4 sorts an interceptor as: its field, or what the decorator says where that counts. */
+	private sortedAs(
+		node: Class,
+	): Pick<InterceptorUse, "priority" | "depends"> {
+		const field = this.interceptorField(node);
+		if (typeof field === "number") return { priority: field };
 		const [interceptor] = this.p.v4(node, "Interceptor");
-		return (
-			this.fieldPriority(node) ??
-			(interceptor && priorityOf(this.p.literal(interceptor.args[0]))) ??
-			V4_PRIORITY
-		);
+		const priority =
+			interceptor && priorityOf(this.p.literal(interceptor.args[0]));
+		if (priority === undefined || priority === V4_PRIORITY)
+			return { priority: V4_PRIORITY };
+		const counts = this.decoratorCounts(node);
+		if (counts === "yes") return { priority };
+		return counts === "no"
+			? { priority: V4_PRIORITY }
+			: { priority, depends: counts };
+	}
+
+	/** See `interceptor-setup.ts`. */
+	decoratorCounts(node: Class): ReturnType<InterceptorSetup["counts"]> {
+		return InterceptorSetup.of(this.p).counts(node);
+	}
+
+	/**
+	 * The `priority` an interceptor has as an object, its own or a base's:
+	 * `UNKNOWN` where it is no number in the code.
+	 */
+	interceptorField(node: Class): number | undefined | typeof UNKNOWN {
+		const { p } = this;
+		const { ts } = p;
+		let isDeclared = false;
+		const seen = new Set<Class>();
+		let next: Class | undefined = node;
+		while (next && !seen.has(next)) {
+			const owner: Class = next;
+			seen.add(owner);
+			next = this.classes.baseOf(owner);
+			let isSet = false;
+			p.walk(owner, (child) => {
+				isSet ||=
+					(ts.isPropertyAccessExpression(child) &&
+						child.expression.kind === ts.SyntaxKind.ThisKeyword &&
+						child.name.text === "priority" &&
+						ts.isBinaryExpression(child.parent) &&
+						child.parent.left === child &&
+						child.parent.operatorToken.kind ===
+							ts.SyntaxKind.EqualsToken) ||
+					(ts.isParameterPropertyDeclaration(child, child.parent) &&
+						child.name.getText() === "priority") ||
+					(ts.isAccessor(child) &&
+						child.name.getText() === "priority");
+				return !isSet;
+			});
+			if (isSet) return UNKNOWN;
+			const field = this.priorityField(owner);
+			if (
+				!field ||
+				field.modifiers?.some(
+					({ kind }) => kind === ts.SyntaxKind.StaticKeyword,
+				)
+			)
+				continue;
+			if (!field.initializer) {
+				isDeclared = true;
+				continue;
+			}
+			const value = p.literal(field.initializer);
+			// Declared again without a value: the target decides if that empties it.
+			return typeof value === "number" && !isDeclared ? value : UNKNOWN;
+		}
+		return undefined;
 	}
 
 	private fieldPriority(node: Class): number | undefined {

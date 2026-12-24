@@ -328,6 +328,26 @@ describe("module by module", () => {
 			);
 		});
 
+		it("names getRequestListener() where main.ts calls it only under a condition", () => {
+			edit(MAIN, (text) => {
+				const changed = text.replace(
+					/await (.*getRequestListener\(\))/,
+					"process.env.WITH_V4 ? await $1 : undefined",
+				);
+				expect(changed).not.toBe(text);
+				return changed;
+			});
+			const { status, stderr } = expressots(root, "check");
+			expect(status).toBe(1);
+			expect(stderr).toMatch(
+				/^Check of the v4 half failed: .*src\/main\.ts did not get to getRequestListener\(\) in this check run/,
+			);
+			expect(stderr).not.toContain("bootstrap()");
+			expect(expressots(root, "inspect").stderr).toContain(
+				"getRequestListener()",
+			);
+		});
+
 		it("does not run a main.ts that would listen", () => {
 			edit(
 				MAIN,

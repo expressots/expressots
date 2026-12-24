@@ -199,6 +199,7 @@ export async function withV4Half(
 					entryPoint,
 					showOutput: false,
 					withRoutes,
+					listener: start.file,
 				})
 			: undefined,
 	]);
@@ -323,6 +324,7 @@ async function checkV4(
 		entryPoint: string;
 		showOutput: boolean;
 		withRoutes?: boolean;
+		listener?: string;
 	},
 ): Promise<CheckOutcome> {
 	const { root, sourceRoot, entryPoint, ...rest } = project;

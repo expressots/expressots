@@ -66,6 +66,10 @@ const ACTIONS: Record<string, { version: string; commit: string }> = {
 		version: "v2.2.0",
 		commit: "0c5077e51419868618aeaa5fe8019c62421857d6",
 	},
+	"pnpm/action-setup": {
+		version: "v6.1.1",
+		commit: "73e46992e05b19abd31f2f3c20e0e7370d762115",
+	},
 	"snyk/actions": {
 		version: "v1.0.0",
 		commit: "9adf32b1121593767fc3c057af55b55db032dc04",

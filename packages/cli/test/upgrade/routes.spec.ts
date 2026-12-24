@@ -413,8 +413,10 @@ export class Plain implements Interceptor {
 ` },
 		files: { "around.ts": `import { CallHandler, ExecutionContext, IInterceptor, inject, Interceptor, Logger, provide } from "@expressots/core";
 
-@Interceptor({ priority: 5 })
+@Interceptor()
 export class Early implements IInterceptor<unknown> {
+    priority = 5;
+
     intercept(context: ExecutionContext, next: CallHandler): Promise<unknown> { return next.handle(); }
 }
 

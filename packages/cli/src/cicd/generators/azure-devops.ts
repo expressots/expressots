@@ -1,12 +1,13 @@
 import path from "path";
 import { endToEndScript } from "../end-to-end";
 import { azureImageScan } from "../image-scan";
+import { otherImage } from "../other-image";
+import { ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
 import { checkAzureVariables, testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
-	getCiInstallCommand,
 	getLockfileName,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
@@ -38,9 +39,7 @@ function generateAzureContent(options: GeneratorOptions): string {
 		port,
 	} = options;
 
-	const installCmd = getCiInstallCommand(packageManager, {
-		bootstrapBun: true,
-	});
+	const installCmd = ciInstall(packageManager);
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const auditCmd = getAuditCommand(packageManager);
 	const lockfile = getLockfileName(packageManager);
@@ -285,7 +284,7 @@ ${
 	// Container scan
 	if (includeSecurity) {
 		content += `          
-${azureImageScan()}`;
+${azureImageScan("imageName")}`;
 	}
 
 	// Deploy stage
@@ -314,6 +313,11 @@ function generateAzureDeployStage(target: string, branch: string): string {
           runOnce:
             deploy:
               steps:
+                # A deployment job has no files of the repository by itself.
+                - checkout: self
+                
+                # The manifest gets the tag that this run pushed where it names
+                # the image $(dockerRegistry)/$(imageName).
                 - task: KubernetesManifest@0
                   displayName: 'Deploy to Kubernetes'
                   inputs:
@@ -343,7 +347,7 @@ function generateAzureDeployStage(target: string, branch: string): string {
           runOnce:
             deploy:
               steps:
-                - task: AWSCLI@1
+${otherImage("ecs", "                ")}                - task: AWSCLI@1
                   displayName: 'Update ECS Service'
                   inputs:
                     awsCredentials: '$(awsServiceConnection)'
@@ -396,7 +400,7 @@ function generateAzureDeployStage(target: string, branch: string): string {
           runOnce:
             deploy:
               steps:
-                - script: echo "Deploying to ${target}"
+                - script: echo "Deploying $(dockerRegistry)/$(imageName):$(Build.BuildId) to ${target}"
                   displayName: 'Deploy'
 `;
 	}

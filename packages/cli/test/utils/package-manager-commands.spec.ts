@@ -113,7 +113,7 @@ describe("CI command helpers", () => {
 	test("getAuditCommand maps each pm to its audit invocation", () => {
 		expect(getAuditCommand("npm")).toBe("npm audit --audit-level=high");
 		expect(getAuditCommand("pnpm")).toBe("pnpm audit --audit-level high");
-		expect(getAuditCommand("yarn")).toBe("yarn npm audit --severity high");
+		expect(getAuditCommand("yarn")).toBe("yarn audit --level high");
 		expect(getAuditCommand("bun")).toBe("bun audit");
 	});
 

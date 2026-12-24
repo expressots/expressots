@@ -82,7 +82,7 @@ const CASES: Array<[string, string, Array<string>]> = [
 		`class I implements IInterceptor { async intercept(_c: ExecutionContext, next: CallHandler) { return next.handle(); } }`, "@UseInterceptors(new I())"), ["blocked unknown-code"]],
 	["a route's interceptor outside the controller's", route(`@Get("/") @UseInterceptors(J) a() { return { a: 1 }; }`,
 		`@provide(I) class I implements IInterceptor { async intercept(_c: ExecutionContext, next: CallHandler) { return next.handle(); } }
-@Interceptor({ priority: 1 }) @provide(J) class J implements IInterceptor { async intercept(_c: ExecutionContext, next: CallHandler) { return next.handle(); } }`, "@UseInterceptors(I)"), ["blocked express-interceptor"]],
+@Interceptor() @provide(J) class J implements IInterceptor { priority = 1; async intercept(_c: ExecutionContext, next: CallHandler) { return next.handle(); } }`, "@UseInterceptors(I)"), ["blocked express-interceptor"]],
 	["an interceptor of the framework", route(`@Get("/") a() { return { a: 1 }; }`, "", "@UseInterceptors(LoggingInterceptor)"), ["blocked no-v5-form"]],
 	["an interceptor that counts", route(`@Get("/") a() { return { a: 1 }; }`,
 		`@provide(I) class I implements IInterceptor { private n = 0; async intercept(_c: ExecutionContext, next: CallHandler) { this.n++; return next.handle(); } }`, "@UseInterceptors(I)"), ["blocked request-scope"]],
@@ -288,8 +288,9 @@ ${code}
 		}),
 	).findings;
 	expect(rules(found)).toEqual([
-		"changed auth-provider",
+		"changed auth-provider", // Nothing uses v4's provider any more.
 		"changed legacy-decorators",
+		"changed auth-provider", // Whom authenticate() returns undefined for.
 		"changed guard-status",
 	]);
 });

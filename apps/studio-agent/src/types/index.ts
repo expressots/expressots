@@ -78,6 +78,10 @@ export interface TraceInfo {
   duration: number;
 }
 
+/** Why a body is not recorded. `leftOutText()` says each as a sentence. */
+export type BodyLeftOut =
+  "type" | "raw" | "unread" | "packed" | "size" | "stream" | "failed";
+
 /** Recorded HTTP request */
 export interface RecordedRequest {
   id: string;
@@ -89,6 +93,8 @@ export interface RecordedRequest {
   headers: Record<string, string>;
   query: Record<string, string>;
   body?: unknown;
+  /** Why the body that was sent is not recorded. */
+  bodyLeftOut?: BodyLeftOut;
   cookies?: Record<string, string>;
 }
 
@@ -102,6 +108,8 @@ export interface RecordedResponse {
   statusMessage: string;
   headers: Record<string, string>;
   body?: unknown;
+  /** Why the body that was sent is not recorded. */
+  bodyLeftOut?: BodyLeftOut;
   duration: number;
 }
 
@@ -204,9 +212,10 @@ export interface AgentConfig {
    */
   appContainer?: unknown;
   /**
-   * HTTP port the host application is listening on. Used by the Studio
-   * Status page to display the app URL. Optional — when omitted the
-   * Status page falls back to "—".
+   * HTTP port the host application is listening on: replays and the API
+   * client send to it, and the Status page shows it. Without it, a replay
+   * goes to the port that requests come in on (Express, Bun), or to `PORT`,
+   * and is refused while neither is known.
    */
   appPort?: number;
   /**

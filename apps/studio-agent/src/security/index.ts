@@ -11,8 +11,8 @@
  * itself — the engine just provides the data.
  */
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type {
   AppStructure,
   DependencyFinding,
@@ -23,36 +23,27 @@ import type {
   RecordedExchange,
   RouteInfo,
   SecurityReport,
-} from '../types/index.js';
-import type { LogEntry } from '../logging/log-capture.js';
-import {
-  runNpmAudit,
-  type AuditFixAvailability,
-} from './npm-audit.js';
-import { OsvClient, type PackageQuery } from './osv-client.js';
-import { OsvCache } from './osv-cache.js';
-import { analyzePosture } from './posture-analyzer.js';
-import {
-  buildSecurityReport,
-  emptyReport,
-  hashFindingIds,
-} from './score.js';
-import { LockfileGraph } from './lockfile-graph.js';
-import {
-  buildFixGroups,
-  enrichFindings,
-} from './fix-resolver.js';
+} from "../types/index.js";
+import { guarded } from "../client-messages.js";
+import type { LogEntry } from "../logging/log-capture.js";
+import { runNpmAudit, type AuditFixAvailability } from "./npm-audit.js";
+import { OsvClient, type PackageQuery } from "./osv-client.js";
+import { OsvCache } from "./osv-cache.js";
+import { analyzePosture } from "./posture-analyzer.js";
+import { buildSecurityReport, emptyReport, hashFindingIds } from "./score.js";
+import { LockfileGraph } from "./lockfile-graph.js";
+import { buildFixGroups, enrichFindings } from "./fix-resolver.js";
 import {
   buildReachabilitySnapshot,
   enrichWithReachability,
   type ReachabilitySnapshot,
-} from './reachability.js';
+} from "./reachability.js";
 import {
   buildFixArgs,
   runFix,
   type FixCommandKind,
   type FixRunResult,
-} from './fix-runner.js';
+} from "./fix-runner.js";
 
 /** How often the engine will re-run posture analysis on event-driven triggers. */
 const POSTURE_DEBOUNCE_MS = 2000;
@@ -95,7 +86,7 @@ export type FixProgressListener = (msg: FixProgressMessage) => void;
  * and an explanatory `summary` rather than throwing.
  */
 export interface ApplyFixInput {
-  targetKind: 'finding' | 'fix-group';
+  targetKind: "finding" | "fix-group";
   /** ID of the target — either `FixGroup.id` or `DependencyFinding.id`. */
   targetId: string;
   /** Set to true to allow semver-major upgrades (`--force`). */
@@ -127,7 +118,7 @@ export class SecurityEngine {
   private lastLockfile: LockfileGraph | null = null;
   private lastReachability: ReachabilitySnapshot | null = null;
   private lastReport: SecurityReport;
-  private lastHash = '';
+  private lastHash = "";
   private listener: SecurityReportListener | null = null;
 
   private postureTimer: ReturnType<typeof setTimeout> | null = null;
@@ -136,12 +127,12 @@ export class SecurityEngine {
    * "no vulnerabilities" before the first scan completes. The engine
    * flips this to `idle` / `error` when `runFullScan` finishes.
    */
-  private auditState: SecurityReport['scanState']['audit'] = 'running';
+  private auditState: SecurityReport["scanState"]["audit"] = "running";
   private auditError: string | undefined;
   private missingLockfile = false;
   private auditInFlight: Promise<void> | null = null;
   /** State of an in-flight Apply-fix job (one at a time). */
-  private fixState: SecurityReport['scanState']['fix'] = undefined;
+  private fixState: SecurityReport["scanState"]["fix"] = undefined;
   private fixInFlight: Promise<FixResultMessage> | null = null;
 
   constructor(private readonly deps: SecurityEngineDeps) {
@@ -169,23 +160,23 @@ export class SecurityEngine {
     if (this.auditInFlight) return this.auditInFlight;
 
     this.auditInFlight = (async () => {
-      this.auditState = 'running';
+      this.auditState = "running";
       this.auditError = undefined;
       this.emitProgress();
 
       const audit = await runNpmAudit(this.deps.cwd);
-      this.missingLockfile = audit.state === 'missing-lockfile';
+      this.missingLockfile = audit.state === "missing-lockfile";
       this.lastFixAvailability = audit.fixAvailability;
 
-      if (audit.state === 'error') {
-        this.auditState = 'error';
+      if (audit.state === "error") {
+        this.auditState = "error";
         this.auditError = audit.error;
       } else {
-        this.auditState = 'idle';
+        this.auditState = "idle";
       }
 
       let osvFindings: DependencyFinding[] = [];
-      if (audit.state === 'ok') {
+      if (audit.state === "ok") {
         try {
           const packages = readInstalledPackages(this.deps.cwd);
           osvFindings = await this.osvClient.lookup(packages);
@@ -197,7 +188,10 @@ export class SecurityEngine {
       // Reconcile npm + OSV first; then enrich with lockfile root-cause
       // analysis; then with reachability. The enrichment passes are pure
       // functions of (findings, snapshot) so order is deterministic.
-      const reconciled = reconcileDependencyFindings(audit.findings, osvFindings);
+      const reconciled = reconcileDependencyFindings(
+        audit.findings,
+        osvFindings,
+      );
       this.lastLockfile = LockfileGraph.load(this.deps.cwd);
       this.lastReachability = await buildReachabilitySnapshot(
         this.deps.cwd,
@@ -245,8 +239,14 @@ export class SecurityEngine {
   scheduleRefresh(): void {
     if (this.postureTimer) return;
     this.postureTimer = setTimeout(() => {
-      this.postureTimer = null;
-      this.rebuildAndEmit();
+      // The timer stays set until the work is done: the line that a failure
+      // logs asks for a refresh too, as any other, and that one would fail
+      // and log again.
+      void guarded("refreshing the security report", () =>
+        this.rebuildAndEmit(),
+      ).then(() => {
+        this.postureTimer = null;
+      });
     }, POSTURE_DEBOUNCE_MS);
   }
 
@@ -300,15 +300,16 @@ export class SecurityEngine {
 
     const nextHash =
       hashFindingIds(report) +
-      '|' +
+      "|" +
       scanStateHash(report.scanState) +
-      '|' +
+      "|" +
       hashReachability(report.dependencies);
     this.lastReport = report;
 
     if (nextHash !== this.lastHash) {
-      this.lastHash = nextHash;
       this.listener?.(report);
+      // Only now: a report that did not arrive is sent again.
+      this.lastHash = nextHash;
     }
   }
 
@@ -318,17 +319,19 @@ export class SecurityEngine {
       dependencies: this.lastDependencies,
       posture: this.lastReport.posture,
       fixGroups: this.lastFixGroups,
-      scanState: this.snapshotScanState(this.lastReport.scanState.postureLastRunAt),
+      scanState: this.snapshotScanState(
+        this.lastReport.scanState.postureLastRunAt,
+      ),
     });
     this.lastReport = report;
     // Force-emit: scan state transitions are user-visible.
+    this.listener?.(report);
     this.lastHash =
       hashFindingIds(report) +
-      '|' +
+      "|" +
       scanStateHash(report.scanState) +
-      '|' +
+      "|" +
       hashReachability(report.dependencies);
-    this.listener?.(report);
   }
 
   /**
@@ -352,8 +355,8 @@ export class SecurityEngine {
         success: false,
         exitCode: null,
         durationMs: 0,
-        command: '',
-        summary: 'Another fix is already running. Please wait.',
+        command: "",
+        summary: "Another fix is already running. Please wait.",
       };
     }
 
@@ -364,14 +367,14 @@ export class SecurityEngine {
         success: false,
         exitCode: null,
         durationMs: 0,
-        command: '',
-        summary: 'Fix target not found. Rescan and try again.',
+        command: "",
+        summary: "Fix target not found. Rescan and try again.",
       };
     }
 
     const job = (async (): Promise<FixResultMessage> => {
       this.fixState = {
-        state: 'running',
+        state: "running",
         targetId: input.targetId,
         command: target.pretty,
       };
@@ -395,28 +398,28 @@ export class SecurityEngine {
       );
 
       const summary =
-        result.state === 'success'
+        result.state === "success"
           ? `${target.pretty} completed in ${(result.durationMs / 1000).toFixed(1)}s`
-          : `${target.pretty} failed (${result.exitCode ?? 'no exit code'})`;
+          : `${target.pretty} failed (${result.exitCode ?? "no exit code"})`;
 
       const finalMsg: FixResultMessage = {
         targetId: input.targetId,
-        success: result.state === 'success',
+        success: result.state === "success",
         exitCode: result.exitCode,
         durationMs: result.durationMs,
         command: result.command || target.pretty,
         summary,
         errorTail:
-          result.state === 'success'
+          result.state === "success"
             ? undefined
             : result.stderrTail.slice(-4096) || result.stdoutTail.slice(-4096),
       };
 
       this.fixState = {
-        state: result.state === 'success' ? 'success' : 'error',
+        state: result.state === "success" ? "success" : "error",
         targetId: input.targetId,
         command: result.command || target.pretty,
-        error: result.state === 'success' ? undefined : summary,
+        error: result.state === "success" ? undefined : summary,
       };
 
       // Always rescan — even on failure — so the UI agrees with the
@@ -449,35 +452,35 @@ export class SecurityEngine {
     version?: string;
   } | null {
     const spec =
-      input.targetKind === 'fix-group'
+      input.targetKind === "fix-group"
         ? this.lastFixGroups.find((g) => g.id === input.targetId)?.fix
         : this.lastDependencies.find((f) => f.id === input.targetId)?.fix;
     if (!spec) return null;
 
     let kind: FixCommandKind;
     switch (spec.kind) {
-      case 'install':
-        kind = 'install';
+      case "install":
+        kind = "install";
         break;
-      case 'audit-fix':
-        kind = 'audit-fix';
+      case "audit-fix":
+        kind = "audit-fix";
         break;
-      case 'audit-fix-force':
-        kind = input.allowMajor ? 'audit-fix-force' : 'audit-fix';
+      case "audit-fix-force":
+        kind = input.allowMajor ? "audit-fix-force" : "audit-fix";
         break;
-      case 'override':
-      case 'none':
+      case "override":
+      case "none":
         return null;
     }
 
     // For `install` we need to break the version out of the command.
     let pkg: string | undefined;
     let ver: string | undefined;
-    if (kind === 'install') {
+    if (kind === "install") {
       const m = spec.command.match(/^npm install\s+(.+?)@([^@]+)$/);
       if (!m) return null;
       pkg = m[1].trim();
-      ver = m[2].trim().replace(/^['"]|['"]$/g, '');
+      ver = m[2].trim().replace(/^['"]|['"]$/g, "");
     }
     const argv = buildFixArgs({
       cwd: this.deps.cwd,
@@ -492,7 +495,7 @@ export class SecurityEngine {
 
   private snapshotScanState(
     postureLastRunAt: number,
-  ): SecurityReport['scanState'] {
+  ): SecurityReport["scanState"] {
     return {
       audit: this.auditState,
       postureLastRunAt,
@@ -516,17 +519,17 @@ function hashReachability(deps: DependencyFinding[]): string {
     parts.push(`${f.id}:${r.level}:${r.runtimeHits}`);
   }
   parts.sort();
-  return parts.join('|');
+  return parts.join("|");
 }
 
-function scanStateHash(s: SecurityReport['scanState']): string {
+function scanStateHash(s: SecurityReport["scanState"]): string {
   return [
     s.audit,
-    s.missingLockfile ? '1' : '0',
-    s.auditError ?? '',
-    s.fix?.state ?? '',
-    s.fix?.targetId ?? '',
-  ].join('|');
+    s.missingLockfile ? "1" : "0",
+    s.auditError ?? "",
+    s.fix?.state ?? "",
+    s.fix?.targetId ?? "",
+  ].join("|");
 }
 
 /**
@@ -565,15 +568,15 @@ function reconcileDependencyFindings(
 }
 
 function pickHigherSeverity(
-  a: DependencyFinding['severity'],
-  b: DependencyFinding['severity'],
-): DependencyFinding['severity'] {
-  const order: DependencyFinding['severity'][] = [
-    'INFO',
-    'LOW',
-    'MEDIUM',
-    'HIGH',
-    'CRITICAL',
+  a: DependencyFinding["severity"],
+  b: DependencyFinding["severity"],
+): DependencyFinding["severity"] {
+  const order: DependencyFinding["severity"][] = [
+    "INFO",
+    "LOW",
+    "MEDIUM",
+    "HIGH",
+    "CRITICAL",
   ];
   return order.indexOf(a) >= order.indexOf(b) ? a : b;
 }
@@ -590,10 +593,10 @@ function dedupe<T>(arr: T[]): T[] {
  * diminishing returns.
  */
 function readInstalledPackages(cwd: string): PackageQuery[] {
-  const file = path.join(cwd, 'package.json');
+  const file = path.join(cwd, "package.json");
   if (!fs.existsSync(file)) return [];
   try {
-    const raw = fs.readFileSync(file, 'utf-8');
+    const raw = fs.readFileSync(file, "utf-8");
     const parsed = JSON.parse(raw) as {
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
@@ -612,21 +615,21 @@ function readInstalledPackages(cwd: string): PackageQuery[] {
 }
 
 function stripSemverPrefix(version: string): string {
-  return version.replace(/^[\^~>=<]+/, '').trim();
+  return version.replace(/^[\^~>=<]+/, "").trim();
 }
 
-export { OsvCache } from './osv-cache.js';
-export { OsvClient } from './osv-client.js';
-export { runNpmAudit } from './npm-audit.js';
-export { analyzePosture } from './posture-analyzer.js';
-export { buildSecurityReport, hashFindingIds, emptyReport } from './score.js';
-export { LockfileGraph } from './lockfile-graph.js';
+export { OsvCache } from "./osv-cache.js";
+export { OsvClient } from "./osv-client.js";
+export { runNpmAudit } from "./npm-audit.js";
+export { analyzePosture } from "./posture-analyzer.js";
+export { buildSecurityReport, hashFindingIds, emptyReport } from "./score.js";
+export { LockfileGraph } from "./lockfile-graph.js";
 export {
   enrichFindings as enrichFindingsWithFixes,
   buildFixGroups,
-} from './fix-resolver.js';
+} from "./fix-resolver.js";
 export {
   buildReachabilitySnapshot,
   enrichWithReachability,
-} from './reachability.js';
-export { runFix, buildFixArgs } from './fix-runner.js';
+} from "./reachability.js";
+export { runFix, buildFixArgs } from "./fix-runner.js";
