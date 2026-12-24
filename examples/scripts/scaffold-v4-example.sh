@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Scaffold a v4 example from the monorepo templates.
+# Scaffold a v4 example from the monorepo templates. One that has a package.json
+# keeps it and its config files: they hold what only that example needs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,6 +13,7 @@ copy_application_base() {
   local name="$2"
   local desc="$3"
 
+  if [ -e "$dir/package.json" ]; then return; fi
   mkdir -p "$dir"
   for f in tsconfig.json tsconfig.build.json jest.config.ts expressots.config.ts eslint.config.mjs .gitignore; do
     cp "$TEMPLATES/application/$f" "$dir/$f"
@@ -71,6 +73,7 @@ copy_micro_base() {
   local name="$2"
   local desc="$3"
 
+  if [ -e "$dir/package.json" ]; then return; fi
   mkdir -p "$dir"
   for f in tsconfig.json tsconfig.build.json jest.config.ts expressots.config.ts eslint.config.mjs .gitignore; do
     cp "$TEMPLATES/micro/$f" "$dir/$f"
@@ -154,7 +157,7 @@ copy_application_base "$ROOT/05-database-postgres" "expressots-database-postgres
 write_main "$ROOT/05-database-postgres"
 write_env_example "$ROOT/05-database-postgres" \
   "DB_HOST=localhost" \
-  "DB_PORT=5432" \
+  "DB_PORT=5433" \
   "DB_NAME=expressots" \
   "DB_USER=postgres" \
   "# The application refuses to start until this is set: openssl rand -hex 24" \
@@ -164,7 +167,7 @@ copy_application_base "$ROOT/06-database-prisma" "expressots-database-prisma" "P
 write_main "$ROOT/06-database-prisma"
 write_env_example "$ROOT/06-database-prisma" \
   "# Replace replace-me with the password of the database user: openssl rand -hex 24" \
-  "DATABASE_URL=postgresql://postgres:replace-me@localhost:5432/expressots"
+  "DATABASE_URL=postgresql://postgres:replace-me@localhost:5434/expressots"
 
 copy_application_base "$ROOT/07-file-upload" "expressots-file-upload" "File uploads with @FileUpload decorator"
 write_main "$ROOT/07-file-upload"

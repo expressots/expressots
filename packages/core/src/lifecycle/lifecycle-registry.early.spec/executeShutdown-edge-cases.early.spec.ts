@@ -95,6 +95,26 @@ describe("LifecycleRegistry.executeShutdown() executeShutdown method edge cases"
       await expect(registry.executeShutdown()).resolves.toBeUndefined();
     });
 
+    it("should wait for a shutdown whose promise is another library's", async () => {
+      registerProviderMetadata(TestSyncShutdown);
+      let closed = false;
+      container.bind(TestSyncShutdown).toConstantValue({
+        shutdown: () => ({
+          then: (resolve: () => void) => {
+            setTimeout(() => {
+              closed = true;
+              resolve();
+            }, 1);
+          },
+        }),
+      } as unknown as TestSyncShutdown);
+
+      registry.discover();
+      await registry.executeShutdown();
+
+      expect(closed).toBe(true);
+    });
+
     it("should handle undefined signal", async () => {
       // Arrange
       registerProviderMetadata(TestSyncShutdown);

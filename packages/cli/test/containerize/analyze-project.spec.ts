@@ -66,7 +66,7 @@ export const HealthModule = CreateModule([HealthController]);
 		path.join(tmpDir, "src", "main.ts"),
 		`
 import { bootstrap } from "@expressots/core";
-bootstrap({
+bootstrap(App, {
   envFileConfig: {
     skipFileLoading: true,
     files: { development: ".env.development" },

@@ -42,7 +42,7 @@ describe("bootstrap-analyzer", () => {
 	it("parses envFileConfig from bootstrap call", async () => {
 		writeMain(`
 import { bootstrap } from "@expressots/core";
-bootstrap({
+bootstrap(App, {
   envFileConfig: {
     skipFileLoading: false,
     ciMode: true,

@@ -115,6 +115,65 @@ it("names every action of others by a commit, with its version", async () => {
 	]);
 });
 
+/** The images that the files name, for a job, a service or `docker run`. */
+const images = (): string[] =>
+	written().flatMap((name) =>
+		[
+			...fs
+				.readFileSync(name, "utf8")
+				.matchAll(
+					/(?:\bimage:(?:\s+name:)?|docker run [^\n]*:\/project"|^ +- (?=(?:docker|postgres):))\s*([^\s$'"{]+)/gm,
+				),
+		].map(([, image]) => image),
+	);
+
+it.each(PLATFORMS)("runs no image of others at a tag that moves: %s", async (platform) => {
+	const found: string[] = [];
+	for (const nodeVersion of ["20", "22"]) {
+		for (const deployTarget of DEPLOY) {
+			await cicd(platform, { deployTarget, nodeVersion });
+			found.push(...images());
+		}
+	}
+	await container(platform);
+	found.push(...images());
+
+	// Official images, CircleCI's own, and the name of the project's image.
+	const official = /^(node:\d+(-alpine)?|docker:\d+(-dind)?|alpine:3|postgres:\d+-alpine|cimg\/node:\d+(\.\d+)?|expressots-app)$/;
+	const others = [...new Set(found)].filter((one) => !official.test(one));
+	for (const one of others)
+		expect(one).toMatch(/^[\w./-]+:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
+	expect(others.map((one) => one.split(":")[0]).sort()).toEqual(
+		{
+			gitlab: ["alpine/kubectl", "aquasec/trivy"],
+			circleci: ["alpine/kubectl", "aquasec/trivy"],
+			bitbucket: ["aquasec/trivy"],
+		}[platform as string] ?? [],
+	);
+});
+
+it("takes the project's Node version, by a tag that CircleCI's image has", async () => {
+	for (const [nodeVersion, tag] of [["20", "20.20"], ["22", "22"], ["22.11", "22.11"]]) {
+		await cicd("circleci", { nodeVersion });
+		expect(images()).toContain(`cimg/node:${tag}`);
+	}
+	await cicd("gitlab", { nodeVersion: "24", deployTarget: "railway" });
+	const file = fs.readFileSync(".gitlab-ci.yml", "utf8");
+	expect(file.split("node:24-alpine")).toHaveLength(3);
+	expect(file).not.toContain("node:20");
+});
+
+it("gives GitLab a shell in an image that starts a program", async () => {
+	await cicd("gitlab", { deployTarget: "kubernetes" });
+	await container("gitlab");
+	const file = fs.readFileSync(".gitlab-ci.yml", "utf8");
+	expect(file).toMatch(/name: aquasec\/trivy:\S+\n {4}entrypoint: \[""\]/);
+	await cicd("gitlab", { deployTarget: "kubernetes" });
+	expect(fs.readFileSync(".gitlab-ci.yml", "utf8")).toMatch(
+		/name: alpine\/kubectl:\S+\n {4}entrypoint: \[""\]/,
+	);
+});
+
 it.each(PLATFORMS)("validate finds what generate and containerize write for %s", async (platform) => {
 	await cicd(platform);
 	await container(platform);

@@ -11,6 +11,7 @@ import {
 } from "express";
 
 import { injectable } from "../di/inversify.js";
+import { isPromise } from "../di/utils/async.js";
 import defaultErrorHandler, {
   problemErrorHandler,
 } from "../error/error-handler-middleware.js";
@@ -1908,8 +1909,8 @@ export class Middleware implements IMiddleware {
       multerOpts.fileFilter = (_req, file, cb): void => {
         try {
           const result = userFilter(file as unknown as Express.Multer.File);
-          if (result instanceof Promise) {
-            result
+          if (isPromise(result)) {
+            Promise.resolve(result)
               .then((accepted) => cb(null, accepted))
               .catch((err) => cb(err));
           } else {

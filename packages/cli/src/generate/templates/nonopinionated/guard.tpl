@@ -1,18 +1,14 @@
-import { provide } from "@expressots/core";
-import { Request, Response, NextFunction } from "express";
+import { type GuardContext, type IGuard, provide } from "@expressots/core";
 
+/**
+ * Attach it with @UseGuards({{className}}Guard), in an application that calls
+ * setupAuthorizationForExpress() in configureServices().
+ */
 @provide({{className}}Guard)
-export class {{className}}Guard {
-    canActivate(req: Request, res: Response, next: NextFunction): void {
-        const authHeader = req.headers.authorization;
-
-        if (!authHeader) {
-            res.status(401).json({ message: "Unauthorized" });
-            return;
-        }
-
-        // TODO: Validate token
-        next();
+export class {{className}}Guard implements IGuard {
+    async canActivate(context: GuardContext): Promise<boolean> {
+        // TODO: it refuses all. Return true for who may pass, as in
+        // context.principal.isInRole("admin").
+        return false;
     }
 }
-

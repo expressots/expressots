@@ -131,8 +131,9 @@ metadata:
   name: expressots-secrets
 type: Opaque
 stringData:
-  DATABASE_URL: "postgresql://user:pass@host:5432/db"
-  API_KEY: "your-api-key"
+  # Fill these in, or remove those that the application does not need
+  DATABASE_URL: "" # postgresql://<user>:<password>@<host>:5432/<database>
+  API_KEY: ""
   # Add your sensitive values here
   # In production, use sealed-secrets or external-secrets
 `;
