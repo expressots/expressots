@@ -1,7 +1,0 @@
-declare const METADATA_KEY: {
-    provide: string;
-    scope: string;
-    source: string;
-    providerMeta: string;
-};
-export { METADATA_KEY };

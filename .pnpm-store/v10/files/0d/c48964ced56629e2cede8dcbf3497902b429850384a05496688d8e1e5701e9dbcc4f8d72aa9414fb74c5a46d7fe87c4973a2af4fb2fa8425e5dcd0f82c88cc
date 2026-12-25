@@ -1,9 +1,0 @@
-/**
- * Testing Module - Core Interfaces and Types
- *
- * @module testing
- *
- * Provides comprehensive testing utilities for ExpressoTS applications.
- * These interfaces define the contract for all testing utilities.
- */
-export {};

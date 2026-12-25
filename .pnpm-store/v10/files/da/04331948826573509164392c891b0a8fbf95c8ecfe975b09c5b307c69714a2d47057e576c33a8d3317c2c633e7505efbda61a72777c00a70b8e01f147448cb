@@ -1,5 +1,0 @@
-/**
- * Schema Module Exports
- * @module db-in-memory/schema
- */
-export { Entity, PrimaryKey, AutoGenerate, Index, Unique, Nullable, Default, HasMany, HasOne, BelongsTo, ManyToMany, SchemaRegistry, DB_METADATA_KEYS, } from "./decorators.js";

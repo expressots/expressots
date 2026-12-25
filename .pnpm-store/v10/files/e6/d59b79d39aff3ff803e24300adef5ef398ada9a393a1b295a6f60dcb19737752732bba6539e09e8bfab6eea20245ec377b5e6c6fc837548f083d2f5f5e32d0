@@ -1,9 +1,0 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-/**
- * Render Engine Configuration Types
- *
- * @module render/config
- * @description Configuration types for the unified render engine system.
- * @public API
- */
-export {};

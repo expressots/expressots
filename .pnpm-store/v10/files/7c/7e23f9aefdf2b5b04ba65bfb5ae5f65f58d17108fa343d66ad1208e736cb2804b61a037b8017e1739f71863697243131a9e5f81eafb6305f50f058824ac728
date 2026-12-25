@@ -1,3 +1,0 @@
-import { MongoDBInstrumentation } from "./instrumentation.mjs";
-import { CommandResult, DbStatementSerializer, MongoDBInstrumentationConfig, MongoDBInstrumentationExecutionResponseHook, MongoResponseHookInformation, MongodbCommandType } from "./types.mjs";
-export { type CommandResult, type DbStatementSerializer, MongoDBInstrumentation, type MongoDBInstrumentationConfig, type MongoDBInstrumentationExecutionResponseHook, type MongoResponseHookInformation, MongodbCommandType };

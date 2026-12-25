@@ -1,8 +1,0 @@
-/**
- * Validation System Interfaces
- * @module @expressots/core/validation
- *
- * ExpressoTS Smart Validation System - Pluggable adapter architecture
- * supporting multiple validation libraries (class-validator, Zod, Yup, etc.)
- */
-export {};

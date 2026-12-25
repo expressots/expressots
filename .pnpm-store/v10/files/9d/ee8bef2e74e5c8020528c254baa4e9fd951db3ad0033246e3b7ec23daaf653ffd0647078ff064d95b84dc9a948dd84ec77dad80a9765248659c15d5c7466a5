@@ -1,8 +1,0 @@
-/**
- * Entity Interfaces for ExpressoTS In-Memory Database
- *
- * Base interfaces and types for entity definitions.
- *
- * @module db-in-memory/schema
- */
-export {};

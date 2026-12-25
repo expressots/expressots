@@ -1,8 +1,0 @@
-import { interfaces } from "../interfaces/interfaces.js";
-declare class BindingOnSyntax<T> implements interfaces.BindingOnSyntax<T> {
-    private _binding;
-    constructor(binding: interfaces.Binding<T>);
-    onActivation(handler: interfaces.BindingActivation<T>): interfaces.BindingWhenSyntax<T>;
-    onDeactivation(handler: interfaces.BindingDeactivation<T>): interfaces.BindingWhenSyntax<T>;
-}
-export { BindingOnSyntax };

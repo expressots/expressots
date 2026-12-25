@@ -1,9 +1,0 @@
-class Plan {
-    parentContext;
-    rootRequest;
-    constructor(parentContext, rootRequest) {
-        this.parentContext = parentContext;
-        this.rootRequest = rootRequest;
-    }
-}
-export { Plan };
