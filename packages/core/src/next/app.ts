@@ -409,16 +409,16 @@ export function createApp<Env = unknown>(
   // Modules in the order their providers are listed: imports first, each once.
   const modules: Array<ModuleRecord> = [];
   const visiting = new Set<unknown>();
-  // What is wired, in the order of the list: the modules, and one record for
-  // each controller listed beside them.
-  const wired: Array<ModuleRecord> = [];
+  // In the order of the list, each once: of two routes that match a request,
+  // the first answers.
+  const controllers = new Set<ControllerRecord>();
   const items = [root].flat() as Array<ModuleRecord>;
   // The module of a list: it imports the modules and has the controllers.
   const own = {
     name: "createApp",
     controllers: [] as Array<ControllerRecord>,
     providers: [],
-    imports: items.filter((item) => item?.imports),
+    imports: items.filter((entry) => entry?.imports),
   };
   const visit = (item: ModuleRecord): void => {
     // Plain JavaScript can list anything, and an import cycle lists undefined.
@@ -429,16 +429,16 @@ export function createApp<Env = unknown>(
     if (entry?.imports) {
       entry.imports.forEach(visit);
       modules.push(entry);
-      wired.push(entry);
+      entry.controllers.forEach((each) => controllers.add(each));
     } else if (entry?.routes) {
       own.controllers.push(entry);
-      wired.push({ ...own, controllers: [entry] });
+      controllers.add(entry);
     } else {
       throw new FrameworkError(
-        `createApp() lists modules and controllers, not ${entry && nameOf(entry.provide ?? entry)}.`,
+        `createApp() lists controllers and modules, not ${entry && nameOf(entry.provide ?? entry)}.`,
         "EXP4006",
         {
-          fix: "Mark it with @controller(), or list a provider or event handler in a createModule([...]).",
+          fix: "Mark it with @controller(), or list it in a createModule([...]).",
         },
       );
     }
@@ -458,8 +458,7 @@ export function createApp<Env = unknown>(
   const list = (record: ProviderRecord, module: string): void => {
     providers.set(record.token, { record, module });
   };
-  const controllers: Array<ControllerRecord> = [];
-  for (const record of wired) {
+  for (const record of modules) {
     for (const provider of record.providers) {
       const listed = providers.get(provider.token);
       if (listed) {
@@ -475,8 +474,6 @@ export function createApp<Env = unknown>(
       list(provider, record.name);
     }
     for (const entry of record.controllers) {
-      if (controllers.includes(entry)) continue;
-      controllers.push(entry);
       // A controller whose scope was not given starts per request, and
       // is settled below, once what it injects is known.
       list(
@@ -557,7 +554,7 @@ export function createApp<Env = unknown>(
   const emitter = new EventEmitter(environment);
   if (!providers.has(EventEmitter))
     list({ token: EventEmitter, useValue: emitter }, "createApp");
-  const dataListeners = [...modules].flatMap(({ listeners = [] }) => listeners);
+  const dataListeners = modules.flatMap(({ listeners = [] }) => listeners);
   for (const { deps } of dataListeners) if (deps) list(deps, "listeners");
 
   // Wire everything now, so a mistake stops the start. Constructors only
@@ -635,7 +632,7 @@ export function createApp<Env = unknown>(
 
   // Every route, with its whole path as a caller writes it, and the guards
   // and interceptors that run, the application's and the controller's first.
-  const routes = controllers.flatMap((entry) =>
+  const routes = [...controllers].flatMap((entry) =>
     entry.routes.map((route) => {
       const { options: own } = route;
       const path = joinPath(
@@ -1015,7 +1012,7 @@ export function createApp<Env = unknown>(
         version: 1,
         prefix: options.prefix ?? "",
         maxBodySize: options.maxBodySize,
-        modules: [...modules].map((record) => ({
+        modules: modules.map((record) => ({
           name: record.name,
           controllers: record.controllers.map(nameOf),
           providers: record.providers.map((provider) => nameOf(provider.token)),
@@ -1054,7 +1051,7 @@ export function createApp<Env = unknown>(
         ]
           .filter(
             ({ record }) =>
-              !controllers.some(
+              ![...controllers].some(
                 (entry) => entry.provider.token === record.token,
               ),
           )

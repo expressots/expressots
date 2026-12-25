@@ -1099,6 +1099,17 @@ describe("a controller listed beside modules", () => {
     ]);
   });
 
+  it("answers before a module listed after it, where both match", async () => {
+    const Me = defineController("/users", {
+      name: "MeController",
+      routes: (route) => ({ me: route.GET("/me", {}, () => "me") }),
+    });
+    const first = createApp([Me, AppModule]);
+    expect(await (await call(first, "/users/me")).text()).toBe("me");
+    const last = createApp([AppModule, Me]);
+    expect(await (await call(last, "/users/me")).text()).not.toBe("me");
+  });
+
   it("is served once when a module or the list has it too", () => {
     const Health = createModule([HealthController], { name: "Health" });
     for (const list of [
@@ -1146,11 +1157,11 @@ describe("a controller listed beside modules", () => {
       expect(error).toMatchObject({
         code: "EXP4006",
         details: {
-          fix: "Mark it with @controller(), or list a provider or event handler in a createModule([...]).",
+          fix: "Mark it with @controller(), or list it in a createModule([...]).",
         },
       });
       expect((error as Error).message).toContain(
-        `createApp() lists modules and controllers, not ${name}.`,
+        `createApp() lists controllers and modules, not ${name}.`,
       );
       expect((error as Error).message).not.toContain("SECRET-KEY");
     }

@@ -82,7 +82,7 @@ export const app = createApp([UserModule, HealthController], {
 });
 ```
 
-Routes and providers keep the order of the list, and a controller that a module lists too is served once. `describe()`, `expressots inspect` and Studio show these controllers in a module named `createApp`. A provider that needs listing, or an event handler, goes in a `createModule([...])`: in this list it stops the start with `EXP4006`, as does a class without `@controller`.
+Routes and providers keep the order of the list: of two routes that match a request, the first answers. A controller that a module lists too is served once. `describe()`, `expressots inspect` and Studio show these controllers in a module named `createApp`. A provider that needs listing, or an event handler, goes in a `createModule([...])`: in this list it stops the start with `EXP4006`, as does a class without `@controller`.
 
 ## Environment Variables (v5 preview)
 
