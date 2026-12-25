@@ -156,6 +156,41 @@ describe("an application that does not call setTrustProxy()", () => {
   });
 });
 
+describe("an application with a field of its own named trustProxy", () => {
+  // Compiled with the types an application sees: a clash would stop this file.
+  class WithTrue extends App {
+    trustProxy = true;
+  }
+  class WithText extends App {
+    protected trustProxy = "10.0.0.0/8";
+  }
+  const start = async (Class: new () => App): Promise<Server> => {
+    const app = new Class();
+    const server = await (await app.listen(0)).getHttpServer();
+    closing.push(() => app.stop());
+    return server;
+  };
+
+  it.each<[string, new () => App]>([
+    ["true", WithTrue],
+    ["a text", WithText],
+  ])("%s: it is not taken for the setting", async (_, Class) => {
+    trustProxy = undefined;
+    const got = await seen(await start(Class), "6.6.6.6", forged);
+    expect(got).toEqual(await seen(await listening(undefined), "6.6.6.6", forged));
+    expect([got.ip, got.setting]).toEqual([got.socket, false]);
+    expect([got.protocol, got.hostname]).toEqual(["http", "127.0.0.1"]);
+  });
+
+  it("keeps it beside what setTrustProxy() was given", async () => {
+    trustProxy = 1;
+    const app = new WithTrue();
+    const server = await serving(await app.getRequestListener());
+    expect((await seen(server, "6.6.6.6, 203.0.113.9")).ip).toBe("203.0.113.9");
+    expect(app.trustProxy).toBe(true);
+  });
+});
+
 describe("the address behind proxies, which is v5's too", () => {
   it.each<[string, TrustProxy, string | Array<string> | undefined, string]>([
     // One proxy, and what a client sends to be somebody else.

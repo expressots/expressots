@@ -103,6 +103,12 @@ const SIGNAL_ECHO = 200;
  */
 const START_LISTENER = Symbol.for("expressots.adapter-express.start-listener");
 
+/**
+ * Where the application keeps what `setTrustProxy()` checked. A symbol, so that
+ * a field of its own named `trustProxy` is neither taken for it nor refused.
+ */
+const TRUST_PROXY = Symbol("expressots.trust-proxy");
+
 interface StartListener {
   (signal: NodeJS.Signals): void;
   [START_LISTENER]: Promise<boolean>;
@@ -183,7 +189,7 @@ export class AppExpress implements Server.IWebServer {
   private bannerGenerator: BannerGenerator | null = null;
   private bannerConfig: BannerConfig | undefined;
   /** What `setTrustProxy()` was given; `undefined` leaves Express as it is. */
-  private trustProxy: TrustProxy | undefined;
+  private [TRUST_PROXY]: TrustProxy | undefined;
   private shutdownHandlers: Map<NodeJS.Signals, () => void> = new Map();
   private studioConfig: {
     enabled?: boolean;
@@ -630,7 +636,7 @@ export class AppExpress implements Server.IWebServer {
     }
 
     await this.handleSyncOrAsync(this.configureServices());
-    if (this.trustProxy !== undefined) applyTrustProxy(tempApp, this.trustProxy);
+    if (this[TRUST_PROXY] !== undefined) applyTrustProxy(tempApp, this[TRUST_PROXY]);
 
     // The application has registered everything it registers.
     warnOfCustomScopes(this.appContainer.Container);
@@ -780,7 +786,13 @@ export class AppExpress implements Server.IWebServer {
    * It runs everything `listen()` runs, `postServerInitialization()` and the
    * providers' `bootstrap()` included, and rejects with the same errors. It
    * prints no banner, starts no Studio agent and, once started, handles no
-   * signal: the server that calls the listener does.
+   * signal: the server that calls the listener does. Without `bootstrap()` the
+   * environment is `NODE_ENV`'s, `test` included, which `listen()` alone takes
+   * for `development` in 4.x: under `createTestApp()` `isDevelopment()` is then
+   * false. No port keeps the process running: when a provider's `bootstrap()`
+   * waits for a promise that never settles, and nothing else is open, the
+   * process ends with status 0 and no message (13 and Node's warning under a
+   * top-level `await`).
    *
    * On SIGTERM or SIGINT during the start it waits for the start to end, runs
    * the shutdown hooks and ends the process, and this never resolves. A second
@@ -945,7 +957,8 @@ export class AppExpress implements Server.IWebServer {
    * this then only opens it.
    *
    * Without `bootstrap()` the environment is `NODE_ENV`'s, or `development`
-   * when it is not set. In 4.x it is `development` with `NODE_ENV=test` too.
+   * when it is not set. In 4.x it is `development` with `NODE_ENV=test` too,
+   * unless {@link getRequestListener} started the application.
    *
    * @param port - The port number to listen on.
    * @param appInfo - Optional message to display the app name and version.
@@ -1548,7 +1561,7 @@ export class AppExpress implements Server.IWebServer {
   public setTrustProxy(value: false | number | ReadonlyArray<string>): void {
     checkTrustProxy(this.constructor.name, value);
     // A copy: what is added to the array later was not checked.
-    this.trustProxy = value = typeof value === "object" ? [...value] : value;
+    this[TRUST_PROXY] = value = typeof value === "object" ? [...value] : value;
     // Called after the start, it counts from here on.
     if (this.app) applyTrustProxy(this.app, value);
   }
