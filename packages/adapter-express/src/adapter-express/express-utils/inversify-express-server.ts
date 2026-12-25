@@ -34,6 +34,7 @@ import type { SuggestionsConfig } from "@expressots/core";
 import type { InterceptorClass, IInterceptor } from "@expressots/core";
 import { GuardContextFactory } from "./guard-context-factory.js";
 import { BaseMiddleware } from "./base-middleware.js";
+import { settleContentType } from "./content-type.js";
 import {
   getControllersFromMetadata,
   getControllersFromContainer,
@@ -1141,11 +1142,11 @@ export class InversifyExpressServer {
     if (message.content !== undefined) {
       this.copyHeadersTo(message.content.headers, res);
 
-      res
-        .status(message.statusCode)
-        // If the content is a number, ensure we change it to a string, else our content is
-        // treated as a statusCode rather than as the content of the Response
-        .send(await message.content.readAsync());
+      // If the content is a number, ensure we change it to a string, else our content is
+      // treated as a statusCode rather than as the content of the Response
+      const content = await message.content.readAsync();
+      settleContentType(res, content);
+      res.status(message.statusCode).send(content);
     } else {
       res.sendStatus(message.statusCode);
     }
@@ -1472,6 +1473,7 @@ export class InversifyExpressServer {
           }
 
           // Fallback to default behavior (backward compatible)
+          settleContentType(res, value);
           res.send(value);
         }
       }
