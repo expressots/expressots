@@ -12,6 +12,7 @@ import {
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
+import { azureBuildSecrets } from "../../utils/registry";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateAzureDevOps(
@@ -268,7 +269,7 @@ ${
               Dockerfile: '**/Dockerfile'
               tags: |
                 $(Build.BuildId)
-                latest
+                latest${azureBuildSecrets(packageManager)}
           
           - task: Docker@2
             displayName: 'Push Docker image'

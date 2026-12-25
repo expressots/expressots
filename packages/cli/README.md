@@ -190,9 +190,18 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   in their names. For a name that a Dockerfile cannot have, such as one with a quote, a
   line break or a `$`, the command stops before it writes, and says which file has it
   and what to change. An env file with such a name is left out, with a warning.
-- `.dockerignore` has no line for `.npmrc`: the settings in it are for the build too. So
-  the file is in the image of development and of the `dev` preset, and not in the one of
-  production. Name a token in it as a variable, such as `${NPM_TOKEN}`.
+- Each install has the settings of the registry: `.npmrc` (npm, pnpm, Yarn 1, Bun),
+  `.yarnrc` (Yarn 1), `.yarnrc.yml` (Yarn 2 and later) or `bunfig.toml` (Bun). When they
+  hold a token, the build gets it as a secret, so no layer and no history has it. The
+  Dockerfile, the next steps, the compose files and the pipelines name what to pass:
+  - A variable, such as `${NPM_TOKEN}`: `docker build --secret id=NPM_TOKEN,env=NPM_TOKEN .`
+  - A token in the file itself: `docker build --secret id=npmrc,src=.npmrc .` The file is
+    then in `.dockerignore`, and a pipeline reads its text from the secret `NPMRC`. Yarn 2
+    and later needs its file for every command, so there only a variable works, and
+    `containerize` says so.
+  - Without a token nothing changes: `docker build .`
+
+  Run `containerize --force` and `cicd --force` again when a project gets its first token.
 - The Deployment for Kubernetes runs the app as the user of the generated image, by its
   number 1001, without capabilities, and with the seccomp profile `RuntimeDefault`. The
   image of `dev` runs as root, so there the user is left out. For a Dockerfile that is not

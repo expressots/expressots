@@ -1,3 +1,4 @@
+import fs from "fs";
 import { stdout } from "process";
 import chalk from "chalk";
 import {
@@ -24,6 +25,7 @@ import {
 	type CIStrategy,
 } from "./generators/ci-generator";
 import { getPresetConfig } from "./presets/preset-registry";
+import { findRegistry, secretOptions } from "../utils/registry";
 import { printOutcome, type WrittenFile } from "../utils/write-file";
 import { findHealthCheck, printHealthCheck } from "./analyzers/health-check";
 import { shouldCopyEnvFiles } from "./analyzers/bootstrap-analyzer";
@@ -118,6 +120,7 @@ export const containerizeProject = async (
 			);
 		}
 		printOutcome(files, "Container configuration", "containerize");
+		printKeptWithoutSecrets(files, analysis?.packageManager ?? "npm");
 		if (files.some(({ result }) => result !== "kept")) {
 			printNextSteps(files, options.preset, analysis);
 		}
@@ -130,6 +133,29 @@ export const containerizeProject = async (
 		throw error;
 	}
 };
+
+/** A kept file from before the registry had a token builds as it did then. */
+function printKeptWithoutSecrets(
+	files: Array<WrittenFile>,
+	packageManager: string,
+): void {
+	const { secrets } = findRegistry(packageManager);
+	for (const { name, result } of files) {
+		if (result !== "kept" || !fs.existsSync(name)) continue;
+		const ignores = name === ".dockerignore";
+		if (!ignores && !/^(Dockerfile|docker-compose)/.test(name)) continue;
+		const text = fs.readFileSync(name, "utf-8");
+		const missing = secrets
+			.map(({ id, file }) => (ignores ? file : id))
+			.filter((word) => word && !text.includes(word));
+		if (missing.length > 0) {
+			printWarning(
+				`${name} was kept, and does not ${ignores ? `list ${missing.join(" and ")}, so the token in it comes into the image` : `have the secret ${missing.join(" and ")} for the registry`}. Write it again with --force.`,
+				"containerize",
+			);
+		}
+	}
+}
 
 function printNextSteps(
 	files: Array<WrittenFile>,
@@ -151,12 +177,26 @@ function printNextSteps(
 			`Run setup: ${chalk.cyan("node docker-setup.js")}, which copies local dependencies to .docker-deps/ for the build`,
 		);
 	}
-	const file = dockerfile === "Dockerfile" ? "" : `-f ${dockerfile} `;
+	const { secrets, withoutToken } = findRegistry(
+		analysis?.packageManager ?? "npm",
+	);
+	const variables = secrets.flatMap(({ file, env }) => (file ? [] : env));
+	if (variables.length > 0) {
+		printBullet(
+			`Set ${variables.join(" and ")} in the shell: the build reads it for the registry, and the image does not keep it`,
+		);
+	}
+	if (withoutToken.length > 0) {
+		printBullet(
+			`If ${withoutToken.join(" or ")} asks for a token: name it as a variable beside the registry in the project's own settings, such as \${NPM_TOKEN}, and run this again with --force`,
+		);
+	}
+	const options = `${secretOptions(secrets)}${dockerfile === "Dockerfile" ? "" : `-f ${dockerfile} `}`;
 	const { platforms } = getPresetConfig(preset);
-	printBullet(`Build: ${chalk.cyan(`docker build ${file}-t myapp .`)}`);
+	printBullet(`Build: ${chalk.cyan(`docker build ${options}-t myapp .`)}`);
 	if (platforms) {
 		printBullet(
-			`Build for each platform: ${chalk.cyan(`docker buildx build --platform ${platforms} ${file}-t registry/myapp --push .`)}`,
+			`Build for each platform: ${chalk.cyan(`docker buildx build --platform ${platforms} ${options}-t registry/myapp --push .`)}`,
 		);
 	}
 	if (compose) {

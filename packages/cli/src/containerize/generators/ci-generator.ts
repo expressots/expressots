@@ -46,6 +46,13 @@ import {
 } from "../../cicd/pipeline-files";
 import { getPresetConfig } from "../presets/preset-registry";
 import { deployedDockerfile } from "./dockerfile-generator";
+import {
+	azureBuildSecrets,
+	circleCiBuildSecrets,
+	ciSecretOptions,
+	describeCiSecrets,
+	githubBuildSecrets,
+} from "../../utils/registry";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export type CIPlatform =
@@ -172,6 +179,9 @@ export async function generateCIConfig(
 	if (files.some(({ result }) => result !== "kept")) {
 		printProjectChecks(checks, true, "containerize");
 		if (checks.job) printTestJob(checks.job);
+		describeCiSecrets(analysis?.packageManager ?? "npm").forEach((each) =>
+			printBullet(`Secret of the pipeline: ${each}`),
+		);
 	}
 	return files;
 }
@@ -415,7 +425,7 @@ ${
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            NODE_VERSION=\${{ env.NODE_VERSION }}
+            NODE_VERSION=\${{ env.NODE_VERSION }}${githubBuildSecrets(packageManager)}
 
 ${
 	includeSecurityScans
@@ -616,7 +626,7 @@ build:
   before_script:
     - docker login -u $DOCKER_USERNAME -p $DOCKER_PASSWORD
   script:
-    - docker build -f ${deployedDockerfile(options.environment)} -t $DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA .
+    - docker build ${ciSecretOptions(packageManager)}-f ${deployedDockerfile(options.environment)} -t $DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA .
     - docker tag $DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA $DOCKER_USERNAME/$DOCKER_IMAGE:latest
     - docker push $DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA
     - docker push $DOCKER_USERNAME/$DOCKER_IMAGE:latest
@@ -709,7 +719,7 @@ ${circleCiInstall(packageManager)}${testSteps.circleci(checks.tests)}${
       - docker/build:
           image: $DOCKER_LOGIN/expressots-app
           dockerfile: ${deployedDockerfile(options.environment)}
-          tag: latest,$CIRCLE_SHA1
+          tag: latest,$CIRCLE_SHA1${circleCiBuildSecrets(packageManager)}
       - docker/push:
           image: $DOCKER_LOGIN/expressots-app
           tag: latest,$CIRCLE_SHA1
@@ -845,6 +855,7 @@ ${
 `
 		: ""
 }${jenkinsImage({
+		packageManager,
 		branch: "main",
 		dockerfile: deployedDockerfile(options.environment),
 		scan: scansSecurity(options),
@@ -922,7 +933,7 @@ ${checks.coverage ? "        artifacts:\n          - coverage/**\n" : ""}
         services:
           - docker
         script:
-          - docker build -f ${deployedDockerfile(options.environment)} -t \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT} .
+          - docker build ${ciSecretOptions(packageManager)}-f ${deployedDockerfile(options.environment)} -t \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT} .
           - docker tag \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT} \${DOCKER_USERNAME}/expressots-app:latest
           - echo \${DOCKER_PASSWORD} | docker login -u \${DOCKER_USERNAME} --password-stdin
           - docker push \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT}
@@ -1113,7 +1124,7 @@ ${testSteps.azure(checks.tests)}${
               Dockerfile: '**/${deployedDockerfile(options.environment)}'
               tags: |
                 ${buildId}
-                latest
+                latest${azureBuildSecrets(packageManager)}
           
           - task: Docker@2
             displayName: 'Push Docker image'

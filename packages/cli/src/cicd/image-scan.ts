@@ -1,3 +1,4 @@
+import { ciSecretOptions, findRegistry } from "../utils/registry";
 import { action } from "./actions";
 import { image } from "./images";
 import { INFORMATIVE } from "./project-checks";
@@ -139,10 +140,12 @@ ${SCANS.map((each) => `${comment(each, "          ")}          - ${run} ${REMOTE
  */
 export const jenkinsImage = ({
 	branch,
+	packageManager,
 	dockerfile,
 	scan,
 }: {
 	branch: string;
+	packageManager: string;
 	dockerfile?: string;
 	scan: boolean;
 }): string => {
@@ -151,7 +154,15 @@ export const jenkinsImage = ({
             }`;
 	const account = (user: string, password: string): string =>
 		`withCredentials([usernamePassword(credentialsId: 'docker-hub-credentials', usernameVariable: '${user}', passwordVariable: '${password}')])`;
-	const build = dockerfile ? `env.IMAGE, "-f ${dockerfile} ."` : "env.IMAGE";
+	const { secrets } = findRegistry(packageManager);
+	const options = `${ciSecretOptions(packageManager)}${dockerfile ? `-f ${dockerfile} ` : ""}`;
+	const build = `docker.build(env.IMAGE${options && `, "${options}."`})`;
+	const buildWithSecrets =
+		secrets.length === 0
+			? build
+			: `withCredentials([${secrets.map(({ env }) => `string(credentialsId: '${env}', variable: '${env}')`).join(", ")}]) {
+                        ${build}
+                    }`;
 	const run = `docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD -v trivy-cache:/root/.cache ${image("aquasec/trivy")}`;
 	return `        stage('Docker Build') {
 ${when}
@@ -163,7 +174,7 @@ ${when}
                     }
                 }
                 script {
-                    docker.build(${build})
+                    ${buildWithSecrets}
                 }
             }
         }
