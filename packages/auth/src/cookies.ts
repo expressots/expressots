@@ -22,14 +22,17 @@ const MAX_COOKIE = 4096;
 /** The seconds since the epoch, as JWTs and these cookies count time. */
 export const now = (): number => Math.floor(Date.now() / 1000);
 
-/** A request's cookies whose names start with `start`, as [name, raw value], oldest first. */
+/**
+ * A request's cookies whose names start with `start`, as [name, raw value],
+ * oldest first. Split as v5's `cookies` is: RFC 6265 puts "; " between two,
+ * and any other space is part of the name.
+ */
 export function cookiesOf(request: Request, start: string): Array<[string, string]> {
   const found: Array<[string, string]> = [];
-  for (const pair of (request.headers.get("cookie") ?? "").split(";")) {
-    const cookie = pair.trim();
+  for (const cookie of (request.headers.get("cookie") ?? "").split(/; */)) {
     const equals = cookie.indexOf("=");
     if (equals > 0 && cookie.startsWith(start))
-      found.push([cookie.slice(0, equals), cookie.slice(equals + 1)]);
+      found.push([cookie.slice(0, equals), cookie.slice(equals + 1).trimEnd()]);
   }
   return found;
 }
