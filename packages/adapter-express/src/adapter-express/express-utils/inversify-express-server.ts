@@ -27,6 +27,7 @@ import {
   getErrorHints,
   getDefaultSuggestionsConfig,
   formatSuggestions,
+  isCheckRun,
   setProblemJson,
 } from "@expressots/core";
 import type { SuggestionsConfig } from "@expressots/core";
@@ -177,6 +178,51 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
     (typeof value === "object" || typeof value === "function") &&
     typeof (value as { then?: unknown }).then === "function"
   );
+}
+
+/** What `getRequestListener()` puts on the app once the application started. */
+const STOP = Symbol.for("expressots.micro.stop");
+
+/**
+ * Call `report` at the end of the start, when `postServerInitialization()` and
+ * the providers' `bootstrap()` have bound what they bind. This class ends its
+ * work before that and is not told, so it goes by what the application does
+ * with the Express app last: `listen()`'s callback, or `STOP` where there is
+ * no port. A check run ends before either, so there it is called at once.
+ */
+function atEndOfStart(app: Application, report: () => void): void {
+  if (isCheckRun()) return report();
+  const { listen } = app;
+
+  Object.defineProperty(app, STOP, {
+    configurable: true,
+    enumerable: false,
+    get: () => undefined,
+    set: (value: unknown) => {
+      app.listen = listen;
+      Object.defineProperty(app, STOP, {
+        value,
+        configurable: true,
+        enumerable: true,
+        writable: true,
+      });
+      report();
+    },
+  });
+  app.listen = ((...args: Array<unknown>) => {
+    app.listen = listen;
+    delete (app as { [STOP]?: unknown })[STOP];
+    const started = args[args.length - 1];
+    if (typeof started !== "function") {
+      report();
+    } else {
+      args[args.length - 1] = async (...given: Array<unknown>): Promise<void> => {
+        await started(...given);
+        report();
+      };
+    }
+    return (listen as (...args: Array<unknown>) => unknown).apply(app, args);
+  }) as Application["listen"];
 }
 
 export class InversifyExpressServer {
@@ -598,15 +644,17 @@ export class InversifyExpressServer {
     });
 
     this.refuseUnguardedRoutes(guardedRoutes);
-    try {
-      // What runs the interceptors is one object: no route has it, or all.
-      const [firstRoute] = interceptedRoutes.keys();
-      if (skippedBy.length > 0) warnOfSkippedInterceptors(skippedBy[0], firstRoute);
-      else if (this.isInterceptorSystemReady()) {
-        warnOfInterceptors(this._container, interceptedRoutes);
-      }
-    } catch {
-      // It only informs: whatever fails in it, the application starts.
+    // What runs the interceptors is one object: no route has it, or all.
+    const [firstRoute] = interceptedRoutes.keys();
+    if (skippedBy.length > 0) warnOfSkippedInterceptors(skippedBy[0], firstRoute);
+    else if (firstRoute && this.isInterceptorSystemReady()) {
+      atEndOfStart(this._app, () => {
+        try {
+          warnOfInterceptors(this._container, interceptedRoutes);
+        } catch {
+          // It only informs: whatever fails in it, the application starts.
+        }
+      });
     }
 
     this._app.use(this._routingConfig.rootPath, this._router);

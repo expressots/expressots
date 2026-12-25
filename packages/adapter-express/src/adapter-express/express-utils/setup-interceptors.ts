@@ -106,6 +106,8 @@ export interface InterceptorSystemSetupResult {
  * 4. Initializes the interceptor registry
  *
  * It applies none of them: a route runs those its `@UseInterceptors()` names.
+ * A `bind()` or `rebind()` of your own for one of these classes takes its
+ * place, up to the first request that runs it.
  *
  * @param container - The DI container
  * @param options - Configuration options for the interceptor system
@@ -158,17 +160,21 @@ export function setupInterceptorsForExpress(
     container.bind(PerformanceInterceptorService).toSelf().inSingletonScope();
   }
 
+  // Get instances
+  const registry = container.get(InterceptorRegistry);
+  const executor = container.get(InterceptorExecutor);
+
   // Register built-in interceptors if enabled
   if (config.builtIn?.performance) {
     if (!container.isBound(PerformanceInterceptor)) {
-      container.bind(PerformanceInterceptor).toSelf().inSingletonScope();
+      registry.bindDefault(PerformanceInterceptor);
       interceptorsRegistered++;
     }
   }
 
   if (config.builtIn?.logging) {
     if (!container.isBound(LoggingInterceptor)) {
-      container.bind(LoggingInterceptor).toSelf().inSingletonScope();
+      registry.bindDefault(LoggingInterceptor);
       interceptorsRegistered++;
     }
   }
@@ -177,15 +183,11 @@ export function setupInterceptorsForExpress(
   if (config.customInterceptors && config.customInterceptors.length > 0) {
     for (const interceptorClass of config.customInterceptors) {
       if (!container.isBound(interceptorClass)) {
-        container.bind(interceptorClass).toSelf().inSingletonScope();
+        registry.bindDefault(interceptorClass);
         interceptorsRegistered++;
       }
     }
   }
-
-  // Get instances
-  const registry = container.get(InterceptorRegistry);
-  const executor = container.get(InterceptorExecutor);
 
   // Initialize registry (auto-discovers interceptors from container bindings)
   if (config.autoDiscover) {
@@ -196,11 +198,9 @@ export function setupInterceptorsForExpress(
 
   const timeout = config.builtIn?.timeout;
   if (timeout) {
-    // After initialize(), which would keep it: a rebind() by the application
-    // before the first request still counts.
     if (!container.isBound(TimeoutInterceptor)) {
       // Not toSelf(): the container has nothing for the options it can take.
-      container.bind(TimeoutInterceptor).toConstantValue(new TimeoutInterceptor());
+      registry.bindDefault(TimeoutInterceptor, new TimeoutInterceptor());
       interceptorsRegistered++;
     }
     if (typeof timeout === "object" && timeout.defaultTimeout !== undefined) {

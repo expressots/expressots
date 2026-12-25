@@ -24,10 +24,13 @@ import {
   type IGuard,
   type TestAppResult,
 } from "@expressots/core";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import * as ts from "typescript";
 import {
   compileApplication,
   defaultInstalled,
+  packageRoot,
   runApplication,
   type ApplicationResult,
 } from "../../test/support/run-application";
@@ -313,20 +316,83 @@ describe("an interceptor of the application's own, in place of a built-in", () =
     });
   });
 
-  it.each<Hook>(["configureServices", "postServerInitialization"])(
-    "rebind() in %s replaces the one of builtIn.timeout",
-    async (hook) => {
+  const builtIn = { performance: true, logging: true, timeout: true };
+  const hooks: Array<Hook> = ["configureServices", "postServerInitialization"];
+
+  describe.each<[string, InterceptorSystemOptions]>([
+    ["builtIn", { builtIn }],
+    ["builtIn, without autoDiscover", { builtIn, autoDiscover: false }],
+    ["customInterceptors", { customInterceptors: [LoggingInterceptor, PerformanceInterceptor] }],
+  ])("named in %s", (_option, options) => {
+    const named = [...paths].filter(([type]) => options.builtIn || type !== TimeoutInterceptor);
+    const cases = named.flatMap(([type, path]) =>
+      hooks.flatMap((hook) =>
+        (["bind", "rebind"] as const).map((how) => [how, hook, path, type] as const),
+      ),
+    );
+
+    it.each(cases)("%s() in %s replaces that of %s", async (how, hook, path, type) => {
       const app = await startWith(
         {
           [hook]: (container: AppContainer["Container"]) =>
-            container.rebind<unknown>(TimeoutInterceptor).toConstantValue(new Mine()),
+            container[how]<unknown>(type as never).toConstantValue(new Mine()),
         },
-        { builtIn: { timeout: true } },
+        options,
       );
 
-      expect(await ask(app, "/open/timeout")).toEqual({ status: 200, ran: ["Mine"] });
-    },
-  );
+      expect(await ask(app, path)).toEqual({ status: 200, ran: ["Mine"] });
+      expect(await ask(app, path)).toEqual({ status: 200, ran: ["Mine"] });
+      expect(logged.warn.mock.calls.flat().join("\n")).not.toMatch(/EXP\d/);
+    });
+
+    it.each(named)("%p runs on after unbind()", async (type, path) => {
+      const app = await startWith(
+        { postServerInitialization: (container) => container.unbind(type as never) },
+        options,
+      );
+
+      expect(await ask(app, path)).toEqual({ status: 200, ran: [] });
+      expect(logged.error).not.toHaveBeenCalled();
+    });
+  });
+
+  it("keeps the number in @Interceptor(), as the class it replaces", async () => {
+    const app = await startWith(
+      {
+        postServerInitialization: (container) =>
+          container.rebind<unknown>(First).toConstantValue(new Mine()),
+      },
+      { customInterceptors: [First, Second] },
+    );
+
+    expect((await ask(app, "/open/number")).ran).toEqual(["Mine", "Second"]);
+  });
+
+  it("has no effect after the first request", async () => {
+    const app = await start({ builtIn });
+    await ask(app, "/open/logging");
+    app.container.rebind<unknown>(LoggingInterceptor).toConstantValue(new Mine());
+
+    expect(await ask(app, "/open/logging")).toEqual({ status: 200, ran: [] });
+  });
+
+  it("the start says that a second binding of its own is not used", async () => {
+    const app = await startWith(
+      {
+        postServerInitialization: (container) => {
+          container.rebind<unknown>(LoggingInterceptor).toConstantValue(new Mine());
+          container.bind<unknown>(LoggingInterceptor).toConstantValue(new Replaced());
+        },
+      },
+      { builtIn },
+    );
+    const warned = logged.warn.mock.calls.flat().join("\n");
+
+    expect(warned).toContain("The later binding of LoggingInterceptor is not used: GET /");
+    expect(warned).toContain("container.rebind(LoggingInterceptor)");
+    expect(warned).toContain("Code: EXP1013");
+    expect(await ask(app, "/open/logging")).toEqual({ status: 200, ran: [] });
+  });
 
   it.each<[string, InterceptorSystemOptions]>([
     ["builtIn.performance", { builtIn: { performance: true } }],
@@ -400,6 +466,113 @@ describe("a start goes on", () => {
 
     expect(asked).toHaveBeenCalled();
     expect(await ask(app, "/")).toEqual({ status: 200, ran: ["Throws"] });
+  });
+});
+
+describe("the check for EXP4017", () => {
+  /** An application whose route runs `interceptor`. `bind` runs in the last hook. */
+  const appWith = (
+    interceptor: new (...args: Array<never>) => Recorded,
+    bind: (container: AppContainer["Container"]) => void = () => undefined,
+  ) => {
+    @controller("/")
+    class HomeController {
+      @UseInterceptors(interceptor) @Get("/") home() {
+        return "ok";
+      }
+    }
+    return class App extends AppExpress {
+      readonly modules: AppContainer = this.configContainer([CreateModule([HomeController])], {
+        controllers: "listed",
+      });
+      async configureServices() {
+        setupInterceptorsForExpress(this.modules.Container);
+      }
+      async postServerInitialization() {
+        await later(20);
+        bind(this.modules.Container);
+      }
+    };
+  };
+  const warned = () => logged.warn.mock.calls.flat().join("\n");
+  const starts = {
+    "listen()": async (App: ReturnType<typeof appWith>) => {
+      app = await createTestApp(App, { autoCleanup: false });
+    },
+    "getRequestListener()": async (App: ReturnType<typeof appWith>) => {
+      const listener = await new App().getRequestListener();
+      // What serve() stops the application with.
+      const stop = Symbol.for("expressots.micro.stop");
+      expect((listener as unknown as Record<symbol, unknown>)[stop]).toEqual(expect.any(Function));
+      expect(Object.keys(Object.getOwnPropertyDescriptors(listener))).toContain("listen");
+    },
+  };
+
+  describe.each(Object.entries(starts))("with %s", (name, begin) => {
+    const isListen = name === "listen()";
+
+    it("does not name a class bound in postServerInitialization()", async () => {
+      // Each class is named once in a process, so each start has its own.
+      const BoundLate = { [`Late${isListen}`]: class extends NeedsClock {} }[`Late${isListen}`];
+      injectable()(BoundLate);
+      await begin(appWith(BoundLate, (container) => void container.bind(BoundLate).toSelf()));
+
+      expect(warned()).not.toMatch(/EXP\d/);
+      if (isListen) expect(await ask(app!, "/")).toEqual({ status: 200, ran: [BoundLate.name] });
+    });
+
+    it("names a class that is bound nowhere, before the first request", async () => {
+      const Missing = { [`Missing${isListen}`]: class extends NeedsClock {} }[`Missing${isListen}`];
+      injectable()(Missing);
+      await begin(appWith(Missing));
+
+      expect(warned()).toContain(`${Missing.name} gets undefined for Clock on GET /`);
+      expect(warned()).toContain("Code: EXP4017");
+      expect(warned()).not.toContain("A check does not run");
+    });
+  });
+});
+
+describe("the examples in the comments of PerformanceInterceptor", () => {
+  const text = fs.readFileSync(
+    path.join(packageRoot, "../core/src/interceptor/interceptors/performance.interceptor.ts"),
+    "utf-8",
+  );
+  const examples = [...text.matchAll(/```typescript\n([^]*?)```/g)]
+    .map(([, code]) => code.replace(/^ \* ?/gm, ""))
+    .filter((code) => code.includes("PerformanceInterceptorService"));
+  const [users] = examples[0].split(/^(?=@controller\("\/admin"\))/m);
+
+  const run = (code: string) =>
+    runApplication({
+      files: {
+        "main.cjs": compileApplication(
+          `
+import { AppExpress, controller, Get, param, setupInterceptorsForExpress } from "@expressots/adapter-express";
+import { createTestApp, CreateModule, PerformanceInterceptor, PerformanceInterceptorService, UseInterceptors } from "@expressots/core";
+${code}
+createTestApp(App, { shutdown: true, autoCleanup: false }).then(async (app) => {
+  await fetch(app.baseUrl + "/users/7");
+  await fetch(app.baseUrl + "/users/8");
+  const answer = await fetch(app.baseUrl + "/admin/metrics");
+  require("node:fs").writeFileSync("results.json", await answer.text());
+  await app.cleanup();
+  process.exit(0);
+});`,
+          ts.ModuleKind.CommonJS,
+        ),
+      },
+      command: ["main.cjs"],
+      env: { NODE_PATH: "", NO_COLOR: "1" },
+    });
+
+  it("give the controller what the interceptor recorded", () => {
+    expect(run(examples[0]).results).toMatchObject({ "GET /users/:id": { callCount: 2 } });
+  });
+
+  it("give the application what the interceptor recorded", () => {
+    expect(examples).toHaveLength(2);
+    expect(run(users + examples[1]).stdout).toMatch(/callCount: 2/);
   });
 });
 
@@ -499,7 +672,7 @@ bootstrap(App).then(async (server) => {
   it("gives them to expressots check", () => {
     const { collected } = run({ EXPRESSOTS_CHECK: "1", EXPRESSOTS_CHECK_RESULT: "check.json" });
     const { warnings } = collected["check.json"] as {
-      warnings: Array<{ code: string; summary: string }>;
+      warnings: Array<{ code: string; summary: string; why: string }>;
     };
 
     expect(warnings.map(({ summary }) => summary)).toEqual(summaries);
@@ -507,6 +680,9 @@ bootstrap(App).then(async (server) => {
     for (const warning of warnings) {
       expect(warning).toMatchObject({ why: expect.any(String), fix: expect.any(String) });
     }
+    // What a check cannot know, it says.
+    const noted = warnings.filter((warning) => /postServerInitialization/.test(warning.why));
+    expect(noted.map(({ summary }) => summary)).toEqual(summaries.slice(2));
   });
 
   it("is silent once each fix is made, and the route answers", () => {
