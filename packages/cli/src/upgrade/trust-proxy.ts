@@ -115,47 +115,143 @@ export function reached(p: Project, app: Class, code: TS.Node): Reached {
 	return found;
 }
 
-/**
- * The value that says what `if (a) this.setTrustProxy(1)` does, in one call.
- * Nothing where the statement is not as simple as that.
- */
-export function asValue(
+/** Whether Express's setting is switched off: `disable("trust proxy")`. */
+export function trustsNone(p: Project, call: TS.CallExpression): boolean {
+	return (
+		(call.expression as TS.PropertyAccessExpression).name.text ===
+			"disable" || [false, 0].includes(p.literal(call.arguments[1]) as 0)
+	);
+}
+
+/** What a call stands behind, inside the function or the class it is in. */
+export function conditionsOf(
 	p: Project,
-	statement: TS.Statement,
-	before: string,
-): string | undefined {
+	call: TS.Node,
+	app: Class,
+): Array<TS.Node> {
 	const { ts } = p;
-	const read = (node: TS.Statement | undefined): string | undefined => {
-		if (!node) return before;
-		if (ts.isBlock(node))
-			return node.statements.length === 1
-				? read(node.statements[0])
-				: undefined;
-		if (ts.isExpressionStatement(node)) {
-			const call = p.unwrap(node.expression);
-			return isSetter(p, call) && call.arguments.length === 1
-				? call.arguments[0].getText()
-				: undefined;
-		}
-		if (!ts.isIfStatement(node)) return undefined;
-		const [yes, no] = [read(node.thenStatement), read(node.elseStatement)];
-		const { expression } = node;
-		const isSimple = !(
-			ts.isConditionalExpression(expression) ||
-			ts.isArrowFunction(expression) ||
-			(ts.isBinaryExpression(expression) &&
-				expression.operatorToken.kind >=
-					ts.SyntaxKind.FirstAssignment &&
-				expression.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
-		);
-		return yes && no && isSimple
-			? `${expression.getText()} ? ${yes} : ${no}`
-			: undefined;
+	const found: Array<TS.Node> = [];
+	for (
+		let node = call;
+		node.parent && node !== app && !ts.isFunctionLike(node);
+		node = node.parent
+	) {
+		const { parent } = node;
+		if (
+			(ts.isIfStatement(parent) ||
+				ts.isSwitchStatement(parent) ||
+				ts.isWhileStatement(parent) ||
+				ts.isDoStatement(parent) ||
+				ts.isForOfStatement(parent) ||
+				ts.isForInStatement(parent)) &&
+			parent.expression !== node
+		)
+			found.unshift(parent.expression);
+		else if (ts.isCaseClause(parent) && parent.expression !== node)
+			found.unshift(parent.expression);
+		else if (
+			ts.isConditionalExpression(parent) &&
+			parent.condition !== node
+		)
+			found.unshift(parent.condition);
+		else if (
+			ts.isBinaryExpression(parent) &&
+			parent.right === node &&
+			["&&", "||", "??"].includes(parent.operatorToken.getText())
+		)
+			found.unshift(parent.left);
+		else if (ts.isForStatement(parent) && parent.condition)
+			found.unshift(parent.condition);
+	}
+	return found;
+}
+
+/** The code a line runs itself, without that of the functions it makes. */
+function runs(
+	p: Project,
+	node: TS.Node,
+	is: (node: TS.Node) => boolean,
+): boolean {
+	let found = is(node);
+	p.walk(node, (one) => {
+		if (found || p.ts.isFunctionLike(one)) return false;
+		found = is(one);
+		return !found;
+	});
+	return found;
+}
+
+/** Whether what follows a line may not run: `if (a) return;` */
+export function exits(p: Project, node: TS.Node): boolean {
+	const { ts } = p;
+	return runs(
+		p,
+		node,
+		(one) => ts.isReturnStatement(one) || ts.isThrowStatement(one),
+	);
+}
+
+/**
+ * Whether a line changes something: it assigns or deletes.
+ *
+ * @param isAnyCall - So may what it calls, but for `console`.
+ */
+export function changes(
+	p: Project,
+	node: TS.Node,
+	isAnyCall: boolean,
+): boolean {
+	const { ts } = p;
+	const { SyntaxKind: Kind } = ts;
+	return runs(
+		p,
+		node,
+		(one) =>
+			(ts.isBinaryExpression(one) &&
+				one.operatorToken.kind >= Kind.FirstAssignment &&
+				one.operatorToken.kind <= Kind.LastAssignment) ||
+			((ts.isPrefixUnaryExpression(one) ||
+				ts.isPostfixUnaryExpression(one)) &&
+				[Kind.PlusPlusToken, Kind.MinusMinusToken].includes(
+					one.operator,
+				)) ||
+			ts.isDeleteExpression(one) ||
+			(isAnyCall &&
+				(ts.isNewExpression(one) ||
+					ts.isTaggedTemplateExpression(one) ||
+					(ts.isCallExpression(one) &&
+						!/^console\b/.test(one.expression.getText())))),
+	);
+}
+
+/** Names every file has, which say nothing of what a value is made from. */
+const COMMON = /^(undefined|process|env|this|Number|String|Boolean|parseInt)$/;
+
+/**
+ * What a line that sets the proxies, or may change them, is made from: the
+ * names and texts in it. None in `this.setTrustProxy(1)`, which is the same
+ * whatever ran before.
+ */
+export function wordsOf(
+	p: Project,
+	line: { node: TS.Node; own?: TS.CallExpression },
+): ReadonlySet<string> {
+	const { ts } = p;
+	const words = new Set<string>();
+	const visit = (node: TS.Node): void => {
+		if (ts.isIdentifier(node) || (ts.isStringLiteral(node) && !line.own))
+			if (!COMMON.test(node.text)) words.add(node.text);
+		if (
+			ts.isElementAccessExpression(node) &&
+			ts.isStringLiteral(node.argumentExpression)
+		)
+			words.add(node.argumentExpression.text);
 	};
-	const text = ts.isIfStatement(statement) ? read(statement) : undefined;
-	return text && text.length <= 100 && !text.includes("\n")
-		? text
-		: undefined;
+	for (const node of line.own?.arguments ?? [line.node]) {
+		visit(node);
+		p.walk(node, visit);
+	}
+	return words;
 }
 
 /** The value of a call as `main.ts` can say it, or why it cannot. */
@@ -207,7 +303,8 @@ export class TrustValue {
 			text = text
 				.replace(/([[(])\s*\n\s*/g, "$1")
 				.replace(/,?\s*\n\s*([\])])/g, "$1")
-				.replace(/\s*\n\s*\./g, ".")
+				// A spread keeps its space.
+				.replace(/\s*\n\s*\.(?!\.)/g, ".")
 				.replace(/\s*\n\s*/g, " ");
 		return { text, names: [...this.names.values()] };
 	}

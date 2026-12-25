@@ -27,24 +27,26 @@ import {
 import { join } from "./paths";
 import { type Project, UNKNOWN } from "./project";
 import {
-	asValue,
 	type Carried,
+	changes,
+	conditionsOf,
+	exits,
 	isExpressSetting,
 	isSetter,
 	isWithin,
 	reached,
+	type Reached,
+	trustsNone,
 	TrustValue,
 	usesOf,
+	wordsOf,
 } from "./trust-proxy";
 
-const HOOKS = [
-	"globalConfiguration",
-	"configureServices",
-	"postServerInitialization",
-	"serverShutdown",
-];
 /** Where v4 reads the proxies as it starts, in the order it runs them. */
 const STARTING = ["globalConfiguration", "constructor", "configureServices"];
+/** What v4 runs of the class, in its order. */
+const RUNS = [...STARTING, "postServerInitialization", "serverShutdown"];
+const HOOKS = RUNS.filter((name) => name !== "constructor");
 /** Calls on `this.Middleware` that change no response. */
 const SILENT_MIDDLEWARE = new Set([
 	"addValidation",
@@ -181,6 +183,14 @@ export interface AppReading {
 	mistyped: { names: Array<string>; known: Array<string> };
 }
 
+/** A line of the class that v4 runs as it starts and stops. */
+interface Line extends Reached {
+	hook: string;
+	node: TS.Statement | TS.PropertyDeclaration;
+	/** `this.setTrustProxy(…);` and nothing else, where upgrade takes it from. */
+	own?: TS.CallExpression;
+}
+
 export interface Opening {
 	node: TS.Node;
 	shown: string;
@@ -209,15 +219,13 @@ export class AppRules {
 		mistyped: { names: [], known: [] },
 	};
 	private problemJson = false;
-	/** `this.setTrustProxy(…)` as statements of their own, and the hook of each. */
-	private readonly settings: Array<{
-		hook: string;
-		call: TS.CallExpression;
-	}> = [];
-	/** Every call about proxies a hook gets to. */
-	private readonly proxied = new Set<TS.Node>();
-	/** What to say of them, once every hook is read. */
-	private readonly unmoved: Array<() => void> = [];
+	private readonly report: Report;
+	/** Every line of the hooks, in the order v4 runs them. */
+	private lines: ReadonlyArray<Line> = [];
+	/** Those that decide which `setTrustProxy()` counts, or its value, and are no call of it. */
+	private readonly deciding: Array<Line> = [];
+	/** What comes before the step of any finding on the line that is read. */
+	private first = "";
 	/** What `--without` can name here. */
 	private readonly names = new Set<string>();
 
@@ -225,8 +233,10 @@ export class AppRules {
 		private readonly p: Project,
 		private readonly app: Class,
 		without: ReadonlyArray<string>,
-		private readonly report: Report,
+		report: Report,
 	) {
+		this.report = (level, rule, at, message, fix, about) =>
+			report(level, rule, at, message, this.first + fix, about);
 		this.without = new Set(without.map(slug).filter(Boolean));
 	}
 
@@ -234,10 +244,12 @@ export class AppRules {
 		const { ts } = this.p;
 		this.place();
 		const isKnown = this.v5Half();
+		this.lines = this.linesOf();
 		for (const member of this.app.members) {
 			if (ts.isPropertyDeclaration(member)) {
 				if (this.container(member.initializer)) continue;
-				if (this.setsProxies("constructor", member)) continue;
+				if (this.lines.some((one) => one.node === member && isSet(one)))
+					continue;
 				if (member.initializer)
 					this.report(
 						"blocked",
@@ -463,12 +475,60 @@ export class AppRules {
 			: undefined;
 	}
 
+	/** What v4 runs of the class: the hooks and the fields, in its order. */
+	private linesOf(): Array<Line> {
+		const { p, app } = this;
+		const { ts } = p;
+		const lines: Array<Line> = [];
+		const add = (hook: string, node: Line["node"]): void => {
+			const call =
+				ts.isExpressionStatement(node) && p.unwrap(node.expression);
+			lines.push({
+				hook,
+				node,
+				...reached(p, app, node),
+				...(call &&
+					STARTING.includes(hook) &&
+					this.isSetting(call) && { own: call }),
+			});
+		};
+		for (const hook of RUNS)
+			for (const member of app.members)
+				if (hook === "constructor" && ts.isPropertyDeclaration(member))
+					add(hook, member);
+				else if (
+					hook === "constructor"
+						? ts.isConstructorDeclaration(member)
+						: ts.isMethodDeclaration(member) &&
+							member.name.getText() === hook
+				)
+					for (const node of (member as TS.MethodDeclaration).body
+						?.statements ?? []) {
+						const isEnd =
+							ts.isReturnStatement(node) ||
+							ts.isThrowStatement(node);
+						if (!ts.isReturnStatement(node) || node.expression)
+							add(hook, node);
+						// Nothing after it runs.
+						if (isEnd) break;
+					}
+		// Fields are set before the code of the constructor.
+		return lines.sort(
+			(a, b) =>
+				RUNS.indexOf(a.hook) - RUNS.indexOf(b.hook) ||
+				Number(ts.isPropertyDeclaration(b.node)) -
+					Number(ts.isPropertyDeclaration(a.node)),
+		);
+	}
+
 	private hook(name: string, body: TS.Block | undefined): void {
 		const { ts } = this.p;
-		for (const statement of body?.statements ?? []) {
-			// Nothing after it runs.
-			if (ts.isReturnStatement(statement) && !statement.expression) break;
+		for (const line of this.lines) {
+			const statement = line.node;
 			if (
+				ts.isPropertyDeclaration(statement) ||
+				statement.parent !== body ||
+				line.own ||
 				ts.isEmptyStatement(statement) ||
 				this.isContainerAlias(statement)
 			)
@@ -476,16 +536,24 @@ export class AppRules {
 			const call =
 				ts.isExpressionStatement(statement) &&
 				this.p.unwrap(statement.expression);
-			if (call && this.isSetting(call) && STARTING.includes(name)) {
-				this.settings.push({ hook: name, call });
-				this.proxied.add(call);
+			if (call && this.known(name, call)) continue;
+			const isTold = isSet(line);
+			const decides = this.decides(line, false);
+			if (isTold || decides) this.first = this.setFirst(line);
+			if (
+				this.binding(statement) ||
+				this.addsMiddleware(name, statement)
+			) {
+				if (decides && !isTold) this.deciding.push(line);
+				this.first = "";
 				continue;
 			}
-			const isTold = this.setsProxies(name, statement);
-			if (call && this.known(name, call)) continue;
-			if (this.binding(statement)) continue;
-			if (this.addsMiddleware(name, statement)) continue;
-			if (isTold || this.isForProxies(statement, body!)) continue;
+			this.first = "";
+			if (isTold || this.isForProxies(line)) continue;
+			if (this.decides(line, true)) {
+				this.deciding.push(line);
+				this.first = this.setFirst(line);
+			} else this.first = this.readFirst(line);
 			const own =
 				name === "postServerInitialization" ||
 				name === "serverShutdown";
@@ -500,6 +568,7 @@ export class AppRules {
 					? "Move it to shutdown() of a @provideSingleton() class that implements IShutdown, and list the class in a module."
 					: "Move it to bootstrap() of a @provideSingleton() class that implements IBootstrap, and list the class in a module.",
 			);
+			this.first = "";
 		}
 	}
 
@@ -515,90 +584,172 @@ export class AppRules {
 	}
 
 	/**
-	 * Proxies set in a way that cannot move: behind an `if`, in a loop, by a
-	 * helper, once v4 listens, or with Express's own setting. True where
-	 * there is one, and what to do is reported later.
+	 * Whether a line can decide if, or with what, a later one sets the
+	 * proxies. Taken away on its own, v5 could trust more than v4 did.
+	 *
+	 * @param isUnknown - No rule knows the line, so what it calls may do anything.
 	 */
-	private setsProxies(hook: string, node: TS.Node): boolean {
-		const { p, app } = this;
+	private decides(line: Line, isUnknown: boolean): boolean {
+		const { p } = this;
 		const { ts } = p;
-		const { setter, express } = reached(p, app, node);
-		for (const call of [...setter, ...express]) this.proxied.add(call);
-		const where =
-			hook === "constructor"
-				? `The constructor of ${p.name(app)}`
-				: `${p.name(app)}.${hook}()`;
-		const text = short(node.getText());
-		if (setter.length > 0)
-			this.unmoved.push(() => {
-				const isStarting = STARTING.includes(hook);
-				const value =
-					isStarting &&
-					ts.isStatement(node) &&
-					asValue(p, node, this.settingBefore(hook, node));
-				const example = value || "process.env.PROXY ? 1 : false";
-				this.report(
-					"blocked",
-					"trust-proxy",
-					node,
-					`${where} calls setTrustProxy() ${isStarting ? "in a way upgrade cannot move" : "once v4 listens, and v5 takes the setting when it starts"}: ${text} Without it v5 would count every client behind a proxy as one address.`,
-					`Write one statement of its own in globalConfiguration()${isStarting ? ", with any condition in the value" : ""}: this.setTrustProxy(${isStarting ? example : "1"}). upgrade then writes serve(app, { trustProxy: ${isStarting ? example : "1"} }) in ${this.entry()}.`,
-				);
-			});
-		if (express.length > 0)
-			this.unmoved.push(() =>
-				this.expressProxies(express[0], where, true),
+		const ends = exits(p, line.node);
+		const isChange =
+			changes(p, line.node, isUnknown) ||
+			(isUnknown &&
+				(ts.isVariableStatement(line.node) ||
+					ts.isIfStatement(line.node)));
+		return this.lines
+			.slice(this.lines.indexOf(line) + 1)
+			.some(
+				(later) =>
+					isSet(later) &&
+					((later.hook === line.hook && ends) ||
+						(isChange && wordsOf(p, later).size > 0)),
 			);
-		return setter.length + express.length > 0;
 	}
 
-	/** Express's `trust proxy`, which is not quite what `setTrustProxy()` sets. */
-	private expressProxies(
-		call: TS.CallExpression,
-		where: string,
-		isApp: boolean,
-	): void {
-		const trustsAll =
-			(call.expression as TS.PropertyAccessExpression).name.text ===
-				"enable" || this.p.literal(call.arguments[1]) === true;
-		this.report(
-			isApp ? "blocked" : "changed",
-			"trust-proxy",
-			call,
-			`${where} sets Express's own "trust proxy": ${short(call.getText())} v5 has no Express, so without a setting of its own it counts every client behind a proxy as one address.`,
-			`${isApp ? "Replace it with this.setTrustProxy() in globalConfiguration()" : `If it is for this application's routes, call this.setTrustProxy() in globalConfiguration() of ${this.p.name(this.app)}`}, with the number of proxies in front, as 1, or all their addresses, as ["10.0.0.0/8"]. upgrade then writes serve(app, { trustProxy: 1 }) in ${this.entry()}. ${trustsAll ? "Express's true lets a client choose its own address, so neither takes it. " : ""}The two differ where an entry of X-Forwarded-For has a port or is no address, and where it has fewer entries than there are proxies: compare req.ip before and after.`,
-		);
+	private setFirst(line: Line): string {
+		return isSet(line)
+			? "This line sets the proxies too: do the step of trust-proxy first. "
+			: "This line can decide whether or with what the proxies are set after it, so do the step of trust-proxy first: without it v5 may trust more than v4 did. ";
 	}
 
-	/** The value v4 has when it comes to a statement: that of the last call before it. */
-	private settingBefore(hook: string, node: TS.Node): string {
-		const before = this.settings
-			.filter(
+	/** v4 takes the value when it comes to the call, `serve()` once every hook would have run. */
+	private readFirst(line: Line): string {
+		const { p } = this;
+		if (!changes(p, line.node, true)) return "";
+		const own = wordsOf(p, line);
+		const read = this.lines
+			.slice(0, this.lines.indexOf(line))
+			.find(
 				(one) =>
-					STARTING.indexOf(one.hook) < STARTING.indexOf(hook) ||
-					(one.hook === hook && one.call.pos < node.pos),
-			)
-			.sort(byStart)
-			.pop();
-		return before?.call.arguments[0]?.getText() ?? "false";
+					isSet(one) &&
+					[...wordsOf(p, one)].some((word) => own.has(word)),
+			);
+		return read
+			? `This line can change what the call at ${this.at(read.node)} reads before it, and serve() reads that later: first write ${short(read.node.getText())} so that it needs nothing this line changes. `
+			: "";
 	}
 
 	/** A `const` of a hook that only `setTrustProxy()` uses, whose call is reported. */
-	private isForProxies(statement: TS.Statement, body: TS.Block): boolean {
+	private isForProxies({ hook, node }: Line): boolean {
 		const { p } = this;
 		const { ts } = p;
-		if (!ts.isVariableStatement(statement)) return false;
-		const calls: Array<TS.Node> = [];
-		p.walk(body, (node) => {
-			if (isSetter(p, node)) calls.push(node);
-		});
-		return statement.declarationList.declarations.every((declared) => {
+		if (!ts.isVariableStatement(node)) return false;
+		const calls = this.lines
+			.filter((one) => one.hook === hook)
+			.flatMap(({ setter }) => setter);
+		return node.declarationList.declarations.every((declared) => {
 			const uses = usesOf(p, declared);
 			return (
 				uses.length > 0 &&
 				uses.every((use) => calls.some((call) => isWithin(use, call)))
 			);
 		});
+	}
+
+	/** `src/app.ts:12` */
+	private at(node: TS.Node): string {
+		const { file, line } = this.p.place(node);
+		return `${file}:${line}`;
+	}
+
+	/**
+	 * The one finding on proxies whose setting cannot move: behind an `if`,
+	 * in a loop, by a helper, once v4 listens, from another file, with
+	 * Express's own setting, or after code that decides about it. Each call
+	 * alone says too little, since the last that runs counts: so it asks for
+	 * one statement in place of all, and offers none. False if all can move.
+	 */
+	private unmovable(outside: ReadonlyArray<TS.CallExpression>): boolean {
+		const { p, app, deciding } = this;
+		const sets = this.lines.filter(isSet);
+		const express = sets.flatMap((one) => one.express);
+		if (
+			outside.length === 0 &&
+			// After Express's own there is a finding in any case.
+			(deciding.length === 0 || sets.length === 0) &&
+			sets.every(({ own }) => own)
+		)
+			return false;
+		const conditions = new Set<string>();
+		const calls = sets.map((line) => {
+			for (const call of [...line.setter, ...line.express])
+				for (const one of conditionsOf(p, call, app))
+					conditions.add(`\`${short(one.getText(), 100)}\``);
+			const inside = [...line.setter, ...line.express]
+				.filter((call) => !isWithin(call, line.node))
+				.map((call) => `${this.at(call)} \`${short(call.getText())}\``);
+			return `${this.at(line.node)} \`${short(line.node.getText(), 100)}\`${inside.length > 0 ? ` (which gets to ${inside.join(" and ")})` : ""}${STARTING.includes(line.hook) ? "" : ` (in ${line.hook}(), after the start)`}`;
+		});
+		for (const call of outside)
+			calls.push(
+				`${this.at(call)} \`${short(call.getText())}\` (${isWithin(call, app) ? "in a method that no hook calls" : `outside ${p.name(app)}`})`,
+			);
+		for (const { node } of deciding)
+			conditions.add(
+				`${this.at(node)} \`${short(node.getText(), 100)}\``,
+			);
+		// Where the last of them counts, but before a line that decides. The
+		// first hook runs before the fields and the constructor.
+		const first = deciding.find(({ hook }) => STARTING.includes(hook));
+		const isFirst =
+			outside.length === 0 &&
+			sets.every(({ hook }) => hook === "globalConfiguration");
+		const isAbove = first !== undefined && first.hook !== "constructor";
+		const place = isAbove
+			? first.hook
+			: isFirst || first
+				? "globalConfiguration"
+				: "configureServices";
+		const above = isAbove ? `, above ${this.at(first.node)}` : "";
+		const isOff =
+			express.length > 0 && express.every((one) => trustsNone(p, one));
+		const all = calls.length > 1 ? "all these calls" : "this call";
+		this.report(
+			"blocked",
+			"trust-proxy",
+			sets.length > 0 ? sets[sets.length - 1].node : outside[0],
+			[
+				`upgrade cannot tell which proxies v4 ends up trusting, so it cannot write serve(app, { trustProxy: … }) in ${this.entry()}, and without it v5 would count every client behind a proxy as one address.`,
+				`${express.length > 0 ? 'setTrustProxy(), or Express\'s own "trust proxy",' : "setTrustProxy()"} is called at ${calls.join(", ")}.`,
+				conditions.size > 0 &&
+					`What decides: ${[...conditions].join(", ")}.`,
+			]
+				.filter(Boolean)
+				.join(" "),
+			[
+				`Replace ${all} by one single statement in ${place}()${above}: this.setTrustProxy(<one expression>).`,
+				"It gives, for every case, the value v4 ends up with: that of the last call that runs, and false where none runs.",
+				conditions.size > 0 &&
+					"Put everything that decides into the expression.",
+				deciding.length > 0 &&
+					"It may use nothing that a line above it changes.",
+				express.length > 0 && this.expressStep(express, isOff),
+				express.length > 0 &&
+					sets.some(({ setter }) => setter.length > 0) &&
+					"Express's own setting counts only where no setTrustProxy() runs.",
+				"upgrade then moves that statement.",
+			]
+				.filter(Boolean)
+				.join(" "),
+		);
+		return true;
+	}
+
+	/** How `setTrustProxy()` says what Express's `trust proxy` does, which is not quite the same. */
+	private expressStep(
+		calls: ReadonlyArray<TS.CallExpression>,
+		isOff: boolean,
+	): string {
+		if (isOff)
+			return "Express's setting is off here: that is this.setTrustProxy(false).";
+		const trustsAll = calls.some(
+			(call) =>
+				(call.expression as TS.PropertyAccessExpression).name.text ===
+					"enable" || this.p.literal(call.arguments[1]) === true,
+		);
+		return `For Express's setting give the number of proxies in front, as 1, or all their addresses, as ["10.0.0.0/8"], and false where it is off. ${trustsAll ? "Express's true lets a client choose its own address, so setTrustProxy() does not take it. " : ""}The two differ where an entry of X-Forwarded-For has a port or is no address, and where it has fewer entries than there are proxies: compare req.ip before and after.`;
 	}
 
 	private entry(): string {
@@ -610,32 +761,47 @@ export class AppRules {
 	 * the last call gives. What cannot move is reported.
 	 */
 	private trustProxy(): void {
-		const { p, app, settings } = this;
+		const { p, app } = this;
 		const { ts } = p;
-		for (const report of this.unmoved) report();
+		const inApp = new Set<TS.Node>(
+			this.lines.flatMap(({ setter, express }) => [
+				...setter,
+				...express,
+			]),
+		);
+		const outside: Array<TS.CallExpression> = [];
 		for (const file of p.files) {
 			if (!p.isSource(file)) continue;
 			p.walk(file, (node) => {
 				if (node === app) return false;
-				if (this.proxied.has(node)) return;
-				const where = `${p.path(file)}`;
-				if (isExpressSetting(p, node))
-					this.expressProxies(node, where, false);
-				else if (isSetter(p, node))
+				if (inApp.has(node)) return;
+				if (isSetter(p, node)) outside.push(node);
+				else if (isExpressSetting(p, node))
 					this.report(
-						"blocked",
+						"changed",
 						"trust-proxy",
 						node,
-						`${where} calls setTrustProxy() from outside ${p.name(app)}: ${short(node.getText())} upgrade moves only a call in a hook of the class.`,
-						`Call it in globalConfiguration() of ${p.name(app)}, as this.setTrustProxy(1). upgrade then writes serve(app, { trustProxy: 1 }) in ${this.entry()}.`,
+						`${p.path(file)} sets Express's own "trust proxy": ${short(node.getText())} v5 has no Express, so it needs trustProxy of serve() instead.`,
+						`If it is for this application's routes, ${p.name(app)} needs one single statement this.setTrustProxy(<one expression>) that says the same, and upgrade moves it into serve(). ${this.expressStep([node], trustsNone(p, node))}`,
 					);
 				return;
 			});
 		}
+		// A method that no hook is seen to call: another file may.
+		for (const member of app.members)
+			if (
+				ts.isClassElement(member) &&
+				!ts.isConstructorDeclaration(member) &&
+				!HOOKS.includes(member.name?.getText() ?? "")
+			)
+				p.walk(member, (node) => {
+					if (!inApp.has(node) && isSetter(p, node))
+						outside.push(node);
+				});
+		if (this.unmovable(outside)) return;
 		const { start } = this.reading;
-		if (!start || settings.length === 0) return;
-		settings.sort(byStart);
-		const calls = settings.map(({ call }) => call);
+		const calls = this.lines.flatMap(({ own }) => own ?? []);
+		if (!start || calls.length === 0) return;
 		const values = calls.map((call) => {
 			const value = TrustValue.read(p, call, start.file, calls);
 			if ("text" in value) return value;
@@ -1618,8 +1784,9 @@ export class AppRules {
 	}
 }
 
-const byStart = (a: { hook: string }, b: { hook: string }): number =>
-	STARTING.indexOf(a.hook) - STARTING.indexOf(b.hook);
+/** Whether a line sets the proxies, by any way. */
+const isSet = ({ setter, express }: Line): boolean =>
+	setter.length + express.length > 0;
 
 const isBannerOption = (key: string): boolean => key !== "port";
 

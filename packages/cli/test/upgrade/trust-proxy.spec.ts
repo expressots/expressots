@@ -107,6 +107,18 @@ void bootstrap(App, { port: Number(process.env.HTTP_PORT) });
 });`);
 	});
 
+	it("keeps the space before a spread of a list on several lines", () => {
+		expect(
+			main({
+				before: `export const MORE = ["fd00::/8"];`,
+				configure: `this.setTrustProxy([
+            "10.0.0.0/8",
+            ...MORE,
+        ]);`,
+			}),
+		).toContain(`trustProxy: ["10.0.0.0/8", ...MORE]`);
+	});
+
 	it("keeps the last call v4 runs, whatever stands first in the class", () => {
 		const both = {
 			global: "this.setTrustProxy(1);\nthis.setTrustProxy(2);",
@@ -287,45 +299,87 @@ void bootstrap(App, { port: PROXIES });
 	});
 });
 
-describe("a call that cannot move is named, with the step", () => {
-	it.each<[string, Hooks, string]>([
+/** The one finding on proxies, which offers no value: that is for whoever knows what decides. */
+function proxies(hooks: Hooks, files: Record<string, string> = {}): Finding {
+	const result = upgraded(hooks, files);
+	const found = result.findings.filter(({ rule }) => rule === "trust-proxy");
+	expect(found).toHaveLength(1);
+	expect(found[0]).toMatchObject({ level: "blocked", module: "*" });
+	expect(found[0].message).toContain("setTrustProxy()");
+	expect(found[0].message).toContain(
+		"without it v5 would count every client",
+	);
+	expect(found[0].fix).toContain("this.setTrustProxy(<one expression>)");
+	expect(found[0].fix).toContain("that of the last call that runs");
+	expect(result.changes).toEqual([]);
+	return found[0];
+}
+const DIRECT = "if (process.env.DIRECT) this.setTrustProxy(false);";
+const CDN = "if (process.env.CDN) this.setTrustProxy(2);";
+
+describe("calls that cannot move are named in one finding", () => {
+	it.each<[string, Hooks, string, string[]]>([
 		[
 			"behind an if",
 			{ configure: "if (process.env.PROXY) this.setTrustProxy(1);" },
-			"this.setTrustProxy(process.env.PROXY ? 1 : false)",
+			"this call by one single statement in configureServices()",
+			["`process.env.PROXY`"],
 		],
 		[
 			"behind an if that changes an earlier one",
-			{
-				global: "this.setTrustProxy(1);",
-				configure: "if (process.env.CDN) { this.setTrustProxy(2); }",
-			},
-			"serve(app, { trustProxy: process.env.CDN ? 2 : 1 })",
+			{ global: "this.setTrustProxy(1);", configure: CDN },
+			"all these calls by one single statement in configureServices()",
+			["`this.setTrustProxy(1);`", `\`${CDN}\``, "`process.env.CDN`"],
+		],
+		[
+			"behind two ifs that do not know of each other",
+			{ global: `this.setTrustProxy(1);\n${DIRECT}\n${CDN}` },
+			"all these calls by one single statement in globalConfiguration()",
+			[
+				"`this.setTrustProxy(1);`",
+				`\`${DIRECT}\``,
+				`\`${CDN}\``,
+				"What decides: `process.env.DIRECT`, `process.env.CDN`.",
+			],
+		],
+		[
+			"behind an if, before a plain one that wins",
+			{ global: DIRECT, configure: "this.setTrustProxy(1);" },
+			"all these calls by one single statement in configureServices()",
+			[`\`${DIRECT}\``, "`this.setTrustProxy(1);`"],
 		],
 		[
 			"in both arms",
 			{
 				global: "if (process.env.CDN) this.setTrustProxy(2); else this.setTrustProxy(1);",
 			},
-			"this.setTrustProxy(process.env.CDN ? 2 : 1)",
+			"in globalConfiguration()",
+			["`process.env.CDN`"],
 		],
 		[
 			"in a loop",
 			{ global: "for (const one of [1, 2]) this.setTrustProxy(one);" },
-			"serve(app, { trustProxy: process.env.PROXY ? 1 : false })",
+			"in globalConfiguration()",
+			["`[1, 2]`"],
 		],
 		[
 			"with &&",
 			{ global: "process.env.PROXY && this.setTrustProxy(1);" },
-			"one statement of its own in globalConfiguration()",
+			"in globalConfiguration()",
+			["`process.env.PROXY`"],
 		],
 		[
 			"by a method",
 			{
 				global: "this.proxies();",
-				members: "private proxies(): void { this.setTrustProxy(1); }",
+				members:
+					"private proxies(): void { if (process.env.PROXY) this.setTrustProxy(1); }",
 			},
-			"one statement of its own in globalConfiguration()",
+			"in globalConfiguration()",
+			[
+				"`this.proxies();` (which gets to src/app.ts:",
+				"`process.env.PROXY`",
+			],
 		],
 		[
 			"by a function that is given the application",
@@ -333,46 +387,123 @@ describe("a call that cannot move is named, with the step", () => {
 				before: "const proxies = (app: App): void => app.setTrustProxy(1);",
 				configure: "proxies(this);",
 			},
-			"one statement of its own in globalConfiguration()",
-		],
-		[
-			"by its name in brackets",
-			{ global: `this["setTrustProxy"](1);` },
-			"",
+			"in configureServices()",
+			["`proxies(this);` (which gets to src/app.ts:"],
 		],
 		[
 			"once v4 listens",
 			{
 				members:
-					"async postServerInitialization(): Promise<void> { this.setTrustProxy(1); }",
+					"async postServerInitialization(): Promise<void> { if (process.env.DIRECT) return; this.setTrustProxy(1); }",
 			},
-			"in globalConfiguration(): this.setTrustProxy(1)",
+			"in configureServices()",
+			[
+				"(in postServerInitialization(), after the start)",
+				"`if (process.env.DIRECT) return;`",
+			],
+		],
+		[
+			"by a method that only another file can call",
+			{ members: "proxies(): void { this.setTrustProxy(1); }" },
+			"in configureServices()",
+			["`this.setTrustProxy(1)` (in a method that no hook calls)"],
 		],
 		[
 			"in a field",
 			{ members: "private proxied = this.setTrustProxy(1);" },
-			"one statement of its own in globalConfiguration()",
+			"in configureServices()",
+			[],
 		],
-	])("%s", (name, hooks, fix) => {
-		const result = upgraded(hooks);
-		if (name === "by its name in brackets") {
-			// It is a statement of its own all the same.
-			expect(blocked(result.findings)).toEqual([]);
-			expect(text(result, "src/main.ts")).toContain("trustProxy: 1 ");
-			return;
-		}
-		expect(blocked(result.findings)).toEqual([
+	])("%s", (_name, hooks, place, named) => {
+		const { message, fix } = proxies(hooks);
+		expect(fix).toContain(place);
+		for (const one of named) expect(message).toContain(one);
+		// No value is offered: it may be wrong.
+		expect(fix).not.toMatch(/setTrustProxy\((?!<|\))/);
+		expect(fix).not.toContain("trustProxy:");
+	});
+
+	it("knows a call by its name in brackets", () => {
+		expect(main({ global: `this["setTrustProxy"](1);` })).toContain(
+			"trustProxy: 1 ",
+		);
+	});
+
+	it.each<[string, string, string]>([
+		["whether", "if (process.env.DIRECT) return;", "1"],
+		["whether", "if (!process.env.HOST) { throw new Error(); }", "1"],
+		[
+			"with what",
+			`process.env.HOPS = process.env.DIRECT ? "0" : "1";`,
+			"Number(process.env.HOPS)",
+		],
+		["with what", "connect();", "Number(process.env.HOPS)"],
+	])("after a line that decides %s it runs: %s", (_name, line, value) => {
+		const hooks = {
+			before: "const connect = (): void => {};",
+			global: `${line}\nthis.setTrustProxy(${value});`,
+		};
+		const { message, fix } = proxies(hooks);
+		expect(message).toContain(`\`${line}\``);
+		expect(fix).toMatch(
+			/in globalConfiguration\(\), above src\/app\.ts:\d+:/,
+		);
+		const other = blocked(upgraded(hooks).findings).filter(
+			({ rule }) => rule !== "trust-proxy",
+		);
+		expect(other).toHaveLength(1);
+		expect(other[0].fix).toMatch(
+			/^This line can decide .* do the step of trust-proxy first/,
+		);
+	});
+
+	it("says so of a line of an earlier hook, and puts the statement above it", () => {
+		const { fix } = proxies({
+			global: `process.env.HOPS = "2";`,
+			configure: "this.setTrustProxy(Number(process.env.HOPS));",
+		});
+		expect(fix).toContain("in globalConfiguration(), above src/app.ts:");
+	});
+
+	it("leaves the step of a line that decides nothing as it is", () => {
+		const { findings } = upgraded({
+			before: "const connect = (): void => {};",
+			global: "connect();\nthis.setTrustProxy(1);",
+		});
+		expect(blocked(findings)).toEqual([
 			expect.objectContaining({
-				rule: "trust-proxy",
-				module: "*",
-				message: expect.stringContaining("setTrustProxy()"),
-				fix: expect.stringContaining(fix),
+				rule: "app-hook",
+				fix: expect.stringMatching(/^Move it to bootstrap\(\)/),
 			}),
 		]);
-		expect(blocked(result.findings)[0].fix).toContain(
-			"serve(app, { trustProxy:",
-		);
-		expect(result.changes).toEqual([]);
+	});
+
+	it("names the setting in the step of a line that changes what it read", () => {
+		const { findings } = upgraded({
+			global: "this.setTrustProxy(Number(process.env.HOPS));",
+			configure: `process.env.HOPS = "2";`,
+		});
+		expect(blocked(findings)).toEqual([
+			expect.objectContaining({
+				rule: "app-hook",
+				fix: expect.stringMatching(
+					/^This line can change what the call at src\/app\.ts:\d+ reads/,
+				),
+			}),
+		]);
+	});
+
+	it("does not drop code whose result only a call that never runs uses", () => {
+		const { findings } = upgraded({
+			before: "const open = (): number => 1;",
+			global: "const x = open();\nreturn;\nthis.setTrustProxy(x);",
+		});
+		expect(blocked(findings)).toEqual([
+			expect.objectContaining({
+				rule: "app-hook",
+				message: expect.stringContaining("const x = open();"),
+			}),
+		]);
 	});
 
 	it.each([
@@ -413,8 +544,12 @@ export const late = (app: App): void => app.setTrustProxy(2);
 			expect.arrayContaining([
 				["express-middleware", "src/app.ts"],
 				["trust-proxy", "src/app.ts"],
-				["trust-proxy", "src/late.ts"],
 			]),
+		);
+		const own = findings.filter(({ rule }) => rule === "trust-proxy");
+		expect(own).toHaveLength(1);
+		expect(own[0].message).toContain(
+			"src/late.ts:2 `app.setTrustProxy(2)` (outside App)",
 		);
 	});
 
@@ -444,8 +579,8 @@ describe("Express's own setting", () => {
 		expect(finding).toMatchObject({ rule: "trust-proxy", module: "*" });
 		expect(finding.message).toContain(`Express's own "trust proxy"`);
 		for (const said of [
-			"Replace it with this.setTrustProxy()",
-			"serve(app, { trustProxy: 1 })",
+			"this.setTrustProxy(<one expression>)",
+			"the number of proxies in front, as 1",
 			"has a port or is no address",
 			"fewer entries than there are proxies",
 		])
@@ -456,6 +591,17 @@ describe("Express's own setting", () => {
 			configure.includes("enable"),
 		);
 	});
+
+	it.each([`disable("trust proxy")`, `set("trust proxy", false)`])(
+		"is false, and not 1, where it is off: %s",
+		(call) => {
+			const { fix } = proxies({
+				configure: `(this as any).app.${call};`,
+			});
+			expect(fix).toContain("this.setTrustProxy(false)");
+			expect(fix).not.toContain("as 1");
+		},
+	);
 
 	it("is named where another file sets it, and blocks nothing there", () => {
 		const { findings } = upgraded(

@@ -461,9 +461,12 @@ What the code becomes:
 - `this.setTrustProxy()` moves if it is a statement of its own in
   `globalConfiguration()` or `configureServices()`, and its value means the same in
   `src/main.ts`: a literal, `process.env`, or a `const` that a file exports. The last
-  call counts, as in v4. `trust-proxy` blocks any other call and gives the statement to
-  write. It also names Express's own `app.set("trust proxy", …)`, which `upgrade` does
-  not convert: the two read some `X-Forwarded-For` headers differently.
+  call counts, as in v4. Where a call cannot move, such as one behind an `if`, or code
+  before it decides about it, `trust-proxy` blocks. It names all the calls, what decides
+  between them, and where to replace them **all** by one `this.setTrustProxy(…)`, which
+  `upgrade` then moves. It does not write the value for you: a wrong one would trust a
+  forged address. It also names Express's own `app.set("trust proxy", …)`, which is not
+  converted: the two read some `X-Forwarded-For` headers differently.
 - Guards keep v4's order on a route. `unknown-code` blocks where that order depends on
   a `priority` the code does not tell: the class or its base sets it in code, has a
   decorator on the field, or gives `this` to other code in its constructor.

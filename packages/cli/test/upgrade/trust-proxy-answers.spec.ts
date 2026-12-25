@@ -107,3 +107,92 @@ it("is the same on v4, on both and on v5", async () => {
 		{ ip: CLIENT },
 	]);
 });
+
+/** Ways to run it, and whom v4 takes for the client. With two proxies there, 6.6.6.6 is the client's. */
+const RUNS: Array<[Record<string, string>, string]> = [
+	[{}, CLIENT],
+	[{ DIRECT: "1" }, "127.0.0.1"],
+	[{ CDN: "1" }, "6.6.6.6"],
+	[{ DIRECT: "1", CDN: "1" }, "6.6.6.6"],
+];
+
+/** Who the client is in each of `RUNS`, from the application as built. */
+async function seenInRuns(root: string): Promise<Array<unknown>> {
+	expect(build(root)).toEqual([]);
+	const all: Array<unknown> = [];
+	for (const [env] of RUNS) {
+		Object.assign(process.env, env);
+		try {
+			const [{ body }] = await answers(root, [
+				{ path: "/api/stays", headers: HEADERS },
+			]);
+			all.push((body as { ip: string }).ip.replace("::ffff:", ""));
+		} finally {
+			for (const name of Object.keys(env)) delete process.env[name];
+		}
+	}
+	return all;
+}
+
+it.each([
+	[
+		"ifs that change an earlier call",
+		`this.setTrustProxy(1);
+        if (process.env.DIRECT) this.setTrustProxy(false);
+        if (process.env.CDN) this.setTrustProxy(2);`,
+		"process.env.CDN ? 2 : process.env.DIRECT ? false : 1",
+		RUNS.map(([, ip]) => ip),
+	],
+	[
+		"a return before the call",
+		`if (process.env.DIRECT) return;
+        this.setTrustProxy(1);`,
+		"process.env.DIRECT ? false : 1",
+		[CLIENT, "127.0.0.1", CLIENT, "127.0.0.1"],
+	],
+])(
+	"is the same on v5 once the step is followed: %s",
+	async (_name, calls, value, expected) => {
+		const root = committed({
+			"src/stays.ts": V4["src/stays.ts"],
+			"src/app.ts": appWith("[StaysModule]", {
+				before: `import { StaysModule } from "./stays";`,
+				configure: calls,
+			}),
+		});
+		expect(await seenInRuns(root)).toEqual(expected);
+
+		// v5 has no request of Express: a finding of its own.
+		edit(root, "src/stays.ts", (text) =>
+			text
+				.replace(/who\(@request.*/, 'who() { return { ip: "" }; }')
+				.replace(", request }", " }"),
+		);
+		git(root, "commit", "-qam", "no request");
+		const [step, ...others] = cli(root, "--write").json.findings.filter(
+			({ rule }) => rule === "trust-proxy",
+		);
+		expect(others).toEqual([]);
+		expect(step).toMatchObject({ level: "blocked", file: "src/app.ts" });
+		expect(step.fix).toContain(
+			"one single statement in configureServices()",
+		);
+
+		edit(root, "src/app.ts", (text) =>
+			text.replace(calls, `this.setTrustProxy(${value});`),
+		);
+		git(root, "commit", "-qam", "one statement");
+		expect(
+			cli(root, "--write").json.findings.filter(
+				({ level }) => level === "blocked",
+			),
+		).toEqual([]);
+		expect(
+			fs
+				.readFileSync(path.join(root, "src/main.ts"), "utf8")
+				.replace(/\s+/g, " "),
+		).toContain(`trustProxy: ${value}`);
+		edit(root, "src/stays.ts", withAddress);
+		expect(await seenInRuns(root)).toEqual(expected);
+	},
+);
