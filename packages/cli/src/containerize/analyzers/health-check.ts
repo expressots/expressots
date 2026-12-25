@@ -1,3 +1,4 @@
+import { isPlainPath } from "../../utils/project-values";
 import { printBullet, printWarning } from "../../utils/cli-ui";
 import type { WrittenFile } from "../../utils/write-file";
 import {
@@ -261,7 +262,7 @@ export function findHealthCheck(cwd: string = process.cwd()): HealthCheck {
 
 	const problemOf = ({ path, problem }: Route): string | undefined =>
 		problem ??
-		(/^[\w./~-]+$/.test(path!) ? undefined : "its path has a parameter");
+		(isPlainPath(path!) ? undefined : "its path has a parameter");
 
 	const usable = routes.find((route) => !problemOf(route));
 	if (usable) return { path: usable.path! };

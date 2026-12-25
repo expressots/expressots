@@ -6,6 +6,7 @@ import {
 	hasYarnPath,
 	isYarnBerry,
 } from "../utils/package-manager-commands";
+import { unusable } from "../utils/project-values";
 import { action } from "./actions";
 
 /** The pnpm of a project that names none, by the version of its lockfile. */
@@ -23,7 +24,13 @@ const PNPM = "10.34.10";
  */
 export function pnpmVersion(): string {
 	const named = getNamedVersion("pnpm");
-	if (named) return named;
+	if (named) {
+		// It stands in a shell command and in YAML.
+		if (/^[\w.-]+$/.test(named)) return named;
+		throw new Error(
+			`${unusable(named, "packageManager in package.json")} Name a version after pnpm@, such as "pnpm@${PNPM}".`,
+		);
+	}
 	if (!fs.existsSync("pnpm-lock.yaml")) return PNPM;
 	const [, major] =
 		/^lockfileVersion:\s*'?(\d+)/m.exec(

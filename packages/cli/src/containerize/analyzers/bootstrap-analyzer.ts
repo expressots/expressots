@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { isWritablePath } from "../../utils/project-values";
 import { findRequiredVariables } from "./required-variables";
 
 /**
@@ -31,6 +32,10 @@ export interface BootstrapConfig {
 	existingEnvFiles: string[];
 	/** Detected env files that are missing */
 	missingEnvFiles: string[];
+	/** Env files whose name no generated file can have, once each */
+	unusableEnvFiles?: string[];
+	/** The file that calls bootstrap(), from the project's folder */
+	mainFile?: string;
 	/** Whether the configuration is container-ready */
 	isContainerReady: boolean;
 	/** Recommendations for container deployment */
@@ -64,6 +69,7 @@ export async function analyzeBootstrapConfig(): Promise<BootstrapConfig> {
 	}
 
 	const content = fs.readFileSync(mainTsPath, "utf-8");
+	result.mainFile = path.relative(cwd, mainTsPath).split(path.sep).join("/");
 
 	// Check if bootstrap is imported and used
 	if (!content.includes("bootstrap")) {
@@ -166,7 +172,14 @@ function detectExistingEnvFiles(cwd: string, result: BootstrapConfig): void {
 	}
 
 	// Check each mapped file
-	for (const [env, fileName] of Object.entries(result.envFiles)) {
+	const names = Object.values(result.envFiles);
+	// A container that reads no file needs none of them.
+	if (result.hasEnvFileConfig && !result.skipFileLoading && !result.ciMode) {
+		result.unusableEnvFiles = [...new Set(names)].filter(
+			(fileName) => !isWritablePath(fileName),
+		);
+	}
+	for (const fileName of names.filter(isWritablePath)) {
 		const filePath = path.join(cwd, fileName);
 		if (fs.existsSync(filePath)) {
 			result.existingEnvFiles.push(fileName);
