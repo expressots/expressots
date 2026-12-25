@@ -337,6 +337,42 @@ const FOREIGN: Partial<Record<PackageManager, RegExp>> = {
 	berry: /yarn audit|--audit-level|--frozen-lockfile|node\/install-packages/,
 };
 
+/** That no job calls a package manager before it has it, or in foreign words. */
+function expectSetUp(
+	manager: PackageManager,
+	platform: Platform,
+	file: string,
+): Array<[string, string]> {
+	const all = Object.entries(everyJob(platform, file));
+
+	const wrong = all.flatMap(([name, text]) =>
+		(
+			[
+				"npm",
+				"pnpm",
+				"bun",
+				manager === "berry" ? "berry" : "yarn",
+			] as const
+		)
+			.filter((one) => {
+				const call = text.search(CALLS[one]);
+				if (call < 0 || HAS[one]?.(platform)) return false;
+				const setup = text.search(SETUP[one]);
+				return setup < 0 || setup > call;
+			})
+			.map((one) => `${name}: ${one}`),
+	);
+	expect(wrong).toEqual([]);
+	expect(all.some(([, text]) => CALLS[manager].test(text))).toBe(true);
+	const foreign = FOREIGN[manager];
+	if (foreign) expect(file).not.toMatch(foreign);
+
+	// The user of CircleCI's image may not write the global packages.
+	if (platform === "circleci")
+		expect(file).not.toMatch(/(?<!sudo )(npm install -g|corepack enable)/);
+	return all;
+}
+
 describe.each(
 	(["cicd", "containerize"] as const).flatMap((command) =>
 		PLATFORMS.flatMap((platform) =>
@@ -355,37 +391,33 @@ describe.each(
 				ciStrategy: strategy,
 				includeE2E: true,
 			});
-			const all = Object.entries(everyJob(platform, file));
+			expectSetUp(manager, platform, file);
+		},
+	);
+});
 
-			const wrong = all.flatMap(([name, text]) =>
-				(
-					[
-						"npm",
-						"pnpm",
-						"bun",
-						manager === "berry" ? "berry" : "yarn",
-					] as const
-				)
-					.filter((one) => {
-						const call = text.search(CALLS[one]);
-						if (call < 0 || HAS[one]?.(platform)) return false;
-						const setup = text.search(SETUP[one]);
-						return setup < 0 || setup > call;
-					})
-					.map((one) => `${name}: ${one}`),
+describe.each(["yarn", "berry"] as const)("%s, with test:e2e", (manager) => {
+	it.each([
+		...PLATFORMS.map((platform) => ["cicd", platform] as const),
+		// The other pipelines of `containerize` have no such job.
+		["containerize", "github"] as const,
+	])(
+		"%s, %s: the e2e job sets it up, and runs it",
+		async (command, platform) => {
+			starter(manager);
+			const manifest = JSON.parse(
+				fs.readFileSync("package.json", "utf8"),
 			);
-			expect(wrong).toEqual([]);
-			expect(all.some(([, text]) => CALLS[manager].test(text))).toBe(
-				true,
-			);
-			const foreign = FOREIGN[manager];
-			if (foreign) expect(file).not.toMatch(foreign);
+			manifest.scripts["test:e2e"] = "node e2e.js";
+			fs.writeFileSync("package.json", JSON.stringify(manifest));
+			const file = await generate(command, platform, {
+				includeE2E: true,
+			});
 
-			// The user of CircleCI's image may not write the global packages.
-			if (platform === "circleci")
-				expect(file).not.toMatch(
-					/(?<!sudo )(npm install -g|corepack enable)/,
-				);
+			const e2e = expectSetUp(manager, platform, file).filter(
+				([, text]) => /(?<![\w./-])yarn test:e2e$/m.test(text),
+			);
+			expect(e2e).toHaveLength(1);
 		},
 	);
 });
@@ -491,10 +523,10 @@ describe("Yarn Berry", () => {
 		});
 		expect(cicd).toContain(`- ${COREPACK} && yarn install --immutable`);
 		expect(cicd).toContain(
-			`- ${COREPACK} && yarn npm audit --severity high`,
+			`- ${COREPACK} && yarn npm audit --all --recursive --severity high`,
 		);
 		expect(await generate("containerize", "gitlab")).toContain(
-			"- yarn npm audit --severity moderate",
+			"- yarn npm audit --all --recursive --severity moderate",
 		);
 		const image = fs.readFileSync("Dockerfile", "utf8");
 		expect(image).toContain(`RUN ${COREPACK}\n`);

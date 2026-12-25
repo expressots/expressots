@@ -127,6 +127,19 @@ describe("CI command helpers", () => {
 		expect(getAuditCommand(pm, "moderate")).toBe(audit);
 	});
 
+	test("the audit of Yarn Berry covers what dependencies bring, and workspaces", () => {
+		const cwd = process.cwd();
+		touch(".yarnrc.yml");
+		process.chdir(tmpDir);
+		try {
+			expect(getAuditCommand("yarn")).toBe(
+				"yarn npm audit --all --recursive --severity high",
+			);
+		} finally {
+			process.chdir(cwd);
+		}
+	});
+
 	test.each([
 		["nothing", undefined, undefined, false],
 		["packageManager yarn 1", "yarn@1.22.22+sha512.abc", undefined, false],

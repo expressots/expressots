@@ -175,9 +175,11 @@ export function getAuditCommand(
 			return `pnpm audit --audit-level${level ? `=${level}` : " high"}`;
 		case "yarn":
 			// Berry knows no `--audit-level` and stops. Classic ignores it, and
-			// knows no `yarn npm`.
+			// knows no `yarn npm`. Alone, Berry's checks only the direct
+			// dependencies of the root: `--recursive` adds what these bring,
+			// and `--all` the other workspaces.
 			return isYarnBerry()
-				? `yarn npm audit --severity ${level ?? "high"}`
+				? `yarn npm audit --all --recursive --severity ${level ?? "high"}`
 				: `yarn audit --level ${level ?? "high"}`;
 		case "bun":
 			return level ? `bun audit --audit-level=${level}` : "bun audit";
