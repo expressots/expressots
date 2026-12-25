@@ -169,6 +169,31 @@ describe("micro responses", () => {
     expect(own.headers.get("x-own")).toBe("yes");
   });
 
+  it("names a type for bytes and streams: a Blob's own, or application/octet-stream", async () => {
+    const bytes = new Uint8Array([1, 2]);
+    const app = micro()
+      .get("/typed-array", () => bytes)
+      .get("/array-buffer", () => bytes.buffer)
+      .get("/stream", () => new Response(bytes).body)
+      .get("/blob", () => new Blob([bytes]))
+      .get("/file", () => new File([bytes], "a.bin"))
+      .get("/png", () => new Blob([bytes], { type: "image/png" }))
+      .get("/own", () => new Response(bytes));
+    for (const [path, type] of [
+      ["/typed-array", "application/octet-stream"],
+      ["/array-buffer", "application/octet-stream"],
+      ["/stream", "application/octet-stream"],
+      ["/blob", "application/octet-stream"],
+      ["/file", "application/octet-stream"],
+      ["/png", "image/png"],
+      ["/own", null],
+    ] as const) {
+      const response = await call(app, path);
+      expect([path, response.headers.get("content-type")]).toEqual([path, type]);
+      expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1, 2]);
+    }
+  });
+
   it("answers with the status a handler sets, whatever the method", async () => {
     const app = micro().patch("/users/:id", (request, ctx) => ({ id: ctx.params.id }));
     const response = await call(app, "/users/7", { method: "PATCH" });

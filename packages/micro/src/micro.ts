@@ -246,7 +246,9 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
     value instanceof ArrayBuffer ||
     ArrayBuffer.isView(value)
   ) {
-    return new Response(value as BodyInit, { status });
+    // A Blob may know its type. Without one a browser would guess from the bytes.
+    const type = (value as Blob).type || "application/octet-stream";
+    return new Response(value as BodyInit, { status, headers: { "content-type": type } });
   }
   const json = JSON.stringify(value);
   // undefined for a function or a symbol: Response.json() then throws as it always has.
