@@ -277,3 +277,10 @@ it("says when the format check cannot read the files of the format script", asyn
 	expect(output).toContain('"prettier --write lib | tee log"');
 	expect(output).toContain('"format:check"');
 });
+
+it("leaves what Studio records out of an image, and keeps the .npmrc of an install", async () => {
+	await containerize();
+	const ignored = read(".dockerignore").split("\n");
+	expect(ignored).toContain(".studio/");
+	expect(ignored).not.toContain(".npmrc");
+});

@@ -1038,6 +1038,9 @@ ${envFileSection}
 .DS_Store
 Thumbs.db
 
+# What Studio records on this machine
+.studio/
+
 # Testing
 coverage/
 .nyc_output/

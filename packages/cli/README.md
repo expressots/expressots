@@ -190,6 +190,9 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   in their names. For a name that a Dockerfile cannot have, such as one with a quote, a
   line break or a `$`, the command stops before it writes, and says which file has it
   and what to change. An env file with such a name is left out, with a warning.
+- `.dockerignore` has no line for `.npmrc`: the settings in it are for the build too. So
+  the file is in the image of development and of the `dev` preset, and not in the one of
+  production. Name a token in it as a variable, such as `${NPM_TOKEN}`.
 - A project with local packages (`file:`) gets `docker:setup` in its `package.json`,
   and `docker:build` and `docker:run` when there is a `Dockerfile`. A script that
   exists with another command stays, unless `--force`.
