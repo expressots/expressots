@@ -44,6 +44,7 @@ describe("ExceptionHandlerMiddleware.handle() handle method", () => {
 
     mockResponse = {
       status: jest.fn().mockReturnThis(),
+      type: jest.fn().mockReturnThis(),
       json: jest.fn().mockReturnThis(),
       headersSent: false,
     };

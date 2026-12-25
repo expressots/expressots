@@ -35,6 +35,7 @@ describe("Middleware.setErrorHandler() setErrorHandler method", () => {
     mockRequest = {};
     mockResponse = {
       status: jest.fn().mockReturnThis(),
+      type: jest.fn().mockReturnThis(),
       json: jest.fn(),
     };
     mockNext = jest.fn();

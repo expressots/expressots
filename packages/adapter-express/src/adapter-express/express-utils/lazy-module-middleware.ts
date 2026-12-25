@@ -146,10 +146,13 @@ export function createLazyModuleMiddleware(config: LazyModuleMiddlewareConfig): 
         matchedRoute.loaded = true;
         return next();
       } else {
-        res.status(503).json({
-          error: "Service Unavailable",
-          message: `Module '${matchedRoute.moduleName}' is still loading. Please try again.`,
-        });
+        res
+          .status(503)
+          .type("json")
+          .json({
+            error: "Service Unavailable",
+            message: `Module '${matchedRoute.moduleName}' is still loading. Please try again.`,
+          });
         return;
       }
     }
@@ -229,10 +232,13 @@ export function createLazyModuleMiddleware(config: LazyModuleMiddlewareConfig): 
         err,
       );
 
-      res.status(500).json({
-        error: "Module Load Failed",
-        message: `Failed to load module for route '${req.path}'.`,
-      });
+      res
+        .status(500)
+        .type("json")
+        .json({
+          error: "Module Load Failed",
+          message: `Failed to load module for route '${req.path}'.`,
+        });
     }
   };
   // Routes of a module that is not loaded yet are not known at the start.

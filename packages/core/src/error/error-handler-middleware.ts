@@ -27,12 +27,12 @@ function defaultErrorHandler(
   try {
     if (error instanceof AppError) {
       setRefusalHeaders(res, error.statusCode);
-      res.status(error.statusCode).json({
+      res.status(error.statusCode).type("json").json({
         code: error.statusCode,
         error: error.message,
       });
     } else {
-      res.status(StatusCode.InternalServerError).json({
+      res.status(StatusCode.InternalServerError).type("json").json({
         code: StatusCode.InternalServerError,
         error: "An unexpected error occurred.",
       });

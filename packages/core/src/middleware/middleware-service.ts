@@ -1201,7 +1201,7 @@ export class Middleware implements IMiddleware {
         response.metrics = this.profiler.getStats();
       }
 
-      res.json(response);
+      res.type("json").json(response);
     };
 
     this.addMiddleware({ path, middlewares: [healthHandler] });

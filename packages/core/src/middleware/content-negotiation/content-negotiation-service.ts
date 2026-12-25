@@ -194,7 +194,7 @@ export class ContentNegotiationService {
             body,
           );
         } else {
-          res.status(406).json(body);
+          res.status(406).type("json").json(body);
         }
         return true;
       }

@@ -691,7 +691,10 @@ export class ExceptionHandlerMiddleware {
       }
 
       setRefusalHeaders(context.response, exception.statusCode);
-      context.response.status(exception.statusCode).json(responseBody);
+      context.response
+        .status(exception.statusCode)
+        .type("json")
+        .json(responseBody);
     } else {
       const responseBody: Record<string, unknown> = {
         code: StatusCode.InternalServerError,
@@ -705,6 +708,7 @@ export class ExceptionHandlerMiddleware {
 
       context.response
         .status(StatusCode.InternalServerError)
+        .type("json")
         .json(responseBody);
     }
   }

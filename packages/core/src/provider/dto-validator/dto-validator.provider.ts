@@ -104,7 +104,7 @@ export function ValidateDTO<T extends object>(
           return;
         }
 
-        res.status(StatusCode.BadRequest).json({
+        res.status(StatusCode.BadRequest).type("json").json({
           errorCode: StatusCode.BadRequest,
           errorMessage,
           DTO,

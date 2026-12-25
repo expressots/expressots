@@ -38,7 +38,8 @@ async function answer(
       return res;
     },
     type(value: string) {
-      result.type = value;
+      // As Express does: a name without a slash is looked up.
+      result.type = value === "json" ? "application/json" : value;
       return res;
     },
     get: () => result.type,

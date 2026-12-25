@@ -333,6 +333,26 @@ export function setRefusalHeaders(res: Response, status: number): void {
   }
 }
 
+/** `application/json`, `application/problem+json`, with or without parameters. */
+const JSON_TYPE = /^[^\s/;,]+\/(?:[^\s/;,]+\+)?json\s*(?:;|$)/i;
+
+/**
+ * Give a response that will carry JSON a JSON content type. One that is
+ * already set stays when it is a JSON type. Any other, a list or an empty one
+ * was set for another answer, and is replaced.
+ *
+ * @param res - The response, before it is sent.
+ * @param type - The type it gets when it has no JSON type.
+ * @internal
+ */
+export function ensureJsonType(res: Response, type: string): void {
+  if (res.headersSent) return;
+  // A response written by hand for a unit test may have neither method.
+  const current: unknown = res.get?.("Content-Type");
+  if (typeof current === "string" && JSON_TYPE.test(current)) return;
+  res.type?.(type);
+}
+
 /**
  * Send a problem document: its `status` as the response status, and
  * `application/problem+json` as the media type. A 401 and a 403 get the

@@ -37,7 +37,11 @@ describe("ValidationService", () => {
       create(_dto: unknown): void {}
     }
     const args = [{ ok: true }];
-    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
+    const res = {
+      status: jest.fn().mockReturnThis(),
+      type: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
 
     const result = await service.validateParameters({} as Request, res, Controller, "create", args);
 
@@ -59,7 +63,11 @@ describe("ValidationService", () => {
     const schema = fakeSchema((value) => typeof value === "object" && value !== null);
     validatedBody(schema)(Controller.prototype, "create", 0);
 
-    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
+    const res = {
+      status: jest.fn().mockReturnThis(),
+      type: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
     const req = { body: { name: "Ada" } } as Request;
 
     const result = await service.validateParameters(req, res, Controller, "create", [req.body]);
@@ -82,7 +90,11 @@ describe("ValidationService", () => {
     validatedQuery(fakeSchema(() => false))(ItemsController.prototype, "search", 0);
 
     const req = { query: { page: "bad" } } as unknown as Request;
-    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
+    const res = {
+      status: jest.fn().mockReturnThis(),
+      type: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
 
     const result = await service.validateParameters(req, res, ItemsController, "search", ["bad"]);
 
@@ -103,7 +115,11 @@ describe("ValidationService", () => {
     }
 
     const req = { body: { email: "not-an-email" } } as unknown as Request;
-    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
+    const res = {
+      status: jest.fn().mockReturnThis(),
+      type: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
 
     const result = await service.validateParameters(req, res, Controller, "create", [req.body]);
 
@@ -126,7 +142,11 @@ describe("ValidationService", () => {
     validatedQuery("id", schema)(ItemsController.prototype, "search", 0);
 
     const req = { query: { id: "bad" } } as unknown as Request;
-    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() } as unknown as Response;
+    const res = {
+      status: jest.fn().mockReturnThis(),
+      type: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    } as unknown as Response;
 
     await service.validateParameters(req, res, ItemsController, "search", ["bad"]);
 

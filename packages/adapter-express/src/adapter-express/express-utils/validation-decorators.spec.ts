@@ -154,6 +154,7 @@ describe("validated parameter decorators", () => {
           status = code;
           return this;
         },
+        type: jest.fn().mockReturnThis(),
         json: jest.fn(),
       } as unknown as Response;
       return { res, getStatus: () => status };
