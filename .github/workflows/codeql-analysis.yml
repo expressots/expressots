@@ -2,9 +2,9 @@ name: "CodeQL Analysis Report"
 
 on:
   push:
-    branches: ["main"]
+    branches: ["4.x"]
   pull_request:
-    branches: ["main"]
+    branches: ["4.x"]
   schedule:
     - cron: "0 17 * * 4"
 
