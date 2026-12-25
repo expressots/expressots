@@ -261,6 +261,9 @@ export class AppExpress implements Server.IWebServer {
   /**
    * Stop buffering but keep the buffered logs for later flushing.
    * This restores normal console/stdout output.
+   *
+   * `bootstrap()` of core calls this and {@link flushBufferedLogs} by name when
+   * a start fails, so both keep their names.
    * @private
    */
   private static stopBuffering(): void {
@@ -282,7 +285,13 @@ export class AppExpress implements Server.IWebServer {
     // during container/module setup were already buffered. micro() never
     // reaches this constructor; it explicitly disables buffering itself.
     AppExpress.startLogBuffering();
-    this.globalConfiguration();
+    try {
+      this.globalConfiguration();
+    } catch (error) {
+      // Without bootstrap() nobody else would let the output go.
+      logBuffer.releaseAtNextOutput();
+      throw error;
+    }
   }
 
   /**
