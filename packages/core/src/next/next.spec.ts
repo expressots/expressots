@@ -1514,6 +1514,48 @@ describe("what v4's parameter decorators read, from the handler's one object", (
     });
   });
 
+  it.each([
+    ["at once", (value: unknown) => ({ value })],
+    ["later", async (value: unknown) => ({ value })],
+  ])(
+    "gives what a headers schema makes of them, be it false, 0 or empty: %s",
+    async (_name, validate) => {
+      for (const made of [false, 0, "", 0n, Number.NaN]) {
+        const seen: Array<unknown> = [];
+        const route = defineController("/h", {
+          routes: (route) => ({
+            read: route.GET(
+              "/",
+              {
+                headers: {
+                  "~standard": {
+                    version: 1 as const,
+                    vendor: "test",
+                    validate: () => validate(made),
+                  },
+                },
+                interceptors: [
+                  {
+                    intercept(context, next) {
+                      seen.push(context.input.headers);
+                      return next();
+                    },
+                  },
+                ],
+              },
+              (input) => {
+                seen.push(input.headers);
+                return "done";
+              },
+            ),
+          }),
+        });
+        expect(await (await call(createApp(route), "/h")).text()).toBe("done");
+        expect(seen).toEqual([made, made]);
+      }
+    },
+  );
+
   it("checks headers against the route's schema, and names the part", async () => {
     const response = await call(app(), "/v4/7", {
       method: "POST",

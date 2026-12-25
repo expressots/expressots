@@ -246,6 +246,15 @@ const APP_NAMES = [
   "interceptors",
 ] as const;
 
+/** A request's headers as a plain object, names in lower case. */
+function headersOf(request: Request): Record<string, string> {
+  const out = Object.create(null) as Record<string, string>;
+  request.headers.forEach((value, key) => {
+    out[key] = value;
+  });
+  return out;
+}
+
 /** The `Cookie` header as an object: the first value of a name wins. */
 function cookiesOf(header: string | null): Record<string, string> {
   const out = Object.create(null) as Record<string, string>;
@@ -292,15 +301,9 @@ class RouteInput {
     this.params = params;
     this.query = query;
   }
-  /** The headers as a plain object, names in lower case. */
+  // `??=`: a schema may have given `false`, `0` or `""`, and that counts.
   get headers(): Record<string, string> {
-    if (!this[HEADERS]) {
-      const out: Record<string, string> = (this[HEADERS] = Object.create(null));
-      this.request.headers.forEach((value, key) => {
-        out[key] = value;
-      });
-    }
-    return this[HEADERS]!;
+    return (this[HEADERS] ??= headersOf(this.request));
   }
   set headers(value: Record<string, string>) {
     this[HEADERS] = value;
