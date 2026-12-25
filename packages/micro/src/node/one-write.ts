@@ -1,8 +1,9 @@
 /**
  * An answer's head and body in one write. `res.end(body)` gives the socket two
- * pieces, the second one empty, which Node then joins: about a tenth of what a
- * small answer costs on Node 22 and 24. A body that is part of the head goes
- * out as one piece, with the same bytes.
+ * pieces, the second one empty, which Node then joins: about 7% of what a small
+ * answer costs on Node 22. A body that is part of the head goes out as one
+ * piece, with the same bytes. Newer versions, 24.24 among them, do so
+ * themselves, and are left to it.
  *
  * Node has no public way to do this. `_header`, the head as `writeHead()` left
  * it, is old and widely read, but not documented. So it is used only in a Node
@@ -39,17 +40,24 @@ const join = (res: ServerResponse, body: string): void => {
   internals._header = head;
 };
 
-/** Whether {@link join} sends what `res.end(body)` does, asked of a response to no request. */
+/**
+ * Whether {@link join} sends what `res.end(body)` does, in fewer pieces. Asked
+ * of a response to no request.
+ */
 function joins(): boolean {
   // Bun passes the check below, and then sends a real request's answer without its body.
   if (process.versions.bun || process.versions.deno) return false;
   try {
-    const sent = (finish: (res: ServerResponse, body: string) => void): string => {
+    const sent = (
+      finish: (res: ServerResponse, body: string) => void,
+    ): { bytes: string; pieces: number } => {
       let bytes = "";
+      let pieces = 0;
       const socket = new Duplex({
         read: (): void => undefined,
         write(chunk: Buffer, _encoding, done): void {
           bytes += chunk.toString("latin1");
+          pieces += 1;
           done();
         },
       });
@@ -58,10 +66,12 @@ function joins(): boolean {
       res.assignSocket(socket as Socket);
       res.writeHead(200, { "content-type": "text/plain", "content-length": "4" });
       finish(res, "body");
-      return res.writableEnded ? bytes : "";
+      return { bytes: res.writableEnded ? bytes : "", pieces };
     };
     const wanted = sent((res, body) => res.end(body));
-    return wanted.endsWith("\r\n\r\nbody") && sent(join) === wanted;
+    if (wanted.pieces < 2 || !wanted.bytes.endsWith("\r\n\r\nbody")) return false;
+    const joined = sent(join);
+    return joined.bytes === wanted.bytes && joined.pieces === 1;
   } catch {
     return false;
   }
