@@ -2,23 +2,28 @@
 // builders and older promise libraries have promises of their own, and some
 // tools replace globalThis.Promise or globalThis.Response after the import.
 
-import { request as send } from "node:http";
+import { request as send, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@expressots/micro/node";
 import {
   AppError,
   GET,
   POST,
+  anyGuards,
   controller,
   createApp,
   createModule,
   defineController,
+  defineEnv,
+  EventEmitter,
   on,
   requireAuth,
   requireRoles,
   type App,
   type Authenticator,
+  type Guard,
   type Identity,
+  type Interceptor,
   type Principal,
   type StandardSchema,
 } from "./index";
@@ -435,5 +440,219 @@ describe("a handler's promise that has its own then", () => {
         await new NativePromise((done) => server.close(done));
       }
     });
+  });
+});
+
+/** A subclass of the native promise whose own `then` returns nothing. */
+class Quiet<T> extends NativePromise<T> {
+  then(...settle: Parameters<Promise<T>["then"]>): never {
+    void super.then(...settle);
+    return undefined as never;
+  }
+}
+const quiet = <T>(promise: Promise<T>): Promise<T> =>
+  new Quiet<T>((resolve, reject) => void promise.then(resolve, reject));
+
+// An unhandled rejection fails the test it comes in: Jest sees to that.
+describe.each<[string, typeof own]>([
+  ["a native promise that has its own then", own],
+  ["a subclass that has its own then", quiet],
+])("%s", (_kind, make) => {
+  /** What `?as=` asks for: the value, a refusal, or an error; always a promise. */
+  const as = <T>(outcome: unknown, value: T, refusal: unknown): Promise<T> =>
+    make(
+      outcome === "fails"
+        ? NativePromise.reject(new AppError("Try again later", 503))
+        : NativePromise.resolve((outcome === "gives" ? value : refusal) as T),
+    );
+  const outcomeOf = (request: Request) =>
+    new URL(request.url).searchParams.get("as");
+
+  const schema: StandardSchema<{ checked: boolean }> = {
+    "~standard": {
+      version: 1,
+      vendor: "test",
+      validate: (value) =>
+        as(
+          (value as { as: string }).as,
+          { value: { checked: true } },
+          { issues: [{ message: "Required", path: ["as"] }] },
+        ),
+    },
+  };
+  const caller = { details: { name: "Ada" } };
+  const authenticate = (request: Request) =>
+    request.url.includes("/authenticate")
+      ? as(outcomeOf(request), caller, undefined)
+      : caller;
+  const guard: Guard = {
+    name: "asked",
+    check: ({ request }) => as(outcomeOf(request), true, "yes"),
+  };
+  const answers: Interceptor = {
+    async intercept({ input }, next) {
+      return { checked: input.query && (await next()) };
+    },
+  };
+  /** Gives its promise itself, not through an async function. */
+  const direct: Interceptor = {
+    intercept: ({ request }, next) =>
+      outcomeOf(request) === "gives"
+        ? make(next())
+        : as(outcomeOf(request), 0, new NativeResponse("no", { status: 403 })),
+  };
+  /** Uses `then` on what `next()` gives. */
+  const chains: Interceptor = {
+    intercept: (_context, next) => next().then((value) => value),
+  };
+
+  const handler = () => {
+    ran.push("handler");
+    return { ok: true };
+  };
+  const later = () => make(NativePromise.resolve(handler()));
+  const options = {
+    authenticate: { guards: [requireAuth()] },
+    guard: { guards: [guard] },
+    "any-guard": { guards: [anyGuards(guard)] },
+    query: { query: schema },
+    body: { body: schema },
+    interceptor: { interceptors: [direct] },
+    interceptors: { interceptors: [chains, direct, answers] },
+  };
+  type Name = keyof typeof options;
+  const names = Object.keys(options) as Array<Name>;
+  const routes = defineController("/", {
+    name: "Routes",
+    routes: (route) =>
+      Object.fromEntries(
+        names.flatMap((name) =>
+          [200, 202].map((status) => {
+            const method = name === "body" ? route.POST : route.GET;
+            const own = { ...options[name], ...(status === 202 && { status }) };
+            return [
+              name + status,
+              method(
+                `/${name}/${status}`,
+                own,
+                name === "interceptors" ? later : handler,
+              ),
+            ];
+          }),
+        ),
+      ),
+  });
+  class Saved {}
+  const listener = on(Saved, { name: "log" }, () => undefined);
+  const refusals: Record<Name, object> = {
+    authenticate: { status: 401, scheme: "Bearer", cache: "no-store" },
+    guard: { status: 403, cache: "no-store" },
+    "any-guard": { status: 403, cache: "no-store" },
+    query: { status: 400, body: expect.stringContaining("EXP3003") },
+    body: { status: 400, body: expect.stringContaining("EXP3003") },
+    interceptor: { status: 403, body: "no" },
+    interceptors: { status: 403, body: "no" },
+  };
+
+  describe.each([
+    ["app.handler", "without listeners"],
+    ["app.handler", "with listeners"],
+    ["serve()", "without listeners"],
+    ["serve()", "with listeners"],
+  ])("over %s, %s", (over, listeners) => {
+    const app = createApp(
+      listeners === "with listeners"
+        ? [routes, createModule([listener], { name: "Events" })]
+        : routes,
+      { authenticate, environment: "production" },
+    );
+    let ask = overHandler(app);
+    let server: Server | undefined;
+    beforeAll(async () => {
+      if (over !== "serve()") return;
+      server = await serve(app, { port: 0, studio: false });
+      ask = overServer((server.address() as AddressInfo).port);
+    });
+    afterAll(() => new NativePromise((done) => server?.close(done) ?? done(0)));
+    let logged: jest.SpyInstance;
+    beforeEach(() => {
+      ran.splice(0);
+      logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+    afterEach(() => logged.mockRestore());
+
+    it.each(names.flatMap((name) => [200, 202].map((s) => [name, s] as const)))(
+      "is awaited: %s, status %i",
+      async (name, status) => {
+        const answer = async (outcome: string) => {
+          const given = await ask(
+            `/${name}/${status}?as=${outcome}`,
+            undefined,
+            name === "body" ? JSON.stringify({ as: outcome }) : undefined,
+          );
+          await new NativePromise((done) => setImmediate(done));
+          return given;
+        };
+        expect(await answer("refuses")).toMatchObject(refusals[name]);
+        expect(await answer("fails")).toMatchObject({
+          status: 503,
+          body: expect.stringContaining("Try again later"),
+        });
+        expect(ran).toEqual([]);
+        expect(await answer("gives")).toMatchObject({
+          status,
+          body:
+            name === "interceptors" ? '{"checked":{"ok":true}}' : '{"ok":true}',
+        });
+        expect(ran).toEqual(["handler"]);
+      },
+    );
+  });
+
+  it("is awaited from a listener, and its error logged", async () => {
+    const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+    const emitter = new EventEmitter("production");
+    const run = () => make(NativePromise.reject(new Error("no mail")));
+    emitter.subscribe(Saved, { name: "mail", priority: 0, run });
+    await emitter.emit(new Saved());
+    expect(logged.mock.calls.join()).toContain("The listener mail failed");
+    logged.mockRestore();
+  });
+
+  it("is refused by defineEnv(), whatever comes of it", async () => {
+    for (const outcome of ["gives", "fails"])
+      expect(() => defineEnv(schema, { as: outcome })).toThrow(
+        "got no result from its schema",
+      );
+    await new NativePromise((done) => setImmediate(done));
+  });
+
+  it("is kept by waitUntil()", async () => {
+    const logged = jest.spyOn(console, "error").mockImplementation(() => {});
+    const app = createApp(routes, {
+      authenticate,
+      middleware: [
+        (request, ctx) => {
+          ctx.waitUntil(as(outcomeOf(request), 1, 1));
+        },
+      ],
+    });
+    const server = await serve(app, { port: 0, studio: false });
+    try {
+      const { port } = server.address() as AddressInfo;
+      for (const ask of [overHandler(app), overServer(port)]) {
+        logged.mockClear();
+        expect((await ask("/none?as=gives")).status).toBe(404);
+        expect(logged).not.toHaveBeenCalled();
+        expect((await ask("/none?as=fails")).status).toBe(404);
+        await new NativePromise((done) => setImmediate(done));
+        expect(logged.mock.calls.join()).toContain(
+          "A waitUntil() promise failed",
+        );
+      }
+    } finally {
+      await new NativePromise((done) => server.close(done));
+      logged.mockRestore();
+    }
   });
 });

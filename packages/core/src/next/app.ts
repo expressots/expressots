@@ -62,6 +62,7 @@ import {
   provideScopes,
 } from "./registry.js";
 import {
+  afterAwait,
   take,
   validationResponse,
   type FieldError,
@@ -293,7 +294,7 @@ class RouteInput {
   declare query: unknown;
   body: unknown = undefined;
   principal: Principal | undefined = undefined;
-  [HEADERS]: Record<string, string> | undefined = undefined;
+  [HEADERS]: [Record<string, string>] | undefined = undefined;
   [COOKIES]: Record<string, string> | undefined = undefined;
   constructor(request: Request, env: unknown, params: unknown, query: unknown) {
     this.request = request;
@@ -301,12 +302,12 @@ class RouteInput {
     this.params = params;
     this.query = query;
   }
-  // `??=`: a schema may have given `false`, `0` or `""`, and that counts.
+  // In an array: what a schema gave counts, `undefined` too.
   get headers(): Record<string, string> {
-    return (this[HEADERS] ??= headersOf(this.request));
+    return (this[HEADERS] ??= [headersOf(this.request)])[0];
   }
   set headers(value: Record<string, string>) {
-    this[HEADERS] = value;
+    this[HEADERS] = [value];
   }
   get cookies(): Record<string, string> {
     return (this[COOKIES] ??= cookiesOf(this.request.headers.get("cookie")));
@@ -785,10 +786,11 @@ export function createApp<Env = unknown>(
               ? Promise.resolve().then(() =>
                   route.call(instance, input as unknown as Input),
                 )
-              : Promise.resolve(
+              : afterAwait(
                   interceptors[index].intercept(context, () =>
                     heldPromise(next(index + 1)),
                   ),
+                  (answer) => answer,
                 );
           result = next(0);
         }
@@ -801,7 +803,7 @@ export function createApp<Env = unknown>(
         // Each part is checked only where the route has a schema for it,
         // and with no promise where the schema answers at once.
         const errors: Array<FieldError> = [];
-        const pending: Array<Promise<void>> = [];
+        const pending: Array<Promise<unknown>> = [];
         const finish = (): unknown =>
           pending.length > 0
             ? Promise.all(pending.splice(0)).then(finish)
@@ -845,7 +847,7 @@ export function createApp<Env = unknown>(
           const verdict = guards[index].check(context);
           if (verdict === true) continue;
           return verdict
-            ? Promise.resolve(verdict).then((allowed) =>
+            ? afterAwait(verdict, (allowed) =>
                 allowed === true
                   ? afterGuards(ctx, input, context, index + 1)
                   : refusal(context, ctx.url.pathname, scheme),
@@ -860,9 +862,7 @@ export function createApp<Env = unknown>(
         identity: unknown,
       ): unknown => {
         if (isPending(identity))
-          return Promise.resolve(identity).then((found) =>
-            identify(ctx, input, found),
-          );
+          return afterAwait(identity, (found) => identify(ctx, input, found));
         // Only an object says who is calling: `true` or a string is no caller.
         let principal: Principal | undefined;
         if (identity && typeof identity === "object") {

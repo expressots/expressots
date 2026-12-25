@@ -259,7 +259,8 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
  * Whether a value has to be awaited. Told by its `then`, not by class: a
  * library may have promises of its own, or have replaced the global `Promise`.
  * Such a value may have no `catch`, and its `then` may return nothing: `await`
- * it, or give it to `Promise.resolve()`, before anything else.
+ * it before anything else. `Promise.resolve()` gives a native promise back as
+ * it is, with the `then` of its own.
  * @internal
  */
 export const isPending = (value: unknown): value is Promise<unknown> =>

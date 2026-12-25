@@ -583,9 +583,15 @@ async function listen<TEnv>(
   const pending = new Set<Promise<unknown>>();
   const context = {
     waitUntil(promise: Promise<unknown>): void {
-      const work = promise
-        .catch((error) => log(environment, "error", "A waitUntil() promise failed", { error }))
-        .finally(() => pending.delete(work));
+      // `await`: the promise may have a `then` of its own, and no `catch`.
+      const ended = async (): Promise<void> => {
+        try {
+          await promise;
+        } catch (error) {
+          log(environment, "error", "A waitUntil() promise failed", { error });
+        }
+      };
+      const work = ended().finally(() => pending.delete(work));
       pending.add(work);
     },
   };

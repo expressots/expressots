@@ -20,6 +20,16 @@ export interface FieldError {
 }
 
 /**
+ * Use what a promise of the application gives, once it is there. `await`, and
+ * not `Promise.resolve(value).then()`: a native promise can have a `then` of
+ * its own, which may return nothing, and `await` does not call it.
+ */
+export const afterAwait = async <T>(
+  value: T,
+  use: (found: Awaited<T>) => unknown,
+): Promise<unknown> => use(await value);
+
+/**
  * Take what a schema gave for one part of a handler's input: put its output
  * in the part's place, or add to the errors. At once when the schema is synchronous (zod is), so
  * the common case adds no promise to the request; `pending` gets the rest.
@@ -29,13 +39,13 @@ export function take(
   input: Record<Part, unknown>,
   part: Part,
   errors: Array<FieldError>,
-  pending: Array<Promise<void>>,
+  pending: Array<Promise<unknown>>,
 ): void {
   if (isPending(result))
     // Held: the body is read before anybody awaits it.
     pending.push(
       heldPromise(
-        Promise.resolve(result).then((found) =>
+        afterAwait(result, (found) =>
           take(found, input, part, errors, pending),
         ),
       ),
