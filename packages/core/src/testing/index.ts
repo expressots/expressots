@@ -25,7 +25,10 @@
  *   let testApp: TestAppResult;
  *
  *   beforeAll(async () => {
- *     testApp = await createTestApp(App, { autoCleanup: false });
+ *     testApp = await createTestApp(App, {
+ *       autoCleanup: false,
+ *       shutdown: true,
+ *     });
  *   });
  *   afterAll(() => testApp.cleanup());
  *
