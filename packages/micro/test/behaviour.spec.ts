@@ -527,6 +527,24 @@ describe("micro requests", () => {
     expect((await response.json()).detail).toBe("The request body is not valid JSON.");
   });
 
+  it.each([
+    ["has no part", "multipart/form-data; boundary=x", "not a form"],
+    ["ends inside a part", "multipart/form-data; boundary=x", "--x\r\nContent-Disposition: form-d"],
+    ["names no boundary", "multipart/form-data", "--x--"],
+  ])("answers with 400 a multipart body that %s", async (what, type, body) => {
+    const app = micro().post("/form", async (request, ctx) => ctx.body());
+    const response = await call(app, "/form", {
+      method: "POST",
+      headers: { "content-type": type },
+      body,
+    });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("content-type")).toBe("application/problem+json");
+    expect((await response.json()).detail).toBe(
+      "The request body is not valid multipart/form-data.",
+    );
+  });
+
   it("gives a Worker's env and execution context to handlers", async () => {
     const waited: Array<Promise<unknown>> = [];
     const app = micro<{ GREETING: string }>().get("/greet", (request, ctx) => {

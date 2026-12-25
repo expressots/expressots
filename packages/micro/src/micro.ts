@@ -441,8 +441,12 @@ async function readBody(
       : await readBytes(request.body as ReadableStream<Uint8Array>, limit);
     if (!(ctx[BODY_SIZE] = bytes.byteLength)) return undefined;
     if (type === "multipart/form-data") {
-      const headers = { "content-type": contentType };
-      return fieldsOf(await new Response(bytes, { headers }).formData());
+      try {
+        const headers = { "content-type": contentType };
+        return fieldsOf(await new Response(bytes, { headers }).formData());
+      } catch {
+        throw new HttpError(400, "The request body is not valid multipart/form-data.");
+      }
     }
     if (!textual) return bytes;
     // Text is decoded from the bytes: workerd warns that `text()` on a form
