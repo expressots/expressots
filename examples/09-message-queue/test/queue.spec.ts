@@ -19,6 +19,7 @@ describe("Message queue", () => {
             // Empty: in memory, also when the shell sets REDIS_URL.
             env: { NODE_ENV: "test", REDIS_URL: "" },
             autoCleanup: false,
+            shutdown: true,
         });
     });
 
