@@ -50,6 +50,7 @@ Without a `.env` file, as in a container, `bootstrap(App, { envFileConfig: { req
 - Node.js 20.19.0 or newer.
 - Ships dual builds: ESM (`import`) and CommonJS (`require`), selected automatically via conditional exports.
 - Subpath entry points: `@expressots/core/testing`, `@expressots/core/di`, `@expressots/core/render`, `@expressots/core/path-resolver`.
+- The v4 API comes from `@expressots/compat`, which is installed with this package. Keep importing it from `@expressots/core`.
 - Validation is bring-your-own: `zod`, `yup`, and `class-validator` are optional peer dependencies. Install only the one you use; the matching adapter is detected at runtime.
 
 ## Testing Utilities
