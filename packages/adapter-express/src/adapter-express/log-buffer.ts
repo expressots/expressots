@@ -68,8 +68,8 @@ export function startLogBuffering(): void {
   if (buffering) return;
 
   // Store original streams
-  originalStdoutWrite = process.stdout.write.bind(process.stdout);
-  originalStderrWrite = process.stderr.write.bind(process.stderr);
+  const stdoutWrite = (originalStdoutWrite = process.stdout.write.bind(process.stdout));
+  const stderrWrite = (originalStderrWrite = process.stderr.write.bind(process.stderr));
 
   // Create wrapper functions that use fs.writeSync directly (always works
   // in both CJS and ESM scope - hence the static `node:fs` import above).
@@ -80,29 +80,30 @@ export function startLogBuffering(): void {
       fs.writeSync(useStderr ? 2 : 1, formatArgs(args));
     };
 
-  originalGlobalConsole = {
+  const originalConsole: ConsoleMethods = (originalGlobalConsole = {
     log: createOriginalConsoleMethod(false),
     info: createOriginalConsoleMethod(false),
     warn: createOriginalConsoleMethod(true),
     error: createOriginalConsoleMethod(true),
     debug: createOriginalConsoleMethod(false),
-  };
+  });
 
   logBuffer = [];
   buffering = true;
   // First, so that what other exit handlers print comes after it.
   process.prependOnceListener("exit", releaseBuffer);
 
+  // Somebody may save one of the functions below and put it back after the
+  // output was let go. It then prints with the original of its own start:
+  // `console` and the streams could lead back to the function itself.
+
   // Create buffering functions for console methods
   const bufferConsoleMethod =
     (method: keyof ConsoleMethods) =>
     (...args: Array<unknown>): void => {
-      if (endsAtNextOutput) {
-        releaseBuffer();
-        console[method](...args);
-      } else {
-        logBuffer.push(formatArgs(args));
-      }
+      if (endsAtNextOutput) releaseBuffer();
+      if (buffering) logBuffer.push(formatArgs(args));
+      else originalConsole[method](...args);
     };
 
   // Override console methods directly (not replacing the console object)
@@ -115,12 +116,10 @@ export function startLogBuffering(): void {
 
   // Also override process.stdout.write for direct writes (like our Logger)
   const bufferWrite =
-    (stream: NodeJS.WriteStream) =>
+    (original: typeof process.stdout.write) =>
     (chunk: string | Uint8Array, ...rest: Array<unknown>): boolean => {
-      if (endsAtNextOutput) {
-        releaseBuffer();
-        return (stream.write as (...args: Array<unknown>) => boolean)(chunk, ...rest);
-      }
+      if (endsAtNextOutput) releaseBuffer();
+      if (!buffering) return (original as (...args: Array<unknown>) => boolean)(chunk, ...rest);
       logBuffer.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString());
       // Code that ends the process once its line is written waits for this.
       const written = rest.find((arg) => typeof arg === "function");
@@ -129,8 +128,8 @@ export function startLogBuffering(): void {
     };
 
   // Use direct assignment for overriding
-  (process.stdout as unknown as { write: unknown }).write = bufferWrite(process.stdout);
-  (process.stderr as unknown as { write: unknown }).write = bufferWrite(process.stderr);
+  (process.stdout as unknown as { write: unknown }).write = bufferWrite(stdoutWrite);
+  (process.stderr as unknown as { write: unknown }).write = bufferWrite(stderrWrite);
 }
 
 /**
@@ -161,6 +160,7 @@ export function stopBuffering(): void {
   }
 
   buffering = false;
+  endsAtNextOutput = false;
   process.off("exit", releaseBuffer);
 }
 

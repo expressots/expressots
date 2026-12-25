@@ -319,6 +319,35 @@ describe("an application that goes on after a failed start", () => {
       `held one\nheld two\nheld three\ncaught: ${REASON}\nexit handlers: 0\n`,
     );
   });
+
+  it("prints with functions that were saved during the start and put back", async () => {
+    const result = await run(
+      application(
+        {
+          app: `globalConfiguration() {
+            saved = { log: console.log, error: console.error, write: process.stdout.write };
+            console.log("held");
+            stop();
+          }`,
+        },
+        `bootstrap(App, { port: 0 }).catch(async (e) => {
+           console.log = saved.log;
+           console.error = saved.error;
+           process.stdout.write = saved.write;
+           console.log("log");
+           process.stdout.write("write\\n");
+           console.error("caller:", e.message);
+           await bootstrap(class extends Base {}, { port: 0 });
+           process.stdout.write("started\\n");
+           process.exit(3);
+         });
+         var saved: any;`,
+      ),
+    );
+    expect(result.stderr).toMatch(/^.*Bootstrap failed: .*\ncaller: .*\n$/);
+    expect(result.stdout).toMatch(/^held\n[^]*log\nwrite\nheld one\n[^]*started\n$/);
+    expect(result.status).toBe(3);
+  });
 });
 
 describe("with a core or an adapter from before this", () => {
