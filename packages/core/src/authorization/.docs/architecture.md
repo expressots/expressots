@@ -89,7 +89,7 @@ graph TD
 **Key Design**:
 
 - By default `GuardExecutor` keeps the results with the request itself, and they go when it does. It does not call `GuardCache`, nor a class that extends it
-- An `IGuardCache` of the application is asked with a scope that is new for each request. Nothing calls its `clearScope()`, so it must let its entries expire
+- An `IGuardCache` of the application is asked with a scope that is one request's alone, an opaque string. `GuardExecutor` calls its `clearScope()` with it once, when the response of that request closes
 - Per-guard cache keys
 - Only allowed results are cached
 
@@ -179,7 +179,7 @@ ResourceOwnerGuard
 
 ### Cache Scope
 
-- **Request-scoped**: A result counts for one request. An `IGuardCache` of the application must let its entries expire
+- **Request-scoped**: A result counts for one request. An `IGuardCache` of the application is told with `clearScope()` when its response closes
 - **Per-guard**: Each guard has its own cache key
 - **Allow-only**: Only allowed results are cached (security)
 

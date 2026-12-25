@@ -66,11 +66,12 @@
     "lint:fix": "eslint \"src/**/*.ts\" --fix"
   },
   "dependencies": {
-    "@expressots/core": "4.6.0"
+    "@expressots/core": "4.6.1"
   },
   "devDependencies": {
     "@commitlint/cli": "19.5.0",
     "@commitlint/config-conventional": "19.5.0",
+    "@commitlint/types": "19.5.0",
     "@eslint/js": "9.39.2",
     "@release-it/conventional-changelog": "^11.0.0",
     "@types/express": "^5.0.0",

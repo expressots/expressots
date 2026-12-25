@@ -64,11 +64,17 @@ export interface PerformanceInterceptorOptions {
 
   /**
    * Not used: a slow call is always logged as a warning.
+   *
+   * @deprecated Has no effect. `slowThreshold` says which calls are slow, and
+   * `slowThreshold: Infinity` logs none of them. Will be removed in 5.0.
    */
   logSlowCalls?: boolean;
 
   /**
    * Not used: only slow calls are logged.
+   *
+   * @deprecated Has no effect. To log every call of a route, name
+   * `LoggingInterceptor` on it. Will be removed in 5.0.
    */
   logAllCalls?: boolean;
 }
@@ -83,8 +89,21 @@ export interface PerformanceInterceptorOptions {
  * @summary Quick Start
  * Inject PerformanceInterceptorService to access performance metrics.
  *
+ * It needs `setupInterceptorsForExpress()`, or a singleton binding of your own.
+ * Without either, each class gets a new, empty service, and `getMetrics()`
+ * answers `{}`.
+ *
  * @example
  * ```typescript
+ * @controller("/users")
+ * export class UserController {
+ *   @UseInterceptors(PerformanceInterceptor)
+ *   @Get("/:id")
+ *   getUser(@param("id") id: string) {
+ *     return { id };
+ *   }
+ * }
+ *
  * @controller("/admin")
  * export class AdminController {
  *   constructor(private perfService: PerformanceInterceptorService) {}
@@ -97,6 +116,17 @@ export interface PerformanceInterceptorOptions {
  *   @Get("/slow-endpoints")
  *   getSlowEndpoints() {
  *     return this.perfService.getSlowEndpoints();
+ *   }
+ * }
+ *
+ * export class App extends AppExpress {
+ *   private config = this.configContainer([
+ *     CreateModule([UserController, AdminController]),
+ *   ]);
+ *
+ *   async configureServices() {
+ *     // One service for the interceptor and the controller.
+ *     setupInterceptorsForExpress(this.config.Container);
  *   }
  * }
  * ```
@@ -296,10 +326,21 @@ function routeKey(
  * @example
  * ```typescript
  * // Access metrics
- * const perfService = container.get(PerformanceInterceptorService);
- * const metrics = perfService.getMetrics();
- * console.log(metrics["GET /users/:id"]); // all calls of the route
- * // { avgTime: 123, maxTime: 456, minTime: 45, callCount: 100, slowCalls: 5 }
+ * export class App extends AppExpress {
+ *   private config = this.configContainer([CreateModule([UserController])]);
+ *
+ *   async configureServices() {
+ *     // Without this call the service below is a new one, and has no metrics.
+ *     setupInterceptorsForExpress(this.config.Container);
+ *   }
+ *
+ *   async serverShutdown() {
+ *     const perfService = this.config.Container.get(PerformanceInterceptorService);
+ *     const metrics = perfService.getMetrics();
+ *     console.log(metrics["GET /users/:id"]); // all calls of the route
+ *     // { avgTime: 123, maxTime: 456, minTime: 45, callCount: 100, slowCalls: 5, … }
+ *   }
+ * }
  * ```
  *
  * @public API

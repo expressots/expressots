@@ -7,9 +7,12 @@ import {
 import { Job, Queue, Worker } from "bullmq";
 import IORedis from "ioredis";
 import { randomUUID } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { EmailJobPayload, EnqueuedJob, ProcessedJob } from "./queue.types";
 
 const EMAIL_QUEUE = "email";
+// Below the 5 seconds that the application gives its providers to shut down.
+const JOB_FINISH_LIMIT_MS = 4000;
 
 @provideSingleton(QueueProvider)
 export class QueueProvider implements IBootstrap, IShutdown {
@@ -45,15 +48,19 @@ export class QueueProvider implements IBootstrap, IShutdown {
         }
 
         try {
+            // One attempt, with a limit on the reply. BullMQ's connection can
+            // have neither: its commands block, and wait for Redis to return.
+            const check = new IORedis(redisUrl, {
+                lazyConnect: true,
+                commandTimeout: 2000,
+                retryStrategy: () => null,
+            });
+            await check.connect();
+            check.disconnect();
+
             this.redisConnection = new IORedis(redisUrl, {
                 maxRetriesPerRequest: null,
-                lazyConnect: true,
             });
-
-            // Fails at the first refusal. A command would wait for Redis for
-            // ever, because BullMQ needs maxRetriesPerRequest: null.
-            await this.redisConnection.connect();
-
             this.emailQueue = new Queue(EMAIL_QUEUE, {
                 connection: this.redisConnection,
             });
@@ -66,8 +73,10 @@ export class QueueProvider implements IBootstrap, IShutdown {
                         job.data,
                     );
                 },
-                { connection: this.redisConnection.duplicate() },
+                // The worker opens and closes a second connection by itself.
+                { connection: this.redisConnection },
             );
+            await this.emailWorker.waitUntilReady();
 
             this.useRedis = true;
             this.logger.info("BullMQ email queue connected via REDIS_URL");
@@ -75,8 +84,7 @@ export class QueueProvider implements IBootstrap, IShutdown {
             this.logger.warn(
                 `Redis unavailable (${error instanceof Error ? error.message : String(error)}); using in-memory queue fallback`,
             );
-            this.redisConnection?.disconnect();
-            this.redisConnection = null;
+            await this.disposeRedis();
             this.useRedis = false;
         }
     }
@@ -128,9 +136,15 @@ export class QueueProvider implements IBootstrap, IShutdown {
     }
 
     private async disposeRedis(): Promise<void> {
-        await this.emailWorker?.close();
+        // pause() lets the running job finish, but never ends if Redis is gone.
+        // Not close(): a close(true) after it would only wait for the first.
+        await Promise.race([
+            this.emailWorker?.pause().catch(() => undefined),
+            sleep(JOB_FINISH_LIMIT_MS, undefined, { ref: false }),
+        ]);
+        await this.emailWorker?.close(true);
         await this.emailQueue?.close();
-        await this.redisConnection?.quit();
+        this.redisConnection?.disconnect();
 
         this.emailWorker = null;
         this.emailQueue = null;

@@ -17,6 +17,8 @@ import {
   NotFoundError,
   InterceptorExecutor,
   InterceptorRegistry,
+  warnOfInterceptors,
+  warnOfSkippedInterceptors,
   INTERCEPTOR_METADATA_KEY,
   FrameworkError,
   Logger,
@@ -25,6 +27,7 @@ import {
   getErrorHints,
   getDefaultSuggestionsConfig,
   formatSuggestions,
+  isCheckRun,
   setProblemJson,
 } from "@expressots/core";
 import type { SuggestionsConfig } from "@expressots/core";
@@ -67,7 +70,7 @@ import type {
   Principal,
   RoutingConfig,
 } from "./interfaces.js";
-import type { OutgoingHttpHeaders } from "node:http";
+import type { OutgoingHttpHeaders, Server } from "node:http";
 import { getRenderMetadata } from "./decorators.js";
 import {
   isConditionalMiddleware,
@@ -177,8 +180,72 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
+/** What `getRequestListener()` puts on the app once the application started. */
+const STOP = Symbol.for("expressots.micro.stop");
+
+/** How long the check for the interceptors waits for the end of the start. */
+const START_LIMIT = 10_000;
+
+/**
+ * Call `report` once, at the end of the start, when `postServerInitialization()` and
+ * the providers' `bootstrap()` have bound what they bind. This class ends its
+ * work before that and is not told, so it goes by what the application does
+ * with the Express app last: `listen()`'s callback, or `STOP` where there is
+ * no port. A check run ends before either, so there it is called at once. A
+ * hook that never ends must not hide what is wrong: after `START_LIMIT` it is
+ * called with `isStarting`.
+ */
+function atEndOfStart(app: Application, report: (isStarting: boolean) => void): void {
+  if (isCheckRun()) return report(false);
+  const { listen } = app;
+  let isReported = false;
+  const reportOnce = (isStarting: boolean): void => {
+    clearTimeout(limit);
+    if (isReported) return;
+    isReported = true;
+    report(isStarting);
+  };
+  const limit = setTimeout(reportOnce, START_LIMIT, true).unref();
+
+  Object.defineProperty(app, STOP, {
+    configurable: true,
+    enumerable: false,
+    get: () => undefined,
+    set: (value: unknown) => {
+      app.listen = listen;
+      Object.defineProperty(app, STOP, {
+        value,
+        configurable: true,
+        enumerable: true,
+        writable: true,
+      });
+      reportOnce(false);
+    },
+  });
+  app.listen = ((...args: Array<unknown>) => {
+    app.listen = listen;
+    delete (app as { [STOP]?: unknown })[STOP];
+    const started = args[args.length - 1];
+    if (typeof started !== "function") {
+      reportOnce(false);
+    } else {
+      args[args.length - 1] = async (...given: Array<unknown>): Promise<void> => {
+        // From here: the hooks begin now.
+        if (!isReported) limit.refresh();
+        await started(...given);
+        reportOnce(false);
+      };
+    }
+    const server = (listen as (...args: Array<unknown>) => Server).apply(app, args);
+    server.once("close", () => clearTimeout(limit));
+    return server;
+  }) as Application["listen"];
+}
+
 export class InversifyExpressServer {
   private _router: Router;
+  /** The full path of each route of the controllers, once built. */
+  readonly routes: Array<string> = [];
   private _container: interfaces.Container;
   private _app: Application;
   private _configFn!: ConfigFunction;
@@ -502,6 +569,8 @@ export class InversifyExpressServer {
 
     const controllers = getControllersFromContainer(this._container, this._forceControllers);
     const guardedRoutes: Array<string> = [];
+    const interceptedRoutes = new Map<string, Array<unknown>>();
+    const skippedBy: Array<unknown> = [];
 
     controllers.forEach((controller: BaseController) => {
       const controllerMetadata = getControllerMetadata(controller.constructor);
@@ -542,6 +611,7 @@ export class InversifyExpressServer {
               handler,
               controller.constructor as NewableFunction,
               metadata.key,
+              skippedBy,
             );
           }
 
@@ -554,16 +624,17 @@ export class InversifyExpressServer {
           // Properly join paths to avoid issues like "/api" + "users" = "/apiusers"
           const routePath = joinRoutePaths(versionPrefix, controllerMetadata.path, metadata.path);
           const fullPath = joinRoutePaths(this._routingConfig.rootPath, routePath);
+          this.routes.push(fullPath);
 
           const controllerClass = controller.constructor as NewableFunction;
+          const route = `${metadata.method.toUpperCase()} ${fullPath} (${controllerClass.name}.${metadata.key})`;
           if (
             getControllerGuards(controllerClass).length > 0 ||
             getMethodGuards(controllerClass, metadata.key).length > 0
           ) {
-            guardedRoutes.push(
-              `${metadata.method.toUpperCase()} ${fullPath} (${controllerClass.name}.${metadata.key})`,
-            );
+            guardedRoutes.push(route);
           }
+          if (interceptors.length > 0) interceptedRoutes.set(route, interceptors);
 
           // Register route for suggestions system (synchronous approach)
           try {
@@ -590,8 +661,25 @@ export class InversifyExpressServer {
     });
 
     this.refuseUnguardedRoutes(guardedRoutes);
+    // What runs the interceptors is one object: no route has it, or all.
+    const [firstRoute] = interceptedRoutes.keys();
+    if (skippedBy.length > 0) warnOfSkippedInterceptors(skippedBy[0], firstRoute);
+    else if (firstRoute && this.isInterceptorSystemReady()) {
+      atEndOfStart(this._app, (isStarting) => {
+        try {
+          warnOfInterceptors(this._container, interceptedRoutes, isStarting);
+        } catch {
+          // It only informs: whatever fails in it, the application starts.
+        }
+      });
+    }
 
     this._app.use(this._routingConfig.rootPath, this._router);
+  }
+
+  /** The router that has the controllers' routes, once built. */
+  get router(): Router {
+    return this._router;
   }
 
   /**
@@ -725,13 +813,15 @@ export class InversifyExpressServer {
   }
 
   /**
-   * Wrap a handler with interceptor middleware
+   * Wrap a handler with interceptor middleware. The error that prevents it
+   * is added to `skippedBy`.
    * @private
    */
   private wrapWithInterceptors(
     handler: express.RequestHandler,
     controllerClass: NewableFunction,
     methodName: string,
+    skippedBy: Array<unknown>,
   ): express.RequestHandler {
     try {
       const interceptorMiddleware = createInterceptorMiddleware(
@@ -742,8 +832,9 @@ export class InversifyExpressServer {
       );
 
       return interceptorMiddleware as express.RequestHandler;
-    } catch {
+    } catch (error) {
       // Fall back to original handler if interceptor wrapping fails
+      skippedBy.push(error);
       return handler;
     }
   }

@@ -78,7 +78,7 @@ export interface CheckResult {
   durationMs?: number;
   /**
    * The run's warnings that have a code: development warnings, and those
-   * logged in every environment (EXP4010 to EXP4013). They do not fail it.
+   * logged in every environment (EXP4010 to EXP4014, EXP4017). They do not fail it.
    */
   warnings?: Array<PrintedDevWarning>;
   /** The routes registered, in that order, where `EXPRESSOTS_CHECK_ROUTES` is `1`. */

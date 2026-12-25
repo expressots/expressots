@@ -1,5 +1,214 @@
 # @expressots/cli
 
+## 4.6.1
+
+### Patch Changes
+
+- 84f0d34: `expressots check`, `inspect` and `upgrade` tell the truth about a project that is on v4 and v5, and about one they cannot read.
+
+    - `check` covers both halves in one run, also with `--json`: `ok` is both, `v4` has the outcome of v4's half, and `error.half` says where a failure is. It exits with 1 if either fails. Before, it checked v5's half alone and passed when v4's was broken.
+    - `check` of a v4 project uses the `tsx` of the project, so a globally installed `expressots` works where `PATH` has none.
+    - `inspect` lists the routes still on v4 too, in the JSON as `v4.routes`, and names the v5 route that answers instead where there is one (`answeredBy`).
+    - `upgrade` no longer says "Every module is on v5 already" when it found no module: it says where it looked. For `expressots.config.ts`, `package.json` and `tsconfig.json` that do not parse it names the line. It exits with 2.
+    - A check run of `@expressots/core` reports the routes the application registered, as `served`, when `EXPRESSOTS_CHECK_ROUTES` is `1`: `inspect` sets it.
+
+- 9fe08c3: `test:coverage` works in a new Cloudflare project. The script stopped with "Cannot find dependency '@vitest/coverage-v8'", because the project did not declare a coverage package. It now declares `@vitest/coverage-istanbul`, in the version of its `vitest`, and `vitest.config.mts` selects it and reports every file in `src/`. V8 coverage does not work inside workerd: it stops with `No such module "node:inspector/promises"`.
+
+    In a project you already have, install `@vitest/coverage-istanbul` as a development dependency, in the version of `vitest`, and add this to the object in `vitest.config.mts`:
+
+    ```ts
+    test: {
+        coverage: { provider: "istanbul", include: ["src/**/*.ts"] },
+    },
+    ```
+
+- 6a92115: The Compose file of `expressots containerize` asks for the database password, and in production and staging only the application reaches the database and Redis.
+
+    - Set `POSTGRES_PASSWORD` in the shell or in `.env`: `docker compose up` stops without it. `DATABASE_URL` is made from it, so use letters and digits only, as `openssl rand -hex 24` prints.
+    - Development starts with nothing set. The ports of the database, Redis and the debugger are on `127.0.0.1`, for tools on the same machine.
+    - The Kubernetes secrets of `expressots migrate` have empty values to fill in.
+
+    A file that was generated earlier stays as it is until the command runs again with `--force`; without it, `containerize` names the lines to change. PostgreSQL keeps the password that its volume was first started with, so after `--force` give it the new one, or the application cannot connect:
+
+    ```bash
+    docker compose up -d db
+    docker compose exec db psql -U postgres -c "ALTER USER postgres PASSWORD 'the new one'"
+    ```
+
+- 6a92115: The Compose file of `expressots containerize` lists the variables that the application needs, as `ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN}`, so `docker compose up` names the missing one and stops. A v5 preview project got none of them, and its container restarted without end.
+
+    - The names come from the schema of `defineEnv()` in a v5 preview project, and from `envFileConfig.required` of `bootstrap()` in a v4 one. The source is read and never run. A field with a default, or an optional one, is left out.
+    - No value of a `.env` file and no default is written. A variable that the file's own `env_file` or database service has is not asked for again.
+    - What the source does not say, such as a schema that a function makes, is left out, and the command names it.
+    - The names are no longer read from comments, and `DATABASE_URL` is also asked for when the project has no database service.
+
+    A Compose file that was generated earlier stays as it is until the command runs again with `--force`.
+
+- 9444699: The files of `expressots containerize` work together, and its presets do what their names say.
+
+    - With `staging`, the Compose file and the pipelines build `Dockerfile.staging`, the one that is written. They named `Dockerfile`, which was not there.
+    - The presets `minimal`, `secure`, `fast-startup` and `multi-arch` wrote the standard Dockerfile. Now `minimal` leaves out npm, type declarations and source maps; `secure` has no npm and files the app cannot change, and Compose and Kubernetes give it a read-only filesystem without capabilities; `fast-startup` has the dependencies compiled in the image, with Node 22 or later; `multi-arch` builds for ARM64 and x86_64 with `docker buildx`, and in the GitHub pipeline.
+    - `--include-security-scans=false` leaves the scans out of every pipeline. On GitHub it had no effect with the default strategy. `--ci-strategy basic` has none either, as with `cicd`.
+
+- 9444699: The `docker-setup.js` of a project with local packages (`file:`) works in an ES module project, and with a package that is a folder. It failed in both.
+
+    - A folder is packed with `npm pack`, with its built files also where git ignores them, and without `node_modules` and `.env` files.
+    - `expressots dev -c -b` runs it before every build, so a changed local package is in the image. It ran only once.
+    - `docker-compose.development.yml` no longer has a volume for `/app/node_modules`. Compose kept it for the new container, so a rebuild still ran the old packages. A project that has the line keeps it: remove `- /app/node_modules` from it.
+    - The Dockerfile copies all of `.docker-deps`, so it stays right when a package gets another version.
+
+    A project that has the script already keeps it: delete `docker-setup.js` and the Dockerfile, then run `expressots containerize` to get the new ones.
+
+- 078ed6c: The end-to-end jobs of `expressots cicd` and `expressots containerize --include-ci` run in the projects that they are written for. They ran the scripts `start` and `test:e2e`, which no project of `expressots new` has.
+
+    - A project without a `test:e2e` script gets no such job, and the command says how to get it.
+    - The application starts as `expressots migrate` starts it: with the `start` script, or `node` and the compiled entry point.
+    - The job asks the health route until the application answers, for a minute at most, instead of waiting ten seconds. What the application wrote is shown at the end.
+    - The variables that the application requires come from the secrets of the platform. The job names one that has no value, and the command lists them.
+    - GitLab's PostgreSQL has the password that it does not start without, and is there only when the project uses PostgreSQL.
+    - The GitHub pipeline of `containerize` tests the image that it just pushed. It ran a Compose file that nothing wrote, and passed when the tests failed.
+
+    The test jobs fit the v5 starter, whose `npm test` runs `expressots check` first. The check needs the variables that the application requires, so the jobs stopped with EXP4008.
+
+    - When the `test` script runs `expressots check`, the step that runs the tests takes those variables from the secrets of the platform, and names one that has no value. The pipelines of other projects stay as they are.
+    - Both commands list the variables. Make values for tests, not those of production: a test job runs the code of every branch.
+    - A pull request from a fork gets no secrets, so its test job fails; the message says why.
+
+    `expressots llms` says for a v5 project that `npm test` checks the wiring first. The README of `expressots new --target cloudflare` says that a string is answered as text, not as HTML.
+
+    CircleCI's jobs ask for the `default` version of Docker, in place of 20.10.24, which CircleCI has deprecated.
+
+    The `railway.json` that `expressots migrate` makes from a Compose file names no start command: the image starts itself, and the `minimal` and `secure` images have no npm.
+
+    Files that were generated earlier stay as they are until the command runs again with `--force`.
+
+- 78165bd: `expressots g interceptor` writes an interceptor that logs method, path and time when the answer is sent, on routes with and without a guard. The opinionated one logs the status too. Its comment says that the route sends its own answer and that exception filters handle its errors. Interceptors you already have are not touched.
+- f5f1076: The health checks that `expressots containerize`, `migrate` and `profile optimize` write ask for the project's own health route. They asked for `/health`, and an application with a global prefix, as a new v4 or v5 preview project has, answers at `/api/health`: its container was marked unhealthy, or got no traffic.
+
+    - The route and the prefix are read from the source of v4, micro and v5 preview projects. Nothing of the project runs.
+    - When there is no health route, when it has guards, or when its prefix is worked out at run time, no path is asked: the check only sees whether the port is open. The command says so, and why.
+    - The image starts the `entryPoint` and `sourceRoot` of `expressots.config.ts`. The image of a micro project looked for `main.js` and stopped at once.
+
+    A file that exists is kept. To get the new check, run the command again with `--force`, or change the path by hand.
+
+- f5f1076: `expressots container-dev start -c` runs the `docker-setup.js` of a project with local packages as `dev -c` does: before the first build and with every `-b`. It never did, so its image had an old copy of them, or none.
+
+    - Both also run it when an image is missing, as after `docker image rm`. Compose builds then, with or without `-b`.
+    - `docker-setup.js` no longer packs what git ignores in a package's folder, such as logs and local keys. Built files stay when `main`, `exports`, `bin` or `types` of its `package.json` name one of them, and so does all that `files` lists. The script names what it left out.
+    - `expressots dev` finds `tsx` in the `node_modules` of the project or of its workspace. A globally installed CLI failed with `spawn tsx ENOENT`. When `tsx` is missing, the message has the command that installs it.
+
+    A project that has a `docker-setup.js` keeps it: delete it and run `expressots containerize` to get the new one.
+
+- 6a92115: The Railway and Render files of `expressots migrate` start the application with a command that the project has. They named `npm run start`, and no project of `expressots new` has a `start` script.
+
+    - The `web` process of a `Procfile` wins when the project moves from Heroku, then a `start` script of `package.json`. Without either, the command is `node` with the compiled entry point, which the `Dockerfile` starts too: `node dist/src/main.js` in a v4 project, `node dist/main.js` in a v5 preview one.
+    - The build command of `render.yaml` installs the development dependencies too. Render builds with `NODE_ENV=production`, where npm and Yarn 1 left out the compiler. Without a lockfile it is `npm install`, as `npm ci` fails there.
+    - The entry point is also right, in the `Dockerfile` too, when `outDir` or `rootDir` is in a tsconfig that `tsconfig.build.json` extends.
+
+    Files that were generated earlier stay as they are until the command runs again with `--force`.
+
+- 4f8a4b5: The images and pipelines of `expressots containerize` and `expressots cicd` use Node 24, and every platform scans the image that it pushed and deploys that same image.
+
+    - **Node version:** 24, also for `engines.node` such as `>=20.19.0`. A project that rules 24 out, with `20.x` or `>=20 <23`, keeps its own. `cicd --node-version` still wins.
+    - **Image:** no preset for production has npm, Yarn or Corepack in the final image, as the app starts with `node`. `docker run <image> npm run …` no longer works.
+    - **Scan** (GitLab, CircleCI, Jenkins, Bitbucket, and Azure with `containerize`, as on GitHub): the pipeline lists high and critical weaknesses of the pushed image, and stops before a deployment for a critical one that a newer version fixes. The npm of the base image is no longer left out.
+    - **Deployment:** Kubernetes and Cloud Run get the image that the run pushed. Railway, Fly.io, Render and Amazon ECS build or choose their own, and a comment in the file says so.
+    - **pnpm:** every platform installs it before its first use, and the image has the same one: the version that `packageManager` names, or one that reads the lockfile. The image took the latest, which stops for a dependency with a build script that nobody approved.
+    - **Node 25 and later:** the image installs pnpm with npm, as these versions have no Corepack. Yarn comes the same way, which Node 26 does not have.
+    - **Audit:** the job of GitLab's `security-focused` installs pnpm or bun first. It failed with `pnpm: not found`, and the pipeline went on. Yarn Classic runs `yarn audit`, as it knows no `yarn npm audit`.
+    - GitLab with the strategy `basic` has no stage without a job.
+    - A line of `.gitignore` that is no valid pattern, such as `foo[`, no longer stops `cicd` and `containerize`.
+
+    Files that were generated earlier stay as they are until the command runs again with `--force`. New ones use Node 24.
+
+- 6a92115: The GitLab, CircleCI and Bitbucket pipelines of `expressots cicd` and `containerize --include-ci` name the images of others by a version and its digest. Trivy and kubectl ran whatever `latest` was that day.
+
+    - kubectl runs in `alpine/kubectl:1.37.4`, for clusters of 1.36 to 1.38. `bitnami/kubectl` is published as `latest` alone now.
+    - Trivy runs in `aquasec/trivy:0.77.0`. The Bitbucket pipe `aquasecurity/trivy-pipe` is no longer published, so that step runs the image. The GitLab job of `containerize` starts it with a shell, without which it failed.
+    - CircleCI gets a tag that its image has: `cimg/node:20` was never published, and is `cimg/node:20.20` now.
+    - The Railway job for GitLab uses the project's Node version, no longer Node 20. `docker:latest` and `alpine:latest` are `docker:29` and `alpine:3`.
+
+    A pipeline that was generated earlier stays as it is until the command runs again with `--force`.
+
+- 17bc536: The pipelines of `expressots cicd` and `expressots containerize --include-ci` run the scripts that the project has, and a step that fails is seen.
+
+    - **Lint:** the job is written only when there is a `lint` script. A v5 project has none, so its pipeline stopped before the tests. The command says how to get the job.
+    - **Format** (`containerize`, GitHub): the step runs the project's script that checks the format, or `prettier --check` when Prettier is installed. It could not fail, and is left out when the project has neither.
+    - **Coverage:** the step runs `coverage`, `test:coverage` or `test:cov`, else the `test` script with `--coverage` when that ends in Jest or Vitest. It fails when the tests do, gets the variables that the tests need, and does not run the same tests twice. With pnpm it found no tests.
+    - **Image scan** (GitHub, and Azure with `cicd`): it reads the image that the run pushed, no longer `latest`, before a deployment. A critical weakness that a newer version fixes stops the pipeline; the npm of the base image, which the application does not run, is only listed, as are high ones.
+    - Dependency audits, scans and uploads of reports still do not stop the pipeline, and a comment in the file says so.
+    - Both commands say when there is no lockfile, or when `.gitignore` lists it.
+    - `containerize` says that the end-to-end job does not run for a pull request.
+
+    Files that were generated earlier stay as they are until the command runs again with `--force`.
+
+- 9444699: `expressots cicd init|generate` and `expressots migrate init|generate` keep the files that exist, as `containerize` does. Until now they replaced them: a `.github/workflows/ci.yml`, a `Jenkinsfile` or an edited `migrate.js` was lost.
+
+    - `--force` writes them again. The output lists what was created, replaced and kept.
+    - `migrate` says when a checklist or a `migrate.js` of an earlier migration was kept beside the files of another one. It exits with 1 when it cannot write.
+    - `containerize`, `cicd` and `migrate` no longer ask GitHub for templates. The address answered 404, so the built-in ones were used every time, after a wait. What a version writes now depends on that version alone.
+
+- f5f1076: The GitHub pipelines of `expressots cicd` and `containerize --include-ci` name each action by the commit of a released version, with the version beside it. Trivy, Snyk, flyctl and Dependency-Check ran whatever was on their main branch that day, with the secrets of the project. GitHub's own `actions/*` stay at a major version.
+
+    - `expressots cicd validate` finds the file that `containerize --include-ci` writes for GitHub, `cd-docker.yml`, and looks in `--output-dir` when it is given.
+
+    A pipeline that exists is kept: run the command again with `--force` to get the pinned one.
+
+- f5f1076: `expressots profile image` says that an image was not scanned when `trivy` is not installed or fails, and how to install it. It said "No vulnerabilities found".
+
+    - `--format json`, and `--output`, work for `profile image`. Its `scan` has either the `vulnerabilities`, or `scanned: false` and the reason.
+    - `profile container` and `report` say that their score is of the Dockerfile, and that no image was scanned. `report --format json` prints nothing but the JSON.
+
+- 9444699: `--include-security=false` and `--include-size=false` of `expressots profile` have an effect. Nothing read them. They leave those findings out, and out of the score; for an image, the `trivy` scan and the size.
+
+    No option is removed. The help names the actions that read `--severity`, `--format`, `--output` and the target, which is an image name: the path of a Dockerfile goes to `--dockerfile`.
+
+- 1cf413e: The README says that `expressots check` always lists the warnings `EXP4010` to `EXP4013`, also with `NODE_ENV=production` or `EXPRESSOTS_DEV_WARNINGS=off`.
+- 06fdff6: `expressots upgrade` stops at a v4 interceptor that would answer differently in v5, and names two more differences.
+
+    - v5 gives an interceptor the handler's errors, which v4 never did. A `catch` around `next.handle()` that does not throw the same error again on every path, or calls `next.handle()` again, is now blocked with `express-interceptor`; it was only `changed`. One that ends in `throw error` stays `changed`. Also blocked: a second `next.handle()`, a `throw` after it, a `finally` block that is left with `return` or `throw`, and a change to the value it gives.
+    - The priority in `@Interceptor({ priority })` counts only where v4 counts it, which is where the project calls `setupInterceptorsForExpress()`. A `priority` field of the class always counts. Where the code does not say whether the call runs, and the order depends on it, the finding gives both orders.
+    - `auth-provider` says that `authenticate()` returns `undefined` for every caller whom v4's `isAuthenticated()` answered no for, with and without an `Authenticator` in the project.
+
+    `expressots check` names `getRequestListener()` where `main.ts` calls it only under a condition that the check run does not meet. It asked for `bootstrap()` or `listen()`.
+
+- 025e6e2: `expressots upgrade` rewrites `isAuthenticated()` in a v4 guard. It stopped at each one with `no-v5-form`.
+
+    - `await context.principal.isAuthenticated()` becomes `context.principal !== undefined`, and a negated one `=== undefined`. A destructured `principal` and a call returned without `await` are read too.
+    - The guard stays blocked, with what to do, where v5 could let in another caller: v4's method asks more than whether there is a caller, `upgrade` does not find or cannot read it, its answer is not awaited, or the guard reads the principal before it asked.
+    - A handler or a service that asks it is treated as before.
+
+- 62f85f5: - With `opinionated: false`, `expressots g s user/create post` and `g c` write the route of the method: `@Post("/")` with a small `execute()`. The method was ignored and the class was empty. Without a method the class is empty, as before. Since the new controller answers one method, `g s user/create post` and `g s bill/create get` share `/create`.
+    - `expressots new` names the project before it installs. An install that failed left the template's name in `package.json`, and one that succeeded left it in `package-lock.json` and `bun.lock`.
+- 08828c8: `expressots generate` gives a file its own name, and no two controllers the same request:
+
+    - With `opinionated: false`, a name that has its schematic's name in it is kept. `g p provider-x` wrote `providers-x.provider.ts` with the starter's `scaffoldSchematics`; it now writes `provider-x.providers.ts`, as `g p x` writes `x.providers.ts`. Entities, guards and interceptors had the same fault.
+    - In the opinionated layout, `g s user/list get` and then `g s user/find get` both got `GET /user`, and nothing said so. The first keeps it. The second gets its own name behind the folders, `GET /user/find`, and the command says so. `POST /user` and `GET /user` still share the route.
+    - A v4 route is taken only when another controller answers the same method on the same path, also with `opinionated: false`, where the method did not matter. `@All` takes every method. A controller whose routes cannot be read (a computed path, a decorator the CLI does not know, `@Version`), or that has none yet, takes its whole prefix, as before.
+    - In a v5 project, a route that the project answers already is refused before anything is written, with a command that works: the application did not start with both (`EXP1009`). In the v5 starter, `g s users` was one.
+    - When a name is taken, the suggested folders are now `app`, `admin` and then `api`, which is the starters' route prefix.
+
+- 9d947b4: - `expressots g guard` writes a guard for `@UseGuards()` that refuses every request until you write its check: `implements IGuard`, with `canActivate(context: GuardContext)`. In a v5 project `check()` does the same.
+    - `expressots new ./api` and `new apps/api` name the package `api`, so Yarn 1 installs it. What npm refuses in a name is replaced: `My App` keeps its folder and is the package `my-app`. A scope stays, as in `@acme/api`. When no name can be made, nothing is created and the message names the fix.
+    - The name typed at the prompt of `expressots new` is the one in `package.json`, with `--directory` too.
+- 5b17744: `expressots openapi --fail-on-drift` in a v5 project tells when an authenticator changes to a scheme that is not registered at IANA, such as `Cookie`: `GET /users: security changed`. The committed document still named the old scheme, and the check passed. A scheme added by hand is still ignored, unless it is to the letter what the command writes (`bearerAuth`, `{ "type": "http", "scheme": "bearer" }`): give yours a name of its own.
+- 537f76f: `expressots openapi` in a v5 project lists 413 on every route that can answer it: a POST, PUT, PATCH or DELETE, and a GET with a `body` schema. The body limit is 1 MiB where nobody sets one, but 413 was listed only where the route had its own `maxBodySize`, and there also on a GET that reads no body.
+
+    `--fail-on-drift` reports this difference once for an existing v5 project (`POST /users: responses changed`). Run `expressots openapi` again and commit the document.
+
+- f921982: `expressots openapi` in a v5 project writes how callers sign in, and lists 400 and 413 where they are answered. The limit and the scheme need `@expressots/core` of the same release; with an older one they are left as they were.
+
+    - Guarded routes have `security`, and the document one entry in `components.securitySchemes`: the scheme a 401 names, so the authenticator's `scheme`, or `bearer`. A scheme that is not registered at IANA, such as `Cookie`, is not written, and `x-guarded` marks the route as before.
+    - A POST, PUT, PATCH or DELETE without a `body` schema lists 400: it answers that to malformed JSON.
+    - With `createApp(..., { maxBodySize: 0 })`, a route that sets no limit of its own no longer lists 413.
+
+    `--fail-on-drift` reports these differences once for an existing v5 project (`POST /users: responses, security changed`). Run `expressots openapi` again and commit the document. A scheme you added by hand is still ignored by the check, but writing the document again replaces the file: add it again.
+
+- Release v4.6.1
+- bce91b0: `expressots upgrade` names the routes behind a middleware whose path repeats the global prefix, such as `/api/admin` with the prefix `/api`. It said that no route was behind it.
+- Updated dependencies
+    - @expressots/shared@4.6.1
+
 ## 4.6.0
 
 ### Minor Changes

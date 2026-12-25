@@ -47,7 +47,8 @@ export interface SignInHandler<T = unknown> {
   /**
    * Return the identity to keep in the session cookie, as small as it can
    * be; `undefined` to refuse the account (403); or a `Response` that starts
-   * a session of the application's own.
+   * a session of the application's own. Throw an `AppError` to answer with
+   * it: a returned error is a 500 (EXP4016).
    */
   handle(
     profile: Profile,

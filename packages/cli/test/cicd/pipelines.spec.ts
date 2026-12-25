@@ -59,7 +59,7 @@ beforeEach(() => {
 	previous = process.cwd();
 	root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ex-cli-pipe-")));
 	process.chdir(root);
-	fs.writeFileSync("package.json", '{ "name": "app" }');
+	fs.writeFileSync("package.json", '{ "name": "app", "scripts": { "test": "jest" } }');
 	output = "";
 	const keep = (text: unknown) => {
 		output += `${text}\n`;
@@ -90,6 +90,10 @@ it("names every action of others by a commit, with its version", async () => {
 	await cicd("github");
 	await container("github", "multi-arch");
 	collect();
+	fs.rmSync("bun.lock");
+	fs.writeFileSync("pnpm-lock.yaml", "");
+	await cicd("github");
+	collect();
 
 	// GitHub's own may stay at a major version.
 	const others = [...new Set(uses)].filter((one) => !/^actions\/[\w-]+@v\d+$/.test(one));
@@ -110,6 +114,7 @@ it("names every action of others by a commit, with its version", async () => {
 		"google-github-actions/auth",
 		"google-github-actions/deploy-cloudrun",
 		"oven-sh/setup-bun",
+		"pnpm/action-setup",
 		"snyk/actions/node",
 		"superfly/flyctl-actions/setup-flyctl",
 	]);
@@ -122,7 +127,7 @@ const images = (): string[] =>
 			...fs
 				.readFileSync(name, "utf8")
 				.matchAll(
-					/(?:\bimage:(?:\s+name:)?|docker run [^\n]*:\/project"|^ +- (?=(?:docker|postgres):))\s*([^\s$'"{]+)/gm,
+					/(?:(?<!-)\bimage:(?:\s+name:)?|docker run [^\n]*:\/(?:project"|root\/\.cache)|^ +- (?=(?:docker|postgres):))\s*([^\s$'"{]+)/gm,
 				),
 		].map(([, image]) => image),
 	);
@@ -147,7 +152,9 @@ it.each(PLATFORMS)("runs no image of others at a tag that moves: %s", async (pla
 		{
 			gitlab: ["alpine/kubectl", "aquasec/trivy"],
 			circleci: ["alpine/kubectl", "aquasec/trivy"],
+			jenkins: ["aquasec/trivy"],
 			bitbucket: ["aquasec/trivy"],
+			azure: ["aquasec/trivy"],
 		}[platform as string] ?? [],
 	);
 });

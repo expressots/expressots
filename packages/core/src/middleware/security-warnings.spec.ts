@@ -132,7 +132,7 @@ describe("the csrf option", () => {
       [
         "The csrf option of security() does nothing: requests are not checked for CSRF.",
         "  Why: ExpressoTS has no CSRF protection of its own, and nothing reads the option.",
-        "  Fix: add a CSRF package with this.Middleware.addMiddleware(), or set cookies with SameSite and check the Origin header of requests that change data. Then remove csrf.",
+        "  Fix: add a CSRF package with this.Middleware.add(), or set cookies with SameSite and check the Origin header of requests that change data. Then remove csrf.",
         "  Code: EXP4012",
       ].join("\n"),
     ]);

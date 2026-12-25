@@ -1,10 +1,13 @@
 import path from "path";
 import { endToEndScript } from "../end-to-end";
-import { jenkinsCredentials } from "../test-job";
+import { jenkinsImage } from "../image-scan";
+import { otherImage } from "../other-image";
+import { ciInstall } from "../package-manager";
+import { INFORMATIVE } from "../project-checks";
+import { jenkinsCredentials, testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
 	getAuditCommand,
-	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
@@ -29,18 +32,13 @@ function generateJenkinsContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
-		test,
-		includeCoverage,
+		checks,
 		deployTarget,
 		branch,
 	} = options;
 
-	const installCmd = getCiInstallCommand(packageManager, {
-		bootstrapBun: true,
-	});
-	const testCmd = getRunScriptCommand(packageManager, "test");
+	const installCmd = ciInstall(packageManager);
 	const buildCmd = getRunScriptCommand(packageManager, "build");
-	const lintCmd = getRunScriptCommand(packageManager, "lint");
 	const auditCmd = getAuditCommand(packageManager);
 
 	let content = `// Jenkinsfile
@@ -53,7 +51,6 @@ pipeline {
     environment {
         NODE_VERSION = '${nodeVersion}'
         DOCKER_IMAGE = '${projectName}'
-        DOCKER_TAG = "\${BUILD_NUMBER}"
     }
     
     tools {
@@ -79,23 +76,27 @@ pipeline {
             }
         }
         
-        stage('Lint') {
+${
+	checks.lint
+		? `        stage('Lint') {
             steps {
-                sh '${lintCmd}'
+                sh '${checks.lint}'
             }
         }
         
-        stage('Test') {
-${jenkinsCredentials(test?.variables)}            steps {
-                sh '${test?.known ?? ""}${testCmd}${includeCoverage ? " --coverage" : ""}'
-            }
+`
+		: ""
+}        stage('Test') {
+${jenkinsCredentials(checks.job?.variables)}            steps {
+${testSteps.jenkins(checks.tests)}            }
 `;
 
-	if (includeCoverage) {
+	if (checks.coverage) {
 		content += `            post {
                 always {
+                    // A report that is missing does not stop the pipeline.
                     publishHTML(target: [
-                        allowMissing: false,
+                        allowMissing: true,
                         alwaysLinkToLastBuild: true,
                         keepAll: true,
                         reportDir: 'coverage/lcov-report',
@@ -119,12 +120,12 @@ ${jenkinsCredentials(test?.variables)}            steps {
         stage('Security Scan') {
             steps {
                 script {
-                    // Run dependency audit
+                    // Run dependency audit. ${INFORMATIVE}
                     sh '${auditCmd} || true'
                     
-                    // Run Trivy if available
+                    // Run Trivy if available. ${INFORMATIVE}
                     sh '''
-                        if command -v trivy &> /dev/null; then
+                        if command -v trivy > /dev/null 2>&1; then
                             trivy fs --exit-code 0 --severity HIGH,CRITICAL .
                         else
                             echo "Trivy not installed, skipping filesystem scan"
@@ -160,32 +161,7 @@ ${jenkinsCredentials(e2e.variables)}            steps {
             }
         }
         
-        stage('Docker Build') {
-            when {
-                branch '${branch}'
-            }
-            steps {
-                script {
-                    docker.build("\${DOCKER_IMAGE}:\${DOCKER_TAG}")
-                    docker.build("\${DOCKER_IMAGE}:latest")
-                }
-            }
-        }
-        
-        stage('Docker Push') {
-            when {
-                branch '${branch}'
-            }
-            steps {
-                script {
-                    docker.withRegistry('https://registry.hub.docker.com', 'docker-hub-credentials') {
-                        docker.image("\${DOCKER_IMAGE}:\${DOCKER_TAG}").push()
-                        docker.image("\${DOCKER_IMAGE}:latest").push()
-                    }
-                }
-            }
-        }
-`;
+${jenkinsImage({ branch, scan: includeSecurity })}`;
 
 	// Deploy stage
 	if (deployTarget !== "none") {
@@ -223,7 +199,7 @@ function generateJenkinsDeployStage(target: string, branch: string): string {
                 withKubeConfig([credentialsId: 'kubeconfig']) {
                     sh '''
                         kubectl set image deployment/expressots-app \\
-                            app=\${DOCKER_IMAGE}:\${DOCKER_TAG}
+                            app=\${IMAGE}
                         kubectl rollout status deployment/expressots-app
                     '''
                 }
@@ -239,7 +215,7 @@ function generateJenkinsDeployStage(target: string, branch: string): string {
             }
             steps {
                 withCredentials([string(credentialsId: 'railway-token', variable: 'RAILWAY_TOKEN')]) {
-                    sh 'npx @railway/cli up'
+${otherImage("railway", "                    ", "//")}                    sh 'npx @railway/cli up'
                 }
             }
         }
@@ -252,7 +228,7 @@ function generateJenkinsDeployStage(target: string, branch: string): string {
                 branch '${branch}'
             }
             steps {
-                echo 'Deploying to ${target}...'
+                echo "Deploying \${env.IMAGE} to ${target}..."
             }
         }
 `;

@@ -36,6 +36,12 @@ A body that breaks `EmailJobSchema` answers 400, and nothing is queued.
 npm test
 ```
 
+The tests ignore `REDIS_URL`. One more test runs when you name a Redis for it, best an empty one:
+
+```bash
+TEST_REDIS_URL=redis://localhost:6379 npm test
+```
+
 ## Related examples
 
 | Example                                    | Topic                       |

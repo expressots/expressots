@@ -7,6 +7,9 @@ import { Server as HTTPServer, type RequestListener } from "http";
 // suite — fail for every user.
 import { execFile } from "node:child_process";
 import * as net from "node:net";
+import { constants } from "node:os";
+import { Writable } from "node:stream";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { promisify } from "node:util";
 import * as logBuffer from "./log-buffer.js";
 
@@ -54,6 +57,16 @@ import { ExpressHandler, MiddlewareConfig } from "./application-express.types.js
 import { createDefaultErrorHandler } from "./express-utils/default-error-handler.js";
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
 import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
+import {
+  markAnswering,
+  mountPath,
+  mountPaths,
+  normalizePrefix,
+  toHandler,
+  warnOfUnusedPaths,
+  type MountedPath,
+} from "./express-utils/path-middleware.js";
+import { applyTrustProxy, checkTrustProxy, type TrustProxy } from "./express-utils/trust-proxy.js";
 import { ValidationService } from "./express-utils/validation-service.js";
 import { setEngineEjs, setEngineHandlebars, setEnginePug } from "./render/engine.js";
 import { AddressInfo } from "net";
@@ -76,6 +89,40 @@ import {
 
 /** Where `serve()` of `@expressots/micro/node` finds what stops its `fallback`. */
 const STOP = Symbol.for("expressots.micro.stop");
+
+/** What `serve()` handles too, so nothing changes hands but the handler. */
+const START_SIGNALS = ["SIGTERM", "SIGINT"] as const;
+
+/** How long after a signal another one is its echo (npm and tsx pass theirs on), in milliseconds. */
+const SIGNAL_ECHO = 200;
+
+/**
+ * On the listener an application has for a signal while it starts: whether it
+ * was stopped cleanly, once it was. It tells the listeners of other
+ * applications, with another copy of this package too, from the user's own.
+ */
+const START_LISTENER = Symbol.for("expressots.adapter-express.start-listener");
+
+/**
+ * Where the application keeps what `setTrustProxy()` checked. A symbol, so that
+ * a field of its own named `trustProxy` is neither taken for it nor refused.
+ */
+const TRUST_PROXY = Symbol("expressots.trust-proxy");
+
+interface StartListener {
+  (signal: NodeJS.Signals): void;
+  [START_LISTENER]: Promise<boolean>;
+}
+
+/**
+ * Wait until `stream` has written what it was given. Not with its own `write`:
+ * while an application starts that one only collects, and calls nobody back.
+ */
+const written = (stream: Writable): Promise<void> =>
+  new Promise((resolve) => Writable.prototype.write.call(stream, "", "utf8", () => resolve()));
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 /**
  * Options for `configContainer()`: the container's own, and which
@@ -117,10 +164,8 @@ export class AppExpress implements Server.IWebServer {
    * The environment named in startup output.
    *
    * `environment` is set by `bootstrap()`. An app started another way
-   * (`createTestApp`, a direct `listen()`) has none, and `NODE_ENV` then
-   * describes it better than assuming development. This only affects what
-   * is printed: `isDevelopment()` and Express's `env` setting keep using
-   * `environment`.
+   * (`createTestApp`, a direct `listen()`) takes it from `NODE_ENV`. With
+   * `test` this only affects what is printed, see `listen()`.
    */
   private displayEnvironment: string = "development";
   private appContainer: AppContainer;
@@ -139,8 +184,16 @@ export class AppExpress implements Server.IWebServer {
   private portlessStart: Promise<RequestListener> | undefined;
   /** The shutdown a signal or `stop()` began, so its hooks run once. */
   private stopping: Promise<void> | undefined;
+  /** Those `getRequestListener()` has started and nothing has stopped yet. */
+  private static readonly startedWithoutPort = new Set<AppExpress>();
   private bannerGenerator: BannerGenerator | null = null;
   private bannerConfig: BannerConfig | undefined;
+  /**
+   * What `setTrustProxy()` was given; `undefined` leaves Express as it is.
+   * `declare` emits no field: its computed key would run when the class is
+   * defined, and bundlers would keep all of AppExpress in a `micro()` Worker.
+   */
+  declare private [TRUST_PROXY]: TrustProxy | undefined;
   private shutdownHandlers: Map<NodeJS.Signals, () => void> = new Map();
   private studioConfig: {
     enabled?: boolean;
@@ -271,6 +324,9 @@ export class AppExpress implements Server.IWebServer {
    * has started. Use this for operations that need to run once the server is
    * operational. Supports both synchronous and asynchronous execution.
    *
+   * The providers' `bootstrap()` runs after it. With {@link getRequestListener}
+   * there is no server yet, and `getHttpServer()` throws here.
+   *
    * @abstract
    * @returns {void | Promise<void>}
    * @public API
@@ -306,8 +362,11 @@ export class AppExpress implements Server.IWebServer {
    * 2. Call user's serverShutdown hook
    * 3. Close the HTTP server to stop accepting new connections
    *
+   * A step that fails keeps none of the later ones from running.
+   *
    * @param signal - The signal that triggered the shutdown
-   * @returns Promise that resolves when shutdown is complete
+   * @returns Promise that resolves when shutdown is complete, and rejects
+   *   with the first error once every step has run
    * @internal
    */
   private async handleExit(signal?: NodeJS.Signals): Promise<void> {
@@ -315,27 +374,38 @@ export class AppExpress implements Server.IWebServer {
     // misbehaving cleanup hook (OTel exporter, slow DB driver, user
     // shutdown promise that never resolves) to hold the whole exit
     // chain. Each phase gets its own bound — total fits inside the
-    // outer `setShutdownTimeout` watchdog.
+    // watchdog of the signal handler in `listen()`.
     const withTimeout = async <T>(p: Promise<T> | T, ms: number): Promise<void> => {
       const value = Promise.resolve(p).then(() => {});
       const timer = new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
       await Promise.race([value, timer]);
+    };
+    let failed: { error: unknown } | undefined;
+    const attempt = async (step: () => void | Promise<void>, ms: number): Promise<void> => {
+      try {
+        await withTimeout(step(), ms);
+      } catch (error) {
+        // The caller gets the first one.
+        if (failed)
+          this.logger.error(`Error during shutdown: ${messageOf(error)}`, "adapter-express");
+        failed ??= { error };
+      }
     };
 
     // 1. Stop Studio Agent if running. We cap this at 1.5s — the agent
     //    itself caps its websocket drain at 500ms and OpenTelemetry at
     //    500ms, but auto-instrumentations can leave handles around so
     //    the wrapper close still occasionally drags. 1.5s is plenty.
-    await withTimeout(stopStudio(), 1500);
+    await attempt(stopStudio, 1500);
 
     // 2. Execute lifecycle shutdown hooks on all IShutdown providers.
     //    Capped at the user-configured shutdown timeout (default 5s).
     if (this.lifecycleRegistry) {
-      await withTimeout(this.lifecycleRegistry.executeShutdown(signal), this.shutdownTimeout);
+      await attempt(() => this.lifecycleRegistry.executeShutdown(signal), this.shutdownTimeout);
     }
 
     // 3. Call user's serverShutdown hook (also capped).
-    await withTimeout(this.handleSyncOrAsync(this.serverShutdown(signal)), this.shutdownTimeout);
+    await attempt(() => this.serverShutdown(signal), this.shutdownTimeout);
 
     // 4. Gracefully close the HTTP server with aggressive connection
     //    teardown. Order matters: we destroy *all* tracked connections
@@ -377,6 +447,8 @@ export class AppExpress implements Server.IWebServer {
         this.destroyAllConnections();
       });
     }
+
+    if (failed) throw failed.error;
   }
 
   /**
@@ -505,71 +577,30 @@ export class AppExpress implements Server.IWebServer {
    * Configures the Express application with the provided middleware entries.
    * @param app - The Express application instance.
    * @param middlewareEntries - An array of Express middleware entries to be applied.
+   * @returns The entries that have a path, and where they are.
    */
-  private async configureMiddleware(
+  private configureMiddleware(
     app: express.Application,
     middlewareEntries: Array<ExpressHandler | MiddlewareConfig | ExpressoMiddleware>,
-  ): Promise<void> {
+  ): Array<MountedPath> {
+    const mounted: Array<MountedPath> = [];
+    const warnOfUnusable = (middleware: unknown): void =>
+      this.logger.warn(
+        `Middleware ${middleware?.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
+        "application-express",
+      );
     for (const entry of middlewareEntries) {
-      if (typeof entry === "function") {
-        app.use(entry as express.RequestHandler);
-        // eslint-disable-next-line no-prototype-builtins
-      } else if (entry?.hasOwnProperty("path")) {
-        const { path, middlewares } = entry as MiddlewareConfig;
-        const pathGlobal = this.globalPrefix + path;
-        for (const mid of middlewares) {
-          if (path) {
-            if (typeof mid === "function") {
-              app.use(pathGlobal, mid as express.RequestHandler);
-            } else {
-              const middleware = mid as unknown as ExpressoMiddleware;
-              // Check if it's a BaseMiddleware instance (has handler method, not use)
-              const middlewareRecord = middleware as unknown as Record<string, unknown>;
-              if (middlewareRecord.handler && typeof middlewareRecord.handler === "function") {
-                // BaseMiddleware instance - wrap handler method
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                const baseMiddleware = middleware as any;
-                app.use(
-                  pathGlobal,
-                  (req: express.Request, res: express.Response, next: express.NextFunction) => {
-                    baseMiddleware.handler(req, res, next);
-                  },
-                );
-              } else if (middleware.use) {
-                middleware.use = middleware.use.bind(middleware);
-                app.use(pathGlobal, middleware.use);
-              } else {
-                this.logger.warn(
-                  `Middleware ${middleware.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
-                  "application-express",
-                );
-              }
-            }
-          }
-        }
+      const handler = toHandler(entry);
+      if (handler) {
+        app.use(handler);
+      } else if (entry && "middlewares" in entry) {
+        const at = mountPaths(this.globalPrefix, entry.path);
+        mounted.push(mountPath(app, at, entry, warnOfUnusable));
       } else {
-        const middleware = entry as ExpressoMiddleware;
-        // Check if it's a BaseMiddleware instance (has handler method, not use)
-        // BaseMiddleware instances are handled specially in inversify-express-server
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        if ((middleware as any).handler && typeof (middleware as any).handler === "function") {
-          // BaseMiddleware instance - wrap handler method
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const baseMiddleware = middleware as any;
-          app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
-            baseMiddleware.handler(req, res, next);
-          });
-        } else if (middleware.use) {
-          middleware.use = middleware.use.bind(middleware);
-          app.use(middleware.use);
-        } else {
-          this.logger.warn(
-            `Middleware ${middleware.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
-            "application-express",
-          );
-        }
+        warnOfUnusable(entry);
       }
     }
+    return mounted;
   }
 
   /**
@@ -602,19 +633,23 @@ export class AppExpress implements Server.IWebServer {
         {
           ...this.studioConfig,
           appPort: this.port,
-          globalPrefix: this.globalPrefix,
+          globalPrefix: normalizePrefix(this.globalPrefix),
         },
         this.appContainer,
       );
     }
 
     await this.handleSyncOrAsync(this.configureServices());
+    if (this[TRUST_PROXY] !== undefined) applyTrustProxy(tempApp, this[TRUST_PROXY]);
 
     // The application has registered everything it registers.
     warnOfCustomScopes(this.appContainer.Container);
 
     const sortedMiddlewarePipeline = (this.Middleware as Middleware).getMiddlewarePipeline();
-    const pipeline = sortedMiddlewarePipeline.map((entry) => entry.middleware);
+    const pipeline = sortedMiddlewarePipeline.map(({ middleware, condition }) =>
+      // The function around a conditional middleware hides what is in it.
+      condition ? markAnswering(middleware as object) : middleware,
+    );
 
     this.middlewares.push(...(pipeline as Array<ExpressHandler>));
 
@@ -624,7 +659,7 @@ export class AppExpress implements Server.IWebServer {
     const expressServer = new InversifyExpressServer(
       this.appContainer.Container,
       null,
-      { rootPath: this.globalPrefix as string },
+      { rootPath: normalizePrefix(this.globalPrefix) },
       tempApp, // Pass tempApp to use the same Express app where studio middleware is registered
     );
 
@@ -679,8 +714,9 @@ export class AppExpress implements Server.IWebServer {
       expressServer.setValidationService(validationService);
     }
 
+    let mounted: Array<MountedPath> = [];
     expressServer.setConfig((app: express.Application) => {
-      this.configureMiddleware(app, this.middlewares);
+      mounted = this.configureMiddleware(app, this.middlewares);
     });
 
     // A missing route and a failed validation answer in the shape the
@@ -697,6 +733,7 @@ export class AppExpress implements Server.IWebServer {
     });
 
     this.app = expressServer.build();
+    warnOfUnusedPaths(this.app, expressServer, normalizePrefix(this.globalPrefix), mounted);
     return this;
   }
 
@@ -752,8 +789,19 @@ export class AppExpress implements Server.IWebServer {
    *
    * It runs everything `listen()` runs, `postServerInitialization()` and the
    * providers' `bootstrap()` included, and rejects with the same errors. It
-   * handles no signal, prints no banner and starts no Studio agent: the
-   * server that calls the listener does.
+   * prints no banner, starts no Studio agent and, once started, handles no
+   * signal: the server that calls the listener does. Without `bootstrap()` the
+   * environment is `NODE_ENV`'s, `test` included, which `listen()` alone takes
+   * for `development` in 4.x: under `createTestApp()` `isDevelopment()` is then
+   * false. No port keeps the process running: when a provider's `bootstrap()`
+   * waits for a promise that never settles, and nothing else is open, the
+   * process ends with status 0 and no message (13 and Node's warning under a
+   * top-level `await`).
+   *
+   * On SIGTERM or SIGINT during the start it waits for the start to end, runs
+   * the shutdown hooks and ends the process, and this never resolves. A second
+   * signal ends the process at once. A signal your own code listens for is
+   * yours alone: the start goes on, and nothing is stopped.
    *
    * `serve()` runs {@link stop} by itself when it ends, after the v5
    * application's: on a signal, when its server is closed, or when it fails to
@@ -761,7 +809,8 @@ export class AppExpress implements Server.IWebServer {
    * server, `toNodeHandler()` included, call {@link stop} yourself.
    *
    * The application starts once: a second call returns the same listener, a
-   * later `listen()` opens a port for it, and after `listen()` this returns
+   * later `listen()` prints the banner and opens a port for it, with every
+   * provider ready before the first request, and after `listen()` this returns
    * the listener of the application that is running.
    *
    * @example
@@ -780,16 +829,103 @@ export class AppExpress implements Server.IWebServer {
   private async startWithoutPort(): Promise<RequestListener> {
     this.stopping = undefined;
     this.isShuttingDown = false;
-    // What bootstrap() would set. Without it Express takes production for
-    // development, and sends stack traces.
-    this.environment ||= (process.env.NODE_ENV || "development") as Env.Environment;
+    this.takeEnvironment();
 
-    await this.prepare(false);
-    this.displayMiddlewareStartupLogs();
-    await this.runStartHooks();
+    let ended!: (how: { error?: unknown }) => void;
+    const starting = new Promise<{ error?: unknown }>((resolve) => (ended = resolve));
+    let stopped!: (clean: boolean | Promise<boolean>) => void;
+    let signalledAt: number | undefined;
+    const onSignal: StartListener = Object.assign(
+      (signal: NodeJS.Signals): void => {
+        const all = process.listeners(signal) as Array<Partial<StartListener>>;
+        if (!all.every((listener) => listener[START_LISTENER])) {
+          // Somebody else's. Gone, so that one which ends the process only when
+          // it is alone, as signal-exit's does, still finds itself alone.
+          process.off(signal, onSignal);
+        } else if (signalledAt === undefined) {
+          signalledAt = performance.now();
+          stopped(this.endDuringStart(signal, starting));
+          // Applications that start together end together.
+          void Promise.all(all.map((listener) => listener[START_LISTENER])).then(async (clean) => {
+            await written(process.stdout);
+            await written(process.stderr);
+            process.exit(clean.every(Boolean) ? 0 : 1);
+          });
+        } else if (performance.now() - signalledAt > SIGNAL_ECHO) {
+          process.exit(128 + constants.signals[signal]);
+        }
+      },
+      { [START_LISTENER]: new Promise<boolean>((resolve) => (stopped = resolve)) },
+    );
+    // First, to see a listener of once() before it is called and gone.
+    for (const signal of START_SIGNALS) process.prependListener(signal, onSignal);
+
+    try {
+      await this.prepare(false);
+      this.displayMiddlewareStartupLogs();
+      await this.runStartHooks();
+      ended({});
+    } catch (error) {
+      ended({ error });
+      throw error;
+    } finally {
+      // Node hands a signal over between two turns of its event loop, and drops
+      // it when nobody listens by then. One that came while the start kept the
+      // thread busy is handed over within these two.
+      await nextTurn();
+      await nextTurn();
+      // The process is ending: what called this must not open a port any more.
+      if (signalledAt !== undefined) await new Promise<never>(() => undefined);
+      for (const signal of START_SIGNALS) process.off(signal, onSignal);
+    }
+    AppExpress.startedWithoutPort.add(this);
     return Object.assign(this.app, {
       [STOP]: (signal?: NodeJS.Signals): Promise<void> => this.stop(signal),
     });
+  }
+
+  /**
+   * Stop on a signal that came during the start of `getRequestListener()`, once
+   * that has ended. Whether all went well: the process is about to end.
+   */
+  private async endDuringStart(
+    signal: NodeJS.Signals,
+    starting: Promise<{ error?: unknown }>,
+  ): Promise<boolean> {
+    // The start holds its output back, and may never come to show it.
+    AppExpress.stopBuffering();
+    AppExpress.flushBufferedLogs();
+    this.logger.info(
+      `${signal}: the application is still starting. It is stopped once it has, or after ` +
+        `${this.shutdownTimeout} ms. A second signal ends the process at once.`,
+      "adapter-express",
+    );
+    // No port is open that would keep the process running until the hooks end.
+    setInterval(() => undefined, 1000);
+    const late = new Promise<undefined>((resolve) => setTimeout(resolve, this.shutdownTimeout));
+    const how = await Promise.race([starting, late]);
+
+    let clean = true;
+    const fail = (message: string): void => {
+      clean = false;
+      this.logger.error(message, "adapter-express");
+    };
+    if (!how) fail(`The start had not ended after ${this.shutdownTimeout} ms.`);
+    else if ("error" in how) fail(`The start failed: ${messageOf(how.error)}`);
+    // Those started before this one end with the process too.
+    const all = new Set([this, ...AppExpress.startedWithoutPort]);
+    for (const end of await Promise.allSettled([...all].map((app) => app.stop(signal)))) {
+      if (end.status === "rejected") fail(`Error during shutdown: ${messageOf(end.reason)}`);
+    }
+    return clean;
+  }
+
+  /**
+   * The environment for everything here and for Express: what `bootstrap()`
+   * set, or `NODE_ENV`'s for an application started another way.
+   */
+  private takeEnvironment(): void {
+    this.environment ||= (process.env.NODE_ENV || "development") as Env.Environment;
   }
 
   /**
@@ -797,7 +933,10 @@ export class AppExpress implements Server.IWebServer {
    * `serverShutdown()`, then the server, if `listen()` opened one. It is what
    * a signal does after `listen()`, without ending the process, for an
    * application started with {@link getRequestListener}. The hooks run once,
-   * however often it is called.
+   * however often it is called, and at once, also while that start still runs.
+   *
+   * Every hook runs and the server is closed even when a hook fails. A
+   * provider's error is logged; with one from `serverShutdown()` it rejects.
    *
    * @param signal - The signal that ends the process, for the hooks.
    * @public API
@@ -808,11 +947,23 @@ export class AppExpress implements Server.IWebServer {
       this.removeShutdownHandlers();
       this.serverInstance = null;
       this.portlessStart = undefined;
+      AppExpress.startedWithoutPort.delete(this);
     }));
   }
 
   /**
-   * Start listening on the given port and environment.
+   * Start listening on the given port.
+   *
+   * The port opens first, then `postServerInitialization()` runs, then the
+   * providers' `bootstrap()`, and this resolves when they have ended. Requests
+   * can arrive before that. For an application that must be ready first, await
+   * {@link getRequestListener} before this: it runs both without a port, and
+   * this then only opens it.
+   *
+   * Without `bootstrap()` the environment is `NODE_ENV`'s, or `development`
+   * when it is not set. In 4.x it is `development` with `NODE_ENV=test` too,
+   * unless {@link getRequestListener} started the application.
+   *
    * @param port - The port number to listen on.
    * @param appInfo - Optional message to display the app name and version.
    * @public API
@@ -841,12 +992,15 @@ export class AppExpress implements Server.IWebServer {
 
     // Resolve banner configuration with environment-specific overrides
     this.displayEnvironment = this.environment || process.env.NODE_ENV || "development";
+    // `test` is development here until 5.0, which follows it too: what an
+    // application has behind isDevelopment() would be gone from its tests.
+    if (process.env.NODE_ENV === "test") this.environment ||= "development";
+    this.takeEnvironment();
     const resolvedBannerConfig = resolveBannerConfig(this.bannerConfig, this.displayEnvironment);
 
     // Initialize banner generator with resolved config
     this.bannerGenerator = new BannerGenerator(resolvedBannerConfig);
 
-    this.environment = this.environment || "development";
     this.port = typeof port === "string" ? parseInt(port, 10) : port;
 
     // Started already by getRequestListener(): it only needs the port.
@@ -904,7 +1058,7 @@ export class AppExpress implements Server.IWebServer {
         // agent is too old to support it.
         reportStudioRuntimeInfo({
           appPort: this.port,
-          globalPrefix: this.globalPrefix,
+          globalPrefix: normalizePrefix(this.globalPrefix),
           startupMs: Date.now() - listenStartedAt,
           providerCount: this.lastApplicationMetrics?.providers,
           interceptorCount: this.lastApplicationMetrics?.interceptors,
@@ -979,18 +1133,14 @@ export class AppExpress implements Server.IWebServer {
             // ergonomics tight (Ctrl+C is interactive — they want their
             // prompt back now) while still allowing fast hooks to run to
             // completion.
-            //
-            // We expose the cap so apps with legitimately long drains
-            // (e.g. flushing a 50k-message queue) can opt into a longer
-            // timeout via `setShutdownTimeout`.
             const overallCap = this.shutdownTimeout + 3000;
             let forced = false;
             const overallTimer = setTimeout(() => {
               forced = true;
               console.warn(
                 `⚠️  Graceful shutdown exceeded ${overallCap}ms; ` +
-                  `force-exiting. If this happens routinely, raise ` +
-                  `\`setShutdownTimeout\` or audit your IShutdown hooks.`,
+                  `force-exiting. If this happens routinely, look for what takes long ` +
+                  `in your providers' shutdown() and in serverShutdown().`,
               );
               this.destroyAllConnections();
               process.exit(0);
@@ -1018,7 +1168,7 @@ export class AppExpress implements Server.IWebServer {
               .catch((error) => {
                 if (forced) return;
                 clearTimeout(overallTimer);
-                this.logger.error(`Error during shutdown: ${error.message}`, "adapter-express");
+                this.logger.error(`Error during shutdown: ${messageOf(error)}`, "adapter-express");
                 process.stderr.write("", () => {
                   process.exit(1);
                 });
@@ -1381,6 +1531,43 @@ export class AppExpress implements Server.IWebServer {
    */
   public setBanner(config: BannerConfig): void {
     this.bannerConfig = config;
+  }
+
+  /**
+   * Name the proxies in front of the application, so that `req.ip` is the
+   * client's address and not the proxy's. A rate limit counts by it, and
+   * without it all clients behind one proxy share one limit.
+   *
+   * Call it in `globalConfiguration()` or `configureServices()`. It takes what
+   * the `trustProxy` option of v5's `serve()` takes, and `req.ip` is the
+   * address v5 gives: `X-Forwarded-For` is read from its right end, past those
+   * proxies and no further, so a client cannot choose its address by sending
+   * the header. Without the call `req.ip` stays the address of the socket.
+   *
+   * It sets Express's `trust proxy`, so `req.protocol` and `req.hostname`
+   * follow `X-Forwarded-Proto` and `X-Forwarded-Host` of a trusted proxy too.
+   * Express takes these as they arrive: let the proxy overwrite or remove both.
+   *
+   * @param value - How many proxies there are (`1` behind one load balancer),
+   * or all their addresses and ranges. `false`, `0` and `[]`: there is none.
+   * @throws FrameworkError EXP4006 for a value that would let strangers choose
+   * their address (`true`, a range wider than a private network), or is none.
+   * @example
+   * ```typescript
+   * export class App extends AppExpress {
+   *   globalConfiguration(): void {
+   *     this.setTrustProxy(1); // or ["10.0.0.0/8"]
+   *   }
+   * }
+   * ```
+   * @public API
+   */
+  public setTrustProxy(value: false | number | ReadonlyArray<string>): void {
+    checkTrustProxy(this.constructor.name, value);
+    // A copy: what is added to the array later was not checked.
+    this[TRUST_PROXY] = value = typeof value === "object" ? [...value] : value;
+    // Called after the start, it counts from here on.
+    if (this.app) applyTrustProxy(this.app, value);
   }
 
   /**

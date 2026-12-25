@@ -1,17 +1,18 @@
 // The process that `client-messages.spec.ts` starts: an application with a
 // real agent, whose engines are replaced so that no `npm`, scan or test runs.
 //
-//   node client-messages.fixture.mjs <directory> [failing]
+//   node client-messages.fixture.mjs <agent> [failing]
 //
-// It works in the directory, which the spec removes afterwards.
+// The agent is the file that the spec compiles it to. The process works in
+// a directory of its own, which the spec removes afterwards.
 // With `failing`, whatever the agent asks for its answers fails, with an
 // error that quotes a credential.
 
+import * as fs from "node:fs";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
-import { createServer } from "vite";
+import { pathToFileURL } from "node:url";
 
-const [, , directory, mode] = process.argv;
+const [, , agentFile, mode] = process.argv;
 const failing = mode === "failing";
 const fail = async () => {
   throw new Error('Unexpected token in "authorization: s3cret-credential"');
@@ -20,20 +21,9 @@ const failNow = () => {
   throw new Error('Unexpected token in "authorization: s3cret-credential"');
 };
 
-const vite = await createServer({
-  root: path.join(path.dirname(fileURLToPath(import.meta.url)), ".."),
-  configFile: false,
-  logLevel: "error",
-  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-  optimizeDeps: { noDiscovery: true },
-});
-const { StudioAgent } = await vite.ssrLoadModule("/src/agent.ts");
-const { SecurityEngine } = await vite.ssrLoadModule("/src/security/index.ts");
-const { CoverageEngine } = await vite.ssrLoadModule("/src/coverage/index.ts");
-
-// Only now: the compiler vite has started ends a moment after this process,
-// and Windows does not remove a directory that a process still works in.
-process.chdir(directory);
+const { StudioAgent, SecurityEngine, CoverageEngine } = await import(
+  pathToFileURL(agentFile).href
+);
 
 const ran = { exitCode: 0, durationMs: 1, command: "none", summary: "done" };
 Object.assign(SecurityEngine.prototype, {
@@ -51,7 +41,7 @@ const agent = new StudioAgent({
   port: 0,
   // Nothing listens on the port of the application.
   appPort: 1,
-  dbPath: path.join(directory, "studio.db"),
+  dbPath: path.resolve("studio.db"),
 });
 if (failing) {
   // Before the start, for what is sent to a new client and the first scans.
@@ -94,9 +84,16 @@ if (failing) {
   ]) {
     agent[name] = failNow;
   }
-  agent.scanRoutes = fail;
+  agent.rescan = fail;
   agent.databaseIntrospector = { getTableData: fail };
 }
+
+// A scan fails while the test keeps this file.
+const scan = agent.scanner.scan.bind(agent.scanner);
+agent.scanner.scan = () =>
+  fs.existsSync("scan-fails")
+    ? Promise.reject(new Error(`cannot read ${path.resolve("s3cret.ts")}`))
+    : scan();
 
 // After the agent's own listener, so its handlers are there.
 agent.io.on("connection", (socket) => {

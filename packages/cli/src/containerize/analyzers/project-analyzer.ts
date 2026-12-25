@@ -2,16 +2,16 @@ import fs from "fs";
 import path from "path";
 import { globSync } from "glob";
 import Compiler from "../../utils/compiler";
+import { isYarnBerry } from "../../utils/package-manager-commands";
 import {
 	analyzeBootstrapConfig,
 	type BootstrapConfig,
 } from "./bootstrap-analyzer";
 import { findHealthCheck, type HealthCheck } from "./health-check";
+import { resolveNodeMajor } from "./node-version";
 
 export interface ProjectAnalysis {
 	nodeVersion: string;
-	/** Whether `engines.node` allows every later version too, or is not there. */
-	allowsNewerNode?: boolean;
 	packageManager: "npm" | "pnpm" | "yarn" | "bun";
 	dependencies: string[];
 	devDependencies: string[];
@@ -26,7 +26,7 @@ export interface ProjectAnalysis {
 	port: number;
 	hasLocalDependencies: boolean;
 	localDependencyPaths: string[];
-	/** True when Yarn Berry (v2+) is detected via `.yarnrc.yml` */
+	/** True when Yarn Berry (v2+) is detected, by package.json or `.yarnrc.yml` */
 	yarnBerry: boolean;
 	/** True when a `pnpm-workspace.yaml` file is present */
 	hasPnpmWorkspace: boolean;
@@ -66,20 +66,11 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 
 	const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf-8"));
 
-	// Detect Node version as a Docker-tag-safe major version. `engines.node`
-	// is often a semver range (`>=20`, `^20.0.0`, `20.x`) which is NOT a
-	// valid Docker tag, so we extract the major version. Falls back to the
-	// CLI host's major version when `engines.node` is absent.
 	const nodeVersion = resolveNodeMajor(packageJson.engines?.node);
-	const allowsNewerNode = /^\s*(>=?\s*v?[\d.]+|\*)?\s*$/.test(
-		packageJson.engines?.node ?? "",
-	);
 
 	// Detect package manager and related toolchain metadata
 	const packageManager = detectPackageManager(cwd);
-	const yarnBerry =
-		packageManager === "yarn" &&
-		fs.existsSync(path.join(cwd, ".yarnrc.yml"));
+	const yarnBerry = packageManager === "yarn" && isYarnBerry(cwd);
 	const hasPnpmWorkspace = fs.existsSync(
 		path.join(cwd, "pnpm-workspace.yaml"),
 	);
@@ -153,7 +144,6 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 
 	return {
 		nodeVersion,
-		allowsNewerNode,
 		packageManager,
 		dependencies,
 		devDependencies,
@@ -175,30 +165,6 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 		hasNativeDependencies,
 		bootstrapConfig,
 	};
-}
-
-/**
- * Resolve a Docker-tag-safe Node major version from an `engines.node`
- * value. The official `node` images are tagged by major (e.g. `node:22`,
- * `node:22-alpine`), but `engines.node` is frequently a semver range
- * (`>=20`, `^20.0.0`, `20 || 22`) that is not a valid Docker tag.
- *
- * We take the first numeric run as the major version. When no value is
- * provided, fall back to the CLI host's major version, and ultimately to
- * a sensible LTS default. Examples:
- *   ">=20"    -> "20"
- *   "^20.0.0" -> "20"
- *   "24.3.0"  -> "24"
- *   "20.x"    -> "20"
- *   undefined -> host major (e.g. "22")
- */
-export function resolveNodeMajor(enginesNode?: string): string {
-	const hostMajor = process.version.replace(/^v/, "").split(".")[0];
-	if (!enginesNode || typeof enginesNode !== "string") {
-		return hostMajor || "22";
-	}
-	const match = enginesNode.match(/\d+/);
-	return match ? match[0] : hostMajor || "22";
 }
 
 /**

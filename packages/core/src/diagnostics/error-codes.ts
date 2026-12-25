@@ -25,7 +25,7 @@ export const frameworkErrorCodes = {
   EXP1002: {
     title: "Dependencies of a class cannot be read",
     summary:
-      "The container cannot tell what a class needs: a constructor parameter or property does not say what to inject, the class or one it extends has no decorator, or it takes fewer arguments than the class it extends.",
+      "The container cannot tell what a class needs: a constructor parameter or property does not say what to inject, the class or one it extends has no decorator, or it takes fewer arguments than the class it extends. A parameter without @inject() can get the argument of another one.",
   },
   EXP1003: {
     title: "Singleton injects a request-scoped provider",
@@ -54,7 +54,7 @@ export const frameworkErrorCodes = {
   EXP1007: {
     title: "Guarded route with no authenticator",
     summary:
-      "A route has guards, which need to know who is calling, and createApp() was given no authenticate.",
+      "A route has guards, which need to know who is calling, and createApp() has no authenticate it can use.",
     preview: true,
   },
   EXP1008: {
@@ -168,7 +168,6 @@ export const frameworkErrorCodes = {
     title: "Option is not valid",
     summary:
       "A function or a route was given an option it does not have, or a value it cannot use. The message names both. It stops the start, or answers 500 when it happens during a request.",
-    preview: true,
   },
   EXP4007: {
     title: "Not possible on a v5 test application",
@@ -215,6 +214,27 @@ export const frameworkErrorCodes = {
     title: "Custom scope is shared by the application",
     summary:
       'A class is registered with a custom scope, such as @provideInScope(X, "tenant"). It has one instance for the whole application, shared by all requests and all users.',
+  },
+  EXP4014: {
+    title: "Middleware path fits no route",
+    summary:
+      "this.Middleware.add() was given a path that no route of the application has, so its middleware runs for none of them. A path Express cannot read refuses the start.",
+  },
+  EXP4015: {
+    title: "createTestApp() cannot do what an option asks",
+    summary:
+      "shutdown: true was given for an application without stop(). As a warning: skipModules or enableLogging was given, which do nothing.",
+  },
+  EXP4016: {
+    title: "Authenticator gave an error or an object without details",
+    summary:
+      "authenticate() returned an error, or an object that has no details, so it does not say who is calling, and the request is refused with a 500. Throw the error, do not return it.",
+    preview: true,
+  },
+  EXP4017: {
+    title: "Interceptor does not run as written",
+    summary:
+      "A setting of an interceptor has no effect: defaultTimeout of setupInterceptorsForExpress(), the priority in @Interceptor(), or what the constructor of a class outside the container asks for. Or none runs: creating what runs them failed.",
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 

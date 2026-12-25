@@ -29,8 +29,9 @@ export interface Principal<T = unknown> {
 }
 
 /**
- * Says who is calling. Named in `createApp(..., { authenticate })`; the
- * container creates it, so it can `inject()`.
+ * Says who is calling, as a class. Named in `createApp(..., { authenticate })`;
+ * the container creates it, so it can `inject()`. Where neither that nor a
+ * `scheme` is needed, `authenticate` takes a plain function instead.
  * @public API
  */
 export interface Authenticator<T = unknown> {
@@ -39,7 +40,8 @@ export interface Authenticator<T = unknown> {
    * `AppError` to answer with it; anything else thrown is a 500, so an
    * outage is never taken for a logged-out caller. A result with a `then` is
    * awaited, whichever library's promise it is; one that is no object, such
-   * as `true`, is no caller.
+   * as `true`, is no caller. An object without `details` is a 500 (EXP4016),
+   * and so is an error that is returned: throw it.
    */
   authenticate(
     request: Request,

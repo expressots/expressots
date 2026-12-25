@@ -18,7 +18,7 @@ import {
 	short,
 } from "./class-rules";
 import { type Class, Classes } from "./classes";
-import { type FileEdits, unified } from "./edits";
+import { type FileEdits, FORMAT_FIRST, OverlapError, unified } from "./edits";
 import {
 	type Finding,
 	type ModuleReport,
@@ -74,6 +74,9 @@ const SHOWN_ERRORS = 5;
 /** The most files named for a package that stays. */
 const SHOWN_USES = 10;
 const AGAIN = "Then run upgrade again.";
+/** v4 asked the principal, v5 takes what `authenticate()` returns for the answer. */
+const NO_CALLER =
+	"authenticate() returns undefined for every caller whom isAuthenticated() answered no for.";
 
 export function upgrade(options: UpgradeOptions): UpgradeReport {
 	return new Upgrade(Project.open(options.cwd), options).run();
@@ -249,10 +252,18 @@ class Upgrade {
 		).check());
 		if (reading.modules) this.modules(reading.modules);
 
+		const authenticators = this.authenticators();
+		this.authenticates = reading.v5
+			? // An application that is there denies by default if it has guards.
+				(reading.v5.options?.properties.some(
+					(one) => one.name?.getText() === "guards",
+				) ?? false)
+			: reading.authProvider !== undefined || authenticators.length > 0;
 		const facts: AppFacts = {
 			prefix: reading.prefix,
 			authProvider: reading.authProvider,
-			authenticators: this.authenticators(),
+			authenticators,
+			authenticates: this.authenticates,
 			hasCookies: reading.parsed.cookies,
 			inferred: this.inferred(app),
 		};
@@ -262,14 +273,6 @@ class Upgrade {
 		// Each class is checked once, for the module that lists it, or else
 		// the first that needs it: the others then wait for that module.
 		const rules = (this.rules = new ClassRules(p, classes, facts));
-		this.authenticates =
-			facts.authProvider !== undefined || facts.authenticators.length > 0;
-		// An application that is there denies by default if it has guards.
-		if (reading.v5)
-			this.authenticates =
-				reading.v5.options?.properties.some(
-					(one) => one.name?.getText() === "guards",
-				) ?? false;
 		if (facts.authenticators.length === 1)
 			[this.authenticatorClass] = facts.authenticators;
 		if (facts.authProvider)
@@ -375,7 +378,7 @@ class Upgrade {
 
 	/** Findings for a module, or for all of them (`"*"`). */
 	private reporter(module: string | undefined, slice?: Slice): Report {
-		return (level, rule, at, message, fix) => {
+		return (level, rule, at, message, fix, about) => {
 			this.findings.push({
 				level,
 				rule,
@@ -386,6 +389,7 @@ class Upgrade {
 					level === "blocked" && !fix.includes("run upgrade again")
 						? `${fix} ${AGAIN}`
 						: fix,
+				...(about ? { about } : {}),
 			});
 			if (level !== "blocked") return;
 			if (slice) slice.blocked = true;
@@ -687,9 +691,15 @@ class Upgrade {
 				(guarded
 					? ""
 					: "If these are meant for everyone, take the middleware off their path in v4 first. Else: ") +
-				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller. upgrade finds it and passes it to createApp(). Let it inject no v4 class with constructor parameters: until that class moves this is a type error, so write a copy without them, marked @provideSingleton() of v5.',
+				'Add a class next to it, marked @provideSingleton() from "@expressots/core/next", that implements Authenticator from there: authenticate(request) returns { details, roles }, or undefined for an anonymous caller.' +
+				(this.plainCaller(
+					this.slices.filter(({ selected }) => selected),
+				)
+					? ` ${NO_CALLER}`
+					: "") +
+				" upgrade finds it and passes it to createApp(). Let it inject no v4 class with constructor parameters: until that class moves this is a type error, so write a copy without them, marked @provideSingleton() of v5.",
+			who,
 		);
-		this.findings[this.findings.length - 1].about = who;
 	}
 
 	// ── Settling ───────────────────────────────────────────────────────
@@ -826,10 +836,19 @@ class Upgrade {
 				},
 				this.rules,
 			);
-			const edits = rewrite.run();
-			if (this.appBlocked || moving.some(stays)) continue;
-			if (!isWhole && !this.canAuthenticate(moving)) return;
-			const errors = this.proveProject(edits, rewrite.created, isWhole);
+			let edits: Map<TS.SourceFile, FileEdits>;
+			let errors: Array<NewError>;
+			try {
+				edits = rewrite.run();
+				if (this.appBlocked || moving.some(stays)) continue;
+				if (!isWhole && !this.canAuthenticate(moving)) return;
+				errors = this.proveProject(edits, rewrite.created, isWhole);
+			} catch (error) {
+				if (!(error instanceof OverlapError)) throw error;
+				this.fileEdits.clear();
+				this.overlap(error, moving);
+				continue;
+			}
 			if (errors.length === 0) {
 				if (this.appBlocked) continue;
 				this.edits = edits;
@@ -1029,6 +1048,28 @@ class Upgrade {
 		});
 	}
 
+	/** A file whose layout upgrade cannot write: its modules wait, or all do where it is no module's. */
+	private overlap(
+		{ file, position }: OverlapError,
+		moving: ReadonlyArray<Slice>,
+	): void {
+		const { p } = this;
+		const { line } = file.getLineAndCharacterOfPosition(position);
+		const own = moving.filter(({ node, classes }) =>
+			[node, ...classes].some((one) => one.getSourceFile() === file),
+		);
+		for (const report of own.length > 0
+			? own.map((slice) => this.reporter(slice.name, slice))
+			: [this.reporter("*")])
+			report(
+				"blocked",
+				"unknown-code",
+				{ file: p.path(file), line: line + 1 },
+				`Two changes meet on this line of ${p.path(file)}, so upgrade cannot write the file.`,
+				FORMAT_FIRST,
+			);
+	}
+
 	/** Give each error to the modules it comes from. */
 	private blame(
 		errors: ReadonlyArray<NewError>,
@@ -1078,11 +1119,14 @@ class Upgrade {
 			"type-error",
 			{ file: this.p.path(error.file), line: line + 1 },
 			`${!isBeside ? "Rewritten, this does not compile" : slice === "*" ? "With the application rewritten, this no longer compiles" : `With ${slice.name} rewritten, this no longer compiles`}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
-			error.code === 2554 && /\bnew\b/.test(error.line)
-				? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
-				: slice === "*"
-					? this.applicationFix(error)
-					: this.handlerFix(error),
+			// What does not even parse was not put together right.
+			error.isSyntax
+				? FORMAT_FIRST
+				: error.code === 2554 && /\bnew\b/.test(error.line)
+					? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
+					: slice === "*"
+						? this.applicationFix(error)
+						: this.handlerFix(error),
 		);
 	}
 
@@ -1535,6 +1579,23 @@ class Upgrade {
 	}
 
 	/**
+	 * The guard's question for a caller, where a route that moves depends on
+	 * it and `isAuthenticated()` only looks at who the caller is. Where it
+	 * asks more, `principalRules()` says what to do.
+	 */
+	private plainCaller(moving: ReadonlyArray<Slice>): boolean {
+		if (
+			!this.reading.authProvider ||
+			!moving.some(({ routes }) =>
+				routes.some(({ asksCaller }) => asksCaller),
+			)
+		)
+			return false;
+		const { found, rules } = authRules(this.p);
+		return found > 0 && rules.length === 0;
+	}
+
+	/**
 	 * What v4's `isAuthenticated()` and `isInRole()` ask besides who the
 	 * caller is and the list of roles, where a route that moves depends on
 	 * it. v5 calls neither.
@@ -1835,15 +1896,23 @@ class Upgrade {
 		{ path }: Opening,
 		moving: ReadonlyArray<Slice>,
 	): Array<Route> {
-		// Express answers a path and all below it.
-		const at = path && joinPath(this.reading.prefix, path);
+		const { prefix } = this.reading;
+		// A path that repeats the prefix is mounted as written too.
+		const at = path
+			? [
+					joinPath(prefix, path),
+					...(startsWithPath(path, prefix) ? [path] : []),
+				]
+			: ["/"];
 		return moving
 			.flatMap(({ routes }) => routes)
-			.filter(
-				(route) =>
-					!at ||
-					overlaps(at, route.path) ||
-					overlaps(joinPath(at, "*rest"), route.path),
+			.filter((route) =>
+				// Express answers a path and all below it.
+				at.some(
+					(one) =>
+						overlaps(one, route.path) ||
+						overlaps(joinPath(one, "*rest"), route.path),
+				),
 			);
 	}
 
@@ -1978,9 +2047,16 @@ class Upgrade {
 				`v4 signs callers in with ${[...signsIn].join(", ")}, each on routes of its own. v5 has one Authenticator, so a caller of any kind it knows gets in where v4 asked for another: ${shownRoutes(closed)}.`,
 				"If they are one kind of caller, nothing to do. Else return a role for each kind from authenticate(), and put requireRoles() on the routes that are for one.",
 			);
-		for (const { node, message, fix } of this.authenticatorClass
-			? this.principalRules(moving)
-			: [])
+		if (!this.authenticatorClass) return;
+		if (this.plainCaller(moving))
+			report(
+				"changed",
+				"auth-provider",
+				this.authenticatorClass,
+				`v4 refused whom isAuthenticated() refused. v5 lets in every caller ${this.p.name(this.authenticatorClass)} returns.`,
+				NO_CALLER,
+			);
+		for (const { node, message, fix } of this.principalRules(moving))
 			report("changed", "auth-provider", node, message, fix);
 	}
 
@@ -2298,6 +2374,12 @@ function keysWhere<K, V>(
 	test: (value: V) => boolean,
 ): Array<K> {
 	return [...map].filter(([, value]) => test(value)).map(([key]) => key);
+}
+
+/** Whether a path is this one or below it: `/api/x` for `/api`, not `/apiary`. */
+function startsWithPath(path: string, start: string): boolean {
+	const read = (one: string): string => `${joinPath(one)}/`.toLowerCase();
+	return read(path).startsWith(read(start));
 }
 
 /** Whether every path of `other` is one `path` answers: `/users/:id` covers `/users/export`. */

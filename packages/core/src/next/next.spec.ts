@@ -632,6 +632,124 @@ describe("stopping a v5 application", () => {
     await stopped;
   });
 
+  it("starts and stops an instance once that is listed under two tokens", async () => {
+    const steps: Array<string> = [];
+    const life = (name: string) => ({
+      bootstrap: () => void steps.push(`${name} up`),
+      shutdown: () => {
+        steps.push(`${name} down`);
+        throw new Error("busy");
+      },
+    });
+    const pool = life("pool");
+    const reads = token<object>("READS");
+    const writes = token<object>("WRITES");
+    @provideSingleton()
+    class Mailer {
+      private readonly own = life("mailer");
+      bootstrap(): void {
+        this.own.bootstrap();
+      }
+      shutdown(): void {
+        this.own.shutdown();
+      }
+    }
+    const app = createApp(
+      createModule([
+        // The same value twice, and a second name for a class.
+        { provide: reads, useValue: pool },
+        {
+          provide: token<object>("MAIL"),
+          useFactory: () => inject(Mailer),
+          scope: "application",
+        },
+        { provide: writes, useValue: pool },
+        Mailer,
+        // Its equal is another instance.
+        { provide: token<object>("OTHER"), useValue: life("other") },
+      ]),
+    );
+    await app.start();
+    expect(steps).toEqual(["pool up", "mailer up", "other up"]);
+    // The name in the error is the token it was made for first.
+    await expect(app.stop()).rejects.toThrow(
+      "shutdown() failed: OTHER, Mailer, READS.",
+    );
+    expect(steps.slice(3)).toEqual(["other down", "mailer down", "pool down"]);
+  });
+
+  it("starts and stops a singleton that only a request-scoped controller injects", async () => {
+    const steps: Array<string> = [];
+    @provideSingleton()
+    class Sessions {
+      bootstrap(): void {
+        steps.push("up");
+      }
+      shutdown(): void {
+        steps.push("down");
+      }
+    }
+    @provide()
+    class PerRequest {
+      readonly sessions = inject(Sessions);
+    }
+    @controller("/")
+    class Health {
+      readonly own = inject(PerRequest);
+      @GET("/")
+      ok() {
+        return { steps: [...steps] };
+      }
+    }
+    for (const listed of [[Health], [Health, PerRequest, Sessions]]) {
+      steps.length = 0;
+      const app = createApp(createModule(listed));
+      expect(app.describe().routes[0].scope).toBe("request");
+      await app.start();
+      expect(await (await call(app, "/")).json()).toEqual({ steps: ["up"] });
+      await app.stop();
+      expect(steps).toEqual(["up", "down"]);
+    }
+  });
+
+  it("neither starts nor stops a singleton that a request makes first", async () => {
+    const steps: Array<string> = [];
+    @provideSingleton()
+    class Late {
+      bootstrap(): void {
+        steps.push("up");
+      }
+      shutdown(): void {
+        steps.push("down");
+      }
+    }
+    let made = 0;
+    @provide()
+    class PerRequest {
+      // Not taken when createApp() makes one to check the wiring.
+      readonly late = ++made > 1 ? inject(Late) : undefined;
+    }
+    @controller("/")
+    class Health {
+      readonly own = inject(PerRequest);
+      @GET("/")
+      ok() {
+        return { late: this.own.late !== undefined };
+      }
+    }
+    const app = createApp(createModule([Health]));
+    await app.start();
+    expect(await (await call(app, "/")).json()).toEqual({ late: true });
+    await app.stop();
+    expect(steps).toEqual([]);
+    // Listed in a module, it is made at createApp(), whatever injects it.
+    made = 0;
+    const listed = createApp(createModule([Health, Late]));
+    await listed.start();
+    await listed.stop();
+    expect(steps).toEqual(["up", "down"]);
+  });
+
   it("leaves a value alone whose bootstrap or shutdown is no function", async () => {
     const app = createApp(
       createModule(

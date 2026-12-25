@@ -1,7 +1,8 @@
 // Starting on a port that another process is listening on.
 //
 // A stand-in for "some other service" holds a port in its own process, and
-// a real application is started against that port through bootstrap().
+// a real application is started against that port, through bootstrap() or
+// listen().
 // Outside development the application must not touch the other process;
 // in development it takes the port, as it does after a hot reload left
 // the previous run behind.
@@ -32,7 +33,8 @@ class App extends AppExpress {
   async serverShutdown() {}
 }
 
-bootstrap(App).then(() => {
+const { START, PORT } = process.env;
+(START === "listen" ? new App().listen(Number(PORT)) : bootstrap(App)).then(() => {
   fs.writeFileSync("results.json", JSON.stringify({ listening: true }));
   setTimeout(() => process.exit(0), 200);
 });
@@ -84,6 +86,7 @@ describe.each([
   ["production", { NODE_ENV: "production" }],
   ["staging", { NODE_ENV: "staging" }],
   ["test", { NODE_ENV: "test" }],
+  ["staging, by listen() alone", { NODE_ENV: "staging", START: "listen" }],
 ])("in %s, with the port held by another process", (_name, env) => {
   let holder: Holder;
   let run: ApplicationResult;

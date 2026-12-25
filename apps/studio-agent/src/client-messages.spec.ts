@@ -1,9 +1,10 @@
 // What the agent answers to the messages of a Studio client, read over a real
 // connection to an agent that runs in a process of its own: the application.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
+import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,14 +63,23 @@ class Client {
     );
   }
 
-  /** Read until a message matches; fails when the agent is gone. */
-  async until(matches: (message: Message) => boolean): Promise<Message> {
-    for (let from = 0; ;) {
+  /**
+   * Read until a message matches, of those after the first `from`; fails
+   * when the agent is gone.
+   */
+  async until(
+    matches: (message: Message) => boolean,
+    from = 0,
+  ): Promise<Message> {
+    for (;;) {
       const found = this.messages.slice(from).find(matches);
       if (found) return found;
       from = this.messages.length;
-      const packets = (await (await fetch(this.session)).text()).split("\x1e");
-      for (const packet of packets) {
+      const response = await fetch(this.session);
+      const text = await response.text();
+      // Asking again would get the same answer for ever.
+      if (!response.ok) throw new Error(`The connection is closed: ${text}`);
+      for (const packet of text.split("\x1e")) {
         if (packet === "2") await this.post("3");
         if (!packet.startsWith("42")) continue;
         const [, message] = JSON.parse(packet.slice(2)) as [string, Message];
@@ -78,12 +88,27 @@ class Client {
     }
   }
 
-  /** Send a message, and get what was answered until `ping_studio` was. */
-  async ask(event: string, ...payload: Array<unknown>): Promise<Message[]> {
+  /**
+   * Send a message, wait for its answer, and get all answers to it: what is
+   * of this type, or an `error` that names the event. The agent also sends
+   * messages by itself at any time, such as a log line or a new security
+   * report, and those are no answers.
+   */
+  async ask(
+    type: string,
+    event: string,
+    ...payload: Array<unknown>
+  ): Promise<Message[]> {
+    const answers = (message: Message): boolean =>
+      message.type === "error"
+        ? (message.data as { event: unknown }).event === event
+        : message.type === type;
     const from = this.messages.length;
     await this.send(event, ...payload);
+    await this.until(answers, from);
+    // A second answer would have arrived too.
     await this.ping();
-    return this.messages.slice(from, -1);
+    return this.messages.slice(from).filter(answers);
   }
 
   async ping(): Promise<void> {
@@ -99,6 +124,10 @@ class Client {
 
 interface Application {
   process: ChildProcess;
+  /** Of the agent, for a further client. */
+  port: number;
+  /** Where it works. */
+  directory: string;
   client: Client;
   events: Array<string>;
   registeredOtherwise: Array<string>;
@@ -106,18 +135,142 @@ interface Application {
   output: () => string;
 }
 
-async function startApplication(mode?: "failing"): Promise<Application> {
+/** What a test has done so far, for the message of one that fails. */
+class Progress {
+  at = "";
+  output = (): string => "";
+  private readonly done: Array<string> = [];
+  private since = Date.now();
+
+  step(next: string): void {
+    const now = Date.now();
+    if (this.at) this.done.push(`${this.at} ${now - this.since} ms`);
+    this.at = next;
+    this.since = now;
+  }
+
+  failure(cause: unknown): Error {
+    const { message } = cause as Error;
+    const before = this.done.join(", ") || "nothing";
+    return new Error(
+      `Failed at ${this.at}: ${message}\nDone before: ${before}\n${this.output()}`,
+      { cause },
+    );
+  }
+}
+
+/**
+ * More than four fifths of what a start would load. These packages trace
+ * requests, and the application serves none.
+ */
+const STAND_INS: Record<string, string> = {
+  "@opentelemetry/sdk-node":
+    "export class NodeSDK { start() {} async shutdown() {} }",
+  "@opentelemetry/auto-instrumentations-node":
+    "export const getNodeAutoInstrumentations = () => [];",
+  "@opentelemetry/resources":
+    "export const resourceFromAttributes = (attributes) => ({ attributes });",
+  "@opentelemetry/core": `
+    export const RPCType = { HTTP: "http" };
+    export const getRPCMetadata = () => undefined;
+    export const setRPCMetadata = (context) => context;
+    export const suppressTracing = (context) => context;`,
+};
+
+const compiledTo = fs.mkdtempSync(path.join(os.tmpdir(), "studio-agent-"));
+afterAll(() => fs.promises.rm(compiledTo, { recursive: true, force: true }));
+
+// The one that vite brings, which it does not export.
+const compiler = createRequire(createRequire(import.meta.url).resolve("vite"))(
+  "esbuild",
+);
+
+/**
+ * Compile the agent and all it uses to one file, for every application here.
+ */
+async function compileAgent(progress: Progress): Promise<string> {
+  const outfile = path.join(compiledTo, "agent.mjs");
+  const began = Date.now();
+  progress.step("starting the compiler");
+  // Its process runs when it answers.
+  await compiler.transform("");
+  const startMs = Date.now() - began;
+  progress.step("compiling the agent");
+  const { metafile } = await compiler.build({
+    metafile: true,
+    stdin: {
+      contents: `
+        export { StudioAgent } from "./agent.ts";
+        export { SecurityEngine } from "./security/index.ts";
+        export { CoverageEngine } from "./coverage/index.ts";`,
+      resolveDir: path.dirname(fileURLToPath(import.meta.url)),
+    },
+    outfile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    // For the packages in it that are CommonJS.
+    banner: {
+      js: `import { createRequire } from "node:module";
+           const require = createRequire(import.meta.url);`,
+    },
+    plugins: [
+      {
+        name: "stand-ins",
+        setup(build: any): void {
+          const namespace = "stand-in";
+          build.onResolve(
+            { filter: /^@opentelemetry\// },
+            ({ path }: { path: string }) =>
+              Object.hasOwn(STAND_INS, path) ? { path, namespace } : undefined,
+          );
+          build.onLoad(
+            { filter: /./, namespace },
+            ({ path }: { path: string }) => ({ contents: STAND_INS[path] }),
+          );
+        },
+      },
+    ],
+  });
+  const read = Object.values<{ bytes: number }>(metafile.inputs);
+  const kilobytes = read.reduce((sum, { bytes }) => sum + bytes, 0) / 1024;
+  console.log(
+    `The compiler started in ${startMs} ms and compiled the agent in ` +
+      `${Date.now() - began - startMs} ms: ${read.length} files, ${Math.round(kilobytes)} KB`,
+  );
+  return outfile;
+}
+
+// While this file loads, as the specs do that import the agent: a test's time
+// is for its messages. A Windows machine that was busy with the tests of the
+// other packages took over 50 s for this, which is half a second elsewhere.
+const compilation = new Progress();
+const agentFile = await within(300_000, compileAgent(compilation))
+  .catch((error: unknown) => {
+    // No hook runs when a file cannot be loaded.
+    fs.rmSync(compiledTo, { recursive: true, force: true });
+    throw compilation.failure(error);
+  })
+  // Its process, also when it does not answer.
+  .finally(() => compiler.stop());
+
+async function startApplication(
+  mode?: "failing",
+  progress = new Progress(),
+): Promise<Application> {
+  progress.step("starting the application");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "studio-messages-"));
   const fixture = fileURLToPath(
     new URL("./client-messages.fixture.mjs", import.meta.url),
   );
-  const args = [fixture, directory, ...(mode ? [mode] : [])];
+  const args = [fixture, agentFile, ...(mode ? [mode] : [])];
   const child = spawn(process.execPath, args, {
-    cwd: path.dirname(path.dirname(fixture)),
+    cwd: directory,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     env: { ...process.env, EXPRESSOTS_STUDIO_FS_WATCH: "false" },
   });
   let output = "";
+  progress.output = () => output;
   child.stdout?.on("data", (chunk) => (output += chunk));
   child.stderr?.on("data", (chunk) => (output += chunk));
   const exited = new Promise<never>((_resolve, reject) =>
@@ -150,11 +303,14 @@ async function startApplication(mode?: "failing"): Promise<Application> {
   const { port } = await told<{ port: number }>();
   const registered =
     told<Pick<Application, "events" | "registeredOtherwise">>();
+  progress.step("connecting to the application");
   const client = await Client.connect(port);
   // What a new client is sent has arrived.
   await client.ping();
   return {
     process: child,
+    port,
+    directory,
     client,
     ...(await registered),
     output: () => output,
@@ -189,24 +345,38 @@ const PAYLOADS: Array<Array<unknown>> = [
   [{ targetKind: "finding", targetId: 5 }],
 ];
 
+/** Fails when the work takes longer, and leaves the work to itself. */
+function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Not done in ${ms} ms`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 describe("the messages of a Studio client", () => {
   for (const mode of [undefined, "failing"] as const) {
     it(`answers after any message${mode ? ", when all it asks fails" : ""}`, async () => {
-      const app = await startApplication(mode);
-      const events = app.events.filter((event) => event !== "disconnect");
-      expect(events.length).toBeGreaterThanOrEqual(30);
+      const progress = new Progress();
+      const askEverything = async (): Promise<void> => {
+        const app = await startApplication(mode, progress);
+        const events = app.events.filter((event) => event !== "disconnect");
+        expect(events.length).toBeGreaterThanOrEqual(30);
 
-      for (const event of events) {
-        await app.client.sendEach(event, PAYLOADS);
-        await app.client.ping().catch((error: unknown) => {
-          throw new Error(`No answer after "${event}":\n${app.output()}`, {
-            cause: error,
-          });
-        });
-      }
+        for (const event of events) {
+          progress.step(`"${event}"`);
+          await app.client.sendEach(event, PAYLOADS);
+          await app.client.ping();
+        }
 
-      // Somebody else can still connect.
-      expect(app.process.exitCode).toBeNull();
+        // Somebody else can still connect.
+        expect(app.process.exitCode).toBeNull();
+      };
+
+      // Less than the limit of the test, which cannot say where it was.
+      await within(50_000, askEverything()).catch((error: unknown) => {
+        throw progress.failure(error);
+      });
     }, 60_000);
   }
 
@@ -226,7 +396,7 @@ describe("the messages of a Studio client", () => {
       }),
     ];
 
-    expect(await client.ask("replay")).toEqual([
+    expect(await client.ask("replay_result", "replay")).toEqual([
       expect.objectContaining({
         type: "replay_result",
         data: {
@@ -235,14 +405,18 @@ describe("the messages of a Studio client", () => {
         },
       }),
     ]);
-    expect(await client.ask("get_exchange", { id: 5 })).toEqual(
+    expect(await client.ask("exchange", "get_exchange", { id: 5 })).toEqual(
       error("get_exchange", '"id" has to be text that is not empty.'),
     );
-    expect(await client.ask("search_exchanges", null)).toEqual(
+    expect(await client.ask("exchanges", "search_exchanges", null)).toEqual(
       error("search_exchanges", '"query" has to be text.'),
     );
     expect(
-      await client.ask("api_request", { id: "a", url: "/", method: 5 }),
+      await client.ask("api_response", "api_request", {
+        id: "a",
+        url: "/",
+        method: 5,
+      }),
     ).toEqual([
       expect.objectContaining({
         type: "api_response",
@@ -256,6 +430,39 @@ describe("the messages of a Studio client", () => {
     expect(output()).not.toContain("Error answering");
   }, 30_000);
 
+  it("compares with a specification inside the project folder only", async () => {
+    const { client } = await startApplication();
+    const drift = async (payload: object): Promise<unknown> => {
+      const [answer] = await client.ask(
+        "openapi_drift",
+        "get_openapi_drift",
+        payload,
+      );
+      expect(answer.type).toBe("openapi_drift");
+      return answer.data;
+    };
+    const failed = (error: string): unknown => ({ success: false, error });
+
+    // The application's folder holds the recordings, and no specification.
+    expect(await drift({})).toEqual(failed('"openapi.json" cannot be read.'));
+    expect(await drift({ specPath: "studio.db" })).toEqual(
+      failed(`"studio.db" ${hasSqlite ? "is not JSON" : "cannot be read"}.`),
+    );
+    expect(await drift({ specPath: "../openapi.json" })).toEqual(
+      failed(
+        '"../openapi.json" is outside the project folder. Only a file inside it is read.',
+      ),
+    );
+    for (const specPath of [5, null, "", {}]) {
+      expect(await drift({ specPath })).toEqual(
+        failed('"specPath" has to be text that is not empty.'),
+      );
+    }
+    expect(await drift({ spec: { paths: {} } })).toMatchObject({
+      findings: [],
+    });
+  }, 30_000);
+
   it.runIf(hasSqlite)(
     "lists exchanges with the defaults for a limit it cannot use",
     async () => {
@@ -264,7 +471,7 @@ describe("the messages of a Studio client", () => {
         event: string,
         ...payload: Array<unknown>
       ): Promise<Array<string>> => {
-        const [answer] = await client.ask(event, ...payload);
+        const [answer] = await client.ask("exchanges", event, ...payload);
         expect(answer.type).toBe("exchanges");
         return (answer.data as Array<{ request: { path: string } }>).map(
           ({ request }) => request.path,
@@ -291,6 +498,92 @@ describe("the messages of a Studio client", () => {
     },
     30_000,
   );
+
+  it("turns recording on and off for `true` and `false` only", async () => {
+    const { client } = await startApplication();
+    const state = async (): Promise<unknown> => {
+      // A new client is told the state first; after that only its changes.
+      const [answer] = await client.ask("runtime", "get_runtime");
+      return (answer.data as { recordingEnabled: unknown }).recordingEnabled;
+    };
+    const unreadable = {
+      type: "error",
+      data: {
+        event: "set_recording",
+        success: false,
+        error: '"enabled" has to be true or false.',
+      },
+    };
+
+    for (const enabled of [true, false, true]) {
+      const answers = await client.ask("recording_state", "set_recording", {
+        enabled,
+      });
+      expect(answers[0]).toMatchObject({
+        type: "recording_state",
+        data: { enabled },
+      });
+      const wrong = [
+        [],
+        [null],
+        [{}],
+        ...[0, 1, "", "false", null, []].map((value) => [{ enabled: value }]),
+      ];
+      for (const payload of wrong) {
+        expect(
+          await client.ask("recording_state", "set_recording", ...payload),
+        ).toEqual([expect.objectContaining(unreadable)]);
+      }
+      expect(await state()).toBe(enabled);
+    }
+  }, 30_000);
+
+  it("answers every client that asks for a scan at the same time", async () => {
+    const { client, port } = await startApplication();
+    const other = await Client.connect(port);
+    for (const each of [client, other]) await each.ping();
+    const seen = [client, other].map((each) => each.messages.length);
+
+    const rescans = Array.from({ length: 18 }, () => []);
+    await Promise.all(
+      [client, other].map((each) => each.sendEach("rescan", rescans)),
+    );
+    for (const [i, each] of [client, other].entries()) {
+      await each.until(({ type }) => type === "structure", seen[i]);
+      expect(await each.ask("routes", "rescan")).not.toHaveLength(0);
+    }
+  }, 30_000);
+
+  it("tells every client that waits when a scan fails", async () => {
+    const { client, port, directory } = await startApplication();
+    const other = await Client.connect(port);
+    await other.ping();
+    const askBoth = (type: string): Promise<Message[][]> =>
+      Promise.all([client, other].map((each) => each.ask(type, "rescan")));
+
+    const scanFails = path.join(directory, "scan-fails");
+    fs.writeFileSync(scanFails, "");
+    for (const answers of await askBoth("error")) {
+      expect(answers).toEqual([
+        expect.objectContaining({
+          type: "error",
+          data: {
+            event: "rescan",
+            success: false,
+            error:
+              "The scan of the project failed, so the routes are those of the last scan. The log of the application says why.",
+          },
+        }),
+      ]);
+    }
+
+    fs.rmSync(scanFails);
+    for (const answers of await askBoth("routes")) {
+      expect(new Set(answers.map(({ type }) => type))).toEqual(
+        new Set(["routes"]),
+      );
+    }
+  }, 30_000);
 
   it("answers and logs a handler that fails, without its error's text", async () => {
     const { client, output } = await startApplication("failing");
@@ -333,13 +626,9 @@ describe("the messages of a Studio client", () => {
     ];
 
     for (const [event, payload, { type, data }] of answers) {
-      const received = await client.ask(event, payload);
-      // The line in the log is sent too, as any other.
-      const [answer] = received.filter((message) => message.type !== "log");
-      expect(answer).toMatchObject({
-        type,
-        data: { ...(data as object), ...failed(event) },
-      });
+      expect(await client.ask(type, event, payload)).toMatchObject([
+        { type, data: { ...(data as object), ...failed(event) } },
+      ]);
       // What the process writes can arrive later than its answer.
       await vi.waitFor(() => {
         const lines = output().split("\n");

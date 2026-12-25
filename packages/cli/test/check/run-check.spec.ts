@@ -32,7 +32,14 @@ afterAll(() => {
 });
 
 /** Run a stand-in application given as JavaScript source. */
-function run(name: string, source: string, timeoutMs = 20_000) {
+function run(
+	name: string,
+	source: string,
+	{
+		timeoutMs = 20_000,
+		listener,
+	}: { timeoutMs?: number; listener?: string } = {},
+) {
 	const script = path.join(dir, `${name}.cjs`);
 	writeFileSync(script, source);
 	return runCheck({
@@ -41,6 +48,7 @@ function run(name: string, source: string, timeoutMs = 20_000) {
 		cwd: dir,
 		timeoutMs,
 		showOutput: false,
+		listener,
 	});
 }
 
@@ -102,8 +110,19 @@ describe("runCheck", () => {
 		const outcome = await run("silent", `process.exit(0);`);
 
 		expect(outcome.ok).toBe(false);
-		expect(outcome.error?.summary).toContain(
-			"exited without reporting a result",
+		expect(outcome.error?.summary).toBe(
+			"The application exited without reporting a result. It may not start through bootstrap() or listen().",
+		);
+	});
+
+	it("names getRequestListener() where that starts the v4 half", async () => {
+		const outcome = await run("v4-half", `process.exit(0);`, {
+			listener: "src/main.ts",
+		});
+
+		expect(outcome.ok).toBe(false);
+		expect(outcome.error?.summary).toBe(
+			"The application exited without reporting a result. src/main.ts did not get to getRequestListener() in this check run, so the v4 half was not looked at. Call it in every run, under no condition.",
 		);
 	});
 
@@ -127,7 +146,7 @@ describe("runCheck", () => {
 		const outcome = await run(
 			"hangs",
 			`console.log("connecting to the database..."); setInterval(() => {}, 1000);`,
-			3_000,
+			{ timeoutMs: 3_000 },
 		);
 
 		expect(outcome.ok).toBe(false);

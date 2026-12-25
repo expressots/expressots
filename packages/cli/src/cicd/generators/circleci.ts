@@ -1,10 +1,13 @@
 import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { circleCiNodeImage, image } from "../images";
-import { testStep } from "../test-job";
+import { circleCiImageScan } from "../image-scan";
+import { otherImage } from "../other-image";
+import { ciInstall } from "../package-manager";
+import { INFORMATIVE } from "../project-checks";
+import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
-	getCiInstallCommand,
 	getLockfileName,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
@@ -22,6 +25,9 @@ export async function generateCircleCI(
 	);
 }
 
+/** The image that this run pushed. */
+const PUSHED = "$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME:$CIRCLE_SHA1";
+
 function generateCircleCIContent(options: GeneratorOptions): string {
 	const {
 		nodeVersion,
@@ -29,18 +35,13 @@ function generateCircleCIContent(options: GeneratorOptions): string {
 		strategy,
 		includeSecurity,
 		e2e,
-		test,
-		includeCoverage,
+		checks,
 		deployTarget,
 		branch,
 	} = options;
 
-	const installCmd = getCiInstallCommand(packageManager, {
-		bootstrapBun: true,
-	});
-	const testCmd = getRunScriptCommand(packageManager, "test");
+	const installCmd = ciInstall(packageManager, { sudo: true });
 	const buildCmd = getRunScriptCommand(packageManager, "build");
-	const lintCmd = getRunScriptCommand(packageManager, "lint");
 	const lockfile = getLockfileName(packageManager);
 
 	let content = `# CircleCI Configuration
@@ -75,33 +76,34 @@ commands:
             - node_modules
 
 jobs:
-  lint:
+${
+	checks.lint
+		? `  lint:
     executor: node-executor
     steps:
       - checkout
       - install-deps
       - run:
           name: Run linter
-          command: ${lintCmd}
+          command: ${checks.lint}
 
-  test:
+`
+		: ""
+}  test:
     executor: node-executor
     steps:
       - checkout
       - install-deps
-      - run:
-          name: Run tests
-          ${testStep.circleci(test, `${testCmd}${includeCoverage ? " --coverage" : ""}`)}
-`;
+${testSteps.circleci(checks.tests)}`;
 
-	if (includeCoverage) {
+	if (checks.coverage) {
 		content += `      - store_artifacts:
           path: coverage
       - run:
           name: Upload coverage
           command: |
             if [ -n "$CODECOV_TOKEN" ]; then
-              npx codecov
+              npx codecov || echo "The upload failed. It does not stop the pipeline."
             fi
 
 `;
@@ -120,6 +122,7 @@ jobs:
       - image: ${image("aquasec/trivy")}
     steps:
       - checkout
+      # ${INFORMATIVE}
       - run:
           name: Run security scan
           command: trivy fs --exit-code 0 --severity HIGH,CRITICAL .
@@ -182,34 +185,39 @@ jobs:
 
 `;
 
+	// Container scan
+	if (includeSecurity) content += circleCiImageScan(PUSHED);
+
 	// Deploy job
 	if (deployTarget !== "none") {
 		content += generateCircleCIDeployJob(deployTarget);
 	}
 
 	// Workflows
-	content += `workflows:
-  build-and-deploy:
-    jobs:
-      - lint:
-          filters:
+	const filters = `          filters:
             branches:
               only:
                 - ${branch}
                 - /^feature/.*/
-      - test:
-          requires:
-            - lint
 `;
+	// The first jobs have the filter; one that waits for them needs none.
+	const afterLint = checks.lint
+		? `          requires:
+            - lint
+`
+		: filters;
+	content += `workflows:
+  build-and-deploy:
+    jobs:
+${checks.lint ? `      - lint:\n${filters}` : ""}      - test:
+${afterLint}`;
 
 	if (
 		includeSecurity &&
 		(strategy === "comprehensive" || strategy === "security-focused")
 	) {
 		content += `      - security:
-          requires:
-            - lint
-`;
+${afterLint}`;
 	}
 
 	if (e2e) {
@@ -240,10 +248,20 @@ jobs:
               only: ${branch}
 `;
 
+	if (includeSecurity) {
+		content += `      - scan-image:
+          requires:
+            - docker-build
+          filters:
+            branches:
+              only: ${branch}
+`;
+	}
+
 	if (deployTarget !== "none") {
 		content += `      - deploy:
           requires:
-            - docker-build
+            - ${includeSecurity ? "scan-image" : "docker-build"}
           filters:
             branches:
               only: ${branch}
@@ -260,10 +278,19 @@ function generateCircleCIDeployJob(target: string): string {
     docker:
       - image: ${image("alpine/kubectl")}
     steps:
+      # KUBE_CONFIG, an environment variable of the project, has the kubeconfig
+      # in base64
+      - run:
+          name: Configure kubectl
+          command: |
+            ${checkVariables(["KUBE_CONFIG"], "the environment variables of the project").join("\n            ")}
+            umask 077
+            mkdir -p ~/.kube
+            echo "$KUBE_CONFIG" | base64 -d > ~/.kube/config
       - run:
           name: Deploy to Kubernetes
           command: |
-            kubectl set image deployment/expressots-app app=$DOCKER_IMAGE:$CIRCLE_SHA1
+            kubectl set image deployment/expressots-app app=${PUSHED}
             kubectl rollout status deployment/expressots-app
 
 `;
@@ -275,8 +302,8 @@ function generateCircleCIDeployJob(target: string): string {
       - checkout
       - run:
           name: Install Railway CLI
-          command: npm install -g @railway/cli
-      - run:
+          command: sudo npm install -g @railway/cli
+${otherImage("railway", "      ")}      - run:
           name: Deploy to Railway
           command: railway up
 
@@ -288,7 +315,7 @@ function generateCircleCIDeployJob(target: string): string {
     steps:
       - run:
           name: Deploy
-          command: echo "Deploy to ${target}"
+          command: echo "Deploy ${PUSHED} to ${target}"
 
 `;
 	}

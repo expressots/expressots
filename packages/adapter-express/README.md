@@ -52,7 +52,43 @@ export class App extends AppExpress {
 void bootstrap(App); // starts on process.env.PORT or 3000
 ```
 
-`bootstrap()` builds the container, runs the `AppExpress` lifecycle hooks (`globalConfiguration`, `configureServices`, `postServerInitialization`), starts the HTTP server, and wires graceful shutdown on SIGINT / SIGTERM.
+`bootstrap()` builds the container, runs `globalConfiguration()` and `configureServices()`, opens the port, runs `postServerInitialization()` and then the providers' `bootstrap()`, and wires graceful shutdown on SIGINT / SIGTERM.
+
+## Ready before the port opens
+
+The port is open before `postServerInitialization()` and the providers' `bootstrap()` run, so a request can arrive before a provider is ready. A `bootstrap()` that still runs after 10 seconds is named in the log, once, and the start goes on waiting for it.
+
+If your providers must be ready first, start without a port in `App`:
+
+```typescript
+async listen(...args: Parameters<AppExpress["listen"]>) {
+  await this.getRequestListener(); // runs the hooks; a failing one stops the start here
+  return super.listen(...args); // opens the port
+}
+```
+
+Connections are then refused until every hook has ended. A `bootstrap()` that waits for a promise that never settles, with nothing else open, ends the process with status 0 and no message, because no port keeps it running (under a top-level `await`, Node warns and the status is 13).
+
+What else differs from `listen()` alone:
+
+- `getHttpServer()` throws in `postServerInitialization()`, so attach WebSockets after `listen()`.
+- The Studio agent does not start.
+- With `NODE_ENV=test` and no `bootstrap(App)`, so under `createTestApp()` too, the environment is `test` and not `development`: `isDevelopment()` is false.
+- The banner comes when the port opens, as before, but its startup time counts only that.
+
+## Behind a proxy
+
+Behind a load balancer or a reverse proxy every request comes from the proxy's address, so a rate limit counts all clients as one. Say what is in front, in `globalConfiguration()` or `configureServices()`:
+
+```typescript
+this.setTrustProxy(1); // the number of proxies, or all their addresses: ["10.0.0.0/8"]
+```
+
+- `req.ip` is then the client. `X-Forwarded-For` is read from its right end, so a client that sends the header itself cannot choose its address. The number must be right: with one too many it can.
+- `req.protocol` and `req.hostname` follow `X-Forwarded-Proto` and `X-Forwarded-Host` as they arrive, so the proxy must overwrite or remove both.
+- A value that would trust everyone, such as `true` or `["0.0.0.0/0"]`, is refused with `EXP4006`.
+- It reads the header as v5's `trustProxy` does. That differs from Express's own `trust proxy` setting where an entry has a port (left out here) or is no address, and where there are fewer entries than proxies: `req.ip` is then the last address that is certain.
+- `serve()`'s `trustProxy` is for the v5 half only: a v4 `fallback` needs this call too.
 
 ## Behind a v5 application
 
@@ -73,16 +109,23 @@ void main();
 
 - It runs all that `bootstrap(App)` runs except reading `.env` files (`loadEnvSync()` does that), and rejects with the same errors, before `serve()` opens a port. `postServerInitialization()` runs before the server exists: `getHttpServer()` throws there, so attach WebSockets to the server `serve()` returns.
 - `serve()` handles the signals and stops both halves, v5 first, then v4's `shutdown()` and `serverShutdown()`: on a signal, when its server is closed, and when it fails to start. After a signal the exit status is 1 if either half failed to stop; a v4 provider whose `shutdown()` fails is only logged, as with `bootstrap()`. To try again after a `serve()` that failed, make a `new App()`.
+- A SIGTERM or SIGINT while v4 still starts waits for that start, 5 seconds at most, runs v4's shutdown hooks and ends the process: with 0, or with 1 when the start or a hook failed. A second signal ends it at once. If your own code listens for the signal, it alone decides: the start goes on, and nothing is stopped.
+- `v4.stop()` runs every hook and closes the server also when a hook fails. A provider's error is logged; one from `serverShutdown()` rejects `stop()`. It does not wait for a start that still runs.
 - `serve()`'s `shutdown.timeout` covers both halves together. Within it, v4 still gives its providers, then `serverShutdown()`, 5 seconds each, and goes on without a word when that is over.
 - Give `serve()` the listener itself: it cannot stop what is behind a function around it. With `toNodeHandler()` or your own server, call `v4.stop()` yourself. Calling it as well does no harm: the hooks run once.
 - Studio is `serve()`'s too, so `setStudio()` has no effect here.
 - The application starts once: a second call returns the same listener, and a later `listen()` opens a port for the application that is already started.
+
+## Environment
+
+`bootstrap()` sets it. An application started with `listen()` alone takes it from `NODE_ENV`, or is in `development` when that is not set. In 4.x it is in `development` with `NODE_ENV=test` too; 5.0 will follow `test`, as `getRequestListener()` does already.
 
 ## Requirements
 
 - Express 5 (the adapter targets the Express 5 API; body parsing uses the Express 5 native parsers)
 - Node.js >= 20.19.0
 - `@expressots/studio-agent` is an optional peer dependency: install it to enable ExpressoTS Studio integration, or omit it with no impact on the adapter.
+- `@FileUpload()` and `Middleware.upload()` need `multer` 2 or newer, which your application installs.
 
 ## Preview modules
 

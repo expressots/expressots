@@ -1,5 +1,46 @@
 # @expressots/studio-agent
 
+## 4.6.1
+
+### Patch Changes
+
+- Release v4.6.1
+- 4b2e983: A second application on the same machine says in one line that the Studio agent's port is taken, probably by another application's agent, and that `EXPRESSOTS_STUDIO_PORT` gives this one another port. It runs on without Studio, and its requests are not recorded or traced. The tries before that, for a restart by `tsx watch`, are made without a message. `expressots-studio start --standalone` names its option, `--agent-port`.
+- 6fa38b0: A refresh that the Studio agent starts by itself (coverage, security, metrics, traces, routes) and that fails is one line in the log, and the application runs on. The next refresh runs as usual. A coverage or security report that did not arrive is sent with it; a trace that could not be reported is left out, and the traces after it are reported.
+- 4b2e983: Studio blanks more names, by one rule for headers, bodies, queries and forms. A name that ends in `token` counts (`inviteToken`, `verification_token`), and so do `otp` and `hmac`; `ticket` does when its value looks generated. So do `passphrase`, `passcode`, `secret_key`, `secret_access_key`, a password or signature with a number or `confirmation` after it (`password2`, `password_confirmation`, `X-Hub-Signature-256`), and `tokens` as a whole unless it is a number. The names that so far counted only in queries (`signature`, `sig`, and `code`, `state` and `key` with a generated value) now apply to bodies and headers too.
+
+  Tokens for pages and sync (`pageToken`, `next_token`, `continuationToken`, `syncToken`) and amounts (`max_tokens`, `totalTokens`, `tokenCount`, `costPerToken`) stay readable. A value looks generated when it has 16 characters or more without a space, with a digit, so a sentence stays readable. An empty value stays empty. What an earlier version has recorded is cleaned when the agent starts.
+
+- 6fa38b0: Studio blanks a signature whose name ends in its digest, such as `X-Shopify-Hmac-Sha256` or `signatureSha512`, as it does `X-Hub-Signature-256`. A plain `sha256` or `contentSha256` stays readable. What an earlier version has recorded is cleaned when the agent starts.
+- 4b2e983: The fields of an `application/x-www-form-urlencoded` body are blanked like the parameters of a query: `user=ada&password=abc` is recorded and shown as `user=ada&password=[REDACTED]`. This applies to requests and responses, and to replays. Text fields of a `multipart/form-data` body that a parser put into `req.body` are treated by the same names. What an earlier version has recorded is cleaned when the agent starts.
+- 6fa38b0: Studio says why a body is not recorded, in the place of the body: it is binary, compressed, larger than 1 MiB or a stream, or the application did not parse it or read it as raw bytes. A replay of such a request is refused with that reason, and "Copy as cURL", "Copy as fetch()" and the snapshot name it. The comparison of a replay shows the reason too, and does not count that body as a difference. Exchanges of an earlier version stay as they are.
+
+  A request or response over 1 MiB whose body nobody reads to its end is recorded with its answer.
+
+- 6113f4f: A message from a Studio client that the agent cannot read gets an answer that says which field is wrong, and one that fails inside the agent gets an answer too: in the message the client waits for, such as `replay_result`, or else in `error`. The agent logs one line that names the message. `get_exchanges` and `search_exchanges` use their defaults for a `limit` or an `offset` that is no whole number, and list up to 1000 exchanges at a time.
+- a22edce: The values of query parameters such as `token` are blanked like those of bodies: `GET /reset?token=abc` is recorded and shown as `/reset?token=[REDACTED]`.
+
+  - The names are those of bodies, plus `sig`, `signature` and similar. `code`, `state` and `key` are blanked only when the value looks generated (16 characters or more, with a digit), so `?code=DE` stays readable. Names and empty values stay.
+  - It applies to the recorded address and query, and to addresses in headers (`Referer`, `Location`), in strings of a body (the `instance` of an error) and in captured log lines. `EXPRESSOTS_STUDIO_REDACT=false` turns it off.
+  - A replay leaves a blanked parameter out, as it does with headers.
+  - What an earlier version has recorded, traces included, is cleaned when the agent starts.
+  - "Copy as cURL" adds `--globoff` when the address has brackets, so `ids[]=1` and a blanked value work. An exported snapshot names the agent's address without its query.
+
+- 4b2e983: Recording a request costs the same however many are stored: a median of about 0.13 ms at 1000 and at 5000 stored exchanges, where it was 0.4 ms and 4.8 ms. The database has an index for the trace of a request, added to an existing one at start, and old exchanges are deleted in batches: up to 50 more than `maxRecordedExchanges`, or 5 % of it when that is less, are stored in between. The trace of a request that is no longer stored is not kept.
+- 6fa38b0: Recording is switched by `true` or `false` only. A message without either is answered with what it has to be, and recording stays as it is.
+- 6113f4f: A replay sends the request that was recorded. A form is sent as a form and text as that text, where both went out as JSON. `0`, `false`, `""`, `null` and a body with `GET` are sent too, and a request that came packed or in pieces can be replayed. The replay goes to the port the application listens on, with the recorded `Host`, so it also works behind a mapped port. It does not follow redirects and gives up after 30 seconds. A `multipart/form-data` request is refused with the reason, because its files are not recorded. "Copy as cURL" and "Copy as fetch()" write the body by the same rules. JSON that no parser read has its credentials blanked like parsed JSON.
+- 6fa38b0: A replay goes to the application on this machine, at the port the agent was given, the one that requests come in on (Express, Bun), or `PORT`. While none of them is known, nothing is sent, and the answer names the `appPort` option and the `PORT` variable.
+
+  If you create the agent yourself, pass `appPort`. Without it and without `PORT`, an agent on Express or Bun knows the port once a request has come in, so after a restart a stored exchange can be replayed after the first request, and the answer says so. On Deno one of the two settings is needed.
+
+- 60cebea: Studio records one trace for every incoming request, from Express and from a fetch handler, with recording on or off: method, path or route, status, duration, and the calls made while answering as child spans. Before, a request had no trace. Query strings, headers, cookies and bodies stay out of spans, a slow request is no longer split in two, a trace is stored with its recorded request, and the agent's own requests are not traced. An agent started again in the same process traces again. A recorded request's `traceId` is now the id of its trace, no longer the `x-trace-id` header.
+
+  Recording a request no longer waits for the disk on every write, so a request with the agent on is faster than before.
+
+  `@opentelemetry/core` is now a direct dependency. It was installed already.
+
+- 6fa38b0: The OpenAPI drift of Studio is compared with a file inside the project folder, also after links are followed. A file that cannot be compared is answered with the reason: it is outside the project folder, cannot be read, or is not JSON. `expressots-studio emit-openapi --fail-on-drift` takes any path, as before.
+
 ## 4.6.0
 
 ### Minor Changes

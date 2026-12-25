@@ -40,9 +40,11 @@ import { urlReader } from "./light-url.js";
 import { listenError } from "./port-in-use.js";
 import {
   checkShutdown,
+  DEFAULT_TIMEOUT,
   finishOnSignal,
   startOnSignal,
   stoppingOn,
+  within,
   type ShutdownOptions,
 } from "./shutdown.js";
 import { endQuietly } from "./start-failure.js";
@@ -71,7 +73,11 @@ export interface ServableApp<TEnv = unknown> {
   handler: FetchHandler<TEnv>;
   /** Awaited by {@link serve} before the server listens. If it fails, no port is opened. */
   start?(): unknown;
-  /** Awaited by {@link serve} once the server has closed, or when it could not listen. */
+  /**
+   * Awaited by {@link serve} once the server has closed, or when it could not
+   * listen. On a signal during the start it is called at once, while `start()`
+   * still runs.
+   */
   stop?(): unknown;
 }
 
@@ -406,8 +412,8 @@ function standardHandler<TEnv>(
  * ```
  * An application with `start()` is started before the server listens, and
  * one with `stop()` is stopped after it closes, which SIGTERM and SIGINT make
- * it do once it has answered the requests in progress, and during the start once
- * that has ended. With `fallback`, an Express
+ * it do once it has answered the requests in progress, and during the start at
+ * once. With `fallback`, an Express
  * application answers what no route matches, on the same port:
  * `serve(app, { port: 3000, fallback: express })`. A v4 application is stopped
  * too, after this one: `fallback: await v4.getRequestListener()`.
@@ -433,7 +439,7 @@ export async function serve<TEnv = unknown>(
     if (isStopping(options)) {
       // The signal's handler is stopping what has started, and gives the exit
       // status. A rejection nobody handles would end the process before that.
-      log(environment, "error", "The server did not start", { error });
+      if (!isStopped(error)) log(environment, "error", "The server did not start", { error });
       return new Promise(() => undefined);
     }
     // The fallback had started already, so whatever failed, it is stopped.
@@ -450,6 +456,14 @@ export async function serve<TEnv = unknown>(
 /** Whether a signal is ending this process and `serve()` handles it: then no port is opened any more. */
 function isStopping({ shutdown }: Pick<ServeOptions, "shutdown">): boolean {
   return shutdown !== false && stoppingOn() !== undefined;
+}
+
+/**
+ * Whether `start()` ended because `stop()` was called, which is no failure:
+ * what `createApp()` of `@expressots/core/next` rejects with then.
+ */
+function isStopped(error: unknown): boolean {
+  return error instanceof Error && error.message === "stop() was called.";
 }
 
 async function listen<TEnv>(
@@ -498,32 +512,60 @@ async function listen<TEnv>(
   let slow = stopFallback
     ? "The fallback was not stopped: the application's stop()"
     : "The application's stop()";
+  const { shutdown = {} } = options;
+  /** What of the start still runs, and whether the start ends without an error. */
+  let begins: string | undefined;
+  let begun: Promise<boolean> | undefined;
   // The fallback last, as it started first, and also when the application's stop() failed.
   const stopBoth = async (): Promise<boolean> => {
+    if (begins) return stopDuringStart();
     const clean = await stopApp();
     if (!stopFallback) return clean;
     slow = "Stopping the fallback";
     return (await stopFallback(stoppingOn())) && clean;
   };
+  // stop() waits for the bootstrap() that runs, or does not know that start()
+  // does. One that hangs gets half of the time before the fallback is stopped.
+  const stopDuringStart = async (): Promise<boolean> => {
+    slow = "The application's stop()";
+    const both = Promise.all([stopApp(), begun]).then((ends) => {
+      slow = "Stopping the fallback";
+      return !ends.includes(false);
+    });
+    if (!stopFallback) return both;
+    const { timeout = DEFAULT_TIMEOUT } = shutdown || {};
+    await within(both, timeout / 2);
+    const clean = await stopFallback(stoppingOn());
+    return (await both) && clean;
+  };
   let listening = false;
   const production = environmentOf(environment) === "production";
-  const stop = (): Promise<boolean> =>
-    (stopped ??= Promise.all([stopBoth(), studio?.stop().catch(() => undefined)]).then(
-      ([clean]) => {
-        if (production && listening) log(environment, "info", "The server stopped");
-        return clean;
-      },
-    ));
-  const start = async (): Promise<StudioSession | undefined> => {
-    // First, so an application that cannot start opens nothing: no agent, no port.
-    await lifecycle?.start?.();
-    if (isStopping(options)) return undefined;
-    return startStudio(routes, options.studio, undefined, describe, environment);
+  const stopStudio = async (): Promise<void> => {
+    if (begins) await begun; // it may start just now
+    await studio?.stop().catch(() => undefined);
   };
-  const { shutdown = {} } = options;
-  const starting = shutdown && startOnSignal(start, shutdown, stop, environment, () => slow);
+  const stop = (): Promise<boolean> =>
+    (stopped ??= Promise.all([stopBoth(), stopStudio()]).then(([clean]) => {
+      if (production && listening) log(environment, "info", "The server stopped");
+      return clean;
+    }));
+  const begin = async (): Promise<void> => {
+    // First, so an application that cannot start opens nothing: no agent, no port.
+    begins = "The application's start()";
+    await lifecycle?.start?.();
+    if (isStopping(options)) return;
+    begins = "The start of Studio";
+    studio = await startStudio(routes, options.studio, undefined, describe, environment);
+  };
+  const start = (): Promise<void> => {
+    const ends = begin().finally(() => (begins = undefined));
+    begun = ends.then(() => true, isStopped);
+    return ends;
+  };
+  const starting =
+    shutdown && startOnSignal(start, shutdown, stop, environment, () => begins ?? slow);
   try {
-    studio = await (starting ? starting.started : start());
+    await (starting ? starting.started : start());
   } catch (error) {
     if (starting) starting.release();
     throw error;

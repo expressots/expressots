@@ -1,5 +1,179 @@
 # @expressots/adapter-express
 
+## 4.6.1
+
+### Patch Changes
+
+- e4a6a86: The README's example of a v4 application behind a v5 one loads `.env` in `src/env.ts`, the first import of `main.ts`. It called `loadEnvSync()` below the imports, after `createApp()` had run.
+- 0aadd6c: A response that fails halfway is ended, and every thrown value is an error. No application has to change.
+
+  - With exception filters on, a handler, stream or interceptor that fails after part of the answer is out no longer leaves the connection open. The filters are asked first, as before, then the connection is closed, as it is without filters. The same goes for a filter that begins an answer and throws, or calls `context.next()`.
+  - With filters on, an answer that is still being sent is not cut off: one a filter streams, or one a handler goes on with after `TimeoutInterceptor` gave up. It is ended once nothing has been sent for a minute.
+  - `throw undefined`, `throw null`, `throw "route"` and `throw "router"` in a handler, an interceptor or a middleware class are the 500 of any unexpected error, in `micro()` too. They were a 404, or went on to the route. `next("route")` still goes on to the next route.
+  - A middleware in `when()` or `unless()` that rejects is answered as an error.
+
+- eb2a4c3: A result with a `then` is awaited like a promise, whatever its class, so an application works with any library's promises, also where a tool has replaced the global `Promise` or `Response`. In v5 this holds for all that `@expressots/core/next` calls; in v4 for lifecycle hooks, log transports, event handlers, upload filters and the condition of `unless()`.
+- 8fd0c05: A function deployed without `NODE_ENV`, such as an AWS Lambda function that runs a server of its own, answers an error with a problem document (`application/problem+json`) when the application registered no error handler. An `AppError` keeps its status and message, any other error is a 500 with a fixed `detail`, and the log has the rest. It holds for `micro()`, for `createMicroAPI()` and for an application class. An application class that is started with `listen()` instead of `bootstrap()` answers the same with `NODE_ENV=production`. An application with an error handler, any other with `NODE_ENV=production` and one behind `awsLambdaAdapter()` answer as before.
+
+  An application of `createMicroAPI()` without an error handler answers an error as the other two kinds do. In development that is a problem document with the message and the stack, where it was Express's HTML page.
+
+- 5b1d035: Three answers no longer repeat the text of an internal error: each answers with a fixed sentence and logs the cause, with the route and the stack. The statuses are as before.
+
+  - `@FileUpload()`: when the storage fails, the answer is `{ "error": "The upload could not be processed." }`. An error thrown by a `fileFilter` is answered and logged like any other failed upload. What multer, the form's parser or the callback of your `fileFilter` says still reaches the caller word for word. To tell the caller something from a storage, pass an `AppError` on.
+  - A lazy module that cannot be loaded: `Failed to load module for route '/admin'.`
+  - `createProxy()`: 502, 503 and 504 no longer have the member `service`, which held the address of the target, and `message` of a 502 is a fixed sentence. `error` is as before. If a client of yours reads `service`, remove that.
+
+- 5b1d035: Limits given to `Middleware.upload()` now count for `@FileUpload()`; an upload above them is refused with 400.
+
+  - The answer is the one a limit in the decorator gives, `{ "error": "File too large" }` for `fileSize`. All limits count: `fileSize`, `files`, `fields` and the others.
+  - A limit in the decorator wins over the global one of the same name. To let one route take more, give it its own: `@FileUpload({ fieldName: "video" }, { limits: { fileSize: 500 * 1024 * 1024 } })`.
+  - Look at the limits in your `Middleware.upload()` before you update, if you have uploads above them. A limit that multer refuses, such as `1.5` or `"10mb"` with multer 2.5, answers every `@FileUpload()` with 400 and is logged.
+  - Nothing else is taken from there: `destination` has no effect on `@FileUpload()` in v4, and the comments that promised it are corrected. 5.0 will use it.
+
+- bce91b0: `this.Middleware.add({ path, middlewares })` runs its middleware for the requests of its path with every way of writing the global prefix and the slashes: `/admin`, `admin` and `/admin/` are the same path, `/api`, `api` and `/api/` the same prefix, and a path that begins with the prefix, such as `/api/admin`, is taken as it is written too. It runs once for a request.
+
+  After this update a middleware may run that did not run before, so look at the paths you gave to `this.Middleware.add()`. An entry whose `path` is empty or missing was skipped before; it now runs for everything below the prefix.
+
+  - A path that fits no route is named at every start, with the nearest route (`EXP4014`). `expressots check` lists it.
+  - A path Express cannot read, such as `/files/*`, stops the start with an error that names it (`EXP4014`).
+  - The routes, the status of `@Http()`, `micro()`, `createMicroAPI()` and lazy modules read the prefix the same way.
+  - An error of an `async handler()` is given to the error handler.
+
+- b473857: `PermissionPreloaderMiddleware` is deprecated: it does nothing. Ask `IPermissionService` with the user's id (and the tenant's), or answer from the principal's `hasPermission()`, loaded in your AuthProvider's `getUser()`.
+- f10d4f2: The framework's own 401 carries `WWW-Authenticate: Bearer`, and its 401 and 403 carry `Cache-Control: no-store`. A header the application has set on the response stays, so set `WWW-Authenticate` there to name another scheme. An answer your own handler or filter writes is not changed.
+- Release v4.6.1
+- 0aadd6c: A route is kept once for the "Did you mean" suggestions of a 404. Each start of an application in the same process added its routes again, so a missing route was answered more slowly with every application a test run had started. Suggestions are on outside production only.
+- ca787a1: A provider whose `bootstrap()` still runs after 10 seconds is named in the log, once: the start waits for it. The texts about the start of a v4 application now say that the port opens before `postServerInitialization()` and the providers' `bootstrap()`, and how to be ready first: `await this.getRequestListener()` in an override of `listen()`, before `super.listen()`. They also name what differs then.
+- 1cf413e: The start names a protection that is missing. When an application asks for one and does not have it, its log says so at every start and in every environment, production included, with a code, the reason and the fix. Every application still starts, and what is applied does not change.
+
+  - `EXP4011`: `security()` or a preset asks for `helmet`, `cors` or `express-rate-limit`, and the package is not installed. The warning has the `npm install` command. It replaces the line "helmet not installed", which only development showed.
+  - `EXP4012`: the `csrf` option of `security()` does nothing. It is deprecated: add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header.
+  - `EXP4010`, for the overrides of a preset that drop its rate limit, is logged in every environment too.
+  - `EXP4013`: a class is registered with a custom scope, as in `@provideInScope(X, "tenant")`. It has one instance for the whole application, and the warning names every such class. Controllers are not among them: they are new for each request. `provideInScope` is deprecated and its documentation says so: use `@provideSingleton()`, and pass a tenant's or user's id in each call.
+  - Each is logged once per start, at `WARN`, and `expressots check --json` lists it under `warnings`. In tests it is logged once per process. `EXPRESSOTS_DEV_WARNINGS=off` does not turn these four off: fix the cause, or write `headers: false`, `cors: false` or `rateLimit: false` if it is meant.
+  - `startupWarning()` is exported beside `devWarning()`, for a warning that belongs in every environment.
+  - `setupAuthorization()` binds its default `IPermissionService` as a singleton. It was one instance before too.
+
+- 6113f4f: When Studio's port is taken, the log says once which port it is, that the application runs on without Studio, and to set `EXPRESSOTS_STUDIO_PORT`. With the agent of 4.6.0, which reports Node's error only, it says the same.
+- bce91b0: The fix of the `EXP4012` warning and the documentation comments name `this.Middleware.add()`. They named `addMiddleware()`, which the type of `this.Middleware` does not have.
+- c366946: The options of the v4 interceptors work, or the start says that they do not. No order changes.
+
+  - A route may name `LoggingInterceptor` or `PerformanceInterceptor` without `builtIn` in `setupInterceptorsForExpress()`. It is created for the first request, unless the application has bound its own by then. Until now such a route answered 500 (`PerformanceInterceptor`: with a guard) or logged an error.
+  - New warning EXP4017, once for each class or option, at every start and in `expressots check`:
+    - `builtIn.timeout.defaultTimeout` limits no route. Put `new TimeoutInterceptor({ timeout })` on the route.
+    - The number in `@Interceptor({ priority })` is not read, and the order differs. Write `priority = 1;` as a field of the class.
+    - An interceptor class outside the container gets `undefined` for what it injects. Add `customInterceptors: [X]`, or `@provide(X)`. If the container has the class and cannot create it, the code is that of its error, EXP1001 or EXP1002. `@optional()` says that `undefined` is meant.
+  - The start says when no interceptor runs because the container cannot create what runs them, such as with a second binding for `Logger` (EXP1013): use `container.rebind(Logger)`. The routes answer as before.
+  - `defaultTimeout`, `logSlowCalls` and `logAllCalls` are deprecated: they have no effect.
+  - `builtIn.timeout` no longer logs that `TimeoutInterceptor` could not be resolved.
+  - The comments of `pipeInterceptors()` and `combineInterceptors()` say that both run by priority.
+
+- 078bad3: An application's own binding of a v4 interceptor is the one that runs, and EXP4017 appears only when it is true.
+
+  - `bind()` and `rebind()` made after `setupInterceptorsForExpress()`, also in `postServerInitialization()`, replace a class named in `builtIn` or `customInterceptors`, up to the first request that runs it. One with a condition, such as `whenTargetNamed()`, counts only where the condition does. Until now they had no effect, without a word. If you have such a binding, it now runs. `rebind()` also replaces an earlier binding of your own. A second `bind()` beside your own is still not used, and the start now says so (EXP1013) and what runs instead.
+  - The start looks for EXP4017 after `postServerInitialization()`, so a class bound there is no longer named. When that method has not ended after 10 seconds, it looks then. `expressots check` does not run that method, and says so in the finding.
+  - A priority that `container.onActivation()` or a property with `@inject()` may set no longer counts as missing.
+  - The examples of `PerformanceInterceptor` and `PerformanceInterceptorService` show the call they need, `setupInterceptorsForExpress()`.
+
+- 78165bd: The comments your editor shows for interceptors say what an interceptor does on a route. Nothing changes at run time.
+
+  - An interceptor runs before the guards and the handler. The route sends its own answer, so `await next.handle()` gives `undefined` and what the interceptor returns is not sent.
+  - Errors of the handler go to the exception filters, not to a `catch` around `next.handle()`.
+  - On a route with a guard, `next.handle()` returns before the guard has decided. `TimeoutInterceptor` and `PerformanceInterceptor` therefore work on routes without one. To measure any route, use `response.once("finish", …)`.
+  - `setupInterceptorsForExpress()` says what each `builtIn` option does. For a timeout, put `new TimeoutInterceptor({ timeout })` on the route.
+
+- 246eb09: With `setErrorHandler({ problemJson: true })`, four more refusals are RFC 9457 problem documents (`application/problem+json`). The statuses are as before, and the documents keep the members the answers had, so a client can go on reading them in 4.x. New code reads `detail` and `errors`: 5.0 drops the old members. An application without the option gets the same answers as before, to the byte.
+
+  - `@FileUpload()`: `detail` is the text of the old member `error`. The cause of a storage failure still goes to the log only.
+  - Content negotiation with `strictMode: true` (406): the new member `availableTypes` lists the formats the route offers. `error` and `message` stay.
+  - `ValidateDTO`: the document of `@validatedBody()`, whose `errors` each have `field`, `message` and `code`. A field of a nested object is listed too, as `address.city`. `DTO` and `errorMessage` stay. **`errorCode` changes from `400` to `"EXP3003"`**, as in the other validation answers; the number is in `status`. It follows the option in `micro()` and `createMicroAPI()` too.
+  - The rate limit of `security()` and of the presets (429): **the answer was plain text, so nothing of it can be kept**. `detail` is that text. `Retry-After` and the rate limit headers stay, and a `handler` or `message` of your own stays the answer.
+
+- cc1c4b7: A v4 application stops cleanly and starts in the right environment in three more cases:
+
+  - `stop()` closes the HTTP server also when `serverShutdown()` or a provider's shutdown fails. Every later step still runs. A provider's error is logged, as before; with one from `serverShutdown()`, `stop()` then rejects. A signal logs it and ends the process with 1, as before.
+  - `listen()` without `bootstrap()` takes the environment from `NODE_ENV`, for `isDevelopment()` and Express's `env` too. The environment `bootstrap()` sets still wins.
+    - With `staging` or another name of your own, such a `listen()` no longer ends the process that holds its port: it fails with `EXP4001`.
+    - `NODE_ENV=test` is not followed yet: such an application, and one started by `createTestApp()`, stays in `development` until 5.0.
+  - SIGTERM or SIGINT while `getRequestListener()` starts the application, alone or in front of `serve()`, no longer ends the process without the shutdown hooks. The start ends first, for 5 seconds at most, then the hooks run once and the process ends. A second signal ends it at once. A signal your own code listens for is left to that code, as before.
+
+  The warning about a shutdown that takes too long no longer recommends `setShutdownTimeout`, which does not exist.
+
+- 51dadcb: Comments and docs say what v4 does. The one change to code is a message in `@expressots/adapter-express`: the fix of `EXP4001` (port in use) now says to change `PORT` in `.env`, or to set it in the shell when no `.env` file has it. It said to start with another `PORT`, which does nothing while a `.env` file sets it.
+
+  - `@scope()` and the scope given to `CreateModule([...], Scope.X)` are marked `@deprecated`: they have no effect on a controller, and `@scope()` does not register a service. Use `@provideSingleton()` for a service, and `configContainer([...], { defaultScope })` for the scope of controllers.
+  - `defaultScope: Scope.Singleton` shares the fields of controllers and `@provide()` classes between all callers: keep nothing about a request in one.
+  - `Scope.Request` is one instance per lookup in the container, not per HTTP request: a controller and all it injects share it, a middleware or guard gets its own.
+  - Provider health and metrics are `this.Provider.checkHealth()` and `this.Provider.collectMetrics()`.
+  - Up to four `.env` files are loaded, and the last one that sets a variable wins: `.env`, `.env.local`, `.env.{env}.local`, `.env.{env}`. A value in a file also replaces a variable already set in the environment, except `NODE_ENV`.
+
+- ca787a1: A v4 application behind a proxy says so with `this.setTrustProxy(1)` in `globalConfiguration()` or `configureServices()`: the number of proxies, or all their addresses, as `trustProxy` of v5's `serve()` takes them.
+
+  - `req.ip` is then the client's address, the same one v5 gives, so a rate limit counts clients behind one proxy apart. `req.protocol` and `req.hostname` follow the proxy's headers.
+  - A value that would trust everyone, or is none, is refused with `EXP4006` when the method is called.
+  - An application that does not call it answers as before.
+
+- Updated dependencies [0aadd6c]
+- Updated dependencies [eb2a4c3]
+- Updated dependencies [636a266]
+- Updated dependencies [5b17744]
+- Updated dependencies [9e43f87]
+- Updated dependencies [84f0d34]
+- Updated dependencies [8fd0c05]
+- Updated dependencies [bce0ca9]
+- Updated dependencies [f921982]
+- Updated dependencies [b5d4ba3]
+- Updated dependencies [6d0f4e4]
+- Updated dependencies [6d0f4e4]
+- Updated dependencies [6d0f4e4]
+- Updated dependencies [6d0f4e4]
+- Updated dependencies [b5d4ba3]
+- Updated dependencies [b5d4ba3]
+- Updated dependencies [706b5f5]
+- Updated dependencies [9dfe0f9]
+- Updated dependencies [bce0ca9]
+- Updated dependencies [5b17744]
+- Updated dependencies [eb2a4c3]
+- Updated dependencies [f10d4f2]
+- Updated dependencies [5b1d035]
+- Updated dependencies [bce0ca9]
+- Updated dependencies [bce0ca9]
+- Updated dependencies [343afe1]
+- Updated dependencies [eb2a4c3]
+- Updated dependencies [5b17744]
+- Updated dependencies [bce0ca9]
+- Updated dependencies [e4a6a86]
+- Updated dependencies [cf18d3b]
+- Updated dependencies [343afe1]
+- Updated dependencies [bce91b0]
+- Updated dependencies [78165bd]
+- Updated dependencies [4d9c99a]
+- Updated dependencies [106088a]
+- Updated dependencies [e4a6a86]
+- Updated dependencies [f10d4f2]
+- Updated dependencies [0aadd6c]
+- Updated dependencies
+- Updated dependencies [f921982]
+- Updated dependencies [b473857]
+- Updated dependencies [ca787a1]
+- Updated dependencies [1cf413e]
+- Updated dependencies [f921982]
+- Updated dependencies [c0283f6]
+- Updated dependencies [54b48d8]
+- Updated dependencies [bce91b0]
+- Updated dependencies [0aadd6c]
+- Updated dependencies [c366946]
+- Updated dependencies [078bad3]
+- Updated dependencies [78165bd]
+- Updated dependencies [246eb09]
+- Updated dependencies [51dadcb]
+- Updated dependencies [ca787a1]
+- Updated dependencies [140c754]
+- Updated dependencies [7ff1cc4]
+- Updated dependencies [f10d4f2]
+  - @expressots/core@4.6.1
+  - @expressots/shared@4.6.1
+
 ## 4.6.0
 
 ### Minor Changes

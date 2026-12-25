@@ -7,6 +7,7 @@
 import "reflect-metadata";
 import { runApart } from "../../../test/next/own-process";
 import { Container, inject, injectable } from "../inversify";
+import { globalScopeRegistry } from "../scope/scope-registry";
 
 const DB = Symbol("db");
 
@@ -68,6 +69,64 @@ describe("a creation that fails asynchronously", () => {
     await expect(container.getAsync(Users)).rejects.toBe(down);
     expect((await container.getAsync(Users)).db).toBe("connected");
     await settle();
+  });
+
+  describe("in a custom scope", () => {
+    function inScope(create: jest.Mock): Container {
+      const container = new Container();
+      // As @provideInScope(X, "batch") binds a class.
+      container.bind(DB).toDynamicValue(create).inScope("batch");
+      return container;
+    }
+    afterEach(() => globalScopeRegistry.removeScope("batch"));
+
+    it("gives the error to the caller only, and tries again", async () => {
+      const create = jest
+        .fn()
+        .mockImplementationOnce(() => later(down))
+        .mockImplementation(() => later("connected"));
+      const container = inScope(create);
+
+      const both = [container.getAsync(DB), container.getAsync(DB)];
+      await expect(both[0]).rejects.toBe(down);
+      await expect(both[1]).rejects.toBe(down);
+      expect(create).toHaveBeenCalledTimes(1);
+
+      await expect(container.getAsync(DB)).resolves.toBe("connected");
+      await expect(container.getAsync(DB)).resolves.toBe("connected");
+      expect(create).toHaveBeenCalledTimes(2);
+      await settle();
+    });
+
+    it("can try again at once, in the handler of the error", async () => {
+      const container = inScope(
+        jest
+          .fn()
+          .mockImplementationOnce(() => later(down))
+          .mockImplementation(() => later("connected")),
+      );
+
+      await expect(
+        container.getAsync(DB).catch(() => container.getAsync(DB)),
+      ).resolves.toBe("connected");
+    });
+
+    it("keeps an attempt made after clearScope() when the first one fails", async () => {
+      const create = jest
+        .fn()
+        .mockImplementationOnce(() => later(down, 5))
+        .mockImplementation(() => later("connected", 20));
+      const container = inScope(create);
+
+      const first = container.getAsync(DB);
+      globalScopeRegistry.clearScope("batch");
+      const second = container.getAsync(DB);
+      await expect(first).rejects.toBe(down);
+
+      await expect(container.getAsync(DB)).resolves.toBe("connected");
+      await expect(second).resolves.toBe("connected");
+      expect(create).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("does not make a constant null when its activation fails", async () => {
@@ -136,6 +195,14 @@ describe("a creation that fails asynchronously", () => {
       expect(reported(`bind(fail); container.getAsync("db");`)).toEqual([
         "database is down",
       ]);
+    });
+
+    it("when nobody handles the promise of a custom scope", () => {
+      expect(
+        reported(`
+          container.bind("db").toDynamicValue(fail).inScope("batch");
+          container.getAsync("db");`),
+      ).toEqual(["database is down"]);
     });
 
     it("when one of two callers does not handle it", () => {

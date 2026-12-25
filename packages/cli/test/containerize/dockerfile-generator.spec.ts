@@ -168,8 +168,11 @@ describe("generateDockerfiles — package manager wiring", () => {
 		const prod = fs.readFileSync(path.join(tmpDir, "Dockerfile"), "utf-8");
 		// Use whole-word checks so substrings of `pnpm` don't trigger
 		// false positives. The production Dockerfile itself must not
-		// reference npm install/build commands as standalone tokens.
-		expect(prod).not.toMatch(/(^|\s)npm\s+(install|ci|run)\b/);
+		// reference npm install/build commands as standalone tokens, but
+		// for the one that installs pnpm itself.
+		expect(prod).not.toMatch(
+			/(^|\s)npm\s+(install(?! -g pnpm@\d)|ci|run)\b/,
+		);
 	});
 });
 

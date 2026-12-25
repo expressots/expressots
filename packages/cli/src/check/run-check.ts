@@ -84,6 +84,8 @@ export interface RunCheckOptions {
 	showOutput: boolean;
 	/** Ask v4's framework for the routes it registered too. */
 	withRoutes?: boolean;
+	/** The file that starts v4 behind v5 with `getRequestListener()`, where that half is checked. */
+	listener?: string;
 }
 
 /** Lines of held-back output kept for a failure that reported nothing. */
@@ -242,7 +244,11 @@ export function runCheck(options: RunCheckOptions): Promise<CheckOutcome> {
 			finish(
 				failure(
 					status === 0
-						? "The application exited without reporting a result. It may not start through bootstrap() or listen()."
+						? `The application exited without reporting a result. ${
+								options.listener
+									? `${options.listener} did not get to getRequestListener() in this check run, so the v4 half was not looked at. Call it in every run, under no condition.`
+									: "It may not start through bootstrap() or listen()."
+							}`
 						: `The application exited with code ${status} before reporting a result.`,
 					tail(output),
 				),

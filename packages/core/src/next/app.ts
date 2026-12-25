@@ -90,10 +90,33 @@ export interface CreateAppOptions {
   /** Providers that replace the modules' own for the same token: for tests. */
   overrides?: ReadonlyArray<ProviderInput>;
   /**
-   * Says who is calling, on routes with guards: a provider class the
-   * container creates. A guarded route needs one (EXP1007).
+   * Says who is calling, on routes with guards: a function, or a provider
+   * class the container creates. A guarded route needs one (EXP1007).
+   *
+   * The function is {@link Authenticator.authenticate}: it gives the caller,
+   * or `undefined` for none, at once or as a promise. Write it as an arrow
+   * function: a `function` that has no parameter or says `this` may be a
+   * class compiled to ES5, and stops the start (EXP1007).
+   *
+   * Write a class that implements {@link Authenticator} for either of these:
+   *
+   * - A provider. `inject()` in the function throws during the request, which
+   *   answers 500: "inject(UserRepository) was called outside the
+   *   application." (EXP1005).
+   * - Another scheme than `Bearer` in a 401's `WWW-Authenticate`: the class
+   *   has `scheme`.
+   *
+   * @example
+   * ```typescript
+   * export const app = createApp([UserModule], {
+   *   authenticate: (request) => {
+   *     const user = USERS.get(request.headers.get("x-api-key") ?? "");
+   *     return user && { details: user, roles: user.roles };
+   *   },
+   * });
+   * ```
    */
-  authenticate?: Class<Authenticator>;
+  authenticate?: Class<Authenticator> | Authenticator["authenticate"];
   /**
    * Guards for every route but those marked `public: true`. With
    * `[requireAuth()]`, every route needs a caller unless it says otherwise.
@@ -148,7 +171,7 @@ export interface AppDescription {
   }>;
   edges: Array<{ from: string; to: string }>;
   middleware: Array<string>;
-  /** The provider named in `authenticate`, if any. */
+  /** The class or function named in `authenticate`, if any. A function with no name is `authenticate`. */
   authenticator?: string;
   /** What a 401 says in `WWW-Authenticate`: the authenticator's `scheme`. */
   scheme: string;
@@ -472,6 +495,17 @@ export function createApp<Env = unknown>(
   // Guards, interceptors and the authenticator given as classes are
   // provided by createApp itself: no module has to list them.
   // They are made once, at start, so they cannot be made per request.
+  //
+  // `authenticate` may be a plain function. It becomes what a class gives,
+  // here and once: from now on it is an authenticator like any other. Nothing
+  // given is run to tell the two apart. A class is known by its decorator, by
+  // the method on its prototype, or by its source. What is left is a function,
+  // but for two kinds, which get no authenticator, so that a guarded route
+  // stops the start (EXP1007):
+  // - a `function` with no parameter or with `this`: it may be a constructor
+  //   compiled to ES5, or a bound one, whose source is `function () {...}`;
+  // - a generator: its result, an object, would pass for a caller.
+  const authenticate = options.authenticate as Class<Authenticator> | undefined;
   const provideClasses = (
     from: Pick<CreateAppOptions, "authenticate" | "guards" | "interceptors">,
     owner: string,
@@ -481,8 +515,8 @@ export function createApp<Env = unknown>(
       ...(from.guards ?? []),
       ...(from.interceptors ?? []),
     ]) {
-      if (typeof item !== "function" || providers.has(item)) continue;
-      const cls: Class = item;
+      const cls = item as Class;
+      if (typeof item !== "function" || providers.has(cls)) continue;
       const scope = provideScopes.get(cls) ?? "application";
       if (scope === "request") {
         throw new FrameworkError(
@@ -494,7 +528,23 @@ export function createApp<Env = unknown>(
           },
         );
       }
-      list({ token: cls, useClass: cls, scope }, owner);
+      const source = cls as unknown as string;
+      list(
+        {
+          token: cls,
+          useClass: cls,
+          scope,
+          ...(item === authenticate &&
+            !provideScopes.has(cls) &&
+            !cls.prototype?.authenticate &&
+            !/^class/.test(source) && {
+              useValue: !/^[a-z ]*\*|^function([^(]*\(\)|.*\bthis)/s.test(
+                source,
+              ) && { authenticate },
+            }),
+        },
+        owner,
+      );
     }
   };
   provideClasses(options, "createApp");
@@ -578,9 +628,9 @@ export function createApp<Env = unknown>(
     typeof input === "function"
       ? container.get(input as Token<T>)
       : (input as T);
-  const authenticator = options.authenticate
-    ? container.get(options.authenticate as Token<Authenticator>)
-    : undefined;
+  const authenticator = authenticate && container.get(authenticate);
+  const authenticatorName =
+    authenticate && (authenticate.name || "authenticate");
   const scheme = authenticator?.scheme ?? "Bearer";
 
   // Every route, with its whole path as a caller writes it, and the guards
@@ -644,13 +694,13 @@ export function createApp<Env = unknown>(
 
   // A guarded route needs to know who is calling (EXP1007).
   for (const { route, path, handler, guards } of routes)
-    if (!authenticator && guards.length > 0)
+    if (!authenticator?.authenticate && guards.length > 0)
       throw new FrameworkError(
-        `${route.method} ${path} has guards, but createApp() was given no authenticate.`,
+        `${route.method} ${path} has guards, but createApp() has no authenticate it can use.`,
         "EXP1007",
         {
           requestedBy: handler,
-          fix: "Pass createApp(..., { authenticate: YourAuthenticator }), a provider class with authenticate(request).",
+          fix: "Pass authenticate: (request) => ..., or a @provideSingleton() class with authenticate(request).",
         },
       );
 
@@ -822,6 +872,17 @@ export function createApp<Env = unknown>(
         // Only an object says who is calling: `true` or a string is no caller.
         let principal: Principal | undefined;
         if (identity && typeof identity === "object") {
+          // One without `details` is a mistake: `{}`, a Response, a bare user.
+          // So is an error, which has to be thrown: an AppError has `details`.
+          if (!("details" in identity) || identity instanceof Error)
+            throw new FrameworkError(
+              `${authenticatorName} gave an Error or no details.`,
+              "EXP4016",
+              {
+                why: "that is no caller.",
+                fix: "Return { details, roles }, or undefined for no caller.",
+              },
+            );
           principal = new CallerPrincipal(identity as Identity);
           if (
             !quiet &&
@@ -830,7 +891,7 @@ export function createApp<Env = unknown>(
           ) {
             quiet = true;
             console.warn(
-              `[expressots] ${nameOf(options.authenticate!)} gave roles that are no array.\n` +
+              `[expressots] ${authenticatorName} gave roles that are no array.\n` +
                 "  Fix: return an array.",
             );
           }
@@ -878,20 +939,22 @@ export function createApp<Env = unknown>(
 
   // The life cycle, as v4's IBootstrap and IShutdown: bootstrap() in the
   // order instances were made, which puts every dependency before what
-  // needs it; shutdown() in reverse. Only what lives once per application.
-  const finished: Array<[Token, Partial<Shutdown> | null]> = [];
+  // needs it; shutdown() in reverse. Only what lives once per application, and
+  // once for an instance two tokens name: an alias, or one value listed twice.
+  const finished = new Map<Partial<Shutdown> | null, Token>();
   let starting: Promise<void> | undefined;
   let stopping: Promise<void> | undefined;
   let started = false;
   const start = (): Promise<void> =>
     (starting ??= (async (): Promise<void> => {
-      for (const entry of container.singletons) {
+      for (const [token, value] of container.singletons) {
+        // serve() of @expressots/micro/node knows this text: it is no failure.
         if (stopping) throw new Error("stop() was called.");
-        const instance = entry[1] as Partial<Bootstrap> | null;
+        const instance = value as Partial<Bootstrap & Shutdown> | null;
+        if (finished.has(instance)) continue;
         if (typeof instance?.bootstrap === "function")
           await instance.bootstrap();
-        // The last first, as stop() goes through them.
-        finished.unshift(entry as [Token, object]);
+        finished.set(instance, token);
       }
       started = true;
     })());
@@ -1007,7 +1070,7 @@ export function createApp<Env = unknown>(
             module: owner,
           })),
         edges: [...container.edges.values()],
-        authenticator: options.authenticate?.name,
+        authenticator: authenticatorName,
         scheme,
         listeners: [...listenerList],
         middleware: outer.map(nameOf),
@@ -1023,7 +1086,7 @@ export function createApp<Env = unknown>(
           .catch(() => {});
         const failed: Array<string> = [];
         let cause: unknown;
-        for (const [token, instance] of finished) {
+        for (const [instance, token] of [...finished].reverse()) {
           try {
             if (typeof instance?.shutdown === "function")
               await instance.shutdown();

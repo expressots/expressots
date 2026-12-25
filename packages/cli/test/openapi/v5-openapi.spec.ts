@@ -494,9 +494,36 @@ describe("drift", () => {
 					diffV5Documents(committed, withScheme("Bearer")),
 				).toEqual([]);
 				expect(
-					diffV5Documents(committed, withScheme("Cookie")),
+					diffV5Documents(committed, withScheme("Cookie"), "Cookie"),
 				).toEqual([]);
 			}
+		});
+
+		it("is told when the authenticator's new one is not registered", () => {
+			const now = withScheme("Cookie");
+			for (const scheme of ["Bearer", 'Basic realm="api"'])
+				expect(
+					diffV5Documents(withScheme(scheme), now, "Cookie"),
+				).toEqual(["GET /a: security changed"]);
+			expect(diffV5Documents(now, now, "Cookie")).toEqual([]);
+			// Core 4.6.0 does not say which scheme there is.
+			expect(diffV5Documents(withScheme("Bearer"), now)).toEqual([]);
+		});
+
+		it("ignores one written by hand under a name the command uses", () => {
+			const now = withScheme("Cookie");
+			for (const entry of [
+				{ type: "http", scheme: "bearer", bearerFormat: "JWT" },
+				{ type: "apiKey", in: "header", name: "x-api-key" },
+				undefined,
+			]) {
+				const committed = withScheme("Bearer");
+				committed.components.securitySchemes = { bearerAuth: entry };
+				expect(diffV5Documents(committed, now, "Cookie")).toEqual([]);
+			}
+			const committed = withScheme("Bearer");
+			committed.paths["/a"].get.security = [{ bearerAuth: ["read"] }];
+			expect(diffV5Documents(committed, now, "Cookie")).toEqual([]);
 		});
 
 		it("does not hide that a route was opened, or closed", () => {
