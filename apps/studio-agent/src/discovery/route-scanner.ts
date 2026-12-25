@@ -65,7 +65,8 @@ const PRIMITIVE_TYPES = new Set([
 /** Minimal Express router layer shape for runtime route scanning. */
 interface ExpressRouteLayer {
   route?: {
-    path: string;
+    /** As the application gave it: a string, a RegExp, or a list of these. */
+    path: unknown;
     methods: Record<string, boolean>;
   };
   name?: string;
@@ -97,6 +98,21 @@ function asPrefix(path: string): string {
   let end = path.length;
   while (end > 0 && path[end - 1] === "/") end--;
   return path.slice(0, end);
+}
+
+/**
+ * The paths to show for a route, one for each that it was given. A RegExp
+ * beside strings adds none; alone, it is shown as it is written.
+ */
+function routePaths(given: unknown): string[] {
+  const all: unknown[] = Array.isArray(given) ? given.flat(Infinity) : [given];
+  const strings = all.filter((p): p is string => typeof p === "string");
+  const shown =
+    strings.length > 0 ? strings : all.filter(Boolean).map((p) => String(p));
+  // Catch-all paths registered as routes are almost always framework or
+  // middleware artefacts (e.g. `app.use(...)` promoted to a route in some
+  // Express 5 builds), not user endpoints worth surfacing in the API client.
+  return [...new Set(shown)].filter((p) => p && p !== "*" && p !== "/*");
 }
 
 /**
@@ -1691,28 +1707,22 @@ export class RouteScanner {
       for (const layer of stack) {
         if (layer.route) {
           const route = layer.route;
-          // Skip catch-all paths registered as routes. Those are almost
-          // always framework / middleware artefacts (e.g. `app.use(...)`
-          // promoted to a route in some Express 5 builds), not user
-          // endpoints worth surfacing in the API client.
-          if (!route.path || route.path === "*" || route.path === "/*") {
-            continue;
-          }
-
           const methods = Object.keys(route.methods)
             .filter((m) => route.methods[m])
             .map((m) => m.toUpperCase() as HttpMethod)
             .filter((m) => STANDARD_METHODS.has(m));
 
-          for (const method of methods) {
-            const path = basePath + route.path;
-            routes.push({
-              path,
-              method,
-              controller: "Unknown",
-              controllerMethod: "Unknown",
-              ...(mountUnknown ? { originalPath: path } : {}),
-            });
+          for (const routePath of routePaths(route.path)) {
+            const path = basePath + routePath;
+            for (const method of methods) {
+              routes.push({
+                path,
+                method,
+                controller: "Unknown",
+                controllerMethod: "Unknown",
+                ...(mountUnknown ? { originalPath: path } : {}),
+              });
+            }
           }
         } else if (layer.name === "router" && layer.handle?.stack) {
           const prefixes = mountPrefixes(layer);

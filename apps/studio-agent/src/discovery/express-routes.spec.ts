@@ -112,6 +112,56 @@ describe("scanExpressApp with real routers", () => {
     ]);
   });
 
+  it("shows a route given a list as one route for each path", () => {
+    const app = express();
+    app.get(["/a", ["/b", "/a"], /^\/c/], ok);
+    app.route(["/d", "/e"]).get(ok).post(ok);
+    app.get(/^\/re/, ok);
+    app.get([/^\/one/, /^\/two/], ok);
+    const routes = RouteScanner.scanExpressApp(app as unknown as ScannedApp);
+    expect(routes.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /a",
+      "GET /b",
+      "GET /d",
+      "POST /d",
+      "GET /e",
+      "POST /e",
+      "GET /^\\/re/",
+      "GET /^\\/one/",
+      "GET /^\\/two/",
+    ]);
+  });
+
+  it("puts the mount path and the global prefix before each path of a list", async () => {
+    const router = express.Router();
+    router.get(["/a", "/b"], ok);
+    const app = express();
+    app.get(["/ping", "/health"], ok);
+    app.use("/api", router);
+    // Before a request, `router` 2.2.0 takes the global prefix for the mount.
+    const paths = ["/ping", "/health", "/api/a", "/api/b"];
+    expect(await shownPaths(app, "/api")).toEqual(paths);
+    await request(app, "/api/b");
+    expect(pathsOf(app)).toEqual(paths);
+    expect(await shownPaths(app, "/api", ["/a"])).toEqual([
+      "/api/a",
+      "/ping",
+      "/health",
+      "/api/b",
+    ]);
+  });
+
+  it.runIf(TELLS_PATH)(
+    "router 2.3.0: combines a mount list with a route's list",
+    () => {
+      const router = express.Router();
+      router.get(["/a", "/b"], ok);
+      const app = express();
+      app.use(["/v1", "/v2"], router);
+      expect(pathsOf(app)).toEqual(["/v1/a", "/v1/b", "/v2/a", "/v2/b"]);
+    },
+  );
+
   it.skipIf(TELLS_PATH)(
     "router 2.2.0: takes the global prefix for a path that is not known yet",
     async () => {
@@ -152,11 +202,11 @@ function mountLayer(path: unknown, stack: unknown[]) {
 }
 
 /** A route's layer, as `Router.prototype.route` of 2.3.0 builds it. */
-function routeLayer(path: string) {
+function routeLayer(path: unknown) {
   return {
     handle: () => {},
     name: "handle",
-    rawPath: path,
+    rawPath: Array.isArray(path) ? path.flat(Infinity) : path,
     slash: false,
     matchers: [() => false],
     route: { path, stack: [], methods: { get: true } },
@@ -179,6 +229,22 @@ describe("scanExpressApp with the layers of router 2.3.0", () => {
     expect(pathsOf(appOf(mountLayer(path, [routeLayer("/x")])))).toEqual(
       expected,
     );
+  });
+
+  it("combines a mount list with a route's list", () => {
+    const route = routeLayer(["/a", ["/b"]]);
+    expect(pathsOf(appOf(mountLayer(["/v1", "/v2"], [route])))).toEqual([
+      "/v1/a",
+      "/v1/b",
+      "/v2/a",
+      "/v2/b",
+    ]);
+  });
+
+  // Express 5 refuses these paths, so no real router can have them.
+  it("skips the catch-all paths of a list one by one", () => {
+    const app = appOf(routeLayer(["*", "/a", "/*"]), routeLayer(["*", "/*"]));
+    expect(pathsOf(app)).toEqual(["/a"]);
   });
 
   it("combines the paths of nested routers", () => {
@@ -217,13 +283,15 @@ describe("scanExpressApp with the layers of Express 4", () => {
       name: "router",
       path: undefined,
       regexp,
-      handle: { stack: [{ route: { path: "/x", methods: { get: true } } }] },
+      handle: {
+        stack: [{ route: { path: ["/x", "/y"], methods: { get: true } } }],
+      },
     });
     const app = {
       _router: {
         stack: [mounted(/^\/shops\/?(?=\/|$)/i), mounted(/^\/?(?=\/|$)/i)],
       },
     };
-    expect(pathsOf(app)).toEqual(["/shops/x", "/x"]);
+    expect(pathsOf(app)).toEqual(["/shops/x", "/shops/y", "/x", "/y"]);
   });
 });
