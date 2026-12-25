@@ -790,6 +790,20 @@ describe("micro errors", () => {
     });
   });
 
+  it("sends the text of another error with a 4xx status only with expose: true in production", async () => {
+    const detail = async (more: object) => {
+      const error = Object.assign(new Error("No row for key 7"), { status: 404 }, more);
+      const app = micro({ environment: "production" }).get("/", () => {
+        throw error;
+      });
+      const response = await call(app, "/");
+      expect(response.status).toBe(404);
+      return ((await response.json()) as { detail: string }).detail;
+    };
+    expect(await detail({})).toBe("An unexpected error occurred.");
+    expect(await detail({ expose: true })).toBe("No row for key 7");
+  });
+
   it("hides an unexpected error's message in production and shows it elsewhere", async () => {
     const failing = (environment: string): MicroApp =>
       micro({ environment }).get("/boom", () => {
