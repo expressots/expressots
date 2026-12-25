@@ -10,6 +10,7 @@ import {
   GET,
   POST,
   anyGuards,
+  combineGuards,
   controller,
   createApp,
   createModule,
@@ -654,5 +655,201 @@ describe.each<[string, typeof own]>([
       await new NativePromise((done) => server.close(done));
       logged.mockRestore();
     }
+  });
+});
+
+/** What a promise's own `then` hands on is what counts, not what it holds. */
+type Changed = <T>(held: unknown, handed: T) => Promise<T>;
+const changed =
+  (returns: boolean): Changed =>
+  <T>(held: unknown, handed: T) =>
+    Object.assign(NativePromise.resolve(held), {
+      then(resolve: (value: T) => void, reject: (error: unknown) => void) {
+        const settled = NativePromise.prototype.then.call(
+          NativePromise.resolve(held),
+          () => resolve(handed),
+          reject,
+        );
+        return returns ? settled : undefined;
+      },
+    }) as unknown as Promise<T>;
+class Handing<T> extends NativePromise<T> {
+  handed?: T;
+  then(...[resolve, reject]: Parameters<Promise<T>["then"]>): never {
+    void super.then(() => resolve?.(this.handed as T), reject);
+    return undefined as never;
+  }
+}
+const handing: Changed = <T>(held: unknown, handed: T) =>
+  Object.assign(new Handing<T>((resolve) => resolve(held as T)), { handed });
+
+describe.each<[string, Changed]>([
+  ["a native promise whose own then changes the value", changed(true)],
+  ["one whose own then returns nothing too", changed(false)],
+  ["a subclass whose own then changes the value", handing],
+])("%s", (_kind, change) => {
+  const outcomeOf = (request: Request) =>
+    new URL(request.url).searchParams.get("then");
+  /** With `?then=pass` the promise holds the refusal and its `then` gives the value; or the other way round. */
+  const as = <T>(outcome: unknown, value: T, refusal: unknown): Promise<T> =>
+    outcome === "pass"
+      ? change(refusal, value)
+      : change(value, refusal as never);
+
+  const caller = { details: { name: "Ada" } };
+  const authenticate = (request: Request) =>
+    request.url.includes("/authenticate")
+      ? as(outcomeOf(request), caller, undefined)
+      : caller;
+  const guard: Guard = {
+    name: "boolean",
+    check: ({ request }) => as(outcomeOf(request), true, false),
+  };
+  const truthy: Guard = {
+    name: "truthy",
+    check: ({ request }) =>
+      as(outcomeOf(request), true, { ok: true }) as Promise<boolean>,
+  };
+  const schema: StandardSchema<unknown> = {
+    "~standard": {
+      version: 1,
+      vendor: "test",
+      validate: (value) =>
+        as(
+          (value as { then: string }).then,
+          { value: "checked" },
+          { issues: [{ message: "Required", path: ["then"] }] },
+        ),
+    },
+  };
+  /** Goes on to the handler only where its answer counts as the value. */
+  const changes: Interceptor = {
+    intercept: ({ request }, next) => {
+      if (outcomeOf(request) === "pass") void next();
+      const response = new NativeResponse("no", { status: 403 });
+      return as(outcomeOf(request), { ok: true }, response);
+    },
+  };
+  const wraps: Interceptor = {
+    intercept: (_context, next) => next().then((value) => value),
+  };
+
+  const forbidden = { status: 403, cache: "no-store" };
+  const invalid = { status: 400, body: expect.stringContaining("EXP3003") };
+  const no = { status: 403, body: "no" };
+  const cases = {
+    authenticate: [
+      { guards: [requireAuth()] },
+      { status: 401, scheme: "Bearer", cache: "no-store" },
+    ],
+    guard: [{ guards: [guard] }, forbidden],
+    truthy: [{ guards: [truthy] }, forbidden],
+    "combine-guards": [{ guards: [combineGuards(guard)] }, forbidden],
+    "combine-truthy": [
+      { guards: [combineGuards(requireAuth(), truthy)] },
+      forbidden,
+    ],
+    "any-guards": [{ guards: [anyGuards(guard)] }, forbidden],
+    "any-truthy": [
+      { guards: [anyGuards(requireRoles("none"), truthy)] },
+      forbidden,
+    ],
+    query: [{ query: schema }, invalid],
+    body: [{ body: schema }, invalid],
+    interceptor: [{ interceptors: [changes] }, no],
+    interceptors: [{ interceptors: [wraps, changes] }, no],
+  } as Record<string, [object, object]>;
+  const names = Object.keys(cases);
+  const statuses = [200, 202];
+  const handler = () => {
+    ran.push("handler");
+    return { ok: true };
+  };
+  const answer = () => change({ from: "held" }, { from: "then" });
+  const answers = {
+    plain: {},
+    "after-guard": { guards: [{ name: "later", check: async () => true }] },
+    intercepted: { interceptors: [wraps] },
+    "after-body": {},
+  };
+  const routes = defineController("/", {
+    name: "Routes",
+    routes: (route) =>
+      Object.fromEntries(
+        statuses.flatMap((status) => [
+          ...names.map((name) => [
+            name + status,
+            (name === "body" ? route.POST : route.GET)(
+              `/${name}/${status}`,
+              { ...cases[name][0], ...(status === 202 && { status }) },
+              handler,
+            ),
+          ]),
+          ...Object.entries(answers).map(([name, own]) => [
+            name + status,
+            (name === "after-body" ? route.POST : route.GET)(
+              `/${name}/${status}`,
+              { ...own, ...(status === 202 && { status }) },
+              answer,
+            ),
+          ]),
+        ]),
+      ),
+  });
+  class Saved {}
+  const listener = on(Saved, { name: "log" }, () => undefined);
+
+  describe.each([
+    ["app.handler", "without listeners"],
+    ["app.handler", "with listeners"],
+    ["serve()", "without listeners"],
+    ["serve()", "with listeners"],
+  ])("over %s, %s", (over, listeners) => {
+    const app = createApp(
+      listeners === "with listeners"
+        ? [routes, createModule([listener], { name: "Events" })]
+        : routes,
+      { authenticate, environment: "production" },
+    );
+    let ask = overHandler(app);
+    let server: Server | undefined;
+    beforeAll(async () => {
+      if (over !== "serve()") return;
+      server = await serve(app, { port: 0, studio: false });
+      ask = overServer((server.address() as AddressInfo).port);
+    });
+    afterAll(() => new NativePromise((done) => server?.close(done) ?? done(0)));
+    beforeEach(() => void ran.splice(0));
+
+    it.each(names.flatMap((name) => statuses.map((s) => [name, s] as const)))(
+      "counts for what its then gives: %s, status %i",
+      async (name, status) => {
+        const send = (then: string) =>
+          ask(
+            `/${name}/${status}?then=${then}`,
+            undefined,
+            name === "body" ? JSON.stringify({ then }) : undefined,
+          );
+        expect(await send("refuse")).toMatchObject(cases[name][1]);
+        expect(ran).toEqual([]);
+        expect(await send("pass")).toMatchObject({
+          status,
+          body: '{"ok":true}',
+        });
+        expect(ran).toEqual(["handler"]);
+      },
+    );
+
+    it.each(
+      Object.keys(answers).flatMap((name) =>
+        statuses.map((s) => [name, s] as const),
+      ),
+    )("answers what its then gives: %s, status %i", async (name, status) => {
+      const body = name === "after-body" ? "{}" : undefined;
+      expect(await ask(`/${name}/${status}`, undefined, body)).toMatchObject({
+        status,
+        body: '{"from":"then"}',
+      });
+    });
   });
 });

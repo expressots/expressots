@@ -10,6 +10,7 @@
 
 import {
   adapterHooks,
+  adopt,
   answerTo,
   checkLimit,
   DIRECT,
@@ -62,7 +63,6 @@ import {
   provideScopes,
 } from "./registry.js";
 import {
-  afterAwait,
   take,
   validationResponse,
   type FieldError,
@@ -619,7 +619,7 @@ export function createApp<Env = unknown>(
     answer: unknown,
     ctx: RouteContext<Env>,
   ): Promise<unknown> => {
-    const result = await answer;
+    const result = await adopt(answer);
     if (emitter.pending.size > 0)
       ctx.waitUntil(Promise.allSettled(emitter.pending));
     return result;
@@ -786,11 +786,10 @@ export function createApp<Env = unknown>(
               ? Promise.resolve().then(() =>
                   route.call(instance, input as unknown as Input),
                 )
-              : afterAwait(
+              : adopt(
                   interceptors[index].intercept(context, () =>
                     heldPromise(next(index + 1)),
                   ),
-                  (answer) => answer,
                 );
           result = next(0);
         }
@@ -803,7 +802,7 @@ export function createApp<Env = unknown>(
         // Each part is checked only where the route has a schema for it,
         // and with no promise where the schema answers at once.
         const errors: Array<FieldError> = [];
-        const pending: Array<Promise<unknown>> = [];
+        const pending: Array<Promise<void>> = [];
         const finish = (): unknown =>
           pending.length > 0
             ? Promise.all(pending.splice(0)).then(finish)
@@ -847,7 +846,7 @@ export function createApp<Env = unknown>(
           const verdict = guards[index].check(context);
           if (verdict === true) continue;
           return verdict
-            ? afterAwait(verdict, (allowed) =>
+            ? adopt(verdict).then((allowed) =>
                 allowed === true
                   ? afterGuards(ctx, input, context, index + 1)
                   : refusal(context, ctx.url.pathname, scheme),
@@ -862,7 +861,7 @@ export function createApp<Env = unknown>(
         identity: unknown,
       ): unknown => {
         if (isPending(identity))
-          return afterAwait(identity, (found) => identify(ctx, input, found));
+          return adopt(identity).then((found) => identify(ctx, input, found));
         // Only an object says who is calling: `true` or a string is no caller.
         let principal: Principal | undefined;
         if (identity && typeof identity === "object") {
