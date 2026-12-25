@@ -1,0 +1,196 @@
+// The content type of an answer sent through the Cloudflare and the AWS
+// Lambda adapter: the one the handler set, or the default for what it sends.
+
+import { AppError, Logger, Middleware } from "@expressots/core";
+import type { ErrorRequestHandler, Response as ExpressResponse } from "express";
+import { micro, type MicroApp } from "../micro";
+import {
+  awsLambdaAdapter,
+  type LambdaAdapterConfig,
+  type LambdaContext,
+} from "./aws-lambda.adapter";
+import { cloudflareAdapter } from "./cloudflare.adapter";
+
+interface Answer {
+  status: number;
+  type: string | Array<string> | null | undefined;
+  /** The bytes the client gets. */
+  bytes: Buffer;
+  /** Lambda only: whether the body went out as base64. */
+  base64?: boolean;
+}
+type Send = (app: MicroApp, path?: string) => Promise<Answer>;
+
+async function throughCloudflare(app: MicroApp, path = "/"): Promise<Answer> {
+  const context = { waitUntil: () => undefined, passThroughOnException: () => undefined };
+  const request = new Request(`https://worker.example${path}`);
+  const answer = await cloudflareAdapter(app).fetch(request, {}, context);
+  return {
+    status: answer.status,
+    type: answer.headers.get("content-type"),
+    bytes: Buffer.from(await answer.arrayBuffer()),
+  };
+}
+
+async function throughLambda(
+  app: MicroApp,
+  path = "/",
+  config?: LambdaAdapterConfig,
+): Promise<Answer> {
+  const context = { awsRequestId: "1", functionName: "fn" } as LambdaContext;
+  const answer = await awsLambdaAdapter(app, config)({ httpMethod: "GET", path }, context);
+  return {
+    status: answer.statusCode,
+    type: answer.headers["content-type"] ?? answer.multiValueHeaders?.["content-type"],
+    bytes: Buffer.from(answer.body, answer.isBase64Encoded ? "base64" : "utf8"),
+    base64: answer.isBase64Encoded,
+  };
+}
+
+/** An application with one route. */
+function appWith(handler: (res: ExpressResponse) => unknown): MicroApp {
+  const app = micro({ showBanner: false, studio: { enabled: false } });
+  app.get("/", (_req, res) => handler(res) as void);
+  return app;
+}
+
+/** Bytes that are no UTF-8 text. */
+const BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0xfe]);
+
+beforeEach(() => {
+  for (const level of ["info", "warn", "error"] as const) {
+    jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+  }
+  jest.spyOn(console, "warn").mockImplementation(() => undefined);
+});
+afterEach(() => jest.restoreAllMocks());
+
+describe.each<[string, Send]>([
+  ["cloudflareAdapter()", throughCloudflare],
+  ["awsLambdaAdapter()", throughLambda],
+])("%s", (_name, send) => {
+  /** The type an answer has, given what the handler set and what it sends. */
+  const typeOf = async (set: string | Array<string> | undefined, value: unknown) => {
+    const answer = await send(
+      appWith((res) => {
+        if (set !== undefined) res.setHeader("Content-Type", set);
+        res.send(value);
+      }),
+    );
+    expect(answer.status).toBe(200);
+    expect(answer.bytes.toString()).toBe(typeof value === "string" ? value : JSON.stringify(value));
+    return answer.type;
+  };
+
+  it.each<[string, string | Array<string> | undefined, string]>([
+    ["no type", undefined, "text/html"],
+    ["text/plain", "text/plain", "text/plain"],
+    ["a list", ["text/plain", "text/html"], "text/plain"],
+    ["a list of one", ["text/plain"], "text/plain"],
+    ["an empty type", "", "text/html"],
+    ["an empty list", [], "text/html"],
+    ["a list that begins with an empty type", ["", "text/plain"], "text/html"],
+  ])("a string after %s", async (_set, set, expected) => {
+    expect(await typeOf(set, "<b>1</b>")).toBe(expected);
+  });
+
+  it.each<[string, string | Array<string> | undefined, string]>([
+    ["no type", undefined, "application/json"],
+    ["application/problem+json", "application/problem+json", "application/problem+json"],
+    ["a list", ["application/vnd.api+json", "text/html"], "application/vnd.api+json"],
+    ["an empty type", "", "application/json"],
+    ["an empty list", [], "application/json"],
+  ])("JSON after %s", async (_set, set, expected) => {
+    expect(await typeOf(set, { id: 1 })).toBe(expected);
+  });
+
+  it("keeps a type set with res.type() for a returned value", async () => {
+    const app = appWith((res) => {
+      res.type("text/plain");
+      return "<b>1</b>";
+    });
+    expect((await send(app)).type).toBe("text/plain; charset=utf-8");
+  });
+
+  it.each<[string, string | undefined, string]>([
+    ["no type", undefined, "application/octet-stream"],
+    ["an empty type", "", "application/octet-stream"],
+    ["image/png", "image/png", "image/png"],
+  ])("a Buffer after %s arrives byte for byte", async (_set, set, expected) => {
+    const answer = await send(
+      appWith((res) => {
+        if (set !== undefined) res.setHeader("Content-Type", set);
+        res.send(BYTES);
+      }),
+    );
+    expect(answer.type).toBe(expected);
+    expect(answer.bytes).toEqual(BYTES);
+  });
+
+  describe.each([
+    ["an AppError", () => new AppError("Already there", 409), 409, "Already there"],
+    ["an Error", () => new Error("no"), 500, "An unexpected error occurred."],
+  ])("%s after text/html", (_error, create, status, error) => {
+    const failing = () =>
+      appWith((res) => {
+        res.setHeader("Content-Type", "text/html");
+        throw create();
+      });
+
+    it("is JSON with the default error handler", async () => {
+      const middleware = new Middleware();
+      middleware.setErrorHandler({});
+      const app = failing().setErrorHandler(middleware.getErrorHandler() as ErrorRequestHandler);
+
+      const answer = await send(app);
+      expect(answer).toMatchObject({ status, type: "application/json; charset=utf-8" });
+      expect(JSON.parse(answer.bytes.toString())).toEqual({ code: status, error });
+    });
+
+    it("is a problem document with problemJson", async () => {
+      const answer = await send(failing().setErrorHandler({ problemJson: true }));
+      expect(answer).toMatchObject({ status, type: "application/problem+json" });
+      expect(JSON.parse(answer.bytes.toString())).toMatchObject({ status });
+    });
+  });
+
+  it("answers a route that does not exist with JSON after text/html", async () => {
+    const app = micro({ showBanner: false, studio: { enabled: false } });
+    app.use((_req, res, next) => {
+      res.setHeader("Content-Type", "text/html");
+      next();
+    });
+    expect(await send(app, "/missing")).toMatchObject({
+      status: 404,
+      type: "application/json; charset=utf-8",
+    });
+  });
+});
+
+describe("the body of awsLambdaAdapter()", () => {
+  const sending = (value: unknown, type?: string) =>
+    appWith((res) => {
+      if (type) res.setHeader("Content-Type", type);
+      res.send(value);
+    });
+
+  it("is base64 for a Buffer without a type, and text for a string", async () => {
+    expect((await throughLambda(sending(BYTES))).base64).toBe(true);
+    expect((await throughLambda(sending("text"))).base64).toBe(false);
+    expect((await throughLambda(sending("text", "text/plain"))).base64).toBe(false);
+  });
+
+  it("follows binaryContentTypes", async () => {
+    const config = { binaryContentTypes: ["application/pdf"] };
+    const text = Buffer.from("text");
+
+    expect(await throughLambda(sending(text), "/", config)).toMatchObject({
+      base64: false,
+      bytes: text,
+    });
+    expect(await throughLambda(sending(BYTES, "application/pdf"), "/", config)).toMatchObject({
+      base64: true,
+      bytes: BYTES,
+    });
+  });
+});

@@ -4,7 +4,12 @@
  * Converts Lambda events to Express requests and responses.
  */
 
-import { prepareServerlessApp, resolveExpressApp, ServerlessApp } from "./serverless-app.js";
+import {
+  prepareServerlessApp,
+  resolveExpressApp,
+  ServerlessApp,
+  settleContentType,
+} from "./serverless-app.js";
 
 /**
  * AWS Lambda Event (simplified)
@@ -260,14 +265,15 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
           return res;
         },
         json: (data: unknown) => {
-          res.setHeader("content-type", "application/json");
+          settleContentType(res, "application/json");
           res.end(JSON.stringify(data));
         },
         send: (data: unknown) => {
           if (typeof data === "string") {
-            res.setHeader("content-type", "text/html");
+            settleContentType(res, "text/html");
             res.end(data);
           } else if (Buffer.isBuffer(data)) {
+            settleContentType(res, "application/octet-stream");
             res.end(data);
           } else {
             res.json(data);
