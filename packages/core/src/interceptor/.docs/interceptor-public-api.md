@@ -127,6 +127,8 @@ and the order differs, the start says so (EXP4017).
 `setupInterceptorsForExpress()` and in `postServerInitialization()`. It keeps the number in `@Interceptor()`. A binding with a
 condition, such as `whenTargetNamed()`, counts only where the condition does.
 
+The same holds for `PerformanceInterceptorService`: `PerformanceInterceptor` records in the one you bind.
+
 ## Execution Context
 
 Access request, response, and container information:

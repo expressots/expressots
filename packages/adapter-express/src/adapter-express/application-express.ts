@@ -57,6 +57,7 @@ import { ExpressHandler, MiddlewareConfig } from "./application-express.types.js
 import { createDefaultErrorHandler } from "./express-utils/default-error-handler.js";
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
 import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
+import { StartCheck } from "./express-utils/start-check.js";
 import {
   markAnswering,
   mountPath,
@@ -184,6 +185,8 @@ export class AppExpress implements Server.IWebServer {
   private portlessStart: Promise<RequestListener> | undefined;
   /** The shutdown a signal or `stop()` began, so its hooks run once. */
   private stopping: Promise<void> | undefined;
+  /** The check of the latest start, for what stops the application. */
+  private startCheck: StartCheck | undefined;
   /** Those `getRequestListener()` has started and nothing has stopped yet. */
   private static readonly startedWithoutPort = new Set<AppExpress>();
   private bannerGenerator: BannerGenerator | null = null;
@@ -370,6 +373,7 @@ export class AppExpress implements Server.IWebServer {
    * @internal
    */
   private async handleExit(signal?: NodeJS.Signals): Promise<void> {
+    this.startCheck?.cancel();
     // Helper: race any drain against a hard cap. We never want a
     // misbehaving cleanup hook (OTel exporter, slow DB driver, user
     // shutdown promise that never resolves) to hold the whole exit
@@ -608,9 +612,10 @@ export class AppExpress implements Server.IWebServer {
    * @param container - The InversifyJS container.
    * @param middlewares - An array of Express middlewares to be applied.
    * @param studio - Whether the Studio agent, which opens a port, may start.
+   * @param check - Gets what this start has to check at its end.
    * @returns The configured Application instance.
    */
-  private async init(studio: boolean = true): Promise<AppExpress> {
+  private async init(studio: boolean = true, check?: StartCheck): Promise<AppExpress> {
     if (!this.appContainer) {
       this.logger.error("No container provided for application configuration", "adapter-express");
       process.exit(1);
@@ -733,6 +738,7 @@ export class AppExpress implements Server.IWebServer {
     });
 
     this.app = expressServer.build();
+    if (check) check.report = expressServer.interceptorCheck;
     warnOfUnusedPaths(this.app, expressServer, normalizePrefix(this.globalPrefix), mounted);
     return this;
   }
@@ -741,9 +747,9 @@ export class AppExpress implements Server.IWebServer {
    * Build the application: all of a start that comes before the port. In a
    * check run it reports and ends the process instead of returning.
    */
-  private async prepare(studio: boolean): Promise<void> {
+  private async prepare(studio: boolean, check: StartCheck): Promise<void> {
     try {
-      await this.init(studio);
+      await this.init(studio, check);
       await this.configEngine();
 
       this.app.set("env", this.environment);
@@ -771,15 +777,28 @@ export class AppExpress implements Server.IWebServer {
     }
   }
 
-  /** The hooks that end a start: the application's own, then the providers'. */
-  private async runStartHooks(): Promise<void> {
-    // Call user's postServerInitialization hook
-    await this.handleSyncOrAsync(this.postServerInitialization());
+  /** The check for a start that begins now, in place of an earlier one's. */
+  private newStartCheck(): StartCheck {
+    this.startCheck?.cancel();
+    return (this.startCheck = new StartCheck());
+  }
 
-    // Execute bootstrap lifecycle hooks on all IBootstrap providers
-    if (this.lifecycleRegistry) {
-      await this.lifecycleRegistry.executeBootstrap();
+  /** The hooks that end a start: the application's own, then the providers'. */
+  private async runStartHooks(check: StartCheck): Promise<void> {
+    check.begin();
+    try {
+      // Call user's postServerInitialization hook
+      await this.handleSyncOrAsync(this.postServerInitialization());
+
+      // Execute bootstrap lifecycle hooks on all IBootstrap providers
+      if (this.lifecycleRegistry) {
+        await this.lifecycleRegistry.executeBootstrap();
+      }
+    } catch (error) {
+      check.cancel();
+      throw error;
     }
+    check.end();
   }
 
   /**
@@ -830,6 +849,7 @@ export class AppExpress implements Server.IWebServer {
     this.stopping = undefined;
     this.isShuttingDown = false;
     this.takeEnvironment();
+    const check = this.newStartCheck();
 
     let ended!: (how: { error?: unknown }) => void;
     const starting = new Promise<{ error?: unknown }>((resolve) => (ended = resolve));
@@ -861,9 +881,9 @@ export class AppExpress implements Server.IWebServer {
     for (const signal of START_SIGNALS) process.prependListener(signal, onSignal);
 
     try {
-      await this.prepare(false);
+      await this.prepare(false, check);
       this.displayMiddlewareStartupLogs();
-      await this.runStartHooks();
+      await this.runStartHooks(check);
       ended({});
     } catch (error) {
       ended({ error });
@@ -1005,8 +1025,9 @@ export class AppExpress implements Server.IWebServer {
 
     // Started already by getRequestListener(): it only needs the port.
     const started = this.portlessStart;
-    if (started) await started;
-    else await this.prepare(true);
+    const check = started ? undefined : this.newStartCheck();
+    if (check) await this.prepare(true, check);
+    else await started;
 
     // Ensure port is available (handles hot-reload scenarios)
     // This will kill the previous process if needed - safest approach for dev experience
@@ -1203,7 +1224,7 @@ export class AppExpress implements Server.IWebServer {
         }
 
         try {
-          if (!started) await this.runStartHooks();
+          if (check) await this.runStartHooks(check);
 
           resolve(this as IWebServerPublic);
         } catch (error) {
@@ -1211,6 +1232,8 @@ export class AppExpress implements Server.IWebServer {
           reject(error);
         }
       });
+      // Also closed by the application itself, or by a test, without stop().
+      this.serverInstance?.on("close", () => check?.cancel());
       this.serverInstance?.on("error", (error: NodeJS.ErrnoException) => {
         // Handle EADDRINUSE error with helpful suggestions
         if (error.code === "EADDRINUSE") {

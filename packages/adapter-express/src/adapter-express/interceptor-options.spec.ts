@@ -407,6 +407,105 @@ describe("an interceptor of the application's own, in place of a built-in", () =
     const metrics = app.container.get(PerformanceInterceptorService).getMetrics();
     expect(Object.values(metrics).map(({ callCount }) => callCount)).toEqual([1]);
   });
+
+  describe("PerformanceInterceptorService of its own", () => {
+    const callsIn = (service: PerformanceInterceptorService) =>
+      Object.values(service.getMetrics()).map(({ callCount }) => callCount);
+    const askTwice = async (app: TestAppResult) => {
+      for (let i = 0; i < 2; i++) expect((await ask(app, "/open/performance")).status).toBe(200);
+      await later(20);
+    };
+
+    describe.each<[string, InterceptorSystemOptions]>([
+      ["builtIn.performance", { builtIn: { performance: true } }],
+      ["builtIn.performance, no autoDiscover", { builtIn, autoDiscover: false }],
+      ["customInterceptors", { customInterceptors: [PerformanceInterceptor] }],
+      ["the setup alone", {}],
+    ])("with %s", (_name, options) => {
+      it.each(hooks.flatMap((hook) => [["bind", hook] as const, ["rebind", hook] as const]))(
+        "%s() in %s has what was recorded",
+        async (how, hook) => {
+          const own = new PerformanceInterceptorService();
+          const app = await startWith(
+            {
+              [hook]: (container: AppContainer["Container"]) =>
+                container[how](PerformanceInterceptorService).toConstantValue(own),
+            },
+            options,
+          );
+          await askTwice(app);
+
+          expect(callsIn(own)).toEqual([2]);
+          expect(app.container.get(PerformanceInterceptorService)).toBe(own);
+          expect(logged.warn).not.toHaveBeenCalled();
+        },
+      );
+    });
+
+    const performance = { builtIn: { performance: true } };
+
+    it("counts for the interceptor alone when its condition says so", async () => {
+      const own = new PerformanceInterceptorService();
+      const app = await startWith(
+        {
+          postServerInitialization: (container) =>
+            container
+              .bind(PerformanceInterceptorService)
+              .toConstantValue(own)
+              .whenInjectedInto(PerformanceInterceptor),
+        },
+        performance,
+      );
+      await askTwice(app);
+
+      expect(callsIn(own)).toEqual([2]);
+      expect(callsIn(app.container.get(PerformanceInterceptorService))).toEqual([]);
+    });
+
+    it("is not used by an interceptor that the application created", async () => {
+      const [chosen, bound] = [
+        new PerformanceInterceptorService(),
+        new PerformanceInterceptorService(),
+      ];
+      class App extends application() {
+        override async configureServices() {
+          const { Container } = this.modules;
+          Container.bind(PerformanceInterceptor).toConstantValue(
+            new PerformanceInterceptor(new Logger(), chosen),
+          );
+          await super.configureServices();
+          setupInterceptorsForExpress(Container);
+          Container.rebind(PerformanceInterceptorService).toConstantValue(bound);
+        }
+      }
+      app = await createTestApp(App, { autoCleanup: false });
+      await askTwice(app);
+
+      expect([callsIn(chosen), callsIn(bound)]).toEqual([[2], []]);
+    });
+
+    it("two that match leave the interceptor the one from the start, and it is said", async () => {
+      let first!: PerformanceInterceptorService;
+      const app = await startWith(
+        {
+          postServerInitialization: (container) => {
+            first = container.get(PerformanceInterceptorService);
+            for (let i = 0; i < 2; i++)
+              container
+                .bind(PerformanceInterceptorService)
+                .toConstantValue(new PerformanceInterceptorService());
+          },
+        },
+        performance,
+      );
+      await askTwice(app);
+
+      expect(callsIn(first)).toEqual([2]);
+      expect(logged.warn.mock.calls.flat().join("\n")).toContain(
+        "The later binding of PerformanceInterceptorService cannot be used",
+      );
+    });
+  });
 });
 
 describe("a binding of the application's own that has a condition", () => {
@@ -731,16 +830,146 @@ describe("the check for EXP4017", () => {
       expect(findings()).toHaveLength(1);
     });
 
-    it("says nothing once the application has stopped", async () => {
+    const hows = ["listen()", "getRequestListener()"] as const;
+    const begin = (app: AppExpress, how: (typeof hows)[number]): Promise<unknown> =>
+      how === "listen()" ? app.listen(0) : app.getRequestListener();
+    const isWaiting = () => process.listenerCount("beforeExit");
+
+    it.each(hows)("%s says nothing once stopped, also when the hook ends then", async (how) => {
       shorten();
-      const { App, begins } = hanging("Stopped");
+      const { App, begins, end } = hanging(`Stopped${how.length}`);
       const app = new App();
-      void app.listen(0);
+      const waiting = isWaiting();
+      const started = begin(app, how);
       await begins;
+      expect(isWaiting()).toBe(waiting + 1);
       await app.stop();
+      expect(isWaiting()).toBe(waiting);
       await later(200);
+      end();
+      await started;
 
       expect(findings()).toHaveLength(0);
+    });
+
+    it("says nothing when it was stopped before the hook began", async () => {
+      shorten();
+      const { App, end } = hanging("StoppedBefore");
+      let stopped!: Promise<void>;
+      const app = new (class extends App {
+        override async configureServices() {
+          await super.configureServices();
+          stopped = this.stop();
+        }
+      })();
+      const started = app.getRequestListener();
+      await later(200);
+      end();
+      await Promise.all([started, stopped]);
+
+      expect(findings()).toHaveLength(0);
+    });
+
+    it("says nothing once the server was closed without stop()", async () => {
+      shorten();
+      const { App, begins, end } = hanging("Closed");
+      const app = new App();
+      const started = app.listen(0);
+      await begins;
+      (await app.getHttpServer()).close();
+      await later(200);
+      end();
+      await started;
+      await app.stop();
+
+      expect(findings()).toHaveLength(0);
+    });
+
+    it.each(hows)("%s says nothing after a hook that fails", async (how) => {
+      const limits = shorten();
+      const Missing = { [`Failed${how.length}`]: class extends NeedsClock {} }[
+        `Failed${how.length}`
+      ];
+      injectable()(Missing);
+      const waiting = isWaiting();
+      const app = new (appWith(Missing, () => {
+        throw new Error("no database");
+      }))();
+      await expect(begin(app, how)).rejects.toThrow("no database");
+      expect(limits).toHaveLength(1);
+      expect(isWaiting()).toBe(waiting);
+      await later(200);
+      await app.stop();
+
+      expect(findings()).toHaveLength(0);
+    });
+  });
+
+  describe("when the process ends at once after getRequestListener()", () => {
+    const run = (hook: string, then = "") =>
+      runApplication({
+        files: {
+          "main.cjs": compileApplication(
+            `
+import { AppExpress, controller, Get, setupInterceptorsForExpress } from "@expressots/adapter-express";
+import { CreateModule, inject, injectable, UseInterceptors } from "@expressots/core";
+@injectable()
+class Clock {}
+@injectable()
+class NeedsClock {
+  constructor(@inject(Clock) readonly clock: Clock) {}
+  async intercept(_context, next) { return next.handle(); }
+}
+@controller("/")
+class HomeController {
+  @UseInterceptors(NeedsClock) @Get("/") home() { return "ok"; }
+}
+class App extends AppExpress {
+  modules = this.configContainer([CreateModule([HomeController])]);
+  async configureServices() { setupInterceptorsForExpress(this.modules.Container); }
+  async postServerInitialization() { ${hook} }
+}
+new App().getRequestListener()${then};`,
+            ts.ModuleKind.CommonJS,
+          ),
+        },
+        command: ["main.cjs"],
+        env: { NODE_PATH: "", NO_COLOR: "1", NODE_ENV: "production" },
+      });
+    const finding = "NeedsClock gets undefined for Clock on GET /";
+    const count = ({ stdout, stderr }: ApplicationResult) =>
+      (stdout + stderr).split(finding).length - 1;
+
+    it.each([
+      ["the start has ended", "", ".then(() => process.exit(0))", false],
+      ["nothing is left to do and the hook still waits", "await new Promise(() => {});", "", true],
+    ])("names a true finding, once, when %s", (_when, hook, then, isStarting) => {
+      const result = run(hook, then);
+
+      expect(result.status).toBe(0);
+      expect(count(result)).toBe(1);
+      expect((result.stdout + result.stderr).includes("The start has not ended yet")).toBe(
+        isStarting,
+      );
+    });
+
+    it.each([
+      [
+        "its hook binds the class, and it ends",
+        "this.modules.Container.bind(Clock).toSelf(); this.modules.Container.bind(NeedsClock).toSelf();",
+        "",
+      ],
+      [
+        "process.exit() interrupts the hook, which might still bind",
+        "setTimeout(() => process.exit(0), 20); await new Promise(() => {});",
+        "",
+      ],
+      ["the start fails", 'throw new Error("no database");', ".catch(() => undefined)"],
+    ])("says nothing when %s", (_when, hook, then) => {
+      const result = run(hook, then);
+
+      expect(result.status).toBe(0);
+      expect(count(result)).toBe(0);
     });
   });
 });

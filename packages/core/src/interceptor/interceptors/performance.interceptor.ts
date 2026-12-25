@@ -91,7 +91,8 @@ export interface PerformanceInterceptorOptions {
  *
  * It needs `setupInterceptorsForExpress()`, or a singleton binding of your own.
  * Without either, each class gets a new, empty service, and `getMetrics()`
- * answers `{}`.
+ * answers `{}`. With both, your own counts, also when you bind it after the
+ * setup, up to the first request that PerformanceInterceptor records.
  *
  * @example
  * ```typescript
