@@ -152,6 +152,7 @@ describe("Cloudflare target validation", () => {
 		).toBeDefined();
 		expect(pkg.devDependencies.jest).toBeUndefined();
 		expect(pkg.devDependencies["ts-jest"]).toBeUndefined();
+		expect(pkg.devDependencies["jest-util"]).toBeUndefined();
 		expect(pkg.devDependencies["@types/jest"]).toBeUndefined();
 		expect(fs.existsSync(path.join(projectDir, "jest.config.ts"))).toBe(
 			false,
