@@ -16,6 +16,7 @@ import {
   prepareServerlessApp,
   resolveExpressApp,
   ServerlessApp,
+  JSON_TYPE,
   pickContentType,
 } from "./serverless-app.js";
 
@@ -392,7 +393,7 @@ export function cloudflareAdapter<TEnv extends object = CloudflareEnv>(
             return res;
           },
           json: (data: unknown) => {
-            pickContentType(res, "application/json");
+            pickContentType(res, "application/json", JSON_TYPE);
             res.end(JSON.stringify(data));
           },
           send: (data: unknown) => {

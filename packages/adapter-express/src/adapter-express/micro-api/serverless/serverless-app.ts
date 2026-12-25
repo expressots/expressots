@@ -152,6 +152,9 @@ function findStreamReadingMiddleware(app: Application): string | undefined {
   return undefined;
 }
 
+/** A JSON media type, with or without parameters. The same rule as in core. */
+export const JSON_TYPE = /^[^\s/;,]+\/(?:[^\s/;,]+\+)?json\s*(?:;|$)/i;
+
 /** What the response of an adapter has to have for {@link pickContentType}. */
 interface TypedResponse {
   getHeader(name: string): string | Array<string> | undefined;
@@ -160,14 +163,15 @@ interface TypedResponse {
 
 /**
  * Give an answer one content type: the one the handler set, the first of a
- * list, or `fallback` when none or an empty one is set.
+ * list, or `fallback` when none or an empty one is set, or one that `allowed`
+ * does not match.
  *
  * @returns Whether the answer got `fallback`.
  */
-export function pickContentType(res: TypedResponse, fallback: string): boolean {
+export function pickContentType(res: TypedResponse, fallback: string, allowed?: RegExp): boolean {
   const current = res.getHeader("content-type");
-  if (typeof current === "string" && current) return false;
-  const first = Array.isArray(current) ? current[0] : undefined;
-  res.setHeader("content-type", first || fallback);
-  return !first;
+  const first = Array.isArray(current) ? current[0] : current;
+  const kept = !!first && (!allowed || allowed.test(first));
+  if (!kept || first !== current) res.setHeader("content-type", kept ? first : fallback);
+  return !kept;
 }

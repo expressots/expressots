@@ -78,6 +78,8 @@ describe.each<[string, Send]>([
       }),
     );
     expect(answer.status).toBe(200);
+    // On Lambda, text and JSON stay text whatever type is set.
+    if (send === throughLambda) expect(answer.base64).toBe(false);
     expect(answer.bytes.toString()).toBe(typeof value === "string" ? value : JSON.stringify(value));
     return answer.type;
   };
@@ -85,6 +87,8 @@ describe.each<[string, Send]>([
   it.each<[string, string | Array<string> | undefined, string]>([
     ["no type", undefined, "text/html"],
     ["text/plain", "text/plain", "text/plain"],
+    ["image/svg+xml", "image/svg+xml", "image/svg+xml"],
+    ["application/octet-stream", "application/octet-stream", "application/octet-stream"],
     ["a list", ["text/plain", "text/html"], "text/plain"],
     ["a list of one", ["text/plain"], "text/plain"],
     ["an empty type", "", "text/html"],
@@ -97,11 +101,37 @@ describe.each<[string, Send]>([
   it.each<[string, string | Array<string> | undefined, string]>([
     ["no type", undefined, "application/json"],
     ["application/problem+json", "application/problem+json", "application/problem+json"],
+    ["application/vnd.api+json", "application/vnd.api+json", "application/vnd.api+json"],
+    [
+      "a JSON type with parameters",
+      "application/problem+json; charset=utf-8",
+      "application/problem+json; charset=utf-8",
+    ],
+    ["image/png", "image/png", "application/json"],
+    ["text/html", "text/html", "application/json"],
+    ["text/plain with parameters", "text/plain; charset=utf-8", "application/json"],
+    ["application/json-seq", "application/json-seq", "application/json"],
     ["a list", ["application/vnd.api+json", "text/html"], "application/vnd.api+json"],
+    ["a list that begins with another type", ["text/html", "application/json"], "application/json"],
     ["an empty type", "", "application/json"],
     ["an empty list", [], "application/json"],
   ])("JSON after %s", async (_set, set, expected) => {
+    // send() of an object, json(), and a value the handler returns.
     expect(await typeOf(set, { id: 1 })).toBe(expected);
+    for (const write of [(res: ExpressResponse) => void res.json({ id: 1 }), () => ({ id: 1 })]) {
+      const answer = await send(
+        appWith((res) => {
+          if (set !== undefined) res.setHeader("Content-Type", set);
+          return write(res);
+        }),
+      );
+      expect(answer).toEqual({
+        status: 200,
+        type: expected,
+        bytes: Buffer.from('{"id":1}'),
+        ...(send === throughLambda && { base64: false }),
+      });
+    }
   });
 
   it("keeps a type set with res.type() for a returned value", async () => {
@@ -199,12 +229,52 @@ describe("the body of awsLambdaAdapter()", () => {
     });
   });
 
-  it("is text for a string", async () => {
-    expect((await throughLambda(sending("text"))).base64).toBe(false);
-    expect((await throughLambda(sending("text", "text/plain"))).base64).toBe(false);
+  it.each<[string, unknown, string | undefined, Array<string>, boolean]>([
+    ["a string", "text", undefined, ["text/html"], true],
+    ["a string", "text", "text/plain", ["text/html"], true],
+    ["a string", "text", "text/plain", ["text/plain"], false],
+    ["a string", "text", "application/json", ["application/json"], false],
+    ["JSON", { id: 1 }, undefined, ["application/json"], true],
+    ["JSON", { id: 1 }, "application/problem+json", ["application/json"], true],
+    ["JSON", { id: 1 }, "application/problem+json", ["application/problem+json"], false],
+    ["JSON", { id: 1 }, "text/html", ["text/html"], false],
+  ])("for %s (%j, type %s) with %j listed", async (_what, value, type, list, base64) => {
+    // A string counts as text/html here and JSON as application/json.
+    expect(
+      await throughLambda(sending(value, type), "/", { binaryContentTypes: list }),
+    ).toMatchObject({
+      status: 200,
+      bytes: Buffer.from(typeof value === "string" ? value : JSON.stringify(value)),
+      base64,
+    });
   });
 
-  it("follows binaryContentTypes", async () => {
+  it("follows the type that is set when the handler writes with end() or write()", async () => {
+    const writing = (type: string, write: (res: ExpressResponse) => void) =>
+      appWith((res) => {
+        res.setHeader("Content-Type", type);
+        write(res);
+      });
+    const inTwoParts = (res: ExpressResponse) => {
+      res.write("<svg");
+      res.end("/>");
+    };
+    for (const write of [(res: ExpressResponse) => void res.end("<svg/>"), inTwoParts]) {
+      for (const [type, base64] of [
+        ["image/svg+xml", true],
+        ["text/plain", false],
+      ] as const) {
+        expect(await throughLambda(writing(type, write))).toEqual({
+          status: 200,
+          type,
+          bytes: Buffer.from("<svg/>"),
+          base64,
+        });
+      }
+    }
+  });
+
+  it("follows binaryContentTypes for a Buffer with a type", async () => {
     const config = { binaryContentTypes: ["application/pdf"] };
     const text = Buffer.from("text");
 

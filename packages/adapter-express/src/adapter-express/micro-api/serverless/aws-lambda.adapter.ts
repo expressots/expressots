@@ -8,6 +8,7 @@ import {
   prepareServerlessApp,
   resolveExpressApp,
   ServerlessApp,
+  JSON_TYPE,
   pickContentType,
 } from "./serverless-app.js";
 
@@ -68,7 +69,9 @@ export type LambdaHandler = (event: LambdaEvent, context: LambdaContext) => Prom
 export interface LambdaAdapterConfig {
   /**
    * Binary content types (will be base64 encoded). A `Buffer` sent without a
-   * type is base64 encoded when its bytes are not valid UTF-8.
+   * type is base64 encoded when its bytes are not valid UTF-8. A string given
+   * to `send()` counts as `text/html` here and JSON as `application/json`,
+   * whatever type the handler set.
    */
   binaryContentTypes?: Array<string>;
   /** Enable debug logging */
@@ -186,6 +189,11 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
       const chunks: Array<Buffer> = [];
       /** `send()` got a Buffer, and the handler set no type for it. */
       let untypedBuffer = false;
+      /**
+       * The type that decides the encoding of what `json()` and `send()` of a
+       * string write. It is text, whatever type the handler set for it.
+       */
+      let textType: string | undefined;
 
       // Values are kept as arrays so repeatable headers survive. A plain
       // Record silently collapses two Set-Cookie calls into one malformed
@@ -227,7 +235,7 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
           }
 
           const bodyBuffer = Buffer.concat(chunks);
-          const contentType = headerValues.get("content-type")?.[0] || "";
+          const contentType = textType ?? (headerValues.get("content-type")?.[0] || "");
           const text = bodyBuffer.toString("utf8");
           // A REST API without `binaryMediaTypes` hands base64 on undecoded.
           // Without a type from the handler, only bytes that text cannot
@@ -276,12 +284,14 @@ export function awsLambdaAdapter(app: ServerlessApp, config?: LambdaAdapterConfi
           return res;
         },
         json: (data: unknown) => {
-          pickContentType(res, "application/json");
+          pickContentType(res, "application/json", JSON_TYPE);
+          textType = "application/json";
           res.end(JSON.stringify(data));
         },
         send: (data: unknown) => {
           if (typeof data === "string") {
             pickContentType(res, "text/html");
+            textType = "text/html";
             res.end(data);
           } else if (Buffer.isBuffer(data)) {
             untypedBuffer = pickContentType(res, "application/octet-stream");
