@@ -28,6 +28,7 @@ describe("Users API (postgres)", () => {
                     DB_USER: process.env.DB_USER ?? "postgres",
                 },
                 autoCleanup: false,
+                shutdown: true,
             });
         } catch (error) {
             // A missing password is a mistake to fix, not a database to skip.
