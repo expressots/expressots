@@ -440,6 +440,27 @@ export const both = () => [createTestApp(Shop), createTestApp(app)];
 		expect(text(result, "src/app.ts")).toContain("export default app;");
 	});
 
+	it("drops a second import of the app, not what shares its line", () => {
+		const { changes } = last({
+			"src/app.ts": `${appWith("[MovesModule]", {
+				before: `import { createApp } from "@expressots/core/next";
+import { DoneModule } from "./done";
+import { MovesModule } from "./moves";`,
+			})}
+export const app = createApp([DoneModule], { prefix: "/api" });
+`,
+			"src/main.ts": MAIN.replace("App, { app }", "{ App, app }"),
+			"test/both.ts": `import { createTestApp } from "@expressots/core/testing"; import { App } from "../src/app"; import { app } from "../src/app"; import { DoneModule } from "../src/done"; // all
+export const both = () => [createTestApp(App), createTestApp(app), DoneModule];
+`,
+		});
+		const { edits } = changes.find(({ file }) => file === "test/both.ts")!;
+		expect(edits.map((edit) => edit.new).join("\n")).toBe(
+			`import { createTestApp } from "@expressots/core/testing"; import { app } from "../src/app"; import { DoneModule } from "../src/done"; // all
+export const both = () => [createTestApp(app), createTestApp(app), DoneModule];`,
+		);
+	});
+
 	it.each([
 		[
 			"in app.ts",
