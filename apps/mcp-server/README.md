@@ -159,7 +159,7 @@ const analysis = analyzeCode("src/app.controller.ts");
 
 ## Security
 
-The tools take paths inside the project root and refuse any other. Inside it they read and write every file, `.env` included, so give the server the root of a project and nothing above it.
+The tools take paths inside the project root and refuse any other, also one that a link leads outside, such as a package that a workspace links into `node_modules`. A link that stays inside is followed. Inside the root they read and write every file, `.env` included, so give the server the root of a project and nothing above it.
 
 ## License
 
