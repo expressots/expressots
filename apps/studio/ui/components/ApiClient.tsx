@@ -17,6 +17,7 @@ import { useApiClientStore } from "../stores/api-client-store";
 import { useSocket } from "../contexts/socket-context";
 import { routeKey } from "../lib/resource-tags";
 import { OpenApiPanel } from "./OpenApiPanel";
+import { RedirectNote } from "./RedirectNote";
 import { RouteSidebar } from "./RouteSidebar";
 import type { HttpMethod, RouteInfo } from "../types";
 
@@ -506,6 +507,13 @@ export function ApiClient() {
                 </div>
               )}
             </div>
+
+            {response && (
+              <RedirectNote
+                status={response.status}
+                headers={response.headers}
+              />
+            )}
 
             {response && showHeaders && (
               <div className="px-4 py-3 border-b border-white/[0.06] bg-black/20">

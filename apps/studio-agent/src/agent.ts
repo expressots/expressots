@@ -2077,9 +2077,10 @@ export class StudioAgent {
    * subject to the browser's same-origin / CORS rules — the request the
    * user composes is the request the app's handlers receive.
    *
-   * Two safeguards keep this from becoming an open proxy / SSRF vector:
+   * Two rules:
    *   1. Targets are restricted to loopback hosts (the app the agent is
-   *      embedded in runs on localhost during development).
+   *      embedded in runs on localhost during development). A redirect is
+   *      an answer like any other, and is not followed.
    *   2. The `Origin` / `Referer` headers are stripped so the app's own
    *      `cors` middleware treats this as a same-origin/server call and
    *      doesn't reject it.
@@ -2133,6 +2134,7 @@ export class StudioAgent {
           body: hasBody
             ? ((params.body as string | null) ?? undefined)
             : undefined,
+          redirect: "manual",
           signal: controller.signal,
         }),
       );
@@ -2157,8 +2159,7 @@ export class StudioAgent {
    * Resolve an API Client target URL and enforce the loopback-only
    * guardrail. Relative paths (e.g. `/users`) are resolved against the
    * app's own port. Returns `null` for anything that isn't an http(s)
-   * loopback target so the agent can't be coerced into proxying to
-   * arbitrary hosts.
+   * loopback target.
    */
   private resolveProxyTarget(rawUrl: unknown): string | null {
     if (!rawUrl || typeof rawUrl !== "string") return null;
