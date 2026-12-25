@@ -26,6 +26,7 @@ import {
 } from "./express";
 import { join } from "./paths";
 import { type Project, UNKNOWN } from "./project";
+import { TrustProxy } from "./trust-proxy";
 
 const HOOKS = [
 	"globalConfiguration",
@@ -136,6 +137,8 @@ export interface Start {
 		call: TS.CallExpression;
 		fallback: TS.ObjectLiteralElementLike;
 	};
+	/** The value of `setTrustProxy()`, for a `serve()` that does not have it yet. */
+	trustProxy?: string;
 }
 
 /** `export const app = createApp([…], { … })`, which an earlier run wrote beside the class. */
@@ -195,6 +198,7 @@ export class AppRules {
 		mistyped: { names: [], known: [] },
 	};
 	private problemJson = false;
+	private readonly proxies: TrustProxy;
 	/** What `--without` can name here. */
 	private readonly names = new Set<string>();
 
@@ -205,6 +209,7 @@ export class AppRules {
 		private readonly report: Report,
 	) {
 		this.without = new Set(without.map(slug).filter(Boolean));
+		this.proxies = new TrustProxy(p, app);
 	}
 
 	check(): AppReading {
@@ -214,7 +219,7 @@ export class AppRules {
 		for (const member of this.app.members) {
 			if (ts.isPropertyDeclaration(member)) {
 				if (this.container(member.initializer)) continue;
-				if (member.initializer)
+				if (member.initializer && !this.proxies.covers(member))
 					this.report(
 						"blocked",
 						"unknown-code",
@@ -252,6 +257,7 @@ export class AppRules {
 				: "To make most of the change in v4 first, call this.Middleware.setErrorHandler({ problemJson: true }) in configureServices().",
 		);
 		if (isKnown) this.main();
+		this.trustProxy();
 		this.reading.mistyped = {
 			names: [...this.without].filter(
 				(name) => !this.names.has(name) && !OWN_NAMES.has(name),
@@ -444,7 +450,8 @@ export class AppRules {
 			if (
 				ts.isEmptyStatement(statement) ||
 				(ts.isReturnStatement(statement) && !statement.expression) ||
-				this.isContainerAlias(statement)
+				this.isContainerAlias(statement) ||
+				this.proxies.covers(statement)
 			)
 				continue;
 			const call =
@@ -468,6 +475,30 @@ export class AppRules {
 					: "Move it to bootstrap() of a @provideSingleton() class that implements IBootstrap, and list the class in a module.",
 			);
 		}
+	}
+
+	/** What `serve()` is told about proxies, unless an earlier run told it. */
+	private trustProxy(): void {
+		const { p, app } = this;
+		const { start } = this.reading;
+		const value = this.proxies.read(
+			join(p.sourceRoot, `${p.entryPoint}.ts`),
+			this.report,
+		);
+		if (!start || !value) return;
+		const given = start.serving?.call.arguments[1] as
+			TS.ObjectLiteralExpression | undefined;
+		const own = this.property(given, "trustProxy");
+		const spread = given?.properties.find(p.ts.isSpreadAssignment);
+		if (!own && !spread) start.trustProxy = value;
+		else if (spread || this.proxies.text(own) !== value)
+			this.report(
+				"blocked",
+				"trust-proxy",
+				spread ?? own!,
+				`serve() has ${short((spread ?? own!.parent).getText())}, and ${p.name(app)} calls setTrustProxy() with ${short(value)}, and upgrade does not see that they say the same. The two halves would see another address for one client, and a module that moves would change over.`,
+				"Do this first, before the other steps. Write trustProxy out beside fallback, take a spread away, and give both the same value, written the same way: the one that is right in front of both.",
+			);
 	}
 
 	/**
