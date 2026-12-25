@@ -258,12 +258,29 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
 /**
  * Whether a value has to be awaited. Told by its `then`, not by class: a
  * library may have promises of its own, or have replaced the global `Promise`.
- * Such a value may have no `catch`, and its `then` may return nothing: `await`
- * it, or give it to `Promise.resolve()`, before anything else.
+ * Such a value may have no `catch`, and its `then` may return nothing or give
+ * another value: {@link adopt} it before anything else.
  * @internal
  */
 export const isPending = (value: unknown): value is Promise<unknown> =>
   typeof (value as { then?: unknown } | null | undefined)?.then === "function";
+
+// Looks like it does nothing, and must stay: an async function that returns a
+// value calls the value's own `then`. `await value` passes over it on a native
+// promise, and `Promise.resolve(value)` gives that same promise back.
+const ownThen = async <T>(value: T | PromiseLike<T>): Promise<T> => value;
+
+/**
+ * A promise of what a value's own `then` hands to its callbacks, whatever that
+ * `then` returns: this is what counts wherever an application gives a promise.
+ * Do not replace it with `await`, see `ownThen`. Where `then` is the native
+ * one, both give the same, and the shorter way is faster.
+ * @internal
+ */
+export const adopt = <T>(value: T | PromiseLike<T>): Promise<T> =>
+  isPending(value) && value.then !== Promise.prototype.then
+    ? ownThen(value as PromiseLike<T>)
+    : Promise.resolve(value);
 
 /**
  * A promise that whoever gets it may take later: it has a handler from the
@@ -275,12 +292,12 @@ export const heldPromise = <T>(promise: Promise<T>): Promise<T> => {
   return promise;
 };
 
-// `await`: it takes a promise with its own `then` like any other.
-const afterAwait = async (
+// Its own function: a callback in `answerTo` would cost every request.
+const answerLater = async (
   value: unknown,
   hooks?: AdapterRequest,
   status?: number,
-): Promise<Response> => toResponse(await value, hooks, status);
+): Promise<Response> => toResponse(await adopt(value), hooks, status);
 
 /**
  * The response to what a handler returned, with no promise where the value is
@@ -292,7 +309,7 @@ export const answerTo = (
   hooks?: AdapterRequest,
   status?: number,
 ): Response | Promise<Response> =>
-  isPending(value) ? afterAwait(value, hooks, status) : toResponse(value, hooks, status);
+  isPending(value) ? answerLater(value, hooks, status) : toResponse(value, hooks, status);
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
 function fieldsOf<T>(source: {

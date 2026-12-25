@@ -281,6 +281,16 @@ describe("micro requests", () => {
     expect(await fails.json()).toMatchObject({ status: 409, detail: "Taken" });
   });
 
+  it("answers what a promise's own then gives, not what the promise holds", async () => {
+    const promise = Promise.resolve({ from: "held" });
+    const app = micro().get("/", () =>
+      Object.assign(promise, {
+        then: (resolve: (value: unknown) => void) => resolve({ from: "then" }),
+      }),
+    );
+    expect(await (await call(app, "/")).json()).toEqual({ from: "then" });
+  });
+
   it("joins a body that arrives in chunks of any size, in their order", async () => {
     const app = micro().post("/echo", (request, ctx) => ctx.body());
     const chunks = ["one ", "", "two and ", "3"];

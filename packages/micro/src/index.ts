@@ -1,4 +1,5 @@
 export {
+  adopt,
   answerTo,
   checkLimit,
   heldPromise,

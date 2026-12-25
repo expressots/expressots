@@ -18,7 +18,7 @@ import {
 import { Readable } from "node:stream";
 import { CLIENT_ADDRESS, DIRECT, ENVIRONMENT, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
 import { environmentOf, log, requestFields } from "../log.js";
-import type { FetchHandler } from "../micro.js";
+import { adopt, type FetchHandler } from "../micro.js";
 import { isCheckRun, logCheckRun } from "./check-run.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
 import {
@@ -583,9 +583,14 @@ async function listen<TEnv>(
   const pending = new Set<Promise<unknown>>();
   const context = {
     waitUntil(promise: Promise<unknown>): void {
-      const work = promise
-        .catch((error) => log(environment, "error", "A waitUntil() promise failed", { error }))
-        .finally(() => pending.delete(work));
+      const ended = async (): Promise<void> => {
+        try {
+          await adopt(promise);
+        } catch (error) {
+          log(environment, "error", "A waitUntil() promise failed", { error });
+        }
+      };
+      const work = ended().finally(() => pending.delete(work));
       pending.add(work);
     },
   };

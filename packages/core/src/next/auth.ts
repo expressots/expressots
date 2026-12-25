@@ -5,6 +5,7 @@
  * by mistake without `await`.
  */
 
+import { adopt } from "@expressots/micro";
 import type { Class } from "./tokens.js";
 
 /**
@@ -169,7 +170,7 @@ async function every<T>(
   context: GuardContext<T>,
 ): Promise<boolean> {
   for (const guard of guards)
-    if ((await guard.check(context)) !== true) return false;
+    if ((await adopt(guard.check(context))) !== true) return false;
   return true;
 }
 
@@ -179,7 +180,7 @@ async function some<T>(
   context: GuardContext<T>,
 ): Promise<boolean> {
   for (const guard of guards)
-    if ((await guard.check(context)) === true) return true;
+    if ((await adopt(guard.check(context))) === true) return true;
   return false;
 }
 
