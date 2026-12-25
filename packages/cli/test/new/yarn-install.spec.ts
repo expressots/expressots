@@ -88,6 +88,7 @@ onPosix("yarn", () => {
 		);
 		const { status, stdout } = expressotsNew();
 		expect(status).not.toBe(0);
+		expect(stdout).toContain("younger than its npmMinimalAgeGate");
 		expect(stdout).toContain("npmPreapprovedPackages:");
 	}, 60_000);
 

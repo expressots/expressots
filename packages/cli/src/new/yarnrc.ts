@@ -26,8 +26,10 @@ export function writeYarnrc(projectDir: string): void {
 /** What to do when Yarn refuses a version for its age, or undefined. */
 export function quarantineFix(output: string): string | undefined {
 	if (!/quarantined/i.test(output)) return undefined;
-	return `Yarn refuses a version that is less than a day old. Wait a day, or add
-these lines to .yarnrc.yml in the project, then run yarn install there:
+	return `Yarn refuses a version that is younger than its npmMinimalAgeGate. Wait until
+it is old enough, or list the package that Yarn names in .yarnrc.yml in the
+project, then run yarn install there. If Yarn names another one, add it too.
+For the packages of ExpressoTS:
 
 npmPreapprovedPackages:
   - "@expressots/*"`;
