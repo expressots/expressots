@@ -431,6 +431,7 @@ What the code becomes:
 | `IGuard.canActivate()`, `IInterceptor.intercept(context, next)`                              | `Guard.check()` answering true or false, `Interceptor.intercept()` where `next` is a function                 |
 | `class App extends AppExpress` with its hooks                                                | `export const app = createApp([…], { prefix, authenticate, guards, middleware, maxBodySize })`                |
 | `loadEnvSync(); void bootstrap(App);`                                                        | `import "./env";` first, then `void serve(app, { port })`                                                     |
+| `this.setTrustProxy(1)` in `App`                                                             | `serve(app, { port, trustProxy: 1 })`                                                                         |
 | `createTestApp(App)`                                                                         | `createTestApp(app)`                                                                                          |
 
 - Path parameters and query values get a schema where the project has zod 3.24 or
@@ -457,6 +458,21 @@ What the code becomes:
   interceptor no longer sees the callers a guard refuses, which `express-interceptor`
   names. To log or count those too, do it in a `middleware` of the route or of
   `createApp()`: v5 runs it before the guards.
+- `this.setTrustProxy(<value>)` moves to `trustProxy` of `serve()` if it is the only one in
+  the project, a plain statement directly in `globalConfiguration()` or
+  `configureServices()`, and nothing before it can keep it from running. The value is fixed
+  in the source: a number, `false`, a list of strings written in place, or a `const` that
+  is such a number or `false`. Everything else is one `trust-proxy` finding, which comes
+  first and names every use. `upgrade` suggests no value: a wrong one would trust a forged
+  address.
+- A value that reads `process.env` does not move, since the variable may change between
+  v4's call and v5's start. Put a fixed value into the call that is safe everywhere the
+  application runs, `false` if the places differ or in doubt, and run `upgrade` again. Once
+  no module is left on v4, write the expression into `trustProxy` of `serve()` by hand, and
+  make sure that the variable has its final value before `serve()` runs.
+- Express's own `app.set("trust proxy", …)` is named too, and not converted: the two read
+  some `X-Forwarded-For` headers differently. Take its line out once `setTrustProxy()` has
+  the value.
 - Guards keep v4's order on a route. `unknown-code` blocks where that order depends on
   a `priority` the code does not tell: the class or its base sets it in code, has a
   decorator on the field, or gives `this` to other code in its constructor.
@@ -488,8 +504,10 @@ Some answers change that no finding names, in every project:
 While a module stays on v4, `src/app.ts` exports both halves: `App` with v4's
 modules, and `app = createApp([…])` with the moved ones. `src/main.ts` serves both on
 one port, `serve(app, { port, fallback: await v4.getRequestListener() })`, and v5
-answers first. Fix a finding and run `upgrade --write` again: the module joins the
-same `createApp()`, and the last run takes `App` and the fallback away. Until then,
+answers first. `trustProxy` of `serve()` is for the v5 half only, so `App` keeps its
+`this.setTrustProxy()` until the last run. Fix a finding and run `upgrade --write`
+again: the module joins the same `createApp()`, and the last run takes `App` and the
+fallback away. Until then,
 `mixed-state` and `v4-test` say what differs: a test of a moved route starts `app`,
 not `App`, and `check` and `inspect` read only the v5 half, which they say
 (`notCovered` in the JSON). A test that asks routes of both halves starts both, and

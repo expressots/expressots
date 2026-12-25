@@ -2166,6 +2166,9 @@ class Upgrade {
 			.sort(
 				(a, b) =>
 					a.level.localeCompare(b.level) ||
+					// Its step decides what stands in the lines of others.
+					Number(b.rule === "trust-proxy") -
+						Number(a.rule === "trust-proxy") ||
 					a.file.localeCompare(b.file) ||
 					a.line - b.line ||
 					a.rule.localeCompare(b.rule),
