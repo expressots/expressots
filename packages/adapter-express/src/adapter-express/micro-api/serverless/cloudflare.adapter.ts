@@ -16,6 +16,8 @@ import {
   prepareServerlessApp,
   resolveExpressApp,
   ServerlessApp,
+  JSON_TYPE,
+  pickContentType,
 } from "./serverless-app.js";
 
 function jsonResponse(status: number, payload: unknown): globalThis.Response {
@@ -391,14 +393,15 @@ export function cloudflareAdapter<TEnv extends object = CloudflareEnv>(
             return res;
           },
           json: (data: unknown) => {
-            res.setHeader("content-type", "application/json");
+            pickContentType(res, "application/json", JSON_TYPE);
             res.end(JSON.stringify(data));
           },
           send: (data: unknown) => {
             if (typeof data === "string") {
-              res.setHeader("content-type", "text/html");
+              pickContentType(res, "text/html");
               res.end(data);
             } else if (Buffer.isBuffer(data)) {
+              pickContentType(res, "application/octet-stream");
               res.end(data);
             } else {
               res.json(data);
