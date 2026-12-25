@@ -180,10 +180,17 @@ function printNextSteps(
 	const { secrets, withoutToken } = findRegistry(
 		analysis?.packageManager ?? "npm",
 	);
-	const variables = secrets.flatMap(({ file, env }) => (file ? [] : env));
-	if (variables.length > 0) {
+	const variables = secrets.filter(({ file }) => !file);
+	const required = variables.filter(({ optional }) => !optional);
+	const optional = variables.filter((secret) => secret.optional);
+	if (required.length > 0) {
 		printBullet(
-			`Set ${variables.join(" and ")} in the shell: the build reads it for the registry, and the image does not keep it`,
+			`Set ${required.map(({ env }) => env).join(" and ")} in the shell: the build reads it for the registry, and the image does not keep it`,
+		);
+	}
+	if (optional.length > 0) {
+		printBullet(
+			`Optional: ${optional.map(({ env }) => env).join(" and ")}. The build reads it for the registry when it is set in the shell, and works without it`,
 		);
 	}
 	if (withoutToken.length > 0) {

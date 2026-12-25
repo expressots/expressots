@@ -3,6 +3,7 @@
  * a registry that asks for a token: each install has it, and no image keeps it.
  */
 
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -14,7 +15,11 @@ jest.mock("../../src/utils/compiler", () => ({
 
 import { generateCICD } from "../../src/cicd/form";
 import { containerizeProject } from "../../src/containerize/form";
-import { findRegistry } from "../../src/utils/registry";
+import {
+	describeCiSecrets,
+	findRegistry,
+	flyBuildSecrets,
+} from "../../src/utils/registry";
 
 /** By `requireActual`, as the package brings no types. */
 const { load } = jest.requireActual<{ load(text: string): any }>("js-yaml");
@@ -293,6 +298,101 @@ it.each([
 	expect(findRegistry(manager).secrets.map(({ id }) => id)).toEqual(ids);
 });
 
+/** What each package manager makes of a form, measured with its releases. */
+it.each([
+	["npm", ".npmrc", "${A?}", ["A?"]],
+	["npm", ".npmrc", "${A:-b}", []],
+	["pnpm", ".npmrc", "${A?}", ["A?"]],
+	["pnpm", ".npmrc", "${A-b}", ["A?"]],
+	["pnpm", ".npmrc", "${A:-}", ["A?"]],
+	["pnpm", ".npmrc", "${A}:${B:-b}", ["A", "B?"]],
+	["yarn", ".npmrc", "${A:-b}", []],
+	["berry", ".yarnrc.yml", "${A}", ["A"]],
+	["berry", ".yarnrc.yml", "${A-b}", ["A?"]],
+	["berry", ".yarnrc.yml", "${A:-}", ["A?"]],
+	["berry", ".yarnrc.yml", "${A?}", []],
+	["bun", ".npmrc", "${A?}", ["A?"]],
+	["bun", ".npmrc", "$A", ["A"]],
+	["bun", ".npmrc", "${A:-b}", []],
+] as const)("reads a token of %s in %s: %s", (manager, _file, form, found) => {
+	project(manager);
+	registry(manager, form);
+	const { secrets } = findRegistry(manager === "berry" ? "yarn" : manager);
+	expect(
+		secrets.map(({ id, optional }) => `${id}${optional ? "?" : ""}`),
+	).toEqual(found);
+});
+
+describe("an optional variable", () => {
+	it("needs only one place without a default to be required", () => {
+		project("berry");
+		write(
+			".yarnrc.yml",
+			'npmRegistryServer: "${URL:-https://a.test}"\nnpmAuthToken: "${A:-}"\nnpmScopes:\n  b:\n    npmAuthToken: "${A}"\n  c:\n    npmAuthToken: "${A:-}"\n',
+		);
+		expect(findRegistry("yarn").secrets).toEqual([
+			{
+				id: "URL",
+				env: "URL",
+				optional: true,
+				what: "A setting in .yarnrc.yml",
+			},
+			{
+				id: "A",
+				env: "A",
+				optional: false,
+				what: "The registry's token",
+			},
+		]);
+	});
+
+	it.each([
+		["berry", "${NPM_TOKEN:-}"],
+		["npm", "${NPM_TOKEN?}"],
+		["pnpm", "${NPM_TOKEN-none}"],
+		["bun", "${NPM_TOKEN?}"],
+	] as const)("stops no build of %s without it", async (manager, form) => {
+		project(manager);
+		registry(manager, form);
+		for (const environment of ["production", "development"]) {
+			await containerize({ environment });
+			const name =
+				environment === "production"
+					? "Dockerfile"
+					: `Dockerfile.${environment}`;
+			for (const line of installs(name)) {
+				expect(line).toContain("--mount=type=secret,id=NPM_TOKEN ");
+				expect(line).toContain(
+					'if [ -s /run/secrets/NPM_TOKEN ]; then export NPM_TOKEN="$(cat /run/secrets/NPM_TOKEN)"; fi; ',
+				);
+			}
+			const text = read(name);
+			expect(text).toContain(
+				"# Optional, the build works without: NPM_TOKEN\n",
+			);
+			// Empty is not unset: `-` and `:-` differ there.
+			expect(text).not.toMatch(/exit 1|NPM_TOKEN= |"NPM_TOKEN="/);
+		}
+		expect(read("docker-compose.yml")).toContain(
+			"environment: NPM_TOKEN # optional\n",
+		);
+		expect(output).toContain("Optional: NPM_TOKEN. The build reads it");
+		expect(output).not.toContain("Set NPM_TOKEN in the shell");
+	});
+
+	it("stands beside a required one", async () => {
+		project("berry");
+		registry("berry", "${NPM_USER:-me}:${NPM_TOKEN}");
+		await containerize();
+		for (const line of installs("Dockerfile")) {
+			expect(line).toContain("if [ -s /run/secrets/NPM_USER ]");
+			expect(line).toContain("NPM_TOKEN is missing.");
+			expect(line).toContain("fi; test -s /run/secrets/NPM_TOKEN");
+		}
+		expect(read("Dockerfile")).toContain("RUN NPM_TOKEN= yarn build");
+	});
+});
+
 describe("the pipelines", () => {
 	const FILES = {
 		github: ".github/workflows/ci.yml",
@@ -402,4 +502,60 @@ describe("the pipelines", () => {
 			);
 		},
 	);
+
+	it.each(platforms)(
+		"do not need an optional one on %s",
+		async (platform) => {
+			project("npm");
+			registry("npm", "${NPM_TOKEN?}");
+			await cicd(platform);
+			const text = read(FILES[platform]);
+			if (platform === "jenkins") {
+				expect(text).toContain("def credentials = []\n");
+				expect(text).toContain("CredentialNotFoundException missing");
+				expect(text).toContain("withCredentials(credentials) {");
+			} else check(platform, text, "NPM_TOKEN", "NPM_TOKEN");
+			expect(output).toContain(
+				"NPM_TOKEN (optional) - The registry's token",
+			);
+		},
+	);
+
+	it("empty a variable that Azure does not have", async () => {
+		project("npm");
+		registry("npm", "${NPM_TOKEN?}");
+		await cicd("azure");
+		const azure = read(FILES.azure);
+		await containerize({ includeCi: true, ciPlatform: "azure" });
+		for (const text of [azure, read(FILES.azure)]) {
+			const { steps } = objects(load(text)).find(
+				(one) => one.steps?.[0]?.bash,
+			);
+			const [{ bash, env }, next] = steps;
+			expect(env).toEqual({ NPM_TOKEN: "$(NPM_TOKEN)" });
+			expect(next.task).toBe("Docker@2");
+			// Azure would take a name between `$(` and `)` for a variable.
+			expect(bash).not.toContain(")");
+			const run = (value: string): string =>
+				execFileSync("bash", ["-c", bash], {
+					env: { ...process.env, NPM_TOKEN: value },
+				}).toString();
+			expect(run("$(NPM_TOKEN)")).toBe(
+				"##vso[task.setvariable variable=NPM_TOKEN]\n",
+			);
+			expect(run("word")).toBe("");
+		}
+	});
+
+	it("give Fly an optional one only when it is set", () => {
+		project("npm");
+		write(".npmrc", "//a.test/:_auth=${B}\ncache=${A?}\n");
+		expect(flyBuildSecrets("npm")).toBe(
+			' --build-secret B="$B" ${A:+--build-secret A="$A"}',
+		);
+		expect(describeCiSecrets("npm")).toEqual([
+			"B - The registry's token, which the build of the image reads",
+			"A (optional) - A setting in .npmrc, which the build of the image reads",
+		]);
+	});
 });

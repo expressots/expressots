@@ -195,6 +195,11 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   hold a token, the build gets it as a secret, so no layer and no history has it. The
   Dockerfile, the next steps, the compose files and the pipelines name what to pass:
   - A variable, such as `${NPM_TOKEN}`: `docker build --secret id=NPM_TOKEN,env=NPM_TOKEN .`
+  - A variable that the file marks as optional is passed in the same way, and the build works
+    without it: `${NAME?}` for npm 11, pnpm 11 and later, and Bun; `${NAME:-default}` and
+    `${NAME-default}` for pnpm, and for Yarn 2 and later. An empty default needs pnpm 12. An
+    empty variable counts as not set. The default is a part of the file and
+    stays in the image, so do not put a token there.
   - A token in the file itself: `docker build --secret id=npmrc,src=.npmrc .` The file is
     then in `.dockerignore`, and a pipeline reads its text from the secret `NPMRC`. Yarn 2
     and later needs its file for every command, so there only a variable works, and

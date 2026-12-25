@@ -1,4 +1,8 @@
-import { ciSecretOptions, findRegistry } from "../utils/registry";
+import {
+	type BuildSecret,
+	ciSecretOptions,
+	findRegistry,
+} from "../utils/registry";
 import { action } from "./actions";
 import { image } from "./images";
 import { INFORMATIVE } from "./project-checks";
@@ -134,6 +138,34 @@ export const bitbucketImageScan = (pushed: string): string => {
 ${SCANS.map((each) => `${comment(each, "          ")}          - ${run} ${REMOTE} ${each.options} "${pushed}"\n`).join("")}`;
 };
 
+/** Jenkins stops at a credential it does not have, so an optional one is tried. */
+function jenkinsCredentials(
+	secrets: Array<BuildSecret>,
+	build: string,
+): string {
+	const credential = ({ env }: BuildSecret): string =>
+		`string(credentialsId: '${env}', variable: '${env}')`;
+	const required = `[${secrets
+		.filter(({ optional }) => !optional)
+		.map(credential)
+		.join(", ")}]`;
+	const optional = secrets.filter((secret) => secret.optional);
+	const list = optional.length > 0 ? "credentials" : required;
+	const tries = optional.map(
+		(secret) => `
+                    try {
+                        withCredentials([${credential(secret)}]) {
+                            credentials << ${credential(secret)}
+                        }
+                    } catch (org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException missing) {
+                        echo 'No credential ${secret.env}, which is optional'
+                    }`,
+	);
+	return `${optional.length > 0 ? `def credentials = ${required}${tries.join("")}\n                    ` : ""}withCredentials(${list}) {
+                        ${build}
+                    }`;
+}
+
 /**
  * The stages that build, push and scan the image on Jenkins. They leave its
  * name in `IMAGE`, for the stage that deploys it.
@@ -158,11 +190,7 @@ export const jenkinsImage = ({
 	const options = `${ciSecretOptions(packageManager)}${dockerfile ? `-f ${dockerfile} ` : ""}`;
 	const build = `docker.build(env.IMAGE${options && `, "${options}."`})`;
 	const buildWithSecrets =
-		secrets.length === 0
-			? build
-			: `withCredentials([${secrets.map(({ env }) => `string(credentialsId: '${env}', variable: '${env}')`).join(", ")}]) {
-                        ${build}
-                    }`;
+		secrets.length === 0 ? build : jenkinsCredentials(secrets, build);
 	const run = `docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD -v trivy-cache:/root/.cache ${image("aquasec/trivy")}`;
 	return `        stage('Docker Build') {
 ${when}

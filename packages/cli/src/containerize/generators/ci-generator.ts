@@ -48,6 +48,7 @@ import { getPresetConfig } from "../presets/preset-registry";
 import { deployedDockerfile } from "./dockerfile-generator";
 import {
 	azureBuildSecrets,
+	azureUnsetSecrets,
 	circleCiBuildSecrets,
 	ciSecretOptions,
 	describeCiSecrets,
@@ -1114,7 +1115,7 @@ ${testSteps.azure(checks.tests)}${
         displayName: 'Build & Push Docker Image'
         pool:
           vmImage: ${vmImage}
-        steps:
+        steps:${azureUnsetSecrets(packageManager)}
           - task: Docker@2
             displayName: 'Build Docker image'
             inputs:

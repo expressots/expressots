@@ -262,7 +262,7 @@ ${hasDatabase ? "  postgres_data:\n    driver: local\n" : ""}${hasRedis ? "  red
 		: ""
 }
 ${generateNetworkConfig()}
-${secrets.length > 0 ? `\n# For the build alone. Compose reads a variable from the shell or from .env\nsecrets:${secrets.map(({ id, env, file }) => `\n  ${id}:\n    ${file ? `file: ${file}` : `environment: ${env}`}`).join("")}\n` : ""}`;
+${secrets.length > 0 ? `\n# For the build alone. Compose reads a variable from the shell or from .env\nsecrets:${secrets.map(({ id, env, file, optional }) => `\n  ${id}:\n    ${file ? `file: ${file}` : `environment: ${env}${optional ? " # optional" : ""}`}`).join("")}\n` : ""}`;
 }
 
 function generateAppService(
