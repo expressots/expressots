@@ -718,7 +718,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       if (args.some((item) => typeof item !== "function")) {
         throw new TypeError("use() takes middleware functions, after an optional path.");
       }
-      index.addMiddleware(stack.push({ mount, middleware: args as Array<Middleware<TEnv>> }) - 1);
+      index.addRoute(
+        stack.push({ mount, middleware: args as Array<Middleware<TEnv>> }) - 1,
+        "",
+        "/",
+      );
       return app;
     },
 
