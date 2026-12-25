@@ -179,6 +179,26 @@ describe.each([{ lightweight: true }, { lightweight: false }])(
       expect((await exchange(on, "/ok")).body).toBe("ok");
     });
 
+    it("takes what the own then of the fallback's promise gives", async () => {
+      const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+      const on = await start(
+        v5(),
+        ((req: IncomingMessage, res: ServerResponse) =>
+          Object.assign(Promise.resolve(), {
+            then: (resolve: () => void, reject: (error: unknown) => void) => {
+              if (req.url === "/rejects") return reject(new Error("broken"));
+              resolve();
+              setTimeout(() => res.end("ok"), 5);
+            },
+          })) as unknown as Fallback,
+        mode,
+      );
+      const fine = await exchange(on, "/ok");
+      expect([fine.status, fine.body, error.mock.calls]).toEqual([200, "ok", []]);
+      expect((await exchange(on, "/rejects")).status).toBe(500);
+      error.mockRestore();
+    });
+
     it("closes the connection when the fallback fails halfway through its answer", async () => {
       const on = await start(
         v5(),
@@ -366,6 +386,33 @@ describe("serve() around a fallback", () => {
     order.push("listening");
     await exchange(on, "/orders");
     expect(order).toEqual(["started", "listening", "fallback"]);
+  });
+
+  it("waits for what the own then of start()'s and stop()'s promise gives", async () => {
+    const order: Array<string> = [];
+    const later = (step: string) => () =>
+      Object.assign(Promise.resolve(), {
+        then: (resolve: () => void) =>
+          void setTimeout(() => {
+            order.push(step);
+            resolve();
+          }, 20),
+      });
+    const on = await serve(
+      { handler: micro().handler, start: later("started"), stop: later("stopped") },
+      {
+        port: 0,
+        hostname: "127.0.0.1",
+        studio: false,
+        fallback: Object.assign<Fallback, object>((_, res) => void res.end(), {
+          [Symbol.for("expressots.micro.stop")]: () => void order.push("fallback stopped"),
+        }),
+      },
+    );
+    order.push("listening");
+    await new Promise((resolve) => on.close(resolve));
+    while (order.length < 4) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(order).toEqual(["started", "listening", "stopped", "fallback stopped"]);
   });
 
   it("keeps Studio, which copies bodies, off the requests it hands over", async () => {

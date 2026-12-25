@@ -268,7 +268,18 @@ export const isPending = (value: unknown): value is Promise<unknown> =>
 // Looks like it does nothing, and must stay: an async function that returns a
 // value calls the value's own `then`. `await value` passes over it on a native
 // promise, and `Promise.resolve(value)` gives that same promise back.
-const ownThen = async <T>(value: T | PromiseLike<T>): Promise<T> => value;
+const ownThen = async <T>(value: T | PromiseLike<T>): Promise<T> => {
+  // Its own `then` may never look at the rejection of the native promise it is
+  // on. Nobody else would, and an unhandled rejection ends a Node process.
+  if (value instanceof Promise) {
+    try {
+      Promise.prototype.then.call(value, undefined, () => undefined);
+    } catch {
+      // A proxy, or a class whose constructor takes no executor.
+    }
+  }
+  return value;
+};
 
 /**
  * A promise of what a value's own `then` hands to its callbacks, whatever that
@@ -570,7 +581,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     if (hooks) error = hooks[EXPLAIN_ERROR](error);
     if (errorHandler) {
       try {
-        const answer = await errorHandler(error, request, ctx);
+        const answer = await adopt(errorHandler(error, request, ctx));
         if (answer !== undefined) return toResponse(answer, hooks);
       } catch (thrown) {
         error = thrown;
@@ -612,9 +623,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       url.search === "" ? {} : fieldsOf(url.searchParams),
       env as TEnv,
       (promise) => {
-        if (executionContext) executionContext.waitUntil(promise);
+        // Adopted for a runtime too: Workers would pass over its own `then`.
+        const work = adopt(promise);
+        if (executionContext) executionContext.waitUntil(work);
         else {
-          promise.catch((error) =>
+          work.catch((error) =>
             log(environment, "error", "A waitUntil() promise failed", { error }),
           );
         }
@@ -642,7 +655,9 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         if (index === middleware.length) return await last();
         let downstream: Promise<Response> | undefined;
         const next = (): Promise<Response> => (downstream ??= chain(middleware, index + 1, last));
-        const answer = await middleware[index](request, ctx, next);
+        let answer = middleware[index](request, ctx, next);
+        // Asked first: a value that is there already costs no promise.
+        if (isPending(answer)) answer = await adopt(answer);
         return answer === undefined ? await next() : toResponse(answer, hooks);
       } catch (error) {
         return answerError(error, request, ctx, hooks);
