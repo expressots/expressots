@@ -66,6 +66,7 @@ import {
   warnOfUnusedPaths,
   type MountedPath,
 } from "./express-utils/path-middleware.js";
+import { applyTrustProxy, checkTrustProxy, type TrustProxy } from "./express-utils/trust-proxy.js";
 import { ValidationService } from "./express-utils/validation-service.js";
 import { setEngineEjs, setEngineHandlebars, setEnginePug } from "./render/engine.js";
 import { AddressInfo } from "net";
@@ -181,6 +182,8 @@ export class AppExpress implements Server.IWebServer {
   private static readonly startedWithoutPort = new Set<AppExpress>();
   private bannerGenerator: BannerGenerator | null = null;
   private bannerConfig: BannerConfig | undefined;
+  /** What `setTrustProxy()` was given; `undefined` leaves Express as it is. */
+  private trustProxy: TrustProxy | undefined;
   private shutdownHandlers: Map<NodeJS.Signals, () => void> = new Map();
   private studioConfig: {
     enabled?: boolean;
@@ -310,6 +313,9 @@ export class AppExpress implements Server.IWebServer {
    * Implement this method to execute actions or configurations after the server
    * has started. Use this for operations that need to run once the server is
    * operational. Supports both synchronous and asynchronous execution.
+   *
+   * The providers' `bootstrap()` runs after it. With {@link getRequestListener}
+   * there is no server yet, and `getHttpServer()` throws here.
    *
    * @abstract
    * @returns {void | Promise<void>}
@@ -624,6 +630,7 @@ export class AppExpress implements Server.IWebServer {
     }
 
     await this.handleSyncOrAsync(this.configureServices());
+    if (this.trustProxy !== undefined) applyTrustProxy(tempApp, this.trustProxy);
 
     // The application has registered everything it registers.
     warnOfCustomScopes(this.appContainer.Container);
@@ -786,7 +793,8 @@ export class AppExpress implements Server.IWebServer {
    * server, `toNodeHandler()` included, call {@link stop} yourself.
    *
    * The application starts once: a second call returns the same listener, a
-   * later `listen()` opens a port for it, and after `listen()` this returns
+   * later `listen()` prints the banner and opens a port for it, with every
+   * provider ready before the first request, and after `listen()` this returns
    * the listener of the application that is running.
    *
    * @example
@@ -929,6 +937,12 @@ export class AppExpress implements Server.IWebServer {
 
   /**
    * Start listening on the given port.
+   *
+   * The port opens first, then `postServerInitialization()` runs, then the
+   * providers' `bootstrap()`, and this resolves when they have ended. Requests
+   * can arrive before that. For an application that must be ready first, await
+   * {@link getRequestListener} before this: it runs both without a port, and
+   * this then only opens it.
    *
    * Without `bootstrap()` the environment is `NODE_ENV`'s, or `development`
    * when it is not set. In 4.x it is `development` with `NODE_ENV=test` too.
@@ -1500,6 +1514,43 @@ export class AppExpress implements Server.IWebServer {
    */
   public setBanner(config: BannerConfig): void {
     this.bannerConfig = config;
+  }
+
+  /**
+   * Name the proxies in front of the application, so that `req.ip` is the
+   * client's address and not the proxy's. A rate limit counts by it, and
+   * without it all clients behind one proxy share one limit.
+   *
+   * Call it in `globalConfiguration()` or `configureServices()`. It takes what
+   * the `trustProxy` option of v5's `serve()` takes, and `req.ip` is the
+   * address v5 gives: `X-Forwarded-For` is read from its right end, past those
+   * proxies and no further, so a client cannot choose its address by sending
+   * the header. Without the call `req.ip` stays the address of the socket.
+   *
+   * It sets Express's `trust proxy`, so `req.protocol` and `req.hostname`
+   * follow `X-Forwarded-Proto` and `X-Forwarded-Host` of a trusted proxy too.
+   * Express takes these as they arrive: let the proxy overwrite or remove both.
+   *
+   * @param value - How many proxies there are (`1` behind one load balancer),
+   * or all their addresses and ranges. `false`, `0` and `[]`: there is none.
+   * @throws FrameworkError EXP4006 for a value that would let strangers choose
+   * their address (`true`, a range wider than a private network), or is none.
+   * @example
+   * ```typescript
+   * export class App extends AppExpress {
+   *   globalConfiguration(): void {
+   *     this.setTrustProxy(1); // or ["10.0.0.0/8"]
+   *   }
+   * }
+   * ```
+   * @public API
+   */
+  public setTrustProxy(value: false | number | ReadonlyArray<string>): void {
+    checkTrustProxy(this.constructor.name, value);
+    // A copy: what is added to the array later was not checked.
+    this.trustProxy = value = typeof value === "object" ? [...value] : value;
+    // Called after the start, it counts from here on.
+    if (this.app) applyTrustProxy(this.app, value);
   }
 
   /**

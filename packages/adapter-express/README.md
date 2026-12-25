@@ -52,7 +52,36 @@ export class App extends AppExpress {
 void bootstrap(App); // starts on process.env.PORT or 3000
 ```
 
-`bootstrap()` builds the container, runs the `AppExpress` lifecycle hooks (`globalConfiguration`, `configureServices`, `postServerInitialization`), starts the HTTP server, and wires graceful shutdown on SIGINT / SIGTERM.
+`bootstrap()` builds the container, runs `globalConfiguration()` and `configureServices()`, opens the port, runs `postServerInitialization()` and then the providers' `bootstrap()`, and wires graceful shutdown on SIGINT / SIGTERM.
+
+## Ready before the port opens
+
+The port is open before `postServerInitialization()` and the providers' `bootstrap()` run, so a request can arrive before a provider is ready. If yours must be ready first, start without a port in `App`:
+
+```typescript
+async listen(...args: Parameters<AppExpress["listen"]>) {
+  await this.getRequestListener(); // runs the hooks; a failing one stops the start here
+  return super.listen(...args); // opens the port
+}
+```
+
+Connections are then refused until every hook has ended. Two things differ: `getHttpServer()` throws in `postServerInitialization()`, so attach WebSockets after `listen()`, and the Studio agent does not start. The banner still comes when the port opens, and its startup time counts only that.
+
+A `bootstrap()` that still runs after 10 seconds is named in the log, once. The start goes on waiting for it.
+
+## Behind a proxy
+
+Behind a load balancer or a reverse proxy every request comes from the proxy's address, so a rate limit counts all clients as one. Say what is in front, in `globalConfiguration()` or `configureServices()`:
+
+```typescript
+this.setTrustProxy(1); // the number of proxies, or all their addresses: ["10.0.0.0/8"]
+```
+
+- `req.ip` is then the client. `X-Forwarded-For` is read from its right end, so a client that sends the header itself cannot choose its address. The number must be right: with one too many it can.
+- `req.protocol` and `req.hostname` follow `X-Forwarded-Proto` and `X-Forwarded-Host` as they arrive, so the proxy must overwrite or remove both.
+- A value that would trust everyone, such as `true` or `["0.0.0.0/0"]`, is refused with `EXP4006`.
+- It reads the header as v5's `trustProxy` does. That differs from Express's own `trust proxy` setting where an entry has a port (left out here) or is no address, and where there are fewer entries than proxies: `req.ip` is then the last address that is certain.
+- `serve()`'s `trustProxy` is for the v5 half only: a v4 `fallback` needs this call too.
 
 ## Behind a v5 application
 
