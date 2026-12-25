@@ -18,7 +18,7 @@ import {
 	short,
 } from "./class-rules";
 import { type Class, Classes } from "./classes";
-import { type FileEdits, unified } from "./edits";
+import { type FileEdits, FORMAT_FIRST, OverlapError, unified } from "./edits";
 import {
 	type Finding,
 	type ModuleReport,
@@ -252,10 +252,18 @@ class Upgrade {
 		).check());
 		if (reading.modules) this.modules(reading.modules);
 
+		const authenticators = this.authenticators();
+		this.authenticates = reading.v5
+			? // An application that is there denies by default if it has guards.
+				(reading.v5.options?.properties.some(
+					(one) => one.name?.getText() === "guards",
+				) ?? false)
+			: reading.authProvider !== undefined || authenticators.length > 0;
 		const facts: AppFacts = {
 			prefix: reading.prefix,
 			authProvider: reading.authProvider,
-			authenticators: this.authenticators(),
+			authenticators,
+			authenticates: this.authenticates,
 			hasCookies: reading.parsed.cookies,
 			inferred: this.inferred(app),
 		};
@@ -265,14 +273,6 @@ class Upgrade {
 		// Each class is checked once, for the module that lists it, or else
 		// the first that needs it: the others then wait for that module.
 		const rules = (this.rules = new ClassRules(p, classes, facts));
-		this.authenticates =
-			facts.authProvider !== undefined || facts.authenticators.length > 0;
-		// An application that is there denies by default if it has guards.
-		if (reading.v5)
-			this.authenticates =
-				reading.v5.options?.properties.some(
-					(one) => one.name?.getText() === "guards",
-				) ?? false;
 		if (facts.authenticators.length === 1)
 			[this.authenticatorClass] = facts.authenticators;
 		if (facts.authProvider)
@@ -378,7 +378,7 @@ class Upgrade {
 
 	/** Findings for a module, or for all of them (`"*"`). */
 	private reporter(module: string | undefined, slice?: Slice): Report {
-		return (level, rule, at, message, fix) => {
+		return (level, rule, at, message, fix, about) => {
 			this.findings.push({
 				level,
 				rule,
@@ -389,6 +389,7 @@ class Upgrade {
 					level === "blocked" && !fix.includes("run upgrade again")
 						? `${fix} ${AGAIN}`
 						: fix,
+				...(about ? { about } : {}),
 			});
 			if (level !== "blocked") return;
 			if (slice) slice.blocked = true;
@@ -697,8 +698,8 @@ class Upgrade {
 					? ` ${NO_CALLER}`
 					: "") +
 				" upgrade finds it and passes it to createApp(). Let it inject no v4 class with constructor parameters: until that class moves this is a type error, so write a copy without them, marked @provideSingleton() of v5.",
+			who,
 		);
-		this.findings[this.findings.length - 1].about = who;
 	}
 
 	// ── Settling ───────────────────────────────────────────────────────
@@ -835,10 +836,19 @@ class Upgrade {
 				},
 				this.rules,
 			);
-			const edits = rewrite.run();
-			if (this.appBlocked || moving.some(stays)) continue;
-			if (!isWhole && !this.canAuthenticate(moving)) return;
-			const errors = this.proveProject(edits, rewrite.created, isWhole);
+			let edits: Map<TS.SourceFile, FileEdits>;
+			let errors: Array<NewError>;
+			try {
+				edits = rewrite.run();
+				if (this.appBlocked || moving.some(stays)) continue;
+				if (!isWhole && !this.canAuthenticate(moving)) return;
+				errors = this.proveProject(edits, rewrite.created, isWhole);
+			} catch (error) {
+				if (!(error instanceof OverlapError)) throw error;
+				this.fileEdits.clear();
+				this.overlap(error, moving);
+				continue;
+			}
 			if (errors.length === 0) {
 				if (this.appBlocked) continue;
 				this.edits = edits;
@@ -1038,6 +1048,28 @@ class Upgrade {
 		});
 	}
 
+	/** A file whose layout upgrade cannot write: its modules wait, or all do where it is no module's. */
+	private overlap(
+		{ file, position }: OverlapError,
+		moving: ReadonlyArray<Slice>,
+	): void {
+		const { p } = this;
+		const { line } = file.getLineAndCharacterOfPosition(position);
+		const own = moving.filter(({ node, classes }) =>
+			[node, ...classes].some((one) => one.getSourceFile() === file),
+		);
+		for (const report of own.length > 0
+			? own.map((slice) => this.reporter(slice.name, slice))
+			: [this.reporter("*")])
+			report(
+				"blocked",
+				"unknown-code",
+				{ file: p.path(file), line: line + 1 },
+				`Two changes meet on this line of ${p.path(file)}, so upgrade cannot write the file.`,
+				FORMAT_FIRST,
+			);
+	}
+
 	/** Give each error to the modules it comes from. */
 	private blame(
 		errors: ReadonlyArray<NewError>,
@@ -1087,11 +1119,14 @@ class Upgrade {
 			"type-error",
 			{ file: this.p.path(error.file), line: line + 1 },
 			`${!isBeside ? "Rewritten, this does not compile" : slice === "*" ? "With the application rewritten, this no longer compiles" : `With ${slice.name} rewritten, this no longer compiles`}: TS${error.code}: ${short(error.message, 300)} In: ${short(error.line, 100)}`,
-			error.code === 2554 && /\bnew\b/.test(error.line)
-				? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
-				: slice === "*"
-					? this.applicationFix(error)
-					: this.handlerFix(error),
+			// What does not even parse was not put together right.
+			error.isSyntax
+				? FORMAT_FIRST
+				: error.code === 2554 && /\bnew\b/.test(error.line)
+					? "v5 creates a class with no arguments, since inject() gives it what it needs. Take the class from the running application instead of calling new with its dependencies."
+					: slice === "*"
+						? this.applicationFix(error)
+						: this.handlerFix(error),
 		);
 	}
 

@@ -61,7 +61,7 @@ export interface Finding {
 	fix: string;
 	/** The blocked module this one waits for. The text names it once, with all that wait. */
 	waitsFor?: string;
-	/** How `message` begins, where only that differs from the finding of another module. The text puts those together. */
+	/** How `message` begins, where only that differs from another finding. The text puts those together. */
 	about?: string;
 }
 

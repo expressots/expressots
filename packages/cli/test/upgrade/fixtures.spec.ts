@@ -144,8 +144,12 @@ it("rewrites routes, guards and interceptors whole", () => {
 	expect(
 		findings.map(({ rule, file, line }) => `${rule} ${file}:${line}`),
 	).toEqual([
+		"express-interceptor src/admin.controller.ts:22",
+		"express-interceptor src/admin.controller.ts:28",
 		"guard-status src/admin.controller.ts:29",
+		"express-interceptor src/admin.controller.ts:34",
 		"guard-status src/admin.controller.ts:36",
+		"express-interceptor src/admin.controller.ts:41",
 		"guard-status src/admin.controller.ts:42",
 		"body-parsing src/app.ts:15",
 		"auth-provider src/header-auth.provider.ts:8",

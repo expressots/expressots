@@ -22,6 +22,8 @@ export interface InterceptReading {
 	differences: Array<Difference>;
 	/** A `catch` that will get the handler's error and lets it through. */
 	catches?: TS.Node;
+	/** It throws before the handler is called, so it answers by itself. */
+	refuses: boolean;
 }
 
 /** Whether the handler was called on a path: one bit for no, one for yes. */
@@ -80,6 +82,7 @@ class Intercept {
 	private readonly inFinally: Array<{ depth: number; called: number }> = [];
 	private readonly targets: Array<Target> = [];
 	private catches: TS.Node | undefined;
+	private refuses = false;
 	/** The first call that may be a second one. */
 	private again: TS.Node | undefined;
 
@@ -119,6 +122,7 @@ class Intercept {
 				(a, b) => a.node.getStart() - b.node.getStart(),
 			),
 			catches: this.catches,
+			refuses: this.refuses,
 		};
 	}
 
@@ -330,6 +334,7 @@ class Intercept {
 			const outer = this.tries[this.tries.length - 1];
 			if (outer) outer.isReached = true;
 		} else if (caught) this.keepsError(caught.clause);
+		else if (called === NO) this.refuses = true;
 		else if (called & YES)
 			this.differs(
 				node,

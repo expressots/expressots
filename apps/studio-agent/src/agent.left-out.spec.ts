@@ -10,6 +10,7 @@ import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { StudioAgent } from "./agent.js";
 import { RequestRecorder } from "./recording/request-recorder.js";
@@ -128,6 +129,9 @@ describe("a body that wrapFetch() does not record", () => {
   });
 });
 
+/** The first bytes of an image, which are no text. */
+const PNG = Buffer.from("89504e470d0a1a0a", "hex");
+
 /** An Express application that records, and what it was asked for. */
 async function application(agent: StudioAgent) {
   const app = express();
@@ -153,6 +157,49 @@ async function application(agent: StudioAgent) {
     response.writeHead(302, { location: "/" });
     response.end();
   });
+  app.use("/pieces", (_request, response) => {
+    response.write('{"a":');
+    response.end("1}");
+  });
+  app.use("/failed-write", (_request, response) => {
+    response.write({ a: 1 });
+  });
+  app.use("/binary-pieces", (_request, response) => {
+    response.write(PNG.subarray(0, 4));
+    response.end(PNG.subarray(4));
+  });
+  app.use("/binary", (_request, response) => {
+    response.type("png").send(PNG);
+  });
+  app.use("/packed-whole", (_request, response) => {
+    response.setHeader("content-encoding", "gzip");
+    response.end(gzipSync("a"));
+  });
+  app.use("/latin1", (_request, response) => {
+    response.end("\xff\xfe", "latin1");
+  });
+  app.use("/base64", (_request, response) => {
+    response.end("aGk=", "base64");
+  });
+  app.use("/bytes", (_request, response) => {
+    response.end(new Uint8Array([104, 105]));
+  });
+  app.use("/callback", (_request, response) => {
+    response.end(() => undefined);
+  });
+  app.use("/twice", (_request, response) => {
+    response.end("a");
+    response.end();
+  });
+  app.use("/text", (_request, response) => void response.send("grüße"));
+  app.use("/long", (_request, response) => {
+    response.json({ a: "ü".repeat(2000) });
+  });
+  app.use("/no-content", (_request, response) => {
+    response.status(204).send();
+  });
+  // Written by the package `send`, as `res.sendFile()` is.
+  app.use("/file", express.static(fileURLToPath(import.meta.url)));
   app.use((_request, response) => void response.json({ ok: true }));
   const server = createServer(app).listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
@@ -218,6 +265,57 @@ describe("a body that the Express middleware does not record", () => {
     if (!agent) return ctx.skip();
     await (await application(agent)).send(url, method);
     expect((await last(agent)).response.bodyLeftOut).toBe(reason);
+  });
+
+  it.for<[string, string, string]>([
+    ["/pieces", "GET", "stream"],
+    ["/binary-pieces", "GET", "stream"],
+    ["/file", "GET", "stream"],
+    ["/binary", "GET", "type"],
+    ["/latin1", "GET", "type"],
+    ["/packed-whole", "GET", "packed"],
+  ])("left out of %s to %s: %s", async ([url, method, reason], ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    await (await application(agent)).send(url, method);
+
+    const { response } = await last(agent);
+    expect(response.bodyLeftOut).toBe(reason);
+    expect(response.body).toBeUndefined();
+  });
+
+  it.for<[string, string, unknown]>([
+    ["/", "GET", { ok: true }],
+    ["/long", "GET", { a: "ü".repeat(2000) }],
+    ["/text", "GET", "grüße"],
+    ["/base64", "GET", "hi"],
+    ["/bytes", "GET", "hi"],
+    ["/twice", "GET", "a"],
+    ["/callback", "GET", undefined],
+    ["/no-content", "GET", undefined],
+    ["/empty", "GET", undefined],
+    ["/pieces", "HEAD", undefined],
+    ["/binary", "HEAD", undefined],
+    ["/file", "HEAD", undefined],
+  ])("recorded of %s to %s", async ([url, method, body], ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    await (await application(agent)).send(url, method);
+
+    const { response } = await last(agent);
+    expect(response.body).toEqual(body);
+    expect(response).not.toHaveProperty("bodyLeftOut");
+  });
+
+  it("is not the whole answer after a write that threw", async (ctx) => {
+    const agent = await recordingAgent();
+    if (!agent) return ctx.skip();
+    await (await application(agent)).send("/failed-write");
+
+    const { response } = await last(agent);
+    expect(response.statusCode).toBe(500);
+    expect(response.body).toContain("<title>Error</title>");
+    expect(response).not.toHaveProperty("bodyLeftOut");
   });
 
   it("is named by a replay, which sends nothing", async (ctx) => {

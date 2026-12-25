@@ -194,10 +194,20 @@ export class AroundRoutes {
 		const { ts } = p;
 		for (const { node: at } of p.v4(node, decorator))
 			rewrite.removeDecorator(at, node, plan);
+		// What the class's own code names stays.
+		const used = new Set<string>();
+		p.walk(node, (child) => {
+			if (
+				ts.isPropertyAccessExpression(child) &&
+				child.expression.kind === ts.SyntaxKind.ThisKeyword
+			)
+				used.add(child.name.text);
+		});
 		for (const member of node.members)
 			if (
 				!ts.isConstructorDeclaration(member) &&
-				V4_FIELDS.has(member.name?.getText() ?? "")
+				V4_FIELDS.has(member.name?.getText() ?? "") &&
+				!used.has(member.name!.getText())
 			)
 				rewrite.removeMember(member, node, plan);
 		for (const { types } of node.heritageClauses ?? [])
