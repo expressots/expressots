@@ -269,11 +269,12 @@ export class Chain {
 			const field = owner.members.find(
 				(member): member is TS.PropertyDeclaration =>
 					ts.isPropertyDeclaration(member) &&
-					this.isPriority(member.name) !== false &&
-					!isStatic(ts, member),
+					this.isPriorityName(member.name) !== false &&
+					!isStatic(ts, member) &&
+					// `declare` and `abstract` are only for the types.
+					!isOnlyType(ts, member),
 			);
-			// `declare` and `abstract` are only for the types.
-			if (!field || isOnlyType(ts, field)) continue;
+			if (!field) continue;
 			// v4 sorts `undefined` as 100, but declared again it may hide a base's.
 			if (!field.initializer) {
 				isDeclared = true;
@@ -282,36 +283,55 @@ export class Chain {
 			const value = this.p.literal(field.initializer);
 			return typeof value === "number" &&
 				!isDeclared &&
-				this.isPriority(field.name)
+				this.isPriorityName(field.name)
 				? { priority: value }
 				: unclear({ by: "made" });
 		}
 		return undefined;
 	}
 
-	/** Whether a key is `priority`; `undefined` where the code does not tell. */
-	private isPriority(key: TS.Node): boolean | undefined {
+	/** Whether a member or a property has the name `priority`; `undefined` where the code does not tell. */
+	private isPriorityName(name: TS.MemberName | TS.PropertyName) {
+		return this.p.ts.isComputedPropertyName(name)
+			? this.isPriorityKey(name.expression)
+			: name.text === "priority";
+	}
+
+	/** The same of a key in brackets or an argument, where a name is a variable. */
+	private isPriorityKey(key: TS.Expression | undefined): boolean | undefined {
+		const texts = key && this.keys(key);
+		if (!texts) return undefined;
+		return texts.includes("priority")
+			? texts.length === 1 || undefined
+			: false;
+	}
+
+	/** The same of what an access reads or writes. */
+	private isPriorityAccess(
+		at: TS.PropertyAccessExpression | TS.ElementAccessExpression,
+	): boolean | undefined {
+		return this.p.ts.isPropertyAccessExpression(at)
+			? this.isPriorityName(at.name)
+			: this.isPriorityKey(at.argumentExpression);
+	}
+
+	/** The texts a key can be, by its type: none for a number or a symbol, `undefined` for any. */
+	private keys(key: TS.Expression): Array<string> | undefined {
 		const { ts, checker } = this.p;
-		if (ts.isComputedPropertyName(key)) key = key.expression;
-		else if (ts.isIdentifier(key) || ts.isPrivateIdentifier(key))
-			return key.text === "priority";
-		if (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key))
-			return key.text === "priority";
+		if (ts.isStringLiteralLike(key)) return [key.text];
 		const type = checker.getTypeAtLocation(key);
-		const each = type.isUnion() ? type.types : [type];
-		const texts = each.flatMap((one) =>
-			one.isStringLiteral() ? [one.value] : [],
-		);
-		if (texts.length === each.length && texts.length > 0)
-			return texts.includes("priority")
-				? texts.length === 1 || undefined
-				: false;
-		return each.every(
-			({ flags }) =>
-				flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike),
-		)
-			? false
-			: undefined;
+		const found: Array<string> = [];
+		for (const one of type.isUnion() ? type.types : [type]) {
+			if (one.isStringLiteral()) found.push(one.value);
+			else if (
+				!(
+					one.flags &
+					(ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike)
+				)
+			)
+				return undefined;
+		}
+		return found;
 	}
 
 	/**
@@ -362,17 +382,15 @@ export class Chain {
 					parent.name.text === "bind"
 				)
 					return;
-				const key = ts.isPropertyAccessExpression(at)
-					? at.name
-					: at.argumentExpression;
-				const isText =
-					ts.isMemberName(key) || ts.isStringLiteralLike(key);
+				const texts = ts.isPropertyAccessExpression(at)
+					? [at.name.text]
+					: this.keys(at.argumentExpression);
 				for (const { name } of all)
 					if (
 						name &&
-						(!isText ||
+						(!texts ||
 							ts.isComputedPropertyName(name) ||
-							name.text === key.text)
+							texts.includes(name.text))
 					)
 						made.add(name.parent);
 			});
@@ -386,8 +404,18 @@ export class Chain {
 	): void {
 		const { p } = this;
 		const { ts } = p;
-		if (ts.isAccessor(member) && this.isPriority(member.name) !== false)
+		if (ts.isAccessor(member) && this.isPriorityName(member.name) !== false)
 			set("later");
+		if (
+			ts.isPropertyDeclaration(member) &&
+			this.isPriorityName(member.name) !== false
+		) {
+			// `@inject()` gives it a value before `@Guard()` counts. Another
+			// decorator may put an accessor there, and none of v4's is for it.
+			const injected = p.v4(member, "inject").map(({ node }) => node);
+			for (const at of p.allDecorators(member))
+				set(injected.includes(at) ? "made" : "later", at);
+		}
 		p.walk(member, (child) => {
 			if (
 				ts.isParameterPropertyDeclaration(child, child.parent) &&
@@ -400,14 +428,10 @@ export class Chain {
 			// A method can run again after `@Guard()` counted.
 			const isOnce =
 				isMaking(ts, member) &&
-				!isInside(ts, child, member, () => true);
+				!isInside(ts, child, member, (at) => !isForEach(ts, at));
 			const time = isOnce ? "made" : "later";
 			if (isAccess(ts, parent) && parent.expression === self) {
-				const isKey = this.isPriority(
-					ts.isPropertyAccessExpression(parent)
-						? parent.name
-						: parent.argumentExpression,
-				);
+				const isKey = this.isPriorityAccess(parent);
 				if (isKey !== false && isWritten(ts, parent))
 					set(time, isKey ? undefined : parent);
 				return;
@@ -450,16 +474,16 @@ export class Chain {
 			!from ||
 			!ts.isObjectLiteralExpression(from) ||
 			from.properties.some(
-				(one) => !one.name || this.isPriority(one.name) !== false,
+				(one) => !one.name || this.isPriorityName(one.name) !== false,
 			);
 		switch (name.text) {
 			case "assign":
 				return call.arguments.slice(1).some(hasPriority) && "assign";
 			case "set":
-				return this.isPriority(key) !== false && "assign";
+				return this.isPriorityKey(key) !== false && "assign";
 			// These hold against what `@Guard()` writes.
 			case "defineProperty":
-				return this.isPriority(key) !== false && "later";
+				return this.isPriorityKey(key) !== false && "later";
 			case "defineProperties":
 				return hasPriority(key) && "later";
 			case "setPrototypeOf":
@@ -566,6 +590,12 @@ function isInside(
 			return true;
 	return false;
 }
+
+/** `all.forEach((one) => …)`: it is over when the call is. */
+const isForEach = (ts: TypeScript, node: TS.Node): boolean =>
+	ts.isCallExpression(node.parent) &&
+	ts.isPropertyAccessExpression(node.parent.expression) &&
+	node.parent.expression.name.text === "forEach";
 
 const isAccess = (
 	ts: TypeScript,

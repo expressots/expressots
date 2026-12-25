@@ -33,6 +33,12 @@ const KNOWN = [
 	guard("Heir", "", "", "extends Base "),
 	// Nothing writes it, so v4 sorts `undefined`: as 100.
 	guard("Bare", "", "priority: number;"),
+	guard("Member", "", "readonly [PRIORITY] = 5;"),
+	guard(
+		"Filled",
+		"@Guard({ priority: 7 })",
+		"constructor() { Object.entries(options).forEach(([k, v]) => { (this as any)[k] = v; }); }",
+	),
 ];
 
 /** Guards whose number it does not tell, what v4 takes, and the code that tells it. */
@@ -45,6 +51,20 @@ const UNKNOWN: Array<[name: string, text: string, fixed: string]> = [
 	["Marked", guard("Marked", "@Guard({ priority: level() })"), guard("Marked", "@Guard({ priority: 5 })")],
 	["Keyed", guard("Keyed", "", 'priority: number; constructor() { this["priority"] = 5; }'), guard("Keyed", "", "priority = 5;")],
 	["Any", guard("Any", "", "constructor() { (this as any)[key()] = level(); }"), guard("Any", "@Guard({ priority: 5 })", "constructor() { (this as any)[key()] = level(); }")],
+	["ConstKey", guard("ConstKey", "", "constructor() { (this as any)[PRIORITY] = 5; }"), guard("ConstKey", "", "priority = 5;")],
+	["TextKey", guard("TextKey", "", "constructor() { (this as any)[text] = 5; }"), guard("TextKey", "", "priority = 5;")],
+	["LoopKey", guard("LoopKey", "", 'constructor() { for (const k of ["priority"]) (this as any)[k] = 5; }'), guard("LoopKey", "", "priority = 5;")],
+	["EachKey", guard("EachKey", "", "constructor() { Object.entries(options).forEach(([k, v]) => { (this as any)[k] = v; }); }"), guard("EachKey", "", "priority = 5;")],
+	["SetKey", guard("SetKey", "", "constructor() { Reflect.set(this, PRIORITY, 5); }"), guard("SetKey", "", "priority = 5;")],
+	["SetText", guard("SetText", "", "constructor() { Reflect.set(this, text, 5); }"), guard("SetText", "", "priority = 5;")],
+	["FixedKey", guard("FixedKey", "@Guard({ priority: 300 })", "constructor() { Object.defineProperty(this, PRIORITY, { value: 5 }); }"), guard("FixedKey", "@Guard({ priority: 5 })")],
+	["FixedText", guard("FixedText", "", "constructor() { Object.defineProperty(this, text, { value: 5 }); }"), guard("FixedText", "", "priority = 5;")],
+	["Computed", guard("Computed", "", "constructor() { Object.assign(this, { [PRIORITY]: 5 }); }"), guard("Computed", "", "priority = 5;")],
+	["Short", guard("Short", "", "constructor() { const priority = 5; Object.assign(this, { priority }); }"), guard("Short", "", "priority = 5;")],
+	["Called", guard("Called", "", "constructor() { (this as any)[BEGIN](); } begin() { lower(this); }"), guard("Called", "", "priority = 5;")],
+	["Dressed", guard("Dressed", "", "@Default(5) priority: number;"), guard("Dressed", "", "priority = 5;")],
+	["Valued", guard("Valued", "", "@Always(5) priority = 300;"), guard("Valued", "", "priority = 5;")],
+	["Held", guard("Held", "@Guard({ priority: 300 })", "@Always(5) priority: number;"), guard("Held", "@Guard({ priority: 5 })")],
 	["Mixed", guard("Mixed", "", "constructor() { Object.assign(this, { priority: 5 }); }"), guard("Mixed", "", "priority = 5;")],
 	["Given", guard("Given", "", "constructor() { lower(this); }"), guard("Given", "@Guard({ priority: 5 })", "constructor() { lower(this); }")],
 	["Later", guard("Later", "", "constructor() { this.begin(); } private begin() { const self = this; lower(self); }"), guard("Later", "", "priority = 5;")],
@@ -60,7 +80,13 @@ export const ran: Array<string> = [];
 export const level = (): number => Number("5");
 const key = (): string => "prio" + "rity";
 const options = { priority: level() };
+const PRIORITY = "priority";
+const BEGIN = "begin";
+const text: string = PRIORITY;
+const Default = (value: number) => (target: any, name: string): void => { target[name] = value; };
+const Always = (value: number) => (target: object, name: string): void => { Object.defineProperty(target, name, { get: () => value, set: () => undefined }); };
 const lower = (one: object): void => { Object.assign(one, { priority: 5 }); };
+export const used = [BEGIN, text, Default, Always, lower, key, options];
 ${guard("First")}
 ${guards.join("\n")}
 `;
@@ -136,6 +162,8 @@ describe("the order of guards, over HTTP", () => {
 			told: "First, Told",
 			heir: "First, Heir",
 			bare: "Bare, First, Low",
+			member: "First, Member",
+			filled: "First, Filled, Low",
 			all: "First, Plain, Over, Heir, Told, Low, Named",
 		};
 		const text = files(KNOWN, controllers(routes));
@@ -151,6 +179,8 @@ describe("the order of guards, over HTTP", () => {
 			told: "Told First",
 			heir: "Heir First",
 			bare: "Low Bare First",
+			member: "Member First",
+			filled: "Low Filled First",
 			all: "Low Named Told Heir First Plain Over",
 		});
 		const v5 = committed(text);
@@ -636,8 +666,8 @@ export const Orders = CreateModule([Doors]);
 });
 
 const RULES = (guards: string, list: string) => {
-	const used = ["combineGuards", "Guard", "RequireAuth"].filter((name) =>
-		new RegExp(`\\b${name}\\(`).test(guards + list),
+	const used = ["combineGuards", "Guard", "inject", "RequireAuth"].filter(
+		(name) => new RegExp(`\\b${name}\\(`).test(guards + list),
 	);
 	return {
 		...files([], ""),
@@ -661,6 +691,7 @@ const BUILT = guard(
 );
 const READ = guard("Read", "@Guard({ priority: level() })");
 
+const DRESSED = `const Default = (value: number) => (target: any, name: string): void => { target[name] = value; }; ${guard("Dressed", "", "@Default(5) priority: number;")}`;
 /** What guards do with `this` that sets no priority. Some of it blocks for other reasons. */
 const USUAL = [
 	"@provide(Store) export class Store { limit = 1; }",
@@ -684,11 +715,24 @@ const USUAL = [
 		"",
 		"private readonly asks = (): void => lower({ ...this }); private help() { return [this].length; }",
 	),
+	'const LIMIT = "limit"; const COUNT = Symbol("priority");',
+	guard(
+		"Names",
+		"",
+		'constructor() { const self: any = {}; self[LIMIT] = 1; (this as any)[LIMIT] = 1; (this as any)[COUNT] = 1; Reflect.set(this, LIMIT, 1); Object.defineProperty(this, LIMIT, { value: 1 }); Object.assign(this, { [LIMIT]: 1 }); for (const k of ["limit", "count"] as const) (this as any)[k] = 1; }',
+	),
+	guard(
+		"Injects",
+		"",
+		"@inject(Store) private readonly store: Store; [LIMIT] = 1;",
+	),
 ].join("\n");
 
 it("knows the priority of guards that only keep what they get", () => {
 	const { findings } = run(
-		project(RULES(USUAL, "Usual, Binds, Copies, Asks, First")),
+		project(
+			RULES(USUAL, "Usual, Binds, Copies, Asks, Names, Injects, First"),
+		),
 	);
 	expect(
 		findings.filter(({ message }) => message.includes("priority")),
@@ -706,6 +750,10 @@ it.each<[string, string, string, Array<string | RegExp>]>([
 	["one that takes any option later", guard("Set", "", "set(all: object) { Object.assign(this, all); }"), "Set, First", [/^Set keeps data|may set the `priority` of Set/]],
 	["a decorator's number over what the constructor hands out", guard("Given", "@Guard({ priority: 3 })", "constructor() { lower(this); }"), "Given, First", []],
 	["a decorator's number the class does not let in", guard("Fixed", "@Guard({ priority: 3 })", 'constructor() { Object.defineProperty(this, "priority", { value: 5 }); }'), "Fixed, First", [/may set the `priority` of Fixed.*take away what sets it in the class/]],
+	["a single guard with a decorated field", DRESSED, "Dressed", []],
+	["a decorated field", DRESSED, "Dressed, First", [/^src\/orders\.ts:\d+ may set the `priority` of Dressed, .*Write the number in the field, as in priority = 10\. Nothing else may set it\. Then/]],
+	["an injected number", guard("Got", "", '@inject("level") priority: number;'), "Got, First", [/^"level" is a string/, /may set the `priority` of Got.* Or write @Guard/]],
+	["a decorator's number over an injected one", guard("Got", "@Guard({ priority: 3 })", '@inject("level") priority: number;'), "Got, First", [/^"level" is a string/]],
 	["a number under a freeze", guard("Frozen", "", "priority = 3; constructor() { Object.freeze(this); }"), "Frozen, First", []],
 	["a combination, which v4 runs in its own order", BUILT + READ, "combineGuards(Built, First, Read)", []],
 	["a guard beside requireAuth()", BUILT, "RequireAuth(), Built", [/Write the number in the field, as in priority = 10\. Nothing else may set it\./]],

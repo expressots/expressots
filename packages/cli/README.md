@@ -453,8 +453,8 @@ What the code becomes:
   names. To log or count those too, do it in a `middleware` of the route or of
   `createApp()`: v5 runs it before the guards.
 - Guards keep v4's order on a route. `unknown-code` blocks where that order depends on
-  a `priority` the code does not tell: the class or its base sets it in code, or gives
-  `this` to other code in its constructor.
+  a `priority` the code does not tell: the class or its base sets it in code, has a
+  decorator on the field, or gives `this` to other code in its constructor.
 - v5 runs the controller's guards before the route's. `guard-status` names each guard of
   a route, `@RequireRoles()` too, that v4 ran before one of the controller. To keep that
   order, move the controller's guard to **every** route of it: a route without it is open.
