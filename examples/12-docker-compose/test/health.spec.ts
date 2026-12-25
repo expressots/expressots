@@ -12,8 +12,10 @@ describe("Docker Compose app", () => {
 
     beforeAll(async () => {
         testApp = await createTestApp(App, {
-            env: { NODE_ENV: "test" },
+            // Empty: no database, also when the shell sets DB_HOST.
+            env: { NODE_ENV: "test", DB_HOST: "" },
             autoCleanup: false,
+            shutdown: true,
         });
     });
 

@@ -19,6 +19,7 @@ describe("Upload API", () => {
         testApp = await createTestApp(App, {
             env: { NODE_ENV: "test" },
             autoCleanup: false,
+            shutdown: true,
         });
     });
 
@@ -69,9 +70,9 @@ describe("Upload API", () => {
     ])("answers 400 to %s, and stores nothing", async (_, files, error) => {
         const before = stored();
 
-        expect(await upload(...files)).toEqual({
+        expect(await upload(...files)).toMatchObject({
             status: 400,
-            body: { error },
+            body: { title: "Bad Request", detail: error },
         });
         expect(stored()).toEqual(before);
     });

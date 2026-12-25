@@ -40,6 +40,23 @@ describe("addModuleToCreateApp", () => {
 		);
 	});
 
+	it("appends after a controller listed beside modules, and to a lone one", () => {
+		for (const [before, after] of [
+			[
+				"[AppModule, HealthController]",
+				"[AppModule, HealthController, UserModule]",
+			],
+			["HealthController", "[HealthController, UserModule]"],
+		]) {
+			const source = `import { AppModule } from "./app.module";\nexport const app = createApp(${before}, { prefix: "/api" });\n`;
+			const edit = addModuleToCreateApp(source, "UserModule", IMPORT);
+			expect(edit.result).toBe("added");
+			expect(edit.source).toContain(
+				`createApp(${after}, { prefix: "/api" })`,
+			);
+		}
+	});
+
 	it("turns a lone module into an array", () => {
 		const source = `import { AppModule } from "./app.module";\nexport const app = createApp(AppModule, { prefix: "/api" });\n`;
 		const edit = addModuleToCreateApp(source, "UserModule", IMPORT);
