@@ -1494,6 +1494,26 @@ describe("what v4's parameter decorators read, from the handler's one object", (
     });
   });
 
+  it("gives one headers object, with no inherited names, however often it is read", async () => {
+    const route = defineController("/h", {
+      routes: (route) => ({
+        read: route.GET("/", {}, (input) => ({
+          same: input.headers === input.headers,
+          agent: input.headers["x-agent"],
+          inherited: "constructor" in input.headers,
+        })),
+      }),
+    });
+    const response = await call(createApp(route), "/h", {
+      headers: { "X-Agent": "a" },
+    });
+    expect(await response.json()).toEqual({
+      same: true,
+      agent: "a",
+      inherited: false,
+    });
+  });
+
   it("checks headers against the route's schema, and names the part", async () => {
     const response = await call(app(), "/v4/7", {
       method: "POST",

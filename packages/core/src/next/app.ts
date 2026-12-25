@@ -225,10 +225,7 @@ const PART_NAMES = ["body", "params", "query", "headers"] as const;
 
 /** Every option of a route, for {@link checkNames}. */
 const ROUTE_NAMES = [
-  "body",
-  "params",
-  "query",
-  "headers",
+  ...PART_NAMES,
   "status",
   "middleware",
   "maxBodySize",
@@ -249,23 +246,13 @@ const APP_NAMES = [
   "interceptors",
 ] as const;
 
-/** A request's headers as a plain object, names in lower case. */
-function headersOf(request: Request): Record<string, string> {
-  const out = Object.create(null) as Record<string, string>;
-  request.headers.forEach((value, key) => {
-    out[key] = value;
-  });
-  return out;
-}
-
 /** The `Cookie` header as an object: the first value of a name wins. */
 function cookiesOf(header: string | null): Record<string, string> {
   const out = Object.create(null) as Record<string, string>;
   for (const pair of header?.split(";") ?? []) {
     const eq = pair.indexOf("=");
-    if (eq < 0) continue;
     const name = pair.slice(0, eq).trim();
-    if (!name || name in out) continue;
+    if (eq < 0 || !name || name in out) continue;
     let value = pair
       .slice(eq + 1)
       .trim()
@@ -305,8 +292,15 @@ class RouteInput {
     this.params = params;
     this.query = query;
   }
+  /** The headers as a plain object, names in lower case. */
   get headers(): Record<string, string> {
-    return (this[HEADERS] ??= headersOf(this.request));
+    if (!this[HEADERS]) {
+      const out: Record<string, string> = (this[HEADERS] = Object.create(null));
+      this.request.headers.forEach((value, key) => {
+        out[key] = value;
+      });
+    }
+    return this[HEADERS]!;
   }
   set headers(value: Record<string, string>) {
     this[HEADERS] = value;
@@ -455,8 +449,10 @@ export function createApp<Env = unknown>(
     Token,
     { record: ProviderRecord; module: string }
   >();
+  const container = new Container();
   const list = (record: ProviderRecord, module: string): void => {
     providers.set(record.token, { record, module });
+    container.records.set(record.token, record);
   };
   for (const record of modules) {
     for (const provider of record.providers) {
@@ -507,13 +503,12 @@ export function createApp<Env = unknown>(
     from: Pick<CreateAppOptions, "authenticate" | "guards" | "interceptors">,
     owner: string,
   ): void => {
-    for (const item of [
+    for (const cls of [
       from.authenticate,
       ...(from.guards ?? []),
       ...(from.interceptors ?? []),
-    ]) {
-      const cls = item as Class;
-      if (typeof item !== "function" || providers.has(cls)) continue;
+    ] as Array<Class>) {
+      if (typeof cls !== "function" || providers.has(cls)) continue;
       const scope = provideScopes.get(cls) ?? "application";
       if (scope === "request") {
         throw new FrameworkError(
@@ -525,18 +520,18 @@ export function createApp<Env = unknown>(
           },
         );
       }
-      const source = cls as unknown as string;
+
       list(
         {
           token: cls,
           useClass: cls,
           scope,
-          ...(item === authenticate &&
+          ...(cls === authenticate &&
             !provideScopes.has(cls) &&
             !cls.prototype?.authenticate &&
-            !/^class/.test(source) && {
+            !/^class/.test(cls as unknown as string) && {
               useValue: !/^[a-z ]*\*|^function([^(]*\(\)|.*\bthis)/s.test(
-                source,
+                cls as unknown as string,
               ) && { authenticate },
             }),
         },
@@ -559,9 +554,6 @@ export function createApp<Env = unknown>(
 
   // Wire everything now, so a mistake stops the start. Constructors only
   // wire (rule 3), which is what makes this safe to do without I/O.
-  const container = new Container();
-  for (const { record } of providers.values())
-    container.records.set(record.token, record);
   for (const { record } of providers.values()) {
     if (scopeOf(record) === "application") container.get(record.token);
   }
@@ -576,8 +568,7 @@ export function createApp<Env = unknown>(
     const frame = new Map();
     container.get(entry.provider.token, frame);
     if (inferred && frame.size === 1) {
-      container.records.set(entry.provider.token, entry.provider);
-      providers.get(entry.provider.token)!.record = entry.provider;
+      list(entry.provider, providers.get(entry.provider.token)!.module);
     } else perRequest.add(entry);
   }
 
@@ -708,14 +699,11 @@ export function createApp<Env = unknown>(
   // authenticates at all: it is the mistake of adding an endpoint and
   // forgetting who may call it.
   if (authenticator && !quiet) {
-    const open = routes
-      .filter(
-        ({ route, guards }) =>
-          route.method !== "GET" &&
-          !route.options.public &&
-          guards.length === 0,
-      )
-      .map(({ route, path }) => `${route.method} ${path}`);
+    const open = routes.flatMap(({ route, path, guards }) =>
+      route.method !== "GET" && !route.options.public && guards.length === 0
+        ? `${route.method} ${path}`
+        : [],
+    );
     if (open.length > 0) {
       console.warn(
         `[expressots] These routes change data and no guard protects them: ${open.join(", ")}.\n` +
@@ -756,9 +744,7 @@ export function createApp<Env = unknown>(
       const { body, maxBodySize, status, middleware = [] } = route.options;
       if (maxBodySize !== undefined)
         checkLimit(maxBodySize, 1, `${route.method} ${path} (${uses.handler})`);
-      const parts = (["params", "query", "headers"] as const).filter(
-        (part) => route.options[part],
-      );
+      const parts = PART_NAMES.slice(1).filter((part) => route.options[part]);
       const guards = uses.guards.map(made<Guard>);
       const interceptors = uses.interceptors.map(made<Interceptor>);
       const routeInfo = Object.freeze({
@@ -771,9 +757,9 @@ export function createApp<Env = unknown>(
         const instance = ownInstance
           ? container.get(entry.provider.token, new Map())
           : shared;
-        const args = input as unknown as Input;
         let result: unknown;
-        if (interceptors.length === 0) result = route.call(instance, args);
+        if (interceptors.length === 0)
+          result = route.call(instance, input as unknown as Input);
         else {
           const context = Object.freeze({
             request: input.request,
@@ -783,7 +769,9 @@ export function createApp<Env = unknown>(
           });
           const next = (index: number): Promise<unknown> =>
             index === interceptors.length
-              ? Promise.resolve().then(() => route.call(instance, args))
+              ? Promise.resolve().then(() =>
+                  route.call(instance, input as unknown as Input),
+                )
               : Promise.resolve(
                   interceptors[index].intercept(context, () =>
                     heldPromise(next(index + 1)),
@@ -944,10 +932,12 @@ export function createApp<Env = unknown>(
   let started = false;
   const start = (): Promise<void> =>
     (starting ??= (async (): Promise<void> => {
-      for (const [token, value] of container.singletons) {
+      for (const [token, instance] of container.singletons as Map<
+        Token,
+        Partial<Bootstrap & Shutdown> | null
+      >) {
         // serve() of @expressots/micro/node knows this text: it is no failure.
         if (stopping) throw new Error("stop() was called.");
-        const instance = value as Partial<Bootstrap & Shutdown> | null;
         if (finished.has(instance)) continue;
         if (typeof instance?.bootstrap === "function")
           await instance.bootstrap();
@@ -1002,9 +992,7 @@ export function createApp<Env = unknown>(
 
   return Object.freeze({
     handler: Object.assign(handler, { [ENVIRONMENT]: environment }),
-    routes() {
-      return router.routes();
-    },
+    routes: router.routes,
     // A provider of the module "provide" was found by `@provide()` when first
     // injected: no module lists it.
     describe({ schemas }: { schemas?: SchemaConverter } = {}): AppDescription {
