@@ -71,8 +71,25 @@ describe("populate() populate method", () => {
 
     populate(mockEnvObject, mockParsed, mockOptions as any);
 
-    expect(log).toHaveBeenCalledWith('"KEY1" was set to "value1"', LogLevel.Debug);
+    expect(log).toHaveBeenCalledWith('"KEY1" was set', LogLevel.Debug);
     expect(log).toHaveBeenCalledWith("Loaded env keys: KEY1", LogLevel.Debug);
+  });
+
+  test("should log the names of the variables and none of their values", () => {
+    mockEnvObject = { OVERWRITTEN: "old-text" };
+    mockParsed = { OVERWRITTEN: "first-text", ADDED: "second-text" };
+    mockOptions.debug = true;
+    mockOptions.override = true;
+    jest.mocked(log).mockClear();
+
+    populate(mockEnvObject, mockParsed, mockOptions as any);
+
+    const logged = jest.mocked(log).mock.calls.map(([message]) => message);
+    expect(logged).toEqual([
+      '"OVERWRITTEN" was overwritten',
+      '"ADDED" was set',
+      "Loaded env keys: OVERWRITTEN, ADDED",
+    ]);
   });
 
   test("should handle empty parsed object gracefully", () => {

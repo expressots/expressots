@@ -2,8 +2,8 @@
  * API Client view - test endpoints directly from Studio
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { Send, Plus, X, Copy, Check } from 'lucide-react';
+import { useEffect, useMemo, useState } from "react";
+import { Send, Plus, X, Copy, Check } from "lucide-react";
 import {
   cn,
   copyToClipboard,
@@ -11,17 +11,18 @@ import {
   getMethodColor,
   getStatusColor,
   safeParseJSON,
-} from '../lib/utils';
-import { useAppStore } from '../stores/app-store';
-import { useApiClientStore } from '../stores/api-client-store';
-import { useSocket } from '../contexts/socket-context';
-import { routeKey } from '../lib/resource-tags';
-import { OpenApiPanel } from './OpenApiPanel';
-import { RouteSidebar } from './RouteSidebar';
-import type { HttpMethod, RouteInfo } from '../types';
+} from "../lib/utils";
+import { useAppStore } from "../stores/app-store";
+import { useApiClientStore } from "../stores/api-client-store";
+import { useSocket } from "../contexts/socket-context";
+import { routeKey } from "../lib/resource-tags";
+import { OpenApiPanel } from "./OpenApiPanel";
+import { RedirectNote } from "./RedirectNote";
+import { RouteSidebar } from "./RouteSidebar";
+import type { HttpMethod, RouteInfo } from "../types";
 
-type Tab = 'headers' | 'body' | 'query';
-type BodyMode = 'form' | 'json';
+type Tab = "headers" | "body" | "query";
+type BodyMode = "form" | "json";
 
 interface KeyValue {
   id: string;
@@ -31,7 +32,7 @@ interface KeyValue {
 }
 
 /** Primitive types we surface in the body Form editor. */
-type FormFieldType = 'string' | 'number' | 'boolean' | 'null' | 'json';
+type FormFieldType = "string" | "number" | "boolean" | "null" | "json";
 
 interface FormField {
   id: string;
@@ -51,24 +52,33 @@ interface ApiResponse {
   isJson: boolean;
 }
 
-const METHODS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+const METHODS: HttpMethod[] = [
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+];
 
-const DEFAULT_BASE_URL = 'http://localhost:3000';
+const DEFAULT_BASE_URL = "http://localhost:3000";
 
 const newKV = (): KeyValue => ({
   id: Math.random().toString(36).slice(2, 10),
-  key: '',
-  value: '',
+  key: "",
+  value: "",
   enabled: true,
 });
 
 export function ApiClient() {
-  const { pendingApiClientRequest, setPendingApiClientRequest, runtime } = useAppStore();
+  const { pendingApiClientRequest, setPendingApiClientRequest, runtime } =
+    useAppStore();
   const { sendApiRequest } = useSocket();
   const addRecent = useApiClientStore((s) => s.addRecent);
-  const [method, setMethod] = useState<HttpMethod>('GET');
+  const [method, setMethod] = useState<HttpMethod>("GET");
   const [url, setUrl] = useState<string>(`${DEFAULT_BASE_URL}/`);
-  const [tab, setTab] = useState<Tab>('headers');
+  const [tab, setTab] = useState<Tab>("headers");
 
   // Derive the actual base URL from the agent's runtime info once it
   // arrives over WS. Incorporates both the real port (`appPort`) and the
@@ -77,26 +87,26 @@ export function ApiClient() {
   const baseUrl = runtime?.appUrl ?? DEFAULT_BASE_URL;
   useEffect(() => {
     const prefix =
-      runtime?.globalPrefix && runtime.globalPrefix !== '/'
+      runtime?.globalPrefix && runtime.globalPrefix !== "/"
         ? runtime.globalPrefix
-        : '/';
+        : "/";
     setUrl(`${baseUrl}${prefix}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runtime?.appUrl, runtime?.globalPrefix]);
   const [headers, setHeaders] = useState<KeyValue[]>([]);
   const [query, setQuery] = useState<KeyValue[]>([]);
-  const [body, setBody] = useState<string>('');
+  const [body, setBody] = useState<string>("");
   // 'form' is the default UX surface — collapses the JSON-typing
   // overhead for the common case of POST {key: value, …}. Switching
   // to 'json' restores the raw textarea (useful for nested objects).
-  const [bodyMode, setBodyMode] = useState<BodyMode>('form');
+  const [bodyMode, setBodyMode] = useState<BodyMode>("form");
   const [sending, setSending] = useState<boolean>(false);
   const [response, setResponse] = useState<ApiResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showHeaders, setShowHeaders] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
-  const supportsBody = method !== 'GET' && method !== 'HEAD';
+  const supportsBody = method !== "GET" && method !== "HEAD";
 
   // Cross-view handoff: when another view (e.g. Architecture Map) hands
   // us a request via the store, populate the inputs and clear the slot
@@ -108,15 +118,15 @@ export function ApiClient() {
     try {
       const next = new URL(url);
       next.pathname = p;
-      next.search = '';
+      next.search = "";
       setUrl(next.toString());
     } catch {
-      setUrl(`${baseUrl}${p.startsWith('/') ? p : `/${p}`}`);
+      setUrl(`${baseUrl}${p.startsWith("/") ? p : `/${p}`}`);
     }
-    if (b && (m === 'POST' || m === 'PUT' || m === 'PATCH')) {
+    if (b && (m === "POST" || m === "PUT" || m === "PATCH")) {
       setBody(JSON.stringify(b, null, 2));
-      setTab('body');
-      setBodyMode('form');
+      setTab("body");
+      setBodyMode("form");
     }
     setPendingApiClientRequest(null);
     // We intentionally only react to the store value changing — re-running
@@ -150,20 +160,20 @@ export function ApiClient() {
     try {
       const parsed = new URL(url);
       parsed.pathname = path;
-      parsed.search = '';
+      parsed.search = "";
       setUrl(parsed.toString());
     } catch {
-      setUrl(`${baseUrl}${path.startsWith('/') ? path : `/${path}`}`);
+      setUrl(`${baseUrl}${path.startsWith("/") ? path : `/${path}`}`);
     }
 
     // Auto-fill the request body for body-bearing methods when the agent
     // discovered a `@Body() : Dto` annotation. Only overwrite when the
     // body editor is empty so we never clobber the user's typed JSON.
-    const bodyMethods: HttpMethod[] = ['POST', 'PUT', 'PATCH'];
+    const bodyMethods: HttpMethod[] = ["POST", "PUT", "PATCH"];
     if (bodyMethods.includes(m) && bodySample) {
       const formatted = JSON.stringify(bodySample, null, 2);
       setBody((current) => (current.trim() ? current : formatted));
-      setTab('body');
+      setTab("body");
     }
   };
 
@@ -215,12 +225,12 @@ export function ApiClient() {
     if (supportsBody && body.trim()) {
       bodyToSend = body;
       const hasCT = Object.keys(reqHeaders).some(
-        (k) => k.toLowerCase() === 'content-type',
+        (k) => k.toLowerCase() === "content-type",
       );
       if (!hasCT) {
         const trimmed = body.trim();
-        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-          reqHeaders['Content-Type'] = 'application/json';
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+          reqHeaders["Content-Type"] = "application/json";
         }
       }
     }
@@ -239,24 +249,24 @@ export function ApiClient() {
       });
 
       if (!result.success) {
-        const msg = result.error || 'Request failed';
+        const msg = result.error || "Request failed";
         const hint = /econnrefused|fetch failed|connect/i.test(msg)
-          ? ' — check that your app is running and reachable at this URL.'
-          : '';
+          ? " — check that your app is running and reachable at this URL."
+          : "";
         setError(`${msg}${hint}`);
         return;
       }
 
       const respHeaders = result.headers ?? {};
       const contentType =
-        respHeaders['content-type'] ?? respHeaders['Content-Type'] ?? '';
-      const isJson = contentType.includes('application/json');
-      const text = result.body ?? '';
+        respHeaders["content-type"] ?? respHeaders["Content-Type"] ?? "";
+      const isJson = contentType.includes("application/json");
+      const text = result.body ?? "";
       const parsed = isJson ? safeParseJSON(text) : text;
 
       setResponse({
         status: result.status ?? 0,
-        statusText: result.statusText ?? '',
+        statusText: result.statusText ?? "",
         duration: result.durationMs ?? 0,
         headers: respHeaders,
         body: text,
@@ -264,7 +274,7 @@ export function ApiClient() {
         isJson,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Request failed';
+      const msg = err instanceof Error ? err.message : "Request failed";
       setError(msg);
     } finally {
       setSending(false);
@@ -274,7 +284,7 @@ export function ApiClient() {
   const handleCopyResponse = async () => {
     if (!response) return;
     const text =
-      response.isJson && typeof response.parsed !== 'string'
+      response.isJson && typeof response.parsed !== "string"
         ? JSON.stringify(response.parsed, null, 2)
         : response.body;
     const ok = await copyToClipboard(text);
@@ -289,221 +299,244 @@ export function ApiClient() {
       <RouteSidebar activeKey={activeKey} onPick={handlePick} />
 
       <div className="flex-1 min-w-0 space-y-4">
-      {/* OpenAPI: generate, download, and check drift */}
-      <OpenApiPanel />
+        {/* OpenAPI: generate, download, and check drift */}
+        <OpenApiPanel />
 
-      {/* Request bar */}
-      <div className="flex items-stretch gap-2">
-        <select
-          value={method}
-          onChange={(e) => setMethod(e.target.value as HttpMethod)}
-          className={cn(
-            'studio-select font-mono font-semibold',
-            getMethodColor(method),
-          )}
-        >
-          {METHODS.map((m) => (
-            <option key={m} value={m} className="bg-gray-900 text-gray-200">
-              {m}
-            </option>
-          ))}
-        </select>
-        <input
-          type="text"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !sending) send();
-          }}
-          placeholder="http://localhost:3000/"
-          className="studio-input flex-1 px-3 py-2 font-mono"
-        />
-        <button
-          onClick={send}
-          disabled={sending || !url.trim()}
-          className="studio-btn-primary px-4 py-2 text-sm"
-        >
-          {sending ? (
-            <>
-              <div className="w-4 h-4 border-2 border-gray-500 border-t-transparent rounded-full animate-spin" />
-              Sending...
-            </>
-          ) : (
-            <>
-              <Send className="w-4 h-4" />
-              Send
-            </>
-          )}
-        </button>
-      </div>
-
-      {/* Tabs */}
-      <div className="studio-card">
-        <div className="flex border-b border-white/[0.06]">
-          {(['headers', 'query', 'body'] as Tab[]).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              disabled={t === 'body' && !supportsBody}
-              className={cn(
-                'px-4 py-2 text-sm font-medium capitalize transition-colors',
-                tab === t
-                  ? 'text-primary-400 border-b-2 border-primary-500'
-                  : 'text-gray-400 hover:text-gray-200',
-                t === 'body' && !supportsBody && 'opacity-40 cursor-not-allowed',
-              )}
-            >
-              {t}
-              {t === 'headers' && headers.filter((h) => h.enabled && h.key).length > 0 && (
-                <span className="ml-2 text-xs text-gray-500">
-                  ({headers.filter((h) => h.enabled && h.key).length})
-                </span>
-              )}
-              {t === 'query' && query.filter((q) => q.enabled && q.key).length > 0 && (
-                <span className="ml-2 text-xs text-gray-500">
-                  ({query.filter((q) => q.enabled && q.key).length})
-                </span>
-              )}
-            </button>
-          ))}
+        {/* Request bar */}
+        <div className="flex items-stretch gap-2">
+          <select
+            value={method}
+            onChange={(e) => setMethod(e.target.value as HttpMethod)}
+            className={cn(
+              "studio-select font-mono font-semibold",
+              getMethodColor(method),
+            )}
+          >
+            {METHODS.map((m) => (
+              <option key={m} value={m} className="bg-gray-900 text-gray-200">
+                {m}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !sending) send();
+            }}
+            placeholder="http://localhost:3000/"
+            className="studio-input flex-1 px-3 py-2 font-mono"
+          />
+          <button
+            onClick={send}
+            disabled={sending || !url.trim()}
+            className="studio-btn-primary px-4 py-2 text-sm"
+          >
+            {sending ? (
+              <>
+                <div className="w-4 h-4 border-2 border-gray-500 border-t-transparent rounded-full animate-spin" />
+                Sending...
+              </>
+            ) : (
+              <>
+                <Send className="w-4 h-4" />
+                Send
+              </>
+            )}
+          </button>
         </div>
 
-        <div className="p-3">
-          {tab === 'headers' && (
-            <KeyValueEditor
-              items={headers}
-              onChange={(id, patch) => updateKV(headers, setHeaders, id, patch)}
-              onRemove={(id) => removeKV(headers, setHeaders, id)}
-              onAdd={() => setHeaders([...headers, newKV()])}
-              keyPlaceholder="Header"
-              valuePlaceholder="Value"
-            />
-          )}
-
-          {tab === 'query' && (
-            <KeyValueEditor
-              items={query}
-              onChange={(id, patch) => updateKV(query, setQuery, id, patch)}
-              onRemove={(id) => removeKV(query, setQuery, id)}
-              onAdd={() => setQuery([...query, newKV()])}
-              keyPlaceholder="Param"
-              valuePlaceholder="Value"
-            />
-          )}
-
-          {tab === 'body' && (
-            <>
-              {supportsBody ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="studio-segment">
-                      {(['form', 'json'] as BodyMode[]).map((m) => (
-                        <button
-                          key={m}
-                          onClick={() => setBodyMode(m)}
-                          className={cn(
-                            'studio-segment-btn uppercase tracking-wide',
-                            bodyMode === m && 'studio-segment-btn-active',
-                          )}
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-[11px] text-gray-500">
-                      {bodyMode === 'form'
-                        ? 'Type each variable below — JSON is built for you.'
-                        : 'Raw JSON. Click Form to edit field-by-field.'}
-                    </p>
-                  </div>
-                  {bodyMode === 'form' ? (
-                    <BodyFormEditor body={body} onChange={setBody} />
-                  ) : (
-                    <textarea
-                      value={body}
-                      onChange={(e) => setBody(e.target.value)}
-                      placeholder={'{\n  "key": "value"\n}'}
-                      spellCheck={false}
-                      className="studio-input w-full h-48 px-3 py-2 font-mono resize-none"
-                    />
+        {/* Tabs */}
+        <div className="studio-card">
+          <div className="flex border-b border-white/[0.06]">
+            {(["headers", "query", "body"] as Tab[]).map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                disabled={t === "body" && !supportsBody}
+                className={cn(
+                  "px-4 py-2 text-sm font-medium capitalize transition-colors",
+                  tab === t
+                    ? "text-primary-400 border-b-2 border-primary-500"
+                    : "text-gray-400 hover:text-gray-200",
+                  t === "body" &&
+                    !supportsBody &&
+                    "opacity-40 cursor-not-allowed",
+                )}
+              >
+                {t}
+                {t === "headers" &&
+                  headers.filter((h) => h.enabled && h.key).length > 0 && (
+                    <span className="ml-2 text-xs text-gray-500">
+                      ({headers.filter((h) => h.enabled && h.key).length})
+                    </span>
                   )}
-                </div>
-              ) : (
-                <p className="text-sm text-gray-500">Body is not supported for {method} requests.</p>
-              )}
-            </>
-          )}
+                {t === "query" &&
+                  query.filter((q) => q.enabled && q.key).length > 0 && (
+                    <span className="ml-2 text-xs text-gray-500">
+                      ({query.filter((q) => q.enabled && q.key).length})
+                    </span>
+                  )}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-3">
+            {tab === "headers" && (
+              <KeyValueEditor
+                items={headers}
+                onChange={(id, patch) =>
+                  updateKV(headers, setHeaders, id, patch)
+                }
+                onRemove={(id) => removeKV(headers, setHeaders, id)}
+                onAdd={() => setHeaders([...headers, newKV()])}
+                keyPlaceholder="Header"
+                valuePlaceholder="Value"
+              />
+            )}
+
+            {tab === "query" && (
+              <KeyValueEditor
+                items={query}
+                onChange={(id, patch) => updateKV(query, setQuery, id, patch)}
+                onRemove={(id) => removeKV(query, setQuery, id)}
+                onAdd={() => setQuery([...query, newKV()])}
+                keyPlaceholder="Param"
+                valuePlaceholder="Value"
+              />
+            )}
+
+            {tab === "body" && (
+              <>
+                {supportsBody ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="studio-segment">
+                        {(["form", "json"] as BodyMode[]).map((m) => (
+                          <button
+                            key={m}
+                            onClick={() => setBodyMode(m)}
+                            className={cn(
+                              "studio-segment-btn uppercase tracking-wide",
+                              bodyMode === m && "studio-segment-btn-active",
+                            )}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-gray-500">
+                        {bodyMode === "form"
+                          ? "Type each variable below — JSON is built for you."
+                          : "Raw JSON. Click Form to edit field-by-field."}
+                      </p>
+                    </div>
+                    {bodyMode === "form" ? (
+                      <BodyFormEditor body={body} onChange={setBody} />
+                    ) : (
+                      <textarea
+                        value={body}
+                        onChange={(e) => setBody(e.target.value)}
+                        placeholder={'{\n  "key": "value"\n}'}
+                        spellCheck={false}
+                        className="studio-input w-full h-48 px-3 py-2 font-mono resize-none"
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-500">
+                    Body is not supported for {method} requests.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         </div>
-      </div>
       </div>
 
       {/* Response column */}
       <div className="flex-1 min-w-0">
         {response || error ? (
           <div className="studio-card">
-          <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
-            <div className="flex items-center gap-4">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
+              <div className="flex items-center gap-4">
+                {response && (
+                  <>
+                    <span
+                      className={cn(
+                        "text-lg font-semibold",
+                        getStatusColor(response.status),
+                      )}
+                    >
+                      {response.status} {response.statusText}
+                    </span>
+                    <span className="text-sm text-gray-400">
+                      {formatDuration(response.duration)}
+                    </span>
+                    <span className="text-sm text-gray-500">
+                      {new Blob([response.body]).size} bytes
+                    </span>
+                  </>
+                )}
+                {error && (
+                  <span className="text-error-400 text-sm font-medium">
+                    Error: {error}
+                  </span>
+                )}
+              </div>
               {response && (
-                <>
-                  <span className={cn('text-lg font-semibold', getStatusColor(response.status))}>
-                    {response.status} {response.statusText}
-                  </span>
-                  <span className="text-sm text-gray-400">{formatDuration(response.duration)}</span>
-                  <span className="text-sm text-gray-500">
-                    {new Blob([response.body]).size} bytes
-                  </span>
-                </>
-              )}
-              {error && (
-                <span className="text-error-400 text-sm font-medium">Error: {error}</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShowHeaders((v) => !v)}
+                    className="studio-btn"
+                  >
+                    {showHeaders ? "Hide" : "Show"} headers
+                  </button>
+                  <button onClick={handleCopyResponse} className="studio-btn">
+                    {copied ? (
+                      <>
+                        <Check className="w-3 h-3" /> Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" /> Copy
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
             </div>
+
             {response && (
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setShowHeaders((v) => !v)}
-                  className="studio-btn"
-                >
-                  {showHeaders ? 'Hide' : 'Show'} headers
-                </button>
-                <button
-                  onClick={handleCopyResponse}
-                  className="studio-btn"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="w-3 h-3" /> Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3" /> Copy
-                    </>
-                  )}
-                </button>
+              <RedirectNote
+                status={response.status}
+                headers={response.headers}
+              />
+            )}
+
+            {response && showHeaders && (
+              <div className="px-4 py-3 border-b border-white/[0.06] bg-black/20">
+                <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">
+                  Response headers
+                </p>
+                <div className="space-y-1">
+                  {Object.entries(response.headers).map(([k, v]) => (
+                    <div key={k} className="text-xs font-mono text-gray-300">
+                      <span className="text-gray-500">{k}:</span> {v}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
-          </div>
 
-          {response && showHeaders && (
-            <div className="px-4 py-3 border-b border-white/[0.06] bg-black/20">
-              <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Response headers</p>
-              <div className="space-y-1">
-                {Object.entries(response.headers).map(([k, v]) => (
-                  <div key={k} className="text-xs font-mono text-gray-300">
-                    <span className="text-gray-500">{k}:</span> {v}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {response && (
-            <pre className="px-4 py-3 text-xs text-gray-200 font-mono overflow-auto max-h-96 bg-black/20">
-              {response.isJson && typeof response.parsed !== 'string'
-                ? JSON.stringify(response.parsed, null, 2)
-                : response.body || '(empty body)'}
-            </pre>
-          )}
+            {response && (
+              <pre className="px-4 py-3 text-xs text-gray-200 font-mono overflow-auto max-h-96 bg-black/20">
+                {response.isJson && typeof response.parsed !== "string"
+                  ? JSON.stringify(response.parsed, null, 2)
+                  : response.body || "(empty body)"}
+              </pre>
+            )}
           </div>
         ) : (
           <div className="studio-card p-8 text-center text-sm text-gray-500">
@@ -626,9 +659,9 @@ function BodyFormEditor({
       ...fields,
       {
         id: Math.random().toString(36).slice(2, 10),
-        key: '',
-        type: 'string',
-        value: '',
+        key: "",
+        type: "string",
+        value: "",
       },
     ]);
 
@@ -636,12 +669,14 @@ function BodyFormEditor({
     <div className="space-y-2">
       {fields.length === 0 && (
         <p className="text-xs text-gray-500 italic px-1">
-          No fields yet. Click <span className="text-primary-300">Add field</span> or pick a route
-          with a <span className="font-mono">@Body()</span> DTO to auto-fill the form.
+          No fields yet. Click{" "}
+          <span className="text-primary-300">Add field</span> or pick a route
+          with a <span className="font-mono">@Body()</span> DTO to auto-fill the
+          form.
         </p>
       )}
       {fields.map((f) => {
-        const acceptsValue = f.type !== 'null';
+        const acceptsValue = f.type !== "null";
         return (
           <div key={f.id} className="flex items-center gap-2">
             <input
@@ -653,7 +688,9 @@ function BodyFormEditor({
             />
             <select
               value={f.type}
-              onChange={(e) => updateField(f.id, { type: e.target.value as FormFieldType })}
+              onChange={(e) =>
+                updateField(f.id, { type: e.target.value as FormFieldType })
+              }
               className="studio-select w-24 px-2.5 py-1.5 text-xs font-mono"
             >
               <option value="string">string</option>
@@ -662,9 +699,9 @@ function BodyFormEditor({
               <option value="null">null</option>
               <option value="json">json</option>
             </select>
-            {f.type === 'boolean' ? (
+            {f.type === "boolean" ? (
               <select
-                value={f.value || 'true'}
+                value={f.value || "true"}
                 onChange={(e) => updateField(f.id, { value: e.target.value })}
                 className="studio-select flex-1 px-2.5 py-1.5 font-mono"
               >
@@ -673,17 +710,23 @@ function BodyFormEditor({
               </select>
             ) : acceptsValue ? (
               <input
-                type={f.type === 'number' ? 'number' : 'text'}
+                type={f.type === "number" ? "number" : "text"}
                 value={f.value}
                 onChange={(e) => updateField(f.id, { value: e.target.value })}
                 placeholder={
-                  f.type === 'json' ? '{"nested":true}' : f.type === 'number' ? '0' : 'value'
+                  f.type === "json"
+                    ? '{"nested":true}'
+                    : f.type === "number"
+                      ? "0"
+                      : "value"
                 }
                 spellCheck={false}
                 className="studio-input flex-1 px-2.5 py-1.5 font-mono"
               />
             ) : (
-              <span className="flex-1 px-2 py-1 text-xs text-gray-500 italic">null</span>
+              <span className="flex-1 px-2 py-1 text-xs text-gray-500 italic">
+                null
+              </span>
             )}
             <button
               onClick={() => removeField(f.id)}
@@ -707,11 +750,11 @@ function BodyFormEditor({
 }
 
 function inferType(value: unknown): FormFieldType {
-  if (value === null) return 'null';
-  if (typeof value === 'string') return 'string';
-  if (typeof value === 'number') return 'number';
-  if (typeof value === 'boolean') return 'boolean';
-  return 'json';
+  if (value === null) return "null";
+  if (typeof value === "string") return "string";
+  if (typeof value === "number") return "number";
+  if (typeof value === "boolean") return "boolean";
+  return "json";
 }
 
 function deserializeBody(raw: string): FormField[] {
@@ -719,65 +762,75 @@ function deserializeBody(raw: string): FormField[] {
   if (!trimmed) return [];
   try {
     const parsed = JSON.parse(trimmed);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed)
+    ) {
       // Not a plain object → fall back to a single JSON field so we
       // don't strip the user's data.
       return [
         {
           id: Math.random().toString(36).slice(2, 10),
-          key: '$root',
-          type: 'json',
+          key: "$root",
+          type: "json",
           value: JSON.stringify(parsed),
         },
       ];
     }
-    return Object.entries(parsed as Record<string, unknown>).map(([key, value]) => {
-      const type = inferType(value);
-      const valueAsString =
-        type === 'string'
-          ? (value as string)
-          : type === 'json'
-            ? JSON.stringify(value)
-            : String(value);
-      return {
-        id: Math.random().toString(36).slice(2, 10),
-        key,
-        type,
-        value: type === 'null' ? '' : valueAsString,
-      };
-    });
+    return Object.entries(parsed as Record<string, unknown>).map(
+      ([key, value]) => {
+        const type = inferType(value);
+        const valueAsString =
+          type === "string"
+            ? (value as string)
+            : type === "json"
+              ? JSON.stringify(value)
+              : String(value);
+        return {
+          id: Math.random().toString(36).slice(2, 10),
+          key,
+          type,
+          value: type === "null" ? "" : valueAsString,
+        };
+      },
+    );
   } catch {
     return [];
   }
 }
 
 function serializeFields(fields: FormField[]): string {
-  if (fields.length === 0) return '';
+  if (fields.length === 0) return "";
   // Special-case the synthetic "$root" field used for non-object roots.
-  if (fields.length === 1 && fields[0].key === '$root' && fields[0].type === 'json') {
-    return fields[0].value || '';
+  if (
+    fields.length === 1 &&
+    fields[0].key === "$root" &&
+    fields[0].type === "json"
+  ) {
+    return fields[0].value || "";
   }
   const out: Record<string, unknown> = {};
   for (const f of fields) {
     if (!f.key) continue;
     switch (f.type) {
-      case 'string':
+      case "string":
         out[f.key] = f.value;
         break;
-      case 'number': {
+      case "number": {
         const n = Number(f.value);
         out[f.key] = Number.isFinite(n) ? n : 0;
         break;
       }
-      case 'boolean':
-        out[f.key] = f.value === 'true';
+      case "boolean":
+        out[f.key] = f.value === "true";
         break;
-      case 'null':
+      case "null":
         out[f.key] = null;
         break;
-      case 'json':
+      case "json":
         try {
-          out[f.key] = JSON.parse(f.value || 'null');
+          out[f.key] = JSON.parse(f.value || "null");
         } catch {
           // Preserve user input as a string so they can keep editing
           // without losing it on a transient parse failure.

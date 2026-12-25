@@ -167,7 +167,15 @@ On Workers, use Cloudflare's own rate limiting: a Worker's memory is not shared 
 
 ## Errors
 
-Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; outside production the document lists the closest routes in `suggestions`. An `HttpError`, or an error carrying a 4xx `status`, keeps its status and message. Anything else is a 500 with code `EXP2002`, and its message is sent outside production only.
+Every error is answered with an RFC 9457 problem document (`application/problem+json`), with the same types and codes as the rest of ExpressoTS. A route that does not exist is answered with 404 and code `EXP2003`; outside production the document lists the closest routes in `suggestions`. An `HttpError` is answered with its status, message, `errorCode` and `details`.
+
+**In production, only a message meant for the client is sent:** that of an `HttpError`, of core's `AppError`, or of an error with a `status` and `expose: true`, as `http-errors` sets it. Any other error is logged and answered with code `EXP2002` and no text of its own. It keeps its `status` or `statusCode` from 400 to 599, and is a 500 without one. The error of an HTTP client or an SDK has the status another server answered, so throw your own to tell the caller more:
+
+```typescript
+if (error.status === 404) throw new HttpError(404, "No such order");
+```
+
+Outside production the message is sent, to help you find the cause.
 
 The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node, Bun and Deno, as in the rest of ExpressoTS, and `"production"` on Cloudflare Workers and AWS Lambda, which have no `NODE_ENV`. `micro({ environment })` sets it explicitly. `createApp()` in `@expressots/core/next` follows the same rule, and says why it did not start (503, `EXP4003`) only when `environment` or `NODE_ENV` is `"development"`.
 
@@ -175,7 +183,7 @@ The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node
 
 ## Logs
 
-In production, what this package and `createApp()` log is one line of JSON for each entry, so a log collector keeps a stack together: unexpected errors, failed listeners and `waitUntil()` work, a start that failed, and the start and stop of `serve()`. Elsewhere it is text. The environment is the one above.
+In production, what this package and `createApp()` log is one line of JSON for each entry, so a log collector keeps a stack together: errors whose text was not sent and every 5xx, failed listeners and `waitUntil()` work, a start that failed, and the start and stop of `serve()`. Elsewhere it is text. The environment is the one above.
 
 ```json
 {"time":"2026-12-22T10:00:00.000Z","level":"info","severity":"INFO","message":"Listening on http://[::]:3000","address":"::","port":3000,"routes":12,"environment":"production"}

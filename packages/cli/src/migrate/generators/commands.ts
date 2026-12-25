@@ -8,6 +8,7 @@ import {
 	getRunScriptCommand,
 	type SupportedPackageManager,
 } from "../../utils/package-manager-commands";
+import { shellPath } from "../../utils/project-values";
 import type { WrittenFile } from "../../utils/write-file";
 
 /** How the target platform builds and starts the project. */
@@ -87,7 +88,7 @@ export function getPlatformCommands({
 	}
 	return {
 		build,
-		start: `node ${detectEntryPoint(cwd)}`,
+		start: `node ${shellPath(detectEntryPoint(cwd))}`,
 		startFrom: "the compiled entry point",
 		problem: scripts.build
 			? undefined

@@ -23,6 +23,7 @@ export interface FieldError {
  * Take what a schema gave for one part of a handler's input: put its output
  * in the part's place, or add to the errors. At once when the schema is synchronous (zod is), so
  * the common case adds no promise to the request; `pending` gets the rest.
+ * An answer lists 100 errors: one more is collected, to know there are more.
  */
 export function take(
   result: StandardResult<unknown> | Promise<StandardResult<unknown>>,
@@ -43,6 +44,7 @@ export function take(
   else if (!result.issues) input[part] = result.value;
   else
     for (const issue of result.issues) {
+      if (errors[100]) return;
       const { code, keys } = issue as StandardIssue & {
         code?: unknown;
         keys?: unknown;
@@ -54,10 +56,12 @@ export function take(
       // each key its own error, as v4's adapter does since #1046.
       const found =
         code === "unrecognized_keys" && Array.isArray(keys)
-          ? keys.map((key) => [
-              [...path, String(key)].join("."),
-              `Unrecognized key: "${String(key)}"`,
-            ])
+          ? keys
+              .slice(0, 101)
+              .map((key) => [
+                [...path, String(key)].join("."),
+                `Unrecognized key: "${String(key)}"`,
+              ])
           : [[path.join("."), issue.message]];
       for (const [field, message] of found)
         errors.push({
@@ -71,7 +75,7 @@ export function take(
 
 /**
  * The 400 a failed check answers. Its summary line is worded as v4's
- * validation errors word it.
+ * validation errors word it, up to the errors it lists.
  */
 export function validationResponse(
   errors: ReadonlyArray<FieldError>,
@@ -83,15 +87,17 @@ export function validationResponse(
     "validation-failed",
     "Validation Failed",
     400,
-    `${errors.length} validation error${errors.length === 1 ? "" : "s"} in ${
-      count === 1
-        ? `field "${fields[0]}"`
-        : count <= 3
-          ? `fields: ${fields.join(", ")}`
-          : `${count} fields`
-    }`,
+    errors[100]
+      ? "More than 100 validation errors"
+      : `${errors.length} validation error${errors.length === 1 ? "" : "s"} in ${
+          count === 1
+            ? `field "${fields[0]}"`
+            : count <= 3
+              ? `fields: ${fields.join(", ")}`
+              : `${count} fields`
+        }`,
     instance,
     "EXP3003",
-    errors,
+    errors.slice(0, 100),
   );
 }

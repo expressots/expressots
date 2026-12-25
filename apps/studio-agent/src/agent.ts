@@ -46,10 +46,10 @@ import {
   type AccessPolicy,
   extractHandshakeToken,
   isOriginAllowed,
-  isRequestAllowed,
   isTokenAccepted,
   resolveAccessPolicy,
 } from "./access/access-policy.js";
+import { guardServer } from "./access/request-gate.js";
 import {
   redactCookies,
   redactHeaders,
@@ -1427,8 +1427,8 @@ export class StudioAgent {
       );
     });
 
-    // Who may connect is decided in `access/access-policy.ts`: the origin
-    // gate here (every handshake and upgrade), the token gate just below.
+    // Who is answered is decided in `access/access-policy.ts`: by name and
+    // origin in `guardServer()` for every request, by token just below.
     this.io = new SocketIOServer(this.httpServer, {
       cors: {
         origin: (origin, callback) => {
@@ -1439,11 +1439,11 @@ export class StudioAgent {
         },
         methods: ["GET", "POST"],
       },
-      allowRequest: (req, callback) => {
-        const allowed = isRequestAllowed(req.headers, this.access);
-        callback(allowed ? null : "Origin not allowed", allowed);
-      },
+      // Studio brings its own client.
+      serveClient: false,
     });
+    // After Socket.IO, so that its listeners are behind the guard too.
+    guardServer(this.httpServer, this.access);
 
     this.io.use((socket, next) => {
       if (
@@ -2077,9 +2077,10 @@ export class StudioAgent {
    * subject to the browser's same-origin / CORS rules — the request the
    * user composes is the request the app's handlers receive.
    *
-   * Two safeguards keep this from becoming an open proxy / SSRF vector:
+   * Two rules:
    *   1. Targets are restricted to loopback hosts (the app the agent is
-   *      embedded in runs on localhost during development).
+   *      embedded in runs on localhost during development). A redirect is
+   *      an answer like any other, and is not followed.
    *   2. The `Origin` / `Referer` headers are stripped so the app's own
    *      `cors` middleware treats this as a same-origin/server call and
    *      doesn't reject it.
@@ -2133,6 +2134,7 @@ export class StudioAgent {
           body: hasBody
             ? ((params.body as string | null) ?? undefined)
             : undefined,
+          redirect: "manual",
           signal: controller.signal,
         }),
       );
@@ -2157,8 +2159,7 @@ export class StudioAgent {
    * Resolve an API Client target URL and enforce the loopback-only
    * guardrail. Relative paths (e.g. `/users`) are resolved against the
    * app's own port. Returns `null` for anything that isn't an http(s)
-   * loopback target so the agent can't be coerced into proxying to
-   * arbitrary hosts.
+   * loopback target.
    */
   private resolveProxyTarget(rawUrl: unknown): string | null {
     if (!rawUrl || typeof rawUrl !== "string") return null;
