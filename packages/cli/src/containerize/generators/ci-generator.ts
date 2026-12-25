@@ -3,8 +3,10 @@ import { stdout } from "process";
 import { DEFAULT_NODE } from "../analyzers/node-version";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import {
+	getAuditCommand,
 	getCiInstallCommand,
 	getRunScriptCommand,
+	isYarnBerry,
 } from "../../utils/package-manager-commands";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
 import { action } from "../../cicd/actions";
@@ -595,7 +597,7 @@ dependency-scanning:
   stage: security
   script:
     - ${ciInstall(packageManager)}
-    - ${packageManager} audit --audit-level=moderate
+    - ${getAuditCommand(packageManager, "moderate")}
   # ${INFORMATIVE}
   allow_failure: true
   rules:
@@ -836,7 +838,7 @@ ${
 		? `        stage('Security Scan') {
             steps {
                 // ${INFORMATIVE}
-                sh '${packageManager} audit --audit-level=moderate || true'
+                sh '${getAuditCommand(packageManager, "moderate")} || true'
             }
         }
         
@@ -1064,7 +1066,7 @@ ${testSteps.azure(checks.tests)}${
             displayName: 'Install dependencies'
           
           # ${INFORMATIVE}
-          - script: ${azurePackageManager} audit --audit-level=high || true
+          - script: ${getAuditCommand(azurePackageManager, "high")} || true
             displayName: 'npm audit'
 `;
 	}
@@ -1157,10 +1159,12 @@ function scansSecurity(options: GeneratorOptions): boolean {
 
 /**
  * The step that installs the packages on CircleCI. Its orb knows npm and Yarn
- * alone: another name stops the pipeline before its first job.
+ * alone: another name stops the pipeline before its first job. It has other
+ * options for Yarn Berry, and enables no Corepack.
  */
 function circleCiInstall(packageManager: string): string {
-	return packageManager === "npm" || packageManager === "yarn"
+	return packageManager === "npm" ||
+		(packageManager === "yarn" && !isYarnBerry())
 		? `      - node/install-packages:
           pkg-manager: ${packageManager}
 `

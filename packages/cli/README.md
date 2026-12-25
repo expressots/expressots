@@ -238,6 +238,11 @@ pipeline. After a change of its scripts, run the command again with `--force`.
   when there is none, or when `.gitignore` lists it.
 - A project with pnpm gets the version that `packageManager` in `package.json` names, or
   one that reads its lockfile.
+- A project with Yarn 2 or later names it in `packageManager`, for Corepack, or has it in
+  the repository, as `yarnPath` in `.yarnrc.yml`. The image needs
+  `nodeLinker: node-modules` in that file.
+- CircleCI deploys to Kubernetes with `KUBE_CONFIG`, an environment variable of the
+  project: the kubeconfig in base64.
 - On every platform, a critical weakness in the image that the run pushed stops the
   pipeline before a deployment, when a newer version fixes it. The others are listed.
 - The deployment takes the image that the run pushed. Railway, Fly.io, Render and Amazon
