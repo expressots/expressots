@@ -58,6 +58,7 @@ import {
   redactTypedBody,
   redactUrl,
 } from "./access/redaction.js";
+import { isUtf8 } from "node:buffer";
 import * as fs from "node:fs";
 import type { FSWatcher } from "node:fs";
 import * as path from "node:path";
@@ -232,6 +233,9 @@ export class StudioAgent {
   private learnsPort = false;
   private srcWatcher: FSWatcher | null = null;
   private rescanTimer: NodeJS.Timeout | null = null;
+  /** The scan that runs, and the one that starts when it has ended. */
+  private scanning: Promise<boolean> | null = null;
+  private nextScan: Promise<boolean> | null = null;
   /**
    * Periodic metrics-broadcast timer. Captured so `stop()` can clear it
    * cleanly; `.unref()`'d so it never keeps the Node event loop alive in
@@ -684,6 +688,20 @@ export class StudioAgent {
   private async release(): Promise<void> {
     this.released = true;
 
+    // First, so that no scan starts while the rest shuts down.
+    if (this.rescanTimer) {
+      clearTimeout(this.rescanTimer);
+      this.rescanTimer = null;
+    }
+    if (this.srcWatcher) {
+      try {
+        this.srcWatcher.close();
+      } catch {
+        // best-effort
+      }
+      this.srcWatcher = null;
+    }
+
     await this.shutdownWebSocketServer();
 
     try {
@@ -726,19 +744,6 @@ export class StudioAgent {
     if (this.metricsTimer) {
       clearInterval(this.metricsTimer);
       this.metricsTimer = null;
-    }
-
-    if (this.rescanTimer) {
-      clearTimeout(this.rescanTimer);
-      this.rescanTimer = null;
-    }
-    if (this.srcWatcher) {
-      try {
-        this.srcWatcher.close();
-      } catch {
-        // best-effort
-      }
-      this.srcWatcher = null;
     }
   }
 
@@ -802,9 +807,35 @@ export class StudioAgent {
    * provided) adds runtime-only routes the static scan cannot see.
    * Errors are logged and never thrown; the previous route list is kept.
    *
+   * Only one scan runs at a time. All calls that come in while it runs share
+   * one more scan after it, which reads the files as they are then.
+   *
    * @returns Resolves when the scan and broadcast are complete.
    */
   async scanRoutes(): Promise<void> {
+    await this.rescan();
+  }
+
+  /** {@link scanRoutes}, which also tells whether the scan worked. */
+  private rescan(): Promise<boolean> {
+    if (this.nextScan) return this.nextScan;
+    if (!this.scanning) {
+      this.scanning = this.scanProject().finally(() => {
+        this.scanning = null;
+      });
+      return this.scanning;
+    }
+    const next = (): Promise<boolean> | boolean => {
+      this.nextScan = null;
+      // Once the agent has stopped, no client waits any more.
+      return this.released || this.rescan();
+    };
+    this.nextScan = this.scanning.then(next, next);
+    return this.nextScan;
+  }
+
+  /** @returns `false` when the scan failed, which is logged here. */
+  private async scanProject(): Promise<boolean> {
     try {
       this.appStructure = await this.scanner.scan();
       this.routes = this.scanner.getRoutes();
@@ -913,6 +944,7 @@ export class StudioAgent {
       if (this.appStructure) {
         this.broadcast("structure", this.appStructure);
       }
+      return true;
     } catch (error) {
       // `console.error('Failed to scan routes:', error)` prints `{}` for any
       // thrown value that isn't a `Error` instance (because plain objects
@@ -928,6 +960,7 @@ export class StudioAgent {
       if (err?.stack && process.env.EXPRESSOTS_STUDIO_DEBUG === "true") {
         console.error(err.stack);
       }
+      return false;
     }
   }
 
@@ -1543,7 +1576,17 @@ export class StudioAgent {
       on("api_request", (params) => this.proxyApiRequest(params, socket));
 
       on("rescan", async () => {
-        await this.scanRoutes();
+        if (await this.rescan()) return;
+        socket.emit("message", {
+          type: "error",
+          timestamp: Date.now(),
+          data: {
+            event: "rescan",
+            success: false,
+            error:
+              "The scan of the project failed, so the routes are those of the last scan. The log of the application says why.",
+          },
+        });
       });
 
       on("get_openapi", (params: { apiVersion?: string | number }) => {
@@ -2717,23 +2760,22 @@ export class StudioAgent {
       // Capture response
       const originalEnd = res.end.bind(res);
       const originalWrite = res.write;
-      let responseBody: string | undefined;
+      let responseBody: string | LeftOut | undefined;
       let inPieces = false;
 
       res.write = function (this: MiddlewareResponse, ...args: unknown[]) {
+        const written = originalWrite.apply(this, args);
+        // One that throws has sent nothing: an answer may follow whole.
         inPieces = true;
-        return originalWrite.apply(this, args);
+        return written;
       };
 
       res.end = ((chunk?: unknown, ...args: unknown[]) => {
-        if (chunk !== undefined && chunk !== null) {
-          responseBody =
-            typeof chunk === "string"
-              ? chunk
-              : Buffer.isBuffer(chunk)
-                ? chunk.toString()
-                : String(chunk);
-        }
+        // Asked before the original runs: that of HTTP/2 calls `write()`.
+        // A second `end()` sends nothing.
+        responseBody ??= inPieces
+          ? LEFT_OUT.stream
+          : textOfChunk(chunk, args[0]);
         return originalEnd(chunk, ...args);
       }) as MiddlewareResponse["end"];
 
@@ -2746,13 +2788,6 @@ export class StudioAgent {
         const duration = Date.now() - startTime;
 
         try {
-          let parsedBody: unknown;
-          try {
-            parsedBody = responseBody ? JSON.parse(responseBody) : undefined;
-          } catch {
-            parsedBody = responseBody;
-          }
-
           // This middleware runs ahead of the application's body parser,
           // so `req.body` was not set when the request was recorded. By
           // now the chain has run; store the parsed body if there is one.
@@ -2778,6 +2813,8 @@ export class StudioAgent {
           }
 
           const responseHeaders = res.getHeaders() as Record<string, string>;
+          // HEAD is answered without a body, whatever the handler wrote.
+          const body = req.method === "HEAD" ? undefined : responseBody;
           this.finishExchange({
             recorded: recordedRequest,
             method: req.method,
@@ -2785,12 +2822,12 @@ export class StudioAgent {
             status: res.statusCode,
             statusText: res.statusMessage || "",
             headers: responseHeaders,
-            body: parsedBody,
+            body: typeof body === "string" ? parsedText(body) : undefined,
             bodyLeftOut:
-              inPieces && responseBody === undefined && req.method !== "HEAD"
+              body instanceof LeftOut
                 ? responseHeaders["content-encoding"]
                   ? "packed"
-                  : "stream"
+                  : body.reason
                 : undefined,
             duration,
             traceId,
@@ -2905,6 +2942,33 @@ const LEFT_OUT = {
   stream: new LeftOut("stream"),
   failed: new LeftOut("failed"),
 };
+
+/**
+ * The text of a body that Node's `res.end(chunk, encoding)` sends whole. Bytes
+ * that are no UTF-8 are left out: decoded as text they would be other bytes.
+ */
+function textOfChunk(
+  chunk: unknown,
+  encoding: unknown,
+): string | LeftOut | undefined {
+  if (typeof chunk === "string") {
+    // `end("aGk=", "base64")` sends "hi".
+    if (
+      typeof encoding !== "string" ||
+      /^utf-?8$/i.test(encoding) ||
+      !Buffer.isEncoding(encoding)
+    ) {
+      return chunk;
+    }
+    chunk = Buffer.from(chunk, encoding);
+  }
+  // `end()` and `end(callback)` send nothing.
+  if (!(chunk instanceof Uint8Array)) return undefined;
+  if (!isUtf8(chunk)) return LEFT_OUT.type;
+  return Buffer.isBuffer(chunk)
+    ? chunk.toString()
+    : Buffer.from(chunk).toString();
+}
 
 /** Whether the headers of a request say that a body comes with it. */
 function sentBody(headers: Record<string, unknown>): boolean {

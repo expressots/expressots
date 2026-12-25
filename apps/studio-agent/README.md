@@ -204,6 +204,9 @@ it only accepts local connections by default.
   body parser. A body that is not recorded leaves its reason, which Studio shows
   in its place: a raw buffer, a body no parser read, a stream, and in
   `wrapFetch()` a type that is not text, a packed body or one over 1 MiB.
+- **Response bodies.** On Express, what `res.json()`, `res.send()` or `res.end()`
+  sends whole is recorded. A response written in pieces (`res.write()`, a pipe,
+  `res.sendFile()`) and bytes that are not UTF-8 text leave their reason instead.
 - **Replays.** A replay sends the recorded request to the application again,
   once, and waits 30 seconds for the answer. A redirect is shown, not followed.
   - It goes to the port the application listens on, with the recorded `Host`, so
@@ -296,6 +299,10 @@ The agent emits real-time events to connected clients:
 | `metrics`   | Updated metrics       |
 | `structure` | Application structure |
 | `error`     | A message that failed |
+
+A client asks for a new scan with `rescan`. One scan runs at a time: messages that
+arrive while it runs share one more scan after it, which reads the newest files.
+When a scan fails, every client that waits for it gets `error`.
 
 ## License
 
