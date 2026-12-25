@@ -168,7 +168,6 @@ export const frameworkErrorCodes = {
     title: "Option is not valid",
     summary:
       "A function or a route was given an option it does not have, or a value it cannot use. The message names both. It stops the start, or answers 500 when it happens during a request.",
-    preview: true,
   },
   EXP4007: {
     title: "Not possible on a v5 test application",
