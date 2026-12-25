@@ -39,7 +39,7 @@ export function providerRecord(input: ProviderInput): ProviderRecord {
   const token = input.provide;
   return Object.freeze(
     "useValue" in input
-      ? { token, useValue: input.useValue }
+      ? { token, useValue: input.useValue, scope: "application" }
       : "useClass" in input
         ? {
             token,

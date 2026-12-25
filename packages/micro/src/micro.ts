@@ -336,9 +336,6 @@ function fieldsOf<T>(source: {
   return fields;
 }
 
-/** Default of {@link MicroOptions.maxBodySize}: 1 MiB, as the Cloudflare adapter has. */
-const DEFAULT_MAX_BODY_SIZE = 1024 * 1024;
-
 function tooLarge(limit: number): HttpError {
   return new HttpError(413, `The request body is larger than ${limit} bytes.`, {
     details: { limit },
@@ -473,11 +470,11 @@ async function readBody(
  * @public API
  */
 export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv> {
-  const prefix = joinPath(options.globalPrefix ?? "", "");
   const { environment } = options;
   const production = environmentOf(environment) === "production";
 
-  const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
+  // 1 MiB, as the Cloudflare adapter has.
+  const maxBodySize = options.maxBodySize ?? 1024 * 1024;
   checkLimit(maxBodySize, 0, "createApp() or micro()");
 
   /**
@@ -532,7 +529,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       if (typeof handler !== "function") {
         throw new TypeError(`Route ${method} ${path} has no handler.`);
       }
-      const compiled = compilePath(joinPath(prefix, path));
+      const compiled = compilePath(joinPath(options.globalPrefix ?? "", path));
       index.addRoute(
         stack.push({ method, compiled, middleware: handlers as Array<Middleware<TEnv>>, handler }) -
           1,
@@ -541,20 +538,6 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       );
       return app;
     };
-
-  const notFound = (method: string, pathname: string): Response => {
-    const suggestions = production ? [] : suggestRoutes(app.routes(), method, pathname);
-    return problemResponse({
-      type: errorTypeUri("not-found"),
-      title: "Route Not Found",
-      status: 404,
-      detail: `Route '${method} ${pathname}' does not exist`,
-      instance: pathname,
-      errorCode: "EXP2003",
-      timestamp: new Date().toISOString(),
-      suggestions: suggestions[0] && suggestions,
-    });
-  };
 
   /** An OPTIONS request no route answers: the methods its path has, as Express answers it. */
   const allowed = (pathname: string): Response | "" => {
@@ -685,19 +668,30 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
           ? answerTo(layer.handler(request, ctx), hooks)
           : chain(layer.middleware, 0, () => answerTo(layer.handler(request, ctx), hooks));
       }
-      return (
+      const answer =
         (method === "OPTIONS" && allowed(pathname)) ||
-        (request as Partial<AdapterRequest>)[UNMATCHED]?.() ||
-        notFound(method, pathname)
-      );
+        (request as Partial<AdapterRequest>)[UNMATCHED]?.();
+      if (answer) return answer;
+      const suggestions = production ? [] : suggestRoutes(app.routes(), method, pathname);
+      return problemResponse({
+        type: errorTypeUri("not-found"),
+        title: "Route Not Found",
+        status: 404,
+        detail: `Route '${method} ${pathname}' does not exist`,
+        instance: pathname,
+        errorCode: "EXP2003",
+        timestamp: new Date().toISOString(),
+        suggestions: suggestions[0] && suggestions,
+      });
     };
 
-    const failed = (error: unknown): Promise<Response> => answerError(error, request, ctx, hooks);
     try {
       const answer = dispatch(0);
-      return isPending(answer) ? answer.catch(failed) : answer;
+      return isPending(answer)
+        ? answer.catch((error) => answerError(error, request, ctx, hooks))
+        : answer;
     } catch (error) {
-      return failed(error);
+      return answerError(error, request, ctx, hooks);
     }
   };
   const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
