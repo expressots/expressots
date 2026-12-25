@@ -7,6 +7,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { log, requestFields } from "../log.js";
+import { adopt } from "../micro.js";
 
 /**
  * A Node request listener, such as an Express application, that answers
@@ -103,7 +104,7 @@ export function handOver(
     try {
       // An async listener returns a promise, whatever its type says.
       const result: unknown = fallback(req, res);
-      if (result) Promise.resolve(result).catch(failed);
+      if (result) adopt(result).catch(failed);
     } catch (error) {
       failed(error);
     }
