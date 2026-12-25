@@ -263,6 +263,24 @@ describe("micro requests", () => {
     expect(await small.json()).toEqual({ body: "short" });
   });
 
+  it("answers a promise that has its own then", async () => {
+    const own = <T>(promise: Promise<T>): Promise<T> =>
+      Object.assign(promise, {
+        then(resolve: (value: T) => void, reject: (error: unknown) => void) {
+          void Promise.prototype.then.call(promise, resolve as never, reject);
+        },
+      });
+    const app = micro()
+      .get("/gives", () => own(Promise.resolve({ ok: true })))
+      .get("/fails", () => own(Promise.reject(new HttpError(409, "Taken"))));
+    const gives = await call(app, "/gives");
+    expect(gives.status).toBe(200);
+    expect(await gives.json()).toEqual({ ok: true });
+    const fails = await call(app, "/fails");
+    expect(fails.status).toBe(409);
+    expect(await fails.json()).toMatchObject({ status: 409, detail: "Taken" });
+  });
+
   it("joins a body that arrives in chunks of any size, in their order", async () => {
     const app = micro().post("/echo", (request, ctx) => ctx.body());
     const chunks = ["one ", "", "two and ", "3"];

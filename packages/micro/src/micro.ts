@@ -275,14 +275,24 @@ export const heldPromise = <T>(promise: Promise<T>): Promise<T> => {
   return promise;
 };
 
+// `await`: it takes a promise with its own `then` like any other.
+const afterAwait = async (
+  value: unknown,
+  hooks?: AdapterRequest,
+  status?: number,
+): Promise<Response> => toResponse(await value, hooks, status);
+
 /**
  * The response to what a handler returned, with no promise where the value is
- * there already.
+ * there already. `status` as {@link toResponse} takes it.
+ * @internal
  */
-const answerTo = (value: unknown, hooks?: AdapterRequest): Response | Promise<Response> =>
-  isPending(value)
-    ? Promise.resolve(value).then((settled) => toResponse(settled, hooks))
-    : toResponse(value, hooks);
+export const answerTo = (
+  value: unknown,
+  hooks?: AdapterRequest,
+  status?: number,
+): Response | Promise<Response> =>
+  isPending(value) ? afterAwait(value, hooks, status) : toResponse(value, hooks, status);
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
 function fieldsOf<T>(source: {

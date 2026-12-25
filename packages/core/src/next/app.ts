@@ -10,6 +10,7 @@
 
 import {
   adapterHooks,
+  answerTo,
   checkLimit,
   DIRECT,
   ENVIRONMENT,
@@ -20,7 +21,6 @@ import {
   log,
   micro,
   PROBLEM_JSON,
-  toResponse,
   type FetchHandler,
   type Middleware,
   type RouteContext,
@@ -613,6 +613,16 @@ export function createApp<Env = unknown>(
       listener.deps ? container.get(listener.deps.token) : undefined,
     );
   listenerList.sort((a, b) => a.priority - b.priority);
+  // Deferred listeners outlive the response: on Workers through waitUntil.
+  const withListeners = async (
+    answer: unknown,
+    ctx: RouteContext<Env>,
+  ): Promise<unknown> => {
+    const result = await answer;
+    if (emitter.pending.size > 0)
+      ctx.waitUntil(Promise.allSettled(emitter.pending));
+    return result;
+  };
 
   /** A guard or interceptor as listed, or the instance of its class. */
   const made = <T>(input: T | Class<T>): T =>
@@ -784,11 +794,7 @@ export function createApp<Env = unknown>(
         }
         return status === undefined
           ? result
-          : isPending(result)
-            ? Promise.resolve(result).then((value) =>
-                toResponse(value, adapterHooks(input.request), status),
-              )
-            : toResponse(result, adapterHooks(input.request), status);
+          : answerTo(result, adapterHooks(input.request), status);
       };
       const readsBody = body !== undefined || route.method !== "GET";
       const checked = (ctx: RouteContext<Env>, input: RouteInput): unknown => {
@@ -904,13 +910,7 @@ export function createApp<Env = unknown>(
                 input,
                 authenticator!.authenticate(request, ctx.env),
               );
-        if (listenerList.length === 0) return answer;
-        // Deferred listeners outlive the response: on Workers through waitUntil.
-        return Promise.resolve(answer).then((result) => {
-          if (emitter.pending.size > 0)
-            ctx.waitUntil(Promise.allSettled(emitter.pending));
-          return result;
-        });
+        return listenerList.length === 0 ? answer : withListeners(answer, ctx);
       };
       (
         router[route.method.toLowerCase() as "get"] as (
