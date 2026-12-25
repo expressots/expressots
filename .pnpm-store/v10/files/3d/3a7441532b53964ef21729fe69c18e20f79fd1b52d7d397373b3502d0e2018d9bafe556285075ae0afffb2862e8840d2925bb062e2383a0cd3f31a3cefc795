@@ -1,0 +1,19 @@
+/* eslint-disable @typescript-eslint/no-namespace */
+/**
+ * The Environment namespace contains all the types and interfaces related to environment configuration.
+ * @namespace Environment
+ * @public API
+ */
+export var Env;
+(function (Env) {
+    /**
+     * Enum representing possible server environments.
+     * @public API
+     */
+    let ServerEnvironment;
+    (function (ServerEnvironment) {
+        ServerEnvironment["Development"] = "development";
+        ServerEnvironment["Production"] = "production";
+        ServerEnvironment["Remote"] = "remote";
+    })(ServerEnvironment = Env.ServerEnvironment || (Env.ServerEnvironment = {}));
+})(Env || (Env = {}));

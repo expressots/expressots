@@ -1,0 +1,26 @@
+import type { GuardResult } from "../guard.interface.js";
+import type { IGuardCache } from "./guard-cache.interface.js";
+/**
+ * Implementation of guard result caching
+ * Caches results per scope (request, tenant, etc.)
+ * Note: This is bound manually in setupAuthorization() to allow user overrides
+ */
+export declare class GuardCache implements IGuardCache {
+    private cache;
+    /**
+     * Get cached guard result
+     */
+    get(scope: string, key: string): GuardResult | null;
+    /**
+     * Set cached guard result
+     */
+    set(scope: string, key: string, result: GuardResult): void;
+    /**
+     * Clear all cached results for a scope
+     */
+    clearScope(scope: string): void;
+    /**
+     * Clear all cached results
+     */
+    clear(): void;
+}

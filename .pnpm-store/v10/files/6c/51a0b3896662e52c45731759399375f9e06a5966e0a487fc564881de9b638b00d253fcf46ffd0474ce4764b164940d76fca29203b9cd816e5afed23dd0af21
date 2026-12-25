@@ -1,0 +1,60 @@
+"use strict";
+/**
+ * Schema → JSON Schema extraction helper.
+ *
+ * Bridges the validation layer to OpenAPI generation: given any schema an
+ * adapter understands (Zod today; class-validator / Yup once they
+ * implement `extractSchema`), return a JSON Schema representation.
+ *
+ * Used by tooling (e.g. the CLI's `openapi emit`) to produce precise
+ * request/response schemas rather than shapes inferred from samples.
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.schemaToJsonSchema = schemaToJsonSchema;
+const zod_adapter_js_1 = require("./adapters/zod.adapter.js");
+const class_validator_adapter_js_1 = require("./adapters/class-validator.adapter.js");
+const yup_adapter_js_1 = require("./adapters/yup.adapter.js");
+/**
+ * Default adapter pool, ordered by priority (descending). Adapters that
+ * don't implement `extractSchema` are simply skipped.
+ */
+function defaultAdapters() {
+    return [
+        new class_validator_adapter_js_1.ClassValidatorAdapter(),
+        new zod_adapter_js_1.ZodValidatorAdapter(),
+        new yup_adapter_js_1.YupValidatorAdapter(),
+    ].sort((a, b) => b.priority - a.priority);
+}
+/**
+ * Convert a validation schema to JSON Schema using the first adapter that
+ * both recognizes the schema and supports extraction.
+ *
+ * @param schema - A Zod schema, class-validator DTO class, Yup schema, etc.
+ * @param adapters - Optional custom adapter pool (defaults to the built-ins).
+ * @returns The JSON Schema, or `null` when no adapter can extract one.
+ */
+function schemaToJsonSchema(schema, adapters) {
+    const pool = adapters
+        ? [...adapters].sort((a, b) => b.priority - a.priority)
+        : defaultAdapters();
+    for (const adapter of pool) {
+        if (typeof adapter.extractSchema !== "function")
+            continue;
+        let handles = false;
+        try {
+            handles = adapter.canHandle(schema);
+        }
+        catch {
+            handles = false;
+        }
+        if (!handles)
+            continue;
+        try {
+            return adapter.extractSchema(schema);
+        }
+        catch {
+            // Adapter recognized the schema but failed to extract — try the next.
+        }
+    }
+    return null;
+}

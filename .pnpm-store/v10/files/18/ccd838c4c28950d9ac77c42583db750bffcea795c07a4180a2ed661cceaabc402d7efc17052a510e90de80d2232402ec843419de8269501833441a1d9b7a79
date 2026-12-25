@@ -1,0 +1,103 @@
+/**
+ * ExpressoTS v4 Middleware Registry
+ *
+ * Singleton registry for named middleware that can be used in routes.
+ *
+ * @module middleware-registry
+ * @public API
+ */
+import type { RequestHandler } from "express";
+import type { RegisteredMiddleware } from "./middleware-config.js";
+/**
+ * ExpressoMiddleware interface for class-based middleware.
+ */
+interface IExpressoMiddleware {
+    use: RequestHandler;
+}
+/**
+ * Middleware entry type (can be handler, array, or class).
+ */
+export type MiddlewareEntry = RequestHandler | Array<RequestHandler> | IExpressoMiddleware;
+/**
+ * Middleware Registry for named middleware.
+ *
+ * Allows registering middleware by name in app.ts and using them
+ * in controllers via the use() utility function.
+ *
+ * @example
+ * ```typescript
+ * // In app.ts
+ * this.Middleware.register('auth', verifyJwtMiddleware);
+ *
+ * // In controller
+ * @httpGet('/', ...use('auth'))
+ * async getUsers() { }
+ * ```
+ *
+ * @public API
+ */
+export declare class MiddlewareRegistry {
+    private registry;
+    /**
+     * Register a named middleware.
+     *
+     * @param name - Unique name for the middleware
+     * @param handler - Express handler, array of handlers, or ExpressoMiddleware class
+     */
+    register(name: string, handler: MiddlewareEntry): void;
+    /**
+     * Get a registered middleware by name.
+     *
+     * @param name - Middleware name
+     * @returns The middleware handler(s) or undefined
+     */
+    get(name: string): RequestHandler | Array<RequestHandler> | undefined;
+    /**
+     * Check if a middleware is registered.
+     *
+     * @param name - Middleware name
+     * @returns True if registered
+     */
+    has(name: string): boolean;
+    /**
+     * Get all registered middleware names.
+     *
+     * @returns Array of registered names
+     */
+    getRegisteredNames(): Array<string>;
+    /**
+     * Get all registered middleware entries.
+     *
+     * @returns Array of registered middleware
+     */
+    getAll(): Array<RegisteredMiddleware>;
+    /**
+     * Unregister a middleware by name.
+     *
+     * @param name - Middleware name
+     * @returns True if removed
+     */
+    unregister(name: string): boolean;
+    /**
+     * Clear all registered middleware.
+     */
+    clear(): void;
+    /**
+     * Normalize different handler types to RequestHandler or Array<RequestHandler>.
+     */
+    private normalizeHandler;
+}
+/**
+ * Get the singleton middleware registry instance.
+ *
+ * @returns The global middleware registry
+ * @public API
+ */
+export declare function getMiddlewareRegistry(): MiddlewareRegistry;
+/**
+ * Reset the middleware registry (for testing).
+ *
+ * @internal
+ */
+export declare function resetMiddlewareRegistry(): void;
+export {};

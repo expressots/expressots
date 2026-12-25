@@ -1,0 +1,10 @@
+"use strict";
+/**
+ * Adapter Module Exports
+ * @module db-in-memory/adapter
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.InMemoryDatabase = exports.InMemoryAdapter = void 0;
+var in_memory_adapter_js_1 = require("./in-memory.adapter.js");
+Object.defineProperty(exports, "InMemoryAdapter", { enumerable: true, get: function () { return in_memory_adapter_js_1.InMemoryAdapter; } });
+Object.defineProperty(exports, "InMemoryDatabase", { enumerable: true, get: function () { return in_memory_adapter_js_1.InMemoryDatabase; } });

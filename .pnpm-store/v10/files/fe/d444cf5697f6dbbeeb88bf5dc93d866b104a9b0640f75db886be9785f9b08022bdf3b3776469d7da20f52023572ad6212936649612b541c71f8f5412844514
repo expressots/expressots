@@ -1,0 +1,18 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const inversify_js_1 = require("../../inversify.js");
+const provide_js_1 = __importDefault(require("../decorator/provide.js"));
+function autoProvide(container, ...modules) {
+    modules.forEach((module) => {
+        Object.keys(module).forEach((key) => {
+            const entity = module[key];
+            const decorator = (0, provide_js_1.default)(entity);
+            (0, inversify_js_1.decorate)(decorator, entity);
+        });
+    });
+}
+exports.default = autoProvide;

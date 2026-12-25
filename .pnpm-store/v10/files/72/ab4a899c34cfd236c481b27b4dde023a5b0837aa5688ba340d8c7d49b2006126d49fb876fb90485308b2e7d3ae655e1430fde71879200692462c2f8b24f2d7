@@ -1,0 +1,339 @@
+"use strict";
+/**
+ * Smart Mocking System
+ *
+ * @module testing
+ *
+ * Provides intelligent mocking with auto-discovery of dependencies
+ * and TypeScript auto-completion for all mock methods.
+ *
+ * @example
+ * ```typescript
+ * const { service, mocks } = mockProvider(UserService, {
+ *   mocks: {
+ *     UserRepository: {
+ *       findById: jest.fn().mockResolvedValue(mockUser)
+ *     }
+ *   }
+ * });
+ *
+ * await service.getUser("123");
+ * expect(mocks.UserRepository.findById).toHaveBeenCalledWith("123");
+ * ```
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.mockProvider = mockProvider;
+exports.createMock = createMock;
+exports.createMockObject = createMockObject;
+exports.spyOn = spyOn;
+const inversify_js_1 = require("../di/inversify.js");
+/**
+ * Detect the current test framework.
+ */
+function detectTestFramework() {
+    // Check for Jest
+    if (typeof jest !== "undefined" && typeof jest.fn === "function") {
+        return "jest";
+    }
+    const globalWithVi = globalThis;
+    if (typeof globalWithVi.vi !== "undefined" &&
+        typeof globalWithVi.vi.fn === "function") {
+        return "vitest";
+    }
+    return "unknown";
+}
+/**
+ * Create a mock function compatible with Jest/Vitest.
+ */
+function createMockFunction(framework) {
+    if (framework === "jest" && typeof jest !== "undefined") {
+        return jest.fn();
+    }
+    const globalWithVi = globalThis;
+    if (framework === "vitest" && typeof globalWithVi.vi !== "undefined") {
+        return globalWithVi.vi.fn();
+    }
+    // Fallback: Create a basic mock function
+    const calls = [];
+    const results = [];
+    let returnValue;
+    let resolvedValue;
+    let rejectedValue;
+    let implementation;
+    const mockFn = ((...args) => {
+        calls.push(args);
+        if (implementation) {
+            try {
+                const result = implementation(...args);
+                results.push({ type: "return", value: result });
+                return result;
+            }
+            catch (error) {
+                results.push({ type: "throw", value: error });
+                throw error;
+            }
+        }
+        if (rejectedValue !== undefined) {
+            results.push({ type: "throw", value: rejectedValue });
+            return Promise.reject(rejectedValue);
+        }
+        if (resolvedValue !== undefined) {
+            results.push({ type: "return", value: resolvedValue });
+            return Promise.resolve(resolvedValue);
+        }
+        results.push({ type: "return", value: returnValue });
+        return returnValue;
+    });
+    mockFn.mockReturnValue = (value) => {
+        returnValue = value;
+        return mockFn;
+    };
+    mockFn.mockResolvedValue = (value) => {
+        resolvedValue = value;
+        return mockFn;
+    };
+    mockFn.mockRejectedValue = (error) => {
+        rejectedValue = error;
+        return mockFn;
+    };
+    mockFn.mockImplementation = (fn) => {
+        implementation = fn;
+        return mockFn;
+    };
+    mockFn.mockClear = () => {
+        calls.length = 0;
+        results.length = 0;
+    };
+    mockFn.mockReset = () => {
+        mockFn.mockClear();
+        returnValue = undefined;
+        resolvedValue = undefined;
+        rejectedValue = undefined;
+        implementation = undefined;
+    };
+    mockFn.mock = { calls, results };
+    return mockFn;
+}
+/**
+ * Create a mock object for a class, auto-mocking all methods.
+ */
+function createAutoMock(classRef, framework) {
+    const mock = {};
+    // Get all method names from the prototype
+    const prototype = classRef.prototype;
+    const propertyNames = Object.getOwnPropertyNames(prototype);
+    for (const name of propertyNames) {
+        if (name === "constructor")
+            continue;
+        const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
+        if (descriptor && typeof descriptor.value === "function") {
+            mock[name] = createMockFunction(framework);
+        }
+    }
+    return mock;
+}
+/**
+ * Extract dependency types from a class using reflection.
+ * This uses the Inversify metadata to get constructor parameter types.
+ */
+function extractDependencies(classRef) {
+    const dependencies = [];
+    // Try to get parameter types from reflect-metadata
+    const paramTypes = Reflect.getMetadata("design:paramtypes", classRef);
+    if (paramTypes && Array.isArray(paramTypes)) {
+        for (const type of paramTypes) {
+            if (type && typeof type === "function") {
+                dependencies.push(type);
+            }
+        }
+    }
+    return dependencies;
+}
+/**
+ * Mock a provider with smart dependency discovery and auto-completion.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept testing
+ *
+ * This function provides:
+ * - Auto-discovery of dependencies
+ * - TypeScript auto-completion for mock methods
+ * - Automatic mock creation for unspecified dependencies
+ * - Easy mock verification
+ *
+ * @param serviceClass - The service class to mock
+ * @param options - Mock options including dependency mocks
+ * @returns Mock result with service, mocks, and utilities
+ *
+ * @example
+ * ```typescript
+ * // Basic usage
+ * const { service, mocks } = mockProvider(UserService, {
+ *   mocks: {
+ *     UserRepository: {
+ *       findById: jest.fn().mockResolvedValue(mockUser)
+ *     }
+ *   }
+ * });
+ *
+ * // With auto-mocking
+ * const { service, mocks } = mockProvider(UserService, {
+ *   autoMock: true  // All dependencies are auto-mocked
+ * });
+ *
+ * // Test the service
+ * await service.getUser("123");
+ * expect(mocks.UserRepository.findById).toHaveBeenCalledWith("123");
+ * ```
+ */
+function mockProvider(serviceClass, options = {}) {
+    const { mocks = {}, additionalBindings = [], autoMock = true, mockFramework = "jest", } = options;
+    // Detect test framework
+    const framework = detectTestFramework();
+    const effectiveFramework = framework !== "unknown" ? framework : mockFramework;
+    // Create a test container
+    const container = new inversify_js_1.Container({
+        defaultScope: inversify_js_1.Scope.Singleton,
+    });
+    // Extract dependencies from the service class
+    const dependencies = extractDependencies(serviceClass);
+    // Build mock objects for dependencies
+    const mockObjects = {};
+    for (let i = 0; i < dependencies.length; i++) {
+        const dep = dependencies[i];
+        const depName = typeof dep === "function" ? dep.name : String(dep);
+        // Check if user provided a mock
+        const userMock = mocks[depName];
+        if (userMock) {
+            // Use user-provided mock
+            mockObjects[depName] = userMock;
+            container.bind(dep).toConstantValue(userMock);
+        }
+        else if (autoMock && typeof dep === "function") {
+            // Auto-mock the dependency
+            const autoMocked = createAutoMock(dep, effectiveFramework);
+            mockObjects[depName] = autoMocked;
+            container.bind(dep).toConstantValue(autoMocked);
+        }
+    }
+    // Apply additional bindings
+    for (const binding of additionalBindings) {
+        let value;
+        if (binding.useValue !== undefined) {
+            value = binding.useValue;
+        }
+        else if (binding.useFactory) {
+            value = binding.useFactory();
+        }
+        else if (binding.useClass) {
+            value = new binding.useClass();
+        }
+        if (value !== undefined) {
+            container.bind(binding.provide).toConstantValue(value);
+        }
+    }
+    // Bind and resolve the service
+    container.bind(serviceClass).toSelf();
+    const service = container.get(serviceClass);
+    // Create utility functions
+    const resetAllMocks = () => {
+        for (const mockObj of Object.values(mockObjects)) {
+            if (mockObj && typeof mockObj === "object") {
+                for (const fn of Object.values(mockObj)) {
+                    if (typeof fn === "function" && "mockReset" in fn) {
+                        fn.mockReset();
+                    }
+                }
+            }
+        }
+    };
+    const clearAllMocks = () => {
+        for (const mockObj of Object.values(mockObjects)) {
+            if (mockObj && typeof mockObj === "object") {
+                for (const fn of Object.values(mockObj)) {
+                    if (typeof fn === "function" && "mockClear" in fn) {
+                        fn.mockClear();
+                    }
+                }
+            }
+        }
+    };
+    const verifyAllMocks = () => {
+        // Basic verification - check that all mocks were called at least once
+        // For more sophisticated verification, use Jest/Vitest expect
+        for (const [name, mockObj] of Object.entries(mockObjects)) {
+            if (mockObj && typeof mockObj === "object") {
+                for (const [fnName, fn] of Object.entries(mockObj)) {
+                    if (typeof fn === "function" && "mock" in fn) {
+                        const mockFn = fn;
+                        if (mockFn.mock.calls.length === 0) {
+                            console.warn(`Warning: ${name}.${fnName} was never called`);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    return {
+        service,
+        mocks: mockObjects,
+        container,
+        resetAllMocks,
+        clearAllMocks,
+        verifyAllMocks,
+    };
+}
+/**
+ * Create a standalone mock function.
+ *
+ * @example
+ * ```typescript
+ * const mockFn = createMock<[string], Promise<User>>();
+ * mockFn.mockResolvedValue({ id: "123", name: "John" });
+ * ```
+ */
+function createMock() {
+    return createMockFunction(detectTestFramework());
+}
+/**
+ * Create a mock object from a class.
+ *
+ * @example
+ * ```typescript
+ * const mockRepo = createMockObject(UserRepository);
+ * mockRepo.findById.mockResolvedValue(mockUser);
+ * ```
+ */
+function createMockObject(classRef) {
+    return createAutoMock(classRef, detectTestFramework());
+}
+/**
+ * Spy on a method of an object.
+ *
+ * @example
+ * ```typescript
+ * const spy = spyOn(userService, "getUser");
+ * await userService.getUser("123");
+ * expect(spy).toHaveBeenCalledWith("123");
+ * ```
+ */
+function spyOn(obj, method) {
+    const framework = detectTestFramework();
+    const original = obj[method];
+    if (typeof original !== "function") {
+        throw new Error(`${String(method)} is not a function`);
+    }
+    const mockFn = createMockFunction(framework);
+    mockFn.mockImplementation((...args) => {
+        return original.apply(obj, args);
+    });
+    obj[method] = mockFn;
+    // Add restore method
+    const mockFnWithRestore = mockFn;
+    mockFnWithRestore.mockRestore = () => {
+        obj[method] =
+            original;
+    };
+    return mockFnWithRestore;
+}

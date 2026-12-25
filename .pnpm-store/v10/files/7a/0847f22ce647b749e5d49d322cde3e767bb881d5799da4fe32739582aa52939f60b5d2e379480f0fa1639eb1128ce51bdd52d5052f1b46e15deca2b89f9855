@@ -1,0 +1,9 @@
+import { BaseExceptionFilter } from "../base-exception-filter.js";
+import type { ExceptionContext } from "../exception-filter.interface.js";
+/**
+ * Global exception filter that catches all unhandled exceptions.
+ * Not auto-registered. Bind it explicitly or use `setErrorHandler({ filters: [GlobalExceptionFilter] })`.
+ */
+export declare class GlobalExceptionFilter extends BaseExceptionFilter {
+    catch(exception: Error, context: ExceptionContext): void;
+}

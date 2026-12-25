@@ -1,0 +1,12 @@
+"use strict";
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_AwsBeanstalkDetector = require("./detectors/AwsBeanstalkDetector.cjs");
+const require_AwsEc2Detector = require("./detectors/AwsEc2Detector.cjs");
+const require_AwsEcsDetector = require("./detectors/AwsEcsDetector.cjs");
+const require_AwsEksDetector = require("./detectors/AwsEksDetector.cjs");
+const require_AwsLambdaDetector = require("./detectors/AwsLambdaDetector.cjs");
+exports.awsBeanstalkDetector = require_AwsBeanstalkDetector.awsBeanstalkDetector;
+exports.awsEc2Detector = require_AwsEc2Detector.awsEc2Detector;
+exports.awsEcsDetector = require_AwsEcsDetector.awsEcsDetector;
+exports.awsEksDetector = require_AwsEksDetector.awsEksDetector;
+exports.awsLambdaDetector = require_AwsLambdaDetector.awsLambdaDetector;

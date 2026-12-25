@@ -1,0 +1,21 @@
+"use strict";
+/**
+ * Validation Adapters
+ * @module @expressots/core/validation/adapters
+ *
+ * Built-in adapters for validation libraries. The validation libraries
+ * themselves (`class-validator`, `zod`, `yup`) are *optional peer
+ * dependencies* — install only the one(s) you actually use.
+ *
+ * Additional Joi adapter is on the roadmap.
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.createYupValidator = exports.YupValidatorAdapter = exports.createZodValidator = exports.ZodValidatorAdapter = exports.ClassValidatorAdapter = void 0;
+var class_validator_adapter_js_1 = require("./class-validator.adapter.js");
+Object.defineProperty(exports, "ClassValidatorAdapter", { enumerable: true, get: function () { return class_validator_adapter_js_1.ClassValidatorAdapter; } });
+var zod_adapter_js_1 = require("./zod.adapter.js");
+Object.defineProperty(exports, "ZodValidatorAdapter", { enumerable: true, get: function () { return zod_adapter_js_1.ZodValidatorAdapter; } });
+Object.defineProperty(exports, "createZodValidator", { enumerable: true, get: function () { return zod_adapter_js_1.createZodValidator; } });
+var yup_adapter_js_1 = require("./yup.adapter.js");
+Object.defineProperty(exports, "YupValidatorAdapter", { enumerable: true, get: function () { return yup_adapter_js_1.YupValidatorAdapter; } });
+Object.defineProperty(exports, "createYupValidator", { enumerable: true, get: function () { return yup_adapter_js_1.createYupValidator; } });

@@ -1,0 +1,5 @@
+import { interfaces } from "../interfaces/interfaces.js";
+declare const Scope: interfaces.Scope;
+declare const BindingTypeEnum: interfaces.BindingTypeEnum;
+declare const TargetTypeEnum: interfaces.TargetTypeEnum;
+export { Scope, BindingTypeEnum, TargetTypeEnum };

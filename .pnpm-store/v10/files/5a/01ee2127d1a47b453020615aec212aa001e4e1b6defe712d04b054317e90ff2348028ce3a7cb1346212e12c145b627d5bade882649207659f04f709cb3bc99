@@ -1,0 +1,1 @@
+export { OTLPLogExporter } from "#platform";

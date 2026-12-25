@@ -1,0 +1,107 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.LEGACY_LOG_LEVEL_NONE = exports.LogLevel = void 0;
+exports.parseLogLevel = parseLogLevel;
+exports.logLevelToString = logLevelToString;
+exports.shouldLog = shouldLog;
+/**
+ * Log levels enum with numeric values for comparison.
+ * Lower values = more verbose, higher values = less verbose.
+ * @public API
+ */
+var LogLevel;
+(function (LogLevel) {
+    /** Show all logs (ultra-detailed diagnostic information, function entry/exit) */
+    LogLevel[LogLevel["ALL"] = 0] = "ALL";
+    /** Detailed diagnostic information for debugging */
+    LogLevel[LogLevel["DEBUG"] = 1] = "DEBUG";
+    /** General informational messages */
+    LogLevel[LogLevel["INFO"] = 2] = "INFO";
+    /** Warning messages for potentially harmful situations */
+    LogLevel[LogLevel["WARN"] = 3] = "WARN";
+    /** Error messages for error events */
+    LogLevel[LogLevel["ERROR"] = 4] = "ERROR";
+    /** Fatal errors that cause the application to abort */
+    LogLevel[LogLevel["FATAL"] = 5] = "FATAL";
+    /** No logging */
+    LogLevel[LogLevel["SILENT"] = 6] = "SILENT";
+})(LogLevel || (exports.LogLevel = LogLevel = {}));
+/**
+ * Legacy log level for backward compatibility.
+ * Maps to INFO level.
+ */
+exports.LEGACY_LOG_LEVEL_NONE = "NONE";
+/**
+ * Convert string log level to enum.
+ * @param level - String log level
+ * @returns LogLevel enum value
+ * @public API
+ */
+function parseLogLevel(level) {
+    if (typeof level === "number") {
+        return level;
+    }
+    const upperLevel = level.toUpperCase();
+    // Handle legacy "NONE" level
+    if (upperLevel === "NONE") {
+        return LogLevel.INFO;
+    }
+    switch (upperLevel) {
+        case "ALL":
+        case "TRACE":
+            return LogLevel.ALL;
+        case "DEBUG":
+            return LogLevel.DEBUG;
+        case "INFO":
+            return LogLevel.INFO;
+        case "WARN":
+            return LogLevel.WARN;
+        case "ERROR":
+            return LogLevel.ERROR;
+        case "FATAL":
+            return LogLevel.FATAL;
+        case "SILENT":
+            return LogLevel.SILENT;
+        default:
+            return LogLevel.INFO;
+    }
+}
+/**
+ * Get string representation of log level.
+ * @param level - LogLevel enum value
+ * @returns String representation
+ * @public API
+ */
+function logLevelToString(level) {
+    switch (level) {
+        case LogLevel.ALL:
+            return "ALL";
+        case LogLevel.DEBUG:
+            return "DEBUG";
+        case LogLevel.INFO:
+            return "INFO";
+        case LogLevel.WARN:
+            return "WARN";
+        case LogLevel.ERROR:
+            return "ERROR";
+        case LogLevel.FATAL:
+            return "FATAL";
+        case LogLevel.SILENT:
+            return "SILENT";
+        default:
+            return "INFO";
+    }
+}
+/**
+ * Check if a log level should be logged based on configured level.
+ * @param messageLevel - The level of the message to log
+ * @param configuredLevel - The configured minimum log level
+ * @returns True if message should be logged
+ * @public API
+ */
+function shouldLog(messageLevel, configuredLevel) {
+    if (configuredLevel === LogLevel.SILENT) {
+        return false;
+    }
+    return messageLevel >= configuredLevel;
+}

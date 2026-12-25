@@ -1,0 +1,61 @@
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.RequireResourceOwner = exports.ResourceOwnerGuard = void 0;
+const guard_decorators_js_1 = require("../guard-decorators.js");
+const inversify_js_1 = require("../../di/inversify.js");
+const guard_interface_js_1 = require("../guard.interface.js");
+const app_error_js_1 = require("../../error/app-error.js");
+/**
+ * Guard that requires resource ownership
+ * Checks if principal owns the resource specified by route parameter
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/documents")
+ * export class DocumentController {
+ *   @Delete("/:id")
+ *   @UseGuards(ResourceOwnerGuard("id"))
+ *   deleteDocument(@param("id") id: string) {
+ *     // Only resource owner can delete
+ *   }
+ * }
+ * ```
+ * Note: Guards are instantiated dynamically by GuardRegistry, not via DI
+ */
+let ResourceOwnerGuard = class ResourceOwnerGuard {
+    constructor(resourceIdParam = "id") {
+        this.resourceIdParam = resourceIdParam;
+    }
+    async canActivate(context) {
+        const resourceId = context.route.params[this.resourceIdParam];
+        if (!resourceId) {
+            return guard_interface_js_1.GuardResult.deny(app_error_js_1.AppError.badRequest(`Resource ID parameter '${this.resourceIdParam}' is required`));
+        }
+        const isOwner = await context.principal.isResourceOwner(resourceId);
+        if (!isOwner) {
+            return guard_interface_js_1.GuardResult.deny(app_error_js_1.AppError.forbidden("Not resource owner"));
+        }
+        return guard_interface_js_1.GuardResult.allow();
+    }
+};
+exports.ResourceOwnerGuard = ResourceOwnerGuard;
+exports.ResourceOwnerGuard = ResourceOwnerGuard = __decorate([
+    (0, guard_decorators_js_1.Guard)({ priority: 30 }),
+    (0, inversify_js_1.injectable)(),
+    __metadata("design:paramtypes", [String])
+], ResourceOwnerGuard);
+/**
+ * Factory function for convenience
+ * @param paramName - Route parameter name containing resource ID (default: "id")
+ */
+const RequireResourceOwner = (paramName = "id") => new ResourceOwnerGuard(paramName);
+exports.RequireResourceOwner = RequireResourceOwner;

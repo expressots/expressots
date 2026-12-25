@@ -1,0 +1,163 @@
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.ExceptionFilterRegistry = void 0;
+require("reflect-metadata");
+const inversify_js_1 = require("../di/inversify.js");
+const logger_provider_js_1 = require("../provider/logger/logger.provider.js");
+const exception_filter_constants_js_1 = require("./exception-filter-constants.js");
+/**
+ * Helper to check if a value is a constructor function
+ */
+function isConstructor(value) {
+    return (typeof value === "function" &&
+        value.prototype &&
+        value.prototype.constructor === value);
+}
+/**
+ * Registry for managing exception filters with automatic discovery
+ * Supports exception type inheritance matching
+ */
+let ExceptionFilterRegistry = class ExceptionFilterRegistry {
+    constructor(container, logger) {
+        this.container = container;
+        this.logger = logger;
+        this.filters = new Map();
+        this.initialized = false;
+    }
+    /**
+     * Initialize the registry by auto-discovering all filters decorated with @Catch
+     * This should be called after the container is fully configured
+     */
+    initialize() {
+        if (this.initialized) {
+            return;
+        }
+        try {
+            // Get all filters registered via @Catch decorator
+            const filterMetadata = Reflect.getMetadata(exception_filter_constants_js_1.EXCEPTION_FILTER_METADATA_KEY.exceptionFilter, Reflect) || [];
+            filterMetadata.forEach(({ exceptionTypes, filter }) => {
+                try {
+                    // Try to get filter from container (if @provide() decorated)
+                    let filterInstance;
+                    if (this.container.isBound(filter)) {
+                        filterInstance = this.container.get(filter);
+                    }
+                    else {
+                        // Create instance manually if not in container
+                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                        filterInstance = new filter();
+                        // Try to inject dependencies if possible
+                        if (this.container.isBound(logger_provider_js_1.Logger)) {
+                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                            filterInstance.logger = this.container.get(logger_provider_js_1.Logger);
+                        }
+                        if (this.container.isBound("Report")) {
+                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                            filterInstance.report = this.container.get("Report");
+                        }
+                    }
+                    // Register filter for each exception type
+                    exceptionTypes.forEach((exceptionType) => {
+                        if (!this.filters.has(exceptionType)) {
+                            this.filters.set(exceptionType, []);
+                        }
+                        this.filters.get(exceptionType).push(filterInstance);
+                    });
+                }
+                catch (error) {
+                    this.logger.warn(`Failed to register exception filter ${filter.name}: ${error}`, "exception-filter-registry");
+                }
+            });
+            this.initialized = true;
+        }
+        catch (error) {
+            this.logger.error(`Failed to initialize exception filter registry: ${error}`, "exception-filter-registry");
+        }
+    }
+    /**
+     * Get filters for a specific exception type
+     * Supports inheritance - filters for parent types will handle child exceptions
+     * @param exception - The exception instance
+     * @returns Array of matching exception filters
+     */
+    getFilters(exception) {
+        const filters = [];
+        const visitedTypes = new Set();
+        // Walk up the prototype chain to find matching filters
+        let currentType = null;
+        // Start with the exception's constructor
+        if (isConstructor(exception.constructor)) {
+            currentType = exception.constructor;
+        }
+        while (currentType &&
+            isConstructor(currentType) &&
+            !visitedTypes.has(currentType)) {
+            visitedTypes.add(currentType);
+            if (this.filters.has(currentType)) {
+                filters.push(...this.filters.get(currentType));
+            }
+            // Move to parent class
+            const parent = Object.getPrototypeOf(currentType);
+            if (isConstructor(parent)) {
+                currentType = parent;
+            }
+            else {
+                currentType = null;
+            }
+        }
+        // Add global catch-all filters (Error base class)
+        if (isConstructor(Error)) {
+            const ErrorConstructor = Error;
+            if (this.filters.has(ErrorConstructor)) {
+                const globalFilters = this.filters.get(ErrorConstructor);
+                // Only add if not already included
+                globalFilters.forEach((filter) => {
+                    if (!filters.includes(filter)) {
+                        filters.push(filter);
+                    }
+                });
+            }
+        }
+        return filters;
+    }
+    /**
+     * Manually register a filter for specific exception types
+     * Useful for programmatic registration
+     * @param exceptionTypes - Exception types to register for
+     * @param filter - Filter instance
+     */
+    registerFilter(exceptionTypes, filter) {
+        exceptionTypes.forEach((exceptionType) => {
+            if (!this.filters.has(exceptionType)) {
+                this.filters.set(exceptionType, []);
+            }
+            this.filters.get(exceptionType).push(filter);
+        });
+    }
+    /**
+     * Clear all registered filters
+     */
+    clear() {
+        this.filters.clear();
+        this.initialized = false;
+    }
+};
+exports.ExceptionFilterRegistry = ExceptionFilterRegistry;
+exports.ExceptionFilterRegistry = ExceptionFilterRegistry = __decorate([
+    (0, inversify_js_1.injectable)(),
+    __param(0, (0, inversify_js_1.inject)(inversify_js_1.Container)),
+    __param(1, (0, inversify_js_1.inject)(logger_provider_js_1.Logger)),
+    __metadata("design:paramtypes", [Object, logger_provider_js_1.Logger])
+], ExceptionFilterRegistry);

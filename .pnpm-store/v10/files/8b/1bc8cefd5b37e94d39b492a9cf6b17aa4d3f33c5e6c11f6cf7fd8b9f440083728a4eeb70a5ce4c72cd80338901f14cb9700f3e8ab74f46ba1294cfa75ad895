@@ -1,0 +1,12 @@
+Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+const require_B3Propagator = require("./B3Propagator.cjs");
+const require_constants = require("./constants.cjs");
+const require_types = require("./types.cjs");
+exports.B3InjectEncoding = require_types.B3InjectEncoding;
+exports.B3Propagator = require_B3Propagator.B3Propagator;
+exports.B3_CONTEXT_HEADER = require_constants.B3_CONTEXT_HEADER;
+exports.X_B3_FLAGS = require_constants.X_B3_FLAGS;
+exports.X_B3_PARENT_SPAN_ID = require_constants.X_B3_PARENT_SPAN_ID;
+exports.X_B3_SAMPLED = require_constants.X_B3_SAMPLED;
+exports.X_B3_SPAN_ID = require_constants.X_B3_SPAN_ID;
+exports.X_B3_TRACE_ID = require_constants.X_B3_TRACE_ID;

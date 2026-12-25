@@ -1,0 +1,131 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { Logger } from "../../provider/logger/logger.provider.js";
+/**
+ * Base Engine Adapter
+ *
+ * @description Abstract base class for template engine adapters.
+ * Provides common functionality like logging, caching, and package resolution.
+ *
+ * @public API
+ */
+export class BaseEngineAdapter {
+    supportsStreaming = false;
+    supportsSSR = false;
+    logger;
+    cache = new Map();
+    viewsDir = "views";
+    isInitialized = false;
+    constructor() {
+        this.logger = new Logger();
+    }
+    /**
+     * Resolve and require a package from the user's project.
+     * Provides helpful error messages if the package is not installed.
+     *
+     * @param packageName - Package name to resolve
+     * @param options - Options to pass to the package if it's a function
+     * @returns The resolved package module
+     */
+    resolvePackage(packageName, ...options) {
+        try {
+            const hasPackage = require.resolve(packageName, {
+                paths: [process.cwd()],
+            });
+            if (hasPackage) {
+                // eslint-disable-next-line @typescript-eslint/no-var-requires
+                const packageResolved = require(hasPackage);
+                if (typeof packageResolved === "function") {
+                    return packageResolved(...options);
+                }
+                if (packageResolved.default &&
+                    typeof packageResolved.default === "function") {
+                    return packageResolved.default(...options);
+                }
+                return packageResolved;
+            }
+        }
+        catch (error) {
+            this.logger.warn(`Package [${packageName}] not installed. Install it with: npm install ${packageName}`, "render-engine");
+            throw new Error(`Template engine package '${packageName}' is not installed. ` +
+                `Run: npm install ${packageName}`);
+        }
+    }
+    /**
+     * Check if a package is installed without throwing.
+     *
+     * @param packageName - Package name to check
+     * @returns Whether the package is installed
+     */
+    isPackageInstalled(packageName) {
+        try {
+            require.resolve(packageName, { paths: [process.cwd()] });
+            return true;
+        }
+        catch {
+            return false;
+        }
+    }
+    /**
+     * Cache a compiled template.
+     *
+     * @param key - Cache key (usually view path)
+     * @param compiled - Compiled template
+     */
+    cacheView(key, compiled) {
+        this.cache.set(key, compiled);
+    }
+    /**
+     * Get a cached template.
+     *
+     * @param key - Cache key
+     * @returns Cached template or undefined
+     */
+    getCachedView(key) {
+        return this.cache.get(key);
+    }
+    /**
+     * Check if a template is cached.
+     *
+     * @param key - Cache key
+     * @returns Whether the template is cached
+     */
+    hasCachedView(key) {
+        return this.cache.has(key);
+    }
+    /**
+     * Clear the template cache.
+     */
+    clearCache() {
+        this.cache.clear();
+    }
+    /**
+     * Called when hot reload is triggered.
+     * Clears the cache by default.
+     */
+    onHotReload() {
+        this.clearCache();
+        this.logger.info(`Cache cleared for engine: ${this.name}`, "render-engine");
+    }
+    /**
+     * Called when cache should be invalidated.
+     */
+    onCacheInvalidate() {
+        this.clearCache();
+    }
+    /**
+     * Set the views directory.
+     *
+     * @param viewsDir - Views directory path(s)
+     */
+    setViewsDir(viewsDir) {
+        this.viewsDir = viewsDir;
+    }
+    /**
+     * Get the views directory.
+     *
+     * @returns Views directory path(s)
+     */
+    getViewsDir() {
+        return this.viewsDir;
+    }
+}

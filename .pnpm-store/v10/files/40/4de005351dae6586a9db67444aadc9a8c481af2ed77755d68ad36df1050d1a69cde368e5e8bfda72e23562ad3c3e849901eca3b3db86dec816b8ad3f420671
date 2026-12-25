@@ -1,0 +1,2 @@
+#!/usr/bin/env node
+import{createRequire as r}from"node:module";const o=r(import.meta.url);import{r as _,t as b}from"../../require-Ca4CyT5U.mjs";import"node:module";import"node:path";import"node:url";import"node:fs";import"fs";import"os";import"path";import"../../index-BNfGITxV.mjs";import"esbuild";import"node:crypto";import"../../temporary-directory-DwK53sq8.mjs";import"node:os";import"node:net";import"../../index-C8d25ZZY.mjs";import"node:util";export{_ as register,b as require};

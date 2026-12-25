@@ -1,0 +1,2 @@
+declare function optional(): ParameterDecorator;
+export { optional };

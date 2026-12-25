@@ -1,0 +1,93 @@
+/**
+ * Zod Validation Adapter
+ * @module @expressots/core/validation
+ *
+ * Built-in adapter for the [zod](https://zod.dev) validation library.
+ * `zod` is declared as an *optional* peer dependency: install it explicitly
+ * (`npm i zod`) to enable this adapter; otherwise validation falls back to
+ * the next registered adapter.
+ *
+ * @example
+ * ```ts
+ * import { z } from "zod";
+ * import { validationRegistry, ZodValidatorAdapter, createZodValidator } from "@expressots/core";
+ *
+ * validationRegistry.register(createZodValidator());
+ *
+ * const CreateUserSchema = z.object({
+ *   email: z.string().email(),
+ *   age:   z.number().int().min(18),
+ * });
+ *
+ * @controller("/users")
+ * class UsersController {
+ *   @Post("/")
+ *   create(@body(CreateUserSchema) input: z.infer<typeof CreateUserSchema>) {
+ *     // input is fully typed and validated
+ *   }
+ * }
+ * ```
+ */
+import { IValidationAdapter, ValidationOptions, ValidationResult } from "../validation.interface.js";
+/**
+ * Minimal structural typing for the subset of zod we actually call. We cannot
+ * import zod directly from core (it is an optional peer), but we type the
+ * schema we receive as `unknown` and refine via the runtime `canHandle` check.
+ */
+interface ZodLikeSchema {
+    readonly _def?: unknown;
+    parse?(data: unknown): unknown;
+    parseAsync?(data: unknown): Promise<unknown>;
+    safeParseAsync?(data: unknown): Promise<{
+        success: boolean;
+        data?: unknown;
+        error?: {
+            issues: Array<ZodIssue>;
+        };
+    }>;
+    safeParse?(data: unknown): {
+        success: boolean;
+        data?: unknown;
+        error?: {
+            issues: Array<ZodIssue>;
+        };
+    };
+}
+interface ZodIssue {
+    path: Array<string | number>;
+    message: string;
+    code?: string;
+    received?: unknown;
+}
+/**
+ * Adapter for [zod](https://zod.dev). Picks up any zod schema (`z.object`,
+ * `z.string`, ...) at runtime by structural detection — no compile-time
+ * dependency on `zod` is required.
+ *
+ * @public API
+ */
+export declare class ZodValidatorAdapter implements IValidationAdapter<ZodLikeSchema> {
+    readonly name = "zod";
+    readonly priority = 90;
+    canHandle(schema: unknown): boolean;
+    validate(data: unknown, schema: ZodLikeSchema, _options?: ValidationOptions): Promise<ValidationResult>;
+    transform(data: unknown, schema: ZodLikeSchema): Promise<unknown>;
+    /**
+     * Extract a JSON Schema from a Zod schema, for OpenAPI generation.
+     *
+     * Prefers Zod 4's built-in `z.toJSONSchema()`; falls back to the
+     * optional `zod-to-json-schema` package (Zod 3). Both are loaded lazily
+     * so neither is a hard dependency. When neither is available we return a
+     * permissive object schema so callers always receive valid JSON Schema.
+     */
+    extractSchema(schema: ZodLikeSchema): Record<string, unknown>;
+    private mapIssues;
+}
+/**
+ * Convenience factory matching the `createXxxValidator` naming used by the
+ * other adapters. Equivalent to `new ZodValidatorAdapter()`.
+ *
+ * @public API
+ */
+export declare function createZodValidator(): ZodValidatorAdapter;
+export {};

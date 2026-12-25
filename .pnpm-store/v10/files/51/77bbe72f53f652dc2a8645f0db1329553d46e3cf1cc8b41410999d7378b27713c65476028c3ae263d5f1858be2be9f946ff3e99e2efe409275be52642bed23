@@ -1,0 +1,100 @@
+/**
+ * Database Testing Utilities
+ *
+ * @module testing
+ *
+ * Provides automatic test database setup/teardown with fixtures support.
+ *
+ * @example
+ * ```typescript
+ * const db = createTestDatabase({
+ *   type: "in-memory",
+ *   fixtures: [userFixtures, postFixtures]
+ * });
+ *
+ * beforeEach(async () => {
+ *   await db.reset();
+ * });
+ *
+ * test("user repository creates user", async () => {
+ *   const user = await userRepository.create({ name: "Test" });
+ *   const dbUser = await db.findOne("users", { id: user.id });
+ *   expect(dbUser).toMatchObject({ name: "Test" });
+ * });
+ * ```
+ */
+import { CreateTestDatabaseOptions, DatabaseFixture, ITestDatabase } from "./testing.interfaces.js";
+/**
+ * Create a test database instance.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept testing
+ *
+ * Provides automatic test database setup/teardown with fixtures.
+ *
+ * @param options - Database options
+ * @returns Test database instance
+ *
+ * @example
+ * ```typescript
+ * // In-memory database with fixtures
+ * const db = createTestDatabase({
+ *   type: "in-memory",
+ *   fixtures: [
+ *     {
+ *       table: "users",
+ *       data: [
+ *         { id: 1, name: "John", email: "john@test.com" },
+ *         { id: 2, name: "Jane", email: "jane@test.com" }
+ *       ]
+ *     }
+ *   ]
+ * });
+ *
+ * // Reset between tests
+ * beforeEach(async () => {
+ *   await db.reset();
+ * });
+ *
+ * // Use in tests
+ * test("creates a user", async () => {
+ *   const user = await db.insert("users", { name: "Test" });
+ *   expect(user.id).toBeDefined();
+ *
+ *   const found = await db.findOne("users", { id: user.id });
+ *   expect(found?.name).toBe("Test");
+ * });
+ * ```
+ */
+export declare function createTestDatabase(options?: CreateTestDatabaseOptions): ITestDatabase;
+/**
+ * Create a fixture factory helper.
+ *
+ * @example
+ * ```typescript
+ * const userFactory = createFixtureFactory<User>({
+ *   name: (i) => `User ${i}`,
+ *   email: (i) => `user${i}@test.com`,
+ *   role: "user"
+ * });
+ *
+ * const users = userFactory(5);
+ * // Creates 5 users with incremental names and emails
+ * ```
+ */
+export declare function createFixtureFactory<T extends Record<string, unknown>>(template: {
+    [K in keyof T]: T[K] | ((index: number) => T[K]);
+}): (count: number) => Array<T>;
+/**
+ * Create fixtures from a template.
+ *
+ * @example
+ * ```typescript
+ * const userFixtures = fixture("users", [
+ *   { id: 1, name: "Admin", role: "admin" },
+ *   { id: 2, name: "User", role: "user" }
+ * ]);
+ * ```
+ */
+export declare function fixture<T>(table: string, data: Array<T>, factory?: (count: number) => Array<T>): DatabaseFixture<T>;

@@ -1,0 +1,40 @@
+import { TextMapPropagator } from "@opentelemetry/api";
+import { ConfigProperties } from "@opentelemetry/api-config";
+import { ResourceDetector } from "@opentelemetry/resources";
+import { LogRecordExporter, LogRecordProcessor } from "@opentelemetry/sdk-logs";
+import { MetricProducer, PushMetricExporter } from "@opentelemetry/sdk-metrics";
+import { IdGenerator, Sampler, SpanExporter, SpanProcessor } from "@opentelemetry/sdk-trace";
+export type ExperimentalResourceDetectorComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => ResourceDetector;
+export type TextMapPropagatorComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => TextMapPropagator;
+export type SpanExporterComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => SpanExporter;
+export type SpanProcessorComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => SpanProcessor;
+export type SamplerComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => Sampler;
+export type IdGeneratorComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => IdGenerator;
+export type PushMetricExporterComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => PushMetricExporter;
+export type MetricProducerComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => MetricProducer;
+export type LogRecordExporterComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => LogRecordExporter;
+export type LogRecordProcessorComponentProvider = (reg: ComponentProviderRegistry, props: ConfigProperties) => LogRecordProcessor;
+/**
+ * The built component provider registry maps component *name* (the string name
+ * in a declarative config .yaml file) to a provider implementation.
+ *
+ * Supported component types (the keys) are the config types in this table:
+ * https://opentelemetry.io/docs/specs/otel/configuration/sdk/#supported-sdk-plugin-components
+ * (with the exception of ResourceDetection).
+ */
+export type ComponentProviderRegistry = {
+  /**
+   * @experimental The resource detector component provider interface is not stable.
+   */
+  ExperimentalResourceDetector?: Record<string, ExperimentalResourceDetectorComponentProvider>;
+  TextMapPropagator?: Record<string, TextMapPropagatorComponentProvider>;
+  SpanExporter?: Record<string, SpanExporterComponentProvider>;
+  SpanProcessor?: Record<string, SpanProcessorComponentProvider>;
+  Sampler?: Record<string, SamplerComponentProvider>;
+  IdGenerator?: Record<string, IdGeneratorComponentProvider>;
+  PushMetricExporter?: Record<string, PushMetricExporterComponentProvider>;
+  MetricProducer?: Record<string, MetricProducerComponentProvider>;
+  LogRecordExporter?: Record<string, LogRecordExporterComponentProvider>;
+  LogRecordProcessor?: Record<string, LogRecordProcessorComponentProvider>;
+};
+//# sourceMappingURL=component-provider.d.mts.map

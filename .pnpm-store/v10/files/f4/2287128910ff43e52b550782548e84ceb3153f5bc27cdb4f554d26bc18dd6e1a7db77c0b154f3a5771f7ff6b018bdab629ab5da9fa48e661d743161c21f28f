@@ -1,0 +1,10 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.METADATA_KEY = void 0;
+const METADATA_KEY = {
+    provide: "inversify-binding-decorators:provide",
+    scope: "expressots:provider:scope",
+    source: "expressots:provider:source",
+    providerMeta: "expressots:provider:meta",
+};
+exports.METADATA_KEY = METADATA_KEY;

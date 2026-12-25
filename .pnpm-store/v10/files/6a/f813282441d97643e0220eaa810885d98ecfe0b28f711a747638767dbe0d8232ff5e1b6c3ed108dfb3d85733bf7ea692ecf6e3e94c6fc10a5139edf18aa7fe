@@ -1,0 +1,93 @@
+/**
+ * Smart Mocking System
+ *
+ * @module testing
+ *
+ * Provides intelligent mocking with auto-discovery of dependencies
+ * and TypeScript auto-completion for all mock methods.
+ *
+ * @example
+ * ```typescript
+ * const { service, mocks } = mockProvider(UserService, {
+ *   mocks: {
+ *     UserRepository: {
+ *       findById: jest.fn().mockResolvedValue(mockUser)
+ *     }
+ *   }
+ * });
+ *
+ * await service.getUser("123");
+ * expect(mocks.UserRepository.findById).toHaveBeenCalledWith("123");
+ * ```
+ */
+import { MockProviderOptions, MockProviderResult, MockDependencies, MockFunction } from "./testing.interfaces.js";
+/**
+ * Mock a provider with smart dependency discovery and auto-completion.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept testing
+ *
+ * This function provides:
+ * - Auto-discovery of dependencies
+ * - TypeScript auto-completion for mock methods
+ * - Automatic mock creation for unspecified dependencies
+ * - Easy mock verification
+ *
+ * @param serviceClass - The service class to mock
+ * @param options - Mock options including dependency mocks
+ * @returns Mock result with service, mocks, and utilities
+ *
+ * @example
+ * ```typescript
+ * // Basic usage
+ * const { service, mocks } = mockProvider(UserService, {
+ *   mocks: {
+ *     UserRepository: {
+ *       findById: jest.fn().mockResolvedValue(mockUser)
+ *     }
+ *   }
+ * });
+ *
+ * // With auto-mocking
+ * const { service, mocks } = mockProvider(UserService, {
+ *   autoMock: true  // All dependencies are auto-mocked
+ * });
+ *
+ * // Test the service
+ * await service.getUser("123");
+ * expect(mocks.UserRepository.findById).toHaveBeenCalledWith("123");
+ * ```
+ */
+export declare function mockProvider<T>(serviceClass: new (...args: Array<unknown>) => T, options?: MockProviderOptions<T>): MockProviderResult<T>;
+/**
+ * Create a standalone mock function.
+ *
+ * @example
+ * ```typescript
+ * const mockFn = createMock<[string], Promise<User>>();
+ * mockFn.mockResolvedValue({ id: "123", name: "John" });
+ * ```
+ */
+export declare function createMock<A extends Array<unknown> = Array<unknown>, R = unknown>(): MockFunction<A, R>;
+/**
+ * Create a mock object from a class.
+ *
+ * @example
+ * ```typescript
+ * const mockRepo = createMockObject(UserRepository);
+ * mockRepo.findById.mockResolvedValue(mockUser);
+ * ```
+ */
+export declare function createMockObject<T>(classRef: new (...args: Array<unknown>) => T): MockDependencies<typeof classRef>;
+/**
+ * Spy on a method of an object.
+ *
+ * @example
+ * ```typescript
+ * const spy = spyOn(userService, "getUser");
+ * await userService.getUser("123");
+ * expect(spy).toHaveBeenCalledWith("123");
+ * ```
+ */
+export declare function spyOn<T extends object, K extends keyof T>(obj: T, method: K): MockFunction;

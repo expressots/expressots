@@ -1,0 +1,75 @@
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SecurityContext = void 0;
+const inversify_js_1 = require("../../di/inversify.js");
+const inject_js_1 = require("../../di/annotation/inject.js");
+const logger_provider_js_1 = require("../../provider/logger/logger.provider.js");
+/**
+ * Request-scoped security context for caching permissions
+ * Provides permission checking with request-scoped caching
+ * Note: This is bound manually in setupAuthorization() to allow user overrides
+ */
+let SecurityContext = class SecurityContext {
+    constructor(permissionService, logger) {
+        this.permissionService = permissionService;
+        this.logger = logger;
+        this.permissions = new Set();
+        this.roles = new Set();
+        this.loaded = false;
+    }
+    /**
+     * Preload all permissions for user (called once per request)
+     */
+    async preload(userId) {
+        if (this.loaded) {
+            return;
+        }
+        try {
+            if (this.permissionService) {
+                const permissions = await this.permissionService.getPermissions(userId);
+                permissions.forEach((p) => this.permissions.add(p));
+            }
+            this.loaded = true;
+        }
+        catch (error) {
+            this.logger?.error(`Failed to preload permissions for user ${userId}: ${error}`, "security-context");
+        }
+    }
+    /**
+     * Check if user has specific permission
+     */
+    async hasPermission(permission) {
+        return this.permissions.has(permission);
+    }
+    /**
+     * Add permission to context
+     */
+    addPermission(permission) {
+        this.permissions.add(permission);
+    }
+    /**
+     * Get all permissions
+     */
+    async getPermissions() {
+        return Array.from(this.permissions);
+    }
+};
+exports.SecurityContext = SecurityContext;
+exports.SecurityContext = SecurityContext = __decorate([
+    (0, inversify_js_1.injectable)(),
+    __param(0, (0, inject_js_1.inject)("IPermissionService")),
+    __param(1, (0, inject_js_1.inject)(logger_provider_js_1.Logger)),
+    __metadata("design:paramtypes", [Object, logger_provider_js_1.Logger])
+], SecurityContext);

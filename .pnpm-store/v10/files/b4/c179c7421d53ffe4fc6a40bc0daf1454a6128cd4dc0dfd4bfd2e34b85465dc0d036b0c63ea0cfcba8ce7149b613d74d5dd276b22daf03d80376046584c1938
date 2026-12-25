@@ -1,0 +1,87 @@
+import { ILogTransport } from "./transport.interface.js";
+import { LogEntry } from "../utils/log-entry.js";
+import { LogLevel } from "../utils/log-levels.js";
+/**
+ * File transport options with advanced features.
+ * @public API
+ */
+export interface FileTransportOptions {
+    /** Directory to store log files */
+    directory?: string;
+    /** Filename pattern (supports %DATE% placeholder) */
+    filename?: string;
+    /** Minimum log level */
+    level?: LogLevel;
+    /** Whether transport is enabled */
+    enabled?: boolean;
+    /** Enable gzip compression for rotated files */
+    compress?: boolean;
+    /** Maximum file size in bytes before rotation (default: unlimited) */
+    maxSize?: number;
+    /** Maximum file age in milliseconds before deletion (default: unlimited) */
+    maxAge?: number;
+    /** Maximum number of files to keep (default: unlimited) */
+    maxFiles?: number;
+}
+/**
+ * File transport for logging to files with daily rotation and advanced features.
+ * @public API
+ */
+export declare class FileTransport implements ILogTransport {
+    readonly name = "File";
+    level: LogLevel;
+    enabled: boolean;
+    private readonly directory;
+    private readonly filenamePattern;
+    private readonly compress;
+    private readonly maxSize;
+    private readonly maxAge;
+    private readonly maxFiles;
+    private currentFilename;
+    private currentFileSize;
+    private cleanupInterval;
+    constructor(options?: FileTransportOptions);
+    /**
+     * Create a file transport with daily rotation.
+     * @param options - Transport options
+     * @returns FileTransport configured for daily rotation
+     * @public API
+     */
+    static daily(options?: Omit<FileTransportOptions, "filename">): FileTransport;
+    /**
+     * Create a file transport with compression enabled.
+     * @param options - Transport options
+     * @returns FileTransport with compression enabled
+     * @public API
+     */
+    static withCompression(options?: Omit<FileTransportOptions, "compress">): FileTransport;
+    /**
+     * Create a file transport with size-based rotation.
+     * @param maxSize - Maximum file size in bytes
+     * @param options - Transport options
+     * @returns FileTransport with size-based rotation
+     * @public API
+     */
+    static withMaxSize(maxSize: number, options?: Omit<FileTransportOptions, "maxSize">): FileTransport;
+    /**
+     * Create a file transport with retention policy.
+     * @param maxAge - Maximum file age in milliseconds
+     * @param maxFiles - Maximum number of files to keep
+     * @param options - Transport options
+     * @returns FileTransport with retention policy
+     * @public API
+     */
+    static withRetention(maxAge: number, maxFiles?: number, options?: Omit<FileTransportOptions, "maxAge" | "maxFiles">): FileTransport;
+    log(entry: LogEntry): Promise<void>;
+    flush(): Promise<void>;
+    close(): Promise<void>;
+    private getFilename;
+    private ensureDirectory;
+    private getFileSize;
+    private shouldRotate;
+    private rotateFile;
+    private getRotatedFilename;
+    private compressFile;
+    private startCleanupInterval;
+    private cleanupOldFiles;
+}

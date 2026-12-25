@@ -1,0 +1,60 @@
+import type { IGuard, GuardContext } from "../guard.interface.js";
+import { GuardResult } from "../guard.interface.js";
+/**
+ * Attribute set for ABAC (Attribute-Based Access Control)
+ */
+export interface AttributeSet {
+    user: {
+        id: string;
+        roles: Array<string>;
+        department?: string;
+        [key: string]: unknown;
+    };
+    resource: {
+        id: string;
+        type: string;
+        owner?: string;
+        [key: string]: unknown;
+    };
+    environment: {
+        time: Date;
+        ip: string;
+        tenant?: string;
+        [key: string]: unknown;
+    };
+}
+/**
+ * Guard that uses ABAC (Attribute-Based Access Control)
+ * Evaluates policy based on user, resource, and environment attributes
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/resources")
+ * export class ResourceController {
+ *   @Get("/:id")
+ *   @UseGuards(
+ *     RequireAuth(),
+ *     RequirePolicy((attrs) => {
+ *       return attrs.user.roles.includes("admin") ||
+ *              attrs.resource.owner === attrs.user.id;
+ *     })
+ *   )
+ *   getResource(@param("id") id: string) {}
+ * }
+ * ```
+ */
+/**
+ * Note: Guards are instantiated dynamically by GuardRegistry, not via DI
+ */
+export declare class AttributeBasedGuard implements IGuard {
+    private policy;
+    constructor(policy: (attributes: AttributeSet) => boolean | Promise<boolean>);
+    canActivate(context: GuardContext): Promise<GuardResult>;
+    private getUserRoles;
+    private getResourceOwner;
+}
+/**
+ * Factory function for convenience
+ * @param policy - Policy function that evaluates attributes
+ */
+export declare const RequirePolicy: (policy: (attributes: AttributeSet) => boolean | Promise<boolean>) => AttributeBasedGuard;

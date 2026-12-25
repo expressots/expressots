@@ -1,0 +1,16 @@
+import { BindingWhenSyntax } from "./binding_when_syntax.js";
+class BindingOnSyntax {
+    _binding;
+    constructor(binding) {
+        this._binding = binding;
+    }
+    onActivation(handler) {
+        this._binding.onActivation = handler;
+        return new BindingWhenSyntax(this._binding);
+    }
+    onDeactivation(handler) {
+        this._binding.onDeactivation = handler;
+        return new BindingWhenSyntax(this._binding);
+    }
+}
+export { BindingOnSyntax };

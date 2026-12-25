@@ -1,0 +1,148 @@
+/**
+ * LazyModuleManager Implementation
+ *
+ * Runtime module management service for querying and controlling lazy modules.
+ *
+ * @module lazy-loading
+ */
+import { ILazyModuleManager, ModuleLoadStatistics, PreloadHint } from "./lazy.interfaces.js";
+import { LazyModuleLoader } from "./lazy-module-loader.js";
+/**
+ * Runtime module management service.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept lazy-loading
+ *
+ * Query module load status at runtime, get statistics,
+ * and manually control module loading.
+ *
+ * @example
+ * ```typescript
+ * const manager = container.get(LazyModuleManager);
+ *
+ * // Check if module is loaded
+ * if (!manager.isLoaded("AdminModule")) {
+ *   await manager.load("AdminModule");
+ * }
+ *
+ * // Get all loaded modules
+ * const loaded = manager.getLoadedModules();
+ * console.log(`Loaded: ${loaded.join(", ")}`);
+ *
+ * // Get statistics
+ * const stats = manager.getStatistics();
+ * console.log(`Average load time: ${stats.avgLoadTime}ms`);
+ * ```
+ *
+ * @public API
+ */
+export declare class LazyModuleManager implements ILazyModuleManager {
+    private readonly loader;
+    constructor(loader: LazyModuleLoader);
+    /**
+     * Check if a module is loaded.
+     *
+     * @param moduleName - Name of the module
+     * @returns True if the module is loaded
+     *
+     * @example
+     * ```typescript
+     * if (manager.isLoaded("AdminModule")) {
+     *   // AdminModule is ready to use
+     * }
+     * ```
+     */
+    isLoaded(moduleName: string): boolean;
+    /**
+     * Get names of all loaded modules.
+     *
+     * @returns Array of loaded module names
+     *
+     * @example
+     * ```typescript
+     * const loaded = manager.getLoadedModules();
+     * // ["CoreModule", "AuthModule", "UserModule"]
+     * ```
+     */
+    getLoadedModules(): Array<string>;
+    /**
+     * Get names of all pending (unloaded) modules.
+     *
+     * @returns Array of pending module names
+     *
+     * @example
+     * ```typescript
+     * const pending = manager.getPendingModules();
+     * // ["AdminModule", "ReportsModule"]
+     * ```
+     */
+    getPendingModules(): Array<string>;
+    /**
+     * Get names of all modules that failed to load.
+     *
+     * @returns Array of failed module names
+     */
+    getFailedModules(): Array<string>;
+    /**
+     * Manually load a module.
+     *
+     * @param moduleName - Name of the module to load
+     *
+     * @example
+     * ```typescript
+     * // Preload module before it's needed
+     * await manager.load("AdminModule");
+     * ```
+     */
+    load(moduleName: string): Promise<void>;
+    /**
+     * Load all modules with a specific preload hint.
+     *
+     * @param hint - Preload hint to match
+     *
+     * @example
+     * ```typescript
+     * // Load all high-priority modules
+     * await manager.loadByHint("high");
+     * ```
+     */
+    loadByHint(hint: PreloadHint): Promise<void>;
+    /**
+     * Get module load statistics.
+     *
+     * @returns Statistics about module loading
+     *
+     * @example
+     * ```typescript
+     * const stats = manager.getStatistics();
+     * console.log({
+     *   totalModules: stats.totalModules,
+     *   loadedModules: stats.loadedModules,
+     *   avgLoadTime: stats.avgLoadTime + "ms",
+     *   memorySaved: (stats.estimatedMemorySaved / 1024 / 1024).toFixed(2) + "MB"
+     * });
+     * ```
+     */
+    getStatistics(): ModuleLoadStatistics;
+    /**
+     * Attempt to unload a module.
+     *
+     * Note: Due to JavaScript's garbage collection, unloading may not
+     * immediately free memory. The module's bindings will be removed
+     * from the container, but cached instances may remain.
+     *
+     * @param moduleName - Name of the module to unload
+     * @returns True if unload was attempted, false if module not found
+     */
+    unload(moduleName: string): Promise<boolean>;
+}
+/**
+ * Create a new LazyModuleManager instance.
+ *
+ * @param loader - The LazyModuleLoader to use
+ * @returns LazyModuleManager instance
+ *
+ * @public API
+ */
+export declare function createLazyModuleManager(loader: LazyModuleLoader): LazyModuleManager;

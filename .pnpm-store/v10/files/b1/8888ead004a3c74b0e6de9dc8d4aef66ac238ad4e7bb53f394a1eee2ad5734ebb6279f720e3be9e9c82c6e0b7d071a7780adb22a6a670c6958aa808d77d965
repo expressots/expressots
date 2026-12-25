@@ -1,0 +1,53 @@
+/**
+ * Log levels enum with numeric values for comparison.
+ * Lower values = more verbose, higher values = less verbose.
+ * @public API
+ */
+export declare enum LogLevel {
+    /** Show all logs (ultra-detailed diagnostic information, function entry/exit) */
+    ALL = 0,
+    /** Detailed diagnostic information for debugging */
+    DEBUG = 1,
+    /** General informational messages */
+    INFO = 2,
+    /** Warning messages for potentially harmful situations */
+    WARN = 3,
+    /** Error messages for error events */
+    ERROR = 4,
+    /** Fatal errors that cause the application to abort */
+    FATAL = 5,
+    /** No logging */
+    SILENT = 6
+}
+/**
+ * String representation of log levels for backward compatibility.
+ * @public API
+ */
+export type LogLevelString = "ALL" | "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR" | "FATAL" | "SILENT" | "NONE";
+/**
+ * Legacy log level for backward compatibility.
+ * Maps to INFO level.
+ */
+export declare const LEGACY_LOG_LEVEL_NONE = "NONE";
+/**
+ * Convert string log level to enum.
+ * @param level - String log level
+ * @returns LogLevel enum value
+ * @public API
+ */
+export declare function parseLogLevel(level: string | LogLevel | LogLevelString): LogLevel;
+/**
+ * Get string representation of log level.
+ * @param level - LogLevel enum value
+ * @returns String representation
+ * @public API
+ */
+export declare function logLevelToString(level: LogLevel): string;
+/**
+ * Check if a log level should be logged based on configured level.
+ * @param messageLevel - The level of the message to log
+ * @param configuredLevel - The configured minimum log level
+ * @returns True if message should be logged
+ * @public API
+ */
+export declare function shouldLog(messageLevel: LogLevel, configuredLevel: LogLevel): boolean;

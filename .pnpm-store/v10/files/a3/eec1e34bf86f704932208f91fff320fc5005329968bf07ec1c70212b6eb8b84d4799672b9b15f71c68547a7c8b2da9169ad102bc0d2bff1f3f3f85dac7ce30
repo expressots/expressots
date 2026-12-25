@@ -1,0 +1,9 @@
+/**
+ * Metadata keys for exception filter system
+ * These are used by the exception filter decorators and registry
+ */
+export declare const EXCEPTION_FILTER_METADATA_KEY: {
+    exceptionFilter: string;
+    controllerExceptionFilters: string;
+    methodExceptionFilters: string;
+};

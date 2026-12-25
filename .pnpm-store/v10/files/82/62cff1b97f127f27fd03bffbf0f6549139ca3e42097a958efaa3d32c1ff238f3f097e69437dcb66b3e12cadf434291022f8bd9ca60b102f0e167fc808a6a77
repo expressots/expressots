@@ -1,0 +1,57 @@
+import type { Application } from "express";
+import { BaseEngineAdapter } from "./base-adapter.js";
+import type { EjsConfig } from "../render-config.js";
+/**
+ * EJS Engine Adapter
+ *
+ * @description Adapter for the EJS (Embedded JavaScript) template engine.
+ * Provides server-side rendering with JavaScript embedded in HTML.
+ *
+ * @example
+ * ```typescript
+ * this.Middleware.render({
+ *   engine: 'ejs',
+ *   viewsDir: 'src/views',
+ *   ejsOptions: {
+ *     serverOptions: { cache: true }
+ *   }
+ * });
+ * ```
+ *
+ * @public API
+ */
+export declare class EjsAdapter extends BaseEngineAdapter {
+    readonly name = "ejs";
+    readonly extensions: string[];
+    readonly packageName = "ejs";
+    readonly supportsStreaming = false;
+    readonly supportsSSR = false;
+    private ejs;
+    private options;
+    /**
+     * Initialize and configure the EJS engine.
+     *
+     * @param app - Express application instance
+     * @param options - EJS configuration options
+     */
+    setup(app: Application, options?: EjsConfig): Promise<void>;
+    /**
+     * Render a view to string.
+     *
+     * @param view - View name or path (without extension)
+     * @param data - Data to pass to the template
+     * @returns Rendered HTML string
+     */
+    render(view: string, data: any): Promise<string>;
+    /**
+     * Resolve the full path to a view file.
+     *
+     * @param view - View name or path
+     * @returns Full path to the view file
+     */
+    private resolveViewPath;
+    /**
+     * Handle hot reload.
+     */
+    onHotReload(): void;
+}

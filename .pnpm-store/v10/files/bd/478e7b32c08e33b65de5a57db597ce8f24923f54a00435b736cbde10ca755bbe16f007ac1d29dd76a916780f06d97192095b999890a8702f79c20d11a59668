@@ -1,0 +1,3 @@
+import { DecoratorTarget } from "./decorator_utils.js";
+declare function unmanaged(): (target: DecoratorTarget, targetKey: string | undefined, index: number) => void;
+export { unmanaged };

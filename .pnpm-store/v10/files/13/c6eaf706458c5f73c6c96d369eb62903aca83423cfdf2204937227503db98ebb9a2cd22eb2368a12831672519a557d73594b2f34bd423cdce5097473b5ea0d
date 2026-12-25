@@ -1,0 +1,99 @@
+/**
+ * Secret Value Wrapper
+ *
+ * @module config
+ *
+ * Wraps sensitive values to prevent accidental logging.
+ *
+ * Auto-redacted in logs, partial reveal in dev mode.
+ *
+ * @example
+ * ```typescript
+ * const secret = new SecretValueImpl("sk_live_abc123xyz789");
+ *
+ * // Safe for logging - shows redacted
+ * console.log(secret);        // "[REDACTED]"
+ * console.log(`Key: ${secret}`); // "Key: [REDACTED]"
+ *
+ * // Access actual value when needed
+ * const key = secret.value;   // "sk_live_abc123xyz789"
+ *
+ * // Partial reveal for debugging (dev mode only)
+ * console.log(secret.reveal()); // "sk_l...z789"
+ *
+ * // Safe comparison without revealing
+ * secret.equals("sk_live_abc123xyz789"); // true
+ * ```
+ */
+import { SecretValue, SecretFieldOptions } from "./config.interfaces.js";
+/**
+ * Implementation of SecretValue interface.
+ *
+ * @internal
+ */
+export declare class SecretValueImpl implements SecretValue {
+    private readonly _value;
+    private readonly _options;
+    private readonly _isDev;
+    constructor(value: string, options?: SecretFieldOptions);
+    /**
+     * Get the actual secret value.
+     */
+    get value(): string;
+    /**
+     * Check if secret is set (non-empty).
+     */
+    get isSet(): boolean;
+    /**
+     * Get length of secret.
+     */
+    get length(): number;
+    /**
+     * Returns redacted string for logging.
+     * Prevents accidental exposure in logs.
+     */
+    toString(): string;
+    /**
+     * Custom JSON serialization - always redacted.
+     */
+    toJSON(): string;
+    /**
+     * Partial reveal for debugging.
+     * Shows first/last N characters with dots in between.
+     *
+     * Only works in development mode with allowPartialReveal enabled.
+     *
+     * @example
+     * ```typescript
+     * // With revealStart: 4, revealEnd: 4
+     * secret.reveal() // "sk_l...z789"
+     * ```
+     */
+    reveal(): string;
+    /**
+     * Compare secret value without revealing.
+     * Safe for authentication checks.
+     *
+     * Uses timing-safe comparison to prevent timing attacks.
+     */
+    equals(other: string): boolean;
+}
+/**
+ * Create a SecretValue from a string.
+ *
+ * @param value - The secret string
+ * @param options - Secret field options
+ * @returns SecretValue wrapper
+ *
+ * @public API
+ */
+export declare function createSecretValue(value: string, options?: SecretFieldOptions): SecretValue;
+/**
+ * Check if a value is a SecretValue.
+ *
+ * @param value - Value to check
+ * @returns true if value is a SecretValue
+ *
+ * @public API
+ */
+export declare function isSecretValue(value: unknown): value is SecretValue;

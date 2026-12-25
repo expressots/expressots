@@ -1,0 +1,177 @@
+/**
+ * Validation error structure for detailed validation failures
+ */
+export interface ValidationError {
+    property: string;
+    messages: Array<string>;
+    value?: unknown;
+}
+/**
+ * RFC 7807 Problem Details structure
+ */
+export interface ProblemDetails {
+    type?: string;
+    title: string;
+    status: number;
+    detail?: string | Record<string, unknown>;
+    instance?: string;
+    timestamp?: string;
+    errorCode?: string;
+    service?: string;
+    validationErrors?: Array<ValidationError>;
+    [key: string]: unknown;
+}
+/**
+ * Options for creating an AppError with enhanced metadata
+ */
+export interface AppErrorOptions {
+    errorCode?: string;
+    details?: Record<string, unknown>;
+    instance?: string;
+    type?: string;
+    validationErrors?: Array<ValidationError>;
+    requestId?: string;
+}
+/**
+ * Application error class with RFC 7807 Problem Details support.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept error-handling
+ * @difficulty beginner
+ *
+ * @summary Quick Start
+ * Create application errors with HTTP status codes and rich metadata.
+ *
+ * @example
+ * ```typescript
+ * // Simple error
+ * throw new AppError("User not found", 404);
+ *
+ * // With helper methods
+ * throw AppError.notFound("User", "123");
+ * throw AppError.badRequest("Invalid input", { field: "email" });
+ * ```
+ *
+ * @layer internal
+ * @audience framework-developers
+ *
+ * **Internal Architecture**
+ *
+ * AppError extends Error with:
+ * - HTTP status code mapping
+ * - RFC 7807 Problem Details format
+ * - Rich metadata (errorCode, details, validationErrors)
+ * - Request correlation (requestId)
+ * - Timestamp tracking
+ *
+ * **Design Decisions**
+ * - Extends native Error for stack traces
+ * - RFC 7807 compliance for API consistency
+ * - Helper methods for common HTTP errors
+ * - Validation error support
+ *
+ * @see {@link StatusCode} for HTTP status codes
+ * @see {@link Report} for error reporting utility
+ *
+ * @layer advanced
+ * @audience power-users
+ *
+ * **Advanced Usage**
+ *
+ * With validation errors:
+ * ```typescript
+ * throw AppError.validationFailed([
+ *   { property: "email", messages: ["Invalid email format"] },
+ *   { property: "age", messages: ["Must be 18 or older"] }
+ * ]);
+ * ```
+ *
+ * With custom metadata:
+ * ```typescript
+ * throw new AppError("Custom error", 400, "MyService", {
+ *   errorCode: "CUSTOM_ERROR",
+ *   details: { userId: 123 },
+ *   requestId: "req-123"
+ * });
+ * ```
+ *
+ * @public API
+ */
+declare class AppError extends Error {
+    /**
+     * The HTTP status code associated with the error.
+     * Commonly used to define the HTTP response status code.
+     */
+    statusCode: number;
+    /**
+     * The service identifier associated with the error.
+     * This property can be used to trace the origin of the error in the application.
+     * It is optional and can be left undefined.
+     */
+    service?: string;
+    /**
+     * Application-specific error code for programmatic error handling
+     */
+    errorCode?: string;
+    /**
+     * Additional error context and details
+     */
+    details?: Record<string, unknown>;
+    /**
+     * URI reference that identifies the specific occurrence of the problem (RFC 7807)
+     */
+    instance?: string;
+    /**
+     * A URI reference that identifies the problem type (RFC 7807)
+     */
+    type?: string;
+    /**
+     * Timestamp when the error occurred
+     */
+    timestamp: Date;
+    /**
+     * Request correlation ID for tracing
+     */
+    requestId?: string;
+    /**
+     * Validation errors for validation failures
+     */
+    validationErrors?: Array<ValidationError>;
+    /**
+     * @param {string} message - The error message to be displayed.
+     * @param {number} [statusCode=500] - The HTTP status code associated with the error (default: 500).
+     * @param {string} [service] - The service identifier associated with the error.
+     * @param {AppErrorOptions} [options] - Additional error metadata options.
+     */
+    constructor(message: string, statusCode?: number, service?: string, options?: AppErrorOptions);
+    /**
+     * Creates a BadRequest (400) error
+     */
+    static badRequest(message: string, details?: Record<string, unknown>): AppError;
+    /**
+     * Creates a NotFound (404) error
+     */
+    static notFound(resource: string, id?: string): AppError;
+    /**
+     * Creates an Unauthorized (401) error
+     */
+    static unauthorized(message?: string): AppError;
+    /**
+     * Creates a Forbidden (403) error
+     */
+    static forbidden(message?: string): AppError;
+    /**
+     * Creates an UnprocessableEntity (422) validation error
+     */
+    static validationFailed(errors: Array<ValidationError>): AppError;
+    /**
+     * Creates a Conflict (409) error
+     */
+    static conflict(message: string, details?: Record<string, unknown>): AppError;
+    /**
+     * Converts the error to RFC 7807 Problem Details format
+     */
+    toProblemDetails(): ProblemDetails;
+}
+export { AppError };

@@ -1,0 +1,42 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.forEachBinding = forEachBinding;
+exports.getBoundImplementations = getBoundImplementations;
+/**
+ * Visit every binding in the container, including duplicates registered
+ * for the same service identifier. Returns the total count visited.
+ */
+function forEachBinding(container, visit) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const dict = container._bindingDictionary;
+    if (!dict)
+        return 0;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const map = dict._map;
+    if (!map)
+        return 0;
+    let count = 0;
+    for (const [serviceIdentifier, bindings] of map) {
+        for (const binding of bindings) {
+            visit(binding, serviceIdentifier);
+            count++;
+        }
+    }
+    return count;
+}
+/**
+ * Returns every implementation type currently bound in the container
+ * that is a real constructor function. Filters out factory and value
+ * bindings.
+ */
+function getBoundImplementations(container) {
+    const out = [];
+    forEachBinding(container, (binding) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const impl = binding.implementationType;
+        if (typeof impl === "function") {
+            out.push(impl);
+        }
+    });
+    return out;
+}

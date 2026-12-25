@@ -1,0 +1,80 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.RequireAuthentication = RequireAuthentication;
+exports.RequireRoles = RequireRoles;
+exports.RequirePermissions = RequirePermissions;
+exports.RequireOwnership = RequireOwnership;
+const guard_decorators_js_1 = require("../guard-decorators.js");
+const index_js_1 = require("../guards/index.js");
+/**
+ * Shorthand decorator for requiring authentication
+ * Equivalent to @UseGuards(RequireAuth())
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/users")
+ * export class UserController {
+ *   @Get("/profile")
+ *   @RequireAuthentication()
+ *   getProfile(@principal() principal: Principal) {
+ *     return principal.details;
+ *   }
+ * }
+ * ```
+ */
+function RequireAuthentication() {
+    return (0, guard_decorators_js_1.UseGuards)((0, index_js_1.RequireAuth)());
+}
+/**
+ * Shorthand decorator for requiring specific roles
+ * Equivalent to @UseGuards(RequireRole(...roles))
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/admin")
+ * export class AdminController {
+ *   @Get("/users")
+ *   @RequireRoles("admin")
+ *   getUsers() {}
+ * }
+ * ```
+ */
+function RequireRoles(...roles) {
+    return (0, guard_decorators_js_1.UseGuards)((0, index_js_1.RequireRole)(...roles));
+}
+/**
+ * Shorthand decorator for requiring specific permissions
+ * Equivalent to @UseGuards(RequirePermission(...permissions))
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/documents")
+ * export class DocumentController {
+ *   @Get("/")
+ *   @RequirePermissions("documents:read")
+ *   listDocuments() {}
+ * }
+ * ```
+ */
+function RequirePermissions(...permissions) {
+    return (0, guard_decorators_js_1.UseGuards)(...permissions.map((p) => (0, index_js_1.RequirePermission)(p)));
+}
+/**
+ * Shorthand decorator for requiring resource ownership
+ * Equivalent to @UseGuards(RequireResourceOwner(paramName))
+ *
+ * @example
+ * ```typescript
+ * @controller("/api/documents")
+ * export class DocumentController {
+ *   @Delete("/:id")
+ *   @RequireOwnership("id")
+ *   deleteDocument(@param("id") id: string) {
+ *     // Only resource owner can delete
+ *   }
+ * }
+ * ```
+ */
+function RequireOwnership(paramName = "id") {
+    return (0, guard_decorators_js_1.UseGuards)((0, index_js_1.RequireResourceOwner)(paramName));
+}

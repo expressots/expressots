@@ -1,0 +1,46 @@
+/**
+ * API Snapshot Testing
+ *
+ * @module testing
+ *
+ * Provides snapshot testing for API responses.
+ * Automatically detects breaking changes in API structure.
+ *
+ * @example
+ * ```typescript
+ * await snapshotRequest(app)
+ *   .get("/users")
+ *   .expectSnapshot({ ignore: ["createdAt", "updatedAt"] });
+ * ```
+ */
+import { SnapshotRequestBuilder, SnapshotOptions } from "./testing.interfaces.js";
+/**
+ * Create a snapshot request builder.
+ *
+ * @param appOrUrl - Test app or base URL
+ * @returns Snapshot request builder
+ *
+ * @example
+ * ```typescript
+ * await snapshotRequest(app)
+ *   .get("/users")
+ *   .expectSnapshot({ ignore: ["id", "createdAt"] });
+ * ```
+ */
+export declare function snapshotRequest(appOrUrl: {
+    baseUrl: string;
+} | string): SnapshotRequestBuilder;
+/**
+ * Snapshot assertion helper for use with Jest/Vitest.
+ *
+ * @example
+ * ```typescript
+ * expect(response.body).toMatchApiSnapshot({
+ *   ignore: ["id", "createdAt"]
+ * });
+ * ```
+ */
+export declare function toMatchApiSnapshot(received: unknown, options?: SnapshotOptions): {
+    pass: boolean;
+    message: () => string;
+};

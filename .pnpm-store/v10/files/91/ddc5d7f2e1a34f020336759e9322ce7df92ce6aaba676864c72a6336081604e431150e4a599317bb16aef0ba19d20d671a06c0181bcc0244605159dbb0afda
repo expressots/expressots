@@ -1,0 +1,64 @@
+import { Request, Response } from "express";
+import { interfaces } from "../../di/interfaces/interfaces.js";
+import { ContentNegotiationOptions, NegotiationResult } from "../interfaces/content-negotiation.interface.js";
+import { FormatterRegistry } from "./formatter-registry.js";
+/**
+ * Service for handling content negotiation.
+ */
+export declare class ContentNegotiationService {
+    private registry;
+    private options;
+    private enabled;
+    constructor(container?: interfaces.Container);
+    /**
+     * Configures content negotiation with the provided options.
+     */
+    configure(options: ContentNegotiationOptions): void;
+    /**
+     * Checks if content negotiation is enabled.
+     */
+    isEnabled(): boolean;
+    /**
+     * Negotiates the best content type based on the Accept header.
+     * @param req - Express request object
+     * @param availableTypes - Optional array of explicitly available types (from decorators)
+     * @returns Negotiation result or undefined if no match
+     */
+    negotiate(req: Request, availableTypes?: Array<string>): NegotiationResult | undefined;
+    /**
+     * Formats response data using the negotiated formatter.
+     * @param data - Data to format
+     * @param result - Negotiation result
+     * @returns Formatted data
+     */
+    formatResponse(data: unknown, result: NegotiationResult): Promise<string | Buffer>;
+    /**
+     * Handles response formatting with content negotiation.
+     * @param req - Express request object
+     * @param res - Express response object
+     * @param data - Data to send
+     * @param availableTypes - Optional explicitly available types
+     * @returns True if response was handled, false otherwise
+     */
+    handleResponse(req: Request, res: Response, data: unknown, availableTypes?: Array<string>): Promise<boolean>;
+    /**
+     * Negotiates with quality value support.
+     */
+    private negotiateWithQuality;
+    /**
+     * Gets all available content types from registered formatters.
+     */
+    private getAllAvailableTypes;
+    /**
+     * Gets the default formatter.
+     */
+    private getDefaultFormatter;
+    /**
+     * Gets default options.
+     */
+    private getDefaultOptions;
+    /**
+     * Gets the formatter registry (for advanced usage).
+     */
+    getRegistry(): FormatterRegistry;
+}

@@ -1,0 +1,32 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.LogLevel = void 0;
+exports.log = log;
+const process_1 = require("process");
+/**
+ * Logger utility for dotenv
+ */
+var LogLevel;
+(function (LogLevel) {
+    LogLevel["Info"] = "info";
+    LogLevel["Warn"] = "warn";
+    LogLevel["Debug"] = "debug";
+})(LogLevel || (exports.LogLevel = LogLevel = {}));
+/**
+ * Log a message
+ * @param message - The message to log
+ * @param logLevel - The log level. Defaults to LogLevel.Info
+ */
+function log(message, logLevel = LogLevel.Info) {
+    switch (logLevel) {
+        case LogLevel.Info:
+            process_1.stdout.write(`[ExpressoTS][INFO] ${message}\n`);
+            break;
+        case LogLevel.Warn:
+            process_1.stdout.write(`[ExpressoTS][WARN] ${message}\n`);
+            break;
+        case LogLevel.Debug:
+            process_1.stdout.write(`[ExpressoTS][DEBUG] ${message}\n`);
+            break;
+    }
+}

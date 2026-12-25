@@ -1,0 +1,118 @@
+"use strict";
+/**
+ * Yup Validation Adapter
+ * @module @expressots/core/validation
+ *
+ * Built-in adapter for the [yup](https://github.com/jquense/yup) validation
+ * library. `yup` is declared as an *optional* peer dependency: install it
+ * explicitly (`npm i yup`) to enable this adapter.
+ *
+ * @example
+ * ```ts
+ * import * as yup from "yup";
+ * import { validationRegistry, createYupValidator } from "@expressots/core";
+ *
+ * validationRegistry.register(createYupValidator());
+ *
+ * const CreateUserSchema = yup.object({
+ *   email: yup.string().email().required(),
+ *   age:   yup.number().integer().min(18).required(),
+ * });
+ *
+ * @controller("/users")
+ * class UsersController {
+ *   @Post("/")
+ *   create(@body(CreateUserSchema) input: yup.InferType<typeof CreateUserSchema>) {
+ *     // input is fully typed and validated
+ *   }
+ * }
+ * ```
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.YupValidatorAdapter = void 0;
+exports.createYupValidator = createYupValidator;
+/**
+ * Adapter for [yup](https://github.com/jquense/yup). Detects yup schemas at
+ * runtime by checking for the `__isYupSchema__` brand or the presence of a
+ * `validate` + `cast` method pair.
+ *
+ * @public API
+ */
+class YupValidatorAdapter {
+    constructor() {
+        this.name = "yup";
+        this.priority = 80;
+    }
+    canHandle(schema) {
+        if (schema === null || typeof schema !== "object")
+            return false;
+        const candidate = schema;
+        if (candidate.__isYupSchema__ === true)
+            return true;
+        return (typeof candidate.validate === "function" &&
+            typeof candidate.cast === "function");
+    }
+    async validate(data, schema, options) {
+        if (typeof schema.validate !== "function") {
+            return {
+                success: false,
+                errors: [
+                    {
+                        path: "",
+                        message: "YupValidatorAdapter received a schema with no validate() method.",
+                        code: "invalid_schema",
+                    },
+                ],
+            };
+        }
+        try {
+            const yupOptions = {
+                abortEarly: options?.abortEarly ?? false,
+                stripUnknown: options?.stripUnknown ?? false,
+            };
+            const validated = await schema.validate(data, yupOptions);
+            return { success: true, data: validated };
+        }
+        catch (error) {
+            const yupError = error;
+            // yup batches per-field issues into `inner` when abortEarly is false,
+            // and emits a single message otherwise.
+            const issues = yupError?.inner && yupError.inner.length > 0
+                ? yupError.inner
+                : [yupError];
+            return {
+                success: false,
+                errors: this.mapIssues(issues),
+            };
+        }
+    }
+    async transform(data, schema) {
+        if (typeof schema.cast === "function") {
+            try {
+                return schema.cast(data);
+            }
+            catch {
+                return data;
+            }
+        }
+        return data;
+    }
+    mapIssues(issues) {
+        return issues.map((issue) => ({
+            path: issue.path ?? "",
+            message: issue.message ?? "Validation failed",
+            code: issue.type ?? "validation_error",
+            received: issue.value,
+        }));
+    }
+}
+exports.YupValidatorAdapter = YupValidatorAdapter;
+/**
+ * Convenience factory matching the `createXxxValidator` naming used by the
+ * other adapters. Equivalent to `new YupValidatorAdapter()`.
+ *
+ * @public API
+ */
+function createYupValidator() {
+    return new YupValidatorAdapter();
+}

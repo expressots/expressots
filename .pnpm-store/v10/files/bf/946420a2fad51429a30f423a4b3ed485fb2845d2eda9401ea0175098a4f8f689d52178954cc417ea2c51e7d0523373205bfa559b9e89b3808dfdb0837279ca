@@ -1,0 +1,49 @@
+"use strict";
+/**
+ * Provider Interfaces for ExpressoTS
+ *
+ * These interfaces enable building rich, self-describing providers with
+ * optional capabilities like health checks, metrics, and configuration.
+ *
+ * @module provider
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.isHealthCheck = isHealthCheck;
+exports.isMetrics = isMetrics;
+exports.isConfigurable = isConfigurable;
+/**
+ * Type guard to check if an object implements IHealthCheck
+ * @param obj - The object to check
+ * @returns true if the object implements IHealthCheck
+ * @internal
+ */
+function isHealthCheck(obj) {
+    return (obj !== null &&
+        typeof obj === "object" &&
+        "healthCheck" in obj &&
+        typeof obj.healthCheck === "function");
+}
+/**
+ * Type guard to check if an object implements IMetrics
+ * @param obj - The object to check
+ * @returns true if the object implements IMetrics
+ * @internal
+ */
+function isMetrics(obj) {
+    return (obj !== null &&
+        typeof obj === "object" &&
+        "getMetrics" in obj &&
+        typeof obj.getMetrics === "function");
+}
+/**
+ * Type guard to check if an object implements IConfigurable
+ * @param obj - The object to check
+ * @returns true if the object implements IConfigurable
+ * @internal
+ */
+function isConfigurable(obj) {
+    return (obj !== null &&
+        typeof obj === "object" &&
+        "configure" in obj &&
+        typeof obj.configure === "function");
+}

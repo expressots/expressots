@@ -1,0 +1,19 @@
+import ProvideWhenSyntax from "./provide_when_syntax.js";
+import ProvideDoneSyntax from "./provide_done_syntax.js";
+class ProvideOnSyntax {
+    _bindingOnSyntax;
+    _provideDoneSyntax;
+    constructor(bindingOnSyntax, provideDoneSyntax) {
+        this._bindingOnSyntax = bindingOnSyntax;
+        this._provideDoneSyntax = provideDoneSyntax;
+    }
+    onActivation(fn) {
+        const bindingWhenSyntax = (bind, target) => this._bindingOnSyntax(bind, target).onActivation(fn);
+        const onDoneSyntax = new ProvideDoneSyntax(bindingWhenSyntax);
+        return new ProvideWhenSyntax(bindingWhenSyntax, onDoneSyntax);
+    }
+    done(force) {
+        return this._provideDoneSyntax.done(force);
+    }
+}
+export default ProvideOnSyntax;

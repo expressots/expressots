@@ -1,0 +1,16 @@
+/**
+ * Type guard for conditional interceptor
+ */
+export function isConditionalInterceptor(value) {
+    return (typeof value === "object" &&
+        value !== null &&
+        value.__isConditional === true);
+}
+/**
+ * Type guard for composed interceptor
+ */
+export function isComposedInterceptor(value) {
+    return (typeof value === "object" &&
+        value !== null &&
+        value.__isComposed === true);
+}

@@ -1,0 +1,54 @@
+import { LogEntry } from "./utils/log-entry.js";
+import { Redactor } from "./logger.redaction.js";
+import { GroupedLogEntry } from "./logger.grouping.js";
+/**
+ * Options for log formatting.
+ */
+export interface FormatOptions {
+    /** Enable redaction of sensitive data */
+    redact?: boolean;
+    /** Custom redactor instance (uses global if not provided) */
+    redactor?: Redactor;
+    /**
+     * Emit ANSI color escape codes. When false, the formatted output is
+     * post-processed to strip every ANSI escape. Defaults to true (colored).
+     *
+     * Disable this for non-TTY consumers like cloud log viewers (Azure
+     * App Service, AWS CloudWatch, Heroku, Kubernetes, etc.) and Studio's
+     * Live Logs panel, all of which display the raw text without
+     * interpreting terminal escape sequences.
+     */
+    colors?: boolean;
+}
+/**
+ * Format log entry for development (human-readable, colored).
+ * @param entry - Log entry to format
+ * @param options - Formatting options (redaction, etc.)
+ * @returns Formatted string
+ * @public API
+ */
+export declare function formatDev(entry: LogEntry, options?: FormatOptions): string;
+/**
+ * Format log entry for production (JSON structured).
+ * @param entry - Log entry to format
+ * @param options - Formatting options (redaction, etc.)
+ * @returns JSON string
+ * @public API
+ */
+export declare function formatProd(entry: LogEntry, options?: FormatOptions): string;
+/**
+ * Format a grouped log entry for development output.
+ * @param groupedEntry - Grouped log entry
+ * @param options - Formatting options
+ * @returns Formatted string
+ * @public API
+ */
+export declare function formatGroupedDev(groupedEntry: GroupedLogEntry, options?: FormatOptions): string;
+/**
+ * Format a grouped log entry for production (JSON).
+ * @param groupedEntry - Grouped log entry
+ * @param options - Formatting options
+ * @returns JSON string
+ * @public API
+ */
+export declare function formatGroupedProd(groupedEntry: GroupedLogEntry, options?: FormatOptions): string;

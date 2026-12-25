@@ -1,0 +1,117 @@
+/**
+ * Request Context Mocking
+ *
+ * @module testing
+ *
+ * Mock entire request contexts for testing guards, middleware, and services.
+ *
+ * @example
+ * ```typescript
+ * const context = mockContext({
+ *   user: { id: 123, role: "admin" },
+ *   headers: { "x-api-key": "test-key" },
+ *   params: { id: "456" }
+ * });
+ *
+ * const guard = container.get(AdminGuard);
+ * const result = await guard.canActivate(context);
+ * expect(result).toBe(true);
+ * ```
+ */
+import { Request, Response } from "express";
+import { MockContextOptions, MockContext, MockFunction } from "./testing.interfaces.js";
+/**
+ * Create a mock request context for testing.
+ *
+ * @layer public
+ * @audience application-developers
+ * @concept testing
+ *
+ * Creates mock Express request and response objects for testing
+ * guards, middleware, interceptors, and services.
+ *
+ * @param options - Mock context options
+ * @returns Mock context with request, response, and utilities
+ *
+ * @example
+ * ```typescript
+ * // Basic usage
+ * const ctx = mockContext({
+ *   user: { id: 123, role: "admin" },
+ *   headers: { "authorization": "Bearer token123" }
+ * });
+ *
+ * // Test a guard
+ * const guard = container.get(AuthGuard);
+ * const canActivate = await guard.canActivate(ctx);
+ * expect(canActivate).toBe(true);
+ *
+ * // Test middleware
+ * const middleware = container.get(LoggingMiddleware);
+ * await middleware.use(ctx.request, ctx.response, ctx.next);
+ * expect(ctx.next).toHaveBeenCalled();
+ *
+ * // Update context
+ * ctx.update({ user: { id: 456, role: "user" } });
+ *
+ * // Reset to initial state
+ * ctx.reset();
+ * ```
+ */
+export declare function mockContext(options?: MockContextOptions): MockContext;
+/**
+ * Create a mock execution context compatible with ExpressoTS guards/interceptors.
+ *
+ * @example
+ * ```typescript
+ * const execContext = mockExecutionContext({
+ *   user: { id: 123 },
+ *   params: { id: "456" }
+ * });
+ *
+ * const result = await guard.canActivate(execContext);
+ * ```
+ */
+export declare function mockExecutionContext(options?: MockContextOptions): {
+    request: Request;
+    response: Response;
+    getRequest: () => Request;
+    getResponse: () => Response;
+    getClass: () => new (...args: Array<unknown>) => unknown;
+    getHandler: () => (...args: Array<unknown>) => unknown;
+    switchToHttp: () => {
+        getRequest: () => Request;
+        getResponse: () => Response;
+    };
+};
+/**
+ * Create a mock next function that tracks calls.
+ *
+ * @example
+ * ```typescript
+ * const next = mockNextFunction();
+ * await middleware.use(req, res, next);
+ * expect(next).toHaveBeenCalled();
+ * expect(next.mock.calls.length).toBe(1);
+ * ```
+ */
+export declare function mockNextFunction(): MockFunction;
+/**
+ * Create mock request/response pair for simple middleware testing.
+ *
+ * @example
+ * ```typescript
+ * const { req, res, next } = mockReqRes({
+ *   method: "POST",
+ *   body: { name: "Test" }
+ * });
+ *
+ * await validationMiddleware(req, res, next);
+ * expect(next).toHaveBeenCalled();
+ * ```
+ */
+export declare function mockReqRes(options?: MockContextOptions): {
+    req: Request;
+    res: Response;
+    next: MockFunction;
+};
