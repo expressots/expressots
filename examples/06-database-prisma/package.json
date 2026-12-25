@@ -26,7 +26,7 @@
         "@expressots/core": "4.6.1",
         "@expressots/shared": "4.6.1",
         "@prisma/client": "^6.9.0",
-        "express": "5.2.1",
+        "express": "^5.1.0",
         "zod": "^4.6.7"
     },
     "devDependencies": {
