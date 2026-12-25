@@ -1,10 +1,10 @@
 import chalk from "chalk";
-import degit from "degit";
 import inquirer from "inquirer";
 import { BUNDLE_VERSION } from "../../cli";
 import { centerText } from "../../utils/center-text";
 import { changePackageName } from "../../utils/change-package-info";
 import { printError } from "../../utils/cli-ui";
+import { cloneTemplate } from "../../utils/clone-template";
 
 /**
  * Override the templates ref/tag, mirroring `EXPRESSOTS_TEMPLATE_REF` in the
@@ -28,7 +28,7 @@ async function cloneProviderTemplate(targetDir: string): Promise<void> {
 	const primaryRepo = `expressots/templates/provider#${primaryRef}`;
 
 	try {
-		await degit(primaryRepo, { force: false }).clone(targetDir);
+		await cloneTemplate(primaryRepo, targetDir);
 		return;
 	} catch (err: any) {
 		const isMissingRef = err?.code === "MISSING_REF";
@@ -43,9 +43,10 @@ async function cloneProviderTemplate(targetDir: string): Promise<void> {
 					`Set EXPRESSOTS_TEMPLATE_REF=<branch-or-tag> to override.`,
 			),
 		);
-		await degit(`expressots/templates/provider#${PREVIEW_FALLBACK_REF}`, {
-			force: false,
-		}).clone(targetDir);
+		await cloneTemplate(
+			`expressots/templates/provider#${PREVIEW_FALLBACK_REF}`,
+			targetDir,
+		);
 	}
 }
 
