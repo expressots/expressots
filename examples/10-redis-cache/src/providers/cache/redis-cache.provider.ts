@@ -26,7 +26,9 @@ export class RedisCacheProvider implements IBootstrap, IShutdown {
         const redisUrl = process.env.REDIS_URL?.trim();
 
         if (!redisUrl) {
-            this.logger.info("REDIS_URL not set; using in-memory cache fallback");
+            this.logger.info(
+                "REDIS_URL not set; using in-memory cache fallback",
+            );
             this.useRedis = false;
             return;
         }
@@ -115,7 +117,9 @@ export class RedisCacheProvider implements IBootstrap, IShutdown {
     }
 
     async shutdown(signal?: NodeJS.Signals): Promise<void> {
-        this.logger.info(`Shutting down cache provider (${signal ?? "manual"})`);
+        this.logger.info(
+            `Shutting down cache provider (${signal ?? "manual"})`,
+        );
         this.disconnectRedis();
         this.memory.clear();
     }

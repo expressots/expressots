@@ -207,7 +207,7 @@ describe("formatV5Report", () => {
 					imports: [],
 				},
 				{
-					name: "combineModules(UserModule)",
+					name: "createApp",
 					controllers: [],
 					providers: [],
 					imports: ["UserModule"],
@@ -442,6 +442,37 @@ export const app`,
 			expect(off.status).toBe(0);
 			expect(JSON.parse(off.stdout)).not.toHaveProperty("warnings");
 		}
+	});
+
+	it("counts a controller listed beside modules, and does not warn of it", () => {
+		fs.writeFileSync(
+			path.join(dir, "src", "health.controller.ts"),
+			`import { GET, controller } from "@expressots/core/next";
+
+@controller("/health")
+export class HealthController {
+    @GET("/", { public: true }) check(): string { return "up"; }
+}
+`,
+		);
+		const file = path.join(dir, "src", "app.ts");
+		fs.writeFileSync(
+			file,
+			`import { HealthController } from "./health.controller";\n${APP.replace(
+				"createApp(createModule([Users])",
+				"createApp([createModule([Users]), HealthController]",
+			)}`,
+		);
+		const check = run("check", "--json");
+		expect(check.status).toBe(0);
+		const outcome = JSON.parse(check.stdout);
+		expect(outcome).toMatchObject({ ok: true, modules: 2, controllers: 2 });
+		expect(outcome).not.toHaveProperty("warnings");
+
+		const { stdout } = run("inspect");
+		expect(stdout).toContain("Modules (2)");
+		expect(stdout).toMatch(/createApp\s+HealthController/);
+		expect(stdout).toMatch(/GET\s+\/api\/health\s+HealthController\.check/);
 	});
 
 	it("fails with EXP1001 and its chain when nothing provides a dependency", () => {
