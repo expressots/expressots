@@ -249,9 +249,7 @@ describe("security scans", () => {
 				ciStrategy,
 				includeSecurityScans,
 			})) {
-				// GitLab lists its stages, with or without a job in them.
-				const jobs = text.replace("  - security\n", "");
-				expect([name, SCANS.exec(jobs)?.[0]]).toEqual([name, undefined]);
+				expect([name, SCANS.exec(text)?.[0]]).toEqual([name, undefined]);
 				expect(text).not.toMatch(/needs: .*security/);
 			}
 		},
@@ -264,7 +262,9 @@ describe("security scans", () => {
 		expect(found).toEqual([
 			".github/workflows/cd-docker.yml",
 			".gitlab-ci.yml",
+			".circleci/config.yml",
 			"Jenkinsfile",
+			"bitbucket-pipelines.yml",
 			"azure-pipelines.yml",
 		]);
 	});

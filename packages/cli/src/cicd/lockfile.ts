@@ -15,10 +15,20 @@ export function isIgnored(gitignore: string, file: string): boolean {
 		const expression = pattern
 			.replace(/[.+^${}()|\\]/g, "\\$&")
 			.replace(/\*+/g, ".*")
-			.replace(/\?/g, ".");
-		if (new RegExp(`^${expression}$`).test(file)) ignored = !not;
+			.replace(/\?/g, ".")
+			.replace(/\[!/g, "[^");
+		if (matches(`^${expression}$`, file)) ignored = !not;
 	}
 	return ignored;
+}
+
+/** A pattern with a `[` that nothing closes, such as `foo[`, matches no file. */
+function matches(expression: string, file: string): boolean {
+	try {
+		return new RegExp(expression).test(file);
+	} catch {
+		return false;
+	}
 }
 
 /** Say that the pipelines have no lockfile to install from, if so. */

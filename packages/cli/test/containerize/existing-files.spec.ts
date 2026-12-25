@@ -237,8 +237,8 @@ describe("the files name each other", () => {
 			file,
 		]);
 		const names = named();
-		// Compose, six pipelines, and Jenkins builds twice.
-		expect(names).toHaveLength(8);
+		// Compose and six pipelines.
+		expect(names).toHaveLength(7);
 		for (const [, dockerfile] of names) expect(dockerfile).toBe(file);
 	});
 

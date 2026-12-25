@@ -1,11 +1,13 @@
 import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { circleCiNodeImage, image } from "../images";
+import { circleCiImageScan } from "../image-scan";
+import { otherImage } from "../other-image";
+import { ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
 import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
-	getCiInstallCommand,
 	getLockfileName,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
@@ -23,6 +25,9 @@ export async function generateCircleCI(
 	);
 }
 
+/** The image that this run pushed. */
+const PUSHED = "$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME:$CIRCLE_SHA1";
+
 function generateCircleCIContent(options: GeneratorOptions): string {
 	const {
 		nodeVersion,
@@ -35,9 +40,7 @@ function generateCircleCIContent(options: GeneratorOptions): string {
 		branch,
 	} = options;
 
-	const installCmd = getCiInstallCommand(packageManager, {
-		bootstrapBun: true,
-	});
+	const installCmd = ciInstall(packageManager, { sudo: true });
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lockfile = getLockfileName(packageManager);
 
@@ -182,6 +185,9 @@ ${testSteps.circleci(checks.tests)}`;
 
 `;
 
+	// Container scan
+	if (includeSecurity) content += circleCiImageScan(PUSHED);
+
 	// Deploy job
 	if (deployTarget !== "none") {
 		content += generateCircleCIDeployJob(deployTarget);
@@ -242,10 +248,20 @@ ${afterLint}`;
               only: ${branch}
 `;
 
+	if (includeSecurity) {
+		content += `      - scan-image:
+          requires:
+            - docker-build
+          filters:
+            branches:
+              only: ${branch}
+`;
+	}
+
 	if (deployTarget !== "none") {
 		content += `      - deploy:
           requires:
-            - docker-build
+            - ${includeSecurity ? "scan-image" : "docker-build"}
           filters:
             branches:
               only: ${branch}
@@ -262,10 +278,19 @@ function generateCircleCIDeployJob(target: string): string {
     docker:
       - image: ${image("alpine/kubectl")}
     steps:
+      # KUBE_CONFIG, an environment variable of the project, has the kubeconfig
+      # in base64
+      - run:
+          name: Configure kubectl
+          command: |
+            ${checkVariables(["KUBE_CONFIG"], "the environment variables of the project").join("\n            ")}
+            umask 077
+            mkdir -p ~/.kube
+            echo "$KUBE_CONFIG" | base64 -d > ~/.kube/config
       - run:
           name: Deploy to Kubernetes
           command: |
-            kubectl set image deployment/expressots-app app=$DOCKER_IMAGE:$CIRCLE_SHA1
+            kubectl set image deployment/expressots-app app=${PUSHED}
             kubectl rollout status deployment/expressots-app
 
 `;
@@ -277,8 +302,8 @@ function generateCircleCIDeployJob(target: string): string {
       - checkout
       - run:
           name: Install Railway CLI
-          command: npm install -g @railway/cli
-      - run:
+          command: sudo npm install -g @railway/cli
+${otherImage("railway", "      ")}      - run:
           name: Deploy to Railway
           command: railway up
 
@@ -290,7 +315,7 @@ function generateCircleCIDeployJob(target: string): string {
     steps:
       - run:
           name: Deploy
-          command: echo "Deploy to ${target}"
+          command: echo "Deploy ${PUSHED} to ${target}"
 
 `;
 	}

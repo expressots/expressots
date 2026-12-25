@@ -1,9 +1,12 @@
 import chalk from "chalk";
 import { stdout } from "process";
+import { DEFAULT_NODE } from "../analyzers/node-version";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import {
+	getAuditCommand,
 	getCiInstallCommand,
 	getRunScriptCommand,
+	isYarnBerry,
 } from "../../utils/package-manager-commands";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
 import { action } from "../../cicd/actions";
@@ -15,7 +18,15 @@ import {
 	type EndToEnd,
 } from "../../cicd/end-to-end";
 import { circleCiNodeImage, image } from "../../cicd/images";
-import { githubImageScan } from "../../cicd/image-scan";
+import {
+	azureImageScan,
+	bitbucketImageScan,
+	circleCiImageScan,
+	githubImageScan,
+	gitlabImageScan,
+	jenkinsImage,
+} from "../../cicd/image-scan";
+import { ciInstall, githubSetup } from "../../cicd/package-manager";
 import {
 	findProjectChecks,
 	INFORMATIVE,
@@ -218,7 +229,7 @@ function generateGitHubActionsWorkflow(
 	const includeSecurityScans = scansSecurity(options);
 	const e2e =
 		options.includeE2E && analysis ? findEndToEnd(analysis) : undefined;
-	const nodeVersion = analysis?.nodeVersion || "20";
+	const nodeVersion = analysis?.nodeVersion || DEFAULT_NODE;
 	const packageManager = analysis?.packageManager || "npm";
 	const { platforms } = getPresetConfig(options.preset);
 
@@ -263,14 +274,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: \${{ env.NODE_VERSION }}
-          cache: '${packageManager}'
+${githubSetup(packageManager)}
 
       - name: Install dependencies
-        run: ${getInstallCommand(packageManager)}
+        run: ${getCiInstallCommand(packageManager)}
 
       - name: Run linter
         run: ${checks.lint}
@@ -288,14 +295,10 @@ ${format}
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: \${{ env.NODE_VERSION }}
-          cache: '${packageManager}'
+${githubSetup(packageManager)}
 
       - name: Install dependencies
-        run: ${getInstallCommand(packageManager)}
+        run: ${getCiInstallCommand(packageManager)}
 ${checks.lint ? "" : format}
 ${testSteps.github(checks.tests, { plain: "Run unit tests", blank: "\n" })}
 ${
@@ -364,7 +367,10 @@ ${
     permissions:
       contents: read
       packages: write
-${e2e ? "    outputs:\n      version: ${{ steps.meta.outputs.version }}\n" : ""}    
+    outputs:
+      # Without the name: it has a secret in it, and GitHub passes none on.
+      digest: \${{ steps.build.outputs.digest }}
+    
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -458,20 +464,16 @@ ${
           username: \${{ secrets.DOCKER_USERNAME }}
           password: \${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: \${{ env.NODE_VERSION }}
-          cache: '${packageManager}'
+${githubSetup(packageManager)}
 
       - name: Install dependencies
-        run: ${getInstallCommand(packageManager)}
+        run: ${getCiInstallCommand(packageManager)}
 
       - name: Start the pushed image and run E2E tests
         run: |
           ${script.join("\n          ")}
         env:
-          IMAGE: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}:\${{ needs.build.outputs.version }}
+          IMAGE: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}@\${{ needs.build.outputs.digest }}
 ${e2e.variables.map((name) => `          ${name}: \${{ secrets.${name} }}\n`).join("")}
 `;
 	}
@@ -490,7 +492,7 @@ ${e2e.variables.map((name) => `          ${name}: \${{ secrets.${name} }}\n`).jo
       - name: Deploy notification
         run: |
           echo "Deploying \${{ env.DOCKER_IMAGE }} to ${options.environment || "production"}"
-          echo "Image: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}:latest"
+          echo "Image: \${{ secrets.DOCKER_USERNAME }}/\${{ env.DOCKER_IMAGE }}@\${{ needs.build.outputs.digest }}"
 
       # Add your deployment steps here:
       # - Deploy to Kubernetes
@@ -518,7 +520,7 @@ function generateGitLabCIConfig(
 	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
 ): string {
-	const nodeVersion = analysis?.nodeVersion || "20";
+	const nodeVersion = analysis?.nodeVersion || DEFAULT_NODE;
 	const packageManager = analysis?.packageManager || "npm";
 	const includeSecurityScans = scansSecurity(options);
 
@@ -532,9 +534,8 @@ variables:
   DOCKER_DRIVER: overlay2
 
 stages:${checks.lint ? "\n  - lint" : ""}
-  - test
-  - security
-  - build
+  - test${includeSecurityScans ? "\n  - security" : ""}
+  - build${includeSecurityScans ? "\n  - scan" : ""}
   - deploy
 
 cache:
@@ -548,7 +549,7 @@ ${
 lint:
   stage: lint
   script:
-    - ${getInstallCommand(packageManager)}
+    - ${ciInstall(packageManager)}
     - ${checks.lint}
   rules:
     - if: $CI_MERGE_REQUEST_ID
@@ -560,7 +561,7 @@ lint:
 test:
   stage: test
   script:
-    - ${getInstallCommand(packageManager)}
+    - ${ciInstall(packageManager)}
     - ${testSteps.list("gitlab", checks.tests)}
 ${
 	checks.coverage
@@ -595,8 +596,8 @@ security:
 dependency-scanning:
   stage: security
   script:
-    - ${getInstallCommand(packageManager)}
-    - ${packageManager} audit --audit-level=moderate
+    - ${ciInstall(packageManager)}
+    - ${getAuditCommand(packageManager, "moderate")}
   # ${INFORMATIVE}
   allow_failure: true
   rules:
@@ -623,12 +624,20 @@ build:
     - main
     - develop
 
-# Deploy Job
+${
+	includeSecurityScans
+		? gitlabImageScan(
+				"$DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA",
+				{ user: "$DOCKER_USERNAME", password: "$DOCKER_PASSWORD" },
+				["main", "develop"],
+			)
+		: ""
+}# Deploy Job
 deploy:
   stage: deploy
   image: alpine:3
   script:
-    - echo "Deploying $DOCKER_IMAGE to ${options.environment || "production"}"
+    - echo "Deploying $DOCKER_USERNAME/$DOCKER_IMAGE:$CI_COMMIT_SHORT_SHA to ${options.environment || "production"}"
     - echo "Add your deployment commands here"
   environment:
     name: ${options.environment || "production"}
@@ -645,8 +654,10 @@ function generateCircleCIConfig(
 	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
 ): string {
-	const nodeVersion = analysis?.nodeVersion || "20";
+	const nodeVersion = analysis?.nodeVersion || DEFAULT_NODE;
 	const packageManager = analysis?.packageManager || "npm";
+	const scans = scansSecurity(options);
+	const pushed = "$DOCKER_LOGIN/expressots-app:$CIRCLE_SHA1";
 
 	return `# CircleCI Configuration
 # Generated by ExpressoTS CLI
@@ -669,9 +680,7 @@ ${
     executor: node-executor
     steps:
       - checkout
-      - node/install-packages:
-          pkg-manager: ${packageManager}
-      - run:
+${circleCiInstall(packageManager)}      - run:
           name: Run linter
           command: ${checks.lint}
 
@@ -681,9 +690,7 @@ ${
     executor: node-executor
     steps:
       - checkout
-      - node/install-packages:
-          pkg-manager: ${packageManager}
-${testSteps.circleci(checks.tests)}${
+${circleCiInstall(packageManager)}${testSteps.circleci(checks.tests)}${
 		checks.coverage
 			? `      - store_test_results:
           path: ./coverage
@@ -700,21 +707,21 @@ ${testSteps.circleci(checks.tests)}${
           version: default
       - docker/check
       - docker/build:
-          image: expressots-app
+          image: $DOCKER_LOGIN/expressots-app
           dockerfile: ${deployedDockerfile(options.environment)}
           tag: latest,$CIRCLE_SHA1
       - docker/push:
-          image: expressots-app
+          image: $DOCKER_LOGIN/expressots-app
           tag: latest,$CIRCLE_SHA1
 
-  deploy:
+${scans ? circleCiImageScan(pushed) : ""}  deploy:
     executor: node-executor
     steps:
       - checkout
       - run:
           name: Deploy application
           command: |
-            echo "Deploying to ${options.environment || "production"}"
+            echo "Deploying ${pushed} to ${options.environment || "production"}"
             echo "Add your deployment commands here"
 
 workflows:
@@ -737,9 +744,21 @@ ${
               only:
                 - main
                 - develop
-      - deploy:
+${
+	scans
+		? `      - scan-image:
           requires:
             - build-and-push
+          filters:
+            branches:
+              only:
+                - main
+                - develop
+`
+		: ""
+}      - deploy:
+          requires:
+            - ${scans ? "scan-image" : "build-and-push"}
           filters:
             branches:
               only: main
@@ -753,7 +772,7 @@ function generateJenkinsfileConfig(
 	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
 ): string {
-	const nodeVersion = analysis?.nodeVersion || "20";
+	const nodeVersion = analysis?.nodeVersion || DEFAULT_NODE;
 	const packageManager = analysis?.packageManager || "npm";
 
 	return `// Jenkinsfile
@@ -765,7 +784,6 @@ pipeline {
     environment {
         NODE_VERSION = '${nodeVersion}'
         DOCKER_IMAGE = 'expressots-app'
-        DOCKER_REGISTRY = credentials('docker-hub-credentials')
     }
     
     stages {
@@ -778,7 +796,7 @@ pipeline {
         stage('Setup') {
             steps {
                 sh 'node --version'
-                sh '${getInstallCommand(packageManager)}'
+                sh '${ciInstall(packageManager)}'
             }
         }
         
@@ -820,44 +838,23 @@ ${
 		? `        stage('Security Scan') {
             steps {
                 // ${INFORMATIVE}
-                sh '${packageManager} audit --audit-level=moderate || true'
+                sh '${getAuditCommand(packageManager, "moderate")} || true'
             }
         }
         
 `
 		: ""
-}        stage('Build Docker Image') {
-            when {
-                branch 'main'
-            }
-            steps {
-                script {
-                    docker.build("\${DOCKER_IMAGE}:\${BUILD_NUMBER}", "-f ${deployedDockerfile(options.environment)} .")
-                    docker.build("\${DOCKER_IMAGE}:latest", "-f ${deployedDockerfile(options.environment)} .")
-                }
-            }
-        }
-        
-        stage('Push Docker Image') {
-            when {
-                branch 'main'
-            }
-            steps {
-                script {
-                    docker.withRegistry('https://registry.hub.docker.com', 'docker-hub-credentials') {
-                        docker.image("\${DOCKER_IMAGE}:\${BUILD_NUMBER}").push()
-                        docker.image("\${DOCKER_IMAGE}:latest").push()
-                    }
-                }
-            }
-        }
-        
+}${jenkinsImage({
+		branch: "main",
+		dockerfile: deployedDockerfile(options.environment),
+		scan: scansSecurity(options),
+	})}        
         stage('Deploy') {
             when {
                 branch 'main'
             }
             steps {
-                echo 'Deploying to ${options.environment || "production"}'
+                echo "Deploying \${env.IMAGE} to ${options.environment || "production"}"
                 echo 'Add your deployment commands here'
                 // sh 'kubectl apply -f k8s/'
                 // sh 'helm upgrade --install myapp ./helm-chart'
@@ -887,7 +884,7 @@ function generateBitbucketPipelinesConfig(
 	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
 ): string {
-	const nodeVersion = analysis?.nodeVersion || "20";
+	const nodeVersion = analysis?.nodeVersion || DEFAULT_NODE;
 	const packageManager = analysis?.packageManager || "npm";
 
 	return `# Bitbucket Pipelines Configuration
@@ -907,7 +904,7 @@ ${
         caches:
           - npm-cache
         script:
-          - ${getInstallCommand(packageManager)}
+          - ${ciInstall(packageManager)}
           - ${checks.lint}
     
 `
@@ -917,7 +914,7 @@ ${
         caches:
           - npm-cache
         script:
-          - ${getInstallCommand(packageManager)}
+          - ${ciInstall(packageManager)}
           - ${testSteps.list("bitbucket", checks.tests)}
 ${checks.coverage ? "        artifacts:\n          - coverage/**\n" : ""}    
     - step: &build-docker
@@ -930,12 +927,12 @@ ${checks.coverage ? "        artifacts:\n          - coverage/**\n" : ""}
           - echo \${DOCKER_PASSWORD} | docker login -u \${DOCKER_USERNAME} --password-stdin
           - docker push \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT}
           - docker push \${DOCKER_USERNAME}/expressots-app:latest
-    
+${scansSecurity(options) ? bitbucketImageScan("${DOCKER_USERNAME}/expressots-app:${BITBUCKET_COMMIT}") : ""}    
     - step: &deploy
         name: Deploy
         deployment: ${options.environment || "production"}
         script:
-          - echo "Deploying to ${options.environment || "production"}"
+          - echo "Deploying \${DOCKER_USERNAME}/expressots-app:\${BITBUCKET_COMMIT} to ${options.environment || "production"}"
           - echo "Add your deployment commands here"
 
 pipelines:
@@ -965,7 +962,7 @@ function generateAzureDevOpsConfig(
 	checks: ProjectChecks,
 	analysis?: ProjectAnalysis,
 ): string {
-	const nodeVersion = analysis?.nodeVersion || "20";
+	const nodeVersion = analysis?.nodeVersion || DEFAULT_NODE;
 	const packageManager = analysis?.packageManager || "npm";
 	const includeSecurityScans = scansSecurity(options);
 
@@ -1018,7 +1015,7 @@ ${
             inputs:
               versionSpec: '${nodeVer}'
           
-          - script: ${getInstallCommand(azurePackageManager)}
+          - script: ${ciInstall(azurePackageManager)}
             displayName: 'Install dependencies'
           
           - script: ${checks.lint}
@@ -1036,7 +1033,7 @@ ${
             inputs:
               versionSpec: '${nodeVer}'
           
-          - script: ${getInstallCommand(azurePackageManager)}
+          - script: ${ciInstall(azurePackageManager)}
             displayName: 'Install dependencies'
           
 ${testSteps.azure(checks.tests)}${
@@ -1065,11 +1062,11 @@ ${testSteps.azure(checks.tests)}${
             inputs:
               versionSpec: '${nodeVer}'
           
-          - script: ${getInstallCommand(azurePackageManager)}
+          - script: ${ciInstall(azurePackageManager)}
             displayName: 'Install dependencies'
           
           # ${INFORMATIVE}
-          - script: ${azurePackageManager} audit --audit-level=high || true
+          - script: ${getAuditCommand(azurePackageManager, "high")} || true
             displayName: 'npm audit'
 `;
 	}
@@ -1085,7 +1082,7 @@ ${testSteps.azure(checks.tests)}${
             inputs:
               versionSpec: '${nodeVer}'
           
-          - script: ${getInstallCommand(azurePackageManager)}
+          - script: ${ciInstall(azurePackageManager)}
             displayName: 'Install dependencies'
           
           - script: ${getRunScriptCommand(azurePackageManager, "build")}
@@ -1127,7 +1124,7 @@ ${testSteps.azure(checks.tests)}${
               tags: |
                 ${buildId}
                 latest
-
+${includeSecurityScans ? `          \n${azureImageScan("dockerImage")}` : ""}
   - stage: Deploy
     displayName: 'Deploy'
     dependsOn: Docker
@@ -1143,7 +1140,7 @@ ${testSteps.azure(checks.tests)}${
             deploy:
               steps:
                 - script: |
-                    echo "Deploying to ${azureEnv}"
+                    echo "Deploying ${dockerImg}:${buildId} to ${azureEnv}"
                     echo "Add your deployment commands here"
                   displayName: 'Deploy'
 `;
@@ -1161,10 +1158,18 @@ function scansSecurity(options: GeneratorOptions): boolean {
 }
 
 /**
- * Local alias kept to minimize template diff churn; delegates to the
- * shared `getCiInstallCommand` helper so the install command stays
- * consistent with what `cicd init` emits.
+ * The step that installs the packages on CircleCI. Its orb knows npm and Yarn
+ * alone: another name stops the pipeline before its first job. It has other
+ * options for Yarn Berry, and enables no Corepack.
  */
-function getInstallCommand(packageManager: string): string {
-	return getCiInstallCommand(packageManager);
+function circleCiInstall(packageManager: string): string {
+	return packageManager === "npm" ||
+		(packageManager === "yarn" && !isYarnBerry())
+		? `      - node/install-packages:
+          pkg-manager: ${packageManager}
+`
+		: `      - run:
+          name: Install dependencies
+          command: ${ciInstall(packageManager, { sudo: true })}
+`;
 }

@@ -6,8 +6,8 @@ import { promisify } from 'node:util';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RecordedExchange } from '../types';
-import { toCurl, toFetch } from './format-request';
-import { buildSnapshot } from './snapshot';
+import { toCurl, toFetch, toOpenApi } from './format-request';
+import { buildSnapshot, snapshotToMarkdown } from './snapshot';
 
 const exchange = (url: string) =>
   ({
@@ -138,5 +138,56 @@ describe('buildSnapshot', () => {
       agentUrl: 'ws://localhost:3334?token=abc',
     });
     expect(snapshot.agentUrl).toBe('ws://localhost:3334');
+  });
+});
+
+describe('an exchange whose bodies were not recorded', () => {
+  const recorded = exchange('/upload');
+  Object.assign(recorded.request, {
+    method: 'POST',
+    headers: { host: 'app.test', 'content-type': 'image/png' },
+    bodyLeftOut: 'type',
+  });
+  Object.assign(recorded.response, { bodyLeftOut: 'stream' });
+  const reason = 'The body was not recorded: only JSON, text and URL-encoded forms are.';
+
+  it('is copied with the reason', () => {
+    expect(toCurl(recorded)).toContain(`# ${reason}`);
+    expect(toFetch(recorded)).toContain(`// ${reason}`);
+  });
+
+  it('has the reason in its snapshot, where the body would be', () => {
+    const text = snapshotToMarkdown(
+      buildSnapshot({ exchange: recorded, logs: [], resolvedBindings: [], agentUrl: 'http://x' }),
+    );
+    expect(text).toContain(`content-type: image/png\n\n(${reason})\n`);
+    expect(text).toContain(
+      '## Response\nThe body was not recorded: it was sent as a stream.\n',
+    );
+  });
+});
+
+describe('toOpenApi', () => {
+  const types = (request: Record<string, string>, response: Record<string, string>) => {
+    const recorded = exchange('/r');
+    Object.assign(recorded.request, { method: 'POST', headers: request, body: { a: '1' } });
+    Object.assign(recorded.response, { headers: response, body: { title: 'No' } });
+    const { post } = JSON.parse(toOpenApi(recorded)).paths['/r'];
+    return [post.requestBody.content, post.responses['200'].content].map((content) =>
+      Object.keys(content),
+    );
+  };
+
+  it('names the recorded types of the request and the response', () => {
+    expect(
+      types(
+        { 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' },
+        { 'content-type': 'application/problem+json' },
+      ),
+    ).toEqual([['application/x-www-form-urlencoded'], ['application/problem+json']]);
+  });
+
+  it('names JSON where no type was recorded', () => {
+    expect(types({}, {})).toEqual([['application/json'], ['application/json']]);
   });
 });

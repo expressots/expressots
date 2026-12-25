@@ -23,6 +23,28 @@ import { Logger } from "../provider/logger/logger.provider.js";
 const describeThrown = (thrown: unknown): string =>
   messageOf(thrown) || textOf(thrown);
 
+/** How long a `bootstrap()` may run before the log names it, in milliseconds. */
+const SLOW_BOOTSTRAP = 10_000;
+
+/** Name each provider the start still waits for after 10 seconds, once. */
+function nameSlowBootstraps(
+  running: ReadonlySet<interfaces.Newable<IBootstrap>>,
+  logger: Logger,
+): ReturnType<typeof setTimeout> {
+  const timer = setTimeout(() => {
+    for (const Provider of running) {
+      logger.warn(
+        `The start waits for ${Provider.name}: its bootstrap() is still running after ${SLOW_BOOTSTRAP / 1000} seconds. ` +
+          "It has not failed, and the start goes on when it ends. If it never does, look in it for a connection or a promise without a timeout.",
+        "lifecycle-registry",
+      );
+    }
+  }, SLOW_BOOTSTRAP);
+  // It must not keep a process running that would end. Fake timers may have none.
+  timer.unref?.();
+  return timer;
+}
+
 /**
  * Registry for discovering and executing lifecycle hooks on providers.
  *
@@ -177,13 +199,15 @@ export class LifecycleRegistry {
    * @concept lifecycle-bootstrap-execution
    * @difficulty beginner
    *
-   * Called after the server is fully ready and listening.
+   * Called after `postServerInitialization()`: `listen()` has opened the port by
+   * then, `getRequestListener()` opens none.
    * All bootstrap hooks are executed in parallel for performance.
    *
    * **Execution Behavior**
    * - Executes all `IBootstrap.bootstrap()` methods in parallel
    * - Waits for all hooks to complete before resolving
    * - Throws error if any hook fails (fail-fast)
+   * - Names each hook that still runs after 10 seconds in the log, once
    * - Gets instances from DI container
    *
    * @layer internal
@@ -207,37 +231,49 @@ export class LifecycleRegistry {
     }
 
     const promises: Array<Promise<void>> = [];
+    /** Those whose `bootstrap()` has not ended. */
+    const running = new Set<interfaces.Newable<IBootstrap>>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    for (const Provider of this.bootstrapProviders) {
-      try {
-        // Get the instance from the container
-        const instance = this.container.get<IBootstrap>(Provider);
+    try {
+      for (const Provider of this.bootstrapProviders) {
+        try {
+          // Get the instance from the container
+          const instance = this.container.get<IBootstrap>(Provider);
 
-        if (isBootstrap(instance)) {
-          const result = instance.bootstrap();
+          if (isBootstrap(instance)) {
+            const result = instance.bootstrap();
 
-          if (isPromise(result)) {
-            promises.push(
-              Promise.resolve(result).catch((error) => {
-                this.logger.error(
-                  `Bootstrap failed for ${Provider.name}: ${describeThrown(error)}`,
-                  "lifecycle-registry",
-                );
-                throw error;
-              }),
-            );
+            if (isPromise(result)) {
+              running.add(Provider);
+              timer ??= nameSlowBootstraps(running, this.logger);
+              promises.push(
+                Promise.resolve(result).then(
+                  () => void running.delete(Provider),
+                  (error) => {
+                    this.logger.error(
+                      `Bootstrap failed for ${Provider.name}: ${describeThrown(error)}`,
+                      "lifecycle-registry",
+                    );
+                    throw error;
+                  },
+                ),
+              );
+            }
           }
+        } catch (error) {
+          this.logger.error(
+            `Failed to execute bootstrap for ${Provider.name}: ${describeThrown(error)}`,
+            "lifecycle-registry",
+          );
+          throw error;
         }
-      } catch (error) {
-        this.logger.error(
-          `Failed to execute bootstrap for ${Provider.name}: ${describeThrown(error)}`,
-          "lifecycle-registry",
-        );
-        throw error;
       }
-    }
 
-    await Promise.all(promises);
+      await Promise.all(promises);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**

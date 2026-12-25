@@ -1,5 +1,46 @@
 # @expressots/micro
 
+## 4.6.1
+
+### Patch Changes
+
+- eb2a4c3: A result with a `then` is awaited like a promise, whatever its class, so an application works with any library's promises, also where a tool has replaced the global `Promise` or `Response`. In v5 this holds for all that `@expressots/core/next` calls; in v4 for lifecycle hooks, log transports, event handlers, upload filters and the condition of `unless()`.
+- eb2a4c3: A body that cannot be read, and an error thrown behind an interceptor, are always answered, also when the application awaits something else first. The promises of `ctx.body()`, of a request's own `json()` and its siblings under `serve()`, and of an interceptor's `next()` can be kept and awaited later. Return or await `next()`: an error of the handler is not seen otherwise.
+- 5543f24: Starting and serving an application on Node:
+
+  - `serve()` opens no port in a check run (`EXPRESSOTS_CHECK=1`). `expressots check` runs the `main.ts` of a project on v4 and v5, and one that calls `getRequestListener()` only under a condition opened the port and ran until the check's time was up. `serve()` now says that it started nothing and returns a server that does not listen, so the check ends at once.
+  - SIGTERM and SIGINT are handled from before the application's `start()`, so a signal during a provider's `bootstrap()` no longer ends the process without `shutdown()`. `serve()` calls `stop()` at once, and has `shutdown.timeout` for everything: what still starts, the application's `stop()` and the `fallback`. It then ends the process as it does later. It opens no port after the signal. A second signal during the start ends the process at once.
+  - With `serve(app, { fallback: await v4.getRequestListener() })`, Studio records the requests the v4 application answers too: no agent did. What any other fallback answers is still not recorded, as it may have an agent of its own.
+
+- Release v4.6.1
+- 5b17744: `serve()` on a signal while the application starts: `stop()` is called as soon as the signal comes, and one `shutdown.timeout` holds for all of it.
+
+  - Before, `serve()` waited for `start()` for that time and then gave `stop()` as long again: 20 seconds with a `bootstrap()` that hangs, where `docker stop` waits 10. It now takes 10, or what you set.
+  - A v5 application no longer runs the remaining `bootstrap()` calls after the signal: the one that runs ends, and what had started is stopped. That is no error, so the status is 0.
+  - When the time is up, the log names what was too slow (`start()`, `stop()` or the `fallback`) and the status is 1. The `fallback`, a v4 application, is stopped in time also when a `bootstrap()` hangs.
+  - The `stop()` of an application object of your own may now be called while its `start()` still runs.
+
+- f921982: v5 preview: `app.stop()` stops what has started, all of it, and once.
+
+  - It calls `shutdown()` only on providers the start got past: those whose `bootstrap()` finished, and those without one. Before, a provider whose `bootstrap()` had failed or never ran was shut down too. A `bootstrap()` that fails now has to close what it had opened itself.
+  - A `shutdown()` that throws no longer keeps the providers after it from stopping. `stop()` goes on and then rejects with `shutdown() failed: Database, Cache.`, the first error as its `cause`.
+  - Called during the start, it lets the `bootstrap()` that is running end, calls no other, and stops what had started. `start()` then rejects.
+  - A second call runs no `shutdown()` again.
+  - Before any start, it calls nothing, and the application does not start any more. `createTestApp()` starts every application it makes, so its cleanup closes what it did.
+
+  A `bootstrap()` that hangs keeps `stop()` waiting too. After a signal, `serve()` then ends the process with status 1 when `shutdown.timeout` is up, and no `shutdown()` has run; before, all of them ran at that point, also of providers that had not started. Give a `bootstrap()` that can hang a time limit of its own.
+
+- 140c754: A request on Node costs less of the server's time, with `micro()` and with `@expressots/core/next`. The API and an application's answers are as they were.
+
+  - The URL is parsed only when the parser would change something in the target or the `Host`, or when code asks for more than `href`, `pathname` and `search`. Everything else goes through the parser as before, and a malformed one is still a 400.
+  - `request.headers.get()` reads what Node parsed. A `Headers` is built for anything else, such as iterating over them.
+  - Where the authenticator, the guards and the handler answer without a promise, the adapter writes the answer at once. `app.handler` still returns a promise.
+  - A fetch function given to `toNodeHandler()` or `serve()` that throws, or returns no promise, no longer ends the process: a `Response` is sent, anything else is a 500.
+
+- 7ff1cc4: A Worker on `@expressots/core/next` or `@expressots/micro` is smaller, and does less for each request once bundled. Three routes on the v5 API take 16.23 KiB gzip as Wrangler builds them (16.89 before) and 12.40 KiB minified (12.96 before); the same routes on `micro()` alone take 7.78 KiB (8.14 before). The API, the error codes with their `requestedBy`, `why` and `fix`, and the answers are as they were.
+
+  - `describe()` now shows a guard or interceptor whose class has no name as `(anonymous)`, as it does for a provider. It was an empty string.
+
 ## 4.6.0
 
 ### Minor Changes

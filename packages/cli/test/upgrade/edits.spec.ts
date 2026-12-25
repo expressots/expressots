@@ -117,5 +117,53 @@ it("refuses two edits that overlap", () => {
 	const edits = edit("const a = 1;\n");
 	edits.replace(0, 7, "let b");
 	edits.replace(6, 11, "c");
-	expect(() => edits.apply()).toThrow("overlap");
+	expect(() => edits.apply()).toThrow("Two changes meet in a.ts:1");
+});
+
+it.each([
+	["behind return", "return f /* why */ (1);", "return /* why */ g;"],
+	[
+		"to the line's end",
+		"return f // why */\n    (1);",
+		"return /* why * / */ g;",
+	],
+	[
+		"on lines of its own",
+		"return f /*\n * a\n * b\n */ (1);",
+		"return /* a b */ g;",
+	],
+])("keeps a comment on the line of other code: %s", (_name, text, expected) => {
+	const edits = edit(text);
+	edits.replace(text.indexOf("f"), text.length - 1, "g");
+	expect(edits.apply()).toBe(expected);
+});
+
+it.each([
+	["alone on its line", "a;\n  b;\nc;", "a;\nc;"],
+	["before other code", "a;\n  b; c;\nd;", "a;\n  c;\nd;"],
+	["behind other code", "a; b;\nc;", "a;\nc;"],
+	["behind other code, with CRLF", "a; b;\r\nc;", "a;\r\nc;"],
+	["between other code", "a; b; c;", "a; c;"],
+	["before a comment", "a;\nb; // why\nc;", "a;\n// why\nc;"],
+	["with no space", "a;b;c;", "a;c;"],
+])("takes a statement, and nothing beside it: %s", (_name, text, expected) => {
+	const edits = edit(text);
+	const start = text.indexOf("b;");
+	edits.replace(...edits.linesOf(start, start + 2), "");
+	expect(edits.apply()).toBe(expected);
+});
+
+it.each([
+	["at the line's end", "a;\nb;", "a;\nnew;\nb;"],
+	["behind its comment", "a; // why\nb;", "a; // why\nnew;\nb;"],
+	["before other code", "a; b;", "a;\nnew;\n b;"],
+	[
+		"before the comment of other code",
+		"a; /* b's */ b;",
+		"a;\nnew;\n /* b's */ b;",
+	],
+])("adds a line %s", (_name, text, expected) => {
+	const edits = edit(text);
+	edits.insertBehind(2, "\nnew;");
+	expect(edits.apply()).toBe(expected);
 });

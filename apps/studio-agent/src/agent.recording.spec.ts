@@ -216,6 +216,7 @@ describe("StudioAgent and the query of a request", () => {
     );
     cleanups.push(() => server.close());
     const { port } = server.address() as AddressInfo;
+    setup.agent.updateRuntimeInfo({ appPort: port });
     simulateGet(setup.agent, url, `127.0.0.1:${port}`);
     const [{ id }] = setup.recorder.getRecentExchanges(1);
 

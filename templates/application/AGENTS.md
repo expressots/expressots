@@ -73,6 +73,7 @@ a `Fix:` line above it.
 | EXP4002 | A `@controller` class is in no module; in v5 a warning from `check`    | Add it to a module given to `configContainer()`, or `createApp()` in v5  |
 | EXP4004 | A route declares a guard and authorization is not set up               | Call `setupAuthorizationForExpress()` in `configureServices()`           |
 | EXP4005 | CORS allows credentials for any origin                                 | List the allowed origins in `cors.origin`                                |
+| EXP4006 | A value that cannot be used, e.g. in `setTrustProxy()` (proxies)       | Do what the message's `Fix:` says                                        |
 | EXP4008 | A required environment variable or its `.env` file is missing          | Set the variables it names, in the file or the platform, as `Fix:` says  |
 | EXP4009 | Two decorators register one class, e.g. `@provide` and `@controller`   | Remove the one it names: `@controller()` alone is enough                 |
 | EXP4010 | `security` in `applyPreset()` overrides drops the preset's rate limit  | Add `rateLimit: { windowMs: 60_000, max: 100 }`, or `false` if meant     |
@@ -81,6 +82,7 @@ a `Fix:` line above it.
 | EXP4013 | A custom scope has one instance, shared by all requests and users      | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
 | EXP4014 | The path in `this.Middleware.add({ path, middlewares })` has no route  | Write a route's path as `Fix:` shows, without the global prefix          |
 | EXP4015 | An option of `createTestApp()` cannot be applied, or does nothing      | Update the adapter to core's version, or use `mockProviders`             |
+| EXP4017 | A setting of an interceptor has no effect                              | Follow `Fix:`: often `priority = 1;` as a field of the class             |
 
 Three mistakes to avoid:
 

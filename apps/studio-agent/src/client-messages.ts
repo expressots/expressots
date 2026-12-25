@@ -89,6 +89,13 @@ export function textField(
   );
 }
 
+/** A field that has to be `true` or `false`. */
+export function booleanField(fields: MessageFields, name: string): boolean {
+  const value = fields[name];
+  if (typeof value === "boolean") return value;
+  throw new UnreadableMessage(`"${name}" has to be true or false.`);
+}
+
 /**
  * A `limit` or an `offset`: a whole number of 0 or more, up to `max`, and
  * `fallback` for anything else. SQLite refuses a fraction, and reads a

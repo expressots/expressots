@@ -1,5 +1,289 @@
 # @expressots/core
 
+## 4.6.1
+
+### Patch Changes
+
+- 0aadd6c: A response that fails halfway is ended, and every thrown value is an error. No application has to change.
+
+  - With exception filters on, a handler, stream or interceptor that fails after part of the answer is out no longer leaves the connection open. The filters are asked first, as before, then the connection is closed, as it is without filters. The same goes for a filter that begins an answer and throws, or calls `context.next()`.
+  - With filters on, an answer that is still being sent is not cut off: one a filter streams, or one a handler goes on with after `TimeoutInterceptor` gave up. It is ended once nothing has been sent for a minute.
+  - `throw undefined`, `throw null`, `throw "route"` and `throw "router"` in a handler, an interceptor or a middleware class are the 500 of any unexpected error, in `micro()` too. They were a 404, or went on to the route. `next("route")` still goes on to the next route.
+  - A middleware in `when()` or `unless()` that rejects is answered as an error.
+
+- eb2a4c3: A result with a `then` is awaited like a promise, whatever its class, so an application works with any library's promises, also where a tool has replaced the global `Promise` or `Response`. In v5 this holds for all that `@expressots/core/next` calls; in v4 for lifecycle hooks, log transports, event handlers, upload filters and the condition of `unless()`.
+- 636a266: v5 preview: `createApp(modules, { authenticate })` also takes a plain function, `(request, env) => ({ details, roles })` or `undefined` for no caller. It answers as a class with the same method does, and a 401 names `Bearer`. Write a class, as before, to `inject()` a provider or to name another `scheme`.
+
+  A class with no `authenticate()` method now stops the start of an application with guarded routes (EXP1007) instead of answering 500. So does a class that cannot be told from a function: a bound one, or one compiled to ES5 whose `authenticate` is a field and that has no decorator. Mark it `@provideSingleton()`.
+
+- 5b17744: v5 preview: a result of `authenticate()` without `details`, or an error it returns, is refused, with an error that names the fix.
+
+  An object says who is calling when it has `details`. For one without, such as `{}`, a `Response` or a user object returned as it is, and for an error that is returned, the request is a 500, and the log names the authenticator and the fix (EXP4016): return `{ details, roles }`, or `undefined` for no caller, and throw an error. `{ details: undefined }` is a caller, and `undefined`, `null`, `true` and a string are no caller: 401.
+
+- 9e43f87: When a provider extends a class without a decorator, such as one from a library, the error now names the provider, who asked for it and the fix, with code EXP1002. Before, it was `Missing required @injectable annotation in: r.`, with the shortened name of the library's class alone. A bound class that has no decorator itself, and a property with `@named()` but no `@inject()`, get the same. The old words are still in the message, and nothing that resolved before is refused.
+- 84f0d34: `expressots check`, `inspect` and `upgrade` tell the truth about a project that is on v4 and v5, and about one they cannot read.
+
+  - `check` covers both halves in one run, also with `--json`: `ok` is both, `v4` has the outcome of v4's half, and `error.half` says where a failure is. It exits with 1 if either fails. Before, it checked v5's half alone and passed when v4's was broken.
+  - `check` of a v4 project uses the `tsx` of the project, so a globally installed `expressots` works where `PATH` has none.
+  - `inspect` lists the routes still on v4 too, in the JSON as `v4.routes`, and names the v5 route that answers instead where there is one (`answeredBy`).
+  - `upgrade` no longer says "Every module is on v5 already" when it found no module: it says where it looked. For `expressots.config.ts`, `package.json` and `tsconfig.json` that do not parse it names the line. It exits with 2.
+  - A check run of `@expressots/core` reports the routes the application registered, as `served`, when `EXPRESSOTS_CHECK_ROUTES` is `1`: `inspect` sets it.
+
+- 8fd0c05: Answers of the render features end, and a failure is described in the log instead of the answer. No application has to change.
+
+  - `RouteRegistry.register()` takes the method in any case: `get` and `GET` of a path are one route.
+  - `StreamingRenderer`: when a page's stream fails after part of it was sent, the connection is closed, so the client sees that the page broke off. When it fails before that, the client gets a well-formed 500.
+  - `/__views` and the routes below it answer a failure with a fixed sentence, and log the error with its route.
+  - `checkHealth()`: a check that throws has a fixed `message` in its result, and the log has the provider and the error. A `message` the provider returns itself is kept.
+  - The examples for filters, interceptors and health checks send the message of an `AppError`, and a fixed sentence for any other error.
+
+- bce0ca9: An asynchronous binding in a custom scope, such as a class with `@provideInScope(X, "batch")` whose dependency is created asynchronously, is tried again after it failed. Before, the scope kept the failed promise, so every later request got the same error until `clearScope()` ran or the process ended. A singleton does this already.
+
+  What succeeds is kept as before, and an attempt made after `clearScope()` stays when an earlier one fails.
+
+- f921982: feat(core): `describe()` of a v5 application gives its `maxBodySize`, beside `prefix`, and the `scheme` its 401 names in `WWW-Authenticate`, beside `authenticator`
+- b5d4ba3: A singleton that is created asynchronously and fails no longer ends the process when the caller of `getAsync()` handles the error. The next `getAsync()` tries again. When nobody handles the promise, Node still reports the error.
+
+  The same holds for a property that fails while the arguments of the constructor are awaited, and for an `unbind()` that was refused because the singleton was not ready yet. A constant whose asynchronous activation fails keeps its value for the next try; it was `null`.
+
+- 6d0f4e4: Two errors of the container get a code, who asked, the reason and the fix. The old sentences stay in the messages.
+
+  - `EXP1013` (new): "Ambiguous match found for serviceIdentifier". It lists the bindings that match, and says to remove all but one or to name them for `@named()`.
+  - `EXP1002`: "The number of constructor arguments in the derived class ... must be >= ...". It names the base class and the parameter that needs `@unmanaged()`. The title of `EXP1002` is now "Dependencies of a class cannot be read", which covers all its cases.
+
+- 6d0f4e4: A development warning with `EXP1002` names a constructor parameter that is `undefined` only because the class it extends has `@unmanaged()` on its own parameter at that place. Nothing said so before. What the container passes does not change: the parameter stays `undefined` in 4.x, and ExpressoTS 5.0 will refuse it.
+
+  The warning is given once for each class and parameter, with who asked and the fix, and not in production. To end it, put `@inject()` on the parameter, or `@unmanaged()` if it is meant to be `undefined`, as in `constructor(size?: number)`.
+
+- 6d0f4e4: A `@postConstruct()` hook that fails is always an error. One that threw something other than an `Error`, such as a string, was ignored, and the provider counted as ready. An async hook that rejects now gets the same error as one that throws: `@postConstruct error in class Database: <message>`. What the hook threw is in the error's `cause`, with its type and stack. Code that compared the error of an async hook with the one it threw has to look at `cause`.
+- 6d0f4e4: `@optional()` and `@tagged()` compile on a property, where they already worked at run time: `@inject(Cache) @optional() cache?: Cache`.
+- b5d4ba3: The development warning `EXP1002` also names a constructor parameter that gets the argument of another one, because the class it extends has `@unmanaged()` on its own parameter. With `constructor(@unmanaged() size: number)` in the base class and `constructor(date: Date, clock: Clock)` in the class that extends it, the `Clock` arrives in `date` and `clock` is `undefined`. Nothing said so before.
+
+  What the container passes does not change in 4.x, and ExpressoTS 5.0 will refuse such a parameter. To correct it, put `@inject()` on the parameter that the warning names.
+
+- b5d4ba3: `@targetName()` compiles on a constructor parameter, the only place where it works.
+- 706b5f5: When a v4 application does not start because of its environment, the error has the code `EXP4008`, and `expressots check --json` reports it with the names of the missing variables. It said "The application exited with code 1 before reporting a result."
+
+  - This covers a missing `.env.{environment}` file, a `required` variable without a value in CI or with `skipFileLoading`, and one without a value in the file or in `process.env`. The message says who asked, why and how to fix it, and never shows a value. A missing file now also names the `required` variables that have no value yet.
+  - The errors keep their names (`EnvFileNotFoundError`, `CIEnvValidationError`, `EnvValidationError`) and are a `FrameworkError`, with `code` and `details`. When the files of several environments are missing, the error is an `EnvFileNotFoundError` too, and names first the file this start needs.
+  - An error while `bootstrap()` reads its configuration is reported by a check run too.
+  - The texts are new. Code that compares the message should compare `error.code`.
+
+  Nothing changes in when an application starts or fails.
+
+- 9dfe0f9: An application without a `.env` file can use `required`. With `envFileConfig: { required: ["DATABASE_URL"], validateFile: false }` and no `.env.{environment}`, `bootstrap()` starts when `process.env` has a value for every required variable. It refused, and named them all as missing. With `validateFile: false` and `validateValues` on, as it is in production, it also refused when nothing was `required`.
+
+  - Without `validateFile: false` a missing file stops the start as before. The error now names `validateFile: false` as the way out for an application that has no file on purpose.
+  - When a variable has no value and there is no file, the error says so, and names only the variables without one.
+
+- bce0ca9: The description of `EXP1002`, in the catalogue and in `llms.txt`, says that a parameter without `@inject()` can also get the argument of another one.
+- 5b17744: The summary of EXP1007 says that `createApp()` "has no authenticate it can use". The code also stands for a class or function that `createApp()` cannot use, not only for a missing one.
+- eb2a4c3: `@expressots/core/next`: an error thrown while a schema checks `query`, `params` or `headers` is always answered, also in a route that reads a body.
+
+  - An `authenticate()` result that is no object, such as `true`, is no caller, and the route answers 401. Return an object: `{ details, roles }`.
+
+- f10d4f2: Exception filters (`setErrorHandler({ enableExceptionFilters: true })`) answer every error, and are asked once for each. No application has to change.
+
+  - `throw "text"`, or any other value that is not an `Error`, is answered as an unexpected error: a 500 problem document from the framework, with nothing of the value in production. Error suggestions failed on such a value, and the caller got Express's HTML page. A filter still receives the value as it was thrown.
+  - A filter named in `@UseFilters()` that sends nothing was asked again as a global one. The order is as before: the method's filters, the controller's, the application's global ones, the framework's.
+  - `context.next(error)` in a filter leaves the error to the next filter, and to the framework after the last one, as sending nothing does. It closed the connection, or answered with Express's page. `context.next(otherError)` goes on with that error.
+  - With `problemJson: true` as well, broken JSON in a body is a 400, the document `problemJson` alone answers with. So is any 4xx that middleware raises for the client (`expose: true`), a body over the size limit (413) for example. It was a 500. Without `problemJson` it still is.
+
+- 5b1d035: Limits given to `Middleware.upload()` now count for `@FileUpload()`; an upload above them is refused with 400.
+
+  - The answer is the one a limit in the decorator gives, `{ "error": "File too large" }` for `fileSize`. All limits count: `fileSize`, `files`, `fields` and the others.
+  - A limit in the decorator wins over the global one of the same name. To let one route take more, give it its own: `@FileUpload({ fieldName: "video" }, { limits: { fileSize: 500 * 1024 * 1024 } })`.
+  - Look at the limits in your `Middleware.upload()` before you update, if you have uploads above them. A limit that multer refuses, such as `1.5` or `"10mb"` with multer 2.5, answers every `@FileUpload()` with 400 and is logged.
+  - Nothing else is taken from there: `destination` has no effect on `@FileUpload()` in v4, and the comments that promised it are corrected. 5.0 will use it.
+
+- bce0ca9: The comments of `IGuardCache` and `GuardCache` say that a cache of your own has to implement `IGuardCache`. A class that extends `GuardCache` is taken for the built-in cache, and none of its methods is called. This is so since 4.6.0 and does not change in 4.x.
+- bce0ca9: The development warning about `enableCaching` and the comments of that option, of `IGuard` and of `@Guard()` say where `cacheable` counts: in `@Guard()` for a guard passed as a class, and in a `cacheable` property for one passed as an instance. They said `@Guard()` alone, which does nothing for `@UseGuards(new MyGuard())`.
+- 343afe1: Comments about guards say what works. The examples of `combineGuards()` and `whenGuard()` pass `RequireRole("admin")`, a guard, where they passed the decorator `RequireRoles("admin")`, and the example of `RoleGuard` no longer calls the class without `new`.
+
+  The development warning about `defaultGuardPriority` and the comment of that option say where a priority counts: in `@Guard()` for a guard passed as a class, and in a `priority` property for one passed as an instance.
+
+- eb2a4c3: A body that cannot be read, and an error thrown behind an interceptor, are always answered, also when the application awaits something else first. The promises of `ctx.body()`, of a request's own `json()` and its siblings under `serve()`, and of an interceptor's `next()` can be kept and awaited later. Return or await `next()`: an error of the handler is not seen otherwise.
+- 5b17744: v5 preview: `bootstrap()` and `shutdown()` run once per instance. An instance that two tokens name, as one `useValue` listed twice or an application-scoped factory that gives `inject()` of another provider, had each called once per token.
+- bce0ca9: A provider whose `shutdown()` throws `null`, or rejects with it, no longer keeps the providers after it from being shut down. The log line says what was thrown when it is not an `Error`, where it said `undefined`: `Failed to execute shutdown for Db: pool is busy` for `throw "pool is busy"`. The same holds for `bootstrap()`, and the start then fails with the value that was thrown.
+- e4a6a86: The comments of `loadEnvSync()` show it in `src/env.ts`, the first import of `main.ts`. Below the imports, where they showed it, it runs too late for a constant at the top of a file.
+- cf18d3b: `loadTest()` and `stressTest()` no longer report a run that measured nothing as a success. When the process paused for longer than `duration` before the first request, nothing was sent, `errorRate` was 0 and `maxErrorRate` passed.
+
+  - Every worker whose ramp-up delay ends within `duration` sends at least one request, and the first worker always sends one.
+  - `concurrent` below 1 is refused with an error that says what to set. It gave a result with 0 requests that passed.
+  - `stressTest()` with `startConcurrent: 0` begins at `stepSize`. The step with 0 workers passed without a request and is no longer in `results`.
+  - `maxP95`, `maxP99` and `maxAverage` fail when no request succeeded, with `actual: "no successful request"`. They passed, because the response times are 0 then. The summary says that there are none and no longer prints 0 ms.
+  - `stressTest()` gives `breakingPoint: Infinity` when every step passed, and prints "not reached". It named `maxConcurrent`, a load that had passed or was never tried. The type is still `number`; `JSON.stringify()` writes `Infinity` as `null`.
+
+- 343afe1: An own guard cache is told when a request ends. An application that binds its own `IGuardCache` gets `clearScope(scope)` once for each request it was given a scope for, when the response of that request closes: answered, refused, failed, or left by the caller. After that the scope is not used again, so a guard that ends later stores nothing.
+
+  A scope is one request's alone, an opaque string, as the comments of `IGuardCache` now say. An error in `clearScope()` is logged with the name of the cache's class and changes no answer. A cache that lets its entries expire by itself keeps working. Nothing changes for the built-in cache.
+
+- bce91b0: `this.Middleware.add({ path, middlewares })` runs its middleware for the requests of its path with every way of writing the global prefix and the slashes: `/admin`, `admin` and `/admin/` are the same path, `/api`, `api` and `/api/` the same prefix, and a path that begins with the prefix, such as `/api/admin`, is taken as it is written too. It runs once for a request.
+
+  After this update a middleware may run that did not run before, so look at the paths you gave to `this.Middleware.add()`. An entry whose `path` is empty or missing was skipped before; it now runs for everything below the prefix.
+
+  - A path that fits no route is named at every start, with the nearest route (`EXP4014`). `expressots check` lists it.
+  - A path Express cannot read, such as `/files/*`, stops the start with an error that names it (`EXP4014`).
+  - The routes, the status of `@Http()`, `micro()`, `createMicroAPI()` and lazy modules read the prefix the same way.
+  - An error of an `async handler()` is given to the error handler.
+
+- 78165bd: The numbers of `PerformanceInterceptor` stand per route. All calls of `@Get("/:id")` in `@controller("/items")` are one entry, `GET /items/:id`, with the average of the route. Each address had an entry of its own.
+
+  - If you read `getMetrics()["GET /items/1"]` or `getEndpointMetrics("GET /items/1")`, read `"GET /items/:id"` now. The key of a route without a parameter is unchanged, `GET /items`, and has no global prefix, as before.
+  - The path is the key as the route declares it: `GET /files/*path`, `GET /items{/:id}`, and with the backslash where you escape a character.
+  - `/items`, `/items/` and `/Items` are the same route, and count in the same entry.
+  - The warning about a slow call still names the address that was called.
+  - Without a matched Express route, for example when you call the interceptor yourself, the key is the controller and its handler: `ItemsController.findOne`.
+
+- 4d9c99a: The default `PermissionService` logs once that it is not implemented, and keeps nothing per user.
+- 106088a: The comments of `RequirePolicy()` say what a policy really gets, and those of `@UseGuards()` which guards run. Nothing changes at run time.
+
+  - `resource.owner` is marked `@deprecated`: it was never filled, so a policy that compares it with `user.id`, as the old example did, refuses every owner. Use `RequireResourceOwner("id")`, which asks the principal's `isResourceOwner()`, or compare the owner in the service after it loads the resource.
+  - `user.roles` only ever contains `admin`, `moderator` and `user`. For another role use `RequireRole()`.
+  - The new example lets a department in during office hours (UTC).
+  - `@UseGuards()` on a method adds to the guards of the controller. The comment said that it replaces them. Lower priority runs first, and the priority in `@Guard()` counts only for a guard passed as a class: an instance, such as `RequireRole("admin")`, has its `priority` property, or 100.
+
+- e4a6a86: A warning, `EXP4010`, says when the overrides of a middleware preset drop its rate limit. `applyPreset("api", { security: { cors: {...} } })` replaces the preset's `security` as a whole, so the limit of 100 requests a minute was gone without a word.
+
+  - What is applied does not change. The warning names the preset, what is lost and the lines to write: `rateLimit: { windowMs: 60_000, max: 100 }` in that `security` keeps the limit, and `rateLimit: false` says it is meant and ends the warning.
+  - It covers the preset's CORS settings, helmet options and custom middleware too, when the overrides leave them out.
+  - It is printed once per start for each preset, and `expressots check --json` lists it under `warnings`. It is logged in every environment.
+  - The fix text of `EXP4005` names the rate limit for a preset's overrides.
+
+- f10d4f2: The framework's own 401 carries `WWW-Authenticate: Bearer`, and its 401 and 403 carry `Cache-Control: no-store`. A header the application has set on the response stays, so set `WWW-Authenticate` there to name another scheme. An answer your own handler or filter writes is not changed.
+- 0aadd6c: A 403 of the framework's guards says `Access denied`, and no longer names the role, the permission or the error behind it. `RequireRoles`, `RequirePermissions`, `RequirePolicy` and `RequireOwnership` write that to the log: `RoleGuard refused GET /reports: requires one of: admin`. A refusal is logged as a warning; a policy that throws, or a principal without `hasPermission()`, as an error.
+
+  A client or a test that compares the exact text of a 403 (`Requires one of: ...`, `Missing permission: ...`, `Permission check not available: ...`, `Policy evaluation failed`, `Policy evaluation error: ...`, `Not resource owner`) has to compare the status instead, or `Access denied`. A text your own guard gives with `GuardResult.deny(AppError.forbidden("..."))` is sent as before.
+
+- Release v4.6.1
+- f921982: fix(core): in a v5 application, roles that are no array count as none, and what authenticates, guards or answers may be typed as a `PromiseLike`
+
+  - `roles` of an `Identity` that are no array now count as no roles, and in development the application says so once, naming the authenticator and the fix. If a provider of yours returns `roles: "admin"`, return `roles: ["admin"]`.
+  - `Authenticator.authenticate()` and a guard's `check()` accept a `PromiseLike` in their types, such as an ORM's query. Both were awaited already. Handlers and interceptors already accepted any value.
+
+- b473857: `SecurityContext` loads again when it is asked for another user, and `SecurityContext` and `ISecurityContext` are deprecated.
+
+  - `preload(userId)` for another user first drops what the instance holds, permissions added with `addPermission()` too, then loads. A load that ends after another user's began adds nothing. With one user per instance nothing changes.
+  - In development a warning says, once, that an instance was asked for a second user, and what to use instead.
+  - Instead of `SecurityContext`, ask `IPermissionService` with the user's id (and the tenant's), or answer from the principal's `hasPermission()`, loaded in your AuthProvider's `getUser()`.
+
+- ca787a1: A provider whose `bootstrap()` still runs after 10 seconds is named in the log, once: the start waits for it. The texts about the start of a v4 application now say that the port opens before `postServerInitialization()` and the providers' `bootstrap()`, and how to be ready first: `await this.getRequestListener()` in an override of `listen()`, before `super.listen()`. They also name what differs then.
+- 1cf413e: The start names a protection that is missing. When an application asks for one and does not have it, its log says so at every start and in every environment, production included, with a code, the reason and the fix. Every application still starts, and what is applied does not change.
+
+  - `EXP4011`: `security()` or a preset asks for `helmet`, `cors` or `express-rate-limit`, and the package is not installed. The warning has the `npm install` command. It replaces the line "helmet not installed", which only development showed.
+  - `EXP4012`: the `csrf` option of `security()` does nothing. It is deprecated: add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header.
+  - `EXP4010`, for the overrides of a preset that drop its rate limit, is logged in every environment too.
+  - `EXP4013`: a class is registered with a custom scope, as in `@provideInScope(X, "tenant")`. It has one instance for the whole application, and the warning names every such class. Controllers are not among them: they are new for each request. `provideInScope` is deprecated and its documentation says so: use `@provideSingleton()`, and pass a tenant's or user's id in each call.
+  - Each is logged once per start, at `WARN`, and `expressots check --json` lists it under `warnings`. In tests it is logged once per process. `EXPRESSOTS_DEV_WARNINGS=off` does not turn these four off: fix the cause, or write `headers: false`, `cors: false` or `rateLimit: false` if it is meant.
+  - `startupWarning()` is exported beside `devWarning()`, for a warning that belongs in every environment.
+  - `setupAuthorization()` binds its default `IPermissionService` as a singleton. It was one instance before too.
+
+- f921982: v5 preview: `app.stop()` stops what has started, all of it, and once.
+
+  - It calls `shutdown()` only on providers the start got past: those whose `bootstrap()` finished, and those without one. Before, a provider whose `bootstrap()` had failed or never ran was shut down too. A `bootstrap()` that fails now has to close what it had opened itself.
+  - A `shutdown()` that throws no longer keeps the providers after it from stopping. `stop()` goes on and then rejects with `shutdown() failed: Database, Cache.`, the first error as its `cause`.
+  - Called during the start, it lets the `bootstrap()` that is running end, calls no other, and stops what had started. `start()` then rejects.
+  - A second call runs no `shutdown()` again.
+  - Before any start, it calls nothing, and the application does not start any more. `createTestApp()` starts every application it makes, so its cleanup closes what it did.
+
+  A `bootstrap()` that hangs keeps `stop()` waiting too. After a signal, `serve()` then ends the process with status 1 when `shutdown.timeout` is up, and no `shutdown()` has run; before, all of them ran at that point, also of providers that had not started. Give a `bootstrap()` that can hang a time limit of its own.
+
+- c0283f6: `createTestApp()` says what its options do. No test has to change.
+
+  - `skipModules` and `enableLogging` are deprecated. They never had an effect, and setting one now logs a warning, once (EXP4015). To keep a dependency out of a test, replace its provider with `mockProviders`. To log requests in tests, call `this.Middleware.logger({ disableInTest: false })` in the application, or use `requestLog()` in v5.
+  - `{ shutdown: true }` for an application without `stop()` is refused with EXP4015, which names the application, the reason and the fix. It was an `Error` without a code, and Jest could not print it: `AppExpress` holds back all output until it listens. A start that fails before that now gives the output back.
+  - The comments of the testing types say what happens. Among them: `attach()` sends no file, `createTestDatabase()` is in memory whatever its `type`, and `expectBody()` compares an object by the properties you give.
+
+- 54b48d8: The testing helpers accept the classes people have.
+
+  - `mockProvider`, `createMockObject`, `app.get`, `app.isBound`, `app.overrideProvider` and `mockProviders` take a class whose constructor has typed parameters. `constructor(private repo: UserRepository)` was refused with TS2345 ("Type 'unknown' is not assignable to type 'UserRepository'").
+  - `mocks.UserRepository.findById` and `createMockObject(UserRepository).findById` compile, and a method that no dependency has does not. What `createMockObject()` returns can be given to a constructor that asks for the class.
+
+  A test application that fails to start leaves nothing open. When a provider's `bootstrap()` throws, `createTestApp()` closes the HTTP server and rejects with the same error. The server stayed open and there was no `cleanup` to call, so the Jest process did not end.
+
+  `createTestApp(App, { shutdown: true })` is new: `cleanup()` then stops the application as a signal does. It runs the providers' `shutdown()` and the application's `serverShutdown()`, once, closes the server and removes the signal handlers, so a pool or a timer does not keep the test process open. A start that fails shuts down what had started. Without the option `cleanup()` closes the server alone, as before; 5.0 will do all of it by default. The option needs `@expressots/adapter-express` 4.6.0 or later.
+
+- bce91b0: The fix of the `EXP4012` warning and the documentation comments name `this.Middleware.add()`. They named `addMiddleware()`, which the type of `this.Middleware` does not have.
+- 0aadd6c: A request that cannot be read is answered with a sentence that says what to do.
+
+  - The `detail` for broken JSON, an unknown charset and an unknown `Content-Encoding` is a fixed text instead of the parser's message, and no longer repeats what was sent. The statuses are the same.
+  - With exception filters on, a path parameter that cannot be decoded, as in `/users/%zz`, is a 400 problem document. It was a 500.
+
+- c366946: The options of the v4 interceptors work, or the start says that they do not. No order changes.
+
+  - A route may name `LoggingInterceptor` or `PerformanceInterceptor` without `builtIn` in `setupInterceptorsForExpress()`. It is created for the first request, unless the application has bound its own by then. Until now such a route answered 500 (`PerformanceInterceptor`: with a guard) or logged an error.
+  - New warning EXP4017, once for each class or option, at every start and in `expressots check`:
+    - `builtIn.timeout.defaultTimeout` limits no route. Put `new TimeoutInterceptor({ timeout })` on the route.
+    - The number in `@Interceptor({ priority })` is not read, and the order differs. Write `priority = 1;` as a field of the class.
+    - An interceptor class outside the container gets `undefined` for what it injects. Add `customInterceptors: [X]`, or `@provide(X)`. If the container has the class and cannot create it, the code is that of its error, EXP1001 or EXP1002. `@optional()` says that `undefined` is meant.
+  - The start says when no interceptor runs because the container cannot create what runs them, such as with a second binding for `Logger` (EXP1013): use `container.rebind(Logger)`. The routes answer as before.
+  - `defaultTimeout`, `logSlowCalls` and `logAllCalls` are deprecated: they have no effect.
+  - `builtIn.timeout` no longer logs that `TimeoutInterceptor` could not be resolved.
+  - The comments of `pipeInterceptors()` and `combineInterceptors()` say that both run by priority.
+
+- 078bad3: An application's own binding of a v4 interceptor is the one that runs, and EXP4017 appears only when it is true.
+
+  - `bind()` and `rebind()` made after `setupInterceptorsForExpress()`, also in `postServerInitialization()`, replace a class named in `builtIn` or `customInterceptors`, up to the first request that runs it. One with a condition, such as `whenTargetNamed()`, counts only where the condition does. Until now they had no effect, without a word. If you have such a binding, it now runs. `rebind()` also replaces an earlier binding of your own. A second `bind()` beside your own is still not used, and the start now says so (EXP1013) and what runs instead.
+  - The start looks for EXP4017 after `postServerInitialization()`, so a class bound there is no longer named. When that method has not ended after 10 seconds, it looks then. `expressots check` does not run that method, and says so in the finding.
+  - A priority that `container.onActivation()` or a property with `@inject()` may set no longer counts as missing.
+  - The examples of `PerformanceInterceptor` and `PerformanceInterceptorService` show the call they need, `setupInterceptorsForExpress()`.
+
+- 78165bd: The comments your editor shows for interceptors say what an interceptor does on a route. Nothing changes at run time.
+
+  - An interceptor runs before the guards and the handler. The route sends its own answer, so `await next.handle()` gives `undefined` and what the interceptor returns is not sent.
+  - Errors of the handler go to the exception filters, not to a `catch` around `next.handle()`.
+  - On a route with a guard, `next.handle()` returns before the guard has decided. `TimeoutInterceptor` and `PerformanceInterceptor` therefore work on routes without one. To measure any route, use `response.once("finish", …)`.
+  - `setupInterceptorsForExpress()` says what each `builtIn` option does. For a timeout, put `new TimeoutInterceptor({ timeout })` on the route.
+
+- 246eb09: With `setErrorHandler({ problemJson: true })`, four more refusals are RFC 9457 problem documents (`application/problem+json`). The statuses are as before, and the documents keep the members the answers had, so a client can go on reading them in 4.x. New code reads `detail` and `errors`: 5.0 drops the old members. An application without the option gets the same answers as before, to the byte.
+
+  - `@FileUpload()`: `detail` is the text of the old member `error`. The cause of a storage failure still goes to the log only.
+  - Content negotiation with `strictMode: true` (406): the new member `availableTypes` lists the formats the route offers. `error` and `message` stay.
+  - `ValidateDTO`: the document of `@validatedBody()`, whose `errors` each have `field`, `message` and `code`. A field of a nested object is listed too, as `address.city`. `DTO` and `errorMessage` stay. **`errorCode` changes from `400` to `"EXP3003"`**, as in the other validation answers; the number is in `status`. It follows the option in `micro()` and `createMicroAPI()` too.
+  - The rate limit of `security()` and of the presets (429): **the answer was plain text, so nothing of it can be kept**. `detail` is that text. `Retry-After` and the rate limit headers stay, and a `handler` or `message` of your own stays the answer.
+
+- 51dadcb: Comments and docs say what v4 does. The one change to code is a message in `@expressots/adapter-express`: the fix of `EXP4001` (port in use) now says to change `PORT` in `.env`, or to set it in the shell when no `.env` file has it. It said to start with another `PORT`, which does nothing while a `.env` file sets it.
+
+  - `@scope()` and the scope given to `CreateModule([...], Scope.X)` are marked `@deprecated`: they have no effect on a controller, and `@scope()` does not register a service. Use `@provideSingleton()` for a service, and `configContainer([...], { defaultScope })` for the scope of controllers.
+  - `defaultScope: Scope.Singleton` shares the fields of controllers and `@provide()` classes between all callers: keep nothing about a request in one.
+  - `Scope.Request` is one instance per lookup in the container, not per HTTP request: a controller and all it injects share it, a middleware or guard gets its own.
+  - Provider health and metrics are `this.Provider.checkHealth()` and `this.Provider.collectMetrics()`.
+  - Up to four `.env` files are loaded, and the last one that sets a variable wins: `.env`, `.env.local`, `.env.{env}.local`, `.env.{env}`. A value in a file also replaces a variable already set in the environment, except `NODE_ENV`.
+
+- ca787a1: A v4 application behind a proxy says so with `this.setTrustProxy(1)` in `globalConfiguration()` or `configureServices()`: the number of proxies, or all their addresses, as `trustProxy` of v5's `serve()` takes them.
+
+  - `req.ip` is then the client's address, the same one v5 gives, so a rate limit counts clients behind one proxy apart. `req.protocol` and `req.hostname` follow the proxy's headers.
+  - A value that would trust everyone, or is none, is refused with `EXP4006` when the method is called.
+  - An application that does not call it answers as before.
+
+- 140c754: A request on Node costs less of the server's time, with `micro()` and with `@expressots/core/next`. The API and an application's answers are as they were.
+
+  - The URL is parsed only when the parser would change something in the target or the `Host`, or when code asks for more than `href`, `pathname` and `search`. Everything else goes through the parser as before, and a malformed one is still a 400.
+  - `request.headers.get()` reads what Node parsed. A `Headers` is built for anything else, such as iterating over them.
+  - Where the authenticator, the guards and the handler answer without a promise, the adapter writes the answer at once. `app.handler` still returns a promise.
+  - A fetch function given to `toNodeHandler()` or `serve()` that throws, or returns no promise, no longer ends the process: a `Response` is sent, anything else is a 500.
+
+- 7ff1cc4: A Worker on `@expressots/core/next` or `@expressots/micro` is smaller, and does less for each request once bundled. Three routes on the v5 API take 16.23 KiB gzip as Wrangler builds them (16.89 before) and 12.40 KiB minified (12.96 before); the same routes on `micro()` alone take 7.78 KiB (8.14 before). The API, the error codes with their `requestedBy`, `why` and `fix`, and the answers are as they were.
+
+  - `describe()` now shows a guard or interceptor whose class has no name as `(anonymous)`, as it does for a provider. It was an empty string.
+
+- f10d4f2: The 400 of a failed validation no longer repeats the value. Each entry of `errors` keeps the field, the rule (`code`) and the message, for class-validator, zod and yup.
+
+  - `received` is gone from the entries. `onValidationError` and `HelpfulErrorFormatter.formatCustom()` still get it, on the server.
+  - Where a library's own message ends with the value, that end is left out: yup's ``age must be a `number` type`` and zod 3's `Invalid enum value. Expected 'free'`. A message your schema sets is sent as written.
+  - When a transform fails with a `SyntaxError` or a `TypeError`, as `JSON.parse` does, the message is `Validation failed unexpectedly`.
+
+- Updated dependencies [eb2a4c3]
+- Updated dependencies [eb2a4c3]
+- Updated dependencies [5543f24]
+- Updated dependencies
+- Updated dependencies [5b17744]
+- Updated dependencies [f921982]
+- Updated dependencies [140c754]
+- Updated dependencies [7ff1cc4]
+  - @expressots/micro@4.6.1
+  - @expressots/shared@4.6.1
+
 ## 4.6.0
 
 ### Minor Changes
