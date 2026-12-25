@@ -614,14 +614,16 @@ export function createApp<Env = unknown>(
     );
   listenerList.sort((a, b) => a.priority - b.priority);
   // Deferred listeners outlive the response: on Workers through waitUntil.
-  const withListeners = async (
-    answer: unknown,
-    ctx: RouteContext<Env>,
-  ): Promise<unknown> => {
-    const result = await adopt(answer);
-    if (emitter.pending.size > 0)
-      ctx.waitUntil(Promise.allSettled(emitter.pending));
-    return result;
+  // A request waits for the runs no request waited for when it began, and for
+  // what those defer in turn. A run cannot tell whose it is, so of two requests
+  // answered at the same time both wait: on Workers a run ends with its own
+  // request. One run at a time, so waiting for many takes no more memory than
+  // for one. `awaited` is the first run nobody waits for yet.
+  let awaited = 0;
+  const settle = async (run: number): Promise<void> => {
+    const end = (awaited = emitter.deferred);
+    while (run < end) await emitter.pending.get(run++);
+    if (awaited < emitter.deferred) await settle(run);
   };
 
   /** A guard or interceptor as listed, or the instance of its class. */
@@ -698,9 +700,9 @@ export function createApp<Env = unknown>(
           fix: "Pass authenticate: (request) => ..., or a @provideSingleton() class with authenticate(request).",
         },
       );
-
-    // Warnings are for development. The one about roles comes once.
   }
+
+  // Warnings are for development. The one about roles comes once.
   let quiet = production || process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
 
   // A write route nobody guards is worth a word, when the application
@@ -895,15 +897,9 @@ export function createApp<Env = unknown>(
       };
       const handler = (request: Request, ctx: RouteContext<Env>): unknown => {
         const input = new RouteInput(request, ctx.env, ctx.params, ctx.query);
-        const answer =
-          guards.length === 0
-            ? checked(ctx, input)
-            : identify(
-                ctx,
-                input,
-                authenticator!.authenticate(request, ctx.env),
-              );
-        return listenerList.length === 0 ? answer : withListeners(answer, ctx);
+        return guards.length === 0
+          ? checked(ctx, input)
+          : identify(ctx, input, authenticator!.authenticate(request, ctx.env));
       };
       (
         router[route.method.toLowerCase() as "get"] as (
@@ -913,7 +909,22 @@ export function createApp<Env = unknown>(
       )(
         `${entry.prefix}/${route.path}`,
         ...middleware,
-        Object.assign(handler, { maxBodySize }),
+        Object.assign(
+          listenerList.length === 0
+            ? handler
+            : async (
+                request: Request,
+                ctx: RouteContext<Env>,
+              ): Promise<unknown> => {
+                const first = awaited;
+                try {
+                  return await adopt(handler(request, ctx));
+                } finally {
+                  if (first < emitter.deferred) ctx.waitUntil(settle(first));
+                }
+              },
+          { maxBodySize },
+        ),
       );
     }
   }
@@ -1065,6 +1076,10 @@ export function createApp<Env = unknown>(
         await Promise.resolve()
           .then(() => starting)
           .catch(() => {});
+        // What no request waits for, as it was deferred outside of one, may
+        // still need what shutdown() closes. What was handed over has had its
+        // time: one that never ends must not keep shutdown() from running.
+        await settle(awaited);
         const failed: Array<string> = [];
         let cause: unknown;
         for (const [instance, token] of [...finished].reverse()) {

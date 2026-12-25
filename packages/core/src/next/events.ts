@@ -38,8 +38,10 @@ interface Bound {
 export class EventEmitter {
   declare private readonly environment?: string;
   private readonly listeners = new Map<EventClass, Array<Bound>>();
-  /** Deferred runs not finished yet, handed to the runtime's `waitUntil` after a response. */
-  readonly pending = new Set<Promise<void>>();
+  /** Deferred runs not finished yet, by their number: the runtime's `waitUntil` waits for them after a response. */
+  readonly pending = new Map<number, Promise<void>>();
+  /** @internal How many runs have been deferred: the number the next one gets. */
+  deferred = 0;
 
   /** @param environment - The application's, for what a failure logs. `createApp()` gives it. */
   constructor(environment?: string) {
@@ -61,24 +63,28 @@ export class EventEmitter {
    */
   emit(event: object, options: EmitOptions = {}): Promise<void> {
     const list = this.listeners.get(event.constructor as EventClass);
-    if (!list) return Promise.resolve();
-    const run = async (): Promise<void> => {
-      for (const listener of list) {
-        try {
-          await listener.run(event);
-        } catch (error) {
-          log(
-            this.environment,
-            "error",
-            `The listener ${listener.name} failed on ${event.constructor.name}; the others still ran`,
-            { error },
-          );
+    if (list) {
+      const run = (async (): Promise<void> => {
+        for (const listener of list) {
+          try {
+            await listener.run(event);
+          } catch (error) {
+            log(
+              this.environment,
+              "error",
+              `The listener ${listener.name} failed on ${event.constructor.name}; the others still ran`,
+              { error },
+            );
+          }
         }
-      }
-    };
-    if (!options.defer) return run();
-    const running = run().finally(() => this.pending.delete(running));
-    this.pending.add(running);
+      })();
+      if (!options.defer) return run;
+      const number = this.deferred++;
+      this.pending.set(
+        number,
+        run.finally(() => this.pending.delete(number)),
+      );
+    }
     return Promise.resolve();
   }
 }
