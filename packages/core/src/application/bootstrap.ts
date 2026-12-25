@@ -1253,6 +1253,25 @@ function transformConfigToOptions(config: BootstrapConfig): BootstrapOptions {
 }
 
 /**
+ * Print what the adapter held back since `startLogBuffering()`. A start that
+ * works does so itself, once the application is built. One that fails earlier,
+ * in a field initializer for example, would leave everything printed from then
+ * on unseen, the error included.
+ *
+ * Both methods are private in the adapter, and every 4.x version has them.
+ * Another adapter may have neither.
+ * @private
+ */
+function releaseOutput(AppClass: unknown): void {
+  const adapter = AppClass as {
+    stopBuffering?: () => void;
+    flushBufferedLogs?: () => void;
+  } | null;
+  adapter?.stopBuffering?.();
+  adapter?.flushBufferedLogs?.();
+}
+
+/**
  * Log why the start failed, and in a check run end it: the failure is the
  * answer the run was started for. It is recorded, and the process stops with
  * the status a tool reads, instead of leaving the caller to print the same
@@ -1498,6 +1517,7 @@ export async function bootstrap(
 
     return webServer;
   } catch (error) {
+    releaseOutput(AppClass);
     reportBootstrapFailure(error);
     throw error;
   }

@@ -230,6 +230,14 @@ Each is a `FrameworkError` with the code `EXP4008`, and names variables, never v
 All errors follow the pattern of `FrameworkError`: what is missing on the first line, then
 `Requested by`, `Why`, `Fix` and `Code`. A check run (`expressots check`) reports them as data.
 
+### Output of a Failed Start
+
+The adapter holds output back during a start, so that the banner comes first. When the start fails,
+`bootstrap()` calls the adapter's static `stopBuffering()` and `flushBufferedLogs()` before it logs the
+error: what was held back is printed first, then `Bootstrap failed: <reason>`. An adapter without these
+methods is left alone. The error is then thrown to the caller. Environment errors come before output is
+held back: outside a check run they are only thrown, not logged.
+
 ---
 
 ## CI/CD Integration

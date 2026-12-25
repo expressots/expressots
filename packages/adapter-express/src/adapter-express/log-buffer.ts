@@ -29,6 +29,8 @@ let originalStdoutWrite: typeof process.stdout.write | null = null;
 let originalStderrWrite: typeof process.stderr.write | null = null;
 let logBuffer: Array<string> = [];
 let buffering = false;
+/** The start failed: the next output lets go of what is held, and follows it. */
+let endsAtNextOutput = false;
 let originalGlobalConsole: ConsoleMethods | null = null;
 
 /**
@@ -56,8 +58,13 @@ export function isBuffering(): boolean {
  * after the banner displays.
  *
  * Idempotent: calling this multiple times is safe.
+ *
+ * Whoever calls this lets the output go on every way out, with
+ * `releaseBuffer()` or `disableBuffering()`. When the process ends before
+ * that, by itself or with `process.exit()`, the output is printed then.
  */
 export function startLogBuffering(): void {
+  endsAtNextOutput = false;
   if (buffering) return;
 
   // Store original streams
@@ -83,32 +90,47 @@ export function startLogBuffering(): void {
 
   logBuffer = [];
   buffering = true;
+  // First, so that what other exit handlers print comes after it.
+  process.prependOnceListener("exit", releaseBuffer);
 
   // Create buffering functions for console methods
   const bufferConsoleMethod =
-    () =>
+    (method: keyof ConsoleMethods) =>
     (...args: Array<unknown>): void => {
-      logBuffer.push(formatArgs(args));
+      if (endsAtNextOutput) {
+        releaseBuffer();
+        console[method](...args);
+      } else {
+        logBuffer.push(formatArgs(args));
+      }
     };
 
   // Override console methods directly (not replacing the console object)
   // This ensures even cached references to console.log will use the buffered version
-  console.log = bufferConsoleMethod();
-  console.info = bufferConsoleMethod();
-  console.warn = bufferConsoleMethod();
-  console.error = bufferConsoleMethod();
-  console.debug = bufferConsoleMethod();
+  console.log = bufferConsoleMethod("log");
+  console.info = bufferConsoleMethod("info");
+  console.warn = bufferConsoleMethod("warn");
+  console.error = bufferConsoleMethod("error");
+  console.debug = bufferConsoleMethod("debug");
 
   // Also override process.stdout.write for direct writes (like our Logger)
-  const bufferWrite = (chunk: string | Uint8Array): boolean => {
-    const str = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString();
-    logBuffer.push(str);
-    return true;
-  };
+  const bufferWrite =
+    (stream: NodeJS.WriteStream) =>
+    (chunk: string | Uint8Array, ...rest: Array<unknown>): boolean => {
+      if (endsAtNextOutput) {
+        releaseBuffer();
+        return (stream.write as (...args: Array<unknown>) => boolean)(chunk, ...rest);
+      }
+      logBuffer.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString());
+      // Code that ends the process once its line is written waits for this.
+      const written = rest.find((arg) => typeof arg === "function");
+      if (written) process.nextTick(written as () => void);
+      return true;
+    };
 
   // Use direct assignment for overriding
-  (process.stdout as unknown as { write: typeof bufferWrite }).write = bufferWrite;
-  (process.stderr as unknown as { write: typeof bufferWrite }).write = bufferWrite;
+  (process.stdout as unknown as { write: unknown }).write = bufferWrite(process.stdout);
+  (process.stderr as unknown as { write: unknown }).write = bufferWrite(process.stderr);
 }
 
 /**
@@ -139,6 +161,7 @@ export function stopBuffering(): void {
   }
 
   buffering = false;
+  process.off("exit", releaseBuffer);
 }
 
 /**
@@ -156,6 +179,23 @@ export function flushBufferedLogs(): void {
       process.stdout.write(log);
     }
   }
+}
+
+/**
+ * Stop buffering and print what was held back.
+ */
+export function releaseBuffer(): void {
+  stopBuffering();
+  flushBufferedLogs();
+}
+
+/**
+ * Let the output go with the next line that is printed, or when the process
+ * ends: for a start that failed where whoever started it can still choose
+ * `disableBuffering()`, as `createTestApp()` does.
+ */
+export function releaseAtNextOutput(): void {
+  endsAtNextOutput = true;
 }
 
 /**
