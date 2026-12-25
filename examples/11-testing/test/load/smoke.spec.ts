@@ -15,6 +15,7 @@ describe("Calculator API (load smoke)", () => {
         testApp = await createTestApp(App, {
             env: { NODE_ENV: "test" },
             autoCleanup: false,
+            shutdown: true,
         });
     });
 

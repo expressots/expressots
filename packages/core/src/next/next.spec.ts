@@ -15,6 +15,8 @@ import {
   createModule,
   defineController,
   inject,
+  on,
+  onEvent,
   provide,
   provideSingleton,
   StatusCode,
@@ -1033,6 +1035,137 @@ describe("the v5 data API", () => {
       }
     },
   );
+});
+
+describe("a controller listed beside modules", () => {
+  @controller("/health")
+  class HealthController {
+    @GET("/")
+    check(): string {
+      return "up";
+    }
+  }
+  const Version = defineController("/version", {
+    name: "VersionController",
+    routes: (route) => ({ get: route.GET("/", {}, () => "v5") }),
+  });
+  const outline = (app: ReturnType<typeof createApp>) =>
+    app
+      .describe()
+      .modules.map(({ name, controllers, imports }) => [
+        name,
+        controllers,
+        imports,
+      ]);
+
+  it("is served, a class or a record, in the module createApp", async () => {
+    const app = createApp([AppModule, HealthController, Version], {
+      prefix: "/api",
+    });
+    expect(await (await call(app, "/api/health")).text()).toBe("up");
+    expect(await (await call(app, "/api/version")).text()).toBe("v5");
+    expect((await call(app, "/api/users/1")).status).toBe(200);
+    expect(outline(app)).toEqual([
+      ["AppModule", ["UserController"], []],
+      ["createApp", ["HealthController", "VersionController"], ["AppModule"]],
+    ]);
+  });
+
+  it("needs no list when it is alone", async () => {
+    for (const [root, path, name] of [
+      [HealthController, "/health", "HealthController"],
+      [Version, "/version", "VersionController"],
+    ] as const) {
+      const app = createApp(root);
+      expect((await call(app, path)).status).toBe(200);
+      expect(outline(app)).toEqual([["createApp", [name], []]]);
+    }
+  });
+
+  it("keeps the order of the list, for routes and providers", () => {
+    const app = createApp([HealthController, AppModule, Version]);
+    const { routes, providers } = app.describe();
+    expect(routes.map((route) => route.path)).toEqual([
+      "/health",
+      "/users/:id",
+      "/users",
+      "/version",
+    ]);
+    expect(providers.map((provider) => provider.token)).toEqual([
+      "UserService",
+      "AuditLog",
+      "API_KEY",
+      "EventEmitter",
+    ]);
+  });
+
+  it("answers before a module listed after it, where both match", async () => {
+    const Me = defineController("/users", {
+      name: "MeController",
+      routes: (route) => ({ me: route.GET("/me", {}, () => "me") }),
+    });
+    const first = createApp([Me, AppModule]);
+    expect(await (await call(first, "/users/me")).text()).toBe("me");
+    const last = createApp([AppModule, Me]);
+    expect(await (await call(last, "/users/me")).text()).not.toBe("me");
+  });
+
+  it("is served once when a module or the list has it too", () => {
+    const Health = createModule([HealthController], { name: "Health" });
+    for (const list of [
+      [Health, HealthController],
+      [HealthController, Health],
+      [HealthController, HealthController],
+    ]) {
+      expect(createApp(list).describe().routes).toHaveLength(1);
+    }
+  });
+
+  it("changes nothing for one module, listed or not", () => {
+    expect(outline(createApp(AppModule))).toEqual([
+      ["AppModule", ["UserController"], []],
+    ]);
+    expect(outline(createApp([AppModule]))).toEqual([
+      ["AppModule", ["UserController"], []],
+      ["createApp", [], ["AppModule"]],
+    ]);
+  });
+
+  class Bare {}
+  @onEvent(Bare)
+  class BareHandler {
+    handle(): void {}
+  }
+  it.each<[string, unknown, string]>([
+    ["a provider", AuditLog, "AuditLog"],
+    ["a class without @controller", Bare, "Bare"],
+    ["an event handler", BareHandler, "BareHandler"],
+    ["a value", { provide: API_KEY, useValue: "SECRET-KEY" }, "API_KEY"],
+    ["a listener", on(Bare, {}, () => undefined), "on(Bare)"],
+    ["what an import cycle leaves", undefined, "undefined"],
+    ["null", null, "null"],
+    ["a list in the list", [AppModule], "(anonymous)"],
+  ])("refuses %s, and says where it belongs", (_what, entry, name) => {
+    for (const root of [[AppModule, entry], [entry]]) {
+      let error: unknown;
+      try {
+        createApp(root as never);
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error).toBeInstanceOf(FrameworkError);
+      expect(error).toMatchObject({
+        code: "EXP4006",
+        details: {
+          fix: "Mark it with @controller(), or list it in a createModule([...]).",
+        },
+      });
+      expect((error as Error).message).toContain(
+        `createApp() lists controllers and modules, not ${name}.`,
+      );
+      expect((error as Error).message).not.toContain("SECRET-KEY");
+    }
+  });
 });
 
 describe("v4's names and v4's meanings", () => {

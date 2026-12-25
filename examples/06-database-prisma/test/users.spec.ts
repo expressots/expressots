@@ -23,6 +23,7 @@ describe("Users API (prisma)", () => {
                 DATABASE_URL: databaseUrl,
             },
             autoCleanup: false,
+            shutdown: true,
         });
     });
 

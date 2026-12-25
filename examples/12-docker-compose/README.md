@@ -61,7 +61,7 @@ docker run --rm -p 3000:3000 \
 npm test
 ```
 
-Tests run without Docker and expect a degraded health response when `DB_HOST` is unset.
+Tests run without Docker and without a database, also when `DB_HOST` is set, and expect a degraded health response.
 
 ## Related examples
 

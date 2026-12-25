@@ -40,7 +40,7 @@ ExpressoTS v4 application (opinionated layout). TypeScript, Express 5 under the 
   `tsconfig.json` and mirrored in `jest.config.ts`.
 - New controllers/handlers must be registered in a module passed to
   `configContainer` in `src/app.ts` (or generated modules).
-- Tests in `test/`, using `createTestApp` + `setupExpressoTSMatchers`
+- Tests in `test/`, using `createTestApp` (`shutdown: true`) + `setupExpressoTSMatchers`
   from `@expressots/core/testing`.
 - Request bodies are validated with a zod schema named in the decorator:
   `@validatedBody(EchoSchema)` in `src/app.controller.ts` is the pattern.

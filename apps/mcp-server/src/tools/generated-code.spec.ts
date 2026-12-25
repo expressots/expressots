@@ -51,13 +51,18 @@ const link = (name: string, target: string): void => {
 const run = (
   bin: string,
   args: string[],
+  timeout = 0,
 ): Promise<{ code: number; output: string }> =>
   new Promise((resolve) => {
     const script = fs.realpathSync(path.join(project, "node_modules", bin));
     execFile(
       process.execPath,
       [script, ...args],
-      { cwd: project, env: { ...process.env, JWT_SECRET: "x".repeat(32) } },
+      {
+        cwd: project,
+        env: { ...process.env, JWT_SECRET: "x".repeat(32) },
+        timeout,
+      },
       (error, stdout, stderr) =>
         resolve({ code: error ? 1 : 0, output: `${stdout}\n${stderr}` }),
     );
@@ -125,8 +130,9 @@ describe("the generated application", () => {
     let unwritten: TestAppResult;
 
     beforeAll(async () => {
-        app = await createTestApp(App, { autoCleanup: false });
-        unwritten = await createTestApp(UnwrittenApp, { autoCleanup: false });
+        const options = { autoCleanup: false, shutdown: true };
+        app = await createTestApp(App, options);
+        unwritten = await createTestApp(UnwrittenApp, options);
     });
     afterAll(async () => {
         await app.cleanup();
@@ -209,6 +215,23 @@ describe("the generated schema", () => {
 });
 `;
 
+/** Keeps the process open until its shutdown() runs. */
+const TICKER = `import { type IBootstrap, type IShutdown, provideSingleton } from "@expressots/core";
+
+@provideSingleton(TickerProvider)
+export class TickerProvider implements IBootstrap, IShutdown {
+    private timer?: NodeJS.Timeout;
+
+    bootstrap(): void {
+        this.timer = setInterval(() => undefined, 1000);
+    }
+
+    shutdown(): void {
+        clearInterval(this.timer);
+    }
+}
+`;
+
 beforeAll(() => {
   if (!fs.existsSync(path.join(REPO, "packages/adapter-express/lib"))) {
     throw new Error(
@@ -269,8 +292,14 @@ beforeAll(() => {
     "export function verify(token: string, secret: string, options: { algorithms: Array<string>; audience: string }): unknown;",
   );
 
-  put(generateCrud({ entity: "product" }));
-  put(generateCrud({ entity: "order item", entityPlural: "order items" }));
+  put(generateCrud({ entity: "product" }, project));
+  put(
+    generateCrud(
+      { entity: "order item", entityPlural: "order items" },
+      project,
+    ),
+  );
+  write("src/ticker.provider.ts", TICKER);
   put(
     generateDto({
       name: "CreateUser",
@@ -356,7 +385,8 @@ export class ${name} {
   const app = fs.readFileSync(path.join(project, "src/app.ts"), "utf8");
   write(
     "src/app.ts",
-    `${authImports}
+    `import "./ticker.provider";
+${authImports}
 import { OrdersController } from "./orders.controller";
 import { SignInController } from "./sign-in/sign-in.controller";
 import { TenantController } from "./tenant/tenant.controller";
@@ -455,6 +485,25 @@ describe.concurrent(
       ]);
       expect(code, output).toBe(0);
       expect(output).toMatch(/Test Suites: 15 passed, 15 total/);
+    }, 180_000);
+
+    // In one process, which Jest does not end: an open timer would hold it.
+    it("stops the application after its tests, so Jest ends by itself", async ({
+      expect,
+    }) => {
+      const { code, output } = await run(
+        "jest/bin/jest.js",
+        [
+          "--runInBand",
+          "test/product.controller.spec.ts",
+          "test/integration",
+          "test/e2e/appcontroller",
+        ],
+        120_000,
+      );
+      expect(code, output).toBe(0);
+      expect(output).toMatch(/Test Suites: 4 passed, 4 total/);
+      expect(output).not.toContain("Jest did not exit");
     }, 180_000);
   },
 );

@@ -24,6 +24,7 @@ describe("The application without a database", () => {
         testApp = await createTestApp(App, {
             env: { NODE_ENV: "test" },
             autoCleanup: false,
+            shutdown: true,
         });
     });
 

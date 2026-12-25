@@ -11,7 +11,10 @@
  * describe("UserController", () => {
  *   let test: TestAppResult;
  *   beforeAll(async () => {
- *     test = await createTestApp(App, { autoCleanup: false });
+ *     test = await createTestApp(App, {
+ *       autoCleanup: false,
+ *       shutdown: true,
+ *     });
  *   });
  *   afterAll(() => test.cleanup());
  *
