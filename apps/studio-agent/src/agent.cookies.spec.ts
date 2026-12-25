@@ -81,7 +81,7 @@ async function shownCookies(
 }
 
 describe("the cookies of a recorded request", () => {
-  it.each([
+  it.for<[string, string, Array<[string, string]>]>([
     ["a no-break space before a name", "\u00a0sid=1", [["\u00a0sid", "1"]]],
     ["a no-break space after a name", "sid\u00a0=1", [["sid\u00a0", "1"]]],
     [
@@ -121,7 +121,7 @@ describe("the cookies of a recorded request", () => {
         ["toString", "3"],
       ],
     ],
-  ])("show %s", async (_, header, expected, ctx) => {
+  ])("show %s", async ([, header, expected], ctx) => {
     const plain = await shownCookies(header, false);
     if (!plain) return ctx.skip();
     expect(plain).toEqual(expected);
