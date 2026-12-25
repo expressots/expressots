@@ -26,6 +26,11 @@ interface Discovered {
   priority?: number;
 }
 
+/** What is private in PerformanceInterceptor. */
+interface Recording {
+  metricsService: PerformanceInterceptorService;
+}
+
 /** Whether the container may use the binding for the request. */
 function matches(
   binding: interfaces.Binding<unknown>,
@@ -77,6 +82,8 @@ export class InterceptorRegistry {
   /** What the routes run, each decided when it is first asked for. */
   private settled: Map<unknown, IInterceptor> = new Map();
   private discovered: Map<unknown, Discovered> = new Map();
+  /** What the container had for the metrics when `initialize()` ran. */
+  private metricsBindings: ReadonlyArray<interfaces.Binding<unknown>> = [];
   private initialized = false;
 
   constructor(
@@ -128,6 +135,7 @@ export class InterceptorRegistry {
       }
     }
 
+    this.metricsBindings = this.bindingsOf(PerformanceInterceptorService);
     this.initialized = true;
     this.logger.debug(
       `InterceptorRegistry initialized with ${this.interceptors.size} interceptors`,
@@ -144,8 +152,8 @@ export class InterceptorRegistry {
    * @param value - The instance, for a class the container cannot create.
    * @internal
    */
-  bindDefault(type: InterceptorClass, value?: IInterceptor): void {
-    const binding = this.container.bind<IInterceptor>(type);
+  bindDefault<T>(type: interfaces.Abstract<T>, value?: T): void {
+    const binding = this.container.bind<T>(type);
     const scoped =
       value === undefined
         ? binding.toSelf().inSingletonScope()
@@ -229,7 +237,7 @@ export class InterceptorRegistry {
       ? this.create(interceptor)
       : this.isReplaced(interceptor)
         ? (this.replacement(interceptor) ?? held)
-        : held;
+        : this.withLaterMetrics(interceptor, held);
     this.register(interceptor, instance);
     return instance;
   }
@@ -252,6 +260,48 @@ export class InterceptorRegistry {
       );
       return undefined;
     }
+  }
+
+  /**
+   * `initialize()` creates PerformanceInterceptor before the application may
+   * have bound a service of its own for the metrics. This gives it that one,
+   * as if it were created now. One the application created keeps its own.
+   *
+   * So does a subclass: its constructor may have kept the service, or done
+   * something that must not happen twice, which cannot be seen from here.
+   */
+  private withLaterMetrics(
+    interceptor: InterceptorClass,
+    held: IInterceptor,
+  ): IInterceptor {
+    if (
+      held.constructor !== PerformanceInterceptor ||
+      this.bindingsOf(PerformanceInterceptorService).every((binding) =>
+        this.metricsBindings.includes(binding),
+      )
+    ) {
+      return held;
+    }
+    const isCreatedByContainer = this.bindingsForRoutes(interceptor).some(
+      ({ implementationType }) => implementationType === PerformanceInterceptor,
+    );
+    if (!isCreatedByContainer) return held;
+    try {
+      // In a child, where the class has one binding and gets a new instance.
+      const child = this.container.createChild();
+      child.bind(PerformanceInterceptor).toSelf();
+      // Kept, not replaced: the container gives this instance to others.
+      const recording = held as unknown as Recording;
+      recording.metricsService = (
+        child.get(PerformanceInterceptor) as unknown as Recording
+      ).metricsService;
+    } catch (error) {
+      this.logger.warn(
+        `The later binding of PerformanceInterceptorService cannot be used, so PerformanceInterceptor records in the earlier one: ${String(error).split("\n")[0]}`,
+        "interceptor-registry",
+      );
+    }
+    return held;
   }
 
   private create(interceptor: InterceptorClass): IInterceptor {
@@ -368,6 +418,7 @@ export class InterceptorRegistry {
     this.interceptors.clear();
     this.settled.clear();
     this.discovered.clear();
+    this.metricsBindings = [];
     this.initialized = false;
   }
 }

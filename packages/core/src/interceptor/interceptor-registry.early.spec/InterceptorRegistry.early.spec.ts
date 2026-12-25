@@ -335,4 +335,30 @@ describe("a built-in the container has no binding for", () => {
 
     expect(registry.get(LoggingInterceptor)).toBe(own);
   });
+
+  it("gives a created PerformanceInterceptor the service bound since, until its first use", () => {
+    const bind = () => {
+      const service = new PerformanceInterceptorService();
+      container.bind(PerformanceInterceptorService).toConstantValue(service);
+      return service;
+    };
+    registry.bindDefault(PerformanceInterceptorService);
+    registry.bindDefault(PerformanceInterceptor);
+    const created = container.get(PerformanceInterceptor);
+    Reflect.defineMetadata(
+      INTERCEPTOR_METADATA_KEY.interceptor,
+      [{ interceptor: PerformanceInterceptor, priority: 1 }],
+      Reflect,
+    );
+    registry.initialize();
+    const own = bind();
+
+    expect(registry.get(PerformanceInterceptor)).toBe(created);
+    expect(created).toHaveProperty("metricsService", own);
+    bind();
+    expect(registry.get(PerformanceInterceptor)).toHaveProperty(
+      "metricsService",
+      own,
+    );
+  });
 });
