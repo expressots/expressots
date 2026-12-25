@@ -414,11 +414,6 @@ export class Project {
 		);
 	}
 
-	/** Whether a declaration is one of JavaScript's own, as `Number` or `split()`. */
-	isLanguage(node: TS.Node): boolean {
-		return this.program.isSourceFileDefaultLibrary(node.getSourceFile());
-	}
-
 	/** The value of a project's `const`, through imports; else the node itself. */
 	valueOf(node: TS.Expression): TS.Expression {
 		const { ts } = this;

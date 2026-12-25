@@ -458,14 +458,16 @@ What the code becomes:
   interceptor no longer sees the callers a guard refuses, which `express-interceptor`
   names. To log or count those too, do it in a `middleware` of the route or of
   `createApp()`: v5 runs it before the guards.
-- `this.setTrustProxy()` moves if it is a statement of its own in
-  `globalConfiguration()` or `configureServices()`, and its value means the same in
-  `src/main.ts`: a literal, `process.env`, or a `const` that a file exports. The last
-  call counts, as in v4. Where a call cannot move, such as one behind an `if`, or code
-  before it decides about it, `trust-proxy` blocks. It names all the calls, what decides
-  between them, and where to replace them **all** by one `this.setTrustProxy(…)`, which
-  `upgrade` then moves. It does not write the value for you: a wrong one would trust a
-  forged address. It also names Express's own `app.set("trust proxy", …)`, which is not
+- `this.setTrustProxy(<value>)` moves to `trustProxy` of `serve()` if it is the only one in
+  the project, a plain statement directly in `globalConfiguration()` or
+  `configureServices()`, and nothing before it can keep it from running. The value is a
+  number, `false`, a list of strings written in place, a `const` that is such a number or
+  `false`, or an expression of `process.env.X`, literals, `Number()`, `parseInt()`, `??`,
+  `||`, `===` and `? :`. With `process.env`, no file may write to it or hand it on.
+  Everything else is one `trust-proxy` finding, which comes first: it names every use.
+  Write one such statement in place of them all and run `upgrade` again. Which value is
+  right in every case is for you to say, `upgrade` suggests none: a wrong one would trust
+  a forged address. Express's own `app.set("trust proxy", …)` is named too, and not
   converted: the two read some `X-Forwarded-For` headers differently.
 - Guards keep v4's order on a route. `unknown-code` blocks where that order depends on
   a `priority` the code does not tell: the class or its base sets it in code, has a

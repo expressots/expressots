@@ -1,579 +1,436 @@
 /**
- * Which proxies v4 believes. `this.setTrustProxy(1)` becomes `trustProxy: 1`
- * in the options of `serve()`, which stands in another file: only a value that
- * means the same there is moved. A setting nobody can move is reported, never
- * left out, since a rate limit would then count all clients as one.
+ * Which proxies v4 believes: `this.setTrustProxy(1)` becomes `trustProxy: 1`
+ * in the options of `serve()`. A wrong value lets clients choose their own
+ * address, so only what is certain without following the program moves: one
+ * plain statement, with a value that reads the same in `main.ts`. All else is
+ * one finding.
  */
 
 import type TS from "typescript";
-import { short } from "./class-rules";
+import type { Start } from "./app-rules";
+import { type Report, short } from "./class-rules";
 import type { Class } from "./classes";
-import { type Project, UNKNOWN } from "./project";
+import { LoadOrder } from "./load-order";
+import type { Project } from "./project";
 
 const SETTER = "setTrustProxy";
+const HOOKS = ["globalConfiguration", "configureServices"];
 
-/** A value for `main.ts`, and the names it needs there. */
-export interface Carried {
-	text: string;
-	names: Array<{
-		/** What the text says. */
-		local: string;
-		/** Where `main.ts` imports it from, if it does not have it. */
-		from?: { file: TS.SourceFile; name: string };
-	}>;
-}
+const isWithin = (node: TS.Node, outer: TS.Node): boolean =>
+	node.getSourceFile() === outer.getSourceFile() &&
+	node.pos >= outer.pos &&
+	node.end <= outer.end;
 
-/** Why a value stays, and what to do. */
-export interface Refused {
-	why: string;
-	fix: string;
-}
+export class TrustProxy {
+	private readonly files: ReadonlySet<TS.SourceFile>;
+	/** Every place that names `setTrustProxy`, whatever it does with it. */
+	private readonly uses: Array<TS.Node> = [];
+	/** Those of Express's own `"trust proxy"`. */
+	private readonly express: Array<TS.Node> = [];
+	/** The `const` of a hook that holds the value. */
+	private held?: TS.Node;
+	private readsEnv = false;
 
-/** Names the rewrite of `main.ts` may write itself. */
-const WRITTEN =
-	/^(app|application|v5App|main2?|start|startBoth|v4|v4App|v4Half|serve)$/;
-
-/** What code does about proxies, once it runs. */
-export interface Reached {
-	setter: Array<TS.CallExpression>;
-	/** `app.set("trust proxy", …)`, Express's own. */
-	express: Array<TS.CallExpression>;
-}
-
-/** `x.setTrustProxy(…)` of v4's application, and not of a class of the project. */
-export function isSetter(p: Project, node: TS.Node): node is TS.CallExpression {
-	const { ts } = p;
-	if (!ts.isCallExpression(node)) return false;
-	const called = node.expression;
-	let name: TS.Node;
-	if (ts.isPropertyAccessExpression(called)) name = called.name;
-	else if (ts.isElementAccessExpression(called))
-		name = called.argumentExpression;
-	else return false;
-	if ((name as TS.Identifier | TS.StringLiteral).text !== SETTER)
-		return false;
-	const declared = p.declarationOf(name as TS.Expression);
-	return !declared || !p.files.includes(declared.getSourceFile())
-		? true
-		: ts.isClassDeclaration(declared.parent) &&
-				p.name(declared.parent) === "AppExpress";
-}
-
-/** Express's own setting: `set("trust proxy", 1)`, `enable("trust proxy")`. */
-export function isExpressSetting(
-	p: Project,
-	node: TS.Node,
-): node is TS.CallExpression {
-	const { ts } = p;
-	return (
-		ts.isCallExpression(node) &&
-		ts.isPropertyAccessExpression(node.expression) &&
-		["set", "enable", "disable"].includes(node.expression.name.text) &&
-		// `get("trust proxy")` and `set("trust proxy")` alone read it.
-		(node.expression.name.text !== "set" || node.arguments.length > 1) &&
-		/^trust proxy( fn)?$/.test(String(p.literal(node.arguments[0])))
-	);
-}
-
-/** The calls code of the application gets to, also through its own methods and functions that are handed `this`. */
-export function reached(p: Project, app: Class, code: TS.Node): Reached {
-	const { ts } = p;
-	const found: Reached = { setter: [], express: [] };
-	const seen = new Set<TS.Node>();
-	const isThis = (node: TS.Node): boolean =>
-		node.kind === ts.SyntaxKind.ThisKeyword;
-	const visit = (node: TS.Node): void => {
-		if (isSetter(p, node)) found.setter.push(node);
-		else if (isExpressSetting(p, node)) found.express.push(node);
-		else if (ts.isCallExpression(node) && node.arguments.some(isThis)) {
-			const { expression } = node;
-			const called =
-				ts.isPropertyAccessExpression(expression) &&
-				["call", "apply", "bind"].includes(expression.name.text)
-					? expression.expression
-					: expression;
-			const declared = p.declarationOf(called);
-			if (declared && p.files.includes(declared.getSourceFile()))
-				follow(p.madeBy(declared));
-		} else if (
-			ts.isPropertyAccessExpression(node) &&
-			isThis(node.expression)
-		) {
-			const own = app.members.find(
-				(one) => one.name?.getText() === node.name.text,
-			);
-			if (own) follow(own);
-		}
-	};
-	const follow = (node: TS.Node): void => {
-		if (seen.has(node)) return;
-		seen.add(node);
-		visit(node);
-		p.walk(node, visit);
-	};
-	follow(code);
-	return found;
-}
-
-/** Whether Express's setting is switched off: `disable("trust proxy")`. */
-export function trustsNone(p: Project, call: TS.CallExpression): boolean {
-	return (
-		(call.expression as TS.PropertyAccessExpression).name.text ===
-			"disable" || [false, 0].includes(p.literal(call.arguments[1]) as 0)
-	);
-}
-
-/** What a call stands behind, inside the function or the class it is in. */
-export function conditionsOf(
-	p: Project,
-	call: TS.Node,
-	app: Class,
-): Array<TS.Node> {
-	const { ts } = p;
-	const found: Array<TS.Node> = [];
-	for (
-		let node = call;
-		node.parent && node !== app && !ts.isFunctionLike(node);
-		node = node.parent
-	) {
-		const { parent } = node;
-		if (
-			(ts.isIfStatement(parent) ||
-				ts.isSwitchStatement(parent) ||
-				ts.isWhileStatement(parent) ||
-				ts.isDoStatement(parent) ||
-				ts.isForOfStatement(parent) ||
-				ts.isForInStatement(parent)) &&
-			parent.expression !== node
-		)
-			found.unshift(parent.expression);
-		else if (ts.isCaseClause(parent) && parent.expression !== node)
-			found.unshift(parent.expression);
-		else if (
-			ts.isConditionalExpression(parent) &&
-			parent.condition !== node
-		)
-			found.unshift(parent.condition);
-		else if (
-			ts.isBinaryExpression(parent) &&
-			parent.right === node &&
-			["&&", "||", "??"].includes(parent.operatorToken.getText())
-		)
-			found.unshift(parent.left);
-		else if (ts.isForStatement(parent) && parent.condition)
-			found.unshift(parent.condition);
-	}
-	return found;
-}
-
-/** The code a line runs itself, without that of the functions it makes. */
-function runs(
-	p: Project,
-	node: TS.Node,
-	is: (node: TS.Node) => boolean,
-): boolean {
-	let found = is(node);
-	p.walk(node, (one) => {
-		if (found || p.ts.isFunctionLike(one)) return false;
-		found = is(one);
-		return !found;
-	});
-	return found;
-}
-
-/** Whether what follows a line may not run: `if (a) return;` */
-export function exits(p: Project, node: TS.Node): boolean {
-	const { ts } = p;
-	return runs(
-		p,
-		node,
-		(one) => ts.isReturnStatement(one) || ts.isThrowStatement(one),
-	);
-}
-
-/**
- * Whether a line changes something: it assigns or deletes.
- *
- * @param isAnyCall - So may what it calls, but for `console`.
- */
-export function changes(
-	p: Project,
-	node: TS.Node,
-	isAnyCall: boolean,
-): boolean {
-	const { ts } = p;
-	const { SyntaxKind: Kind } = ts;
-	return runs(
-		p,
-		node,
-		(one) =>
-			(ts.isBinaryExpression(one) &&
-				one.operatorToken.kind >= Kind.FirstAssignment &&
-				one.operatorToken.kind <= Kind.LastAssignment) ||
-			((ts.isPrefixUnaryExpression(one) ||
-				ts.isPostfixUnaryExpression(one)) &&
-				[Kind.PlusPlusToken, Kind.MinusMinusToken].includes(
-					one.operator,
-				)) ||
-			ts.isDeleteExpression(one) ||
-			(isAnyCall &&
-				(ts.isNewExpression(one) ||
-					ts.isTaggedTemplateExpression(one) ||
-					(ts.isCallExpression(one) &&
-						!/^console\b/.test(one.expression.getText())))),
-	);
-}
-
-/** Names every file has, which say nothing of what a value is made from. */
-const COMMON = /^(undefined|process|env|this|Number|String|Boolean|parseInt)$/;
-
-/**
- * What a line that sets the proxies, or may change them, is made from: the
- * names and texts in it. None in `this.setTrustProxy(1)`, which is the same
- * whatever ran before.
- */
-export function wordsOf(
-	p: Project,
-	line: { node: TS.Node; own?: TS.CallExpression },
-): ReadonlySet<string> {
-	const { ts } = p;
-	const words = new Set<string>();
-	const visit = (node: TS.Node): void => {
-		if (ts.isIdentifier(node) || (ts.isStringLiteral(node) && !line.own))
-			if (!COMMON.test(node.text)) words.add(node.text);
-		if (
-			ts.isElementAccessExpression(node) &&
-			ts.isStringLiteral(node.argumentExpression)
-		)
-			words.add(node.argumentExpression.text);
-	};
-	for (const node of line.own?.arguments ?? [line.node]) {
-		visit(node);
-		p.walk(node, visit);
-	}
-	return words;
-}
-
-/** The value of a call as `main.ts` can say it, or why it cannot. */
-export class TrustValue {
-	private readonly names = new Map<string, Carried["names"][number]>();
-	private readonly changes: Array<{ node: TS.Node; text: string }> = [];
-
-	private constructor(
+	constructor(
 		private readonly p: Project,
-		private readonly value: TS.Expression,
-		private readonly main: TS.SourceFile,
-		private readonly calls: ReadonlyArray<TS.CallExpression>,
-	) {}
-
-	/** @param calls - Every call of the setter in the application's hooks. */
-	static read(
-		p: Project,
-		call: TS.CallExpression,
-		main: TS.SourceFile,
-		calls: ReadonlyArray<TS.CallExpression>,
-	): Carried | Refused {
-		const [value] = call.arguments;
-		if (call.arguments.length !== 1 || p.ts.isSpreadElement(value))
-			return {
-				why: "It does not have one value.",
-				fix: "Give it the number of proxies in front of the application, or their addresses, as in this.setTrustProxy(1).",
-			};
-		return new TrustValue(p, value, main, calls).carried();
-	}
-
-	private carried(): Carried | Refused {
-		const { p, value } = this;
-		const literal = p.literal(value);
-		if (!isUsable(literal) || value.getText() === "undefined")
-			return {
-				why: `v4 refuses the value ${short(value.getText())} when it starts, as v5 does.`,
-				fix: 'Give the number of proxies in front of the application, or their addresses, as in this.setTrustProxy(["10.0.0.0/8"]). To trust none, write false.',
-			};
-		const refused = this.visit(value);
-		if (refused) return refused;
-		const start = value.getStart();
-		let text = value.getText();
-		for (const { node, text: to } of [...this.changes].reverse())
-			text =
-				text.slice(0, node.getStart() - start) +
-				to +
-				text.slice(node.end - start);
-		if (!/\/[/*]|`/.test(text))
-			text = text
-				.replace(/([[(])\s*\n\s*/g, "$1")
-				.replace(/,?\s*\n\s*([\])])/g, "$1")
-				// A spread keeps its space.
-				.replace(/\s*\n\s*\.(?!\.)/g, ".")
-				.replace(/\s*\n\s*/g, " ");
-		return { text, names: [...this.names.values()] };
-	}
-
-	private visit(node: TS.Node): Refused | undefined {
-		const { p } = this;
+		private readonly app: Class,
+	) {
 		const { ts } = p;
-		const { SyntaxKind: Kind } = ts;
-		if (ts.isTypeNode(node)) return this.type(node);
-		if (ts.isIdentifier(node)) return this.name(node);
-		if (ts.isPropertyAccessExpression(node))
-			return this.visit(node.expression);
-		if (ts.isParameter(node))
-			return ts.isIdentifier(node.name) && !node.initializer
-				? node.type && this.type(node.type)
-				: this.refuse(node);
-		if (ts.isCallExpression(node)) {
-			const called =
-				p.checker.getResolvedSignature(node)?.declaration ?? undefined;
-			if (!called || !p.isLanguage(called)) return this.refuse(node);
-		} else if (ts.isBinaryExpression(node)) {
-			const { kind } = node.operatorToken;
-			if (kind >= Kind.FirstAssignment && kind <= Kind.LastAssignment)
-				return this.refuse(node);
-		} else if (ts.isPrefixUnaryExpression(node)) {
-			if (
-				[Kind.PlusPlusToken, Kind.MinusMinusToken].includes(
-					node.operator,
-				)
-			)
-				return this.refuse(node);
-		} else if (ts.isArrowFunction(node)) {
-			if (node.modifiers?.length || ts.isBlock(node.body))
-				return this.refuse(node);
-		} else if (
-			!(
-				ts.isToken(node) &&
-				node.kind !== Kind.ThisKeyword &&
-				node.kind !== Kind.SuperKeyword
-			) &&
-			!ts.isTemplateExpression(node) &&
-			!ts.isTemplateSpan(node) &&
-			!ts.isArrayLiteralExpression(node) &&
-			!ts.isSpreadElement(node) &&
-			!ts.isConditionalExpression(node) &&
-			!ts.isParenthesizedExpression(node) &&
-			!ts.isAsExpression(node) &&
-			!(ts.isSatisfiesExpression?.(node) ?? false) &&
-			!ts.isNonNullExpression(node) &&
-			!ts.isElementAccessExpression(node) &&
-			!ts.isTypeOfExpression(node)
-		)
-			return this.refuse(node);
-		let refused: Refused | undefined;
-		ts.forEachChild(node, (child) => {
-			refused ??= this.visit(child);
-		});
-		return refused;
-	}
-
-	/** Types only the language has: `as string[]`, `as const`. */
-	private type(node: TS.TypeNode): Refused | undefined {
-		let isOwn = true;
-		const visit = (one: TS.Node): void => {
-			if (this.p.ts.isIdentifier(one))
-				isOwn &&= /^(const|Array|ReadonlyArray)$/.test(one.text);
-			this.p.ts.forEachChild(one, visit);
-		};
-		visit(node);
-		return isOwn ? undefined : this.refuse(node);
-	}
-
-	private name(node: TS.Identifier): Refused | undefined {
-		const { p, value, main } = this;
-		const { ts, checker } = p;
-		if (node.text === "undefined") return undefined;
-		const declared = p.declarationOf(node);
-		if (!declared) return this.refuse(node);
-		const from = declared.getSourceFile();
-		if (from === value.getSourceFile() && isWithin(declared, value))
-			return undefined;
-		if (
-			p.isLanguage(declared) ||
-			(node.text === "process" && !p.files.includes(from))
-		) {
-			// An import of "node:process" is no global.
-			const symbol = checker.getSymbolAtLocation(node)!;
-			return symbol.flags & ts.SymbolFlags.Alias ||
-				this.inMain(node.text)?.declarations?.some(
-					(one) => one.getSourceFile() === main,
-				)
-				? this.refuse(node)
-				: undefined;
-		}
-		if (
-			!p.files.includes(from) ||
-			!ts.isVariableDeclaration(declared) ||
-			!ts.isIdentifier(declared.name) ||
-			!(ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) ||
-			!ts.isSourceFile(declared.parent.parent.parent)
-		)
-			return this.refuse(node);
-
-		// `main.ts` may have it already, under a name of its own.
-		const known = checker
-			.getSymbolsInScope(
-				main.endOfFileToken,
-				ts.SymbolFlags.Value | ts.SymbolFlags.Alias,
-			)
-			.find(
-				(symbol) =>
-					symbol.declarations?.[0]?.getSourceFile() === main &&
-					this.resolved(symbol) === declared,
-			);
-		if (known) return this.use(node, { local: known.name });
-
-		const module = checker.getSymbolAtLocation(from);
-		const exported =
-			module &&
-			checker
-				.getExportsOfModule(module)
-				.find(
-					(symbol) =>
-						symbol.name !== "default" &&
-						this.resolved(symbol) === declared,
-				);
-		if (exported) {
-			if (WRITTEN.test(node.text) || this.usesName(node.text))
-				return {
-					why: `${p.path(main)} uses the name ${node.text} for something else.`,
-					fix: `Give the const ${node.text} of ${p.path(from)} another name.`,
-				};
-			return this.use(node, {
-				local: node.text,
-				from: { file: from, name: exported.name },
+		this.files = new Set([
+			...p.files.filter((file) => p.isSource(file)),
+			...new LoadOrder(p).files,
+		]);
+		for (const file of this.files)
+			p.walk(file, (node) => {
+				if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node))
+					return;
+				if (node.text === SETTER) this.uses.push(node);
+				else if (/^trust proxy( fn)?$/.test(node.text))
+					this.express.push(node);
 			});
-		}
-		const written = declared.initializer && p.unwrap(declared.initializer);
-		if (written && this.isWrittenOut(written, declared)) {
-			const text = written.getText();
-			this.changes.push({
-				node,
-				text: ts.isPropertyAccessExpression(node.parent)
-					? `(${text})`
-					: text,
-			});
-			return undefined;
-		}
-		return {
-			why: `${p.path(main)} cannot import ${node.text}, which ${p.path(from)} does not export by name.`,
-			fix: `Write export const ${declared.name.text} in ${p.path(from)}.`,
-		};
+		const argument = this.call()?.arguments[0];
+		const holder = argument && this.holder(argument);
+		const list = holder?.parent as TS.VariableDeclarationList | undefined;
+		if (list && isWithin(list, app) && list.declarations.length === 1)
+			this.held = list.parent;
 	}
 
-	private use(
-		node: TS.Identifier,
-		name: Carried["names"][number],
-	): undefined {
-		this.names.set(name.local, name);
-		if (name.local !== node.text)
-			this.changes.push({ node, text: name.local });
-	}
-
-	/** A value that is the same wherever it is written. A list may change, so only the calls may use it. */
-	private isWrittenOut(
-		node: TS.Expression,
-		declared: TS.VariableDeclaration,
-	): boolean {
-		const { p, calls } = this;
-		const { ts } = p;
-		if (
-			ts.isStringLiteral(node) ||
-			ts.isNumericLiteral(node) ||
-			node.kind === ts.SyntaxKind.FalseKeyword ||
-			node.kind === ts.SyntaxKind.TrueKeyword
-		)
-			return true;
-		if (
-			!ts.isArrayLiteralExpression(node) ||
-			!node.elements.every(ts.isStringLiteral)
-		)
-			return false;
-		return usesOf(p, declared).every((use) =>
-			calls.some((call) => isWithin(use, call)),
+	/** Whether the finding on proxies, or the value that moves, is all there is to say of a line. */
+	covers(node: TS.Node): boolean {
+		return (
+			node === this.held ||
+			[...this.uses, ...this.express].some((use) => isWithin(use, node))
 		);
 	}
 
-	private resolved(symbol: TS.Symbol): TS.Declaration | undefined {
-		const { ts, checker } = this.p;
-		return (
-			symbol.flags & ts.SymbolFlags.Alias
-				? checker.getAliasedSymbol(symbol)
-				: symbol
-		).valueDeclaration;
-	}
-
-	private inMain(name: string): TS.Symbol | undefined {
-		const { ts, checker } = this.p;
-		return checker
-			.getSymbolsInScope(
-				this.main.endOfFileToken,
-				ts.SymbolFlags.Value | ts.SymbolFlags.Alias,
-			)
-			.find((symbol) => symbol.name === name);
-	}
-
-	private usesName(name: string): boolean {
-		const { ts } = this.p;
-		let found = false;
-		this.p.walk(this.main, (node) => {
-			found ||=
-				ts.isIdentifier(node) &&
-				node.text === name &&
-				!(
-					(ts.isPropertyAccessExpression(node.parent) ||
-						ts.isPropertyAssignment(node.parent)) &&
-					node.parent.name === node
+	/** The value for `serve()`, as text. What does not move is reported. */
+	read(start: Start | undefined, entry: string, report: Report) {
+		const { p, app, uses, express } = this;
+		const own = express.filter(
+			(one) => one.getSourceFile() === app.getSourceFile(),
+		);
+		if (uses.length + own.length === 0) {
+			for (const one of express)
+				report(
+					"changed",
+					"trust-proxy",
+					one,
+					`${this.shown(one)} is Express's own setting. v5 has no Express, so it needs trustProxy of serve() instead.`,
+					`If it is for this application's routes, write the statement this.setTrustProxy(<value>) in configureServices() of ${p.name(app)}, and upgrade moves it into serve(). ${EXPRESS}`,
 				);
+			return undefined;
+		}
+		const isOne = uses.length === 1 && express.length === 0;
+		const value = isOne ? this.text(this.call()?.arguments[0]) : undefined;
+		const doubts = isOne ? this.doubts(value, start) : [];
+		if (value && doubts.length === 0) return value;
+		const all = [...uses, ...express];
+		const around = all.map((one) => this.around(one));
+		const isOrdered =
+			new Set(around).size > 1 ||
+			around.some((one) =>
+				(one as TS.MethodDeclaration | undefined)?.modifiers?.some(
+					({ kind }) => kind === p.ts.SyntaxKind.AsyncKeyword,
+				),
+			);
+		report(
+			"blocked",
+			"trust-proxy",
+			all.find((one) => isWithin(one, app)) ?? all[0],
+			[
+				`upgrade moves setTrustProxy() into serve(app, { trustProxy: … }) in ${entry} only where it is certain which value v4 uses, and here it is not. The setting is named at ${all.map((one) => this.shown(one)).join(", ")}.`,
+				...doubts,
+				"v4 counts the last call that runs.",
+				isOrdered &&
+					"In more than one method, or in an async one, the order they run in decides: v4 does not wait for an async globalConfiguration(), so what follows an await there may run last.",
+				"Without trustProxy v5 takes all clients behind a proxy for one; with a wrong one it believes an address the client made up.",
+			]
+				.filter(Boolean)
+				.join(" "),
+			[
+				`Do this first, before the other steps. Leave one setTrustProxy in the whole project: the plain statement this.setTrustProxy(<value>), the first of globalConfiguration() or configureServices() of ${p.name(app)}.`,
+				"<value> has to be right in every case: what v4 ends up with, and false where it ran no call.",
+				"Write it as a number, false, a list of strings in place, a const that is such a number or false, or an expression of process.env.X, literals, Number(), parseInt(), ??, ||, === and ? :.",
+				"With process.env, no file may write to it or hand it on, and one loadEnvSync() loads .env: in the entry point before bootstrap(), or in a file it imports first.",
+				express.length > 0 &&
+					`${EXPRESS} Where a setTrustProxy() runs, Express's setting does not count.`,
+				uses.some((one) => !isWithin(one, app)) &&
+					"Rename a setTrustProxy that is not v4's.",
+				"upgrade then moves the statement.",
+			]
+				.filter(Boolean)
+				.join(" "),
+		);
+		return undefined;
+	}
+
+	/** The one `this.setTrustProxy(<value>);` directly in a hook of the application. */
+	private call(): TS.CallExpression | undefined {
+		const { ts } = this.p;
+		const [name, ...others] = this.uses;
+		const call = name?.parent.parent;
+		const method = call?.parent.parent?.parent;
+		return others.length === 0 &&
+			call &&
+			ts.isPropertyAccessExpression(name.parent) &&
+			name.parent.expression.kind === ts.SyntaxKind.ThisKeyword &&
+			ts.isCallExpression(call) &&
+			call.expression === name.parent &&
+			call.arguments.length === 1 &&
+			!ts.isOptionalChain(call) &&
+			ts.isExpressionStatement(call.parent) &&
+			method !== undefined &&
+			ts.isMethodDeclaration(method) &&
+			method.body === call.parent.parent &&
+			method.parent === this.app &&
+			HOOKS.includes(method.name.getText()) &&
+			!method.asteriskToken &&
+			!method.modifiers?.some(
+				({ kind }) => kind === ts.SyntaxKind.StaticKeyword,
+			)
+			? call
+			: undefined;
+	}
+
+	/** Why the one use there is does not move. */
+	private doubts(
+		value: string | undefined,
+		start: Start | undefined,
+	): Array<string> {
+		const call = this.call();
+		if (!call)
+			return [
+				`It is no plain statement directly in globalConfiguration() or configureServices() of ${this.p.name(this.app)}.`,
+			];
+		const { statements } = call.parent.parent as TS.Block;
+		const before = statements
+			.slice(0, statements.indexOf(call.parent as TS.Statement))
+			.filter((one) => !this.isHarmless(one));
+		const env = this.readsEnv ? this.environment(start) : [];
+		const list = (nodes: ReadonlyArray<TS.Node>): string =>
+			nodes.map((one) => this.shown(one)).join(", ");
+		return [
+			before.length > 0 &&
+				`What stands before it may keep it from running: ${list(before)}.`,
+			!value &&
+				`Its value is none that moves: ${short(call.arguments[0].getText())} What a file reads from process.env as it loads, v4 may read before .env is loaded.`,
+			env.length > 0 &&
+				`Its value reads process.env, which v5 may find changed by then: ${list(env)}.`,
+		].flatMap((one) => one || []);
+	}
+
+	/** A statement after which the next one runs in any case, if v4 starts at all. */
+	private isHarmless(statement: TS.Statement): boolean {
+		const { p } = this;
+		const { ts } = p;
+		if (
+			!ts.isVariableStatement(statement) &&
+			!ts.isExpressionStatement(statement)
+		)
+			return false;
+		const isOurs = (node: TS.Expression): boolean => {
+			const declared = p.declarationOf(node);
+			return (
+				declared !== undefined &&
+				p.files.includes(declared.getSourceFile())
+			);
+		};
+		// `this.Middleware.add(audit())` is v4's, whatever it is given.
+		const outer =
+			ts.isExpressionStatement(statement) &&
+			ts.isCallExpression(statement.expression) &&
+			/^this\.\w+(\.\w+)?$/.test(
+				statement.expression.expression.getText(),
+			) &&
+			!isOurs(statement.expression.expression);
+		let isSafe = true;
+		p.walk(statement, (node) => {
+			if (ts.isFunctionLike(node)) return false;
+			if (
+				ts.isAwaitExpression(node) ||
+				ts.isYieldExpression(node) ||
+				(!outer &&
+					(ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+					isOurs(node.expression))
+			)
+				isSafe = false;
+			return;
 		});
+		return isSafe;
+	}
+
+	/** The value as `main.ts` can say it, if it is one of the few that are certain. */
+	text(node: TS.Expression | undefined): string | undefined {
+		if (!node) return undefined;
+		const holder = this.holder(node);
+		return holder ? this.literal(holder.initializer!) : this.written(node);
+	}
+
+	/** The `const` a name stands for, if it is set to a number, `false` or a string. */
+	private holder(node: TS.Expression): TS.VariableDeclaration | undefined {
+		const { p } = this;
+		const { ts } = p;
+		const found = ts.isIdentifier(node) && p.declarationOf(node);
+		return found &&
+			ts.isVariableDeclaration(found) &&
+			ts.getCombinedNodeFlags(found) & ts.NodeFlags.Const &&
+			found.initializer &&
+			this.literal(found.initializer)
+			? found
+			: undefined;
+	}
+
+	private literal(node: TS.Expression): string | undefined {
+		const { ts } = this.p;
+		return ts.isNumericLiteral(node) ||
+			ts.isStringLiteral(node) ||
+			node.kind === ts.SyntaxKind.FalseKeyword
+			? node.getText()
+			: undefined;
+	}
+
+	private written(node: TS.Expression): string | undefined {
+		const { p } = this;
+		const { ts } = p;
+		const { SyntaxKind } = ts;
+		/** All of them, or nothing. */
+		const all = (
+			nodes: ReadonlyArray<TS.Expression>,
+			join: (texts: Array<string>) => string,
+		): string | undefined => {
+			const texts = nodes.flatMap((one) => this.written(one) ?? []);
+			return texts.length === nodes.length ? join(texts) : undefined;
+		};
+		if (ts.isParenthesizedExpression(node))
+			return all([node.expression], ([one]) => `(${one})`);
+		if (ts.isNonNullExpression(node))
+			return all([node.expression], ([one]) => `${one}!`);
+		if (ts.isArrayLiteralExpression(node))
+			return node.elements.every(ts.isStringLiteral)
+				? all(node.elements, (texts) => `[${texts.join(", ")}]`)
+				: undefined;
+		if (ts.isConditionalExpression(node))
+			return all(
+				[node.condition, node.whenTrue, node.whenFalse],
+				([test, one, other]) => `${test} ? ${one} : ${other}`,
+			);
+		if (ts.isBinaryExpression(node))
+			return [
+				SyntaxKind.QuestionQuestionToken,
+				SyntaxKind.BarBarToken,
+				SyntaxKind.EqualsEqualsEqualsToken,
+			].includes(node.operatorToken.kind)
+				? all([node.left, node.right], (texts) =>
+						texts.join(` ${node.operatorToken.getText()} `),
+					)
+				: undefined;
+		if (ts.isCallExpression(node))
+			return /^(Number|parseInt)$/.test(node.expression.getText()) &&
+				p.isBuiltin(node.expression) &&
+				!ts.isOptionalChain(node)
+				? all(
+						node.arguments,
+						(texts) =>
+							`${node.expression.getText()}(${texts.join(", ")})`,
+					)
+				: undefined;
+		if (/^process\.env(\.\w+|\["\w+"\])$/.test(node.getText())) {
+			this.readsEnv = true;
+			return node.getText();
+		}
+		return this.literal(node);
+	}
+
+	/**
+	 * What may give a variable another value for `serve()` than for v4's hook:
+	 * code that writes to `process.env` or hands it on, and `.env` loaded
+	 * other than before both.
+	 */
+	private environment(start: Start | undefined): Array<TS.Node> {
+		const { p } = this;
+		const { ts } = p;
+		const found: Array<TS.Node> = [];
+		const isLoadedFirst = (node: TS.Node): boolean =>
+			!start
+				? true // It has a finding of its own.
+				: start.env
+					? isWithin(node, start.env) &&
+						start.env.pos < start.call.pos
+					: // `import "./env"` of `main.ts` runs before the application in both.
+						start.file.statements.some(
+							(one) =>
+								ts.isImportDeclaration(one) &&
+								!one.importClause &&
+								p.checker
+									.getSymbolAtLocation(one.moduleSpecifier)
+									?.declarations?.includes(
+										node.getSourceFile(),
+									),
+						);
+		for (const file of this.files)
+			p.walk(file, (node) => {
+				const { parent } = node;
+				if (
+					ts.isTypeNode(node) &&
+					!ts.isExpressionWithTypeArguments(node)
+				)
+					return false;
+				if (ts.isStringLiteralLike(node)) {
+					// `import process from "node:process"` is the global one.
+					const isAlias =
+						/^(node:)?process$/.test(node.text) &&
+						!/^import (\* as )?process from/.test(parent.getText());
+					const isLoader = /^(@[\w-]+\/)?dotenv/.test(node.text);
+					if (isAlias || (isLoader && !isLoadedFirst(node)))
+						found.push(node);
+				} else if (!ts.isIdentifier(node)) return;
+				else if (/^loadEnv(Sync|File)?$/.test(node.text)) {
+					const isImport =
+						ts.isImportSpecifier(parent) && !parent.propertyName;
+					if (!isImport && !isLoadedFirst(node)) found.push(node);
+				} else if (node.text === "process" && !this.isRead(node))
+					found.push(node);
+				return;
+			});
 		return found;
 	}
 
-	private refuse(node: TS.Node): Refused {
-		return {
-			why: `${short(node.getText())} may not mean the same in ${this.p.path(this.main)}.`,
-			fix: `Write the value in the call, as in this.setTrustProxy(1), from process.env, as in this.setTrustProxy(Number(process.env.PROXIES ?? 0)), or as a const that a file exports.`,
+	/** Whether code only reads variables of `process.env`, or something else of `process`. */
+	private isRead(name: TS.Identifier): boolean {
+		const { p } = this;
+		const { ts } = p;
+		/** What uses a node, out of `(process.env as Settings)`. */
+		const user = (node: TS.Node): TS.Node => {
+			const { parent } = node;
+			return p.unwrap(parent as TS.Expression) === parent
+				? parent
+				: user(parent);
 		};
+		const isGlobal = /^(globalThis|global)\.process$/.test(
+			name.parent.getText(),
+		);
+		// `queue.process()`, or a name of the project's own.
+		if ((name.parent as TS.NamedDeclaration).name === name && !isGlobal)
+			return true;
+		const env = user(isGlobal ? name.parent : name);
+		if (!ts.isPropertyAccessExpression(env))
+			return ts.isTypeOfExpression(env);
+		if (env.name.text !== "env") return true;
+		const read = user(env);
+		if (ts.isVariableDeclaration(read))
+			return (
+				ts.isObjectBindingPattern(read.name) &&
+				!read.name.elements.some((one) => one.dotDotDotToken)
+			);
+		if (
+			!ts.isPropertyAccessExpression(read) &&
+			!(
+				ts.isElementAccessExpression(read) &&
+				p.unwrap(read.expression) === env
+			)
+		)
+			return ts.isSpreadAssignment(read);
+		// Not where it is set, also as in `[process.env.A] = list`.
+		for (let at: TS.Node = read; !ts.isStatement(at); at = at.parent) {
+			const { parent } = at;
+			if (ts.isFunctionLike(at)) break;
+			if (
+				ts.isDeleteExpression(parent) ||
+				/^(\+\+|--)|(\+\+|--)$/.test(parent.getText()) ||
+				(ts.isForOfStatement(parent) && parent.initializer === at) ||
+				(ts.isBinaryExpression(parent) &&
+					parent.left === at &&
+					parent.operatorToken.kind >=
+						ts.SyntaxKind.FirstAssignment &&
+					parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
+			)
+				return false;
+		}
+		return true;
+	}
+
+	/** The function a use is in. */
+	private around(node: TS.Node): TS.Node | undefined {
+		return this.p.ts.findAncestor(node.parent, this.p.ts.isFunctionLike);
+	}
+
+	/** ``src/app.ts:12 `this.setTrustProxy(1);` ``, with the statement it is in. */
+	private shown(node: TS.Node): string {
+		const { p } = this;
+		const { ts } = p;
+		const { file, line } = p.place(node);
+		let shown = node;
+		while (
+			!ts.isStatement(shown) &&
+			!ts.isFunctionLike(shown.parent) &&
+			!ts.isClassLike(shown.parent) &&
+			!ts.isBlock(shown.parent)
+		)
+			shown = shown.parent;
+		return `${file}:${line} \`${short(shown.getText(), 80)}\``;
 	}
 }
 
-/** Where a file uses what it declares, apart from the declaration. */
-export function usesOf(
-	p: Project,
-	declared: TS.VariableDeclaration,
-): Array<TS.Identifier> {
-	const { ts } = p;
-	const found: Array<TS.Identifier> = [];
-	p.walk(declared.getSourceFile(), (node) => {
-		if (
-			!ts.isIdentifier(node) ||
-			node === declared.name ||
-			node.text !== declared.name.getText()
-		)
-			return;
-		const symbol = ts.isShorthandPropertyAssignment(node.parent)
-			? p.checker.getShorthandAssignmentValueSymbol(node.parent)
-			: p.checker.getSymbolAtLocation(node);
-		if (symbol?.valueDeclaration === declared) found.push(node);
-	});
-	return found;
-}
-
-export function isWithin(node: TS.Node, outer: TS.Node): boolean {
-	return (
-		node.getSourceFile() === outer.getSourceFile() &&
-		outer.pos <= node.pos &&
-		node.end <= outer.end
-	);
-}
-
-/** Whether `setTrustProxy()` may take it, as far as the code says. */
-function isUsable(value: unknown): boolean {
-	return (
-		value === UNKNOWN ||
-		value === false ||
-		(typeof value === "number" &&
-			Number.isSafeInteger(value) &&
-			value >= 0) ||
-		(Array.isArray(value) &&
-			value.every((one) => one === UNKNOWN || typeof one === "string"))
-	);
-}
+/** How `setTrustProxy()` says what Express's `trust proxy` does, which is not quite the same. */
+const EXPRESS =
+	'For Express\'s "trust proxy" give the number of proxies in front, or all their addresses, and false where it is off. Its true lets a client choose its own address, so setTrustProxy() does not take it. The two differ where an entry of X-Forwarded-For has a port or is no address, and where it has fewer entries than there are proxies: compare req.ip before and after.';

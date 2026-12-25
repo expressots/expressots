@@ -16,7 +16,6 @@ import { type Listed, ModuleLists } from "./mixed";
 import { dirname, join } from "./paths";
 import type { Project } from "./project";
 import type { FilePlan, Rewrite } from "./rewrite";
-import type { Carried } from "./trust-proxy";
 
 /** What the application becomes besides its modules. */
 export interface Application {
@@ -59,7 +58,7 @@ export class ApplicationRewrite {
 		if (start.serving) {
 			if (!stays) this.alone(start.file, start.serving, start.trustProxy);
 			else if (start.trustProxy)
-				this.toBoth(start.file, start.serving, start.trustProxy);
+				this.toBoth(start.serving, start.trustProxy);
 		} else this.main(start);
 		if (stays) return;
 		this.sweep();
@@ -461,9 +460,7 @@ export class ApplicationRewrite {
 			const v4 = this.unused(file, "v4", "v4App", "v4Half");
 			const options = [
 				`port: ${text}`,
-				...(trustProxy
-					? [this.trustProxy(trustProxy, file, plan)]
-					: []),
+				...(trustProxy ? [`trustProxy: ${trustProxy}`] : []),
 				`fallback: await ${v4}.getRequestListener()`,
 			];
 			const { unit } = edits;
@@ -494,7 +491,7 @@ export class ApplicationRewrite {
 			const [before, after] = this.around(
 				head,
 				port.getText(),
-				trustProxy && this.trustProxy(trustProxy, file, plan),
+				trustProxy && `trustProxy: ${trustProxy}`,
 				call.getStart() - above,
 				edits,
 			);
@@ -509,7 +506,7 @@ export class ApplicationRewrite {
 			const [before, after] = this.around(
 				head,
 				DEFAULT_PORT,
-				trustProxy && this.trustProxy(trustProxy, file, plan),
+				trustProxy && `trustProxy: ${trustProxy}`,
 				call.getStart() - above,
 				edits,
 			);
@@ -576,63 +573,18 @@ export class ApplicationRewrite {
 	): [string, string] {
 		if (!trustProxy) return [head, " })"];
 		const line = `${head}${port}, ${trustProxy} })`;
-		if (before + line.length < LINE_WIDTH && !line.includes("\n"))
+		if (before + line.length < LINE_WIDTH)
 			return [head, `, ${trustProxy} })`];
 		return [
 			head.replace(/ port: $/, `${newline}${unit}port: `),
-			`,${newline}${indented(trustProxy, unit, newline)},${newline}})`,
+			`,${newline}${unit}${trustProxy},${newline}})`,
 		];
-	}
-
-	/** `trustProxy: …` for `serve()`, with the imports its names need. */
-	private trustProxy(
-		{ text, names }: Carried,
-		file: TS.SourceFile,
-		plan: FilePlan,
-	): string {
-		const { p, app } = this;
-		const { ts } = p;
-		for (const { local, from } of names) {
-			plan.reused.add(local);
-			if (!from) continue;
-			const written =
-				from.name === local ? local : `${from.name} as ${local}`;
-			// Beside a name of that file that stays imported.
-			const beside = file.statements
-				.filter(ts.isImportDeclaration)
-				.filter(({ moduleSpecifier }) =>
-					p.checker
-						.getSymbolAtLocation(moduleSpecifier)
-						?.declarations?.includes(from.file),
-				)
-				.flatMap(({ importClause }) => {
-					const named = importClause?.namedBindings;
-					return named &&
-						ts.isNamedImports(named) &&
-						!importClause.isTypeOnly
-						? [...named.elements]
-						: [];
-				})
-				.filter(
-					({ name }) =>
-						plan.reused.has(name.text) || p.classOf(name) === app,
-				)
-				.pop();
-			if (beside) plan.edits.insert(beside.end, `, ${written}`);
-			else
-				plan.classes.set(written, {
-					from: from.file,
-					isDefault: false,
-				});
-		}
-		return `trustProxy: ${text}`;
 	}
 
 	/** An earlier run's `serve()` for both halves gets what v4 was told since, or before. */
 	private toBoth(
-		file: TS.SourceFile,
 		{ call, fallback }: NonNullable<Start["serving"]>,
-		value: Carried,
+		value: string,
 	): void {
 		const plan = this.rewrite.plan(call);
 		const { edits } = plan;
@@ -640,7 +592,7 @@ export class ApplicationRewrite {
 		const isAlone = edits.isBlank(edits.lineStart(at), at);
 		edits.insert(
 			at,
-			`${this.trustProxy(value, file, plan)},${isAlone ? edits.newline + edits.indent(at) : " "}`,
+			`trustProxy: ${value},${isAlone ? edits.newline + edits.indent(at) : " "}`,
 		);
 	}
 
@@ -648,7 +600,7 @@ export class ApplicationRewrite {
 	private alone(
 		file: TS.SourceFile,
 		{ call, fallback }: NonNullable<Start["serving"]>,
-		value?: Carried,
+		value?: string,
 	): void {
 		const { p, rewrite } = this;
 		const { ts } = p;
@@ -664,7 +616,7 @@ export class ApplicationRewrite {
 		const next = properties[index + 1];
 		const before = properties[index - 1];
 		// What v4 was told about proxies takes the place of the fallback.
-		const trustProxy = value && this.trustProxy(value, file, plan);
+		const trustProxy = value && `trustProxy: ${value}`;
 		const dropFallback = (): void => {
 			if (!trustProxy)
 				return drop(

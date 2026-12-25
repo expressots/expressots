@@ -84,11 +84,7 @@ it("is the same on v4, on both and on v5", async () => {
 	]);
 
 	// What the finding asks for: the handler no longer takes Express's request.
-	edit(root, "src/stays.ts", (text) =>
-		text
-			.replace(/who\(@request.*/, 'who() { return { ip: "" }; }')
-			.replace(", request }", " }"),
-	);
+	edit(root, "src/stays.ts", noRequest);
 	git(root, "add", "-A");
 	git(root, "commit", "-qm", "both");
 	const last = cli(root, "--write");
@@ -134,6 +130,51 @@ async function seenInRuns(root: string): Promise<Array<unknown>> {
 	return all;
 }
 
+/** The one module of the tests below, once v5 can take it. */
+const noRequest = (text: string): string =>
+	text
+		.replace(/who\(@request.*/, 'who() { return { ip: "" }; }')
+		.replace(", request }", " }");
+
+it.each([
+	["1", CLIENT],
+	["0", "127.0.0.1"],
+])("reads a variable that only .env has: HOPS=%s", async (hops, ip) => {
+	expect(process.env.HOPS).toBeUndefined();
+	const value = "Number(process.env.HOPS ?? 3)";
+	const root = committed({
+		"src/stays.ts": V4["src/stays.ts"],
+		"src/app.ts": appWith("[StaysModule]", {
+			before: `import { StaysModule } from "./stays";`,
+			configure: `this.setTrustProxy(${value});`,
+		}),
+	});
+	for (const name of [".env", ".env.production"])
+		fs.writeFileSync(path.join(root, name), `HOPS=${hops}\n`);
+	fs.appendFileSync(
+		path.join(root, ".git/info/exclude"),
+		".env.production\n",
+	);
+	const address = async (): Promise<string> => {
+		const [body] = (await seen(root, "/api/stays")) as [{ ip: string }];
+		return body.ip.replace("::ffff:", "");
+	};
+	expect(await address()).toBe(ip);
+
+	edit(root, "src/stays.ts", noRequest);
+	git(root, "commit", "-qam", "no request");
+	expect(
+		cli(root, "--write").json.findings.filter(
+			({ level }) => level === "blocked",
+		),
+	).toEqual([]);
+	expect(fs.readFileSync(path.join(root, "src/main.ts"), "utf8")).toContain(
+		value,
+	);
+	edit(root, "src/stays.ts", withAddress);
+	expect(await address()).toBe(ip);
+});
+
 it.each([
 	[
 		"ifs that change an earlier call",
@@ -163,11 +204,7 @@ it.each([
 		expect(await seenInRuns(root)).toEqual(expected);
 
 		// v5 has no request of Express: a finding of its own.
-		edit(root, "src/stays.ts", (text) =>
-			text
-				.replace(/who\(@request.*/, 'who() { return { ip: "" }; }')
-				.replace(", request }", " }"),
-		);
+		edit(root, "src/stays.ts", noRequest);
 		git(root, "commit", "-qam", "no request");
 		const [step, ...others] = cli(root, "--write").json.findings.filter(
 			({ rule }) => rule === "trust-proxy",
@@ -175,7 +212,7 @@ it.each([
 		expect(others).toEqual([]);
 		expect(step).toMatchObject({ level: "blocked", file: "src/app.ts" });
 		expect(step.fix).toContain(
-			"one single statement in configureServices()",
+			"the plain statement this.setTrustProxy(<value>)",
 		);
 
 		edit(root, "src/app.ts", (text) =>
