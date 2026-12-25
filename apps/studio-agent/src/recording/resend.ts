@@ -14,6 +14,25 @@ export interface ResendableRequest {
   headers?: Record<string, unknown>;
   /** Absent when none was recorded; `null` is the JSON value. */
   body?: unknown;
+  /** Why a body that was sent is absent: see {@link leftOutText}. */
+  bodyLeftOut?: string;
+}
+
+/** By the code that is kept with the exchange. */
+const LEFT_OUT: ReadonlyMap<string, string> = new Map([
+  ["type", "only JSON, text and URL-encoded forms are"],
+  ["raw", "the application read it as raw bytes"],
+  ["unread", "the application did not parse it"],
+  ["packed", "it was sent compressed"],
+  ["size", "it is larger than 1 MiB"],
+  ["stream", "it was sent as a stream"],
+  ["failed", "it did not arrive completely"],
+]);
+
+/** Why a body was not recorded, as one sentence. */
+export function leftOutText(reason: string): string {
+  const why = LEFT_OUT.get(reason);
+  return `The body was not recorded${why ? `: ${why}` : ""}.`;
 }
 
 export interface Resend {
@@ -104,7 +123,14 @@ export function resendOf(request: ResendableRequest): Resend {
         }
       : { headers };
   }
-  if (body === undefined) return { headers };
+  if (body === undefined) {
+    return request.bodyLeftOut
+      ? {
+          headers,
+          refused: `${leftOutText(request.bodyLeftOut)} Send the request from its client instead.`,
+        }
+      : { headers };
+  }
 
   if (type === "application/x-www-form-urlencoded") {
     // Text goes out as it stands, in the encoding its charset names.

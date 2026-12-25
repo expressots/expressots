@@ -45,6 +45,7 @@ import {
 } from './framework-adapters.js';
 import { runCoverageCommand, type CoverageRunInput } from './runner.js';
 import { parseTestResults } from './test-results-parser.js';
+import { guarded } from '../client-messages.js';
 import type {
   CoverageRunProgressMessage,
   CoverageRunResultMessage,
@@ -203,7 +204,7 @@ export class CoverageEngine {
     if (this.refreshTimer) return;
     this.refreshTimer = setTimeout(() => {
       this.refreshTimer = null;
-      void this.refresh();
+      void guarded('reading the coverage report', () => this.refresh());
     }, REFRESH_DEBOUNCE_MS);
   }
 
@@ -473,8 +474,9 @@ export class CoverageEngine {
     this.lastReport = report;
     const hash = hashReport(report);
     if (force || hash !== this.lastHash) {
-      this.lastHash = hash;
       this.listener?.(report);
+      // Only now: a report that did not arrive is sent again.
+      this.lastHash = hash;
     }
   }
 }

@@ -44,6 +44,7 @@ const agent = new StudioAgent({
   port: 3334,
   serviceName: "my-app",
   enableRecording: true,
+  appPort: 3000, // the port your application listens on, for replays
 });
 
 // Start the agent
@@ -87,6 +88,9 @@ interface AgentConfig {
 
   /** Express app instance for runtime route scanning */
   expressApp?: any;
+
+  /** Port the application listens on. Replays and the API client send to it. */
+  appPort?: number;
 
   /** Interface the WebSocket server binds to (default: '127.0.0.1') */
   host: string;
@@ -172,6 +176,7 @@ it only accepts local connections by default.
   | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
   | `authorization`, `cookie`, `jwt`, `passwd`, `pwd`, `otp`, `sig`                                                                              | blanked                                                                              |
   | ending in `password`, `passphrase`, `passcode`, `secret`, `signature` or `hmac`, also with a number or `confirmation` after it (`password2`) | blanked                                                                              |
+  | ending in `signature` or `hmac` and then `sha1`, `sha256` or `sha512` (`X-Shopify-Hmac-Sha256`)                                              | blanked                                                                              |
   | ending in `token` (`inviteToken`, `X-CSRF-Token`), `api_key`, `private_key`, `secret_key` or `secret_access_key`                             | blanked                                                                              |
   | `tokens`                                                                                                                                     | blanked as a whole, a number is kept                                                 |
   | a token for pages or sync: `pageToken`, `next_token`, `cursorToken`, `continuationToken`, `syncToken`                                        | kept                                                                                 |
@@ -196,14 +201,23 @@ it only accepts local connections by default.
 
 - **Request bodies.** The parsed request body is recorded once the request has
   been handled, because the agent's middleware runs before the application's
-  body parser. Raw buffers are not recorded.
+  body parser. A body that is not recorded leaves its reason, which Studio shows
+  in its place: a raw buffer, a body no parser read, a stream, and in
+  `wrapFetch()` a type that is not text, a packed body or one over 1 MiB.
 - **Replays.** A replay sends the recorded request to the application again,
   once, and waits 30 seconds for the answer. A redirect is shown, not followed.
   - It goes to the port the application listens on, with the recorded `Host`, so
-    virtual hosts answer as they did. Only while that port is not known does it
-    go to the address in `Host`.
+    virtual hosts answer as they did. The ExpressoTS adapters and `serve()` tell
+    the agent the port. Pass `appPort` to an agent you build yourself. Without it
+    the agent takes the port that requests come in on (Express, Bun), else `PORT`.
+    While none of them is known, the replay is refused with that reason: on Deno
+    without `PORT`, and on Express or Bun after each start, until one request has
+    come in. When the application listens on two ports, such as HTTP and HTTPS, set
+    `appPort` to the HTTP port: a replay uses `http://`, and without the option it
+    goes to the port of the last request.
   - The body is written again in the recorded type: a form as a form, text as that
-    text, JSON as JSON, also with `GET`. A body that was not recorded is not sent.
+    text, JSON as JSON, also with `GET`. A request whose body was not recorded is
+    refused, with the reason.
   - A `multipart/form-data` request is refused, with the reason: its files are not
     recorded, and a form without them would fail for another reason than the
     original. So is XML that a parser turned into an object.
