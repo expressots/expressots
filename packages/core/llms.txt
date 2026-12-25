@@ -1,0 +1,232 @@
+# @expressots/core
+
+> ExpressoTS is a TypeScript-first Node.js framework for building server-side
+> applications with dependency injection, built on Express 5. This package is
+> the framework core: DI container, config, middleware, providers, testing.
+
+Requires Node >= 20.19. Ships dual CJS/ESM. Uses legacy TypeScript decorators
+(experimentalDecorators + emitDecoratorMetadata + reflect-metadata).
+
+## Entry points
+
+- `@expressots/core`: main API (bootstrap, AppContainer, decorators, providers)
+- `@expressots/core/testing`: createTestApp, mockProvider, loadTest, matchers
+- `@expressots/core/di`: Container, injectable, inject, scopes (Inversify-compatible)
+- `@expressots/core/render`: EJS/Pug/Handlebars/React render adapters
+- `@expressots/core/path-resolver`: manual path-alias resolution helpers
+
+## Core usage (v4)
+
+```ts
+import { bootstrap } from "@expressots/core";
+import { AppExpress } from "@expressots/adapter-express";
+
+await bootstrap(App); // App extends AppExpress
+```
+
+- Providers: `@provide(ClassName)` class decorator; constructor injection via `@inject`.
+- Modules: `CreateModule([Controller])`; app container wires modules.
+- Config: `expressots.config.ts` typed by `ExpressoConfig` from `@expressots/shared`.
+- No `.env` file (container): `bootstrap(App, { envFileConfig: { required: ["DATABASE_URL"],
+  validateFile: false } })` starts when `process.env` has a value for every `required`
+  variable; without `validateFile: false` a missing `.env.{environment}` stops the start.
+- Behind a proxy call `this.setTrustProxy(1)` in `configureServices()`: the number of
+  proxies, or all their addresses as a list. Without it `req.ip` is the proxy's, and a
+  rate limit counts all clients as one.
+- Start order: the port opens, then `postServerInitialization()`, then the providers'
+  `bootstrap()`, so requests can arrive before a provider is ready. To be ready first,
+  `await this.getRequestListener()` in an override of `listen()`, before `super.listen()`;
+  `getHttpServer()` then throws in `postServerInitialization()`, Studio's agent does not
+  start, and under `createTestApp()` `isDevelopment()` is false. A `bootstrap()` that
+  never settles, with nothing else open, then ends the process without naming the
+  provider: with status 0 and no message, or 13 under a top-level `await`.
+- Validation: optional peers zod, yup, class-validator; register adapters on
+  `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
+- Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false, shutdown: true })`,
+  then `await request.get("/path").expectStatus(200).execute()`, and `cleanup()`
+  in `afterAll`. With `shutdown: true` `cleanup()` also runs the providers'
+  `shutdown()` and `serverShutdown()` (default in 5.0). A v5 `app` from
+  `createApp()` works the same, with no port and neither option.
+
+## Check your work (4.4+)
+
+- `npx expressots check`: starts the application up to the point of listening
+  and exits, status 0 or 1. No port is opened, so it is safe next to a running
+  dev server. Run it after changing providers, `@inject` or modules. `--json`
+  prints one JSON object with the error's code, requester and fix, and
+  development warnings under `warnings` (they pass, status 0). No provider's
+  `bootstrap()` runs, so a wrong secret or database passes. In a project on v4 and
+  v5 it checks both: `v4` has v4's counts, `error.half` says which half failed.
+- `npx expressots inspect --json`: routes, controllers, providers, middleware,
+  modules and who depends on whom, read from source. Needs `@expressots/studio`.
+  On v4 and v5, `v4.routes` has v4's; `answeredBy` names the v5 route that answers first.
+- `npx expressots openapi`: writes `openapi.json`; `--fail-on-drift openapi.json`
+  exits 1 when it is out of date. In a v5 project the check writes nothing, and
+  the document comes from `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from
+  `@expressots/core/next`: `"x-incomplete"` marks what a schema checks and JSON
+  Schema cannot say.
+- `npx expressots upgrade --json` (4.6+): what blocks each module from moving to
+  the v5 API (`@expressots/core/next`), each finding with its fix, and in
+  `changes` what the ready ones become. Writes nothing. Fix the findings without
+  `waitsFor` first. With git clean,
+  `npx expressots upgrade --write` moves the ready ones; the rest stay on v4, served
+  on the same port. Then run `npm install` and the tests, fix a finding, run it
+  again. Status 2: it could not run; `fix` says why.
+- `EXPRESSOTS_LOG=json`: one JSON object per log line in any environment, with
+  the framework code as a `code` field.
+
+## Error codes
+
+A framework error or development warning ends with a `Code: EXPnnnn` line, with
+a `Fix:` line above it. Development warnings are off in production and with
+`EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4014 and EXP4017 are logged at every
+start, in every environment, until fixed or marked as meant.
+
+| Code | What happened | Fix |
+| --- | --- | --- |
+| EXP1001 | A class asked the container for a dependency nothing provides | Put `@provide(X)` on the class, or bind it in a module, and make sure its file is imported before the application starts |
+| EXP1002 | The container cannot tell what to inject into a constructor parameter, a class or its base class has no decorator, or a class takes fewer arguments than its base class. As a warning: a parameter without `@inject()` is `undefined` or gets another one's argument, and 5.0 will refuse it | Add `@inject(X)` to the parameter. For a class, follow the `Fix:` line: `@injectable()` on your own, a field instead of `extends` for one from a library. In a base class, `@unmanaged()` on each parameter that `super()` fills |
+| EXP1013 | A class asked for one dependency, and two or more bindings match. `Why:` lists them | Remove all but one: a class with `@provide()` needs no `bind()` too. Or give each a name, `bind(X).to(A).whenTargetNamed("a")`, and ask with `@inject(X) @named("a")` |
+| EXP2001 | `@body()` is `undefined` although the request carried a body | Call `this.Middleware.parse()` in `configureServices()`, or add a parser for the content type |
+| EXP2002 | A handler threw an error nothing caught. With no error handler registered, the response is a problem document outside production and Express's HTML page in production | Fix the error named in the response's `detail`, and call `this.Middleware.setErrorHandler({ problemJson: true })` so every environment answers the same way |
+| EXP2003 | No route matches the request's method and path | Check the path, the method and the global prefix. Outside production the response lists close matches in `suggestions` |
+| EXP2004 | The request's `Content-Type` is not one the route accepts with `@Consumes()` | Send one of the types named in the response's `detail` |
+| EXP3001 | A value is accepted unchecked: `@validatedBody()`, or another validated decorator, names no schema and its type gives no rules, or validation is on and the class of `@body()` is unknown at runtime | Name the schema in the decorator: `@validatedBody(Dto)` |
+| EXP3002 | Validation is on, but class-validator or class-transformer could not be loaded. A request for a class that declares rules is answered with 500, because the rules cannot be applied | Install both packages |
+| EXP3003 | A value in the request broke a rule of its schema | Read `errors` in the response: each entry names the field and the rule, never the value |
+| EXP3004 | A decorator such as `@validatedBody(schema)` names a schema that no registered adapter can apply. class-validator classes, zod schemas and yup schemas work out of the box | Register an adapter for the library: `this.Middleware.addValidation({ adapters: [YourAdapter] })` |
+| EXP4001 | Another process is listening on the application's port. In development the framework stops it and takes the port; anywhere else, and always with `serve()` (v5), the start fails | Stop the process named in the message, or start on another port: change `PORT` in `.env`, or set it in the shell when no `.env` file has it |
+| EXP4002 | A class decorated with `@controller` is loaded and no module given to `configContainer()` lists it, so the start is refused. An application serves the controllers its modules list. In v5 the application starts, the routes answer 404, and `expressots check` warns | Add it to a module: `CreateModule([XController])`, and give that module to `configContainer()`. In v5: `createModule()` and `createApp()` |
+| EXP4004 | A route or controller declares a guard (`@UseGuards`, `@RequireRoles`, …) and authorization is not set up, so the start is refused | In `configureServices()`, call `setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, YourAuthProvider)` |
+| EXP4005 | CORS is set to allow credentials for any origin (`origin: true` or `"*"` with `credentials: true`), so the start is refused | List the allowed origins: `cors: { origin: ["https://app.example.com"], credentials: true }`, or remove `credentials: true`. In the overrides of a preset, add `rateLimit` too (EXP4010) |
+| EXP4006 | An option or a value that cannot be used, such as `setTrustProxy(true)` in v4 or an unknown option in v5. The message names it | Do what the message's `Fix` says |
+| EXP4008 | A variable in `required` of `envFileConfig` has no value, or the `.env.{environment}` file is missing, so `bootstrap()` refuses the start. In v5: `defineEnv()` refuses a variable | Set the variables the message names, in the file it names or where the application is started. No file on purpose: `validateFile: false` in `envFileConfig` |
+| EXP4009 | Two decorators register one class: `@provide(X)` or `@provideSingleton(X)` beside `@controller()`, or two of the `@provide` family. The application stops when the file loads | Remove the one named in the message: `@controller()` alone registers a controller |
+| EXP4010 | Warning: `security` in the overrides of `applyPreset()` replaces the preset's and leaves out settings it has, such as the rate limit, so they do not apply | Repeat what you keep, as in `security: { cors: {...}, rateLimit: { windowMs: 60_000, max: 100 } }`, or write `rateLimit: false` if you mean it |
+| EXP4011 | Warning: `security()` or a preset asks for `helmet`, `cors` or `express-rate-limit`, and the package is not installed, so that middleware is not applied | Run the `npm install` of the message, or write `headers: false`, `cors: false` or `rateLimit: false` if you mean it |
+| EXP4012 | Warning: the `csrf` option of `security()` does nothing | Add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header. Then remove `csrf` |
+| EXP4013 | Warning: a class has a custom scope, as in `@provideInScope(X, "tenant")`. It has one instance for the application, shared by all requests and all users | Keep no user's or customer's data in it: pass the id in each call. `@provideSingleton()` is the same without the warning |
+| EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself is fine: `express.Router().use(middleware)` ends the message, for an object `.use(object.use.bind(object))` |
+| EXP4015 | `createTestApp()` was given `shutdown: true` and the application has no `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Update `@expressots/adapter-express` to the version of `@expressots/core`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
+| EXP4017 | Warning: a setting of an interceptor has no effect: `defaultTimeout`, the number in `@Interceptor({ priority })`, or what a class outside the container asks for in its constructor | Follow the `Fix:` line: `@UseInterceptors(new TimeoutInterceptor({ timeout: 5000 }))` on the route, a field `priority = 1;` in the class, or `customInterceptors: [X]` in `setupInterceptorsForExpress()` |
+
+## Error responses (4.4+)
+
+- `this.Middleware.setErrorHandler({ problemJson: true })` in
+  `configureServices()` answers every failure as `application/problem+json`
+  (RFC 9457): `type`, `title`, `status`, `detail`, `instance`, plus `errorCode`
+  when the framework detected the failure. That covers an error a handler
+  throws, a missing route (404), an unsupported media type (415) and a failed
+  validation (400, with `errors`).
+- Throw `new AppError(message, status)` for a failure you expect: its message
+  is sent as `detail`. Any other error is answered with 500 and logged; its
+  message is sent only outside production.
+- `setErrorHandler({ enableExceptionFilters: true })` asks filter classes, in
+  this order (4.6+): `@UseFilters(F)` of the method, of the controller, the
+  application's `@Catch(ErrorClass)` classes, then the framework's. `@Catch()`
+  gets every error, a guard's 401 and 403 included. A filter that sends nothing
+  leaves the answer to the framework: write an error tracker that way.
+  `context.next(error)` does the same. Each filter is asked once per error.
+  An answer that fails halfway is ended after the filters are asked.
+- The framework's 401 has `WWW-Authenticate: Bearer`, its 401 and 403 have
+  `Cache-Control: no-store`. A header you set on the response stays.
+- The framework's guards answer 403 with `Access denied`. The log says which
+  role or permission was missing. A text your own guard gives is sent.
+- A body or a path that cannot be read has a fixed `detail`; the parser's
+  message is not sent.
+- With no error handler registered, the same document is sent outside
+  production only. Production then answers with Express's HTML page, and a
+  function deployed without `NODE_ENV` with the document, without a `stack`.
+- An application built with `micro()` has no decorators. There it is
+  `app.setErrorHandler({ problemJson: true })`, and a body is validated by
+  middleware in front of the handler:
+  `app.post("/users", validateBody(Schema), (req) => ...)`, with `validateBody`
+  from `@expressots/adapter-express`.
+
+## v5 preview: modules and controllers
+
+`createApp([UserModule, HealthController])` takes modules and controllers; a
+controller on its own needs no module. Providers with a value and event handlers go
+in `createModule([...])`: listed here they stop the start with EXP4006.
+
+## v5 preview: CORS and security headers
+
+`import { cors, secureHeaders } from
+"@expressots/micro/middleware"` and pass them to `createApp(modules, {
+middleware: [cors({ origin: "https://app.example.com" }), secureHeaders()] })`.
+Options have the names of the `cors` package and helmet. `origin` is required;
+`"*"` allows any site, never with credentials. HSTS and CSP are off until given a
+value: `strictTransportSecurity`, `contentSecurityPolicy`.
+
+## v5 preview: environment variables
+
+`export const env = defineEnv(z.object({ DATABASE_URL: z.url() }))` from
+`@expressots/core/next` returns the typed variables, or stops the start with
+EXP4008, naming each one that is missing or wrong and showing no value. An empty
+variable counts as missing. The schema must be synchronous. On Workers pass the
+bindings second: `defineEnv(schema, env)`, with `env` from `cloudflare:workers`.
+To inject it: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`.
+
+## v5 preview: who is calling
+
+`createApp(modules, { guards: [requireAuth()], authenticate: (request, env) => {
+const user = USERS.get(request.headers.get("x-api-key") ?? ""); return user && {
+details: user, roles: user.roles }; } })`. `undefined` is no caller: 401; an object without
+`details` or a returned error is a 500 (EXP4016): throw errors. Use an arrow function. To `inject()` a provider or set a `scheme` other than `Bearer`,
+pass a `@provideSingleton()` class with the same `authenticate` method.
+
+## v5 preview: uploads and cookies
+
+`@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })` replaces the application's
+body limit (1 MiB) for one route, larger or smaller; over it is 413. A multipart
+field is a `File` in `body`. `cookie(name, value, { maxAge })` from
+`@expressots/core/next` returns one `Set-Cookie` header's text, `HttpOnly`,
+`Secure`, `SameSite=Lax`, `maxAge` in seconds: `return Response.json(data, {
+headers: [["set-cookie", cookie("a", "1")], ["set-cookie", cookie("b", "2")]] })`.
+Remove one with `cookie("a", "", { maxAge: 0 })`. It is neither signed nor
+encrypted: for a session send only a random id, and keep the rest on the server.
+
+## v5 preview: rate limit
+
+`import { rateLimit } from "@expressots/micro/node"`, on sign-in routes only:
+`@POST("/sign-in", { public: true, middleware: [rateLimit()] })` answers 429 past
+100 requests a minute per client, before guards run. Options: `windowMs`, `max`.
+Behind a proxy pass `serve(app, { trustProxy: 1 })`, the number of proxies, or all
+clients share one limit. `clientAddress(request)` is the caller's IP address.
+
+## v5 preview: logs
+
+In production the framework logs one line of JSON per unexpected error, and at
+the start and stop of `serve()`: `time`, `level`, `severity`, `message`, `error`
+(`name`, `message`, `stack`, `cause`), `method`, `path`. For access logs, put
+`requestLog()` from `@expressots/micro/middleware` first in `middleware`; it never
+logs the query, headers or bodies. `requestLog({ clientAddress: false })` leaves
+the client's address out. There is no logger to inject.
+
+## Three mistakes to avoid
+
+1. Leaving `@inject` off a constructor parameter. `expressots dev` runs the code
+   through tsx, which emits no decorator metadata, so a parameter typed only by
+   its class fails there (EXP1002) and works after `expressots build`. Write
+   `constructor(@inject(UserService) private readonly users: UserService)`.
+2. Expecting `@body() dto: CreateUserDto` to be validated. With
+   `this.Middleware.addValidation()` on, that works only in a build that emits
+   decorator metadata (EXP3001 otherwise), and never for an interface. Name the
+   schema in the decorator instead: `@validatedBody(CreateUserSchema)` works in
+   every build, with a zod schema, a yup schema, or a class-validator class
+   (which needs class-validator and class-transformer installed).
+3. Reading `@body()` without a body parser. Call `this.Middleware.parse()` in
+   `configureServices()`; without it the body is `undefined` (EXP2001).
+
+## Do not use (removed or v3-only)
+
+- `AppFactory` (internal since 4.0; use `bootstrap`)
+- `BaseController`, `IMiddleware`, `ExpressoConfig` imported from core (v3 APIs)
+- `InMemoryDataProvider` (removed; use `InMemoryDBProvider`)
+- `LazyServiceIdentifer` typo alias (removed; use `LazyServiceIdentifier`)
+
+## Docs
+
+- Guides: https://doc.expresso-ts.com
+- Source docs: per-module `.docs/` trees in the repository
+- Changelog: CHANGELOG.md in this package

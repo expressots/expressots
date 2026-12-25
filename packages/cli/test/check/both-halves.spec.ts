@@ -65,6 +65,14 @@ describe("halfOf", () => {
 		["v5", at("C:\\p\\core\\lib\\esm\\next\\app.js")],
 		["v4", at(`${CORE}/diagnostics/framework-error.js`, `${CORE}/di/a.js`)],
 		["v4", at("/p/node_modules/@expressots/adapter-express/lib/cjs/x.js")],
+		["v4", at("/p/node_modules/@expressots/compat/lib/cjs/di/a.js")],
+		[
+			"v5",
+			at(
+				"/p/node_modules/@expressots/compat/lib/cjs/diagnostics/framework-error.js",
+				`${CORE}/next/container.js`,
+			),
+		],
 		["both", at("/p/src/app.ts")],
 		["both", "no error at all"],
 	])("%s", (half, error) => {

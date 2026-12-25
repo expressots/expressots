@@ -1,14 +1,10 @@
 /**
  * `createTestApp()` for a v5 application. It knows one by its shape and
- * imports only types from `../next`, so a v4 test never loads the v5 API.
+ * imports nothing of it, so a v4 test never loads the v5 API.
  */
 
 import type { Container as V4Container } from "../di/inversify.js";
 import { FrameworkError } from "../diagnostics/framework-error.js";
-import type { App, CreateAppOptions, createApp } from "../next/app.js";
-import type { Container } from "../next/container.js";
-import type { ProviderInput } from "../next/records.js";
-import type { Token, TypedToken } from "../next/tokens.js";
 import { createFluentRequest } from "./fluent-request.js";
 import { closeInProcess, openInProcess } from "./in-process.js";
 import type {
@@ -17,9 +13,16 @@ import type {
   ServiceIdentifier,
   TestAppResult,
 } from "./testing.interfaces.js";
+import type {
+  V5App,
+  V5Id,
+  V5Override,
+  V5Parts,
+  V5Token,
+} from "./v5-application.js";
 
 /** What a test may name a provider by; a v5 application has the class and the token. */
-type Id<T = unknown> = ServiceIdentifier<T> | TypedToken<T>;
+type Id<T = unknown> = ServiceIdentifier<T> | V5Token<T>;
 
 /** What `createApp()` leaves on an application for this file. */
 const PARTS = Symbol.for("expressots.next.parts");
@@ -33,36 +36,29 @@ const FROM_LOCALHOST = {
   [Symbol.for("expressots.micro.clientAddress")]: (): string => "127.0.0.1",
 };
 
-interface Parts {
-  container: Container;
-  createApp: typeof createApp;
-  root: Parameters<typeof createApp>[0];
-  options: CreateAppOptions;
-}
-
-type AppWithParts = App<never> & { [PARTS](): Parts };
+type AppWithParts = V5App & { [PARTS](): V5Parts };
 
 /** Whether a value is an application from v5's `createApp()`. */
-export function isV5App(value: unknown): value is App<never> {
+export function isV5App(value: unknown): value is V5App {
   return typeof value === "object" && value !== null && PARTS in value;
 }
 
 /** A v5 token: a class, or what `token()` returns. */
-function tokenOf(id: Id): Token {
+function tokenOf(id: Id): V5Id {
   if (typeof id === "string" || typeof id === "symbol")
     throw new FrameworkError(
       `${String(id)} is a ${typeof id}, and a v5 application has no provider under one.`,
       "EXP4007",
       { fix: "Give the class, or the token() its module lists." },
     );
-  return id as Token;
+  return id as V5Id;
 }
 
 /**
  * A mock as createApp() takes an override. Made once for the application,
  * as v4 makes it: a singleton that injects it can.
  */
-function overrideOf(mock: MockProviderConfig): ProviderInput {
+function overrideOf(mock: MockProviderConfig): V5Override {
   const provide = tokenOf(mock.provide);
   const { useValue, useFactory, useClass } = mock;
   if (useValue !== undefined) return { provide, useValue };
@@ -107,7 +103,7 @@ function setEnv(variables: Record<string, string>): () => void {
   };
 }
 
-function partsOf(app: App<never>): Parts {
+function partsOf(app: V5App): V5Parts {
   return (app as AppWithParts)[PARTS]();
 }
 
@@ -117,11 +113,11 @@ function partsOf(app: App<never>): Parts {
  * failed.
  */
 export async function createV5TestApp(
-  original: App<never>,
+  original: V5App,
   options: CreateTestAppOptions,
 ): Promise<Omit<TestAppResult, "cleanup">> {
   const restoreEnv = setEnv({ ...options.env, NODE_ENV: "test" });
-  let app: App<never> | undefined;
+  let app: V5App | undefined;
   try {
     const { createApp, root, options: given } = partsOf(original);
     const overrides = [
@@ -131,7 +127,7 @@ export async function createV5TestApp(
     // Its warnings were printed when the test imported it: not again per test.
     const warnAgain = setEnv({ EXPRESSOTS_DEV_WARNINGS: "off" });
     try {
-      app = createApp<never>(root, { ...given, overrides });
+      app = createApp(root, { ...given, overrides });
     } finally {
       warnAgain();
     }
@@ -175,14 +171,14 @@ export async function createV5TestApp(
   };
 
   const get = <T>(id: Id<T>): T =>
-    container.get(tokenOf(id) as Token<T>, new Map());
+    container.get(tokenOf(id) as V5Id<T>, new Map());
   const isBound = (id: Id): boolean => {
     if (typeof id === "string" || typeof id === "symbol") return false;
     const token = tokenOf(id);
     // A provider no module lists and nothing has injected yet has no record:
     // asking for it, as inject() with `optional` does, tells.
     return (
-      container["records"].has(token) ||
+      container.records.has(token) ||
       container.resolve(
         token,
         { container, owner: "", frame: new Map(), chain: [] },

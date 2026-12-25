@@ -22,7 +22,7 @@ import {
   token,
   type Authenticator,
   type Identity,
-} from "../next/index";
+} from "../../../core/src/next/index";
 import {
   cleanupAllTestApps,
   createTestApp,

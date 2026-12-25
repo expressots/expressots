@@ -1,0 +1,213 @@
+{
+  "name": "@expressots/compat",
+  "version": "4.6.1",
+  "description": "Expressots - the v4 API of @expressots/core, for applications that move to v5 step by step (@compat)",
+  "author": "Richard Zampieri",
+  "main": "./lib/cjs/index.js",
+  "types": "./lib/cjs/types/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./lib/esm/types/index.d.ts",
+        "default": "./lib/esm/index.mjs"
+      },
+      "require": {
+        "types": "./lib/cjs/types/index.d.ts",
+        "default": "./lib/cjs/index.js"
+      }
+    },
+    "./testing": {
+      "import": {
+        "types": "./lib/esm/types/testing/index.d.ts",
+        "default": "./lib/esm/testing/index.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/testing/index.d.ts",
+        "default": "./lib/cjs/testing/index.js"
+      }
+    },
+    "./di": {
+      "import": {
+        "types": "./lib/esm/types/di/inversify.d.ts",
+        "default": "./lib/esm/di/inversify.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/di/inversify.d.ts",
+        "default": "./lib/cjs/di/inversify.js"
+      }
+    },
+    "./render": {
+      "import": {
+        "types": "./lib/esm/types/render/index.d.ts",
+        "default": "./lib/esm/render/index.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/render/index.d.ts",
+        "default": "./lib/cjs/render/index.js"
+      }
+    },
+    "./path-resolver": {
+      "import": {
+        "types": "./lib/esm/types/path-resolver/index.d.ts",
+        "default": "./lib/esm/path-resolver/index.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/path-resolver/index.d.ts",
+        "default": "./lib/cjs/path-resolver/index.js"
+      }
+    },
+    "./v5-shared": {
+      "import": {
+        "types": "./lib/esm/types/v5-shared.d.ts",
+        "default": "./lib/esm/v5-shared.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/v5-shared.d.ts",
+        "default": "./lib/cjs/v5-shared.js"
+      }
+    }
+  },
+  "sideEffects": [
+    "./lib/**/application/application-container.js",
+    "./lib/**/authorization/guard-decorators.js",
+    "./lib/**/authorization/guard-registry.js",
+    "./lib/**/db-in-memory/schema/decorators.js",
+    "./lib/**/di/binding-decorator/decorator/provide.js",
+    "./lib/**/di/binding-decorator/factory/module_factory.js",
+    "./lib/**/error/exception-filter-decorators.js",
+    "./lib/**/error/exception-filter-registry.js",
+    "./lib/**/event/event-decorators.js",
+    "./lib/**/interceptor/interceptor-decorators.js",
+    "./lib/**/interceptor/interceptor-registry.js",
+    "./lib/**/testing/mock-provider.js",
+    "./lib/**/validation/adapters/class-validator.adapter.js",
+    "./lib/**/validation/type-inference.js",
+    "./lib/**/validation/validation-registry.js",
+    "./lib/**/dto-validator/dto-validator.provider.js"
+  ],
+  "files": [
+    "README.md",
+    "LICENSE.md",
+    "CHANGELOG.md",
+    "llms.txt",
+    "lib/**/*"
+  ],
+  "license": "MIT",
+  "homepage": "https://expresso-ts.com",
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/expressots"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/expressots/expressots.git",
+    "directory": "packages/compat"
+  },
+  "bugs": {
+    "url": "https://github.com/expressots/expressots/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "keywords": [
+    "expressots",
+    "nodejs",
+    "microservices",
+    "typescript",
+    "clean-architecture",
+    "typescript-framework",
+    "framework",
+    "server-side"
+  ],
+  "scripts": {
+    "clean": "node ../core/scripts/rm.js lib",
+    "copy": "node ../core/scripts/copy.js package.json README.md CHANGELOG.md lib",
+    "sync-version": "node scripts/sync-version.js",
+    "build": "npm run clean && npm run sync-version && npm run build:cjs && npm run build:esm && npm run copy",
+    "build:esm": "node ../core/scripts/build-esm.js",
+    "build:cjs": "tsc -p tsconfig.cjs.json",
+    "prepublishOnly": "node ../core/scripts/release/guard-no-file-deps.mjs",
+    "release:prepare": "node ../core/scripts/release/prepare-publish.mjs",
+    "release:restore": "node ../core/scripts/release/restore-package-json.mjs",
+    "release:publish": "npm run build && npm run release:prepare && npm publish --tag next --access public && npm run release:restore",
+    "test": "jest && jest -c jest.next-standard.config.ts",
+    "test:watch": "jest --watch",
+    "coverage": "jest --coverage",
+    "format": "prettier --write \"src/**/*.ts\" --cache",
+    "lint": "tsc -p tsconfig.neutral.json && eslint \"src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
+    "lint:fix": "eslint \"src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/",
+    "docs:generate": "node scripts/generate-docs.js"
+  },
+  "dependencies": {
+    "@expressots/shared": "workspace:*",
+    "reflect-metadata": "0.2.2"
+  },
+  "peerDependencies": {
+    "class-transformer": ">=0.5.0",
+    "class-validator": ">=0.14.0",
+    "express": ">=5.0.0",
+    "yup": ">=1.0.0",
+    "zod": ">=3.22.0"
+  },
+  "peerDependenciesMeta": {
+    "class-transformer": {
+      "optional": true
+    },
+    "class-validator": {
+      "optional": true
+    },
+    "express": {
+      "optional": true
+    },
+    "yup": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@expressots/micro": "workspace:*",
+    "@types/express": "^5.0.6",
+    "@types/jest": "^30.0.0",
+    "@types/node": "20.19.43",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "cors": "^2.8.6",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "express-rate-limit": "^8.6.1",
+    "globals": "17.15.0",
+    "jest": "30.5.2",
+    "prettier": "3.10.3",
+    "ts-jest": "29.4.15",
+    "ts-node": "10.9.2",
+    "typedoc": "^0.28.15",
+    "typescript": "5.5.3",
+    "typescript-eslint": "8.76.0",
+    "zod": "^4.6.6"
+  },
+  "typesVersions": {
+    "*": {
+      "testing": [
+        "./lib/cjs/types/testing/index.d.ts"
+      ],
+      "di": [
+        "./lib/cjs/types/di/inversify.d.ts"
+      ],
+      "render": [
+        "./lib/cjs/types/render/index.d.ts"
+      ],
+      "path-resolver": [
+        "./lib/cjs/types/path-resolver/index.d.ts"
+      ],
+      "v5-shared": [
+        "./lib/cjs/types/v5-shared.d.ts"
+      ]
+    }
+  }
+}

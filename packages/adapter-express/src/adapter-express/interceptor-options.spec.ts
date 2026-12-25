@@ -1055,7 +1055,7 @@ new App().getRequestListener()${then};`,
 
 describe("the examples in the comments of PerformanceInterceptor", () => {
   const text = fs.readFileSync(
-    path.join(packageRoot, "../core/src/interceptor/interceptors/performance.interceptor.ts"),
+    path.join(packageRoot, "../compat/src/interceptor/interceptors/performance.interceptor.ts"),
     "utf-8",
   );
   const examples = [...text.matchAll(/```typescript\n([^]*?)```/g)]

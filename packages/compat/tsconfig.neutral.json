@@ -1,0 +1,14 @@
+{
+  // The modules v5 shares, checked without Node's types: a Node global or
+  // built-in there is a type error here, not a ReferenceError on Workers.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": [],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "node16",
+    "moduleResolution": "node16"
+  },
+  "files": ["./src/v5-shared.ts"],
+  "include": []
+}

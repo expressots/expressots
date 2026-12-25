@@ -56,7 +56,7 @@ export default defineConfig(
       "no-restricted-syntax": [
         "error",
         {
-          selector: "ImportExpression[source.value=/^@expressots\\/(core|shared)$/]",
+          selector: "ImportExpression[source.value=/^@expressots\\/(core|compat|shared)$/]",
           message:
             "Import @expressots/core and @expressots/shared statically: a dynamic import from the CJS build loads a second copy of the package.",
         },

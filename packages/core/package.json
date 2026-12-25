@@ -68,22 +68,6 @@
     }
   },
   "sideEffects": [
-    "./lib/**/application/application-container.js",
-    "./lib/**/authorization/guard-decorators.js",
-    "./lib/**/authorization/guard-registry.js",
-    "./lib/**/db-in-memory/schema/decorators.js",
-    "./lib/**/di/binding-decorator/decorator/provide.js",
-    "./lib/**/di/binding-decorator/factory/module_factory.js",
-    "./lib/**/error/exception-filter-decorators.js",
-    "./lib/**/error/exception-filter-registry.js",
-    "./lib/**/event/event-decorators.js",
-    "./lib/**/interceptor/interceptor-decorators.js",
-    "./lib/**/interceptor/interceptor-registry.js",
-    "./lib/**/testing/mock-provider.js",
-    "./lib/**/validation/adapters/class-validator.adapter.js",
-    "./lib/**/validation/type-inference.js",
-    "./lib/**/validation/validation-registry.js",
-    "./lib/**/dto-validator/dto-validator.provider.js",
     "./lib/**/next/decorators.js",
     "./lib/**/next/registry.js"
   ],
@@ -127,8 +111,7 @@
   "scripts": {
     "clean": "node scripts/rm.js lib",
     "copy": "node scripts/copy.js package.json README.md CHANGELOG.md lib",
-    "sync-version": "node scripts/sync-version.js",
-    "build": "npm run clean && npm run sync-version && npm run build:cjs && npm run build:esm && npm run copy",
+    "build": "npm run clean && npm run build:cjs && npm run build:esm && npm run copy",
     "build:esm": "node scripts/build-esm.js",
     "build:cjs": "tsc -p tsconfig.cjs.json",
     "prepublishOnly": "node scripts/release/guard-no-file-deps.mjs",
@@ -141,13 +124,11 @@
     "format": "prettier --write \"packages/**/*.ts\" --cache",
     "lint": "tsc -p tsconfig.next-neutral.json && eslint \"src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
     "lint:fix": "eslint \"src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/",
-    "docs:generate": "node scripts/generate-docs.js",
-    "docs:clean": "node scripts/rm.js docs"
+    "docs:generate": "typedoc --options typedoc.json"
   },
   "dependencies": {
-    "@expressots/micro": "workspace:*",
-    "@expressots/shared": "workspace:*",
-    "reflect-metadata": "0.2.2"
+    "@expressots/compat": "workspace:*",
+    "@expressots/micro": "workspace:*"
   },
   "peerDependencies": {
     "class-transformer": ">=0.5.0",
@@ -183,17 +164,14 @@
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
     "@types/node": "20.19.43",
-    "class-transformer": "^0.5.1",
-    "class-validator": "^0.15.1",
-    "cors": "^2.8.6",
     "eslint": "10.17.0",
     "eslint-config-prettier": "10.2.0",
-    "express-rate-limit": "^8.6.1",
     "globals": "17.15.0",
     "husky": "9.1.7",
     "jest": "30.5.2",
     "lint-staged": "^15.2.10",
     "prettier": "3.10.3",
+    "reflect-metadata": "0.2.2",
     "ts-jest": "29.4.15",
     "ts-node": "10.9.2",
     "typedoc": "^0.28.15",

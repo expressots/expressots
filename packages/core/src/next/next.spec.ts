@@ -25,7 +25,7 @@ import {
   type Input,
 } from "./index";
 import { moduleNameOf } from "./registry";
-import { StatusCode as V4StatusCode } from "../error/status-code";
+import { StatusCode as V4StatusCode } from "../../../compat/src/error/status-code";
 
 const API_KEY = token<string>("API_KEY");
 const UserParams = z.object({ id: z.coerce.number().int().positive() });

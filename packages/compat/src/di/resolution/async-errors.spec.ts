@@ -5,7 +5,7 @@
  */
 
 import "reflect-metadata";
-import { runApart } from "../../../test/next/own-process";
+import { runApart } from "../../../test/support/run-apart";
 import { Container, inject, injectable } from "../inversify";
 import { globalScopeRegistry } from "../scope/scope-registry";
 

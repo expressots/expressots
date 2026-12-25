@@ -79,8 +79,9 @@ export function halfOf(error: unknown): "v4" | "v5" | "both" {
 	const stack = error instanceof Error ? (error.stack ?? "") : "";
 	for (const line of stack.split("\n")) {
 		const [, name, inside] =
-			/[\\/](core|adapter-express|micro)[\\/]lib[\\/](.*)/.exec(line) ??
-			[];
+			/[\\/](core|compat|adapter-express|micro)[\\/]lib[\\/](.*)/.exec(
+				line,
+			) ?? [];
 		if (!name) continue;
 		// The error's own class, which both halves throw.
 		if (/^(cjs|esm)[\\/]diagnostics[\\/]/.test(inside)) continue;

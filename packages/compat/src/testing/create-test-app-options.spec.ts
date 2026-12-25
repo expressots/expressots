@@ -7,7 +7,7 @@ import type { IWebServer, IWebServerConstructor } from "@expressots/shared";
 import { Container } from "../di/inversify";
 import { resetDevWarnings } from "../diagnostics/dev-warning";
 import { FrameworkError } from "../diagnostics/framework-error";
-import { createApp, createModule } from "../next/index";
+import { createApp, createModule } from "../../../core/src/next/index";
 import { Logger } from "../provider/logger/logger.provider";
 import { createTestApp, type CreateTestAppOptions } from "./index";
 
