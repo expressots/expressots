@@ -18,6 +18,7 @@ import {
 	resolveTargetFromChoice,
 	templateSupportsTargetPrompt,
 } from "./target-prompt";
+import { quarantineFix, writeYarnrc } from "./yarnrc";
 
 /**
  * Install dependencies using the selected package manager
@@ -43,9 +44,12 @@ async function packageManagerInstall({
 		packageManager === "npm"
 			? ["install", "--loglevel=error"]
 			: ["install", "--silent"];
-	if (packageManager === "yarn") {
-		args.push("--ignore-engines");
-	}
+	// Yarn 1's `--ignore-engines`, which Yarn 2 and later refuse as an option.
+	// They ignore it here, and check no engines anyway.
+	const env =
+		packageManager === "yarn"
+			? { ...process.env, npm_config_ignore_engines: "true" }
+			: process.env;
 	return new Promise((resolve, reject) => {
 		// `safeSpawn` (cross-spawn) handles the Windows `.cmd` shim
 		// resolution and properly escapes argv even when the shell is
@@ -53,6 +57,7 @@ async function packageManagerInstall({
 		// cwd; it is never interpolated into a command string.
 		const installProcess = safeSpawn(packageManager, args, {
 			cwd: directory,
+			env,
 			timeout: 600000,
 		});
 
@@ -152,6 +157,8 @@ async function packageManagerInstall({
 					}
 					console.log("");
 				}
+				const fix = quarantineFix(diagnosticBuffer.join("\n"));
+				if (fix) console.log(`${chalk.bold.yellow(fix)}\n`);
 				reject(
 					new Error(
 						`${packageManager} install exited with code ${code}`,
@@ -971,6 +978,9 @@ const projectForm = async (
 
 		if (answer.packageManager === "pnpm") {
 			writePnpmAllowBuildsConfig(answer.name);
+		}
+		if (answer.packageManager === "yarn") {
+			writeYarnrc(answer.name);
 		}
 
 		// Before the install: a lockfile names the project, and a failed

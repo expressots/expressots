@@ -9,6 +9,7 @@ import * as fs from "fs";
 import * as path from "path";
 import type { GenerateTestOptions, GeneratedCode } from "../types/index.js";
 import { TEST_PREFIX, toCamelCase } from "./names.js";
+import { testAppOptions } from "./test-app-options.js";
 
 /** Generate tests for a file, given by its path in the project */
 export function generateTest(
@@ -59,9 +60,14 @@ export function generateTest(
   if (testType === "unit") {
     test = unitTest(target, content, targetFile, importPath);
   } else if (isController) {
-    test = httpTest(target, testType, importPath);
+    test = httpTest(target, testType, importPath, appLifecycle(projectRoot));
   } else {
-    test = integrationTest(target, targetFile, importPath);
+    test = integrationTest(
+      target,
+      targetFile,
+      importPath,
+      appLifecycle(projectRoot),
+    );
   }
   const todos = test.split("it.todo(").length - 1;
 
@@ -221,11 +227,13 @@ ${methods.map((method) => `\n    it.todo("${method}()");`).join("")}
 }
 
 /** The lifecycle of the application under test */
-const APP_LIFECYCLE = `    let testApp: TestAppResult;
+const appLifecycle = (
+  projectRoot: string,
+): string => `    let testApp: TestAppResult;
 
     beforeAll(async () => {
         // Pass \`env\` for the variables the application asks for at start.
-        testApp = await createTestApp(App, { autoCleanup: false });
+        testApp = await createTestApp(App, ${testAppOptions(projectRoot)});
     });
 
     afterAll(async () => {
@@ -239,13 +247,14 @@ function integrationTest(
   { className, methods }: TargetClass,
   targetFile: string,
   importPath: (file: string) => string,
+  lifecycle: string,
 ): string {
   return `${TEST_APP_IMPORTS}
 import { App } from "${importPath("src/app")}";
 ${importsOfClass(className, importPath(targetFile))}
 
 describe("${className} (integration)", () => {
-${APP_LIFECYCLE}
+${lifecycle}
     it("is created by the application with its real dependencies", () => {
         expect(testApp.container.get(${className})).toBeInstanceOf(
             ${className},
@@ -297,6 +306,7 @@ function httpTest(
   target: TargetClass,
   testType: string,
   importPath: (file: string) => string,
+  lifecycle: string,
 ): string {
   const { className, header } = target;
 
@@ -348,7 +358,7 @@ import { App } from "${importPath("src/app")}";
 ${TEST_PREFIX}
 
 describe("${className} (${testType})", () => {
-${APP_LIFECYCLE}
+${lifecycle}
 ${tests.join("\n\n")}
 });
 `;

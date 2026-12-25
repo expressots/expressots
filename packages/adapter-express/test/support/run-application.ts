@@ -84,6 +84,21 @@ export interface ApplicationResult {
 }
 
 /**
+ * The environment for an application's process. It must not think it is one of
+ * this run's workers, nor inherit settings that change what it prints.
+ */
+export function applicationEnvironment(added: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const {
+    JEST_WORKER_ID: _worker,
+    NO_COLOR: _noColor,
+    FORCE_COLOR: _forceColor,
+    EXPRESSOTS_LOG: _log,
+    ...env
+  } = process.env;
+  return { ...env, NODE_ENV: "test", ...added };
+}
+
+/**
  * Run an application to completion and collect what it wrote.
  *
  * The application starts from a file. `node -e` would not do: it defines
@@ -96,20 +111,11 @@ export function runApplication(run: ApplicationRun): ApplicationResult {
     for (const [name, content] of Object.entries(run.files)) {
       fs.writeFileSync(path.join(dir, name), content);
     }
-    // The inner process must not think it is one of this run's workers,
-    // and must not inherit settings that change what it prints.
-    const {
-      JEST_WORKER_ID: _worker,
-      NO_COLOR: _noColor,
-      FORCE_COLOR: _forceColor,
-      EXPRESSOTS_LOG: _log,
-      ...env
-    } = process.env;
     const child = spawnSync(process.execPath, run.command, {
       cwd: dir,
       encoding: "utf-8",
       timeout: 60_000,
-      env: { ...env, NODE_ENV: "test", ...run.env },
+      env: applicationEnvironment(run.env),
     });
     const readJson = (name: string): unknown => {
       const file = path.join(dir, name);
@@ -149,7 +155,7 @@ function pause(ms: number): void {
  * A folder that is still locked after 30 seconds is held by something
  * that should not be running, and that is reported as the failure it is.
  */
-function removeApplicationFolder(dir: string): void {
+export function removeApplicationFolder(dir: string): void {
   const started = Date.now();
   for (;;) {
     try {

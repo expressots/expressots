@@ -317,6 +317,9 @@ expect(server.port).toBeGreaterThan(0);
 
 ## Troubleshooting
 
+When a start fails, `bootstrap()` logs `Bootstrap failed: <reason>` and rejects with the error.
+An error about the environment (`EXP4008`) is only rejected, not logged: print what you catch.
+
 ### ❌ Port Already in Use
 
 **Error**: `EADDRINUSE: address already in use`
