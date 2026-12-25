@@ -27,7 +27,7 @@ const short = (commit) => commit.slice(0, 8);
 // ------------------------------------------------------------- smoke test
 /**
  * Point a project at the packed tarballs. The overrides reach the packages it
- * does not list (core depends on micro): right after the version bump their
+ * does not list (core depends on compat and micro): right after the version bump their
  * version is on no registry. npm refuses an override that differs from a
  * direct dependency, so both get the same `file:` address.
  */

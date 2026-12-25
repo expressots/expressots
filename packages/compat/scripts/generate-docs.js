@@ -133,7 +133,7 @@ function generateTypeDoc() {
   const readmePath = "README.md";
 
   const typedocConfig = {
-    name: "ExpressoTS Core API",
+    name: "ExpressoTS v4 API",
     entryPoints: entryPoints,
     entryPointStrategy: "expand",
     out: outDir,
