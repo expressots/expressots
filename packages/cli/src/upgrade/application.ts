@@ -56,7 +56,9 @@ export class ApplicationRewrite {
 		else this.class();
 		const start = reading.start!;
 		if (start.serving) {
-			if (!stays) this.alone(start.file, start.serving);
+			if (!stays) this.alone(start.file, start.serving, start.trustProxy);
+			else if (start.trustProxy)
+				this.toBoth(start.serving, start.trustProxy);
 		} else this.main(start);
 		if (stays) return;
 		this.sweep();
@@ -438,7 +440,7 @@ export class ApplicationRewrite {
 
 	// ── main.ts ────────────────────────────────────────────────────────
 
-	private main({ file, call, port, env }: Start): void {
+	private main({ file, call, port, env, trustProxy }: Start): void {
 		const { rewrite } = this;
 		const plan = rewrite.plan(call);
 		const { edits } = plan;
@@ -458,6 +460,7 @@ export class ApplicationRewrite {
 			const v4 = this.unused(file, "v4", "v4App", "v4Half");
 			const options = [
 				`port: ${text}`,
+				...(trustProxy ? [`trustProxy: ${trustProxy}`] : []),
 				`fallback: await ${v4}.getRequestListener()`,
 			];
 			const { unit } = edits;
@@ -485,20 +488,35 @@ export class ApplicationRewrite {
 		} else if (port) {
 			// The port keeps its place, so an error in it is still found there.
 			this.reuse(port, plan);
-			edits.replace(call.getStart(), port.getStart(), head, {
+			const [before, after] = this.around(
+				head,
+				port.getText(),
+				trustProxy && `trustProxy: ${trustProxy}`,
+				call.getStart() - above,
+				edits,
+			);
+			edits.replace(call.getStart(), port.getStart(), before, {
 				above,
 				from: call.getStart(),
 			});
-			edits.replace(port.end, call.end, " })", {
+			edits.replace(port.end, call.end, after, {
 				above,
 			});
-		} else
+		} else {
+			const [before, after] = this.around(
+				head,
+				DEFAULT_PORT,
+				trustProxy && `trustProxy: ${trustProxy}`,
+				call.getStart() - above,
+				edits,
+			);
 			edits.replace(
 				call.getStart(),
 				call.end,
-				`${head}${DEFAULT_PORT} })`,
+				`${before}${DEFAULT_PORT}${after}`,
 				{ above, from: call.getStart() },
 			);
+		}
 		if (!env) return;
 		const folder = dirname(file.fileName);
 		const name = ["env", "load-env"].find(
@@ -544,10 +562,45 @@ export class ApplicationRewrite {
 		);
 	}
 
+	/** What stands before and after the port in `serve()`, on as many lines as `trustProxy` needs. */
+	private around(
+		head: string,
+		port: string,
+		trustProxy: string | undefined,
+		/** What is before `serve(` on its line, as `void `. */
+		before: number,
+		{ newline, unit }: FileEdits,
+	): [string, string] {
+		if (!trustProxy) return [head, " })"];
+		const line = `${head}${port}, ${trustProxy} })`;
+		if (before + line.length < LINE_WIDTH)
+			return [head, `, ${trustProxy} })`];
+		return [
+			head.replace(/ port: $/, `${newline}${unit}port: `),
+			`,${newline}${unit}${trustProxy},${newline}})`,
+		];
+	}
+
+	/** An earlier run's `serve()` for both halves gets what v4 was told since, or before. */
+	private toBoth(
+		{ call, fallback }: NonNullable<Start["serving"]>,
+		value: string,
+	): void {
+		const plan = this.rewrite.plan(call);
+		const { edits } = plan;
+		const at = fallback.getStart();
+		const isAlone = edits.isBlank(edits.lineStart(at), at);
+		edits.insert(
+			at,
+			`trustProxy: ${value},${isAlone ? edits.newline + edits.indent(at) : " "}`,
+		);
+	}
+
 	/** `main.ts` of an earlier run, once v4 has no module left: `serve()` alone. */
 	private alone(
 		file: TS.SourceFile,
 		{ call, fallback }: NonNullable<Start["serving"]>,
+		value?: string,
 	): void {
 		const { p, rewrite } = this;
 		const { ts } = p;
@@ -562,10 +615,19 @@ export class ApplicationRewrite {
 		const index = properties.indexOf(fallback);
 		const next = properties[index + 1];
 		const before = properties[index - 1];
-		drop(
-			next || !before ? fallback.getStart() : before.end,
-			next ? next.getStart() : fallback.end,
-		);
+		// What v4 was told about proxies takes the place of the fallback.
+		const trustProxy = value && `trustProxy: ${value}`;
+		const dropFallback = (): void => {
+			if (!trustProxy)
+				return drop(
+					next || !before ? fallback.getStart() : before.end,
+					next ? next.getStart() : fallback.end,
+				);
+			const [start, end] = [fallback.getStart(), fallback.end];
+			plan.removed.push([start, end]);
+			edits.replace(start, end, trustProxy);
+		};
+		dropFallback();
 		// `const v4 = new App()`, if only the fallback used it.
 		let v4: TS.VariableStatement | undefined;
 		p.walk(file, (node) => {
@@ -622,10 +684,7 @@ export class ApplicationRewrite {
 				);
 				return;
 			}
-			drop(
-				next || !before ? fallback.getStart() : before.end,
-				next ? next.getStart() : fallback.end,
-			);
+			dropFallback();
 		}
 		drop(...this.lines(v4, edits));
 	}

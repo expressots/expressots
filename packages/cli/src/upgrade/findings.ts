@@ -38,6 +38,7 @@ export type Rule =
 	| "shutdown-signal"
 	| "string-html"
 	| "string-token"
+	| "trust-proxy"
 	| "type-error"
 	| "unknown-code"
 	| "unlisted-controller"
