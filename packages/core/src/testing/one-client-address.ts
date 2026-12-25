@@ -40,7 +40,7 @@ export function useOneClientAddress(server: unknown): void {
   const unify = ({ socket, headers }: IncomingMessage): void => {
     const address = socket?.remoteAddress;
     if (!address || !LOOPBACK.has(address)) return;
-    if (NAMES_ADDRESS.test(headers.host ?? "")) return;
+    if (NAMES_ADDRESS.test(headers?.host ?? "")) return;
 
     first ??= { address, family: socket.remoteFamily };
     if (address === first.address) return;

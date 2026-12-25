@@ -288,9 +288,10 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  * too, so a pool or a timer of the application does not keep the test process
  * open. 5.0 does so by default.
  *
- * Requests to `baseUrl` come from one client address, `::1` or `127.0.0.1`, so
- * a rate limit counts them together. To test with two clients, write
- * `127.0.0.1` and `[::1]` in the URL.
+ * Requests to `baseUrl` always come from the same client address within an
+ * application, so a rate limit counts them together. Which loopback address it
+ * is depends on the machine, so do not expect a certain one. To test with two
+ * clients, write `127.0.0.1` and `[::1]` in the URL.
  *
  * @example
  * ```typescript

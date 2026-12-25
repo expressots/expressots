@@ -206,6 +206,9 @@ describe("the client address of a v4 test application", () => {
     const server = app.app.getHttpServer() as http.Server;
     expect(server.listenerCount("request")).toBe(1);
     expect(server.listenerCount("upgrade")).toBe(0);
+    // Nor does it need more of a mock than the application does.
+    const mock = { socket: { remoteAddress: "::1" } };
+    expect(() => server.emit("checkContinue", mock)).not.toThrow();
   });
 
   it("is left alone when a client chose another one", async () => {
