@@ -451,8 +451,13 @@ export function hasRelease({ version, run, repo }) {
 async function metadata({ name, registry, fetch }) {
   const url = `${registry.replace(/\/$/, "")}/${encodeURIComponent(name)}`;
   const res = await fetch(url, {
-    // What a package manager asks for when it installs.
-    headers: { accept: "application/vnd.npm.install-v1+json" },
+    headers: {
+      // What a package manager asks for when it installs.
+      accept: "application/vnd.npm.install-v1+json",
+      // The script blocks while the tests run. The registry closes a kept
+      // connection meanwhile, and the next question would fail on it.
+      connection: "close",
+    },
     signal: AbortSignal.timeout(30_000),
   });
   if (res.status === 404) return undefined;

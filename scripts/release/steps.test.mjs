@@ -451,6 +451,15 @@ test("npm's tags: the newest over the packages, without a new one's candidate", 
   });
 });
 
+test("npm is asked over a connection that is not kept", async () => {
+  const headers = [];
+  await ask(async (url, options) => {
+    headers.push(options.headers.connection);
+    return Response.json({ "dist-tags": { latest: "1.0.0" } });
+  });
+  assert.deepEqual(headers, ["close", "close"]);
+});
+
 test("npm that cannot be asked stops the release", async () => {
   const fix = /npm config get registry[^]*pnpm release --yes$/;
   for (const [fetch, why] of [
