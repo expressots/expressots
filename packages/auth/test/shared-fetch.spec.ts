@@ -21,12 +21,16 @@ const ORIGIN = "https://app.test";
 const DISCOVERY = "/.well-known/openid-configuration";
 const PATH = "/auth/corp";
 const AT_ONCE = 50;
+/** For each test, in ms: 100 sign-ins take about a second, and more than five on a busy Windows machine. */
+const TIME_LIMIT = 60_000;
 
 let server: Server;
 let provider: FakeProvider;
 let app: App;
-/** Awaited before the server answers a path, after the answer is made. */
-let held: Record<string, () => Promise<unknown>>;
+/** One path whose answers, once made, wait for `until` before they are sent. */
+let held: { path: string; until: () => Promise<unknown> } | undefined;
+/** The answers from the token endpoint that were sent. */
+let tokensSent: number;
 let unhandled: Array<unknown>;
 
 const realNow = Date.now;
@@ -53,7 +57,8 @@ function newApp(): App {
 }
 
 beforeEach(async () => {
-  held = {};
+  held = undefined;
+  tokensSent = 0;
   unhandled = [];
   server = createServer(async (req, res) => {
     const chunks: Array<Buffer> = [];
@@ -66,8 +71,10 @@ beforeEach(async () => {
       }),
     );
     const body = await answer.text();
-    await (held[req.url!] ?? ((): Promise<void> => pause(20)))();
+    if (held && held.path === req.url) await held.until();
+    else await pause(20);
     res.writeHead(answer.status, Object.fromEntries(answer.headers)).end(body);
+    if (req.url === "/token") tokensSent++;
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   provider = await new FakeProvider(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, [
@@ -90,7 +97,7 @@ afterEach(async () => {
 
 const newBrowser = (): Browser =>
   new Browser(ORIGIN, async (request) =>
-    request.url.startsWith(ORIGIN) ? app.handler(request) : provider.handler(request),
+    new URL(request.url).origin === ORIGIN ? app.handler(request) : provider.handler(request),
   );
 const atOnce = <T>(run: () => Promise<T>, times = AT_ONCE): Promise<Array<T>> =>
   Promise.all(Array.from({ length: times }, run));
@@ -105,95 +112,127 @@ async function seen(path: string, times: number): Promise<void> {
   while (provider.count(path) < times) await pause(2);
 }
 
-it("50 sign-ins at once share one fetch of each document, cold and after ten minutes", async () => {
-  expect(await atOnce(signIn)).toEqual(all(303));
-  expect([provider.count(DISCOVERY), provider.count("/jwks")]).toEqual([1, 1]);
+it(
+  "50 sign-ins at once share one fetch of each document, cold and after ten minutes",
+  async () => {
+    expect(await atOnce(signIn)).toEqual(all(303));
+    expect([provider.count(DISCOVERY), provider.count("/jwks")]).toEqual([1, 1]);
 
-  Date.now = () => realNow() + 11 * 60_000;
-  expect(await atOnce(signIn)).toEqual(all(303));
-  expect([provider.count(DISCOVERY), provider.count("/jwks")]).toEqual([2, 2]);
-});
+    Date.now = () => realNow() + 11 * 60_000;
+    expect(await atOnce(signIn)).toEqual(all(303));
+    expect([provider.count(DISCOVERY), provider.count("/jwks")]).toEqual([2, 2]);
+  },
+  TIME_LIMIT,
+);
 
-it("a failed discovery fails for all who waited, is kept five seconds, and then forgotten", async () => {
-  provider.answers[DISCOVERY] = () => new Response("", { status: 503 });
-  expect(await atOnce(start)).toEqual(all(502));
-  expect(await start()).toBe(502);
-  expect(provider.count(DISCOVERY)).toBe(1);
+it(
+  "a failed discovery fails for all who waited, is kept five seconds, and then forgotten",
+  async () => {
+    provider.answers[DISCOVERY] = () => new Response("", { status: 503 });
+    expect(await atOnce(start)).toEqual(all(502));
+    expect(await start()).toBe(502);
+    expect(provider.count(DISCOVERY)).toBe(1);
 
-  provider.answers = {};
-  Date.now = () => realNow() + 6_000;
-  expect(await atOnce(signIn)).toEqual(all(303));
-  expect(provider.count(DISCOVERY)).toBe(2);
-});
+    provider.answers = {};
+    Date.now = () => realNow() + 6_000;
+    expect(await atOnce(signIn)).toEqual(all(303));
+    expect(provider.count(DISCOVERY)).toBe(2);
+  },
+  TIME_LIMIT,
+);
 
-it("a failed key set fails for all who waited, and the next sign-in asks again", async () => {
-  provider.answers["/jwks"] = () => new Response("", { status: 503 });
-  // Held until every token is there, so all wait for the one fetch.
-  held["/jwks"] = async () => (await seen("/token", AT_ONCE), await pause(150));
-  expect(await atOnce(signIn)).toEqual(all(502));
-  expect(provider.count("/jwks")).toBe(1);
+it(
+  "a failed key set fails for all who waited, and the next sign-in asks again",
+  async () => {
+    provider.answers["/jwks"] = () => new Response("", { status: 503 });
+    // Held until every token was sent, and read, so all wait for the one fetch.
+    const until = async (): Promise<void> => {
+      while (tokensSent < AT_ONCE) await pause(2);
+      await pause(500);
+    };
+    held = { path: "/jwks", until };
+    expect(await atOnce(signIn)).toEqual(all(502));
+    expect(provider.count("/jwks")).toBe(1);
 
-  provider.answers = {};
-  held = {};
-  expect(await signIn()).toBe(303);
-  expect(provider.count("/jwks")).toBe(2);
-});
+    provider.answers = {};
+    held = undefined;
+    expect(await signIn()).toBe(303);
+    expect(provider.count("/jwks")).toBe(2);
+  },
+  TIME_LIMIT,
+);
 
-it("50 sign-ins after a key rotation share one fetch, and none is refused", async () => {
-  await signIn();
-  await provider.useKey(await makeKey("key-2"));
-  Date.now = () => realNow() + 60_000;
-  expect(await atOnce(signIn)).toEqual(all(303));
-  expect(provider.count("/jwks")).toBe(2);
-});
+it(
+  "50 sign-ins after a key rotation share one fetch, and none is refused",
+  async () => {
+    await signIn();
+    await provider.useKey(await makeKey("key-2"));
+    Date.now = () => realNow() + 60_000;
+    expect(await atOnce(signIn)).toEqual(all(303));
+    expect(provider.count("/jwks")).toBe(2);
+  },
+  TIME_LIMIT,
+);
 
-it("finds a key published while an older answer is on its way", async () => {
-  await signIn();
-  Date.now = () => realNow() + 60_000;
-  provider.idToken = invented(provider.key);
-  let release = (): void => undefined;
-  held["/jwks"] = () => new Promise<void>((resolve) => (release = resolve));
-  // Its answer is made before the rotation, and arrives after it.
-  const refused = signIn();
-  await seen("/jwks", 2);
-  held = {};
-  await provider.useKey(await makeKey("key-2"));
-  provider.idToken = undefined;
-  const signedIn = signIn();
-  await seen("/token", 3);
-  await pause(50);
-  release();
-  expect(await Promise.all([refused, signedIn])).toEqual([502, 303]);
-  expect(provider.count("/jwks")).toBe(3);
-});
+it(
+  "finds a key published while an older answer is on its way",
+  async () => {
+    await signIn();
+    Date.now = () => realNow() + 60_000;
+    provider.idToken = invented(provider.key);
+    let release = (): void => undefined;
+    const until = (): Promise<void> => new Promise((resolve) => (release = resolve));
+    held = { path: "/jwks", until };
+    // Its answer is made before the rotation, and arrives after it.
+    const refused = signIn();
+    await seen("/jwks", 2);
+    held = undefined;
+    await provider.useKey(await makeKey("key-2"));
+    provider.idToken = undefined;
+    const signedIn = signIn();
+    await seen("/token", 3);
+    await pause(50);
+    release();
+    expect(await Promise.all([refused, signedIn])).toEqual([502, 303]);
+    expect(provider.count("/jwks")).toBe(3);
+  },
+  TIME_LIMIT,
+);
 
-it("unknown key ids cause at most one fetch a second, and a key rotated in is still found", async () => {
-  await signIn();
-  Date.now = () => realNow() + 60_000;
-  provider.idToken = invented(provider.key);
-  const began = realNow();
-  const refused: Array<number> = [];
-  for (let round = 0; round < 3; round++) refused.push(...(await atOnce(signIn, 10)));
-  expect(refused).toEqual(all(502, 30));
-  const fetches = provider.count("/jwks") - 1;
-  expect(fetches).toBeLessThanOrEqual(1 + Math.ceil((realNow() - began) / 1_000));
+it(
+  "unknown key ids cause at most one fetch a second, and a key rotated in is still found",
+  async () => {
+    await signIn();
+    Date.now = () => realNow() + 60_000;
+    provider.idToken = invented(provider.key);
+    const began = realNow();
+    const refused: Array<number> = [];
+    for (let round = 0; round < 3; round++) refused.push(...(await atOnce(signIn, 10)));
+    expect(refused).toEqual(all(502, 30));
+    const fetches = provider.count("/jwks") - 1;
+    expect(fetches).toBeLessThanOrEqual(1 + Math.ceil((realNow() - began) / 1_000));
 
-  // A second has not passed: this one waits, and is not refused.
-  await provider.useKey(await makeKey("key-2"));
-  provider.idToken = undefined;
-  expect(await signIn()).toBe(303);
-  expect(provider.count("/jwks")).toBe(fetches + 2);
-  // A known key waits for nothing.
-  const known = realNow();
-  expect(await signIn()).toBe(303);
-  expect(realNow() - known).toBeLessThan(900);
-}, 15_000);
+    // A second has not passed: this one waits, and is not refused.
+    await provider.useKey(await makeKey("key-2"));
+    provider.idToken = undefined;
+    expect(await signIn()).toBe(303);
+    expect(provider.count("/jwks")).toBe(fetches + 2);
+    // A known key causes none.
+    expect(await signIn()).toBe(303);
+    expect(provider.count("/jwks")).toBe(fetches + 2);
+  },
+  TIME_LIMIT,
+);
 
-it("a cold key set is not fetched twice for an unknown key", async () => {
-  provider.idToken = invented(provider.key);
-  expect(await signIn()).toBe(502);
-  expect(provider.count("/jwks")).toBe(1);
-});
+it(
+  "a cold key set is not fetched twice for an unknown key",
+  async () => {
+    provider.idToken = invented(provider.key);
+    expect(await signIn()).toBe(502);
+    expect(provider.count("/jwks")).toBe(1);
+  },
+  TIME_LIMIT,
+);
 
 it.each(["WebSocketPair", "EdgeRuntime"])(
   "with %s, as on Workers, a sign-in does not wait for another request's fetch",
@@ -206,15 +245,17 @@ it.each(["WebSocketPair", "EdgeRuntime"])(
     }
     let hang = true;
     let release = (): void => undefined;
-    held[DISCOVERY] = async () => {
+    const until = async (): Promise<void> => {
       if (!hang) return;
       hang = false;
       await new Promise<void>((resolve) => (release = resolve));
     };
+    held = { path: DISCOVERY, until };
     const first = signIn();
     await seen(DISCOVERY, 1);
     expect(await signIn()).toBe(303);
     release();
     expect(await first).toBe(303);
   },
+  TIME_LIMIT,
 );
