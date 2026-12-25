@@ -35,7 +35,8 @@
  * - After `postServerInitialization()` completes
  * - Before the port is open, with `await app.getRequestListener()` before `listen()`
  *
- * The start waits for it. One that still runs after 10 seconds is named in the log.
+ * The start waits for it. One that still runs after 10 seconds is named in the
+ * log, if something keeps the process running until then, as an open port does.
  *
  * **Important**: Use `@provideSingleton()` for providers implementing `IBootstrap`.
  * Singleton scope ensures the bootstrapped instance is the same one used throughout

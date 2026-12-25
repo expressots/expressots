@@ -36,8 +36,10 @@ await bootstrap(App); // App extends AppExpress
 - Start order: the port opens, then `postServerInitialization()`, then the providers'
   `bootstrap()`, so requests can arrive before a provider is ready. To be ready first,
   `await this.getRequestListener()` in an override of `listen()`, before `super.listen()`;
-  `getHttpServer()` then throws in `postServerInitialization()`, and Studio's agent does
-  not start.
+  `getHttpServer()` then throws in `postServerInitialization()`, Studio's agent does not
+  start, and under `createTestApp()` `isDevelopment()` is false. A `bootstrap()` that
+  never settles, with nothing else open, then ends the process without naming the
+  provider: with status 0 and no message, or 13 under a top-level `await`.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,

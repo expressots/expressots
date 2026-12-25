@@ -26,6 +26,25 @@ const describeThrown = (thrown: unknown): string =>
 /** How long a `bootstrap()` may run before the log names it, in milliseconds. */
 const SLOW_BOOTSTRAP = 10_000;
 
+/** Name each provider the start still waits for after 10 seconds, once. */
+function nameSlowBootstraps(
+  running: ReadonlySet<interfaces.Newable<IBootstrap>>,
+  logger: Logger,
+): ReturnType<typeof setTimeout> {
+  const timer = setTimeout(() => {
+    for (const Provider of running) {
+      logger.warn(
+        `The start waits for ${Provider.name}: its bootstrap() is still running after ${SLOW_BOOTSTRAP / 1000} seconds. ` +
+          "It has not failed, and the start goes on when it ends. If it never does, look in it for a connection or a promise without a timeout.",
+        "lifecycle-registry",
+      );
+    }
+  }, SLOW_BOOTSTRAP);
+  // It must not keep a process running that would end. Fake timers may have none.
+  timer.unref?.();
+  return timer;
+}
+
 /**
  * Registry for discovering and executing lifecycle hooks on providers.
  *
@@ -227,7 +246,7 @@ export class LifecycleRegistry {
 
             if (isPromise(result)) {
               running.add(Provider);
-              timer ??= this.nameSlowBootstraps(running);
+              timer ??= nameSlowBootstraps(running, this.logger);
               promises.push(
                 Promise.resolve(result).then(
                   () => void running.delete(Provider),
@@ -255,24 +274,6 @@ export class LifecycleRegistry {
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  /** Name each provider the start still waits for after 10 seconds, once. */
-  private nameSlowBootstraps(
-    running: ReadonlySet<interfaces.Newable<IBootstrap>>,
-  ): ReturnType<typeof setTimeout> {
-    const timer = setTimeout(() => {
-      for (const Provider of running) {
-        this.logger.warn(
-          `The start waits for ${Provider.name}: its bootstrap() is still running after ${SLOW_BOOTSTRAP / 1000} seconds. ` +
-            "It has not failed, and the start goes on when it ends. If it never does, look in it for a connection or a promise without a timeout.",
-          "lifecycle-registry",
-        );
-      }
-    }, SLOW_BOOTSTRAP);
-    // It must not keep a process running that would end. Fake timers may have none.
-    timer.unref?.();
-    return timer;
   }
 
   /**

@@ -56,7 +56,9 @@ void bootstrap(App); // starts on process.env.PORT or 3000
 
 ## Ready before the port opens
 
-The port is open before `postServerInitialization()` and the providers' `bootstrap()` run, so a request can arrive before a provider is ready. If yours must be ready first, start without a port in `App`:
+The port is open before `postServerInitialization()` and the providers' `bootstrap()` run, so a request can arrive before a provider is ready. A `bootstrap()` that still runs after 10 seconds is named in the log, once, and the start goes on waiting for it.
+
+If your providers must be ready first, start without a port in `App`:
 
 ```typescript
 async listen(...args: Parameters<AppExpress["listen"]>) {
@@ -65,9 +67,14 @@ async listen(...args: Parameters<AppExpress["listen"]>) {
 }
 ```
 
-Connections are then refused until every hook has ended. Two things differ: `getHttpServer()` throws in `postServerInitialization()`, so attach WebSockets after `listen()`, and the Studio agent does not start. The banner still comes when the port opens, and its startup time counts only that.
+Connections are then refused until every hook has ended. A `bootstrap()` that waits for a promise that never settles, with nothing else open, ends the process with status 0 and no message, because no port keeps it running (under a top-level `await`, Node warns and the status is 13).
 
-A `bootstrap()` that still runs after 10 seconds is named in the log, once. The start goes on waiting for it.
+What else differs from `listen()` alone:
+
+- `getHttpServer()` throws in `postServerInitialization()`, so attach WebSockets after `listen()`.
+- The Studio agent does not start.
+- With `NODE_ENV=test` and no `bootstrap(App)`, so under `createTestApp()` too, the environment is `test` and not `development`: `isDevelopment()` is false.
+- The banner comes when the port opens, as before, but its startup time counts only that.
 
 ## Behind a proxy
 
@@ -111,7 +118,7 @@ void main();
 
 ## Environment
 
-`bootstrap()` sets it. An application started with `listen()` alone takes it from `NODE_ENV`, or is in `development` when that is not set. In 4.x it is in `development` with `NODE_ENV=test` too; 5.0 will follow `test`.
+`bootstrap()` sets it. An application started with `listen()` alone takes it from `NODE_ENV`, or is in `development` when that is not set. In 4.x it is in `development` with `NODE_ENV=test` too; 5.0 will follow `test`, as `getRequestListener()` does already.
 
 ## Requirements
 

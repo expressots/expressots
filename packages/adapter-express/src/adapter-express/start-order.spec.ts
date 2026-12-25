@@ -4,6 +4,7 @@
 
 import "reflect-metadata";
 import { CreateModule, Logger, provideSingleton } from "@expressots/core";
+import { createTestApp } from "@expressots/core/testing";
 import { AppExpress } from "./application-express";
 import { controller, Get } from "./express-utils/decorators";
 
@@ -73,6 +74,27 @@ it("getRequestListener() before it has every provider ready when the port opens"
   const server = await (await app.listen(0)).getHttpServer();
   expect(server.listening).toBe(true);
   expect(seen).toEqual(["no server", "bootstrap", "ready", "open the port"]);
+});
+
+it("follows NODE_ENV=test with getRequestListener() first, and not with listen() alone", async () => {
+  connect = async () => undefined;
+  const development: Array<boolean> = [];
+  for (const Class of [App, ReadyFirst]) {
+    class Asked extends Class {
+      protected async configureServices(): Promise<void> {
+        development.push(await this.isDevelopment());
+      }
+    }
+    const { cleanup } = await createTestApp(Asked, { autoCleanup: false });
+    await cleanup();
+    // Without createTestApp() it is the same: Jest sets NODE_ENV=test.
+    app = new Asked();
+    await app.listen(0);
+    development.push(await app.isDevelopment());
+    await app.stop();
+  }
+  expect(process.env.NODE_ENV).toBe("test");
+  expect(development).toEqual([true, true, true, false, false, false]);
 });
 
 it.each(["listen", "getRequestListener"] as const)(
