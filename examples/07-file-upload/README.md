@@ -32,14 +32,14 @@ The endpoint takes one JPEG, PNG, GIF or WebP image of up to 5 MB and stores it 
 }
 ```
 
-Anything else answers 400 with the reason, and nothing is stored:
+Anything else answers 400 with a problem document, and nothing is stored:
 
-| Request      | Answer                                                                    |
-| ------------ | ------------------------------------------------------------------------- |
-| Over 5 MB    | `{"error":"File too large"}`                                              |
-| Another type | `{"error":"Send a JPEG, PNG, GIF or WebP image"}`                         |
-| Two files    | `{"error":"Too many files"}`                                              |
-| No file      | a problem document: ``"detail":"Send a file in the form field `avatar`"`` |
+| Request      | `detail`                                    |
+| ------------ | ------------------------------------------- |
+| Over 5 MB    | `File too large`                            |
+| Another type | `Send a JPEG, PNG, GIF or WebP image`       |
+| Two files    | `Too many files`                            |
+| No file      | ``Send a file in the form field `avatar` `` |
 
 The type is the one the request names, not one read from the file. Check the content before you serve a file or read it as an image.
 

@@ -120,20 +120,32 @@ See [`expressots generate`](https://doc.expresso-ts.com/docs/cli/generate) for e
 Tests use `@expressots/core`'s built-in testing module (no separate `@expressots/testing` package):
 
 ```ts
-import { createTestApp, setupExpressoTSMatchers } from "@expressots/core";
+import {
+    createTestApp,
+    setupExpressoTSMatchers,
+    TestAppResult,
+} from "@expressots/core/testing";
+import { App } from "../src/app";
 
 setupExpressoTSMatchers();
 
-const testApp = await createTestApp(App, { env: { NODE_ENV: "test" } });
+let testApp: TestAppResult;
 
-await testApp.request
-    .get("/api/health")
-    .expectStatus(200)
-    .expectBodyContains({ status: "ok" })
-    .execute();
+beforeAll(async () => {
+    testApp = await createTestApp(App, { autoCleanup: false, shutdown: true });
+});
 
-await testApp.cleanup();
+afterAll(() => testApp.cleanup());
+
+it("is healthy", () =>
+    testApp.request
+        .get("/api/health")
+        .expectStatus(200)
+        .expectBodyPath("status", "ok")
+        .execute());
 ```
+
+With `shutdown: true`, `cleanup()` stops the application as a signal does: it also runs your providers' `shutdown()` and `serverShutdown()`. A pool or timer they close does not keep Jest open, so `forceExit` is not needed.
 
 See [Testing](https://doc.expresso-ts.com/docs/features/testing) for `mockProvider`, `loadTest`, `createTestDatabase`, `snapshotRequest`, and matchers.
 
