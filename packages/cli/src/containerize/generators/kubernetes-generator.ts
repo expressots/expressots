@@ -2,6 +2,7 @@ import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import { findHealthCheck, kubernetesProbe } from "../analyzers/health-check";
 import { getPresetConfig } from "../presets/preset-registry";
 import { deployedDockerfile } from "./dockerfile-generator";
+import { imageUserOf, securityContexts } from "./security-context";
 import { printSection } from "../../utils/cli-ui";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
@@ -48,7 +49,13 @@ function generateDeployment(
 	const port = analysis?.port || 3000;
 	const memory = analysis?.estimatedMemory || "256Mi";
 	const cpu = analysis?.estimatedCpu || "250m";
-	const { locked } = getPresetConfig(options.preset);
+	const { locked, security } = getPresetConfig(options.preset);
+	const dockerfile = deployedDockerfile(options.environment);
+	const context = securityContexts(
+		imageUserOf(dockerfile, security?.enabled ? "app" : "root"),
+		dockerfile,
+		{ indent: "      ", list: "        " },
+	);
 	const probe = kubernetesProbe(
 		analysis?.healthCheck ?? findHealthCheck(),
 		port,
@@ -83,7 +90,7 @@ spec:
       volumes:
       - name: tmp
         emptyDir: {}`
-			: ""
+			: context.pod
 	}
       containers:
       - name: app
@@ -102,7 +109,7 @@ spec:
         volumeMounts:
         - name: tmp
           mountPath: /tmp`
-					: ""
+					: context.container
 			}
         env:
         - name: NODE_ENV
