@@ -256,13 +256,17 @@ function headersOf(request: Request): Record<string, string> {
   return out;
 }
 
-/** The `Cookie` header as an object: the first value of a name wins. */
+/**
+ * The `Cookie` header as an object: the first value of a name wins. RFC 6265
+ * puts "; " between two cookies, so only that goes, and a name stays as sent:
+ * `trim()` would take off any Unicode space, which is part of the name.
+ */
 function cookiesOf(header: string | null): Record<string, string> {
   const out = Object.create(null) as Record<string, string>;
-  for (const pair of header?.split(";") ?? []) {
+  for (const pair of header?.split(/; */) ?? []) {
     const eq = pair.indexOf("=");
-    const name = pair.slice(0, eq).trim();
-    if (eq < 0 || !name || name in out) continue;
+    const name = pair.slice(0, eq);
+    if (eq < 1 || name in out) continue;
     let value = pair
       .slice(eq + 1)
       .trim()
