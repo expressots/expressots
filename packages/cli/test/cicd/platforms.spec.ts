@@ -1,9 +1,10 @@
 /**
  * The three promises of every pipeline, for a project of `expressots new` with
- * npm and with pnpm: Node 24, a scan of the image that the run pushed, and a
+ * npm and with pnpm, and what each job calls with every package manager: Node 24, a scan of the image that the run pushed, and a
  * deployment of that same image.
  */
 
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -52,7 +53,8 @@ const FILES = {
 };
 type Platform = keyof typeof FILES;
 type Command = "cicd" | "containerize";
-type PackageManager = "npm" | "pnpm" | "bun";
+/** `yarn` is Yarn Classic, `berry` is Yarn 2 and later. */
+type PackageManager = "npm" | "pnpm" | "bun" | "yarn" | "berry";
 const PLATFORMS = Object.keys(FILES) as Array<Platform>;
 const CASES = (["cicd", "containerize"] as const).flatMap((command) =>
 	PLATFORMS.flatMap((platform) =>
@@ -75,11 +77,13 @@ function starter(manager: PackageManager, engines?: string): void {
 		npm: ["package-lock.json", "{}"],
 		pnpm: ["pnpm-lock.yaml", "lockfileVersion: '9.0'\n"],
 		bun: ["bun.lock", "{}"],
+		yarn: ["yarn.lock", ""],
+		berry: ["yarn.lock", ""],
 	}[manager];
 	fs.writeFileSync(lockfile, text);
-	if (engines === undefined) return;
 	const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
-	manifest.engines = { node: engines };
+	if (manager === "berry") manifest.packageManager = "yarn@4.9.2";
+	if (engines !== undefined) manifest.engines = { node: engines };
 	fs.writeFileSync("package.json", JSON.stringify(manifest));
 }
 
@@ -311,13 +315,63 @@ const CALLS: Record<PackageManager, RegExp> = {
 	npm: /(?<![\w./-])(npm|npx) (?!install -g)[a-z-]/,
 	pnpm: /(?<![\w./-])(pnpm|pnpx) [a-z-]|^pnpm$/m,
 	bun: /(?<![\w./-])(bun|bunx) [a-z-]/,
+	yarn: /(?<![\w./-])yarn [a-z-]|^yarn$/m,
+	berry: /(?<![\w./-])yarn [a-z-]|^yarn$/m,
 };
 /** What brings it. npm comes with Node.js, and so with the image. */
 const SETUP: Record<PackageManager, RegExp> = {
 	npm: /^image: node:/m,
 	pnpm: /npm install -g pnpm@\d+\.\d+\.\d+ |pnpm\/action-setup@/,
 	bun: /npm install -g bun |oven-sh\/setup-bun@/,
+	yarn: /command -v yarn \|\| npm install -g yarn &&/,
+	berry: /command -v corepack \|\| (sudo )?npm install -g --force corepack && (sudo )?corepack enable/,
 };
+/** Where the machine has it: npm on the hosts, Yarn Classic on two of them. */
+const HAS: Partial<Record<PackageManager, (platform: Platform) => boolean>> = {
+	npm: (platform) => !["gitlab", "bitbucket"].includes(platform),
+	yarn: (platform) => ["github", "circleci"].includes(platform),
+};
+/** What stops, or does nothing, with this package manager. */
+const FOREIGN: Partial<Record<PackageManager, RegExp>> = {
+	yarn: /yarn npm |--audit-level|--severity (moderate|high)|--immutable|corepack/,
+	berry: /yarn audit|--audit-level|--frozen-lockfile|node\/install-packages/,
+};
+
+/** That no job calls a package manager before it has it, or in foreign words. */
+function expectSetUp(
+	manager: PackageManager,
+	platform: Platform,
+	file: string,
+): Array<[string, string]> {
+	const all = Object.entries(everyJob(platform, file));
+
+	const wrong = all.flatMap(([name, text]) =>
+		(
+			[
+				"npm",
+				"pnpm",
+				"bun",
+				manager === "berry" ? "berry" : "yarn",
+			] as const
+		)
+			.filter((one) => {
+				const call = text.search(CALLS[one]);
+				if (call < 0 || HAS[one]?.(platform)) return false;
+				const setup = text.search(SETUP[one]);
+				return setup < 0 || setup > call;
+			})
+			.map((one) => `${name}: ${one}`),
+	);
+	expect(wrong).toEqual([]);
+	expect(all.some(([, text]) => CALLS[manager].test(text))).toBe(true);
+	const foreign = FOREIGN[manager];
+	if (foreign) expect(file).not.toMatch(foreign);
+
+	// The user of CircleCI's image may not write the global packages.
+	if (platform === "circleci")
+		expect(file).not.toMatch(/(?<!sudo )(npm install -g|corepack enable)/);
+	return all;
+}
 
 describe.each(
 	(["cicd", "containerize"] as const).flatMap((command) =>
@@ -328,7 +382,7 @@ describe.each(
 		),
 	),
 )("%s, %s, %s", (command, platform, strategy) => {
-	it.each(["npm", "pnpm", "bun"] as const)(
+	it.each(["npm", "pnpm", "bun", "yarn", "berry"] as const)(
 		"each job sets up %s before it calls it",
 		async (manager) => {
 			starter(manager);
@@ -337,29 +391,33 @@ describe.each(
 				ciStrategy: strategy,
 				includeE2E: true,
 			});
-			const all = Object.entries(everyJob(platform, file));
+			expectSetUp(manager, platform, file);
+		},
+	);
+});
 
-			const wrong = all.flatMap(([name, text]) =>
-				(["npm", "pnpm", "bun"] as const)
-					.filter((one) => {
-						const call = text.search(CALLS[one]);
-						if (call < 0) return false;
-						// The hosts and CircleCI's image bring npm.
-						if (one === "npm" && !text.startsWith("image: "))
-							return false;
-						const setup = text.search(SETUP[one]);
-						return setup < 0 || setup > call;
-					})
-					.map((one) => `${name}: ${one}`),
+describe.each(["yarn", "berry"] as const)("%s, with test:e2e", (manager) => {
+	it.each([
+		...PLATFORMS.map((platform) => ["cicd", platform] as const),
+		// The other pipelines of `containerize` have no such job.
+		["containerize", "github"] as const,
+	])(
+		"%s, %s: the e2e job sets it up, and runs it",
+		async (command, platform) => {
+			starter(manager);
+			const manifest = JSON.parse(
+				fs.readFileSync("package.json", "utf8"),
 			);
-			expect(wrong).toEqual([]);
-			expect(all.some(([, text]) => CALLS[manager].test(text))).toBe(
-				true,
-			);
+			manifest.scripts["test:e2e"] = "node e2e.js";
+			fs.writeFileSync("package.json", JSON.stringify(manifest));
+			const file = await generate(command, platform, {
+				includeE2E: true,
+			});
 
-			// The user of CircleCI's image may not write the global packages.
-			if (platform === "circleci")
-				expect(file).not.toMatch(/(?<!sudo )npm install -g/);
+			const e2e = expectSetUp(manager, platform, file).filter(
+				([, text]) => /(?<![\w./-])yarn test:e2e$/m.test(text),
+			);
+			expect(e2e).toHaveLength(1);
 		},
 	);
 });
@@ -441,23 +499,114 @@ it.each(["standard", "minimal", "secure", "fast-startup", "multi-arch", "dev"])(
 	},
 );
 
-it("Yarn: Node 26 has none, and Yarn Classic knows no `yarn npm audit`", async () => {
-	starter("npm");
-	fs.rmSync("package-lock.json");
-	fs.writeFileSync("yarn.lock", "");
-	const strategy = "security-focused";
+it("Yarn Classic: audits by level, and the image has it on Node 26", async () => {
+	starter("yarn");
 	const setup = "command -v yarn || npm install -g yarn";
-	const classic = await generate("cicd", "gitlab", { strategy });
-	expect(classic).toContain(`- ${setup} && yarn install --frozen-lockfile`);
-	expect(classic).toContain(`- ${setup} && yarn audit --level high`);
-	await generate("containerize", "gitlab");
-	expect(fs.readFileSync("Dockerfile", "utf8")).toContain(`RUN ${setup}\n`);
-
-	fs.writeFileSync(".yarnrc.yml", "");
-	const berry = await generate("cicd", "gitlab", { strategy });
-	expect(berry).toContain("yarn npm audit --severity high");
-	await generate("containerize", "gitlab");
-	expect(fs.readFileSync("Dockerfile", "utf8")).toContain(
-		"RUN command -v corepack || npm install -g corepack && corepack enable\n",
+	const strategy = "security-focused";
+	const cicd = await generate("cicd", "gitlab", { strategy });
+	expect(cicd).toContain(`- ${setup} && yarn install --frozen-lockfile`);
+	expect(cicd).toContain(`- ${setup} && yarn audit --level high`);
+	expect(await generate("containerize", "gitlab")).toContain(
+		"- yarn audit --level moderate",
 	);
+	expect(fs.readFileSync("Dockerfile", "utf8")).toContain(`RUN ${setup}\n`);
+});
+
+describe("Yarn Berry", () => {
+	const COREPACK =
+		"command -v corepack || npm install -g --force corepack && corepack enable";
+
+	it("audits with `yarn npm audit`, and the image sets it up as the pipeline", async () => {
+		starter("berry");
+		const cicd = await generate("cicd", "gitlab", {
+			strategy: "security-focused",
+		});
+		expect(cicd).toContain(`- ${COREPACK} && yarn install --immutable`);
+		expect(cicd).toContain(
+			`- ${COREPACK} && yarn npm audit --all --recursive --severity high`,
+		);
+		expect(await generate("containerize", "gitlab")).toContain(
+			"- yarn npm audit --all --recursive --severity moderate",
+		);
+		const image = fs.readFileSync("Dockerfile", "utf8");
+		expect(image).toContain(`RUN ${COREPACK}\n`);
+		// Neither has to be in the repository, and COPY stops without one.
+		expect(image).toContain(
+			"COPY .yarnrc.ym[l] ./\nCOPY .yar[n]/ ./.yarn/",
+		);
+	});
+
+	it.each(
+		(["cicd", "containerize"] as const).flatMap((command) =>
+			PLATFORMS.map((platform) => [command, platform] as const),
+		),
+	)(
+		"%s, %s: a Yarn in the repository starts without Corepack",
+		async (command, platform) => {
+			starter("yarn");
+			fs.writeFileSync(
+				".yarnrc.yml",
+				"yarnPath: .yarn/releases/yarn-4.9.2.cjs\n",
+			);
+			const file = await generate(command, platform);
+			expect(file).toContain("yarn install --immutable");
+			expect(file).not.toContain("corepack");
+		},
+	);
+});
+
+describe("CircleCI: the deployment to Kubernetes", () => {
+	const steps = async (): Promise<Array<any>> => {
+		starter("npm");
+		return load(await generate("cicd", "circleci")).jobs.deploy.steps;
+	};
+	const run = (command: string, KUBE_CONFIG: string) =>
+		spawnSync("sh", ["-ec", command], {
+			env: { PATH: process.env.PATH, HOME: root, KUBE_CONFIG },
+			encoding: "utf8",
+		});
+
+	/** The job runs in Linux; Windows has no `sh` of its own. */
+	const inShell = process.platform === "win32" ? it.skip : it;
+
+	it("gives kubectl the cluster of KUBE_CONFIG", async () => {
+		const all = await steps();
+		const configure = all.findIndex(
+			(step) => step.run?.name === "Configure kubectl",
+		);
+		const first = all.findIndex((step) =>
+			/^\s*kubectl /m.test(step.run?.command),
+		);
+		expect(configure).toBeGreaterThan(-1);
+		expect(first).toBeGreaterThan(configure);
+		expect(fs.readFileSync(FILES.circleci, "utf8")).toMatch(
+			/# KUBE_CONFIG, .*kubeconfig\n\s+# in base64\n/,
+		);
+	});
+
+	inShell("writes the kubeconfig, and prints nothing", async () => {
+		const configure = (await steps()).find(
+			(step) => step.run?.name === "Configure kubectl",
+		);
+		const kubeconfig = "apiVersion: v1\nkind: Config\n";
+		const { status, stdout, stderr } = run(
+			configure.run.command,
+			Buffer.from(kubeconfig).toString("base64"),
+		);
+		expect([status, stdout, stderr]).toEqual([0, "", ""]);
+		const written = path.join(root, ".kube/config");
+		expect(fs.readFileSync(written, "utf8")).toBe(kubeconfig);
+		expect(fs.statSync(written).mode & 0o077).toBe(0);
+	});
+
+	inShell("stops without KUBE_CONFIG, and says where to add it", async () => {
+		const configure = (await steps()).find(
+			(step) => step.run?.name === "Configure kubectl",
+		);
+		const { status, stdout } = run(configure.run.command, "");
+		expect(status).toBe(1);
+		expect(stdout).toBe(
+			"KUBE_CONFIG is not set. Add it to the environment variables of the project.\n",
+		);
+	});
 });

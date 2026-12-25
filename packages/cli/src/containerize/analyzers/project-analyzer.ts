@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { globSync } from "glob";
 import Compiler from "../../utils/compiler";
+import { isYarnBerry } from "../../utils/package-manager-commands";
 import {
 	analyzeBootstrapConfig,
 	type BootstrapConfig,
@@ -25,7 +26,7 @@ export interface ProjectAnalysis {
 	port: number;
 	hasLocalDependencies: boolean;
 	localDependencyPaths: string[];
-	/** True when Yarn Berry (v2+) is detected via `.yarnrc.yml` */
+	/** True when Yarn Berry (v2+) is detected, by package.json or `.yarnrc.yml` */
 	yarnBerry: boolean;
 	/** True when a `pnpm-workspace.yaml` file is present */
 	hasPnpmWorkspace: boolean;
@@ -69,9 +70,7 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
 
 	// Detect package manager and related toolchain metadata
 	const packageManager = detectPackageManager(cwd);
-	const yarnBerry =
-		packageManager === "yarn" &&
-		fs.existsSync(path.join(cwd, ".yarnrc.yml"));
+	const yarnBerry = packageManager === "yarn" && isYarnBerry(cwd);
 	const hasPnpmWorkspace = fs.existsSync(
 		path.join(cwd, "pnpm-workspace.yaml"),
 	);

@@ -168,7 +168,6 @@ export const frameworkErrorCodes = {
     title: "Option is not valid",
     summary:
       "A function or a route was given an option it does not have, or a value it cannot use. The message names both. It stops the start, or answers 500 when it happens during a request.",
-    preview: true,
   },
   EXP4007: {
     title: "Not possible on a v5 test application",
@@ -231,6 +230,11 @@ export const frameworkErrorCodes = {
     summary:
       "authenticate() returned an error, or an object that has no details, so it does not say who is calling, and the request is refused with a 500. Throw the error, do not return it.",
     preview: true,
+  },
+  EXP4017: {
+    title: "Interceptor does not run as written",
+    summary:
+      "A setting of an interceptor has no effect: defaultTimeout of setupInterceptorsForExpress(), the priority in @Interceptor(), or what the constructor of a class outside the container asks for. Or none runs: creating what runs them failed.",
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 

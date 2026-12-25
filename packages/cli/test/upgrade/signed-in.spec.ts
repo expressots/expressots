@@ -6,6 +6,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Finding } from "../../src/upgrade/findings";
+import { formatReport } from "../../src/upgrade/report";
+import { upgrade } from "../../src/upgrade/upgrade";
 import { appWith, project, removeProjects, run } from "./project";
 import { answers, build, cli, committed, git } from "./running";
 
@@ -511,4 +513,107 @@ export const HomeModule = CreateModule([Home]);
 			"Home.b reads `isAuthenticated` of the principal",
 		),
 	]);
+});
+
+// ── The `auth-provider` finding ───────────────────────────────────────
+
+const NO_CALLER =
+	"authenticate() returns undefined for every caller whom isAuthenticated() answered no for.";
+
+/** Two modules with a route each, behind v4's provider. */
+function guardedTwice({
+	getUser = SURE,
+	authenticator = true,
+	guards = "@RequireAuthentication()",
+	configure = APP.configure,
+} = {}): string {
+	const module = (name: string) => `${HEAD}
+@controller("/${name}") export class ${name} { @Get("/") ${guards} a() { return { a: 1 }; } }
+export const ${name}Module = CreateModule([${name}]);
+`;
+	return project({
+		"src/callers.ts": `import { provide } from "@expressots/core";
+@provide(Callers) export class Callers { async getUser(req: any): Promise<any> { ${getUser} } }
+`,
+		...(authenticator
+			? { "src/header.authenticator.ts": AUTHENTICATOR }
+			: {}),
+		"src/one.ts": module("One"),
+		"src/two.ts": module("Two"),
+		"src/app.ts": appWith("[OneModule, TwoModule]", {
+			before: `import { Callers } from "./callers";\nimport { OneModule } from "./one";\nimport { TwoModule } from "./two";`,
+			configure,
+		}),
+	});
+}
+
+/** What is said of the callers whom v4's `isAuthenticated()` refused. */
+const refused = (given: Parameters<typeof guardedTwice>[0] = {}) =>
+	run(guardedTwice(given)).findings.filter(({ message, fix }) =>
+		`${message} ${fix}`.includes(NO_CALLER),
+	);
+
+it("says once whom authenticate() returns undefined for, where there is no Authenticator", () => {
+	const root = guardedTwice({ authenticator: false });
+	for (const { level, rule, file, fix } of refused({ authenticator: false }))
+		expect([level, rule, file, fix]).toEqual([
+			"blocked",
+			"auth-provider",
+			"src/callers.ts",
+			expect.stringContaining(
+				`or undefined for an anonymous caller. ${NO_CALLER} upgrade finds it`,
+			),
+		]);
+	// Both modules wait for it, and the report says so in one place.
+	const text = formatReport(
+		upgrade({ cwd: root, modules: [], without: [] }),
+	).join("\n");
+	expect(text.split(NO_CALLER)).toHaveLength(2);
+});
+
+it("says it once, as changed, where there is an Authenticator", () => {
+	expect(refused()).toEqual([
+		expect.objectContaining({
+			level: "changed",
+			rule: "auth-provider",
+			file: "src/header.authenticator.ts",
+			message:
+				"v4 refused whom isAuthenticated() refused. v5 lets in every caller HeaderAuthenticator returns.",
+			fix: NO_CALLER,
+		}),
+	]);
+});
+
+it.each<[string, Parameters<typeof guardedTwice>[0]]>([
+	["no route asks for a caller", { guards: "" }],
+	["the project has no v4 auth provider", { configure: "" }],
+	["isAuthenticated() was not found", { getUser: "return req.user;" }],
+	[
+		"isAuthenticated() asks more, which has its own finding",
+		{
+			getUser: `return { details: { id: req.id }, isAuthenticated: async () => Boolean(req.id) && !req.isLocked, ${PRINCIPAL} };`,
+		},
+	],
+])("does not say it where %s", (_name, given) => {
+	expect(refused(given)).toEqual([]);
+	expect(refused({ ...given, authenticator: false })).toEqual([]);
+});
+
+it("does not say it again once the guarded routes are written", () => {
+	const root = committed({
+		"src/callers.ts": callers("user", 'id !== ""'),
+		"src/header.authenticator.ts": AUTHENTICATOR,
+		"src/app.ts": app,
+		"src/home.ts": `${HEAD}@controller("/home") export class Home { @Get("/") @RequireAuthentication() a() { return { a: 1 }; } }
+export const HomeModule = CreateModule([Home]);
+`,
+	});
+	const said = (...options: Array<string>) =>
+		cli(root, ...options).json.findings.filter(
+			({ fix }) => fix === NO_CALLER,
+		).length;
+	expect(said("--write")).toBe(1);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "v5");
+	expect(said()).toBe(0);
 });

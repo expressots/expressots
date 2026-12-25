@@ -77,9 +77,9 @@ application to find those.
 warnings that have a code, such as `EXP3001` for `@validatedBody()` without a
 schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
-and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4014`, about
-what a v4 application runs without or shares, are always listed. In a v4 project
-this needs `@expressots/core` 4.6 or later.
+and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4014` and
+`EXP4017`, about what a v4 application runs without or shares, are always listed.
+In a v4 project this needs `@expressots/core` 4.6 or later.
 
 ### Checking a v5 preview project
 
@@ -103,7 +103,9 @@ After `expressots upgrade --write` has moved some modules, v4's application answ
 behind v5's. `expressots check` then checks both halves in one run: v5's from
 `src/app.ts`, and v4's from `src/main.ts`, which stops where it calls
 `getRequestListener()`, before a port opens. A `main.ts` without that call is not
-run, and `check` says that the v4 half is not covered.
+run, and `check` says that the v4 half is not covered. One that has the call and does
+not get to it in the check run, since it stands under a condition, fails the v4 half:
+call `getRequestListener()` in every run.
 
 The exit code is 1 if either half fails, and the message says which one. With
 `--json`, `ok` is both, the counts are v5's, `v4` has v4's own (`ok`, `controllers`,
@@ -236,6 +238,11 @@ pipeline. After a change of its scripts, run the command again with `--force`.
   when there is none, or when `.gitignore` lists it.
 - A project with pnpm gets the version that `packageManager` in `package.json` names, or
   one that reads its lockfile.
+- A project with Yarn 2 or later names it in `packageManager`, for Corepack, or has it in
+  the repository, as `yarnPath` in `.yarnrc.yml`. The image needs
+  `nodeLinker: node-modules` in that file.
+- CircleCI deploys to Kubernetes with `KUBE_CONFIG`, an environment variable of the
+  project: the kubeconfig in base64.
 - On every platform, a critical weakness in the image that the run pushed stops the
   pipeline before a deployment, when a newer version fixes it. The others are listed.
 - The deployment takes the image that the run pushed. Railway, Fly.io, Render and Amazon
@@ -439,7 +446,25 @@ What the code becomes:
   asks only whether there is a caller. A question you move into `getUser()` belongs in
   `authenticate()` too, as does the look at the id: `upgrade` cannot check that. A guard
   that reads the caller and does not ask refuses an anonymous one first, with 401. An
-  interceptor class moves if it returns what `next.handle()` gives.
+  interceptor class moves if it calls `next.handle()` once and returns what it gives.
+  v5 gives it the handler's errors, which v4 never did, so a `catch` around the call
+  must end in `throw error`; it is named, since its code now runs for those too.
+- Interceptors keep v4's order. v4 counts `@Interceptor({ priority })` only where the
+  project calls `setupInterceptorsForExpress()`, and a `priority` field always. Where the
+  code does not say whether the call runs, and the order depends on it,
+  `express-interceptor` blocks and gives both orders.
+- v4 ran interceptors before the guards, v5 runs them after. On a route with both, an
+  interceptor no longer sees the callers a guard refuses, which `express-interceptor`
+  names. To log or count those too, do it in a `middleware` of the route or of
+  `createApp()`: v5 runs it before the guards.
+- Guards keep v4's order on a route. `unknown-code` blocks where that order depends on
+  a `priority` the code does not tell: the class or its base sets it in code, has a
+  decorator on the field, or gives `this` to other code in its constructor.
+- v5 runs the controller's guards before the route's. `guard-status` names each guard of
+  a route, `@RequireRoles()` too, that v4 ran before one of the controller. To keep that
+  order, move the controller's guard to **every** route of it: a route without it is open.
+- A file may have several imports or statements on one line. Where two changes meet on
+  it, `unknown-code` names the file: run your formatter on it, then `upgrade` again.
 - An application with an authenticator denies by default, with
   `guards: [requireAuth()]`, and each route v4 left open says `public: true`.
 - `package.json` gets `@expressots/micro` and loses the Express packages nothing
@@ -522,7 +547,9 @@ More that v5 would do without a word is named:
 - `auth-provider` quotes an `isAuthenticated()` that asks more than who the caller is,
   and an `isInRole()` that is more than a look in the list of roles. v5 calls neither:
   whom your `Authenticator` returns is signed in, with the roles it returns. For a
-  suspended caller return `undefined`; no roles would still sign them in.
+  suspended caller return `undefined`; no roles would still sign them in. Where
+  `isAuthenticated()` only looks at who the caller is, it reminds you once that
+  `authenticate()` returns `undefined` for every caller it answered no for.
 - `auth-provider` also names a `getUser()` that throws or answers itself, with the open
   routes: v4 refused that caller there too, and v5 asks nobody on a route with
   `public: true`. What must be refused on such a route goes in its own

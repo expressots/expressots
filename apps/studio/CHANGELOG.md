@@ -1,5 +1,43 @@
 # @expressots/studio
 
+## 4.6.1
+
+### Patch Changes
+
+- Release v4.6.1
+- 4b2e983: A second application on the same machine says in one line that the Studio agent's port is taken, probably by another application's agent, and that `EXPRESSOTS_STUDIO_PORT` gives this one another port. It runs on without Studio, and its requests are not recorded or traced. The tries before that, for a restart by `tsx watch`, are made without a message. `expressots-studio start --standalone` names its option, `--agent-port`.
+- 6fa38b0: Studio says why a body is not recorded, in the place of the body: it is binary, compressed, larger than 1 MiB or a stream, or the application did not parse it or read it as raw bytes. A replay of such a request is refused with that reason, and "Copy as cURL", "Copy as fetch()" and the snapshot name it. The comparison of a replay shows the reason too, and does not count that body as a difference. Exchanges of an earlier version stay as they are.
+
+  A request or response over 1 MiB whose body nobody reads to its end is recorded with its answer.
+
+- a22edce: Studio shows the trace of a request as soon as it arrives, about a second after the response, also in an open detail view. Before, it appeared only when the list was fetched again. While the trace is on its way the detail view says so, and after five seconds it says that none has arrived and why.
+- 6fa38b0: "Copy as OpenAPI" names the content type that was recorded, for the request and for the response, such as `application/x-www-form-urlencoded` or `application/problem+json`. A body recorded without a type is named JSON.
+- a22edce: The values of query parameters such as `token` are blanked like those of bodies: `GET /reset?token=abc` is recorded and shown as `/reset?token=[REDACTED]`.
+
+  - The names are those of bodies, plus `sig`, `signature` and similar. `code`, `state` and `key` are blanked only when the value looks generated (16 characters or more, with a digit), so `?code=DE` stays readable. Names and empty values stay.
+  - It applies to the recorded address and query, and to addresses in headers (`Referer`, `Location`), in strings of a body (the `instance` of an error) and in captured log lines. `EXPRESSOTS_STUDIO_REDACT=false` turns it off.
+  - A replay leaves a blanked parameter out, as it does with headers.
+  - What an earlier version has recorded, traces included, is cleaned when the agent starts.
+  - "Copy as cURL" adds `--globoff` when the address has brackets, so `ids[]=1` and a blanked value work. An exported snapshot names the agent's address without its query.
+
+- 6113f4f: A replay sends the request that was recorded. A form is sent as a form and text as that text, where both went out as JSON. `0`, `false`, `""`, `null` and a body with `GET` are sent too, and a request that came packed or in pieces can be replayed. The replay goes to the port the application listens on, with the recorded `Host`, so it also works behind a mapped port. It does not follow redirects and gives up after 30 seconds. A `multipart/form-data` request is refused with the reason, because its files are not recorded. "Copy as cURL" and "Copy as fetch()" write the body by the same rules. JSON that no parser read has its credentials blanked like parsed JSON.
+- Updated dependencies
+- Updated dependencies [4b2e983]
+- Updated dependencies [6fa38b0]
+- Updated dependencies [4b2e983]
+- Updated dependencies [6fa38b0]
+- Updated dependencies [4b2e983]
+- Updated dependencies [6fa38b0]
+- Updated dependencies [6113f4f]
+- Updated dependencies [a22edce]
+- Updated dependencies [4b2e983]
+- Updated dependencies [6fa38b0]
+- Updated dependencies [6113f4f]
+- Updated dependencies [6fa38b0]
+- Updated dependencies [60cebea]
+- Updated dependencies [6fa38b0]
+  - @expressots/studio-agent@4.6.1
+
 ## 4.6.0
 
 ### Minor Changes

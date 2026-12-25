@@ -17,7 +17,7 @@
  * @difficulty beginner
  *
  * @summary Quick Start
- * Implement this interface to run initialization code after the application is fully ready.
+ * Implement this interface to run what a provider needs at the start, such as opening a connection.
  *
  * @example
  * ```typescript
@@ -31,9 +31,12 @@
  * ```
  *
  * **When is bootstrap() called?**
- * - After the server is fully ready and listening
+ * - After the port is open: a request can arrive before it has ended
  * - After `postServerInitialization()` completes
- * - Before accepting requests
+ * - Before the port is open, with `await app.getRequestListener()` before `listen()`
+ *
+ * The start waits for it. One that still runs after 10 seconds is named in the
+ * log, if something keeps the process running until then, as an open port does.
  *
  * **Important**: Use `@provideSingleton()` for providers implementing `IBootstrap`.
  * Singleton scope ensures the bootstrapped instance is the same one used throughout
@@ -83,7 +86,7 @@
  */
 export interface IBootstrap {
   /**
-   * Called after the application is fully ready and listening.
+   * Called once at the start, after `postServerInitialization()`.
    * Use this for initialization that requires the full application context.
    *
    * @returns void or Promise<void> for async initialization
