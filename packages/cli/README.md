@@ -466,12 +466,13 @@ What the code becomes:
   first and names every use. `upgrade` suggests no value: a wrong one would trust a forged
   address.
 - A value that reads `process.env` does not move, since the variable may change between
-  v4's call and v5's start. Put the fixed value that is right in production into the call,
-  `false` when in doubt, and run `upgrade` again. Once no module is left on v4, write the
-  expression into `trustProxy` of `serve()` by hand, and make sure that the variable is set
-  before `serve()` runs.
+  v4's call and v5's start. Put a fixed value into the call that is safe everywhere the
+  application runs, `false` if the places differ or in doubt, and run `upgrade` again. Once
+  no module is left on v4, write the expression into `trustProxy` of `serve()` by hand, and
+  make sure that the variable has its final value before `serve()` runs.
 - Express's own `app.set("trust proxy", …)` is named too, and not converted: the two read
-  some `X-Forwarded-For` headers differently.
+  some `X-Forwarded-For` headers differently. Take its line out once `setTrustProxy()` has
+  the value.
 - Guards keep v4's order on a route. `unknown-code` blocks where that order depends on
   a `priority` the code does not tell: the class or its base sets it in code, has a
   decorator on the field, or gives `this` to other code in its constructor.

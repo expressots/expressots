@@ -109,7 +109,7 @@ export class TrustProxy {
 				`Do this first, before the other steps. Leave one setTrustProxy in the whole project: the plain statement this.setTrustProxy(<value>), the first of globalConfiguration() or configureServices() of ${p.name(app)}.`,
 				'<value> has to be what v4 ends up with: where it ran no call, that is Express\'s own "trust proxy" if the application sets it, and else false.',
 				"Write it as a number, false, a list of strings in place, or a const that is such a number or false.",
-				"If it depends on process.env, write the value that is right in production, and false when in doubt. Once no module is left on v4, write the expression into trustProxy of serve() by hand, and make sure that the variable is set before serve() runs.",
+				"If it depends on process.env, write a value that is safe everywhere the application runs, and false if the places differ or in doubt. Once no module is left on v4, write the expression into trustProxy of serve() by hand, and make sure that the variable has its final value before serve() runs.",
 				express.length > 0 &&
 					`${EXPRESS} Where a setTrustProxy() runs, Express's setting does not count.`,
 				uses.some((one) => !isWithin(one, app)) &&
@@ -266,4 +266,4 @@ export class TrustProxy {
 
 /** How `setTrustProxy()` says what Express's `trust proxy` does, which is not quite the same. */
 const EXPRESS =
-	'For Express\'s "trust proxy" give the number of proxies in front, or all their addresses, and false where it is off. Its true lets a client choose its own address, so setTrustProxy() does not take it. The two differ where an entry of X-Forwarded-For has a port or is no address, and where it has fewer entries than there are proxies: compare req.ip before and after.';
+	"For Express's \"trust proxy\" give the number of proxies in front, or all their addresses, and false where it is off. Its true lets a client choose its own address, so setTrustProxy() does not take it. The two differ where an entry of X-Forwarded-For has a port or is no address, and where it has fewer entries than there are proxies: compare req.ip before and after. Take Express's line out once setTrustProxy() has the value.";

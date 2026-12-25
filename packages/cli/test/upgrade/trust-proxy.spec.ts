@@ -144,9 +144,10 @@ function proxies(hooks: Hooks, files: Record<string, string> = {}): Finding {
 		'where it ran no call, that is Express\'s own "trust proxy" if the application sets it, and else false',
 	);
 	expect(fix).toContain(
-		"write the value that is right in production, and false when in doubt",
+		"write a value that is safe everywhere the application runs, and false if the places differ or in doubt",
 	);
 	expect(fix).toContain("into trustProxy of serve() by hand");
+	expect(fix).toContain("has its final value before serve() runs");
 	expect(fix).toMatch(/Then run upgrade again\.$/);
 	expect(fix).not.toMatch(/setTrustProxy\((?!<value>|\))/);
 	expect(fix).not.toContain("trustProxy:");
@@ -516,7 +517,9 @@ describe("Express's own setting", () => {
 			},
 		);
 		expect(message).toContain('src/own.ts:1 `app.disable("trust proxy")`');
-		expect(fix).toContain("Express's setting does not count");
+		expect(fix).toContain(
+			"Take Express's line out once setTrustProxy() has the value",
+		);
 	});
 
 	it("is named where another file sets it, and blocks nothing there", () => {
@@ -531,6 +534,7 @@ describe("Express's own setting", () => {
 				level: "changed",
 				rule: "trust-proxy",
 				file: "src/own.ts",
+				fix: expect.stringContaining("Take Express's line out"),
 			}),
 		);
 		expect(blocked(findings)).toEqual([]);
