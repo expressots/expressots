@@ -233,9 +233,7 @@ const LoadedResponse = globalThis.Response;
  * @internal
  */
 export function toResponse(value: unknown, hooks?: AdapterRequest, status?: number): Response {
-  // Told first: a plain object, the usual result, is an instance of none of these.
-  const plain = (value as object | undefined)?.constructor === Object;
-  if (!plain && (value instanceof LoadedResponse || value instanceof Response)) return value;
+  if (value instanceof LoadedResponse || value instanceof Response) return value;
   status ??= value === undefined ? 204 : 200;
   if (value === undefined || status === 204 || status === 205 || status === 304)
     return respond(null, status, {}, hooks);
@@ -243,11 +241,10 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
   if (typeof value === "string")
     return respond(value, status, { "content-type": "text/plain; charset=utf-8" }, hooks);
   if (
-    !plain &&
-    (value instanceof ReadableStream ||
-      value instanceof Blob ||
-      value instanceof ArrayBuffer ||
-      ArrayBuffer.isView(value))
+    value instanceof ReadableStream ||
+    value instanceof Blob ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value)
   ) {
     return new Response(value as BodyInit, { status });
   }
