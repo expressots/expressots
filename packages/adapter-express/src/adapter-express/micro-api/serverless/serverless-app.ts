@@ -152,7 +152,7 @@ function findStreamReadingMiddleware(app: Application): string | undefined {
   return undefined;
 }
 
-/** What the response of an adapter has to have for {@link settleContentType}. */
+/** What the response of an adapter has to have for {@link pickContentType}. */
 interface TypedResponse {
   getHeader(name: string): string | Array<string> | undefined;
   setHeader(name: string, value: string): unknown;
@@ -161,9 +161,13 @@ interface TypedResponse {
 /**
  * Give an answer one content type: the one the handler set, the first of a
  * list, or `fallback` when none or an empty one is set.
+ *
+ * @returns Whether the answer got `fallback`.
  */
-export function settleContentType(res: TypedResponse, fallback: string): void {
+export function pickContentType(res: TypedResponse, fallback: string): boolean {
   const current = res.getHeader("content-type");
-  if (typeof current === "string" && current) return;
-  res.setHeader("content-type", (Array.isArray(current) && current[0]) || fallback);
+  if (typeof current === "string" && current) return false;
+  const first = Array.isArray(current) ? current[0] : undefined;
+  res.setHeader("content-type", first || fallback);
+  return !first;
 }

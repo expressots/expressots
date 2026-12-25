@@ -174,8 +174,32 @@ describe("the body of awsLambdaAdapter()", () => {
       res.send(value);
     });
 
-  it("is base64 for a Buffer without a type, and text for a string", async () => {
-    expect((await throughLambda(sending(BYTES))).base64).toBe(true);
+  it.each([
+    ["text", Buffer.from("h\u00e9llo \u{1f600}"), false],
+    ["text that begins with a byte order mark", Buffer.from("\ufeffhello"), false],
+    ["bytes that are not UTF-8", BYTES, true],
+    ["nothing", Buffer.alloc(0), false],
+  ])("for a Buffer of %s without a type arrives as it is", async (_what, value, base64) => {
+    // The bytes decide, whatever binaryContentTypes says.
+    for (const binaryContentTypes of [undefined, [], ["application/octet-stream"]]) {
+      expect(await throughLambda(sending(value), "/", { binaryContentTypes })).toEqual({
+        status: 200,
+        type: "application/octet-stream",
+        bytes: value,
+        base64,
+      });
+    }
+  });
+
+  it("is base64 for text in a Buffer when the handler sets application/octet-stream", async () => {
+    const text = Buffer.from("text");
+    expect(await throughLambda(sending(text, "application/octet-stream"))).toMatchObject({
+      base64: true,
+      bytes: text,
+    });
+  });
+
+  it("is text for a string", async () => {
     expect((await throughLambda(sending("text"))).base64).toBe(false);
     expect((await throughLambda(sending("text", "text/plain"))).base64).toBe(false);
   });
@@ -184,7 +208,8 @@ describe("the body of awsLambdaAdapter()", () => {
     const config = { binaryContentTypes: ["application/pdf"] };
     const text = Buffer.from("text");
 
-    expect(await throughLambda(sending(text), "/", config)).toMatchObject({
+    const typed = sending(text, "application/octet-stream");
+    expect(await throughLambda(typed, "/", config)).toMatchObject({
       base64: false,
       bytes: text,
     });
