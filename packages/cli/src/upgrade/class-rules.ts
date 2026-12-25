@@ -68,6 +68,8 @@ export interface AppFacts {
 	authProvider?: Class;
 	/** The project's `Authenticator` classes, written for v5. */
 	authenticators: ReadonlyArray<Class>;
+	/** Whether v5 asks for the caller before any guard of a controller. */
+	authenticates: boolean;
 	/** Whether v4 is told to parse cookies: without that, `@cookies()` gives nothing. */
 	hasCookies: boolean;
 	/** What v4 does with a class that only the type of a body names. */
@@ -1285,8 +1287,8 @@ export class ClassRules {
 
 	/**
 	 * The guards of a route: v4 sorts the controller's and the route's
-	 * together by priority. v5 asks for the caller, then runs the
-	 * controller's, then the route's, as they are written.
+	 * together by priority, 100 for its own `@RequireRoles()` and its like.
+	 * v5 asks for the caller, then runs the controller's, then the route's.
 	 */
 	private guardOrder(
 		owner: Class,
@@ -1300,33 +1302,44 @@ export class ClassRules {
 		if (this.unclear(asked, "Guard", handler, told, report)) return;
 		this.refusal(owner, member, told, report);
 		const outer = chain.guards(owner);
-		const inverted = chain
-			.guards(member)
-			.filter(({ kind }) => kind === "class")
-			.flatMap((one) => {
-				const behind = outer.find(
-					(other) =>
-						other.kind !== "auth" && other.priority > one.priority,
-				);
-				return behind &&
-					!outer.some((other) => other.class === one.class)
-					? [{ one, behind }]
-					: [];
-			});
-		for (const { one, behind } of inverted) {
-			if (told.has(one.named!)) continue;
+		const inner = chain.guards(member);
+		const isAuthFirst = this.isAuthFirst(owner);
+		const name = (one: GuardUse): string =>
+			one.called ?? p.name(one.class!);
+		const list = (some: ReadonlyArray<string>): string =>
+			[...new Set(some)].join(" and ");
+		for (const one of inner) {
+			if (one.kind === "auth" && isAuthFirst) continue;
+			// v5 runs a guard that is on both once, where the controller has it.
+			if (one.class && outer.some((other) => other.class === one.class))
+				continue;
+			const behind = outer.filter(
+				(other) =>
+					other.kind !== "auth" && other.priority > one.priority,
+			);
+			if (behind.length === 0 || told.has(one.named!)) continue;
 			told.add(one.named!);
-			const other = behind.class
-				? p.name(behind.class)
-				: "the role guard";
+			const others = list(behind.map(name));
+			const isOne = !others.includes(" and ");
+			const order = [...behind, ...inner]
+				.sort((a, b) => a.priority - b.priority)
+				.map(name);
 			report(
 				"changed",
 				"guard-status",
 				one.at!,
-				`${p.name(one.class!)} (priority ${one.priority}) ran before ${other} (${behind.priority}) of the controller. v5 asks the controller's guards first: the same callers get in, and ${p.name(one.class!)} no longer sees those ${other} refuses.`,
-				"If it has to see them, for a log or a count, put both guards on the route: @UseGuards() keeps the order of the priorities there.",
+				`${name(one)} (priority ${one.priority}) ran before ${list(behind.map((other) => `${name(other)} (${other.priority})`))} of the controller. v5 asks the controller's guards first: the same callers get in, but ${others} now also ${isOne ? "runs" : "run"} for those ${name(one)} refuses, and ${name(one)} no longer runs for those ${others} ${isOne ? "refuses" : "refuse"}.`,
+				`To keep v4's order, move ${others} from the controller to every one of its routes, here in the order ${[...new Set(order)].join(", ")}. A route without ${isOne ? "it" : "them"} is open to callers ${isOne ? "it refuses" : "they refuse"}: look at each one, and at those added later.`,
 			);
 		}
+	}
+
+	/** Whether v5 asks for the caller before the guards of this controller. */
+	private isAuthFirst(owner: Class): boolean {
+		return (
+			this.app.authenticates ||
+			this.chain.guards(owner).some(({ kind }) => kind === "auth")
+		);
 	}
 
 	/**
@@ -1350,18 +1363,24 @@ export class ClassRules {
 			told.add(node!);
 			const name = p.name(node!);
 			const isDecorated = p.v4(node!, decorator).length > 0;
+			const { by, at } = unclear!;
+			const place = at && p.place(at);
 			report(
 				"blocked",
 				"unknown-code",
 				node!,
-				unclear === "decorator"
+				by === "decorator"
 					? `The priority in @${decorator}() of ${name} is not a number in the code, so its order on ${handler} is not known.`
-					: `The \`priority\` of ${name} is not a number in the code, so its order on ${handler} is not known.`,
-				unclear === "decorator"
+					: place
+						? `${place.file}:${place.line} may set the \`priority\` of ${name}, so its order on ${handler} is not known.`
+						: `The \`priority\` of ${name} is not a number in the code, so its order on ${handler} is not known.`,
+				by === "decorator"
 					? `Write the number there, as in @${decorator}({ priority: 10 }).`
-					: decorator === "Guard" && isDecorated
-						? "Write the number v4 sorts it by in the decorator, as in @Guard({ priority: 10 }), and take away what sets it in the class."
-						: "Write the number in the field, as in priority = 10. Nothing else may set it.",
+					: decorator === "Interceptor"
+						? "Write the number in the field, as in priority = 10. Nothing else may set it."
+						: isDecorated
+							? "Write the number v4 sorts it by in the decorator, as in @Guard({ priority: 10 }), and take away what sets it in the class."
+							: `Write the number in the field, as in priority = 10. Nothing else may set it.${by === "made" ? " Or write @Guard({ priority: 10 }) on the class: v4 counts that over what the constructor does." : ""}`,
 			);
 		}
 		return found.length > 0;
@@ -1414,15 +1433,28 @@ export class ClassRules {
 		const { p, chain } = this;
 		const asked = chain.asked([owner, member]);
 		const [first] = asked;
-		if (!first?.at || first.kind === "auth" || told.has(first.at)) return;
-		told.add(first.at);
+		if (!first?.at || first.kind === "auth") return;
 		// Those v5 asks after it knows who is calling.
-		const auth = asked.findIndex(({ kind }) => kind === "auth");
+		const isAuthFirst = this.isAuthFirst(owner);
+		const auth = asked.findIndex((one) =>
+			// createApp() asks on every route where a guard needs a caller.
+			this.app.authenticates
+				? chain.needsCaller([one])
+				: one.kind === "auth",
+		);
 		const late = new Set(
 			asked
 				.slice(0, Math.max(auth, 0))
-				.flatMap((one) => (one.class ? [p.name(one.class)] : [])),
+				.flatMap((one) =>
+					one.class && (isAuthFirst || one.at?.parent !== owner)
+						? [p.name(one.class)]
+						: [],
+				),
 		);
+		// The controller's guard is told once, and again where a route asks for the caller.
+		const about = late.size > 0 ? asked[auth].named! : first.at;
+		if (told.has(first.at) && told.has(about)) return;
+		told.add(first.at).add(about);
 		const reader = [owner, member]
 			.flatMap((target) => chain.guards(target))
 			.find(

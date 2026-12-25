@@ -252,10 +252,18 @@ class Upgrade {
 		).check());
 		if (reading.modules) this.modules(reading.modules);
 
+		const authenticators = this.authenticators();
+		this.authenticates = reading.v5
+			? // An application that is there denies by default if it has guards.
+				(reading.v5.options?.properties.some(
+					(one) => one.name?.getText() === "guards",
+				) ?? false)
+			: reading.authProvider !== undefined || authenticators.length > 0;
 		const facts: AppFacts = {
 			prefix: reading.prefix,
 			authProvider: reading.authProvider,
-			authenticators: this.authenticators(),
+			authenticators,
+			authenticates: this.authenticates,
 			hasCookies: reading.parsed.cookies,
 			inferred: this.inferred(app),
 		};
@@ -265,14 +273,6 @@ class Upgrade {
 		// Each class is checked once, for the module that lists it, or else
 		// the first that needs it: the others then wait for that module.
 		const rules = (this.rules = new ClassRules(p, classes, facts));
-		this.authenticates =
-			facts.authProvider !== undefined || facts.authenticators.length > 0;
-		// An application that is there denies by default if it has guards.
-		if (reading.v5)
-			this.authenticates =
-				reading.v5.options?.properties.some(
-					(one) => one.name?.getText() === "guards",
-				) ?? false;
 		if (facts.authenticators.length === 1)
 			[this.authenticatorClass] = facts.authenticators;
 		if (facts.authProvider)

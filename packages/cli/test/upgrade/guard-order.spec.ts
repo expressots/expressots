@@ -31,6 +31,8 @@ const KNOWN = [
 	),
 	"export class Base { priority = 8; }",
 	guard("Heir", "", "", "extends Base "),
+	// Nothing writes it, so v4 sorts `undefined`: as 100.
+	guard("Bare", "", "priority: number;"),
 ];
 
 /** Guards whose number it does not tell, what v4 takes, and the code that tells it. */
@@ -41,6 +43,14 @@ const UNKNOWN: Array<[name: string, text: string, fixed: string]> = [
 	["Read", guard("Read", "", "priority = level();"), guard("Read", "", "priority = 5;")],
 	["Below", `class Ground { priority: number; constructor() { this.priority = 5; } } ${guard("Below", "", "", "extends Ground ")}`, guard("Below", "", "priority = 5;")],
 	["Marked", guard("Marked", "@Guard({ priority: level() })"), guard("Marked", "@Guard({ priority: 5 })")],
+	["Keyed", guard("Keyed", "", 'priority: number; constructor() { this["priority"] = 5; }'), guard("Keyed", "", "priority = 5;")],
+	["Any", guard("Any", "", "constructor() { (this as any)[key()] = level(); }"), guard("Any", "@Guard({ priority: 5 })", "constructor() { (this as any)[key()] = level(); }")],
+	["Mixed", guard("Mixed", "", "constructor() { Object.assign(this, { priority: 5 }); }"), guard("Mixed", "", "priority = 5;")],
+	["Given", guard("Given", "", "constructor() { lower(this); }"), guard("Given", "@Guard({ priority: 5 })", "constructor() { lower(this); }")],
+	["Later", guard("Later", "", "constructor() { this.begin(); } private begin() { const self = this; lower(self); }"), guard("Later", "", "priority = 5;")],
+	["Under", `class Floor { constructor() { Object.assign(this, options); } } ${guard("Under", "", "", "extends Floor ")}`, guard("Under", "", "priority = 5;")],
+	["Fixed", guard("Fixed", "@Guard({ priority: 300 })", 'constructor() { Object.defineProperty(this, "priority", { value: 5 }); }'), guard("Fixed", "@Guard({ priority: 5 })")],
+	["Frozen", guard("Frozen", "@Guard({ priority: 300 })", "priority = 5; constructor() { Object.freeze(this); }"), guard("Frozen", "@Guard({ priority: 5 })")],
 	["Kept", guard("Kept", "@Guard({ priority: 300 })", "get priority(): number { return 5; }"), guard("Kept", "@Guard({ priority: 5 })")],
 ];
 
@@ -48,6 +58,9 @@ const classes = (guards: ReadonlyArray<string>): string =>
 	`import { Guard, type IGuard, provide } from "@expressots/core";
 export const ran: Array<string> = [];
 export const level = (): number => Number("5");
+const key = (): string => "prio" + "rity";
+const options = { priority: level() };
+const lower = (one: object): void => { Object.assign(one, { priority: 5 }); };
 ${guard("First")}
 ${guards.join("\n")}
 `;
@@ -122,6 +135,7 @@ describe("the order of guards, over HTTP", () => {
 			plain: "First, Plain",
 			told: "First, Told",
 			heir: "First, Heir",
+			bare: "Bare, First, Low",
 			all: "First, Plain, Over, Heir, Told, Low, Named",
 		};
 		const text = files(KNOWN, controllers(routes));
@@ -136,6 +150,7 @@ describe("the order of guards, over HTTP", () => {
 			plain: "First Plain",
 			told: "Told First",
 			heir: "Heir First",
+			bare: "Low Bare First",
 			all: "Low Named Told Heir First Plain Over",
 		});
 		const v5 = committed(text);
@@ -167,7 +182,7 @@ describe("the order of guards, over HTTP", () => {
 				"unknown-code",
 				expect.stringMatching(
 					new RegExp(
-						`^The .*priority.* ${name} is not a number in the code, so its order on Order\\.${name.toLowerCase()} is not known\\.$`,
+						`^(The .*priority.* ${name} is not a number in the code|src/guards\\.ts:\\d+ may set the .priority. of ${name}), so its order on Order\\.${name.toLowerCase()} is not known\\.$`,
 					),
 				),
 			]),
@@ -216,13 +231,261 @@ it("says which guard of a route v5 runs behind the controller's", async () => {
 		),
 	]);
 
-	// The fix: both on the route.
+	expect(found[0]).toContain(
+		"move First from the controller to every one of its routes, here in the order Low, First. A route without it is open",
+	);
 	const fixed = committed(
 		files(two, controllers({ low: "Low, First", late: "First, Over" })),
 	);
 	expect(cli(fixed, "--write").status).toBe(0);
 	expect(build(fixed)).toEqual([]);
 	expect(await orderOf(fixed, routes)).toEqual(before);
+});
+
+/** Guards that tell when they run, and refuse the path that has their name. */
+const refusing = (name: string, priority: number): string =>
+	`@Guard({ priority: ${priority} }) export class ${name} implements IGuard { async canActivate(context: GuardContext): Promise<boolean> { ran.push("${name}"); return context.route.params.id !== "${name}"; } }`;
+const DESKS = (above: Desk, below: Desk): Record<string, string> => ({
+	"src/app.ts": appWith("[Desks]", {
+		before: `import { Callers } from "./callers";\nimport { Desks } from "./desks";`,
+		configure:
+			"setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, Callers);",
+	}),
+	"src/callers.ts": `import { type AuthProvider } from "@expressots/adapter-express";
+import { provide } from "@expressots/core";
+@provide(Callers) export class Callers implements AuthProvider {
+    async getUser(req: any): Promise<any> {
+        const id = req.headers["x-caller"];
+        return { details: { id }, isAuthenticated: async () => id !== undefined, isInRole: async (role: string) => role === id, isResourceOwner: async () => false };
+    }
+}
+`,
+	"src/header.authenticator.ts": `import { type Authenticator, provideSingleton } from "@expressots/core/next";
+@provideSingleton() export class HeaderAuthenticator implements Authenticator {
+    authenticate(request: Request) { const id = request.headers.get("x-caller"); return id ? { details: { id }, roles: [id] } : undefined; }
+}
+`,
+	"src/desks.ts": `import { controller, Get } from "@expressots/adapter-express";
+import { CreateModule, Guard, type GuardContext, type IGuard${[
+		"RequireAuthentication",
+		"RequireRole",
+		"RequireRoles",
+		"UseGuards",
+	]
+		.filter((name) =>
+			new RegExp(`\\b${name}\\(`).test(JSON.stringify([above, below])),
+		)
+		.map((name) => `, ${name}`)
+		.join("")} } from "@expressots/core";
+export const ran: Array<string> = [];
+${refusing("High", 300)}
+${refusing("Low", 5)}
+${above.controller}
+@controller("/above") export class Above {
+    @Get("/roles/:id") ${above.routes[0]} roles() { return { ok: true }; }
+    @Get("/call/:id") ${above.routes[1]} call() { return { ok: true }; }
+    @Get("/plain/:id") ${above.routes[2]} plain() { return { ok: true }; }
+}
+${below.controller}
+@controller("/below") export class Below {
+    @Get("/low/:id") ${below.routes[0]} low() { return { ok: true }; }
+    @Get("/plain/:id") ${below.routes[1]} plain() { return { ok: true }; }
+}
+@controller("/seen") export class Seen {
+    @Get("/") all() { return { seen: ran.splice(0).join(" ") }; }
+}
+export const Desks = CreateModule([Above, Below, Seen]);
+`,
+});
+interface Desk {
+	controller: string;
+	routes: Array<string>;
+}
+
+/** What every caller gets on every path, and which guards ran. */
+const refusals = async (root: string): Promise<Record<string, string>> => {
+	const sent = [
+		"above/roles",
+		"above/call",
+		"above/plain",
+		"below/low",
+		"below/plain",
+	].flatMap((route) =>
+		["admin", "user", ""].flatMap((caller) =>
+			["1", route.startsWith("above") ? "High" : "Low"].map((id) => ({
+				name: `${route}/${id} ${caller || "nobody"}`,
+				path: `/api/${route}/${id}`,
+				headers: (caller ? { "x-caller": caller } : {}) as Record<
+					string,
+					string
+				>,
+			})),
+		),
+	);
+	const found = await answers(
+		root,
+		sent.flatMap(({ path, headers }) => [
+			{ path, headers },
+			{ path: "/api/seen", headers },
+		]),
+	);
+	return Object.fromEntries(
+		sent.map(({ name }, n) => [
+			name,
+			`${found[2 * n].status} ${(found[2 * n + 1].body as { seen: string }).seen}`.trim(),
+		]),
+	);
+};
+
+describe("a class and @RequireRoles(), one on the controller and one on the route", () => {
+	const text = DESKS(
+		{
+			controller: "@UseGuards(High)",
+			routes: [
+				'@RequireRoles("admin")',
+				'@UseGuards(RequireRole("admin"))',
+				"",
+			],
+		},
+		{
+			controller: '@RequireRoles("admin")',
+			routes: ["@UseGuards(Low)", ""],
+		},
+	);
+	let before: Record<string, string>;
+	beforeAll(async () => {
+		const v4 = committed(text);
+		expect(build(v4)).toEqual([]);
+		before = await refusals(v4);
+	});
+
+	it("says for whom each runs in v5", async () => {
+		expect(before).toMatchObject({
+			"above/roles/1 user": "403",
+			"above/roles/High admin": "403 High",
+			"above/call/1 user": "403",
+			"above/plain/1 user": "200 High",
+			"below/low/1 user": "403 Low",
+		});
+		const v5 = committed(text);
+		const { status, json } = cli(v5, "--write");
+		expect([status, json.findings.filter(blocked)]).toEqual([0, []]);
+		expect(build(v5)).toEqual([]);
+		const after = await refusals(v5);
+		// The same callers get in.
+		const isIn = (all: Record<string, string>) =>
+			Object.keys(all).filter((name) => all[name].startsWith("200"));
+		expect(after).toMatchObject({
+			"above/roles/1 user": "403 High",
+			"above/call/1 user": "403 High",
+			"below/low/1 user": "403",
+		});
+		expect(isIn(after)).toEqual(isIn(before));
+		expect(
+			said(json.findings, "guard-status").filter((one) =>
+				one.includes("ran before"),
+			),
+		).toEqual([
+			"changed: @RequireRoles() (priority 100) ran before High (300) of the controller. v5 asks the controller's guards first: the same callers get in, but High now also runs for those @RequireRoles() refuses, and @RequireRoles() no longer runs for those High refuses. To keep v4's order, move High from the controller to every one of its routes, here in the order @RequireRoles(), High. A route without it is open to callers it refuses: look at each one, and at those added later.",
+			expect.stringMatching(
+				/^changed: RequireRole\(\) \(priority 100\) ran before High \(300\)/,
+			),
+			expect.stringMatching(
+				/^changed: Low \(priority 5\) ran before @RequireRoles\(\) \(100\) .* here in the order Low, @RequireRoles\(\)\. A route without it is open/,
+			),
+		]);
+	});
+
+	it("refuses on every route as in v4 once the fix is followed", async () => {
+		const v5 = committed(
+			DESKS(
+				{
+					controller: "",
+					routes: [
+						'@RequireRoles("admin") @UseGuards(High)',
+						'@UseGuards(RequireRole("admin"), High)',
+						"@UseGuards(High)",
+					],
+				},
+				{
+					controller: "",
+					routes: [
+						'@UseGuards(Low) @RequireRoles("admin")',
+						'@RequireRoles("admin")',
+					],
+				},
+			),
+		);
+		const { status, json } = cli(v5, "--write");
+		expect([status, json.findings.filter(blocked)]).toEqual([0, []]);
+		expect(
+			json.findings.filter(({ message }) =>
+				message.includes("ran before"),
+			),
+		).toEqual([]);
+		expect(build(v5)).toEqual([]);
+		const after = await refusals(v5);
+		const signedIn = (all: Record<string, string>) =>
+			Object.fromEntries(
+				Object.entries(all).filter(
+					([name]) => !name.endsWith("nobody"),
+				),
+			);
+		expect(signedIn(after)).toEqual(signedIn(before));
+		// createApp() refuses an anonymous one first, with a finding of its own.
+		const nobody = (all: Record<string, string>) =>
+			Object.entries(all).filter(([name]) => name.endsWith("nobody"));
+		expect(nobody(before)).toContainEqual([
+			"below/low/1 nobody",
+			"403 Low",
+		]);
+		expect(nobody(after)).toEqual(
+			nobody(before).map(([name, answer]) => [
+				name,
+				name.startsWith("above/plain")
+					? answer.replace("403", "401")
+					: "401",
+			]),
+		);
+		const told = said(json.findings, "guard-status");
+		expect(told).toHaveLength(5);
+		expect(told.filter((one) => one.includes("no longer"))).toEqual([
+			expect.stringContaining(
+				"will get 401. v5 asks who is calling first, so Low no longer sees a caller who is not signed in.",
+			),
+		]);
+	});
+
+	it("names @RequireAuthentication() where v5 does not ask for the caller first", () => {
+		const { "src/header.authenticator.ts": _, ...rest } = DESKS(
+			{
+				controller: "@UseGuards(High)",
+				routes: ["@RequireAuthentication()", "", ""],
+			},
+			{
+				controller: "@RequireAuthentication()",
+				routes: ["@UseGuards(Low)", ""],
+			},
+		);
+		const order = (files: Record<string, string>) =>
+			said(run(project(files)).findings, "guard-status").filter((one) =>
+				one.includes("ran before"),
+			);
+		const without = {
+			...rest,
+			"src/app.ts": appWith("[Desks]", {
+				before: `import { Desks } from "./desks";`,
+				configure:
+					"setupAuthorizationForExpress(this.container.Container);",
+			}),
+		};
+		expect(order(without)).toEqual([
+			expect.stringContaining(
+				"@RequireAuthentication() (priority 100) ran before High (300) of the controller.",
+			),
+		]);
+		expect(order(rest)).toEqual([]);
+	});
 });
 
 const AROUND = `import { AppError, type CallHandler, type ExecutionContext, type GuardContext, type IGuard, type IInterceptor, provide } from "@expressots/core";
@@ -381,6 +644,7 @@ const RULES = (guards: string, list: string) => {
 		"src/orders.ts": `import { CreateModule, type GuardContext, type IGuard, provide, UseGuards${used.map((name) => `, ${name}`).join("")} } from "@expressots/core";
 import { controller, Get } from "@expressots/adapter-express";
 const level = () => 5;
+const lower = (one: object): void => { Object.assign(one, { priority: 5 }); };
 ${`${guard("First")}${guards}`.replace(/ran\.push\("\w+"\); /g, "")}
 @controller("/one") export class One {
     @Get("/") @UseGuards(${list}) one() { return { ok: level() }; }
@@ -397,11 +661,52 @@ const BUILT = guard(
 );
 const READ = guard("Read", "@Guard({ priority: level() })");
 
+/** What guards do with `this` that sets no priority. Some of it blocks for other reasons. */
+const USUAL = [
+	"@provide(Store) export class Store { limit = 1; }",
+	guard(
+		"Usual",
+		"",
+		"constructor(private readonly store: Store) { if (!this.store) throw new Error(); }",
+	),
+	guard(
+		"Binds",
+		"",
+		"private readonly store: Store; constructor(store: Store) { this.store = store; this.canActivate = this.canActivate.bind(this); }",
+	),
+	guard(
+		"Copies",
+		"",
+		'readonly limit: number; constructor(store: Store) { Object.assign(this, { limit: store.limit }); const { limit } = this; if (Object.keys(this).length > 9 || limit > 9 || !(this instanceof Copies)) throw new Error(); (this as any)["limit"] = 2; }',
+	),
+	guard(
+		"Asks",
+		"",
+		"private readonly asks = (): void => lower({ ...this }); private help() { return [this].length; }",
+	),
+].join("\n");
+
+it("knows the priority of guards that only keep what they get", () => {
+	const { findings } = run(
+		project(RULES(USUAL, "Usual, Binds, Copies, Asks, First")),
+	);
+	expect(
+		findings.filter(({ message }) => message.includes("priority")),
+	).toEqual([]);
+});
+
 // prettier-ignore
 it.each<[string, string, string, Array<string | RegExp>]>([
 	["a single guard", BUILT, "Built", []],
 	["a single guard by its decorator", READ, "Read", []],
 	["the same guard twice", BUILT, "Built, Built", []],
+	["a single guard that hands itself out", guard("Given", "", "constructor() { lower(this); }"), "Given", []],
+	["one that hands itself out", guard("Given", "", "constructor() { lower(this); }"), "Given, First", [/^src\/orders\.ts:\d+ may set the `priority` of Given, so its order on One\.one is not known\. Write the number in the field, .* Or write @Guard\(\{ priority: 10 \}\) on the class/]],
+	["one that is a listener of itself", guard("Heard", "", "constructor() { const self = this; setTimeout(() => lower(self), 0); }"), "Heard, First", [/may set the `priority` of Heard/]],
+	["one that takes any option later", guard("Set", "", "set(all: object) { Object.assign(this, all); }"), "Set, First", [/^Set keeps data|may set the `priority` of Set/]],
+	["a decorator's number over what the constructor hands out", guard("Given", "@Guard({ priority: 3 })", "constructor() { lower(this); }"), "Given, First", []],
+	["a decorator's number the class does not let in", guard("Fixed", "@Guard({ priority: 3 })", 'constructor() { Object.defineProperty(this, "priority", { value: 5 }); }'), "Fixed, First", [/may set the `priority` of Fixed.*take away what sets it in the class/]],
+	["a number under a freeze", guard("Frozen", "", "priority = 3; constructor() { Object.freeze(this); }"), "Frozen, First", []],
 	["a combination, which v4 runs in its own order", BUILT + READ, "combineGuards(Built, First, Read)", []],
 	["a guard beside requireAuth()", BUILT, "RequireAuth(), Built", [/Write the number in the field, as in priority = 10\. Nothing else may set it\./]],
 	["a number in the decorator", READ, "Read, First", [/^The priority in @Guard\(\) of Read is .*Write the number there, as in @Guard\(\{ priority: 10 \}\)\./]],

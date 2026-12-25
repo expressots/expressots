@@ -15,17 +15,32 @@ export interface GuardUse {
 	at?: TS.Decorator;
 	/** `requireAuth()`, `requireRoles(…)`, or a guard class of the project. */
 	kind: "auth" | "roles" | "class";
+	/** How the code calls v4's own: `@RequireRoles()`, `RequireRole()`. */
+	called?: string;
 	/** The roles. */
 	args: ReadonlyArray<TS.Expression>;
-	/** The class, as the code names it. */
+	/** The guard, as the code names it. */
 	named?: TS.Expression;
 	class?: Class;
 	priority: number;
 	unclear?: Unclear;
 }
 
-/** What gives a class a priority the code does not tell: a field or an accessor, or the options of its decorator. */
-type Unclear = "field" | "decorator";
+/** What gives a class a priority the code does not tell. */
+interface Unclear {
+	/** The options of its decorator, or see `Setting`. */
+	by: "decorator" | Setting["by"];
+	at?: TS.Node;
+}
+
+/** What sets a class's `priority`, or may. */
+interface Setting {
+	owner: Class;
+	/** While the object is made, after that, or by a freeze, which keeps `@Guard()` from writing it. */
+	by: "made" | "later" | "frozen";
+	/** Where the code cannot be followed. */
+	at?: TS.Node;
+}
 
 export interface InterceptorUse {
 	named: TS.Expression;
@@ -40,6 +55,9 @@ export interface InterceptorUse {
 const V4_PRIORITY = 100;
 
 export class Chain {
+	/** What `setting()` found, for each class. */
+	private readonly settings = new Map<Class, Array<Setting>>();
+
 	constructor(
 		private readonly p: Project,
 		private readonly classes: Classes,
@@ -94,7 +112,9 @@ export class Chain {
 				found.push({
 					at,
 					kind: call === "RequireAuth" ? "auth" : "roles",
+					called: `${call}()`,
 					args,
+					named: arg,
 					priority: V4_PRIORITY,
 				});
 		};
@@ -113,7 +133,9 @@ export class Chain {
 						origin.name === "RequireAuthentication"
 							? "auth"
 							: "roles",
+					called: `@${origin.name}()`,
 					args,
+					named: at.expression,
 					priority: V4_PRIORITY,
 				});
 		}
@@ -183,14 +205,11 @@ export class Chain {
 	 */
 	private guardPriority(node: Class): Pick<GuardUse, "priority" | "unclear"> {
 		const [guard] = this.p.v4(node, "Guard");
-		if (!guard) return known(this.priorityField(node), "field");
-		if (
-			[node, ...this.classes.bases(node)].some(
-				(owner) => this.setsPriority(owner) === "later",
-			)
-		)
-			return { priority: V4_PRIORITY, unclear: "field" };
-		return known(this.optionsPriority(guard.args[0]), "decorator");
+		if (!guard) return this.priorityField(node) ?? known(undefined);
+		const later = this.setting(node).find(({ by }) => by !== "made");
+		return later
+			? { priority: V4_PRIORITY, unclear: later }
+			: known(this.optionsPriority(guard.args[0]));
 	}
 
 	/** What v4 sorts an interceptor as: its field, or what the decorator says where that counts. */
@@ -198,11 +217,10 @@ export class Chain {
 		node: Class,
 	): Pick<InterceptorUse, "priority" | "depends" | "unclear"> {
 		const field = this.priorityField(node);
-		if (field !== undefined) return known(field, "field");
+		if (field) return field;
 		const [interceptor] = this.p.v4(node, "Interceptor");
 		const sorted = known(
 			interceptor && this.optionsPriority(interceptor.args[0]),
-			"decorator",
 		);
 		if (sorted.priority === V4_PRIORITY && !sorted.unclear) return sorted;
 		// Where v4 does not count it, it changes no order.
@@ -230,67 +248,229 @@ export class Chain {
 		return InterceptorSetup.of(this.p).counts(node);
 	}
 
-	/**
-	 * The `priority` a guard or an interceptor has as an object, its own or a
-	 * base's: `UNKNOWN` where it is no number in the code.
-	 */
-	private priorityField(node: Class): Priority {
+	/** The `priority` a guard or an interceptor has as an object, its own or a base's. */
+	private priorityField(
+		node: Class,
+	): { priority: number; unclear?: Unclear } | undefined {
 		const { ts } = this.p;
+		const setting = this.setting(node);
+		const unclear = (by: Unclear) => ({
+			priority: V4_PRIORITY,
+			unclear: by,
+		});
+		const later = setting.find(({ by }) => by === "later");
+		if (later) return unclear(later);
 		let isDeclared = false;
 		for (const owner of [node, ...this.classes.bases(node)]) {
-			if (this.setsPriority(owner)) return UNKNOWN;
+			const made = setting.find(
+				(one) => one.owner === owner && one.by === "made",
+			);
+			if (made) return unclear(made);
 			const field = owner.members.find(
 				(member): member is TS.PropertyDeclaration =>
 					ts.isPropertyDeclaration(member) &&
-					member.name.getText() === "priority" &&
-					!member.modifiers?.some(
-						({ kind }) => kind === ts.SyntaxKind.StaticKeyword,
-					),
+					this.isPriority(member.name) !== false &&
+					!isStatic(ts, member),
 			);
-			if (!field) continue;
+			// `declare` and `abstract` are only for the types.
+			if (!field || isOnlyType(ts, field)) continue;
+			// v4 sorts `undefined` as 100, but declared again it may hide a base's.
 			if (!field.initializer) {
 				isDeclared = true;
 				continue;
 			}
 			const value = this.p.literal(field.initializer);
-			// Declared again without a value: the target decides if that empties it.
-			return typeof value === "number" && !isDeclared ? value : UNKNOWN;
+			return typeof value === "number" &&
+				!isDeclared &&
+				this.isPriority(field.name)
+				? { priority: value }
+				: unclear({ by: "made" });
 		}
 		return undefined;
 	}
 
+	/** Whether a key is `priority`; `undefined` where the code does not tell. */
+	private isPriority(key: TS.Node): boolean | undefined {
+		const { ts, checker } = this.p;
+		if (ts.isComputedPropertyName(key)) key = key.expression;
+		else if (ts.isIdentifier(key) || ts.isPrivateIdentifier(key))
+			return key.text === "priority";
+		if (ts.isStringLiteralLike(key) || ts.isNumericLiteral(key))
+			return key.text === "priority";
+		const type = checker.getTypeAtLocation(key);
+		const each = type.isUnion() ? type.types : [type];
+		const texts = each.flatMap((one) =>
+			one.isStringLiteral() ? [one.value] : [],
+		);
+		if (texts.length === each.length && texts.length > 0)
+			return texts.includes("priority")
+				? texts.length === 1 || undefined
+				: false;
+		return each.every(
+			({ flags }) =>
+				flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike),
+		)
+			? false
+			: undefined;
+	}
+
 	/**
-	 * Whether a class gives its `priority` in code: while it is made, or
-	 * after that too, by an accessor or in a method.
+	 * Which of a class and its bases give `priority` in code, or may: they
+	 * write a key the code does not tell, or hand out `this` while the object
+	 * is made. What a method hands out later is not followed, or every guard
+	 * that passes itself to a helper would wait.
 	 */
-	private setsPriority(owner: Class): "made" | "later" | undefined {
+	private setting(node: Class): Array<Setting> {
+		const known = this.settings.get(node);
+		if (known) return known;
+		const found: Array<Setting> = [];
+		this.settings.set(node, found);
+		const chain = [node, ...this.classes.bases(node)];
+		const isMade = this.madeBy(chain);
+		for (const owner of chain)
+			for (const member of owner.members)
+				if (!isStatic(this.p.ts, member))
+					this.readMember(member, isMade(member), (by, at) =>
+						found.push({ owner, by, at }),
+					);
+		return found;
+	}
+
+	/** Tells the members of these classes that run while the object is made. */
+	private madeBy(chain: ReadonlyArray<Class>): (member: TS.Node) => boolean {
+		const { ts } = this.p;
+		const all = chain.flatMap(({ members }) => [...members]);
+		const made = new Set<TS.Node>(
+			all.filter(
+				(member) =>
+					isMaking(ts, member) ||
+					// `@postConstruct()`: the container calls it.
+					(ts.isMethodDeclaration(member) &&
+						ts.getDecorators(member)?.length),
+			),
+		);
+		// A `Set` also gives what is added on the way.
+		for (const member of made)
+			this.p.walk(member, (child) => {
+				if (!isSelf(ts, child)) return;
+				const at = around(ts, child).parent;
+				if (!isAccess(ts, at)) return;
+				// `this.check.bind(this)` does not run it.
+				const { parent } = at;
+				if (
+					ts.isPropertyAccessExpression(parent) &&
+					parent.name.text === "bind"
+				)
+					return;
+				const key = ts.isPropertyAccessExpression(at)
+					? at.name
+					: at.argumentExpression;
+				const isText =
+					ts.isMemberName(key) || ts.isStringLiteralLike(key);
+				for (const { name } of all)
+					if (
+						name &&
+						(!isText ||
+							ts.isComputedPropertyName(name) ||
+							name.text === key.text)
+					)
+						made.add(name.parent);
+			});
+		return (member) => made.has(member);
+	}
+
+	private readMember(
+		member: TS.ClassElement,
+		isMade: boolean,
+		set: (by: Setting["by"], at?: TS.Node) => void,
+	): void {
 		const { p } = this;
 		const { ts } = p;
-		let found: "made" | "later" | undefined;
-		p.walk(owner, (child) => {
-			if (ts.isAccessor(child) && child.name.getText() === "priority")
-				found = "later";
-			else if (
+		if (ts.isAccessor(member) && this.isPriority(member.name) !== false)
+			set("later");
+		p.walk(member, (child) => {
+			if (
 				ts.isParameterPropertyDeclaration(child, child.parent) &&
 				child.name.getText() === "priority"
 			)
-				found ??= "made";
-			else if (
-				ts.isPropertyAccessExpression(child) &&
-				child.expression.kind === ts.SyntaxKind.ThisKeyword &&
-				child.name.text === "priority" &&
-				isWritten(ts, child)
-			) {
-				let around: TS.Node = child.parent;
-				while (around !== owner && !ts.isFunctionLike(around))
-					around = around.parent;
-				if (around === owner || ts.isConstructorDeclaration(around))
-					found ??= "made";
-				else found = "later";
+				set("made");
+			if (!isSelf(ts, child)) return;
+			const self = around(ts, child);
+			const { parent } = self;
+			// A method can run again after `@Guard()` counted.
+			const isOnce =
+				isMaking(ts, member) &&
+				!isInside(ts, child, member, () => true);
+			const time = isOnce ? "made" : "later";
+			if (isAccess(ts, parent) && parent.expression === self) {
+				const isKey = this.isPriority(
+					ts.isPropertyAccessExpression(parent)
+						? parent.name
+						: parent.argumentExpression,
+				);
+				if (isKey !== false && isWritten(ts, parent))
+					set(time, isKey ? undefined : parent);
+				return;
 			}
-			return found !== "later";
+			if (
+				child.kind !== ts.SyntaxKind.ThisKeyword ||
+				// The `this` of a function or a class inside is another one.
+				isInside(ts, child, member, (at) => !ts.isArrowFunction(at))
+			)
+				return;
+			const how = this.onObject(self);
+			if (how === "assign") set(time, parent);
+			else if (how) set(how, parent);
+			else if (how === undefined && isMade && isHandedOut(ts, self))
+				set("made", parent);
 		});
-		return found;
+	}
+
+	/** What `Object.assign(this, …)` and its like do to `priority`; `false` for nothing. */
+	private onObject(
+		self: TS.Expression,
+	): "assign" | "later" | "frozen" | false | undefined {
+		const { ts } = this.p;
+		const call = self.parent;
+		if (
+			!ts.isCallExpression(call) ||
+			!ts.isPropertyAccessExpression(call.expression)
+		)
+			return undefined;
+		const { expression: on, name } = call.expression;
+		if (
+			!ts.isIdentifier(on) ||
+			!/^(Object|Reflect)$/.test(on.text) ||
+			!this.p.isBuiltin(on)
+		)
+			return undefined;
+		const [target, key] = call.arguments;
+		if (target !== self) return false;
+		const hasPriority = (from: TS.Expression | undefined): boolean =>
+			!from ||
+			!ts.isObjectLiteralExpression(from) ||
+			from.properties.some(
+				(one) => !one.name || this.isPriority(one.name) !== false,
+			);
+		switch (name.text) {
+			case "assign":
+				return call.arguments.slice(1).some(hasPriority) && "assign";
+			case "set":
+				return this.isPriority(key) !== false && "assign";
+			// These hold against what `@Guard()` writes.
+			case "defineProperty":
+				return this.isPriority(key) !== false && "later";
+			case "defineProperties":
+				return hasPriority(key) && "later";
+			case "setPrototypeOf":
+				return "later";
+			case "freeze":
+			case "seal":
+			case "preventExtensions":
+				return "frozen";
+			default:
+				return false;
+		}
 	}
 
 	/** What a guard does with an anonymous caller, where it asks `isAuthenticated()` itself. */
@@ -336,25 +516,145 @@ const byPriority = (a: { priority: number }, b: { priority: number }): number =>
 /** A priority as the code tells it. Without one it is v4's own. */
 type Priority = number | undefined | typeof UNKNOWN;
 
-function known(
-	priority: Priority,
-	by: Unclear,
-): { priority: number; unclear?: Unclear } {
+function known(priority: Priority): { priority: number; unclear?: Unclear } {
 	return priority === UNKNOWN
-		? { priority: V4_PRIORITY, unclear: by }
+		? { priority: V4_PRIORITY, unclear: { by: "decorator" } }
 		: { priority: priority ?? V4_PRIORITY };
 }
 
-/** `this.priority = 5`, `+= 5`, `++`. */
+const isStatic = (ts: TypeScript, member: TS.ClassElement): boolean =>
+	ts.isClassStaticBlockDeclaration(member) ||
+	(ts.canHaveModifiers(member) &&
+		ts
+			.getModifiers(member)
+			?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword)) ===
+		true;
+
+const isOnlyType = (ts: TypeScript, field: TS.PropertyDeclaration): boolean =>
+	ts
+		.getModifiers(field)
+		?.some(
+			({ kind }) =>
+				kind === ts.SyntaxKind.DeclareKeyword ||
+				kind === ts.SyntaxKind.AbstractKeyword,
+		) === true;
+
+/** The constructor, or a field that holds no function. */
+const isMaking = (ts: TypeScript, member: TS.Node): boolean =>
+	ts.isConstructorDeclaration(member) ||
+	(ts.isPropertyDeclaration(member) &&
+		!(
+			member.initializer &&
+			(ts.isArrowFunction(member.initializer) ||
+				ts.isFunctionExpression(member.initializer))
+		));
+
+/** `this`, or `super`, which writes to the same object. */
+const isSelf = (ts: TypeScript, node: TS.Node): node is TS.Expression =>
+	node.kind === ts.SyntaxKind.ThisKeyword ||
+	node.kind === ts.SyntaxKind.SuperKeyword;
+
+/** Whether a function or a class in the member, of the kind asked for, holds a node. */
+function isInside(
+	ts: TypeScript,
+	node: TS.Node,
+	member: TS.Node,
+	isKind: (at: TS.Node) => boolean,
+): boolean {
+	for (let at = node.parent; at !== member; at = at.parent)
+		if ((ts.isFunctionLike(at) || ts.isClassLike(at)) && isKind(at))
+			return true;
+	return false;
+}
+
+const isAccess = (
+	ts: TypeScript,
+	node: TS.Node,
+): node is TS.PropertyAccessExpression | TS.ElementAccessExpression =>
+	ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+
+/** An expression with its `(…)`, `as T` and `!`. */
+function around(ts: TypeScript, node: TS.Expression): TS.Expression {
+	for (;;) {
+		const { parent } = node;
+		if (
+			ts.isParenthesizedExpression(parent) ||
+			ts.isAsExpression(parent) ||
+			ts.isTypeAssertionExpression(parent) ||
+			ts.isNonNullExpression(parent) ||
+			ts.isSatisfiesExpression?.(parent)
+		)
+			node = parent;
+		else return node;
+	}
+}
+
+/** `this.x = 5`, `+= 5`, `++`, `delete`, `[this.x] = […]`, `for (this.x of …)`. */
 function isWritten(ts: TypeScript, node: TS.Expression): boolean {
-	const { parent } = node;
 	const { SyntaxKind } = ts;
-	return ts.isBinaryExpression(parent)
-		? parent.left === node &&
-				parent.operatorToken.kind >= SyntaxKind.FirstAssignment &&
-				parent.operatorToken.kind <= SyntaxKind.LastAssignment
-		: (ts.isPrefixUnaryExpression(parent) ||
-				ts.isPostfixUnaryExpression(parent)) &&
-				(parent.operator === SyntaxKind.PlusPlusToken ||
-					parent.operator === SyntaxKind.MinusMinusToken);
+	const self = around(ts, node);
+	const { parent } = self;
+	if (ts.isBinaryExpression(parent)) {
+		const { kind } = parent.operatorToken;
+		if (
+			parent.left === self &&
+			kind >= SyntaxKind.FirstAssignment &&
+			kind <= SyntaxKind.LastAssignment
+		)
+			return true;
+		return false;
+	}
+	if (
+		ts.isPrefixUnaryExpression(parent) ||
+		ts.isPostfixUnaryExpression(parent)
+	)
+		return (
+			parent.operator === SyntaxKind.PlusPlusToken ||
+			parent.operator === SyntaxKind.MinusMinusToken
+		);
+	if (ts.isDeleteExpression(parent)) return true;
+	if (ts.isForOfStatement(parent) || ts.isForInStatement(parent))
+		return parent.initializer === self;
+	if (ts.isSpreadElement(parent)) return isWritten(ts, parent);
+	if (ts.isArrayLiteralExpression(parent)) return isWritten(ts, parent);
+	if (ts.isPropertyAssignment(parent) || ts.isSpreadAssignment(parent))
+		return parent.name !== self && isWritten(ts, parent.parent);
+	return false;
+}
+
+/** Whether `this` goes somewhere, and is not only compared, copied, read or bound to its own method. */
+function isHandedOut(ts: TypeScript, self: TS.Expression): boolean {
+	const { SyntaxKind } = ts;
+	const { parent } = self;
+	if (ts.isCallExpression(parent)) {
+		const { expression } = parent;
+		return !(
+			parent.arguments[0] === self &&
+			ts.isPropertyAccessExpression(expression) &&
+			/^(bind|call|apply)$/.test(expression.name.text) &&
+			isAccess(ts, expression.expression) &&
+			isSelf(ts, expression.expression.expression)
+		);
+	}
+	// `const { logger } = this`, `({ logger } = this)`
+	if (ts.isVariableDeclaration(parent))
+		return !ts.isObjectBindingPattern(parent.name);
+	if (ts.isBinaryExpression(parent)) {
+		const { kind } = parent.operatorToken;
+		if (kind === SyntaxKind.EqualsToken)
+			return !ts.isObjectLiteralExpression(parent.left);
+		return (
+			kind === SyntaxKind.AmpersandAmpersandToken ||
+			kind === SyntaxKind.BarBarToken ||
+			kind === SyntaxKind.QuestionQuestionToken ||
+			kind === SyntaxKind.CommaToken
+		);
+	}
+	return !(
+		ts.isSpreadAssignment(parent) ||
+		ts.isTypeOfExpression(parent) ||
+		ts.isPrefixUnaryExpression(parent) ||
+		ts.isIfStatement(parent) ||
+		ts.isExpressionStatement(parent)
+	);
 }
