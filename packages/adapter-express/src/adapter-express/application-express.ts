@@ -188,8 +188,12 @@ export class AppExpress implements Server.IWebServer {
   private static readonly startedWithoutPort = new Set<AppExpress>();
   private bannerGenerator: BannerGenerator | null = null;
   private bannerConfig: BannerConfig | undefined;
-  /** What `setTrustProxy()` was given; `undefined` leaves Express as it is. */
-  private [TRUST_PROXY]: TrustProxy | undefined;
+  /**
+   * What `setTrustProxy()` was given; `undefined` leaves Express as it is.
+   * `declare` emits no field: its computed key would run when the class is
+   * defined, and bundlers would keep all of AppExpress in a `micro()` Worker.
+   */
+  declare private [TRUST_PROXY]: TrustProxy | undefined;
   private shutdownHandlers: Map<NodeJS.Signals, () => void> = new Map();
   private studioConfig: {
     enabled?: boolean;
