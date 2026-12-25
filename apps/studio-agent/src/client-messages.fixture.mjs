@@ -8,6 +8,7 @@
 // With `failing`, whatever the agent asks for its answers fails, with an
 // error that quotes a credential.
 
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -83,9 +84,16 @@ if (failing) {
   ]) {
     agent[name] = failNow;
   }
-  agent.scanRoutes = fail;
+  agent.rescan = fail;
   agent.databaseIntrospector = { getTableData: fail };
 }
+
+// A scan fails while the test keeps this file.
+const scan = agent.scanner.scan.bind(agent.scanner);
+agent.scanner.scan = () =>
+  fs.existsSync("scan-fails")
+    ? Promise.reject(new Error(`cannot read ${path.resolve("s3cret.ts")}`))
+    : scan();
 
 // After the agent's own listener, so its handlers are there.
 agent.io.on("connection", (socket) => {
