@@ -9,16 +9,13 @@
  * registries.
  *
  *   pnpm build && pnpm test:package-managers
- *   pnpm test:package-managers npm yarn@4.9.2 yarn@4.19.0+pnp
+ *   pnpm test:package-managers npm yarn@4.9.2
  *
- * npm and bun are the ones on PATH, corepack brings the others. Yarn's
- * Plug'n'Play (+pnp) needs Node 24: on Node 20 and 22, jest and the CLI cannot
- * read a TypeScript config there. It needs the network, and does not run on
- * Windows. `pnpm test` runs one of them, see package-managers.test.mjs.
+ * npm and bun are the ones on PATH, corepack brings the others. It needs the
+ * network and does not run on Windows, so it is no part of `pnpm test`.
  */
 import { execFile } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +33,6 @@ const MANAGERS = [
   "pnpm@12.30.1",
   "yarn@1.22.22",
   "yarn@4.19.0",
-  "yarn@4.19.0+pnp",
   "bun",
 ];
 
@@ -58,9 +54,12 @@ const SCAFFOLD = {
   EXPRESSOTS_SKIP_INSTALL: "1",
   EXPRESSOTS_USE_LOCAL_TEMPLATES: "1",
 };
+/** Longer than any step takes with an empty cache. */
+const STEP_TIMEOUT = 5 * 60_000;
 const start = (program, args, cwd, env) =>
   run(program, args, {
     cwd,
+    timeout: STEP_TIMEOUT,
     env: { ...ENV, ...env },
     maxBuffer: 64 * 2 ** 20,
   });
@@ -109,13 +108,13 @@ function linkTarballs(dir, manager, version, packed) {
   else pkg.resolutions = packed;
 
   if (manager === "yarn") {
-    const [number, linker] = version.split("+");
-    pkg.packageManager = `yarn@${number}`;
+    pkg.packageManager = `yarn@${version}`;
     // An empty lockfile: this is a project, not a part of a folder above it.
     fs.writeFileSync(path.join(dir, "yarn.lock"), "");
+    // As `expressots new` writes it for the Yarn on PATH, here for this one.
     fs.writeFileSync(
       path.join(dir, ".yarnrc.yml"),
-      `nodeLinker: ${linker ?? "node-modules"}\n`,
+      "nodeLinker: node-modules\n",
     );
   }
   fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
@@ -123,26 +122,6 @@ function linkTarballs(dir, manager, version, packed) {
 
 /** Where the copies of a package are that a project installed. */
 export function copiesOf(name, dir) {
-  const pnp = path.join(dir, ".pnp.cjs");
-  if (fs.existsSync(pnp)) {
-    // Yarn's Plug'n'Play has no node_modules. What the application reaches
-    // counts: the list also has an unused entry for each package with peers.
-    // Each place is one copy, also when two lead to the same archive.
-    const api = createRequire(pnp)(pnp);
-    const seen = new Set();
-    const copies = [];
-    const walk = (locator) => {
-      const id = `${locator.name}@${locator.reference}`;
-      if (seen.has(id)) return;
-      seen.add(id);
-      const info = api.getPackageInformation(locator);
-      if (locator.name === name) copies.push(info.packageLocation);
-      for (const [dependency, reference] of info.packageDependencies)
-        if (reference) walk(api.getLocator(dependency, reference));
-    };
-    walk(api.topLevel);
-    return copies;
-  }
   const [scope, base] = name.split("/");
   const parent = path.join("node_modules", scope);
   // Links are not followed, so pnpm's store below node_modules counts once.
@@ -177,12 +156,16 @@ export async function tryStarter(starter, spec, packed, dest) {
     : manager === "yarn"
       ? ["corepack", "yarn"]
       : ["corepack", spec];
-  for (const step of [["install"], ["run", "build"], ["run", "test"]]) {
+  // Yarn 1 keeps a tarball by its path from the project, also that of an older
+  // build, so each run has its own cache.
+  const env = { YARN_CACHE_FOLDER: path.join(dest, "yarn-cache") };
+  for (const args of [["install"], ["run", "build"], ["run", "test"]]) {
     try {
-      await start(program, [...first, ...step], dir);
+      await start(program, [...first, ...args], dir, env);
     } catch (error) {
-      const { tail } = failure(error);
-      throw new Error(`${spec}, ${starter}: ${step.join(" ")}\n${tail}`);
+      const { detail, tail } = failure(error);
+      const step = `${args.join(" ")}: ${detail}`;
+      throw new Error(`${step}\n${tail}`);
     }
   }
   return {

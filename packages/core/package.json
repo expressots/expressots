@@ -150,7 +150,6 @@
     "reflect-metadata": "0.2.2"
   },
   "peerDependencies": {
-    "@expressots/studio-agent": ">=4.0.0-0",
     "class-transformer": ">=0.5.0",
     "class-validator": ">=0.14.0",
     "express": ">=5.0.0",
@@ -158,9 +157,6 @@
     "zod": ">=3.22.0"
   },
   "peerDependenciesMeta": {
-    "@expressots/studio-agent": {
-      "optional": true
-    },
     "class-transformer": {
       "optional": true
     },
@@ -184,7 +180,6 @@
     "@commitlint/cli": "19.2.1",
     "@commitlint/config-conventional": "19.1.0",
     "@eslint/js": "10.0.1",
-    "@expressots/studio-agent": "workspace:*",
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
     "@types/node": "20.19.43",

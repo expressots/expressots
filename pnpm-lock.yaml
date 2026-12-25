@@ -236,6 +236,9 @@ importers:
 
   packages/adapter-express:
     dependencies:
+      '@expressots/core':
+        specifier: workspace:*
+        version: link:../core
       '@expressots/shared':
         specifier: workspace:*
         version: link:../shared
@@ -258,9 +261,6 @@ importers:
       '@eslint/js':
         specifier: 10.0.1
         version: 10.0.1(eslint@10.17.0(jiti@2.7.0))
-      '@expressots/core':
-        specifier: workspace:*
-        version: link:../core
       '@expressots/studio-agent':
         specifier: workspace:*
         version: link:../../apps/studio-agent
@@ -545,9 +545,6 @@ importers:
       '@eslint/js':
         specifier: 10.0.1
         version: 10.0.1(eslint@10.17.0(jiti@2.7.0))
-      '@expressots/studio-agent':
-        specifier: workspace:*
-        version: link:../../apps/studio-agent
       '@types/express':
         specifier: ^5.0.6
         version: 5.0.6
@@ -4394,7 +4391,6 @@ packages:
   marked-terminal@7.3.0:
     resolution: {integrity: sha512-t4rBvPsHc57uE/2nJOLmMbZCQ4tgAccAED3ngXQqW6g+TxA488JzJ+FK3lQkzBQOI1mRV/r/Kq+1ZlJ4D0owQw==}
     engines: {node: '>=16.0.0'}
-    deprecated: Contains a bug, please upgrade to 7.3.1
     peerDependencies:
       marked: '>=1 <16'
 

@@ -94,7 +94,13 @@ cd ../my-v5-app && npm run dev        # then: curl http://localhost:3000/api/hea
 - **To add `@expressots/auth`,** which is not on npm yet: the same way. It is a private package, and `pack:local` packs one of those only for an application that lists it.
 - **To remove it:** stop the application, then delete `../my-v5-app` and, if you like, `.local-packs/`.
 
-After a change to a dependency of a package or a starter, `pnpm build && pnpm test:package-managers` installs, builds and tests new projects with npm, pnpm, Yarn and bun, and counts the copies of `@expressots/core`. It takes about two minutes. `pnpm test` in CI does the same with Yarn 4 only.
+### Try every package manager
+
+```bash
+pnpm build && pnpm test:package-managers
+```
+
+It installs, builds and tests new projects with npm, pnpm, Yarn and bun, and counts the copies of `@expressots/core`. Run it after a change to a dependency or peer dependency of a package or to a starter's `package.json`, and before a release. It needs the network and takes about two minutes, so `pnpm test` does not run it.
 
 ## Submitting Pull Requests
 

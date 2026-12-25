@@ -47,7 +47,7 @@
 | `@expressots/core`                        | `.` is today's `/next`. `./next` is the same module                                                               | `@expressots/micro`                                                       |
 | `@expressots/micro`                       | As today, plus `./middleware` ([section 2](#2-what-v5-lacks))                                                     | none                                                                      |
 | `@expressots/compat` (new)                | v4's core, unchanged: `.`, `/testing`, `/di`, `/render`, `/path-resolver`. Its `/next` re-exports the real core 5 | `shared`, `reflect-metadata`, core 5 under the name `@expressots/core-v5` |
-| `@expressots/adapter-express`             | As 4.6. `@expressots/core` is a **peer** (since 4.6.2)                                                            | `express`, `qs`, `shared`, `reflect-metadata`                             |
+| `@expressots/adapter-express`             | As 4.6. `@expressots/core` becomes a **peer** instead of a dependency                                             | `express`, `qs`, `shared`, `reflect-metadata`                             |
 | `shared`, `cli`, `studio`, `studio-agent` | Same names                                                                                                        | as today                                                                  |
 
 **The one line.** Imports, `tsconfig` and code stay as they are:
@@ -58,6 +58,8 @@
 ```
 
 `adapter-express` and `shared` move to 5.0.0 like any version bump. Tested with trial packages on `examples/01-starter-api`, npm and pnpm: it type-checks and starts, there is one copy of v4's core, and one file imports v4 and `@expressots/core/next` together **[ran]**. Bun, Yarn and a real registry alias are not tested.
+
+**What the peer costs.** An application that lists only the adapter does not start with Yarn ("Cannot find module '@expressots/core'"), and with npm an update of the adapter alone stops (`ERESOLVE`) or, as `npm update`, changes nothing without a word **[ran]**. So the guide has to say: list `@expressots/core`, and update both together.
 
 | Choice                              | Recommendation                                        | Why                                                                                                |
 | ----------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------- |

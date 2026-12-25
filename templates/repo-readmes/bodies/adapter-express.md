@@ -1,7 +1,7 @@
 ## Install
 
 ```bash
-npm i @expressots/adapter-express @expressots/core
+npm i @expressots/adapter-express
 ```
 
 ## What This Package Does

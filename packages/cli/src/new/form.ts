@@ -18,6 +18,7 @@ import {
 	resolveTargetFromChoice,
 	templateSupportsTargetPrompt,
 } from "./target-prompt";
+import { quarantineFix, writeYarnrc } from "./yarnrc";
 
 /**
  * Install dependencies using the selected package manager
@@ -156,6 +157,8 @@ async function packageManagerInstall({
 					}
 					console.log("");
 				}
+				const fix = quarantineFix(diagnosticBuffer.join("\n"));
+				if (fix) console.log(`${chalk.bold.yellow(fix)}\n`);
 				reject(
 					new Error(
 						`${packageManager} install exited with code ${code}`,
@@ -975,6 +978,9 @@ const projectForm = async (
 
 		if (answer.packageManager === "pnpm") {
 			writePnpmAllowBuildsConfig(answer.name);
+		}
+		if (answer.packageManager === "yarn") {
+			writeYarnrc(answer.name);
 		}
 
 		// Before the install: a lockfile names the project, and a failed

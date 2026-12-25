@@ -642,7 +642,6 @@ export function applyCloudflareTarget({
 	// would be dead weight that also invites tests written against the wrong
 	// runtime.
 	delete pkg.devDependencies.jest;
-	delete pkg.devDependencies["jest-util"];
 	delete pkg.devDependencies["ts-jest"];
 	delete pkg.devDependencies["@types/jest"];
 

@@ -81,17 +81,33 @@
     "lint:fix": "eslint \"src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/"
   },
   "dependencies": {
+    "@expressots/core": "workspace:*",
     "@expressots/shared": "workspace:*",
     "express": "^5.1.0",
     "qs": "^6.17.2",
     "reflect-metadata": "0.2.2"
   },
   "peerDependencies": {
-    "@expressots/core": "workspace:^",
-    "@expressots/studio-agent": ">=4.0.0-0"
+    "@expressots/studio-agent": ">=4.0.0-0",
+    "class-transformer": "*",
+    "class-validator": "*",
+    "yup": "*",
+    "zod": "*"
   },
   "peerDependenciesMeta": {
     "@expressots/studio-agent": {
+      "optional": true
+    },
+    "class-transformer": {
+      "optional": true
+    },
+    "class-validator": {
+      "optional": true
+    },
+    "yup": {
+      "optional": true
+    },
+    "zod": {
       "optional": true
     }
   },
@@ -99,7 +115,6 @@
     "@commitlint/cli": "19.2.1",
     "@commitlint/config-conventional": "19.2.2",
     "@eslint/js": "10.0.1",
-    "@expressots/core": "workspace:*",
     "@expressots/studio-agent": "workspace:*",
     "@types/express": "^5.0.6",
     "@types/jest": "30.0.0",

@@ -27,7 +27,7 @@
 ## Install
 
 ```bash
-npm i @expressots/adapter-express @expressots/core
+npm i @expressots/adapter-express
 ```
 
 ## What This Package Does
@@ -124,7 +124,6 @@ void main();
 
 - Express 5 (the adapter targets the Express 5 API; body parsing uses the Express 5 native parsers)
 - Node.js >= 20.19.0
-- `@expressots/core` is a peer dependency: your application lists it, and the adapter uses that copy. Every starter lists it. Keep all `@expressots/*` packages on one version and update them together.
 - `@expressots/studio-agent` is an optional peer dependency: install it to enable ExpressoTS Studio integration, or omit it with no impact on the adapter.
 - `@FileUpload()` and `Middleware.upload()` need `multer` 2 or newer, which your application installs.
 
