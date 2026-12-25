@@ -47,7 +47,7 @@
 | `@expressots/core`                        | `.` is today's `/next`. `./next` is the same module                                                               | `@expressots/micro`                                                       |
 | `@expressots/micro`                       | As today, plus `./middleware` ([section 2](#2-what-v5-lacks))                                                     | none                                                                      |
 | `@expressots/compat` (new)                | v4's core, unchanged: `.`, `/testing`, `/di`, `/render`, `/path-resolver`. Its `/next` re-exports the real core 5 | `shared`, `reflect-metadata`, core 5 under the name `@expressots/core-v5` |
-| `@expressots/adapter-express`             | As 4.6. `@expressots/core` becomes a **peer** instead of a dependency                                             | `express`, `qs`, `shared`, `reflect-metadata`                             |
+| `@expressots/adapter-express`             | As 4.6. `@expressots/core` is a **peer** (since 4.6.2)                                                            | `express`, `qs`, `shared`, `reflect-metadata`                             |
 | `shared`, `cli`, `studio`, `studio-agent` | Same names                                                                                                        | as today                                                                  |
 
 **The one line.** Imports, `tsconfig` and code stay as they are:

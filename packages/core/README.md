@@ -51,6 +51,7 @@ Without a `.env` file, as in a container, `bootstrap(App, { envFileConfig: { req
 - Ships dual builds: ESM (`import`) and CommonJS (`require`), selected automatically via conditional exports.
 - Subpath entry points: `@expressots/core/testing`, `@expressots/core/di`, `@expressots/core/render`, `@expressots/core/path-resolver`.
 - Validation is bring-your-own: `zod`, `yup`, and `class-validator` are optional peer dependencies. Install only the one you use; the matching adapter is detected at runtime.
+- `@expressots/studio-agent` is an optional peer dependency too, for ExpressoTS Studio.
 
 ## Testing Utilities
 

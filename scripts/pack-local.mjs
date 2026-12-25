@@ -302,9 +302,9 @@ function linkProject(dir) {
     process.exit(1);
   }
 
-  // Direct dependencies alone are not enough: @expressots/adapter-express
-  // depends on @expressots/core by version, so the published copy gets
-  // installed alongside the local one and the bundler picks the wrong file.
+  // Direct dependencies alone are not enough: @expressots/core depends on
+  // @expressots/micro by version, so the published copy gets installed
+  // alongside the local one and the bundler picks the wrong file.
   // Every package manager spells this differently.
   const overrides = {};
   for (const name of linked) {
