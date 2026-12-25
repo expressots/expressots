@@ -211,6 +211,37 @@ describe("micro requests", () => {
     expect(body).toEqual({ tag: ["a", "b"], q: "x" });
   });
 
+  it("takes any name in a query or a form as a plain name", async () => {
+    const app = micro()
+      .get("/query", (request, ctx) => ({
+        names: Object.keys(ctx.query),
+        values: Object.values(ctx.query),
+        inherited: String(ctx.query.constructor ?? "none"),
+      }))
+      .post("/form", async (request, ctx) => {
+        const form = (await ctx.body()) as Record<string, unknown>;
+        return [Object.keys(form), Object.values(form)];
+      });
+    const text = "constructor=1&__proto__=2&__proto__=3&toString=4";
+    const names = ["constructor", "__proto__", "toString"];
+    const values = ["1", ["2", "3"], "4"];
+    expect(await (await call(app, `/query?${text}`)).json()).toEqual({
+      names,
+      values,
+      inherited: "1",
+    });
+    for (const path of ["/query", "/query?a=1"])
+      expect(await (await call(app, path)).json()).toMatchObject({ inherited: "none" });
+
+    const multipart = new FormData();
+    new URLSearchParams(text).forEach((value, name) => multipart.append(name, value));
+    for (const body of [new URLSearchParams(text), multipart])
+      expect(await (await call(app, "/form", { method: "POST", body })).json()).toEqual([
+        names,
+        values,
+      ]);
+  });
+
   it("parses a body by its content type", async () => {
     const app = micro().post("/echo", async (request, ctx) => ({ body: await ctx.body() }));
     const json = await call(app, "/echo", {

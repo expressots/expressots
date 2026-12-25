@@ -322,11 +322,15 @@ export const answerTo = (
 ): Response | Promise<Response> =>
   isPending(value) ? answerLater(value, hooks, status) : toResponse(value, hooks, status);
 
-/** The fields of a query or a form. A name given more than once becomes an array, in order. */
+/**
+ * The fields of a query or a form. A name given more than once becomes an
+ * array, in order. The object inherits nothing, so `constructor` and
+ * `__proto__` are names like any other.
+ */
 function fieldsOf<T>(source: {
   forEach(visit: (value: T, key: string) => void): void;
 }): Record<string, T | Array<T>> {
-  const fields: Record<string, T | Array<T>> = {};
+  const fields = Object.create(null) as Record<string, T | Array<T>>;
   source.forEach((value, key) => {
     const existing = fields[key];
     if (existing === undefined) fields[key] = value;
@@ -610,7 +614,7 @@ export function micro<TEnv = unknown>(
     const ctx: Context = new Context(
       request,
       url,
-      url.search === "" ? {} : fieldsOf(url.searchParams),
+      url.search === "" ? Object.create(null) : fieldsOf(url.searchParams),
       env as TEnv,
       (promise) => {
         // Adopted for a runtime too: Workers would pass over its own `then`.
