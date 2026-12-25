@@ -46,8 +46,11 @@ describe("problem documents, compared with @expressots/core", () => {
     ["a 500 AppError", new AppError("Payment provider is down", 500)],
     ["a plain error", new Error("database password rejected")],
     [
-      "a body parser's 400",
-      Object.assign(new Error("Unexpected token"), { status: 400 }),
+      "an http-errors 400",
+      Object.assign(new Error("Unexpected token"), {
+        status: 400,
+        expose: true,
+      }),
     ],
     [
       "a withheld 400",
@@ -55,7 +58,11 @@ describe("problem documents, compared with @expressots/core", () => {
     ],
     [
       "a framework code",
-      Object.assign(new Error("No route"), { code: "EXP2003", status: 404 }),
+      Object.assign(new Error("No route"), {
+        code: "EXP2003",
+        status: 404,
+        expose: true,
+      }),
     ],
   ])("builds the same document as core for %s", (_, error) => {
     for (const exposeUnexpected of [false, true]) {
@@ -66,7 +73,23 @@ describe("problem documents, compared with @expressots/core", () => {
     }
   });
 
-  // The one difference from core: core sends a thrown string as `detail`
+  // They differ here on purpose. For core a 4xx status is enough to send an
+  // error's text. micro asks for `HttpError`, `AppError` or `expose: true`:
+  // the error of an HTTP client has a 4xx status too, and its text is not
+  // for the caller.
+  it("keeps the text of another error with a 4xx status, where core sends it", () => {
+    const error = Object.assign(new Error("Unexpected token"), { status: 400 });
+    expect(problemFromError(error)).toEqual({
+      type: "https://doc.expresso-ts.com/docs/errors/internal-server-error",
+      title: "Bad Request",
+      status: 400,
+      detail: "An unexpected error occurred.",
+      errorCode: "EXP2002",
+    });
+    expect(coreProblemFromError(error).detail).toBe("Unexpected token");
+  });
+
+  // Another difference from core: core sends a thrown string as `detail`
   // outside production. Here only an error's message is ever sent.
   it("never sends back a thrown value that is not an error", () => {
     for (const exposeUnexpected of [false, true]) {
