@@ -46,10 +46,10 @@ import {
   type AccessPolicy,
   extractHandshakeToken,
   isOriginAllowed,
-  isRequestAllowed,
   isTokenAccepted,
   resolveAccessPolicy,
 } from "./access/access-policy.js";
+import { guardServer } from "./access/request-gate.js";
 import {
   redactCookies,
   redactHeaders,
@@ -1427,8 +1427,8 @@ export class StudioAgent {
       );
     });
 
-    // Who may connect is decided in `access/access-policy.ts`: the origin
-    // gate here (every handshake and upgrade), the token gate just below.
+    // Who is answered is decided in `access/access-policy.ts`: by name and
+    // origin in `guardServer()` for every request, by token just below.
     this.io = new SocketIOServer(this.httpServer, {
       cors: {
         origin: (origin, callback) => {
@@ -1439,11 +1439,11 @@ export class StudioAgent {
         },
         methods: ["GET", "POST"],
       },
-      allowRequest: (req, callback) => {
-        const allowed = isRequestAllowed(req.headers, this.access);
-        callback(allowed ? null : "Origin not allowed", allowed);
-      },
+      // Studio brings its own client.
+      serveClient: false,
     });
+    // After Socket.IO, so that its listeners are behind the guard too.
+    guardServer(this.httpServer, this.access);
 
     this.io.use((socket, next) => {
       if (
