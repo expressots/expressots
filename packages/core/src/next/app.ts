@@ -737,11 +737,11 @@ export function createApp<Env = unknown>(
     // Frozen: a handler that keeps a caller's data on the controller would
     // hand it to the next caller, so that throws instead. A freeze is one
     // level deep, so a field that holds a collection stops the start.
-    const ownInstance = perRequest.has(entry);
-    const shared = ownInstance
-      ? undefined
-      : Object.freeze(container.get(entry.provider.token));
-    for (const [field, value] of Object.entries(shared ?? {})) {
+    // `false`: every request gets a controller of its own.
+    const shared =
+      !perRequest.has(entry) &&
+      Object.freeze(container.get(entry.provider.token));
+    for (const [field, value] of Object.entries(shared || {})) {
       if (isMutable(value, known))
         throw new FrameworkError(
           `${entry.name}.${field} can change, and every request shares it.`,
@@ -768,9 +768,8 @@ export function createApp<Env = unknown>(
         handler: route.name,
       });
       const run = (input: RouteInput): unknown => {
-        const instance = ownInstance
-          ? container.get(entry.provider.token, new Map())
-          : shared;
+        const instance =
+          shared || container.get(entry.provider.token, new Map());
         let result: unknown;
         if (interceptors.length === 0)
           result = route.call(instance, input as unknown as Input);
