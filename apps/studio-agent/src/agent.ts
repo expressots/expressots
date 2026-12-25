@@ -856,13 +856,11 @@ export class StudioAgent {
       // until the next `updateRuntimeInfo()` callback.
       this.mergeRuntimeMiddlewareIntoStructure();
 
-      // Apply the host-supplied global URL prefix. Earlier versions
-      // tried to recover the prefix from `app.router.stack[i].regexp`
-      // at runtime, but Express 5 dropped that field in favour of
-      // opaque `matchers` closures, so the prefix is no longer
-      // recoverable from the layer alone. The host already passes it
-      // in via `agentOptions.globalPrefix` — use that as the source of
-      // truth.
+      // Apply the host-supplied global URL prefix. The router stack is no
+      // source for it: Express 4 has it in `layer.regexp`, `router` 2.3.0
+      // in `layer.rawPath`, but 2.2.0 only in a closure. The host passes
+      // it in via `agentOptions.globalPrefix`, so that is the source of
+      // truth for the routes found in the source.
       this.applyGlobalPrefixToRoutes();
 
       // If Express app is provided, also scan runtime routes and merge
@@ -878,13 +876,17 @@ export class StudioAgent {
         const prefix = this.normaliseGlobalPrefix(this.config.globalPrefix);
 
         for (const runtimeRoute of runtimeRoutes) {
-          // Apply the same global prefix to runtime routes — Express 5
-          // strips it from `app.router.stack` (the prefix lives inside
-          // sub-router matcher closures), so `scanExpressApp` returns
-          // un-prefixed paths just like the static scanner.
-          const fullPath = prefix
-            ? this.joinPrefixWithRoute(prefix, runtimeRoute.path)
-            : runtimeRoute.path;
+          // The path is the full one already, unless the scan could not
+          // read where the router is mounted. That router is most likely
+          // the host's own, which is under the global prefix.
+          let { path: fullPath, originalPath } = runtimeRoute;
+          if (originalPath !== undefined) {
+            if (prefix) {
+              fullPath = this.joinPrefixWithRoute(prefix, originalPath);
+            }
+          } else if (prefix && fullPath.startsWith(`${prefix}/`)) {
+            originalPath = fullPath.slice(prefix.length);
+          }
 
           const exact = this.routes.find(
             (r) => r.path === fullPath && r.method === runtimeRoute.method,
@@ -895,10 +897,9 @@ export class StudioAgent {
             ...runtimeRoute,
             path: fullPath,
             // Keep the un-prefixed form so a later prefix change rewrites
-            // this route the same way it does decorator-discovered ones.
-            ...({ originalPath: runtimeRoute.path } as {
-              originalPath: string;
-            }),
+            // this route the same way it does decorator-discovered ones. A
+            // route outside the global prefix has none, and stays.
+            ...(originalPath !== undefined ? { originalPath } : {}),
           });
         }
       }
