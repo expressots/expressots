@@ -76,6 +76,16 @@ describe("the server", () => {
     ]);
   });
 
+  it("writes the test of generate_crud for the core of the project", async () => {
+    const core = path.join(dir, "project/node_modules/@expressots/core");
+    fs.mkdirSync(core, { recursive: true });
+    fs.writeFileSync(path.join(core, "package.json"), '{"version":"4.6.0"}');
+    const { text } = await call("generate_crud", { entity: "product" });
+    fs.rmSync(core, { recursive: true });
+
+    expect(text).toContain("createTestApp(App, { autoCleanup: false })");
+  });
+
   it("reads the target of generate_test from the project", async () => {
     const { text } = await call("generate_test", {
       targetFile: "src/a.ts",

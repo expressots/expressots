@@ -12,7 +12,7 @@ import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 describe("UserController", () => {
   let app: TestAppResult;
   beforeAll(async () => {
-    app = await createTestApp(App, { autoCleanup: false });
+    app = await createTestApp(App, { autoCleanup: false, shutdown: true });
   });
   afterAll(() => app.cleanup());
 

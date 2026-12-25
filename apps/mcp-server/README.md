@@ -135,7 +135,10 @@ import {
   generateTest,
 } from "@expressots/mcp-server";
 
-const { files, nextSteps } = generateCrud({ entity: "Product" });
+const { files, nextSteps } = generateCrud(
+  { entity: "Product" },
+  "/path/to/your/project",
+);
 
 const dto = generateDto({
   name: "CreateProduct",
@@ -145,7 +148,7 @@ const dto = generateDto({
   ],
 });
 
-// Paths are relative to the second argument, or else to the current directory.
+// The second argument is the project, or else the current directory.
 const test = generateTest(
   { targetFile: "src/app.controller.ts", testType: "e2e" },
   "/path/to/your/project",
