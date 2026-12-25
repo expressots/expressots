@@ -431,6 +431,7 @@ What the code becomes:
 | `IGuard.canActivate()`, `IInterceptor.intercept(context, next)`                              | `Guard.check()` answering true or false, `Interceptor.intercept()` where `next` is a function                 |
 | `class App extends AppExpress` with its hooks                                                | `export const app = createApp([…], { prefix, authenticate, guards, middleware, maxBodySize })`                |
 | `loadEnvSync(); void bootstrap(App);`                                                        | `import "./env";` first, then `void serve(app, { port })`                                                     |
+| `this.setTrustProxy(1)` in `App`                                                             | `serve(app, { port, trustProxy: 1 })`                                                                         |
 | `createTestApp(App)`                                                                         | `createTestApp(app)`                                                                                          |
 
 - Path parameters and query values get a schema where the project has zod 3.24 or
@@ -457,6 +458,12 @@ What the code becomes:
   interceptor no longer sees the callers a guard refuses, which `express-interceptor`
   names. To log or count those too, do it in a `middleware` of the route or of
   `createApp()`: v5 runs it before the guards.
+- `this.setTrustProxy()` moves if it is a statement of its own in
+  `globalConfiguration()` or `configureServices()`, and its value means the same in
+  `src/main.ts`: a literal, `process.env`, or a `const` that a file exports. The last
+  call counts, as in v4. `trust-proxy` blocks any other call and gives the statement to
+  write. It also names Express's own `app.set("trust proxy", …)`, which `upgrade` does
+  not convert: the two read some `X-Forwarded-For` headers differently.
 - Guards keep v4's order on a route. `unknown-code` blocks where that order depends on
   a `priority` the code does not tell: the class or its base sets it in code, has a
   decorator on the field, or gives `this` to other code in its constructor.
@@ -488,8 +495,10 @@ Some answers change that no finding names, in every project:
 While a module stays on v4, `src/app.ts` exports both halves: `App` with v4's
 modules, and `app = createApp([…])` with the moved ones. `src/main.ts` serves both on
 one port, `serve(app, { port, fallback: await v4.getRequestListener() })`, and v5
-answers first. Fix a finding and run `upgrade --write` again: the module joins the
-same `createApp()`, and the last run takes `App` and the fallback away. Until then,
+answers first. `trustProxy` of `serve()` is for the v5 half only, so `App` keeps its
+`this.setTrustProxy()` until the last run. Fix a finding and run `upgrade --write`
+again: the module joins the same `createApp()`, and the last run takes `App` and the
+fallback away. Until then,
 `mixed-state` and `v4-test` say what differs: a test of a moved route starts `app`,
 not `App`, and `check` and `inspect` read only the v5 half, which they say
 (`notCovered` in the JSON). A test that asks routes of both halves starts both, and

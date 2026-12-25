@@ -244,9 +244,11 @@ describe.each(Object.entries(FIXTURES))("%s", (name, requests) => {
 it("sees every rule that says `changed` in a fixture", () => {
 	expect(
 		// A project on both versions: mixed.spec.ts. A .env file: traps.spec.ts.
+		// Express's setting on an application of another file: trust-proxy.spec.ts.
 		[...changedRules()].filter(
 			(rule) =>
-				!seen.has(rule) && !["mixed-state", "env-order"].includes(rule),
+				!seen.has(rule) &&
+				!["mixed-state", "env-order", "trust-proxy"].includes(rule),
 		),
 	).toEqual([]);
 });
