@@ -13,6 +13,8 @@ import {
   LazyServiceIdentifier,
   Logger,
   LoggingInterceptor,
+  multiInject,
+  named,
   PerformanceInterceptor,
   PerformanceInterceptorService,
   pipeInterceptors,
@@ -407,6 +409,148 @@ describe("an interceptor of the application's own, in place of a built-in", () =
   });
 });
 
+describe("a binding of the application's own that has a condition", () => {
+  type Bound = ReturnType<ReturnType<AppContainer["Container"]["bind"]>["toConstantValue"]>;
+  class Mine extends Recorded {}
+  class Elsewhere {}
+  const conditions: Record<string, (bound: Bound) => unknown> = {
+    'whenTargetNamed("admin")': (bound) => bound.whenTargetNamed("admin"),
+    'whenTargetTagged("for", "admin")': (bound) => bound.whenTargetTagged("for", "admin"),
+    "whenInjectedInto(Elsewhere)": (bound) => bound.whenInjectedInto(Elsewhere),
+    "whenParentNamed()": (bound) => bound.whenParentNamed("admin"),
+    "whenAnyAncestorIs(Elsewhere)": (bound) => bound.whenAnyAncestorIs(Elsewhere),
+    "when() that is false": (bound) => bound.when(() => false),
+  };
+
+  /** The route runs `type`, and the controller asks the container for it. */
+  const startWith = async (
+    type: new (...args: Array<never>) => object,
+    hook: "configureServices" | "postServerInitialization",
+    bind: (container: AppContainer["Container"]) => void,
+    decorate: (target: object, key: undefined, index: number) => void = () => undefined,
+  ) => {
+    @controller("/")
+    class HomeController {
+      constructor(@decorate @inject(type) readonly injected: object) {}
+      @UseInterceptors(type as never) @Get("/") home() {
+        return { injected: this.injected.constructor.name };
+      }
+    }
+    class App extends AppExpress {
+      readonly modules: AppContainer = this.configContainer([CreateModule([HomeController])], {
+        controllers: "listed",
+      });
+      async configureServices() {
+        const { Container } = this.modules;
+        Container.bind(Clock).toSelf();
+        setupInterceptorsForExpress(Container, {
+          builtIn: { logging: true },
+          customInterceptors: [NeedsClock],
+        });
+        if (hook === "configureServices") bind(Container);
+      }
+      async postServerInitialization() {
+        if (hook === "postServerInitialization") bind(this.modules.Container);
+      }
+    }
+    return (app = await createTestApp(App, { autoCleanup: false }));
+  };
+  const askHome = async (app: TestAppResult) => {
+    ran = [];
+    const answer = await fetch(`${app.baseUrl}/`);
+    return { status: answer.status, ran, ...((await answer.json()) as object) };
+  };
+  const mine = (type: unknown) => (container: AppContainer["Container"]) =>
+    container.bind<object>(type as never).toConstantValue(new Mine()) as Bound;
+
+  describe.each([
+    ["builtIn", LoggingInterceptor, []],
+    ["customInterceptors", NeedsClock, ["NeedsClock"]],
+  ] as const)("beside one in %s", (_option, type, ranByDefault) => {
+    describe.each(["configureServices", "postServerInitialization"] as const)("in %s", (hook) => {
+      it.each(Object.entries(conditions))("%s leaves the others as they are", async (_, when) => {
+        const app = await startWith(type, hook, (container) => void when(mine(type)(container)));
+
+        const expected = { status: 200, ran: ranByDefault, injected: type.name };
+        expect(await askHome(app)).toEqual(expected);
+        expect(await askHome(app)).toEqual(expected);
+        expect(logged.warn.mock.calls.flat().join("\n")).not.toMatch(/EXP\d|later binding/);
+      });
+
+      it("whenTargetNamed() is what a controller with that name gets", async () => {
+        const app = await startWith(
+          type,
+          hook,
+          (container) => void mine(type)(container).whenTargetNamed("admin"),
+          named("admin") as never,
+        );
+
+        expect(await askHome(app)).toEqual({ status: 200, ran: ranByDefault, injected: "Mine" });
+      });
+
+      it("whenTargetIsDefault() counts for the route", async () => {
+        const app = await startWith(
+          type,
+          hook,
+          (container) => void mine(type)(container).whenTargetIsDefault(),
+        );
+
+        expect(await askHome(app)).toEqual({ status: 200, ran: ["Mine"], injected: "Mine" });
+      });
+    });
+
+    it("a list has both, as without a condition", async () => {
+      const app = await startWith(type, "postServerInitialization", () => undefined);
+      mine(type)(app.container);
+
+      @injectable()
+      class HasAll {
+        constructor(@multiInject(type as never) readonly all: Array<object>) {}
+      }
+      app.container.bind(HasAll).toSelf();
+      const { all } = app.container.get(HasAll);
+      expect(all.map((one) => one.constructor.name)).toEqual([type.name, "Mine"]);
+    });
+  });
+
+  it("a when() that throws for a route leaves it the one from the start", async () => {
+    const app = await startWith(
+      LoggingInterceptor,
+      "postServerInitialization",
+      (container) =>
+        void mine(LoggingInterceptor)(container).when(
+          (request) => request.parentRequest!.serviceIdentifier === Elsewhere,
+        ),
+    );
+
+    expect(await askHome(app)).toEqual({ status: 200, ran: [], injected: "LoggingInterceptor" });
+  });
+
+  it("two that match a route leave it the one from the start", async () => {
+    @controller("/")
+    class HomeController {
+      @UseInterceptors(LoggingInterceptor) @Get("/") home() {
+        return "ok";
+      }
+    }
+    class App extends AppExpress {
+      readonly modules: AppContainer = this.configContainer([CreateModule([HomeController])], {
+        controllers: "listed",
+      });
+      async configureServices() {
+        setupInterceptorsForExpress(this.modules.Container, { builtIn: { logging: true } });
+      }
+      async postServerInitialization() {
+        mine(LoggingInterceptor)(this.modules.Container).when(() => true);
+        mine(LoggingInterceptor)(this.modules.Container).whenTargetIsDefault();
+      }
+    }
+    app = await createTestApp(App, { autoCleanup: false });
+
+    expect(await ask(app, "/")).toEqual({ status: 200, ran: [] });
+  });
+});
+
 describe("a start goes on", () => {
   const startWith = async (
     interceptor: new (...args: Array<never>) => Recorded,
@@ -529,6 +673,74 @@ describe("the check for EXP4017", () => {
       expect(warned()).toContain(`${Missing.name} gets undefined for Clock on GET /`);
       expect(warned()).toContain("Code: EXP4017");
       expect(warned()).not.toContain("A check does not run");
+    });
+  });
+
+  describe("when postServerInitialization() does not end", () => {
+    const LIMIT = 10_000;
+    /** The start waits 100 ms where it would wait 10 seconds. */
+    const shorten = () => {
+      const real = globalThis.setTimeout;
+      const limits: Array<NodeJS.Timeout> = [];
+      jest.spyOn(globalThis, "setTimeout").mockImplementation(((
+        run: () => void,
+        ms?: number,
+        ...given: Array<unknown>
+      ) => {
+        if (ms !== LIMIT) return real(run, ms, ...(given as []));
+        const limit = real(run, 100, ...(given as []));
+        limits.push(limit);
+        return limit;
+      }) as never);
+      return limits;
+    };
+    const hanging = (name: string) => {
+      const Missing = { [name]: class extends NeedsClock {} }[name];
+      injectable()(Missing);
+      let end!: () => void;
+      const ends = new Promise<void>((resolve) => (end = resolve));
+      let begun!: () => void;
+      const begins = new Promise<void>((resolve) => (begun = resolve));
+      class App extends appWith(Missing) {
+        override async postServerInitialization() {
+          begun();
+          await ends;
+        }
+      }
+      return { App, end, begins };
+    };
+    const findings = () => warned().match(/gets undefined for Clock/g) ?? [];
+
+    it.each(["listen()", "getRequestListener()"])("%s names it, once", async (how) => {
+      const limits = shorten();
+      const { App, end, begins } = hanging(`Hanging${how.length}`);
+      const app = new App();
+      const started = how === "listen()" ? app.listen(0) : app.getRequestListener();
+      try {
+        await begins;
+        expect(limits.map((limit) => limit.hasRef())).toEqual([false]);
+        expect(findings()).toHaveLength(0);
+        await later(200);
+        expect(findings()).toHaveLength(1);
+        expect(warned()).toContain("The start has not ended yet");
+      } finally {
+        end();
+        await started;
+        await app.stop();
+      }
+      expect(findings()).toHaveLength(1);
+    });
+
+    it("says nothing once the application has stopped", async () => {
+      shorten();
+      const { App, begins } = hanging("Stopped");
+      const app = new App();
+      void app.listen(0);
+      await begins;
+      await app.stop();
+      await later(200);
+
+      expect(findings()).toHaveLength(0);
     });
   });
 });

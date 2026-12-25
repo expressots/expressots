@@ -86,17 +86,20 @@ export function warnOfSkippedInterceptors(error: unknown, route: string): void {
  * application's own code: the caller sees to it that the start goes on.
  *
  * @param routes - The interceptors of each route, by the route's name.
+ * @param isStarting - Whether the start has not ended, so it may still bind.
  * @internal
  */
 export function warnOfInterceptors(
   container: interfaces.Container,
   routes: ReadonlyMap<string, ReadonlyArray<unknown>>,
+  isStarting = false,
 ): void {
   if (routes.size === 0 || !container.isBound(InterceptorRegistry)) return;
   const planned = plannedBinding(container, InterceptorRegistry);
   // Creating the routes has created it. Without it nothing is certain.
   if (planned instanceof FrameworkError || !planned?.cache) return;
   const registry = planned.cache as InterceptorRegistry;
+  const note = unseen(isStarting);
   const incomplete = new Set<unknown>();
   const bindings = new Map<unknown, ReturnType<typeof bindingOf>>();
 
@@ -118,7 +121,7 @@ export function warnOfInterceptors(
         if (typeof member !== "function") continue;
         if (registry.created(member)) {
           if (binding instanceof FrameworkError && registry.isReplaced(member))
-            warnOfUnusedBinding(member, route, binding);
+            warnOfUnusedBinding(member, route, binding, true, note);
           continue;
         }
         // The container creates it, or that is not known.
@@ -126,9 +129,12 @@ export function warnOfInterceptors(
         // The registry gives a built-in what it asks for.
         if (binding === false && BUILT_IN.has(member)) continue;
         const missing = getsUndefinedFor(member);
-        if (missing.length === 0) continue;
-        incomplete.add(member);
-        warnOfMissing(member, missing, route, binding);
+        if (missing.length > 0) {
+          incomplete.add(member);
+          warnOfMissing(member, missing, route, binding, note);
+        } else if (binding && registry.bindingsForRoutes(member).length > 0) {
+          warnOfUnusedBinding(member, route, binding, false, note);
+        }
       }
     }
 
@@ -361,11 +367,13 @@ const reasonOf = (error: unknown): string =>
  */
 const IF_OPTIONAL = "Where undefined is meant, add @optional() instead.";
 
-/** What a check run cannot know, for a finding that a later binding ends. */
-const unseen = (): string =>
+/** What is not known yet, for a finding that a later binding ends. */
+const unseen = (isStarting: boolean): string =>
   isCheckRun()
     ? " A check does not run postServerInitialization(): if that binds it, ignore this."
-    : "";
+    : isStarting
+      ? " The start has not ended yet: if postServerInitialization() still binds it, ignore this."
+      : "";
 
 /** @param refusal - Of a class the container has and cannot create. */
 function warnOfMissing(
@@ -373,6 +381,7 @@ function warnOfMissing(
   missing: Array<string>,
   route: string,
   refusal: FrameworkError | false,
+  note: string,
 ): void {
   const name = getClassName(type);
   const summary = `${name} gets undefined for ${listNames(missing)} on ${route}.`;
@@ -383,7 +392,7 @@ function warnOfMissing(
         summary,
         details: {
           ...refusal.details,
-          why: `the container cannot create ${name}, so it is created without what it asks for. ${reasonOf(refusal)}${unseen()}`,
+          why: `the container cannot create ${name}, so it is created without what it asks for. ${reasonOf(refusal)}${note}`,
           fix: [refusal.details.fix, IF_OPTIONAL].filter(Boolean).join(" "),
         },
       }),
@@ -400,7 +409,7 @@ function warnOfMissing(
     () => ({
       summary,
       details: {
-        why: `the container does not have ${name}, so it is created without what it asks for.${unseen()}`,
+        why: `the container does not have ${name}, so it is created without what it asks for.${note}`,
         fix: `${fix} ${IF_OPTIONAL}`,
       },
     }),
@@ -408,24 +417,35 @@ function warnOfMissing(
   );
 }
 
-/** Of a class bound again after the setup created it. */
+/**
+ * Of a class whose binding the container cannot use.
+ *
+ * @param isCreated - Whether the setup created it, from an earlier binding.
+ */
 function warnOfUnusedBinding(
   type: NewableFunction,
   route: string,
   refusal: FrameworkError,
+  isCreated: boolean,
+  note: string,
 ): void {
   const name = getClassName(type);
+  const reason = reasonOf(refusal);
+  // And not of something the class asks for.
+  const isBoundTwice =
+    refusal.code === "EXP1013" && reason.endsWith(` ${name}`);
   startupWarning(
     refusal.code,
     () => ({
-      summary: `The later binding of ${name} is not used: ${route} runs the earlier one.`,
+      summary: isCreated
+        ? `The later binding of ${name} is not used: ${route} runs the earlier one.`
+        : `The binding of ${name} is not used: ${route} runs new ${name}().`,
       details: {
         ...refusal.details,
-        why: `the container cannot create ${name} any more. ${reasonOf(refusal)}`,
-        fix:
-          refusal.code === "EXP1013"
-            ? `keep one binding: container.rebind(${name}) replaces the earlier one, where bind() adds a second.`
-            : refusal.details.fix,
+        why: `the container cannot create ${name} from it. ${reason}${note}`,
+        fix: isBoundTwice
+          ? `keep one binding: container.rebind(${name}) replaces the earlier one, where bind() adds a second.`
+          : refusal.details.fix,
       },
     }),
     name,

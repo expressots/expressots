@@ -124,7 +124,8 @@ and the order differs, the start says so (EXP4017).
 ### Replacing an Interceptor
 
 `container.rebind(LoggingInterceptor).to(MyLogging)` counts up to the first request that runs the class, also after
-`setupInterceptorsForExpress()` and in `postServerInitialization()`. It keeps the number in `@Interceptor()`.
+`setupInterceptorsForExpress()` and in `postServerInitialization()`. It keeps the number in `@Interceptor()`. A binding with a
+condition, such as `whenTargetNamed()`, counts only where the condition does.
 
 ## Execution Context
 

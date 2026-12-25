@@ -1,6 +1,11 @@
 import "reflect-metadata";
 import { inject, injectable, Container, interfaces } from "../di/inversify.js";
-import { getBindingDictionary } from "../di/planning/planner.js";
+import { INJECT_TAG } from "../di/constants/metadata_keys.js";
+import {
+  createMockRequest,
+  getBindingDictionary,
+} from "../di/planning/planner.js";
+import { Request } from "../di/planning/request.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { INTERCEPTOR_METADATA_KEY } from "./interceptor-constants.js";
 import type {
@@ -19,6 +24,27 @@ interface Discovered {
   bindings: ReadonlyArray<interfaces.Binding<unknown>>;
   /** The number in its `@Interceptor()`. */
   priority?: number;
+}
+
+/** Whether the container may use the binding for the request. */
+function matches(
+  binding: interfaces.Binding<unknown>,
+  { parentContext, parentRequest, target }: interfaces.Request,
+): boolean {
+  try {
+    return binding.constraint(
+      new Request(
+        binding.serviceIdentifier,
+        parentContext,
+        parentRequest,
+        binding,
+        target,
+      ),
+    );
+  } catch {
+    // A when() of the application's that expects a parent, for example.
+    return false;
+  }
 }
 
 /**
@@ -111,8 +137,9 @@ export class InterceptorRegistry {
 
   /**
    * Bind what `setupInterceptorsForExpress()` was asked for. The binding gives
-   * way to one the application adds with `bind()`, where two of the same kind
-   * would be ambiguous.
+   * way to one the application adds with `bind()`, where two would be
+   * ambiguous: for a request the application's matches, and that is not for
+   * a list, as `@multiInject()` is.
    *
    * @param value - The instance, for a class the container cannot create.
    * @internal
@@ -123,7 +150,13 @@ export class InterceptorRegistry {
       value === undefined
         ? binding.toSelf().inSingletonScope()
         : binding.toConstantValue(value);
-    scoped.when(() => this.bindingsOf(type).length === 1);
+    const staysFor = (request: interfaces.Request): boolean =>
+      request.target.isArray() ||
+      !this.bindingsOf(type).some(
+        // By the constraint: container.snapshot() leaves a copy of the binding.
+        (other) => other.constraint !== staysFor && matches(other, request),
+      );
+    scoped.when(staysFor);
   }
 
   /** What the container chooses from for a class. */
@@ -142,14 +175,27 @@ export class InterceptorRegistry {
   }
 
   /**
-   * Whether the application has bound the class anew since `initialize()`, and
-   * no route has run it yet.
+   * The bindings a route may run the class from: not one that is only for a
+   * name or a parent.
+   * @internal
+   */
+  bindingsForRoutes(
+    interceptor: InterceptorClass,
+  ): Array<interfaces.Binding<unknown>> {
+    const type = interceptor as interfaces.ServiceIdentifier;
+    const request = createMockRequest(this.container, type, INJECT_TAG, type);
+    return this.bindingsOf(type).filter((one) => matches(one, request));
+  }
+
+  /**
+   * Whether the application has bound the class anew for the routes since
+   * `initialize()`, and no route has run it yet.
    * @internal
    */
   isReplaced(interceptor: InterceptorClass): boolean {
     const discovered = this.discovered.get(interceptor);
     if (!discovered || this.settled.has(interceptor)) return false;
-    return this.bindingsOf(interceptor as interfaces.ServiceIdentifier).some(
+    return this.bindingsForRoutes(interceptor).some(
       (binding) => !discovered.bindings.includes(binding),
     );
   }
