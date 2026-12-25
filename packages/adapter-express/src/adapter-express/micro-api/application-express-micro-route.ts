@@ -1,5 +1,6 @@
 import { Logger } from "@expressots/core";
 import express from "express";
+import { settleContentType } from "../express-utils/content-type.js";
 import { Middleware } from "../express-utils/interfaces.js";
 import { thrownError } from "../express-utils/thrown-error.js";
 
@@ -153,6 +154,7 @@ export class Route implements IRoute {
 
         // If handler returned a value, send it as response
         if (result !== undefined) {
+          settleContentType(res);
           if (typeof result === "string") {
             res.send(result);
           } else {

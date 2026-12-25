@@ -20,7 +20,6 @@ overrides:
   handlebars: ^4.7.10
   semver@6: ^6.3.2
   cross-spawn@7: ^7.1.0
-  proxy-addr: ^2.0.8
   body-parser@2: ^2.4.0
   engine.io: ^6.6.12
   ws@8: ^8.23.0
@@ -101,7 +100,7 @@ importers:
         version: 12.1.0
       express:
         specifier: ^5.1.0
-        version: 5.2.1
+        version: 5.3.0
       open:
         specifier: ^11.0.2
         version: 11.0.4
@@ -183,7 +182,7 @@ importers:
     dependencies:
       '@expressots/core':
         specifier: '>=4.0.0-0'
-        version: 4.0.0(class-validator@0.15.1)(express@5.2.1)(yup@1.7.1)(zod@4.6.7)
+        version: 4.0.0(class-validator@0.15.1)(express@5.3.0)(yup@1.7.1)(zod@4.6.7)
       '@opentelemetry/api':
         specifier: ^1.10.0
         version: 1.10.0
@@ -220,7 +219,7 @@ importers:
         version: 20.19.43
       express:
         specifier: ^5.1.0
-        version: 5.2.1
+        version: 5.3.0
       rimraf:
         specifier: ^6.1.5
         version: 6.1.5
@@ -244,7 +243,7 @@ importers:
         version: link:../shared
       express:
         specifier: ^5.1.0
-        version: 5.2.1
+        version: 5.3.0
       qs:
         specifier: ^6.17.2
         version: 6.17.2
@@ -528,7 +527,7 @@ importers:
         version: link:../shared
       express:
         specifier: '>=5.0.0'
-        version: 5.2.1
+        version: 5.3.0
       reflect-metadata:
         specifier: 0.2.2
         version: 0.2.2
@@ -571,7 +570,7 @@ importers:
         version: 10.2.0(eslint@10.17.0(jiti@2.7.0))
       express-rate-limit:
         specifier: ^8.6.1
-        version: 8.6.1(express@5.2.1)
+        version: 8.6.1(express@5.3.0)
       globals:
         specifier: 17.15.0
         version: 17.15.0
@@ -3198,17 +3197,13 @@ packages:
   compare-func@2.0.0:
     resolution: {integrity: sha512-zHig5N+tPWARooBnb0Zx1MFcdfpyJrfTJ3Y5L+IFvUm8rM74hHz66z0gw0x4tijh5CorKkKUCnW82R2vmpeCRA==}
 
-  content-disposition@1.1.0:
-    resolution: {integrity: sha512-5jRCH9Z/+DRP7rkvY83B+yGIGX96OYdJmzngqnw2SBSxqCFPd0w2km3s5iawpGX8krnwSGmF0FW5Nhr0Hfai3g==}
+  content-disposition@2.0.1:
+    resolution: {integrity: sha512-e+H0ZXHSWYrENhQzw1LPuP4oF5MzVKmDU6d3hxlvaPEYLLg62MxtQNPRx4SYSuYJSBUgnQIG4HIN2tEtNv7Dog==}
     engines: {node: '>=18'}
 
   content-type@1.0.5:
     resolution: {integrity: sha512-nTjqfcBFEipKdXCv4YDQWCfmcLZKm81ldF0pAopTvyrFGVbcR6P/VAAd5G7N+0tTr8QqiU0tFadD6FK4NtJwOA==}
     engines: {node: '>= 0.6'}
-
-  content-type@2.0.0:
-    resolution: {integrity: sha512-j/O/d7GcZCyNl7/hwZAb606rzqkyvaDctLmckbxLzHvFBzTJHuGEdodATcP3yIRoDrLHkIATJuvzbFlp/ki2cQ==}
-    engines: {node: '>=18'}
 
   content-type@2.1.0:
     resolution: {integrity: sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==}
@@ -3627,8 +3622,8 @@ packages:
     peerDependencies:
       express: '>= 4.11'
 
-  express@5.2.1:
-    resolution: {integrity: sha512-hIS4idWWai69NezIdRt2xFVofaF4j+6INOpJlVOLDO8zXGpUVEVzIYk12UUi2JzjEzWL3IOAxcTubgz9Po0yXw==}
+  express@5.3.0:
+    resolution: {integrity: sha512-qCqy1xSoaugxOD4IVHb1ZWdkvCF2W3aE2okKouWj8VwJ+ztskSiXoBnCSJqfKT+cVPJhuJqe9YLbY425+Zh00g==}
     engines: {node: '>= 18'}
 
   extend@3.0.2:
@@ -4391,6 +4386,7 @@ packages:
   marked-terminal@7.3.0:
     resolution: {integrity: sha512-t4rBvPsHc57uE/2nJOLmMbZCQ4tgAccAED3ngXQqW6g+TxA488JzJ+FK3lQkzBQOI1mRV/r/Kq+1ZlJ4D0owQw==}
     engines: {node: '>=16.0.0'}
+    deprecated: Contains a bug, please upgrade to 7.3.1
     peerDependencies:
       marked: '>=1 <16'
 
@@ -6523,13 +6519,13 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@expressots/core@4.0.0(class-validator@0.15.1)(express@5.2.1)(yup@1.7.1)(zod@4.6.7)':
+  '@expressots/core@4.0.0(class-validator@0.15.1)(express@5.3.0)(yup@1.7.1)(zod@4.6.7)':
     dependencies:
       '@expressots/shared': 4.0.0
       reflect-metadata: 0.2.2
     optionalDependencies:
       class-validator: 0.15.1
-      express: 5.2.1
+      express: 5.3.0
       yup: 1.7.1
       zod: 4.6.7
 
@@ -6918,8 +6914,8 @@ snapshots:
       cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.0
-      express: 5.2.1
-      express-rate-limit: 8.6.1(express@5.2.1)
+      express: 5.3.0
+      express-rate-limit: 8.6.1(express@5.3.0)
       hono: 4.13.23
       jose: 6.2.4
       json-schema-typed: 8.0.2
@@ -8755,11 +8751,9 @@ snapshots:
       array-ify: 1.0.0
       dot-prop: 5.3.0
 
-  content-disposition@1.1.0: {}
+  content-disposition@2.0.1: {}
 
   content-type@1.0.5: {}
-
-  content-type@2.0.0: {}
 
   content-type@2.1.0: {}
 
@@ -9233,20 +9227,20 @@ snapshots:
       jest-mock: 30.5.2
       jest-util: 30.5.1
 
-  express-rate-limit@8.6.1(express@5.2.1):
+  express-rate-limit@8.6.1(express@5.3.0):
     dependencies:
       debug: 4.4.3
-      express: 5.2.1
+      express: 5.3.0
       ip-address: 10.7.7
     transitivePeerDependencies:
       - supports-color
 
-  express@5.2.1:
+  express@5.3.0:
     dependencies:
       accepts: 2.0.0
       body-parser: 2.4.0
-      content-disposition: 1.1.0
-      content-type: 1.0.5
+      content-disposition: 2.0.1
+      content-type: 2.1.0
       cookie: 0.7.2
       cookie-signature: 1.2.2
       debug: 4.4.3
@@ -11378,7 +11372,7 @@ snapshots:
 
   type-is@2.1.0:
     dependencies:
-      content-type: 2.0.0
+      content-type: 2.1.0
       media-typer: 1.1.1
       mime-types: 3.0.2
 

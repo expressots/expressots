@@ -87,7 +87,7 @@ describe("cloudflareAdapter request bodies", () => {
     );
 
     expect(response.status).toBe(404);
-    expect(response.headers.get("content-type")).toBe("application/json");
+    expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
 
     // micro() finalizes its middleware stack on the first request now, so the
     // RFC-7807 body reaches serverless targets too rather than being wired

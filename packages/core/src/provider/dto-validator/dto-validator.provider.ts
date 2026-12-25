@@ -3,7 +3,11 @@ import "reflect-metadata";
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import { StatusCode } from "../../error/status-code.js";
 import { errorTypeUri } from "../../error/error-type.js";
-import { sendRefusal, wantsProblemJson } from "../../error/problem.js";
+import {
+  ensureJsonType,
+  sendRefusal,
+  wantsProblemJson,
+} from "../../error/problem.js";
 import { packageResolver } from "./package-resolver.js";
 import { Logger } from "../logger/logger.provider.js";
 import { ClassValidatorAdapter } from "../validation/adapters/class-validator.adapter.js";
@@ -104,6 +108,7 @@ export function ValidateDTO<T extends object>(
           return;
         }
 
+        ensureJsonType(res, "application/json");
         res.status(StatusCode.BadRequest).json({
           errorCode: StatusCode.BadRequest,
           errorMessage,

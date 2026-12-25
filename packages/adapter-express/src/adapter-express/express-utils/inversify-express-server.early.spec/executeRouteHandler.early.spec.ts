@@ -89,7 +89,7 @@ describe("InversifyExpressServer.executeRouteHandler()", () => {
     attachHttpContext(req, controller, "ItemsController");
 
     const send = jest.fn();
-    const res = { headersSent: false, send } as unknown as Response;
+    const res = { headersSent: false, getHeader: jest.fn(), send } as unknown as Response;
     const next = jest.fn();
 
     await server.executeRouteHandler(
@@ -201,7 +201,7 @@ describe("InversifyExpressServer.executeRouteHandler()", () => {
     server.extractParameters.mockReturnValue([body]);
 
     const send = jest.fn();
-    const res = { headersSent: false, send } as unknown as Response;
+    const res = { headersSent: false, getHeader: jest.fn(), send } as unknown as Response;
     const next = jest.fn();
 
     await server.executeRouteHandler(
@@ -272,7 +272,12 @@ describe("InversifyExpressServer.executeRouteHandler()", () => {
     attachHttpContext(req, controller, "PagesController");
 
     const render = jest.fn();
-    const res = { headersSent: false, render, send: jest.fn() } as unknown as Response;
+    const res = {
+      headersSent: false,
+      getHeader: jest.fn(),
+      render,
+      send: jest.fn(),
+    } as unknown as Response;
 
     await server.executeRouteHandler(
       req,

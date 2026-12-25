@@ -34,3 +34,23 @@ test("a starter with the adapter has core, and the adapter's express", () => {
     assert.equal(dependencies.express, adapter.dependencies.express, name);
   }
 });
+
+test("an example that names express has the adapter's range", () => {
+  const examples = fs
+    .readdirSync(path.join(ROOT, "examples"))
+    .map((name) => `examples/${name}`)
+    .filter((dir) => fs.existsSync(path.join(ROOT, dir, "package.json")))
+    .filter((dir) => manifest(dir).dependencies?.express);
+  assert.ok(examples.length > 0);
+  for (const dir of examples) {
+    const { dependencies } = manifest(dir);
+    assert.equal(dependencies.express, adapter.dependencies.express, dir);
+  }
+  // The script that writes the package.json of a new example.
+  const scaffold = fs.readFileSync(
+    path.join(ROOT, "examples/scripts/scaffold-v4-example.sh"),
+    "utf8",
+  );
+  const range = /"express": "([^"]+)"/.exec(scaffold)?.[1];
+  assert.equal(range, adapter.dependencies.express, "scaffold-v4-example.sh");
+});

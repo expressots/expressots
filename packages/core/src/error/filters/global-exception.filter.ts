@@ -2,8 +2,10 @@ import { StatusCode } from "../status-code.js";
 import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
 import {
+  ensureJsonType,
   isUndecodablePath,
   messageOf,
+  PROBLEM_JSON,
   problemFromError,
   unreadableRequest,
 } from "../problem.js";
@@ -23,6 +25,7 @@ const UNEXPECTED_ERROR = "An unexpected error occurred";
 export class GlobalExceptionFilter extends BaseExceptionFilter {
   catch(exception: Error, context: ExceptionContext): void {
     this.logError(exception, context);
+    ensureJsonType(context.response, PROBLEM_JSON);
 
     if (isUndecodablePath(exception)) {
       const { path } = context.request;

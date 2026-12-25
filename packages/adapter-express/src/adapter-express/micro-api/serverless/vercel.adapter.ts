@@ -35,6 +35,15 @@ export interface VercelAdapterConfig {
 }
 
 /**
+ * Answer an error that nobody handled. The type is set the way Node.js does
+ * it: Express may not have seen this response, and then it has no `type()`.
+ */
+function answerInternalServerError(res: VercelResponse): void {
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.status(500).json({ error: "Internal Server Error" });
+}
+
+/**
  * Create a Vercel serverless handler from an Express app
  *
  * @example
@@ -125,13 +134,13 @@ export function vercelAdapter(app: ServerlessApp, config?: VercelAdapterConfig):
             console.error("[Vercel] Express error:", err);
             // Details stay in the log; the response body must not leak
             // internal error messages or stack fragments to the client.
-            res.status(500).json({ error: "Internal Server Error" });
+            answerInternalServerError(res);
             resolve();
           }
         });
       } catch (error: unknown) {
         console.error("[Vercel] Handler error:", error);
-        res.status(500).json({ error: "Internal Server Error" });
+        answerInternalServerError(res);
         resolve();
       }
     });

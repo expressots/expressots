@@ -42,7 +42,7 @@ copy_application_base() {
         "@expressots/adapter-express": "${VERSION}",
         "@expressots/core": "${VERSION}",
         "@expressots/shared": "${VERSION}",
-        "express": "5.2.1"
+        "express": "^5.1.0"
     },
     "devDependencies": {
         "@eslint/js": "9.39.2",
