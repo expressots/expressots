@@ -1012,7 +1012,11 @@ export function FileUpload(
         const answer = (error: string): void => {
           if (!res.headersSent) {
             if (wantsProblemJson(req)) sendRefusal(req, res, 400, error, {}, { error });
-            else res.status(400).type("json").json({ error });
+            else {
+              // Optional: a unit test may hand in a response of `{ status, json }`.
+              res.type?.("json");
+              res.status(400).json({ error });
+            }
           }
           resolve(undefined);
         };

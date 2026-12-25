@@ -341,13 +341,15 @@ const JSON_TYPE = /^[^\s/;,]+\/(?:[^\s/;,]+\+)?json\s*(?:;|$)/i;
  * already set stays when it is a JSON type. Any other, a list or an empty one
  * was set for another answer, and is replaced.
  *
+ * Applications test exported middleware with a response written by hand, often
+ * `{ status, json }` only. Such a response is left as it is.
+ *
  * @param res - The response, before it is sent.
  * @param type - The type it gets when it has no JSON type.
  * @internal
  */
 export function ensureJsonType(res: Response, type: string): void {
   if (res.headersSent) return;
-  // A response written by hand for a unit test may have neither method.
   const current: unknown = res.get?.("Content-Type");
   if (typeof current === "string" && JSON_TYPE.test(current)) return;
   res.type?.(type);

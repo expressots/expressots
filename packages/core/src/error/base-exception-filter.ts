@@ -97,7 +97,10 @@ export abstract class BaseExceptionFilter implements IExceptionFilter {
   ): void {
     if (!context.response.headersSent) {
       const untyped = context.response.get?.("Content-Type") === undefined;
-      ensureJsonType(context.response, untyped ? PROBLEM_JSON : "json");
+      ensureJsonType(
+        context.response,
+        untyped ? PROBLEM_JSON : "application/json",
+      );
       context.response.status(statusCode).json(body);
     }
   }

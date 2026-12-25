@@ -503,7 +503,9 @@ export class ValidationService {
     const formattedErrors = this.errorFormatter.format(errors, format);
 
     if (!this.problemJson) {
-      res.status(400).type("json").json(formattedErrors);
+      // Optional: a unit test may hand in a response of `{ status, json }`.
+      res.type?.("json");
+      res.status(400).json(formattedErrors);
       return;
     }
 

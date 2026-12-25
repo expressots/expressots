@@ -17,7 +17,6 @@ jest.mock("../utils", () => {
 // Mock classes
 class MockResponse {
   public status = jest.fn().mockReturnThis();
-  public type = jest.fn().mockReturnThis();
   public json = jest.fn().mockReturnThis();
 }
 

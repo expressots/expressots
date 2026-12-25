@@ -152,7 +152,6 @@ describe("InversifyExpressServer.executeRouteHandler()", () => {
     const res = {
       headersSent: false,
       status: jest.fn().mockReturnThis(),
-      type: jest.fn().mockReturnThis(),
       json,
       send: jest.fn(),
     } as unknown as Response;
@@ -353,7 +352,6 @@ describe("InversifyExpressServer.executeRouteHandler()", () => {
     const res = {
       headersSent: false,
       status: jest.fn().mockReturnThis(),
-      type: jest.fn().mockReturnThis(),
       json: jest.fn(),
       send: jest.fn(),
     } as unknown as Response;

@@ -149,6 +149,12 @@ describe.each([
     expect(await ask(`/error/${type}`)).toEqual({ ...UNEXPECTED, type: JSON_TYPE });
   });
 
+  it("keeps a JSON type that was set", async () => {
+    const type = "application/vnd.api+json; charset=utf-8";
+    expect(await ask("/app-error/json-api")).toEqual({ ...CONFLICT, type });
+    expect(await ask("/error/json-api")).toEqual({ ...UNEXPECTED, type });
+  });
+
   it("leaves what a handler sends as it is", async () => {
     expect(await ask("/sent/html")).toEqual({
       status: 200,

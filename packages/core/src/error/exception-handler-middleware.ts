@@ -11,6 +11,7 @@ import type {
 import { AppError, StatusCode } from "./index.js";
 import { GlobalExceptionFilter } from "./filters/global-exception.filter.js";
 import {
+  ensureJsonType,
   isUndecodablePath,
   setRefusalHeaders,
   statusOfError,
@@ -679,6 +680,7 @@ export class ExceptionHandlerMiddleware {
       return;
     }
 
+    ensureJsonType(context.response, "application/json");
     if (exception instanceof AppError) {
       const responseBody: Record<string, unknown> = {
         code: exception.statusCode,
@@ -691,10 +693,7 @@ export class ExceptionHandlerMiddleware {
       }
 
       setRefusalHeaders(context.response, exception.statusCode);
-      context.response
-        .status(exception.statusCode)
-        .type("json")
-        .json(responseBody);
+      context.response.status(exception.statusCode).json(responseBody);
     } else {
       const responseBody: Record<string, unknown> = {
         code: StatusCode.InternalServerError,
@@ -708,7 +707,6 @@ export class ExceptionHandlerMiddleware {
 
       context.response
         .status(StatusCode.InternalServerError)
-        .type("json")
         .json(responseBody);
     }
   }
