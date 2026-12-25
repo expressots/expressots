@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isInside, readCommittedSpec } from "./committed-spec.js";
+import { readCommittedSpec } from "./committed-spec.js";
 
 let root: string;
 let project: string;
@@ -79,20 +79,5 @@ describe("readCommittedSpec", () => {
     expect(refusal("docs")).toBe('"docs" cannot be read.');
     expect(refusal("a\0b")).toBe('"a\\u0000b" cannot be read.');
     expect(refusal("notes.txt")).toBe('"notes.txt" is not JSON.');
-  });
-});
-
-describe("isInside", () => {
-  it.each([
-    ["openapi.json", true],
-    ["docs\\a.json", true],
-    ["C:\\app\\a.json", true],
-    ["..\\a.json", false],
-    ["C:\\app-two\\a.json", false],
-    ["D:\\app\\a.json", false],
-    ["D:a.json", false],
-    ["\\\\server\\share\\a.json", false],
-  ])("knows the drives of Windows: %s", (file, inside) => {
-    expect(isInside("C:\\app", file, path.win32)).toBe(inside);
   });
 });

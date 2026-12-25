@@ -165,10 +165,18 @@ it only accepts local connections by default.
   Socket.IO client with `auth: { token }`.
 - **Browser origins.** Pages served from `localhost`, `127.0.0.1` or `[::1]`
   may connect. Any other origin has to be listed in
-  `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS` (comma-separated).
+  `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS` (comma-separated, each with its scheme and
+  port, such as `http://studio.test:3333`).
+- **Names.** Without a token, the agent answers only when it is called
+  `localhost`, `127.0.0.1` or `[::1]`, on any port. To call it by another name,
+  such as one from your hosts file or of a forwarded address, add an origin with
+  that name to `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS`, or set a token: then every
+  name is answered. A refused request gets a `403` that says what to add, and
+  the application logs that once for each name.
 - **Redaction.** Before an exchange is recorded, credentials are replaced with
   `[REDACTED]`, in requests and responses. Set `EXPRESSOTS_STUDIO_REDACT=false`
-  to record everything as sent. All cookie values are blanked. Elsewhere the name
+  to record everything as sent. Personal data, such as names, addresses and card
+  numbers, is recorded as it is. All cookie values are blanked. Elsewhere the name
   decides, by one rule for headers, JSON bodies, queries and forms, whatever its
   case and separators:
 
@@ -224,8 +232,17 @@ it only accepts local connections by default.
   - A `multipart/form-data` request is refused, with the reason: its files are not
     recorded, and a form without them would fail for another reason than the
     original. So is XML that a parser turned into an object.
-- **Local state.** The agent writes a `.gitignore` into `.studio/` so the
-  recording database is not committed.
+- **API client.** It sends requests to this machine only. A redirect is shown
+  with its `Location`, not followed.
+- **Source files.** The coverage view shows only files that the coverage report
+  lists, inside the project folder.
+- **Local state.** Recordings are kept in `.studio/studio.db` in the project
+  folder, not encrypted. The agent writes a `.gitignore` into `.studio/` so the
+  database is not committed. To delete the recordings, use "Clear all recorded
+  requests" in Studio.
+- **Turning recording off.** The pause button in Studio stops it until the
+  application starts again. `EXPRESSOTS_STUDIO=false` starts an application
+  without the agent. An agent you create yourself takes `enableRecording: false`.
 
 ## Components
 
