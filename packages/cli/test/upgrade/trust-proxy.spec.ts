@@ -330,27 +330,27 @@ new Gateway().setTrustProxy(1);
 /** Where v5 once believed an address that v4 does not. */
 describe("what a review found over HTTP", () => {
 	const ENV = "Number(process.env.HOPS ?? 1)";
-	const HOPS = `import { provideSingleton } from "@expressots/core";
+	/** A provider whose constructor runs this. */
+	const provider = (statement: string, imports = ""): string =>
+		`import { provideSingleton } from "@expressots/core";
+${imports}
 @provideSingleton(Hops)
-export class Hops { constructor() { process.env.HOPS = "2"; } }
+export class Hops { constructor() { ${statement}; } }
 `;
 	it.each<[string, Hooks, Record<string, string>, string[]]>([
 		[
 			"a provider that sets the variable",
 			{ configure: `this.setTrustProxy(${ENV});` },
-			{ "src/hops.ts": HOPS },
+			{ "src/hops.ts": provider('process.env.HOPS = "2"') },
 			[ENV],
 		],
 		[
 			"a provider that calls config()",
 			{ configure: `this.setTrustProxy(${ENV});` },
 			{
-				"src/hops.ts": HOPS.replace(
-					'process.env.HOPS = "2"',
+				"src/hops.ts": provider(
 					"config({ override: true })",
-				).replace(
-					"\n",
-					`\nimport { config } from "@expressots/shared";\n`,
+					'import { config } from "@expressots/shared";',
 				),
 			},
 			[ENV],
@@ -369,9 +369,8 @@ configDotenv({ override: true });`,
 			"a provider that sets it through globalThis",
 			{ configure: `this.setTrustProxy(${ENV});` },
 			{
-				"src/hops.ts": HOPS.replace(
-					"process.env",
-					"(globalThis as any).process.env",
+				"src/hops.ts": provider(
+					'(globalThis as any).process.env.HOPS = "2"',
 				),
 			},
 			[ENV],
@@ -406,10 +405,10 @@ export const hops = (): void => set(node);
 			},
 			{
 				"src/cfg.ts": "export const cfg = { hops: 1 };\n",
-				"src/hops.ts": HOPS.replace(
-					'process.env.HOPS = "2"',
+				"src/hops.ts": provider(
 					"cfg.hops = 2",
-				).replace("\n", `\nimport { cfg } from "./cfg";\n`),
+					'import { cfg } from "./cfg";',
+				),
 			},
 			["Its value is not fixed in the source: cfg.hops"],
 		],
