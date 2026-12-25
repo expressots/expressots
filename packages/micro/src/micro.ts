@@ -17,13 +17,7 @@ import {
   type AdapterRequest,
 } from "./adapter-hooks.js";
 import { environmentOf, log, requestFields } from "./log.js";
-import {
-  errorTypeUri,
-  HttpError,
-  problemFromError,
-  problemResponse,
-  type ProblemDocument,
-} from "./problem.js";
+import { errorTypeUri, HttpError, problemFromError, problemResponse } from "./problem.js";
 import {
   compilePath,
   joinPath,
@@ -281,15 +275,14 @@ export const heldPromise = <T>(promise: Promise<T>): Promise<T> => {
   return promise;
 };
 
-const afterAwait = async (value: unknown, hooks?: AdapterRequest): Promise<Response> =>
-  toResponse(await value, hooks);
-
 /**
  * The response to what a handler returned, with no promise where the value is
  * there already.
  */
 const answerTo = (value: unknown, hooks?: AdapterRequest): Response | Promise<Response> =>
-  isPending(value) ? afterAwait(value, hooks) : toResponse(value, hooks);
+  isPending(value)
+    ? Promise.resolve(value).then((settled) => toResponse(settled, hooks))
+    : toResponse(value, hooks);
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
 function fieldsOf<T>(source: {
@@ -364,11 +357,8 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
     chunks.push(value);
   }
   const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+  // From the last one back, so that `total` counts down to where each begins.
+  for (const chunk of chunks.reverse()) bytes.set(chunk, (total -= chunk.byteLength));
   return bytes;
 }
 
@@ -387,17 +377,9 @@ async function readBody(
 ): Promise<unknown> {
   const limit = ctx.maxBodySize;
   const direct = hooks?.[READ_BODY]();
-  if (direct === null) return undefined;
-  let contentType: string;
-  let declared: number;
-  if (direct) {
-    contentType = direct.contentType;
-    declared = direct.contentLength;
-  } else {
-    if (request.body === null) return undefined;
-    contentType = request.headers.get("content-type") ?? "";
-    declared = Number(request.headers.get("content-length"));
-  }
+  if (direct === null || (!direct && request.body === null)) return undefined;
+  const contentType = direct ? direct.contentType : (request.headers.get("content-type") ?? "");
+  const declared = direct ? direct.contentLength : Number(request.headers.get("content-length"));
   checkSize(ctx, declared);
   const type =
     contentType === "application/json"
@@ -418,8 +400,7 @@ async function readBody(
     const bytes = direct
       ? await direct.read(limit, tooLarge)
       : await readBytes(request.body as ReadableStream<Uint8Array>, limit);
-    ctx[BODY_SIZE] = bytes.byteLength;
-    if (bytes.byteLength === 0) return undefined;
+    if (!(ctx[BODY_SIZE] = bytes.byteLength)) return undefined;
     if (type === "multipart/form-data") {
       const headers = { "content-type": contentType };
       return fieldsOf(await new Response(bytes, { headers }).formData());
@@ -514,14 +495,18 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         throw new TypeError(`Route ${method} ${path} has no handler.`);
       }
       const compiled = compilePath(joinPath(prefix, path));
-      const middleware = handlers as Array<Middleware<TEnv>>;
-      stack.push({ method, compiled, middleware, handler });
-      index.addRoute(stack.length - 1, method, compiled.path);
+      index.addRoute(
+        stack.push({ method, compiled, middleware: handlers as Array<Middleware<TEnv>>, handler }) -
+          1,
+        method,
+        compiled.path,
+      );
       return app;
     };
 
   const notFound = (method: string, pathname: string): Response => {
-    const problem: ProblemDocument = {
+    const suggestions = production ? [] : suggestRoutes(app.routes(), method, pathname);
+    return problemResponse({
       type: errorTypeUri("not-found"),
       title: "Route Not Found",
       status: 404,
@@ -529,27 +514,24 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       instance: pathname,
       errorCode: "EXP2003",
       timestamp: new Date().toISOString(),
-    };
-    if (!production) {
-      const suggestions = suggestRoutes(app.routes(), method, pathname);
-      if (suggestions.length > 0) problem.suggestions = suggestions;
-    }
-    return problemResponse(problem);
+      suggestions: suggestions[0] && suggestions,
+    });
   };
 
   /** An OPTIONS request no route answers: the methods its path has, as Express answers it. */
-  const allowed = (pathname: string): Response | undefined => {
+  const allowed = (pathname: string): Response | "" => {
     const methods = stack.flatMap((layer) =>
       layer.handler && layer.compiled.regex.test(pathname)
         ? layer.method === "GET"
-          ? ["GET", "HEAD"]
+          ? "GET,HEAD"
           : layer.method
         : [],
     );
     const allow = [...new Set(methods)].join(",");
-    return allow
-      ? new Response(allow, { headers: { allow, "content-type": "text/plain; charset=utf-8" } })
-      : undefined;
+    return (
+      allow &&
+      new Response(allow, { headers: { allow, "content-type": "text/plain; charset=utf-8" } })
+    );
   };
 
   const answerError = async (
@@ -695,12 +677,10 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
 
     use(...args: Array<string | Middleware<TEnv>>) {
       const mount = typeof args[0] === "string" ? joinPath(args.shift() as string, "") : "/";
-      const middleware = args as Array<Middleware<TEnv>>;
-      if (middleware.some((item) => typeof item !== "function")) {
+      if (args.some((item) => typeof item !== "function")) {
         throw new TypeError("use() takes middleware functions, after an optional path.");
       }
-      stack.push({ mount, middleware });
-      index.addMiddleware(stack.length - 1);
+      index.addMiddleware(stack.push({ mount, middleware: args as Array<Middleware<TEnv>> }) - 1);
       return app;
     },
 

@@ -179,39 +179,32 @@ export function problemFromError(
   // Only an error's message is ever sent. A thrown value that is not an
   // error, such as a string, is not echoed back, even outside production.
   const message = typeof like.message === "string" ? like.message : "";
-
-  const problem: ProblemDocument = {
-    type:
-      appError && typeof like.type === "string"
-        ? like.type
-        : meantForClient
-          ? errorTypeUriForStatus(status)
-          : errorTypeUri("internal-server-error"),
-    title: statusTitle(status),
-    status,
-  };
-
-  const detail =
-    meantForClient || (options.exposeUnexpected && message) ? message : UNEXPECTED_ERROR;
-  if (detail) problem.detail = detail;
-
-  const instance = appError && typeof like.instance === "string" ? like.instance : options.instance;
-  if (instance) problem.instance = instance;
-
   const { code } = like;
   const ownCode =
     meantForClient && typeof like.errorCode === "string"
       ? like.errorCode
       : typeof code === "string" && /^EXP\d{4}$/.test(code) && code;
-  if (ownCode || !meantForClient) problem.errorCode = ownCode || "EXP2002";
 
-  if (meantForClient && like.details && typeof like.details === "object") {
-    problem.details = like.details;
-  }
-  if (meantForClient && Array.isArray(like.validationErrors)) {
-    problem.validationErrors = like.validationErrors;
-  }
-  return problem;
+  // A member that is undefined is not in the JSON.
+  return {
+    type:
+      appError && typeof like.type === "string"
+        ? like.type
+        : errorTypeUriForStatus(meantForClient ? status : 500),
+    title: statusTitle(status),
+    status,
+    detail:
+      (meantForClient || (options.exposeUnexpected && message) ? message : UNEXPECTED_ERROR) ||
+      undefined,
+    instance:
+      (appError && typeof like.instance === "string" ? like.instance : options.instance) ||
+      undefined,
+    errorCode: ownCode || (meantForClient ? undefined : "EXP2002"),
+    details:
+      meantForClient && like.details && typeof like.details === "object" ? like.details : undefined,
+    validationErrors:
+      meantForClient && Array.isArray(like.validationErrors) ? like.validationErrors : undefined,
+  };
 }
 
 /** A response carrying a problem document. */

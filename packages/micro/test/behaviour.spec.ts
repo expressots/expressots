@@ -263,6 +263,24 @@ describe("micro requests", () => {
     expect(await small.json()).toEqual({ body: "short" });
   });
 
+  it("joins a body that arrives in chunks of any size, in their order", async () => {
+    const app = micro().post("/echo", (request, ctx) => ctx.body());
+    const chunks = ["one ", "", "two and ", "3"];
+    const response = await call(app, "/echo", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const chunk = chunks.shift();
+          if (chunk === undefined) controller.close();
+          else controller.enqueue(new TextEncoder().encode(chunk));
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    expect(await response.text()).toBe("one two and 3");
+  });
+
   it("stops reading a stream that passes the limit, and cancels it", async () => {
     const app = micro({ maxBodySize: 8 }).post("/echo", (request, ctx) => ctx.body());
     let pulled = 0;
