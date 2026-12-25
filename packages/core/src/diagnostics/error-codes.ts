@@ -228,7 +228,7 @@ export const frameworkErrorCodes = {
   EXP4016: {
     title: "Authenticator gave an error or an object without details",
     summary:
-      "authenticate() returned an error, or an object that has no details, so it does not say who is calling, and the request is refused with a 500. Throw the error, do not return it.",
+      "authenticate() returned an error, or an object that has no details or a promise as its details, so it does not say who is calling, and the request is refused with a 500. Throw the error, do not return it, and await what goes into details.",
     preview: true,
   },
   EXP4017: {

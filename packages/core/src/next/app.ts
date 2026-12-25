@@ -730,7 +730,7 @@ export function createApp<Env = unknown>(
     }
   }
 
-  const router = micro<Env>(options);
+  const router = micro<Env>(options, authenticator && scheme);
   if (outer.length > 0) router.use(...outer);
 
   const known = new Set(container.singletons.values());
@@ -867,7 +867,12 @@ export function createApp<Env = unknown>(
       if (identity && typeof identity === "object") {
         // One without `details` is a mistake: `{}`, a Response, a bare user.
         // So is an error, which has to be thrown: an AppError has `details`.
-        if (!("details" in identity) || identity instanceof Error)
+        // So are details nobody awaited: they do not say who it is.
+        if (
+          !("details" in identity) ||
+          isPending(identity.details) ||
+          identity instanceof Error
+        )
           throw new FrameworkError(
             `${authenticatorName} gave an Error or no details.`,
             "EXP4016",

@@ -467,9 +467,14 @@ async function readBody(
  *
  * export default { fetch: app.handler };
  * ```
+ * `challenge` is for `createApp()`: the `WWW-Authenticate` of a 401 that is
+ * thrown, which then no cache keeps.
  * @public API
  */
-export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv> {
+export function micro<TEnv = unknown>(
+  options: MicroOptions = {},
+  challenge?: string,
+): MicroApp<TEnv> {
   const { environment } = options;
   const production = environmentOf(environment) === "production";
 
@@ -575,7 +580,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         instance: ctx.url.pathname,
         exposeUnexpected: !production,
       });
-      const response = problemResponse(problem);
+      const response = problemResponse(problem, challenge);
       // Also an error with a 4xx status whose text was withheld, which has
       // this type: here is where to find it.
       if (problem.status >= 500 || problem.type === errorTypeUri("internal-server-error")) {
