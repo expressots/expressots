@@ -149,6 +149,8 @@ upload({ body }: { body: unknown }) {
 - **The body is held in memory whole.** For large files, let the client upload to your storage with a signed URL.
 - **A middleware of `createApp()` that reads the body** reads it under the application's limit: a body over that is refused on every route, and a route's smaller limit is applied after. A route's own `middleware` has the route's limit, but runs before the guards: do not read the body there on a guarded upload.
 
+A request that a schema refuses is answered with 400 (`EXP3003`), and `errors` names each field. **At most 100 errors are listed**, for all parts of the request together; with more, `detail` says "More than 100 validation errors". The schema still reads the whole body, so a smaller `maxBodySize` on a route keeps that work small.
+
 `cookie(name, value, options?)` returns the text of one `Set-Cookie` header, `HttpOnly`, `Secure`, `SameSite=Lax` and `Path=/` unless told otherwise. The handler's `cookies` reads the value back as it was written:
 
 ```typescript

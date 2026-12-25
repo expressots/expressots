@@ -159,23 +159,27 @@ function isErrorStatus(value: unknown): value is number {
 }
 
 /**
- * Build the problem document for an error, as core's `problemFromError`
- * does: the error's own status, the status's title, the message when it
- * was meant for the client, and `EXP2002` for an error nobody planned for.
+ * Build the problem document for an error: its own status, the status's
+ * title, the message when it was meant for the client, and `EXP2002` for an
+ * error nobody planned for. As core's `problemFromError`, except that core
+ * also sends the text of any error with a 4xx status.
  */
 export function problemFromError(
   error: unknown,
   options: { instance?: string; exposeUnexpected?: boolean } = {},
 ): ProblemDocument {
   const like = (error ?? {}) as ErrorLike;
-  // The status an error asks for, and 500 for an error that asks for none,
-  // which is below 500 only when the error carries it.
-  const status = [like.status, like.statusCode].find(isErrorStatus) ?? 500;
-  // Core's `AppError`, told by shape and name, since importing core would
-  // bring its whole stack into a Worker.
-  const appError = like.constructor?.name === "AppError" && isErrorStatus(like.statusCode);
-  const meantForClient =
-    error instanceof HttpError || appError || (status < 500 && like.expose !== false);
+  const asked = [like.status, like.statusCode].find(isErrorStatus);
+  const status = asked ?? 500;
+  // Core's `AppError`, or a class made from it, told by shape and name,
+  // since importing core would bring its whole stack into a Worker.
+  let appError = asked && like;
+  while (appError && appError.constructor?.name !== "AppError")
+    appError = Object.getPrototypeOf(appError);
+  // A 4xx status alone does not say that a text is for the client: the error
+  // of an HTTP client has the status another server answered, and a text
+  // about that server. `expose` does, as `http-errors` sets it.
+  const meantForClient = asked && (error instanceof HttpError || appError || like.expose === true);
   // Only an error's message is ever sent. A thrown value that is not an
   // error, such as a string, is not echoed back, even outside production.
   const message = typeof like.message === "string" ? like.message : "";
@@ -188,17 +192,13 @@ export function problemFromError(
   // A member that is undefined is not in the JSON.
   return {
     type:
-      appError && typeof like.type === "string"
-        ? like.type
-        : errorTypeUriForStatus(meantForClient ? status : 500),
+      (appError && (like.type as string)) || errorTypeUriForStatus(meantForClient ? status : 500),
     title: statusTitle(status),
     status,
     detail:
       (meantForClient || (options.exposeUnexpected && message) ? message : UNEXPECTED_ERROR) ||
       undefined,
-    instance:
-      (appError && typeof like.instance === "string" ? like.instance : options.instance) ||
-      undefined,
+    instance: (appError && (like.instance as string)) || options.instance || undefined,
     errorCode: ownCode || (meantForClient ? undefined : "EXP2002"),
     details:
       meantForClient && like.details && typeof like.details === "object" ? like.details : undefined,

@@ -28,7 +28,6 @@ import {
 } from "@expressots/micro";
 import { FrameworkError } from "../diagnostics/framework-error.js";
 import {
-  builtIn,
   CallerPrincipal,
   type Authenticator,
   type Guard,
@@ -615,14 +614,16 @@ export function createApp<Env = unknown>(
     );
   listenerList.sort((a, b) => a.priority - b.priority);
   // Deferred listeners outlive the response: on Workers through waitUntil.
-  const withListeners = async (
-    answer: unknown,
-    ctx: RouteContext<Env>,
-  ): Promise<unknown> => {
-    const result = await adopt(answer);
-    if (emitter.pending.size > 0)
-      ctx.waitUntil(Promise.allSettled(emitter.pending));
-    return result;
+  // A request waits for the runs no request waited for when it began, and for
+  // what those defer in turn. A run cannot tell whose it is, so of two requests
+  // answered at the same time both wait: on Workers a run ends with its own
+  // request. One run at a time, so waiting for many takes no more memory than
+  // for one. `awaited` is the first run nobody waits for yet.
+  let awaited = 0;
+  const settle = async (run: number): Promise<void> => {
+    const end = (awaited = emitter.deferred);
+    while (run < end) await emitter.pending.get(run++);
+    if (awaited < emitter.deferred) await settle(run);
   };
 
   /** A guard or interceptor as listed, or the instance of its class. */
@@ -646,24 +647,20 @@ export function createApp<Env = unknown>(
       );
       const handler = `${entry.name}.${route.name}`;
       checkNames(own, ROUTE_NAMES, `${route.method} ${path} (${handler})`);
-      // A guard that comes twice runs once: the same class, or the same
-      // built-in guard, as when a route repeats the application's requireAuth()
-      // to type its principal.
-      const guards = new Map<unknown, GuardInput>();
-      for (const guard of [
-        ...(own.public ? [] : (options.guards ?? [])),
-        ...(entry.guards ?? []),
-        ...(own.guards ?? []),
-      ]) {
-        const key = builtIn.has(guard) ? `built-in ${guard.name}` : guard;
-        if (!guards.has(key)) guards.set(key, guard);
-      }
       return {
         entry,
         route,
         path,
         handler,
-        guards: [...guards.values()],
+        // The same object or class runs once, however often it is listed.
+        // Never told by name: two guards may share one and check differently.
+        guards: [
+          ...new Set<GuardInput>([
+            ...(own.public ? [] : (options.guards ?? [])),
+            ...(entry.guards ?? []),
+            ...(own.guards ?? []),
+          ]),
+        ],
         interceptors: [
           ...(options.interceptors ?? []),
           ...(entry.interceptors ?? []),
@@ -678,7 +675,7 @@ export function createApp<Env = unknown>(
   // behind a public one. Parameter names do not matter to the match, so
   // `/users/:id` and `/users/:userId` are the same route.
   const answering = new Map<string, string>();
-  for (const { route, path, handler } of routes) {
+  for (const { route, path, handler, guards } of routes) {
     const key = `${route.method} ${path.replace(/:[^/]+/g, ":")}`;
     const first = answering.get(key);
     if (first !== undefined)
@@ -692,10 +689,8 @@ export function createApp<Env = unknown>(
         },
       );
     answering.set(key, handler);
-  }
 
-  // A guarded route needs to know who is calling (EXP1007).
-  for (const { route, path, handler, guards } of routes)
+    // A guarded route needs to know who is calling (EXP1007).
     if (!authenticator?.authenticate && guards.length > 0)
       throw new FrameworkError(
         `${route.method} ${path} has guards, but createApp() has no authenticate it can use.`,
@@ -705,6 +700,7 @@ export function createApp<Env = unknown>(
           fix: "Pass authenticate: (request) => ..., or a @provideSingleton() class with authenticate(request).",
         },
       );
+  }
 
   // Warnings are for development. The one about roles comes once.
   let quiet = production || process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
@@ -901,15 +897,9 @@ export function createApp<Env = unknown>(
       };
       const handler = (request: Request, ctx: RouteContext<Env>): unknown => {
         const input = new RouteInput(request, ctx.env, ctx.params, ctx.query);
-        const answer =
-          guards.length === 0
-            ? checked(ctx, input)
-            : identify(
-                ctx,
-                input,
-                authenticator!.authenticate(request, ctx.env),
-              );
-        return listenerList.length === 0 ? answer : withListeners(answer, ctx);
+        return guards.length === 0
+          ? checked(ctx, input)
+          : identify(ctx, input, authenticator!.authenticate(request, ctx.env));
       };
       (
         router[route.method.toLowerCase() as "get"] as (
@@ -919,7 +909,22 @@ export function createApp<Env = unknown>(
       )(
         `${entry.prefix}/${route.path}`,
         ...middleware,
-        Object.assign(handler, { maxBodySize }),
+        Object.assign(
+          listenerList.length === 0
+            ? handler
+            : async (
+                request: Request,
+                ctx: RouteContext<Env>,
+              ): Promise<unknown> => {
+                const first = awaited;
+                try {
+                  return await adopt(handler(request, ctx));
+                } finally {
+                  if (first < emitter.deferred) ctx.waitUntil(settle(first));
+                }
+              },
+          { maxBodySize },
+        ),
       );
     }
   }
@@ -1071,6 +1076,10 @@ export function createApp<Env = unknown>(
         await Promise.resolve()
           .then(() => starting)
           .catch(() => {});
+        // What no request waits for, as it was deferred outside of one, may
+        // still need what shutdown() closes. What was handed over has had its
+        // time: one that never ends must not keep shutdown() from running.
+        await settle(awaited);
         const failed: Array<string> = [];
         let cause: unknown;
         for (const [instance, token] of [...finished].reverse()) {

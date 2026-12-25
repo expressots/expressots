@@ -111,7 +111,7 @@ export const NoticeModule = createModule([NoticeController]);
 | EXP1010 | A controller field requests could change                               | Use a local variable or a singleton provider; `Object.freeze()` a constant                  |
 | EXP2005 | 401: no authenticated caller                                           | Send a valid Bearer token, or mark the route public                                         |
 | EXP2006 | 403: the caller lacks a role                                           | Check the route's guards; a guard's `check` must give exactly `true`, not an object         |
-| EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`                                                     |
+| EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`; at most 100 are listed                             |
 | EXP4001 | Another process has the port                                           | Stop it, or start on another port with `PORT=<n>`                                           |
 | EXP4002 | A warning from `check`: a controller in no module, its routes are 404  | Add it to a `createModule([...])`, and that module to `createApp([...])`                    |
 | EXP4003 | 503: `bootstrap()` failed                                              | Fix the logged error and restart                                                            |
