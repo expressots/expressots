@@ -1,10 +1,10 @@
 /**
  * node --test scripts/package-managers.test.mjs   (part of `pnpm test`)
  *
- * Reads manifests only. Yarn 4 makes a second copy of @expressots/core when
- * the application and @expressots/adapter-express give it different peers, and
- * TypeScript then refuses the project. package-managers.mjs installs such
- * projects for real: `pnpm test:package-managers`.
+ * Reads manifests only. Express is a peer of @expressots/core. When the
+ * application and @expressots/adapter-express resolve it to two versions,
+ * Yarn 4 makes a copy of core for each, and TypeScript refuses the project.
+ * package-managers.mjs installs projects for real: `pnpm test:package-managers`.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -24,17 +24,8 @@ test("the adapter has core as a dependency, not as a peer", () => {
   assert.equal(adapter.peerDependencies["@expressots/core"], undefined);
 });
 
-test("the adapter has express, and passes on every other peer of core", () => {
-  const { express, ...others } = manifest("packages/core").peerDependencies;
-  assert.ok(express && adapter.dependencies.express);
-  for (const name of Object.keys(others)) {
-    // Any version: core has the range, and npm stops at a second one.
-    assert.equal(adapter.peerDependencies[name], "*", name);
-    assert.equal(adapter.peerDependenciesMeta[name]?.optional, true, name);
-  }
-});
-
 test("a starter with the adapter has core, and the adapter's express", () => {
+  // The same range, so that both get the same version of it.
   const starters = ["application", "application-with-events", "micro"];
   for (const name of starters) {
     const { dependencies } = manifest(`templates/${name}`);

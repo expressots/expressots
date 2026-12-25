@@ -88,26 +88,10 @@
     "reflect-metadata": "0.2.2"
   },
   "peerDependencies": {
-    "@expressots/studio-agent": ">=4.0.0-0",
-    "class-transformer": "*",
-    "class-validator": "*",
-    "yup": "*",
-    "zod": "*"
+    "@expressots/studio-agent": ">=4.0.0-0"
   },
   "peerDependenciesMeta": {
     "@expressots/studio-agent": {
-      "optional": true
-    },
-    "class-transformer": {
-      "optional": true
-    },
-    "class-validator": {
-      "optional": true
-    },
-    "yup": {
-      "optional": true
-    },
-    "zod": {
       "optional": true
     }
   },

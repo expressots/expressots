@@ -57,9 +57,9 @@
 +  "@expressots/core": "npm:@expressots/compat@5.0.0",
 ```
 
-`adapter-express` and `shared` move to 5.0.0 like any version bump. Tested with trial packages on `examples/01-starter-api`, npm and pnpm: it type-checks and starts, there is one copy of v4's core, and one file imports v4 and `@expressots/core/next` together **[ran]**. Bun, Yarn and a real registry alias are not tested.
+`adapter-express` and `shared` move to 5.0.0 like any version bump. Tested with trial packages on `examples/01-starter-api`, npm and pnpm: it type-checks and starts, there is one copy of v4's core, and one file imports v4 and `@expressots/core/next` together **[ran]**. The one line is not tested with Bun, with Yarn or with a real registry alias.
 
-**What the peer costs.** An application that lists only the adapter does not start with Yarn ("Cannot find module '@expressots/core'"), and with npm an update of the adapter alone stops (`ERESOLVE`) or, as `npm update`, changes nothing without a word **[ran]**. So the guide has to say: list `@expressots/core`, and update both together.
+**What the peer costs.** Tried apart from the one line, with a trial 4.6 adapter that has `@expressots/core` as a peer: an application that lists only the adapter does not start with Yarn 1 or Yarn 4 ("Cannot find module '@expressots/core'"), and with npm an update of the adapter alone stops (`ERESOLVE`) or, as `npm update`, changes nothing without a word **[ran]**. So the guide has to say: list `@expressots/core`, and update both together.
 
 | Choice                              | Recommendation                                        | Why                                                                                                |
 | ----------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
