@@ -258,12 +258,40 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
 /**
  * Whether a value has to be awaited. Told by its `then`, not by class: a
  * library may have promises of its own, or have replaced the global `Promise`.
- * Such a value may have no `catch`, and its `then` may return nothing: `await`
- * it, or give it to `Promise.resolve()`, before anything else.
+ * Such a value may have no `catch`, and its `then` may return nothing or give
+ * another value: {@link adopt} it before anything else.
  * @internal
  */
 export const isPending = (value: unknown): value is Promise<unknown> =>
   typeof (value as { then?: unknown } | null | undefined)?.then === "function";
+
+// Looks like it does nothing, and must stay: an async function that returns a
+// value calls the value's own `then`. `await value` passes over it on a native
+// promise, and `Promise.resolve(value)` gives that same promise back.
+const ownThen = async <T>(value: T | PromiseLike<T>): Promise<T> => {
+  // Its own `then` may never look at the rejection of the native promise it is
+  // on. Nobody else would, and an unhandled rejection ends a Node process.
+  if (value instanceof Promise) {
+    try {
+      Promise.prototype.then.call(value, undefined, () => undefined);
+    } catch {
+      // A proxy, or a class whose constructor takes no executor.
+    }
+  }
+  return value;
+};
+
+/**
+ * A promise of what a value's own `then` hands to its callbacks, whatever that
+ * `then` returns: this is what counts wherever an application gives a promise.
+ * Do not replace it with `await`, see `ownThen`. Where `then` is the native
+ * one, both give the same, and the shorter way is faster.
+ * @internal
+ */
+export const adopt = <T>(value: T | PromiseLike<T>): Promise<T> =>
+  isPending(value) && value.then !== Promise.prototype.then
+    ? ownThen(value as PromiseLike<T>)
+    : Promise.resolve(value);
 
 /**
  * A promise that whoever gets it may take later: it has a handler from the
@@ -275,12 +303,12 @@ export const heldPromise = <T>(promise: Promise<T>): Promise<T> => {
   return promise;
 };
 
-// `await`: it takes a promise with its own `then` like any other.
-const afterAwait = async (
+// Its own function: a callback in `answerTo` would cost every request.
+const answerLater = async (
   value: unknown,
   hooks?: AdapterRequest,
   status?: number,
-): Promise<Response> => toResponse(await value, hooks, status);
+): Promise<Response> => toResponse(await adopt(value), hooks, status);
 
 /**
  * The response to what a handler returned, with no promise where the value is
@@ -292,7 +320,7 @@ export const answerTo = (
   hooks?: AdapterRequest,
   status?: number,
 ): Response | Promise<Response> =>
-  isPending(value) ? afterAwait(value, hooks, status) : toResponse(value, hooks, status);
+  isPending(value) ? answerLater(value, hooks, status) : toResponse(value, hooks, status);
 
 /** The fields of a query or a form. A name given more than once becomes an array, in order. */
 function fieldsOf<T>(source: {
@@ -553,7 +581,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     if (hooks) error = hooks[EXPLAIN_ERROR](error);
     if (errorHandler) {
       try {
-        const answer = await errorHandler(error, request, ctx);
+        const answer = await adopt(errorHandler(error, request, ctx));
         if (answer !== undefined) return toResponse(answer, hooks);
       } catch (thrown) {
         error = thrown;
@@ -595,9 +623,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       url.search === "" ? {} : fieldsOf(url.searchParams),
       env as TEnv,
       (promise) => {
-        if (executionContext) executionContext.waitUntil(promise);
+        // Adopted for a runtime too: Workers would pass over its own `then`.
+        const work = adopt(promise);
+        if (executionContext) executionContext.waitUntil(work);
         else {
-          promise.catch((error) =>
+          work.catch((error) =>
             log(environment, "error", "A waitUntil() promise failed", { error }),
           );
         }
@@ -625,7 +655,9 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         if (index === middleware.length) return await last();
         let downstream: Promise<Response> | undefined;
         const next = (): Promise<Response> => (downstream ??= chain(middleware, index + 1, last));
-        const answer = await middleware[index](request, ctx, next);
+        let answer = middleware[index](request, ctx, next);
+        // Asked first: a value that is there already costs no promise.
+        if (isPending(answer)) answer = await adopt(answer);
         return answer === undefined ? await next() : toResponse(answer, hooks);
       } catch (error) {
         return answerError(error, request, ctx, hooks);

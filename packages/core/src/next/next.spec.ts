@@ -1518,9 +1518,9 @@ describe("what v4's parameter decorators read, from the handler's one object", (
     ["at once", (value: unknown) => ({ value })],
     ["later", async (value: unknown) => ({ value })],
   ])(
-    "gives what a headers schema makes of them, be it false, 0 or empty: %s",
+    "gives what a headers schema makes of them, be it false, 0, empty or nothing: %s",
     async (_name, validate) => {
-      for (const made of [false, 0, "", 0n, Number.NaN]) {
+      for (const made of [false, 0, "", 0n, Number.NaN, null, undefined]) {
         const seen: Array<unknown> = [];
         const route = defineController("/h", {
           routes: (route) => ({

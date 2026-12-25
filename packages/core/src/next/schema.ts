@@ -4,7 +4,7 @@
  * which part it is `in`. Values sent are never repeated back.
  */
 
-import { heldPromise, isPending } from "@expressots/micro";
+import { adopt, heldPromise, isPending } from "@expressots/micro";
 import { problem } from "./problem.js";
 import type { StandardIssue, StandardResult } from "./records.js";
 
@@ -35,7 +35,7 @@ export function take(
     // Held: the body is read before anybody awaits it.
     pending.push(
       heldPromise(
-        Promise.resolve(result).then((found) =>
+        adopt(result).then((found) =>
           take(found, input, part, errors, pending),
         ),
       ),

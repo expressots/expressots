@@ -8,7 +8,7 @@
  * from production.
  */
 
-import { HttpError, micro, type MicroApp } from "@expressots/micro";
+import { HttpError, micro, type Handler, type Middleware, type MicroApp } from "@expressots/micro";
 
 type Call = (app: MicroApp, path: string, init?: RequestInit) => Promise<Response>;
 
@@ -17,6 +17,13 @@ type Call = (app: MicroApp, path: string, init?: RequestInit) => Promise<Respons
 const call: Call =
   (globalThis as { microCall?: Call }).microCall ??
   ((app, path, init) => app.handler(new Request(`https://example.test${path}`, init)));
+
+type Then = (resolve: (value: unknown) => void, reject: (error: unknown) => void) => void;
+/** A native promise with a `then` of its own, which returns nothing. */
+const own = (promise: Promise<unknown>, then: Then) =>
+  Object.assign(promise, { then }) as Promise<unknown>;
+/** The least a library's promise can be: a `then`, and no `catch`. */
+const bare = (then: Then) => ({ then }) as unknown as Promise<unknown>;
 
 describe("micro routing", () => {
   it("answers a route and decodes its parameters", async () => {
@@ -281,6 +288,16 @@ describe("micro requests", () => {
     expect(await fails.json()).toMatchObject({ status: 409, detail: "Taken" });
   });
 
+  it("answers what a promise's own then gives, not what the promise holds", async () => {
+    const promise = Promise.resolve({ from: "held" });
+    const app = micro().get("/", () =>
+      Object.assign(promise, {
+        then: (resolve: (value: unknown) => void) => resolve({ from: "then" }),
+      }),
+    );
+    expect(await (await call(app, "/")).json()).toEqual({ from: "then" });
+  });
+
   it("joins a body that arrives in chunks of any size, in their order", async () => {
     const app = micro().post("/echo", (request, ctx) => ctx.body());
     const chunks = ["one ", "", "two and ", "3"];
@@ -468,6 +485,39 @@ describe("micro requests", () => {
     expect(await response.json()).toEqual({ greeting: "hello" });
     expect(waited).toHaveLength(1);
   });
+
+  it("gives an execution context a promise of what a promise's own then gives", async () => {
+    const waited: Array<Promise<unknown>> = [];
+    const app = micro().get("/", (request, ctx) => {
+      ctx.waitUntil(own(Promise.resolve("held"), (resolve) => resolve("then")));
+      ctx.waitUntil(bare((resolve) => resolve("bare")));
+      return "ok";
+    });
+    await app.handler(new Request("https://example.test/"), undefined, {
+      waitUntil: (promise) => waited.push(promise),
+    });
+    expect(await Promise.all(waited)).toEqual(["then", "bare"]);
+  });
+
+  it("logs what waitUntil() work fails with, without an execution context", async () => {
+    const quiet = console.error;
+    const logged: Array<string> = [];
+    console.error = (...parts: Array<unknown>) => void logged.push(parts.map(String).join(" "));
+    try {
+      const app = micro({ environment: "production" }).get("/", (request, ctx) => {
+        const fails: Then = (_resolve, reject) => reject(new Error("too late"));
+        ctx.waitUntil(own(Promise.resolve("held"), fails));
+        ctx.waitUntil(bare(fails));
+        return "ok";
+      });
+      expect((await app.handler(new Request("https://example.test/"))).status).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    } finally {
+      console.error = quiet;
+    }
+    expect(logged).toHaveLength(2);
+    for (const line of logged) expect(line).toContain("too late");
+  });
 });
 
 describe("micro middleware", () => {
@@ -589,6 +639,68 @@ describe("micro middleware", () => {
     expect((await call(app, "/public")).status).toBe(200);
   });
 
+  describe.each<[string, (app: MicroApp, middleware: Middleware, route: Handler) => MicroApp]>([
+    ["for every request", (app, middleware, route) => app.use(middleware).get("/a/b", route)],
+    ["under a path", (app, middleware, route) => app.use("/a", middleware).get("/a/b", route)],
+    ["of a route", (app, middleware, route) => app.get("/a/b", middleware, route)],
+  ])("%s, that returns a promise with its own then", (_where, add) => {
+    /** What is answered, and whether the route ran. */
+    const answered = async (middleware: Middleware): Promise<[number, unknown, boolean]> => {
+      let ran = false;
+      const app = add(micro(), middleware, () => {
+        ran = true;
+        return { from: "route" };
+      });
+      const response = await call(app, "/a/b");
+      return [response.status, await response.json(), ran];
+    };
+    const refusal = () => Response.json({ from: "then" }, { status: 401 });
+
+    it("is answered with what then gives, and the route does not run", async () => {
+      for (const promise of [
+        () => own(Promise.resolve(undefined), (resolve) => resolve(refusal())),
+        () => own(Promise.resolve({ from: "held" }), (resolve) => resolve(refusal())),
+        () => bare((resolve) => resolve(refusal())),
+      ]) {
+        expect(await answered(promise)).toEqual([401, { from: "then" }, false]);
+      }
+    });
+
+    it("lets the request go on when then gives nothing", async () => {
+      for (const promise of [
+        () => own(Promise.resolve({ from: "held" }), (resolve) => resolve(undefined)),
+        () => bare((resolve) => resolve(undefined)),
+      ]) {
+        expect(await answered(promise)).toEqual([200, { from: "route" }, true]);
+      }
+    });
+
+    it("is answered with what then rejects with, or throws", async () => {
+      const taken = new HttpError(409, "Taken");
+      for (const promise of [
+        () => own(Promise.resolve(undefined), (_resolve, reject) => reject(taken)),
+        () =>
+          own(Promise.resolve(undefined), () => {
+            throw taken;
+          }),
+        () => bare((_resolve, reject) => reject(taken)),
+      ]) {
+        expect(await answered(promise)).toEqual([
+          409,
+          expect.objectContaining({ detail: "Taken" }),
+          false,
+        ]);
+      }
+    });
+
+    // The runner fails a test that leaves a rejection unhandled.
+    it("leaves no rejection unhandled that then does not hand on", async () => {
+      const held = () => own(Promise.reject(new Error("held")), (resolve) => resolve(refusal()));
+      expect(await answered(held)).toEqual([401, { from: "then" }, false]);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+  });
+
   it("runs route middleware with the route's parameters and passes state on", async () => {
     const app = micro().get(
       "/orders/:id",
@@ -708,5 +820,37 @@ describe("micro errors", () => {
     const fallback = await call(app, "/other");
     expect(fallback.status).toBe(409);
     expect((await fallback.json()).detail).toBe("taken");
+  });
+
+  it("answers what the then of an error handler's promise gives", async () => {
+    const quiet = console.error;
+    console.error = () => undefined;
+    try {
+      const sorry = { from: "then" };
+      const failure = new HttpError(503, "Down");
+      const held = { from: "held" };
+      for (const [promise, status, body] of [
+        [() => own(Promise.resolve(held), (resolve) => resolve(sorry)), 200, sorry],
+        [() => own(Promise.reject(new Error("held")), (resolve) => resolve(sorry)), 200, sorry],
+        [() => bare((resolve) => resolve(sorry)), 200, sorry],
+        [() => own(Promise.resolve(held), (resolve) => resolve(undefined)), 409, "Taken"],
+        [() => bare((resolve) => resolve(undefined)), 409, "Taken"],
+        [() => own(Promise.resolve(held), (_resolve, reject) => reject(failure)), 503, "Down"],
+        [() => bare((_resolve, reject) => reject(failure)), 503, "Down"],
+      ] as const) {
+        const app = micro()
+          .get("/", () => {
+            throw new HttpError(409, "Taken");
+          })
+          .setErrorHandler(promise);
+        const response = await call(app, "/");
+        expect(response.status).toBe(status);
+        const answer = await response.json();
+        expect(typeof body === "string" ? answer.detail : answer).toEqual(body);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    } finally {
+      console.error = quiet;
+    }
   });
 });
