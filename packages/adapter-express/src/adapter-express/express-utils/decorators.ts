@@ -888,7 +888,8 @@ function isForCaller(error: unknown, req: Request, multer: { MulterError?: unkno
 }
 
 /**
- * File upload decorator to handle file uploads.
+ * File upload decorator to handle file uploads. It needs `multer` 2 or newer,
+ * which the application installs.
  *
  * An upload that fails is answered with 400 and `{ error }`, or with a problem
  * document whose `detail` is the same text when the application called

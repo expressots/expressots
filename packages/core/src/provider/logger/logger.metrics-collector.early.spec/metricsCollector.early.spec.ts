@@ -6,6 +6,7 @@ import { interfaces } from "../../../di/inversify";
 import { GuardRegistry } from "../../../authorization/guard-registry";
 import { ExceptionFilterRegistry } from "../../../error/exception-filter-registry";
 import { METADATA_KEY } from "../../../di/binding-decorator/constants";
+import { INTERCEPTOR_METADATA_KEY } from "../../../interceptor/interceptor-constants";
 
 describe("MetricsCollector", () => {
   let mockContainer: interfaces.Container;
@@ -31,6 +32,7 @@ describe("MetricsCollector", () => {
     Reflect.defineMetadata(METADATA_KEY.provide, [], Reflect);
     Reflect.defineMetadata("guard", [], Reflect);
     Reflect.defineMetadata("exception-filter", [], Reflect);
+    Reflect.defineMetadata(INTERCEPTOR_METADATA_KEY.interceptor, [], Reflect);
   });
 
   describe("collect()", () => {

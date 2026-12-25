@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { stdout } from "process";
 import chalk from "chalk";
-import { packageManagerSetup } from "../../cicd/package-manager";
+import { corepackSetup, packageManagerSetup } from "../../cicd/package-manager";
 import { DEFAULT_NODE } from "../analyzers/node-version";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import { getPresetConfig, type PresetConfig } from "../presets/preset-registry";
@@ -789,9 +789,12 @@ function getLockfileCopyLine(
 			if (analysis?.yarnBerry) {
 				// Yarn Berry keeps its config (and, when pinned via
 				// `yarnPath`, its release binary) inside the repo. Both
-				// are required for `yarn install` to succeed.
-				lines.push("COPY .yarnrc.yml ./");
-				lines.push("COPY .yarn/ ./.yarn/");
+				// are required for `yarn install` to succeed. As patterns:
+				// a project that names its Yarn in package.json may have
+				// neither in the repository, and COPY stops for a missing
+				// name but not for a pattern that matches nothing.
+				lines.push("COPY .yarnrc.ym[l] ./");
+				lines.push("COPY .yar[n]/ ./.yarn/");
 			}
 			break;
 		}
@@ -903,7 +906,7 @@ function getPackageManagerSetup(
 	yarnBerry: boolean = false,
 ): string {
 	if (packageManager === "yarn" && yarnBerry)
-		return "# Enable Yarn Berry via Corepack, which Node 25 and later do not have\nRUN command -v corepack || npm install -g corepack && corepack enable";
+		return `# Enable Yarn Berry via Corepack, which Node 25 and later do not have\nRUN ${corepackSetup()}`;
 	const setup = packageManagerSetup(packageManager);
 	switch (packageManager) {
 		case "pnpm":

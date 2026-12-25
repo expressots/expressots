@@ -57,6 +57,42 @@ export function detectPackageManagerOrDefault(
 	return detectPackageManager(cwd) ?? "npm";
 }
 
+/** The version that package.json names in `packageManager`, for this one. */
+export function getNamedVersion(
+	packageManager: SupportedPackageManager,
+	cwd: string = process.cwd(),
+): string | undefined {
+	const file = path.join(cwd, "package.json");
+	if (!fs.existsSync(file)) return undefined;
+	const named = String(
+		JSON.parse(fs.readFileSync(file, "utf-8")).packageManager,
+	);
+	// A hash may follow the version, which npm does not know.
+	const [, name, version] = /^(\w+)@([^+]+)/.exec(named) ?? [];
+	return name === packageManager ? version : undefined;
+}
+
+/** The settings of Yarn 2 and later, which Yarn Classic reads `yarnPath` of. */
+function readYarnrc(cwd: string): string | undefined {
+	const file = path.join(cwd, ".yarnrc.yml");
+	return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : undefined;
+}
+
+/** Whether the project has its Yarn in the repository: any Yarn starts it. */
+export function hasYarnPath(cwd: string = process.cwd()): boolean {
+	return /^yarnPath:/m.test(readYarnrc(cwd) ?? "");
+}
+
+/**
+ * Whether a project with Yarn has Yarn Berry (2 and later), whose commands
+ * differ from those of Yarn Classic.
+ */
+export function isYarnBerry(cwd: string = process.cwd()): boolean {
+	if (hasYarnPath(cwd)) return true;
+	const named = getNamedVersion("yarn", cwd);
+	return named ? !/^[01](\.|$)/.test(named) : readYarnrc(cwd) !== undefined;
+}
+
 /**
  * Returns the argv (excluding the package manager binary itself) to add
  * a dependency, e.g. `["add", "--dev"]` for `pnpm add --dev <pkg>`.
@@ -113,7 +149,9 @@ export function getCiInstallCommand(
 		case "pnpm":
 			return "pnpm install --frozen-lockfile";
 		case "yarn":
-			return "yarn install --frozen-lockfile";
+			return isYarnBerry()
+				? "yarn install --immutable"
+				: "yarn install --frozen-lockfile";
 		case "bun":
 			return options.bootstrapBun
 				? "npm install -g bun && bun install --frozen-lockfile"
@@ -124,22 +162,29 @@ export function getCiInstallCommand(
 }
 
 /**
- * Shell invocation that runs a dependency vulnerability audit, gated
- * to high-severity findings. Used in CI security stages.
+ * Shell invocation that runs a dependency vulnerability audit. Used in CI
+ * security stages. Without a level it is gated to high-severity findings,
+ * but for Bun, which then lists them all.
  */
-export function getAuditCommand(packageManager: string): string {
+export function getAuditCommand(
+	packageManager: string,
+	level?: "moderate" | "high",
+): string {
 	switch (packageManager) {
 		case "pnpm":
-			return "pnpm audit --audit-level high";
+			return `pnpm audit --audit-level${level ? `=${level}` : " high"}`;
 		case "yarn":
-			// Yarn Classic, which the images of Node.js have, knows no `yarn npm`.
-			return fs.existsSync(".yarnrc.yml")
-				? "yarn npm audit --severity high"
-				: "yarn audit --level high";
+			// Berry knows no `--audit-level` and stops. Classic ignores it, and
+			// knows no `yarn npm`. Alone, Berry's checks only the direct
+			// dependencies of the root: `--recursive` adds what these bring,
+			// and `--all` the other workspaces.
+			return isYarnBerry()
+				? `yarn npm audit --all --recursive --severity ${level ?? "high"}`
+				: `yarn audit --level ${level ?? "high"}`;
 		case "bun":
-			return "bun audit";
+			return level ? `bun audit --audit-level=${level}` : "bun audit";
 		default:
-			return "npm audit --audit-level=high";
+			return `npm audit --audit-level=${level ?? "high"}`;
 	}
 }
 

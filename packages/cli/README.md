@@ -77,9 +77,9 @@ application to find those.
 warnings that have a code, such as `EXP3001` for `@validatedBody()` without a
 schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
-and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4014`, about
-what a v4 application runs without or shares, are always listed. In a v4 project
-this needs `@expressots/core` 4.6 or later.
+and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4014` and
+`EXP4017`, about what a v4 application runs without or shares, are always listed.
+In a v4 project this needs `@expressots/core` 4.6 or later.
 
 ### Checking a v5 preview project
 
@@ -238,6 +238,11 @@ pipeline. After a change of its scripts, run the command again with `--force`.
   when there is none, or when `.gitignore` lists it.
 - A project with pnpm gets the version that `packageManager` in `package.json` names, or
   one that reads its lockfile.
+- A project with Yarn 2 or later names it in `packageManager`, for Corepack, or has it in
+  the repository, as `yarnPath` in `.yarnrc.yml`. The image needs
+  `nodeLinker: node-modules` in that file.
+- CircleCI deploys to Kubernetes with `KUBE_CONFIG`, an environment variable of the
+  project: the kubeconfig in base64.
 - On every platform, a critical weakness in the image that the run pushed stops the
   pipeline before a deployment, when a newer version fixes it. The others are listed.
 - The deployment takes the image that the run pushed. Railway, Fly.io, Render and Amazon
