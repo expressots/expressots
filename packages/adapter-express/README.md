@@ -54,6 +54,19 @@ void bootstrap(App); // starts on process.env.PORT or 3000
 
 `bootstrap()` builds the container, runs `globalConfiguration()` and `configureServices()`, opens the port, runs `postServerInitialization()` and then the providers' `bootstrap()`, and wires graceful shutdown on SIGINT / SIGTERM.
 
+### When the start fails
+
+`bootstrap()` logs `Bootstrap failed: <reason>` and rejects with the error. An error about the environment (a missing `.env` file or variable, EXP4008) comes before the application is built and is only rejected, not logged, so print what you catch. Output is held back during a start so that the banner comes first; when the start fails, or the process ends before the banner, it is printed then, in order. So this always shows the reason:
+
+```ts
+bootstrap(App).catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
+```
+
+Prefer `process.exit(1)` to `process.exitCode = 1`: when `postServerInitialization()` or a provider's `bootstrap()` fails, the port is already open and keeps the process running.
+
 ## Ready before the port opens
 
 The port is open before `postServerInitialization()` and the providers' `bootstrap()` run, so a request can arrive before a provider is ready. A `bootstrap()` that still runs after 10 seconds is named in the log, once, and the start goes on waiting for it.
