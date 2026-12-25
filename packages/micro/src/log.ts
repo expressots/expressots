@@ -12,11 +12,10 @@
  * @internal
  */
 export function environmentOf(named?: string): string {
-  const runtime = globalThis as {
+  const { process } = globalThis as {
     process?: { env?: Record<string, string | undefined> };
-    navigator?: { userAgent?: string };
   };
-  const env = runtime.process?.env;
+  const env = process?.env;
   // Neither a Worker nor a Lambda function has NODE_ENV unless one is
   // configured, and a deployed one is production. Elsewhere an unset
   // NODE_ENV means development. The same rule as isProductionEnvironment()
@@ -24,9 +23,9 @@ export function environmentOf(named?: string): string {
   return (
     named ||
     env?.NODE_ENV ||
-    (!runtime.process ||
+    (!process ||
     env?.AWS_LAMBDA_FUNCTION_NAME ||
-    runtime.navigator?.userAgent === "Cloudflare-Workers"
+    globalThis.navigator?.userAgent === "Cloudflare-Workers"
       ? "production"
       : "development")
   );

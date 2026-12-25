@@ -64,7 +64,7 @@ export function take(
           in: part,
           field,
           message,
-          ...(typeof code === "string" && code && { code }),
+          code: (typeof code === "string" && code) || undefined,
         });
     }
 }
