@@ -113,6 +113,12 @@ setting one logs a warning (EXP4015).
   Without that option it is silent in tests. In v5, put `requestLog()` from
   `@expressots/micro/middleware` in the `middleware` of `createApp()`.
 
+Requests to `baseUrl` come from one client address, `::1` or `127.0.0.1`
+depending on the machine, so a rate limit counts them together. This holds for
+`request`, `snapshotRequest()`, `loadTest()` and your own client. To test with
+two clients, write `127.0.0.1` and `[::1]` in the URL. The name in the URL and
+in the `Host` header is `localhost`.
+
 ### A v5 Application
 
 `createTestApp()` also takes the `app` that `createApp()` from

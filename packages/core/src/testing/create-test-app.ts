@@ -36,6 +36,7 @@ import {
   MockProviderConfig,
 } from "./testing.interfaces.js";
 import { createFluentRequest } from "./fluent-request.js";
+import { useOneClientAddress } from "./one-client-address.js";
 import type { App } from "../next/app.js";
 import { createV5TestApp, isV5App } from "./v5-test-app.js";
 import { Logger } from "../provider/logger/logger.provider.js";
@@ -287,6 +288,10 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  * too, so a pool or a timer of the application does not keep the test process
  * open. 5.0 does so by default.
  *
+ * Requests to `baseUrl` come from one client address, `::1` or `127.0.0.1`, so
+ * a rate limit counts them together. To test with two clients, write
+ * `127.0.0.1` and `[::1]` in the URL.
+ *
  * @example
  * ```typescript
  * // Simplest usage - zero config
@@ -480,6 +485,7 @@ export async function createTestApp<T extends IWebServer>(
     // Store HTTP server reference for cleanup
     if (httpServer) {
       testApp.setHttpServer(httpServer);
+      useOneClientAddress(httpServer);
     }
 
     // Track active test apps for cleanup
