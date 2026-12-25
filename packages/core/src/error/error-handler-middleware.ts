@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import { AppError } from "./app-error.js";
 import { isProductionEnvironment } from "./environment.js";
 import {
+  ensureJsonType,
   problemInstance,
   problemFromError,
   sendProblem,
@@ -25,6 +26,7 @@ function defaultErrorHandler(
   showStackTrace: boolean = false,
 ): void {
   try {
+    ensureJsonType(res, "application/json");
     if (error instanceof AppError) {
       setRefusalHeaders(res, error.statusCode);
       res.status(error.statusCode).json({

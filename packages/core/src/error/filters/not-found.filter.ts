@@ -4,6 +4,7 @@ import type { ExceptionContext } from "../exception-filter.interface.js";
 import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 import { NotFoundError } from "../not-found.error.js";
 import { errorTypeUri } from "../error-type.js";
+import { ensureJsonType, PROBLEM_JSON } from "../problem.js";
 
 /**
  * Built-in exception filter for NotFoundError instances.
@@ -26,6 +27,7 @@ export class NotFoundFilter extends BaseExceptionFilter {
       ...(exception.details && { detail: exception.details }),
     };
 
+    ensureJsonType(context.response, PROBLEM_JSON);
     this.sendErrorResponse(context, StatusCode.NotFound, response);
   }
 }

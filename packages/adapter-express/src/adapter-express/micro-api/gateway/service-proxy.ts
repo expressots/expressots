@@ -126,21 +126,21 @@ export class ServiceProxy {
         if (message === "Circuit breaker is OPEN") {
           // The failures that opened the circuit are logged with their cause.
           this.logger.warn(`${failed} answered 503: circuit breaker is open`, "service-proxy");
-          res.status(503).json({ error: "Service temporarily unavailable" });
+          res.status(503).type("json").json({ error: "Service temporarily unavailable" });
         } else if (name === "AbortError") {
           this.logger.error(
             `${failed} answered 504: no answer within ${this.config.timeout} ms`,
             "service-proxy",
             error,
           );
-          res.status(504).json({ error: "Gateway timeout" });
+          res.status(504).type("json").json({ error: "Gateway timeout" });
         } else {
           this.logger.error(
             `${failed} answered 502: ${describeError(error)}`,
             "service-proxy",
             error,
           );
-          res.status(502).json({
+          res.status(502).type("json").json({
             error: "Bad gateway",
             message: "The request could not be passed on to the service.",
           });

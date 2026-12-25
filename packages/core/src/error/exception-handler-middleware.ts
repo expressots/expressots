@@ -11,6 +11,7 @@ import type {
 import { AppError, StatusCode } from "./index.js";
 import { GlobalExceptionFilter } from "./filters/global-exception.filter.js";
 import {
+  ensureJsonType,
   isUndecodablePath,
   setRefusalHeaders,
   statusOfError,
@@ -679,6 +680,7 @@ export class ExceptionHandlerMiddleware {
       return;
     }
 
+    ensureJsonType(context.response, "application/json");
     if (exception instanceof AppError) {
       const responseBody: Record<string, unknown> = {
         code: exception.statusCode,

@@ -1,7 +1,7 @@
 import { inject, injectable } from "../di/inversify.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { Report } from "./report.js";
-import { messageOf } from "./problem.js";
+import { ensureJsonType, messageOf, PROBLEM_JSON } from "./problem.js";
 import type {
   IExceptionFilter,
   ExceptionContext,
@@ -82,8 +82,9 @@ export abstract class BaseExceptionFilter implements IExceptionFilter {
    *
    * Error bodies follow RFC 7807 (Problem Details), so the response is
    * tagged with the `application/problem+json` media type. A filter can
-   * override this by setting its own Content-Type before calling this
-   * helper, since an explicitly set type is preserved.
+   * override this by setting its own JSON type before calling this helper,
+   * `application/vnd.api+json` for example. Any other type that is set, by
+   * the handler that failed for example, becomes `application/json`.
    *
    * @param context - The exception context
    * @param statusCode - HTTP status code
@@ -95,9 +96,11 @@ export abstract class BaseExceptionFilter implements IExceptionFilter {
     body: unknown,
   ): void {
     if (!context.response.headersSent) {
-      if (!context.response.get?.("Content-Type")) {
-        context.response.type?.("application/problem+json");
-      }
+      const untyped = context.response.get?.("Content-Type") === undefined;
+      ensureJsonType(
+        context.response,
+        untyped ? PROBLEM_JSON : "application/json",
+      );
       context.response.status(statusCode).json(body);
     }
   }
