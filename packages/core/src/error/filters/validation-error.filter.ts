@@ -4,6 +4,7 @@ import type { ExceptionContext } from "../exception-filter.interface.js";
 import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 import { ValidationError } from "../validation.error.js";
 import { errorTypeUri } from "../error-type.js";
+import { ensureJsonType, PROBLEM_JSON } from "../problem.js";
 
 /**
  * Built-in exception filter for ValidationError instances.
@@ -26,6 +27,7 @@ export class ValidationErrorFilter extends BaseExceptionFilter {
       validationErrors: exception.errors,
     };
 
+    ensureJsonType(context.response, PROBLEM_JSON);
     this.sendErrorResponse(context, StatusCode.BadRequest, response);
   }
 }

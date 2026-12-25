@@ -40,6 +40,7 @@ function createMockResponse(): Response {
     send: jest.fn(),
     setHeader: jest.fn(),
     status: jest.fn().mockReturnThis(),
+    type: jest.fn().mockReturnThis(),
   } as any;
 }
 
@@ -312,4 +313,44 @@ describe("ViewDebugger, over HTTP, when the render service fails", () => {
       );
     },
   );
+});
+
+describe("ViewDebugger, over HTTP, after a middleware that sets text/html", () => {
+  let server: Server;
+
+  beforeAll(async () => {
+    const app = express();
+    app.use((_req, res, next) => {
+      res.setHeader("Content-Type", "text/html");
+      next();
+    });
+    new ViewDebugger({
+      ...createMockRenderService(),
+      render: () => Promise.reject(new Error("render failed")),
+    } as unknown as IRenderService).registerRoutes(app);
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, () => resolve());
+    });
+    jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+  });
+
+  afterAll(async () => {
+    jest.restoreAllMocks();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it.each([
+    ["/__views", 200],
+    ["/__views/info/users", 200],
+    ["/__views/metrics", 200],
+    ["/__views/preview/users", 500],
+  ])("answers %s with JSON", async (path, status) => {
+    const { port } = server.address() as AddressInfo;
+    const answer = await fetch(`http://127.0.0.1:${port}${path}`);
+    expect(answer.status).toBe(status);
+    expect(answer.headers.get("content-type")).toBe(
+      "application/json; charset=utf-8",
+    );
+    await expect(answer.json()).resolves.toBeDefined();
+  });
 });

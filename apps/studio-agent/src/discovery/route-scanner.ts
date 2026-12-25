@@ -65,19 +65,86 @@ const PRIMITIVE_TYPES = new Set([
 /** Minimal Express router layer shape for runtime route scanning. */
 interface ExpressRouteLayer {
   route?: {
-    path: string;
+    /** As the application gave it: a string, a RegExp, or a list of these. */
+    path: unknown;
     methods: Record<string, boolean>;
   };
   name?: string;
+  /** `router` 2.3.0 and later: the path as `use()` got it, lists flattened. */
+  rawPath?: unknown;
+  /** Express 5 up to `router` 2.2.0: true for a mount at the root. */
+  slash?: boolean;
+  /** Up to `router` 2.2.0: what the last request matched, not the pattern. */
   path?: string;
+  /** Express 4 only. */
   regexp?: { source?: string };
   handle?: { stack?: ExpressRouteLayer[] };
 }
+
+/**
+ * A route read from a live router. `originalPath` is there when the path that
+ * the application mounted its router at could not be read: `path` lacks it.
+ */
+type RuntimeRoute = RouteInfo & { originalPath?: string };
 
 /** Express app reference with router stack (Express 4 and 5). */
 interface ExpressAppLike {
   _router?: { stack: ExpressRouteLayer[] };
   router?: { stack: ExpressRouteLayer[] };
+}
+
+/** A mount path as a prefix: `/shops/` adds `/shops`, and `/` adds nothing. */
+function asPrefix(path: string): string {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end--;
+  return path.slice(0, end);
+}
+
+/**
+ * The paths to show for a route, one for each that it was given. A RegExp
+ * beside strings adds none; alone, it is shown as it is written.
+ */
+function routePaths(given: unknown): string[] {
+  const all: unknown[] = Array.isArray(given) ? given.flat(Infinity) : [given];
+  const strings = all.filter((p): p is string => typeof p === "string");
+  const shown =
+    strings.length > 0 ? strings : all.filter(Boolean).map((p) => String(p));
+  // Catch-all paths registered as routes are almost always framework or
+  // middleware artefacts (e.g. `app.use(...)` promoted to a route in some
+  // Express 5 builds), not user endpoints worth surfacing in the API client.
+  return [...new Set(shown)].filter((p) => p && p !== "*" && p !== "/*");
+}
+
+/**
+ * The prefixes that a nested router's layer adds to its routes, one for each
+ * path it is mounted at.
+ *
+ * @returns `null` when the layer does not tell: `router` 2.2.0 keeps the path
+ *   in a closure until a request matches.
+ */
+function mountPrefixes(layer: ExpressRouteLayer): string[] | null {
+  if (layer.rawPath !== undefined) {
+    const given: unknown[] = Array.isArray(layer.rawPath)
+      ? layer.rawPath
+      : [layer.rawPath];
+    const paths = given.filter((p): p is string => typeof p === "string");
+    // A RegExp has no path to show. Alone, it leaves the routes with their
+    // own paths; beside others, those say where the routes are.
+    return paths.length > 0 ? [...new Set(paths.map(asPrefix))] : [""];
+  }
+  if (layer.slash === true) return [""];
+  if (typeof layer.path === "string") return [asPrefix(layer.path)];
+  if (layer.regexp?.source) {
+    return [
+      layer.regexp.source
+        .replace("\\/?(?=\\/|$)", "")
+        .replace(/\\\//g, "/")
+        .replace(/\^/g, "")
+        .replace(/\$/g, "")
+        .replace(/\(\?:\(\[\^\\\/\]\+\?\)\)/g, ":param"),
+    ];
+  }
+  return null;
 }
 
 /**
@@ -1601,10 +1668,12 @@ export class RouteScanner {
    * @param app - The Express application instance to inspect.
    * @returns Routes found in the router stack, with `controller` and
    *   `controllerMethod` set to "Unknown" (runtime layers carry no class
-   *   information). Empty when the app or its router is unavailable.
+   *   information). Empty when the app or its router is unavailable. A path
+   *   is the full one, as far as the layers tell it. `originalPath` is set
+   *   when the application's own mount path of the router is not known.
    */
-  static scanExpressApp(app: ExpressAppLike): RouteInfo[] {
-    const routes: RouteInfo[] = [];
+  static scanExpressApp(app: ExpressAppLike): RuntimeRoute[] {
+    const routes: RuntimeRoute[] = [];
 
     // Express 5 renamed `app._router` to `app.router`. Fall back gracefully
     // so the agent stays compatible with both major versions.
@@ -1632,55 +1701,40 @@ export class RouteScanner {
     const extractRoutes = (
       stack: ExpressRouteLayer[],
       basePath: string = "",
+      mountUnknown: boolean = false,
+      topLevel: boolean = true,
     ) => {
       for (const layer of stack) {
         if (layer.route) {
           const route = layer.route;
-          // Skip catch-all paths registered as routes. Those are almost
-          // always framework / middleware artefacts (e.g. `app.use(...)`
-          // promoted to a route in some Express 5 builds), not user
-          // endpoints worth surfacing in the API client.
-          if (!route.path || route.path === "*" || route.path === "/*") {
-            continue;
-          }
-
           const methods = Object.keys(route.methods)
             .filter((m) => route.methods[m])
             .map((m) => m.toUpperCase() as HttpMethod)
             .filter((m) => STANDARD_METHODS.has(m));
 
-          for (const method of methods) {
-            routes.push({
-              path: basePath + route.path,
-              method,
-              controller: "Unknown",
-              controllerMethod: "Unknown",
-            });
+          for (const routePath of routePaths(route.path)) {
+            const path = basePath + routePath;
+            for (const method of methods) {
+              routes.push({
+                path,
+                method,
+                controller: "Unknown",
+                controllerMethod: "Unknown",
+                ...(mountUnknown ? { originalPath: path } : {}),
+              });
+            }
           }
         } else if (layer.name === "router" && layer.handle?.stack) {
-          // This is a nested router. Express 5 attaches the mount path
-          // directly as `layer.path` (a literal string like `/api`), so
-          // we prefer that. Older Express 4 layers only exposed
-          // `layer.regexp`, which we still parse as a fallback.
-          //
-          // Both fields can legitimately be missing — e.g. when the
-          // router is mounted at the root (`app.use(router)`), Express
-          // 5 omits `regexp` entirely. Treating that as an empty
-          // prefix is correct; trying to read `.source` blew up the
-          // whole scan with "Cannot read properties of undefined".
-          let routerPath = "";
-          if (typeof layer.path === "string") {
-            routerPath = layer.path;
-          } else if (layer.regexp?.source) {
-            routerPath = layer.regexp.source
-              .replace("\\/?(?=\\/|$)", "")
-              .replace(/\\\//g, "/")
-              .replace(/\^/g, "")
-              .replace(/\$/g, "")
-              .replace(/\(\?:\(\[\^\\\/\]\+\?\)\)/g, ":param");
+          const prefixes = mountPrefixes(layer);
+          for (const prefix of prefixes ?? [""]) {
+            extractRoutes(
+              layer.handle.stack,
+              basePath + prefix,
+              // Only the first mount can be the host's global prefix.
+              topLevel ? prefixes === null : mountUnknown,
+              false,
+            );
           }
-
-          extractRoutes(layer.handle.stack, basePath + routerPath);
         }
       }
     };

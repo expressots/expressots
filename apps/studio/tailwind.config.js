@@ -58,6 +58,7 @@ export default {
           3: '#1a1e24',
         },
         success: {
+          400: '#4ade80',
           500: '#22c55e',
           600: '#16a34a',
         },
@@ -66,9 +67,14 @@ export default {
           600: '#d97706',
         },
         error: {
+          300: '#fca5a5',
+          400: '#f87171',
           500: '#ef4444',
           600: '#dc2626',
         },
+      },
+      opacity: {
+        12: '0.12',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

@@ -344,7 +344,7 @@ export function micro<TRequest extends express.Request = express.Request>(
       if (problemJson) {
         res.status(404).type(PROBLEM_JSON).json(body);
       } else {
-        res.status(404).json(body);
+        res.status(404).type("json").json(body);
       }
     });
   };

@@ -65,14 +65,14 @@ const SPEC_NAMES = [
 ] as const;
 
 const builders = Object.fromEntries(
-  (["GET", "POST", "PUT", "PATCH", "DELETE"] as const).map((verb) => [
-    verb,
+  (["GET", "POST", "PUT", "PATCH", "DELETE"] as const).map((method) => [
+    method,
     (
       path: string,
       options: RouteOptions,
       handler: RouteDeclaration<never>["handler"],
     ): RouteDeclaration<never> => ({
-      method: verb,
+      method,
       path,
       options,
       handler,
@@ -100,23 +100,23 @@ export function defineController<
 >(prefix: string, spec: ControllerSpec<D>): ControllerRecord {
   const name = spec.name ?? `defineController(${prefix})`;
   const deps = Object.entries(spec.deps ?? {}) as Array<[string, Token]>;
-  const declared = spec.routes(builders as unknown as RouteBuilders<D>);
-  const routes: Array<RouteRecord> = Object.entries(declared).map(
-    ([routeName, route]) =>
-      Object.freeze({
-        name: routeName,
-        method: route.method,
-        path: route.path,
-        options: Object.freeze({ ...route.options }),
-        call(instance: unknown, input: Input) {
-          return (route.handler as (input: Input, deps: unknown) => unknown)(
-            input,
-            instance,
-          );
-        },
-      }),
+  const routes: Array<RouteRecord> = Object.entries(
+    spec.routes(builders as unknown as RouteBuilders<D>),
+  ).map(([routeName, route]) =>
+    Object.freeze({
+      name: routeName,
+      method: route.method,
+      path: route.path,
+      options: Object.freeze({ ...route.options }),
+      call(instance: unknown, input: Input) {
+        return (route.handler as (input: Input, deps: unknown) => unknown)(
+          input,
+          instance,
+        );
+      },
+    }),
   );
-  const source = callerLocation();
+
   // Its dependencies are a factory provider, so the container creates a
   // data-style controller as it creates a decorated one.
   const record: ControllerRecord = Object.freeze({
@@ -132,7 +132,7 @@ export function defineController<
       scope: spec.scope ?? "application",
     }),
     routes: Object.freeze(routes),
-    source,
+    source: callerLocation(),
     check() {
       checkNames(spec, SPEC_NAMES, name);
     },

@@ -83,7 +83,7 @@ export class ViewDebugger {
         },
       };
 
-      res.json(data);
+      res.type("json").json(data);
     } catch (error: unknown) {
       this.answerFailure(res, "GET /__views", error);
     }
@@ -136,7 +136,7 @@ export class ViewDebugger {
       // Find matching view
       const matchingFiles = viewFiles.filter((file) => file.includes(view));
 
-      res.json({
+      res.type("json").json({
         view,
         files: matchingFiles,
         engine: this.renderService.getActiveEngine().name,
@@ -151,7 +151,7 @@ export class ViewDebugger {
    */
   private handleMetricsEndpoint(req: Request, res: Response): void {
     try {
-      res.json(this.renderService.getMetrics());
+      res.type("json").json(this.renderService.getMetrics());
     } catch (error: unknown) {
       this.answerFailure(res, "GET /__views/metrics", error);
     }
@@ -168,7 +168,10 @@ export class ViewDebugger {
     members: Record<string, unknown> = {},
   ): void {
     this.logger.error(`${route} failed`, "view-debugger", error);
-    res.status(500).json({ error: VIEW_DEBUGGER_FAILED, ...members });
+    res
+      .status(500)
+      .type("json")
+      .json({ error: VIEW_DEBUGGER_FAILED, ...members });
   }
 
   /**

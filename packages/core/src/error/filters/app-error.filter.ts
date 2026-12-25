@@ -1,7 +1,7 @@
 import { AppError, type ProblemDetails } from "../app-error.js";
 import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
-import { setRefusalHeaders } from "../problem.js";
+import { ensureJsonType, PROBLEM_JSON, setRefusalHeaders } from "../problem.js";
 import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 
 /**
@@ -24,6 +24,7 @@ export class AppErrorFilter extends BaseExceptionFilter {
     }
 
     setRefusalHeaders(context.response, exception.statusCode);
+    ensureJsonType(context.response, PROBLEM_JSON);
     this.sendErrorResponse(context, exception.statusCode, problemDetails);
   }
 }

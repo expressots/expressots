@@ -27,8 +27,7 @@ const NAME = /^[A-Za-z_$][\w$]*$/;
  * @internal
  */
 export function joinPath(prefix: string, path: string): string {
-  const joined = `/${prefix}/${path}`.replace(/\/{2,}/g, "/");
-  return joined.length > 1 ? joined.replace(/\/$/, "") : joined;
+  return `/${prefix}/${path}`.replace(/\/+/g, "/").replace(/(?!^)\/$/, "");
 }
 
 /**
@@ -50,7 +49,7 @@ export function compilePath(path: string): CompiledPath {
           `Route "${path}": a wildcard needs a name, as in "/*rest". The value is the rest of the path.`,
         );
       }
-      if (index !== segments.length - 1) {
+      if (segments[index + 1]) {
         throw new Error(`Route "${path}": a wildcard can only be the last segment.`);
       }
       keys.push(name);
@@ -90,9 +89,8 @@ export function matchPath(
   if (!match) return undefined;
   const params: Record<string, string> = {};
   compiled.keys.forEach((key, index) => {
-    const raw = match[index + 1];
     try {
-      params[key] = decodeURIComponent(raw);
+      params[key] = decodeURIComponent(match[index + 1]);
     } catch {
       throw new HttpError(400, `The path parameter "${key}" is not valid percent-encoding.`);
     }
@@ -102,10 +100,7 @@ export function matchPath(
 
 /** Whether a pathname is a mount path or below it, as Express's `app.use(path)` decides. */
 export function underMount(mount: string, pathname: string): boolean {
-  if (mount === "/") return true;
-  const path = pathname.toLowerCase();
-  const base = mount.toLowerCase();
-  return path === base || path.startsWith(base + "/");
+  return mount === "/" || `${pathname.toLowerCase()}/`.startsWith(`${mount.toLowerCase()}/`);
 }
 
 /** A route offered in a 404's `suggestions`. */
@@ -118,7 +113,7 @@ export interface RouteSuggestion {
 }
 
 /** The edits between two texts, counted in one row that each letter of `a` rewrites. */
-function levenshtein(a: string, b: string): number {
+function distance(a: string, b: string): number {
   const row = [...Array(b.length + 1).keys()];
   for (const letter of a) {
     let diagonal = row[0]++;
@@ -133,7 +128,7 @@ function levenshtein(a: string, b: string): number {
 
 /** A path with its parameters and ids replaced, so `/users/7` and `/users/:id` compare equal. */
 function normalize(path: string): string {
-  return (path.replace(/\/$/, "") || "/")
+  return path
     .replace(/:[^/]+/g, ":param")
     .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "/:id")
     .replace(/\/\d+/g, "/:id");
@@ -149,22 +144,22 @@ export function suggestRoutes(
   method: string,
   pathname: string,
 ): Array<RouteSuggestion> {
-  const requested = normalize(pathname);
+  const prefix = pathname.replace(/\/$/, "") || "/";
+  const requested = normalize(prefix);
   const found: Array<RouteSuggestion> = [];
   // Too different to be close, but below the path that was asked for: these come last.
   const below: Array<RouteSuggestion> = [];
-  const prefix = pathname.replace(/\/$/, "") || "/";
   for (const { method: own, path } of routes) {
     const candidate = normalize(path);
     // Never a division by 0: a normalized path has at least its "/".
     const similarity =
-      1 - levenshtein(requested, candidate) / Math.max(requested.length, candidate.length);
-    const startsWith = "Route starts with this path";
-    if (similarity >= 0.3) {
-      found.push({
+      1 - distance(requested, candidate) / Math.max(requested.length, candidate.length);
+    const close = similarity >= 0.3;
+    if (close || path.startsWith(prefix)) {
+      (close ? found : below).push({
         method: own,
         path,
-        similarity: Math.round(similarity * 100),
+        similarity: close ? Math.round(similarity * 100) : 50,
         reason:
           candidate === requested && own !== method
             ? `Route exists but method is ${own} (you used ${method})`
@@ -172,20 +167,15 @@ export function suggestRoutes(
               ? "Very similar route"
               : similarity >= 0.6
                 ? "Similar route"
-                : path.startsWith(pathname)
-                  ? startsWith
+                : !close || path.startsWith(pathname)
+                  ? "Route starts with this path"
                   : "Possible match",
       });
-    } else if (path.startsWith(prefix)) {
-      below.push({ method: own, path, similarity: 50, reason: startsWith });
     }
   }
   found.sort((a, b) => b.similarity - a.similarity);
   return [...found, ...below].slice(0, 3);
 }
-
-/** The methods a route can have; HEAD is answered by GET routes. */
-const ROUTE_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
 interface IndexNode {
   children: Map<string, IndexNode>;
@@ -219,67 +209,60 @@ const indexNode = (parent: IndexNode | undefined): IndexNode => ({
  *   segments are these. They stop at a parameter, a wildcard, or a segment
  *   with characters other than printable ASCII, whose case-insensitive match
  *   a lowercase compare might not mirror.
+ *   A route or middleware added after requests came in changes every list, so
+ *   each addition clears them.
  * - `candidates()` gives the stack positions to try for a request, in stack
  *   order.
- * - `#forget()`: a route or middleware added after requests came in changes
- *   every list.
+ * - `addMiddleware()` is a route without a method at the root, so it is on
+ *   every walk and in every list.
  */
 export class RouteIndex {
-  readonly #root = indexNode(undefined);
-  readonly #middleware: Array<number> = [];
-  readonly #nodes: Array<IndexNode> = [this.#root];
+  private readonly root = indexNode(undefined);
+  private readonly methods = new Set<string>();
+  private readonly nodes = new Set([this.root]);
 
   addRoute(at: number, method: string, path: string): void {
-    let node = this.#root;
-    for (const part of path.split("/")) {
-      if (part === "") continue;
-      if (part.startsWith("*") || part.includes(":") || !/^[\x20-\x7e]+$/.test(part)) break;
+    let node = this.root;
+    for (const part of path.split("/").filter(Boolean)) {
+      if (/^\*|:|[^\x20-\x7e]/.test(part)) break;
       const segment = part.toLowerCase();
-      let child = node.children.get(segment);
-      if (!child) {
-        child = indexNode(node);
-        node.children.set(segment, child);
-        this.#nodes.push(child);
-      }
+      const child = node.children.get(segment) ?? indexNode(node);
+      node.children.set(segment, child);
+      this.nodes.add(child);
       node = child;
     }
     node.routes.push({ at, method });
-    this.#forget();
+    this.methods.add(method);
+    for (const known of this.nodes) known.lists.clear();
   }
 
   addMiddleware(at: number): void {
-    this.#middleware.push(at);
-    this.#forget();
+    this.addRoute(at, "", "/");
   }
 
   candidates(method: string, pathname: string): Array<number> {
-    let node = this.#root;
-    let start = 1;
-    while (start < pathname.length) {
-      let end = pathname.indexOf("/", start);
-      if (end === -1) end = pathname.length;
-      if (end > start) {
-        const child = node.children.get(pathname.slice(start, end).toLowerCase());
-        if (!child) break;
-        node = child;
-      }
-      start = end + 1;
+    let node = this.root;
+    // Segment by segment, so that a long path ends at the first one no route has.
+    for (let start = 1; start;) {
+      const next = pathname.indexOf("/", start) + 1;
+      const segment = pathname.slice(start, next ? next - 1 : undefined).toLowerCase();
+      const child = segment && node.children.get(segment);
+      if (child) node = child;
+      else if (segment) break;
+      start = next;
     }
     // A method no route can have reaches only middleware, under one key.
-    const key = method === "HEAD" ? "GET" : ROUTE_METHODS.has(method) ? method : "";
+    const key = method === "HEAD" ? "GET" : this.methods.has(method) ? method : "";
     let list = node.lists.get(key);
     if (!list) {
-      list = [...this.#middleware];
+      list = [];
       for (let at: IndexNode | undefined = node; at; at = at.parent) {
-        for (const route of at.routes) if (route.method === key) list.push(route.at);
+        for (const route of at.routes)
+          if (!route.method || route.method === key) list.push(route.at);
       }
       list.sort((a, b) => a - b);
       node.lists.set(key, list);
     }
     return list;
-  }
-
-  #forget(): void {
-    for (const node of this.#nodes) node.lists.clear();
   }
 }
