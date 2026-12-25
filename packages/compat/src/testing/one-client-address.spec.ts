@@ -6,6 +6,7 @@
 import type { IWebServer, IWebServerConstructor } from "@expressots/shared";
 import dns from "node:dns";
 import http from "node:http";
+import net from "node:net";
 import { Container } from "../di/inversify";
 import {
   createTestApp,
@@ -55,6 +56,41 @@ const V6 = { address: "::1", family: 6 };
 let test: TestAppResult | undefined;
 const start = async (options?: CreateTestAppOptions): Promise<TestAppResult> =>
   (test = await createTestApp(V4App, { ...options, autoCleanup: false }));
+
+const answersAt = ({ address }: typeof V4, port: number): Promise<boolean> =>
+  new Promise((resolve) => {
+    const socket = net.connect({ host: address, port });
+    socket.once("error", () => resolve(false));
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+  });
+
+const MOST_STARTS = 5;
+
+/**
+ * An application on one address leaves its port free on the other one, where
+ * another program may hold it, such as a test server of another package. That
+ * program would answer in its place, so such a port is of no use here.
+ */
+const startOnlyOn = async (
+  own: typeof V4,
+  other: typeof V4,
+): Promise<TestAppResult> => {
+  listenOn = own.address;
+  const ports: Array<number> = [];
+  while (ports.length < MOST_STARTS) {
+    const app = await start();
+    if (!(await answersAt(other, app.port))) return app;
+    ports.push(app.port);
+    test = undefined;
+    await app.cleanup();
+  }
+  throw new Error(
+    `No port for a test on ${own.address} alone: in ${MOST_STARTS} starts, another program answered on ${other.address} at the same port each time (${ports.join(", ")}).`,
+  );
+};
 
 /** A client of its own, that says which address it connects to. */
 const from = (
@@ -145,12 +181,12 @@ describe("the client address of a v4 test application", () => {
   });
 
   it.each([
-    ["IPv4", V4],
-    ["IPv6", V6],
-  ])("is the one there is, with only %s", async (name, { address }) => {
+    ["IPv4", V4, V6],
+    ["IPv6", V6, V4],
+  ])("is the one there is, with only %s", async (name, own, other) => {
     if (name === "IPv6" && !hasIPv6) return;
-    listenOn = address;
-    const app = await start();
+    const { address } = own;
+    const app = await startOnlyOn(own, other);
     for (let i = 0; i < 3; i++) {
       const { body } = await app.request.get("/").execute();
       expect(body).toMatchObject({ ip: address, family: name });
