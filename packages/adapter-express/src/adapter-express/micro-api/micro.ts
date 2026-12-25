@@ -235,8 +235,8 @@ export function micro<TRequest extends express.Request = express.Request>(
 
         // Auto-send return values
         if (result !== undefined) {
+          settleContentType(res);
           if (typeof result === "string") {
-            settleContentType(res, result);
             res.send(result);
           } else {
             res.json(result);

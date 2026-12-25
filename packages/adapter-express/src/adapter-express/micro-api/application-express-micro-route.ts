@@ -154,8 +154,8 @@ export class Route implements IRoute {
 
         // If handler returned a value, send it as response
         if (result !== undefined) {
+          settleContentType(res);
           if (typeof result === "string") {
-            settleContentType(res, result);
             res.send(result);
           } else {
             res.json(result);

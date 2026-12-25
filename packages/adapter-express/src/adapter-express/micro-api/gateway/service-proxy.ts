@@ -119,7 +119,7 @@ export class ServiceProxy {
 
         // Send body
         const body = await result.text();
-        settleContentType(res, body);
+        settleContentType(res);
         res.send(body);
       } catch (error: unknown) {
         const { name, message } = Object(error) as Partial<Error>;

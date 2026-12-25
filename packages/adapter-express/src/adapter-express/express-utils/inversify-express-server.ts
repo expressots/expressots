@@ -1145,7 +1145,7 @@ export class InversifyExpressServer {
       // If the content is a number, ensure we change it to a string, else our content is
       // treated as a statusCode rather than as the content of the Response
       const content = await message.content.readAsync();
-      settleContentType(res, content);
+      settleContentType(res);
       res.status(message.statusCode).send(content);
     } else {
       res.sendStatus(message.statusCode);
@@ -1415,6 +1415,7 @@ export class InversifyExpressServer {
 
       if (template) {
         const data = value || defaultData || {};
+        settleContentType(res);
         res.render(template, data as Record<string, unknown>);
       } else if (value instanceof HttpResponseMessage) {
         await this.handleHttpResponseMessage(value, res);
@@ -1473,7 +1474,7 @@ export class InversifyExpressServer {
           }
 
           // Fallback to default behavior (backward compatible)
-          settleContentType(res, value);
+          settleContentType(res);
           res.send(value);
         }
       }
