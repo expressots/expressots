@@ -60,6 +60,16 @@ describe("micro routing", () => {
     });
   });
 
+  it("ends a parameter at the first text before the next parameter", async () => {
+    const app = micro()
+      .get("/files/:name.:ext", (request, ctx) => ctx.params)
+      .get("/days/:y-:m-:d.json", (request, ctx) => ctx.params);
+    const params = async (path: string) => (await call(app, path)).json();
+    expect(await params("/files/a.b.txt")).toEqual({ name: "a", ext: "b.txt" });
+    expect(await params("/days/2026-12-24-25.json")).toEqual({ y: "2026", m: "12", d: "24-25" });
+    expect((await call(app, "/files/readme")).status).toBe(404);
+  });
+
   it("refuses a wildcard with no name, saying how to write one", () => {
     expect(() => micro().get("/*", () => "x")).toThrow('as in "/*rest"');
   });
