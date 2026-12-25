@@ -106,8 +106,10 @@ export interface InterceptorSystemSetupResult {
  * 4. Initializes the interceptor registry
  *
  * It applies none of them: a route runs those its `@UseInterceptors()` names.
- * A `bind()` or `rebind()` of your own for one of these classes takes its
- * place, up to the first request that runs it.
+ * A `bind()` or `rebind()` of your own for one of these classes, or for
+ * `PerformanceInterceptorService`, takes its place, up to the first request
+ * that runs it. A subclass of `PerformanceInterceptor` that this call creates
+ * keeps the service it was created with.
  *
  * @param container - The DI container
  * @param options - Configuration options for the interceptor system
@@ -155,14 +157,14 @@ export function setupInterceptorsForExpress(
     container.bind(InterceptorExecutor).toSelf().inSingletonScope();
   }
 
-  // Register PerformanceInterceptorService (needed by PerformanceInterceptor)
-  if (!container.isBound(PerformanceInterceptorService)) {
-    container.bind(PerformanceInterceptorService).toSelf().inSingletonScope();
-  }
-
   // Get instances
   const registry = container.get(InterceptorRegistry);
   const executor = container.get(InterceptorExecutor);
+
+  // Register PerformanceInterceptorService (needed by PerformanceInterceptor)
+  if (!container.isBound(PerformanceInterceptorService)) {
+    registry.bindDefault(PerformanceInterceptorService);
+  }
 
   // Register built-in interceptors if enabled
   if (config.builtIn?.performance) {

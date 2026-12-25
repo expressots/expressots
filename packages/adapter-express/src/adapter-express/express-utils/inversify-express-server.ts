@@ -70,7 +70,7 @@ import type {
   Principal,
   RoutingConfig,
 } from "./interfaces.js";
-import type { OutgoingHttpHeaders, Server } from "node:http";
+import type { OutgoingHttpHeaders } from "node:http";
 import { getRenderMetadata } from "./decorators.js";
 import {
   isConditionalMiddleware,
@@ -180,72 +180,15 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
-/** What `getRequestListener()` puts on the app once the application started. */
-const STOP = Symbol.for("expressots.micro.stop");
-
-/** How long the check for the interceptors waits for the end of the start. */
-const START_LIMIT = 10_000;
-
-/**
- * Call `report` once, at the end of the start, when `postServerInitialization()` and
- * the providers' `bootstrap()` have bound what they bind. This class ends its
- * work before that and is not told, so it goes by what the application does
- * with the Express app last: `listen()`'s callback, or `STOP` where there is
- * no port. A check run ends before either, so there it is called at once. A
- * hook that never ends must not hide what is wrong: after `START_LIMIT` it is
- * called with `isStarting`.
- */
-function atEndOfStart(app: Application, report: (isStarting: boolean) => void): void {
-  if (isCheckRun()) return report(false);
-  const { listen } = app;
-  let isReported = false;
-  const reportOnce = (isStarting: boolean): void => {
-    clearTimeout(limit);
-    if (isReported) return;
-    isReported = true;
-    report(isStarting);
-  };
-  const limit = setTimeout(reportOnce, START_LIMIT, true).unref();
-
-  Object.defineProperty(app, STOP, {
-    configurable: true,
-    enumerable: false,
-    get: () => undefined,
-    set: (value: unknown) => {
-      app.listen = listen;
-      Object.defineProperty(app, STOP, {
-        value,
-        configurable: true,
-        enumerable: true,
-        writable: true,
-      });
-      reportOnce(false);
-    },
-  });
-  app.listen = ((...args: Array<unknown>) => {
-    app.listen = listen;
-    delete (app as { [STOP]?: unknown })[STOP];
-    const started = args[args.length - 1];
-    if (typeof started !== "function") {
-      reportOnce(false);
-    } else {
-      args[args.length - 1] = async (...given: Array<unknown>): Promise<void> => {
-        // From here: the hooks begin now.
-        if (!isReported) limit.refresh();
-        await started(...given);
-        reportOnce(false);
-      };
-    }
-    const server = (listen as (...args: Array<unknown>) => Server).apply(app, args);
-    server.once("close", () => clearTimeout(limit));
-    return server;
-  }) as Application["listen"];
-}
-
 export class InversifyExpressServer {
   private _router: Router;
   /** The full path of each route of the controllers, once built. */
   readonly routes: Array<string> = [];
+  /**
+   * Says what is wrong with the interceptors of the routes (EXP4017), once
+   * built. For the end of the start: its last hooks may still bind.
+   */
+  interceptorCheck: ((isStarting: boolean) => void) | undefined;
   private _container: interfaces.Container;
   private _app: Application;
   private _configFn!: ConfigFunction;
@@ -665,13 +608,16 @@ export class InversifyExpressServer {
     const [firstRoute] = interceptedRoutes.keys();
     if (skippedBy.length > 0) warnOfSkippedInterceptors(skippedBy[0], firstRoute);
     else if (firstRoute && this.isInterceptorSystemReady()) {
-      atEndOfStart(this._app, (isStarting) => {
+      const check = (isStarting: boolean): void => {
         try {
           warnOfInterceptors(this._container, interceptedRoutes, isStarting);
         } catch {
           // It only informs: whatever fails in it, the application starts.
         }
-      });
+      };
+      // A check run ends before those hooks.
+      if (isCheckRun()) check(false);
+      else this.interceptorCheck = check;
     }
 
     this._app.use(this._routingConfig.rootPath, this._router);
