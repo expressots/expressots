@@ -12,6 +12,8 @@ import {
   controller,
   createApp,
   createModule,
+  defineController,
+  on,
   requireAuth,
   requireRoles,
   type App,
@@ -370,5 +372,68 @@ describe.each(["app.handler", "serve()"])("over %s", (over) => {
       body: "native",
     });
     expect(ran).toEqual([]);
+  });
+});
+
+/** A native promise whose own `then` returns nothing. */
+const own = <T>(promise: Promise<T>): Promise<T> =>
+  Object.assign(promise, {
+    then(resolve: (value: T) => void, reject: (error: unknown) => void) {
+      void NativePromise.prototype.then.call(promise, resolve as never, reject);
+    },
+  });
+
+describe("a handler's promise that has its own then", () => {
+  class Saved {}
+  const gives = () => own(NativePromise.resolve({ ok: true }));
+  const fails = () => own(NativePromise.reject(new AppError("Taken", 409)));
+  const orders = defineController("/", {
+    name: "Orders",
+    routes: (route) => ({
+      gives: route.GET("/gives", {}, gives),
+      fails: route.GET("/fails", {}, fails),
+      statusGives: route.GET("/status-gives", { status: 202 }, gives),
+      statusFails: route.GET("/status-fails", { status: 202 }, fails),
+    }),
+  });
+  const listener = on(Saved, { name: "log" }, () => undefined);
+
+  describe.each<[string, App]>([
+    ["in an application", createApp(orders)],
+    [
+      "in one with listeners",
+      createApp([orders, createModule([listener], { name: "Events" })]),
+    ],
+  ])("%s", (_name, app) => {
+    const check = async (ask: (path: string) => Promise<Response>) => {
+      for (const [path, status] of [
+        ["/gives", 200],
+        ["/status-gives", 202],
+      ] as const) {
+        const answer = await ask(path);
+        expect([path, answer.status]).toEqual([path, status]);
+        expect(await answer.json()).toEqual({ ok: true });
+      }
+      for (const path of ["/fails", "/status-fails"]) {
+        const answer = await ask(path);
+        expect([path, answer.status]).toEqual([path, 409]);
+        expect(await answer.json()).toMatchObject({ detail: "Taken" });
+      }
+    };
+
+    it("is answered from a web request", () =>
+      check(async (path) =>
+        app.handler(new Request(`http://app.test${path}`)),
+      ));
+
+    it("is answered on Node", async () => {
+      const server = await serve(app, { port: 0 });
+      try {
+        const { port } = server.address() as AddressInfo;
+        await check((path) => fetch(`http://127.0.0.1:${port}${path}`));
+      } finally {
+        await new NativePromise((done) => server.close(done));
+      }
+    });
   });
 });

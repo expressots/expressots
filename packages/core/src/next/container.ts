@@ -102,14 +102,15 @@ export class Container {
   readonly provided: Array<ProviderRecord> = [];
 
   get<T>(token: Token<T>, frame?: Frame): T {
-    return this.resolve(
-      token,
-      { container: this, owner: "", frame, chain: [] },
-      false,
-    ) as T;
+    return this.resolve(token, {
+      container: this,
+      owner: "",
+      frame,
+      chain: [],
+    }) as T;
   }
 
-  resolve(token: Token, from: Resolution, optional: boolean): unknown {
+  resolve(token: Token, from: Resolution, optional?: boolean): unknown {
     const name = nameOf(token);
     const { owner } = from;
     let record = this.records.get(token);
@@ -120,26 +121,24 @@ export class Container {
       const cls =
         provideAliases.get(token) ??
         (provideScopes.has(token) ? (token as Class) : undefined);
-      if (cls) {
-        record = providerRecord({ provide: token, useClass: cls });
-        this.records.set(token, record);
-        this.provided.push(record);
+      if (!cls) {
+        if (optional) return undefined;
+        throw new FrameworkError(
+          `${owner || "The application"} needs ${name}, but nothing provides it.`,
+          "EXP1001",
+          {
+            ...(owner && { requestedBy: owner }),
+            dependencyChain: pathTo(from, name),
+            fix:
+              typeof token === "function"
+                ? `Mark ${name} with @provide(), @provideSingleton() or @provideTransient().`
+                : `List { provide: ${name}, useValue } (or useClass, useFactory) in a module.`,
+          },
+        );
       }
-    }
-    if (!record) {
-      if (optional) return undefined;
-      throw new FrameworkError(
-        `${owner || "The application"} needs ${name}, but nothing provides it.`,
-        "EXP1001",
-        {
-          ...(owner && { requestedBy: owner }),
-          dependencyChain: pathTo(from, name),
-          fix:
-            typeof token === "function"
-              ? `Mark ${name} with @provide(), @provideSingleton() or @provideTransient().`
-              : `List { provide: ${name}, useValue } (or useClass, useFactory) in a module.`,
-        },
-      );
+      record = providerRecord({ provide: token, useClass: cls });
+      this.records.set(token, record);
+      this.provided.push(record);
     }
     // A repeat keeps its first place in the order.
     if (owner && owner !== name)
@@ -148,8 +147,8 @@ export class Container {
     if (scope === "request" && !from.frame) {
       // Rule 4: an instance made once per application cannot hold one made per request.
       const holder =
-        [...from.chain].reverse().find((link) => link.scope !== "transient")
-          ?.name ?? owner;
+        from.chain.filter((link) => link.scope !== "transient").pop()?.name ??
+        owner;
       throw new FrameworkError(
         `${holder} is created once per application but injects ${name}, which is created per request.`,
         "EXP1003",
