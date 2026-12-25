@@ -28,7 +28,6 @@ import {
 } from "@expressots/micro";
 import { FrameworkError } from "../diagnostics/framework-error.js";
 import {
-  builtIn,
   CallerPrincipal,
   type Authenticator,
   type Guard,
@@ -646,24 +645,20 @@ export function createApp<Env = unknown>(
       );
       const handler = `${entry.name}.${route.name}`;
       checkNames(own, ROUTE_NAMES, `${route.method} ${path} (${handler})`);
-      // A guard that comes twice runs once: the same class, or the same
-      // built-in guard, as when a route repeats the application's requireAuth()
-      // to type its principal.
-      const guards = new Map<unknown, GuardInput>();
-      for (const guard of [
-        ...(own.public ? [] : (options.guards ?? [])),
-        ...(entry.guards ?? []),
-        ...(own.guards ?? []),
-      ]) {
-        const key = builtIn.has(guard) ? `built-in ${guard.name}` : guard;
-        if (!guards.has(key)) guards.set(key, guard);
-      }
       return {
         entry,
         route,
         path,
         handler,
-        guards: [...guards.values()],
+        // The same object or class runs once, however often it is listed.
+        // Never told by name: two guards may share one and check differently.
+        guards: [
+          ...new Set<GuardInput>([
+            ...(own.public ? [] : (options.guards ?? [])),
+            ...(entry.guards ?? []),
+            ...(own.guards ?? []),
+          ]),
+        ],
         interceptors: [
           ...(options.interceptors ?? []),
           ...(entry.interceptors ?? []),
@@ -678,7 +673,7 @@ export function createApp<Env = unknown>(
   // behind a public one. Parameter names do not matter to the match, so
   // `/users/:id` and `/users/:userId` are the same route.
   const answering = new Map<string, string>();
-  for (const { route, path, handler } of routes) {
+  for (const { route, path, handler, guards } of routes) {
     const key = `${route.method} ${path.replace(/:[^/]+/g, ":")}`;
     const first = answering.get(key);
     if (first !== undefined)
@@ -692,10 +687,8 @@ export function createApp<Env = unknown>(
         },
       );
     answering.set(key, handler);
-  }
 
-  // A guarded route needs to know who is calling (EXP1007).
-  for (const { route, path, handler, guards } of routes)
+    // A guarded route needs to know who is calling (EXP1007).
     if (!authenticator?.authenticate && guards.length > 0)
       throw new FrameworkError(
         `${route.method} ${path} has guards, but createApp() has no authenticate it can use.`,
@@ -706,7 +699,8 @@ export function createApp<Env = unknown>(
         },
       );
 
-  // Warnings are for development. The one about roles comes once.
+    // Warnings are for development. The one about roles comes once.
+  }
   let quiet = production || process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
 
   // A write route nobody guards is worth a word, when the application

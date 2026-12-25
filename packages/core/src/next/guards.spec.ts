@@ -182,6 +182,103 @@ describe("v5 guards and the principal", () => {
     expect((await call(app, "/users/both", as("token-bo"))).status).toBe(403);
   });
 
+  // Two guards of one factory: the same name, a different check.
+  const branch = (country: string): Guard => ({
+    name: "branch",
+    check: ({ request }) => request.headers.get("x-branch") === country,
+  });
+  const headers = (country: string): RequestInit => ({
+    headers: { authorization: "Bearer token-ada", "x-branch": country },
+  });
+  const shapes: Array<[string, (guard: Guard) => Guard, string]> = [
+    ["a guard of your own", (guard) => guard, "branch"],
+    ["anyGuards()", (guard) => anyGuards(guard), "anyGuards(branch)"],
+    [
+      "combineGuards()",
+      (guard) => combineGuards(guard),
+      "combineGuards(branch)",
+    ],
+  ];
+  const levels = ["application", "controller", "route"] as const;
+  const pairs = levels.flatMap((first, at) =>
+    levels.slice(at).map((second) => [first, second] as const),
+  );
+  it.each(
+    shapes.flatMap(([title, wrap, name]) =>
+      pairs.map(([first, second]) => ({ title, wrap, name, first, second })),
+    ),
+  )(
+    "runs and lists both guards of one name: $title, on the $first and the $second",
+    async ({ wrap, name, first, second }) => {
+      for (const [one, two] of [
+        ["pt", "es"],
+        ["es", "pt"],
+      ]) {
+        const on = (level: string): Array<Guard> => [
+          ...(first === level ? [wrap(branch(one))] : []),
+          ...(second === level ? [wrap(branch(two))] : []),
+        ];
+        const app = createApp(
+          [
+            defineController("/branches", {
+              guards: on("controller"),
+              routes: (route) => ({
+                get: route.GET("/", { guards: on("route") }, () => "ok"),
+              }),
+            }),
+          ],
+          { authenticate: TokenAuth, guards: on("application") },
+        );
+        expect(app.describe().routes[0].guards).toEqual([name, name]);
+        for (const country of ["pt", "es"])
+          expect((await call(app, "/branches", headers(country))).status).toBe(
+            403,
+          );
+      }
+    },
+  );
+
+  it("tells a role whose name has a comma from two roles", async () => {
+    const app = createApp(
+      [
+        defineController("/roles", {
+          routes: (route) => ({
+            get: route.GET(
+              "/",
+              { guards: [requireRoles("admin", "editor")] },
+              () => "ok",
+            ),
+          }),
+        }),
+      ],
+      {
+        authenticate: TokenAuth,
+        guards: [requireRoles("admin, editor")],
+      },
+    );
+    expect((await call(app, "/roles", as("token-ada"))).status).toBe(403);
+    expect(app.describe().routes[0].guards).toHaveLength(2);
+  });
+
+  it("runs requireAuth() once when the application, a controller and a route list it", () => {
+    const app = createApp(
+      [
+        defineController("/me", {
+          guards: [requireAuth<Account>()],
+          routes: (route) => ({
+            get: route.GET(
+              "/",
+              { guards: [requireAuth<Account>()] },
+              () => "ok",
+            ),
+          }),
+        }),
+      ],
+      { authenticate: TokenAuth, guards: [requireAuth()] },
+    );
+    expect(app.describe().routes[0].guards).toEqual(["requireAuth"]);
+  });
+
   it("authenticates only on guarded routes, once per request", async () => {
     const app = appOf();
     await call(app, "/users/open", as("token-ada"));

@@ -107,22 +107,19 @@ export class CallerPrincipal<T> implements Principal<T> {
 
 const NO_ROLES: ReadonlyArray<string> = Object.freeze([]);
 
-/** The guards this package builds: the same name always means the same check. */
-export const builtIn = new WeakSet<object>();
-const mark = <T>(guard: Guard<T>): Guard<T> => {
-  builtIn.add(guard);
-  return guard;
-};
+const authenticated: Guard = /* @__PURE__ */ Object.freeze({
+  name: "requireAuth",
+  check: (context: GuardContext) => context.principal !== undefined,
+});
 
 /**
  * Any authenticated caller. Types the route's principal as `Principal<T>`.
+ * Always the same guard, so a route that repeats the application's to type
+ * its principal runs it once.
  * @public API
  */
 export function requireAuth<T = unknown>(): Guard<T> {
-  return mark({
-    name: "requireAuth",
-    check: (context) => context.principal !== undefined,
-  });
+  return authenticated as Guard<T>;
 }
 
 /**
@@ -132,12 +129,12 @@ export function requireAuth<T = unknown>(): Guard<T> {
 export function requireRoles<T = unknown>(
   ...roles: ReadonlyArray<string>
 ): Guard<T> {
-  return mark({
+  return {
     name: `requireRoles(${roles.join(", ")})`,
     check: (context) =>
       context.principal !== undefined &&
       roles.some((role) => context.principal!.isInRole(role)),
-  });
+  };
 }
 
 /**
@@ -193,10 +190,10 @@ async function some<T>(
 export function combineGuards<T = unknown>(
   ...guards: ReadonlyArray<Guard<T>>
 ): Guard<T> {
-  return mark({
+  return {
     name: `combineGuards(${guards.map((guard) => guard.name).join(", ")})`,
     check: (context) => every(guards, context),
-  });
+  };
 }
 
 /**
@@ -206,8 +203,8 @@ export function combineGuards<T = unknown>(
 export function anyGuards<T = unknown>(
   ...guards: ReadonlyArray<Guard<T>>
 ): Guard<T> {
-  return mark({
+  return {
     name: `anyGuards(${guards.map((guard) => guard.name).join(", ")})`,
     check: (context) => some(guards, context),
-  });
+  };
 }
