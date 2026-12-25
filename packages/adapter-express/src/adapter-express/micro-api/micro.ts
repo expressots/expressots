@@ -27,6 +27,7 @@ import {
 } from "../studio/index.js";
 import { SERVERLESS_HOST_SETTING } from "./serverless/serverless-app.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
+import { settleContentType } from "../express-utils/content-type.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
 import { normalizePrefix } from "../express-utils/path-middleware.js";
 import { thrownError } from "../express-utils/thrown-error.js";
@@ -234,6 +235,7 @@ export function micro<TRequest extends express.Request = express.Request>(
 
         // Auto-send return values
         if (result !== undefined) {
+          settleContentType(res);
           if (typeof result === "string") {
             res.send(result);
           } else {

@@ -155,7 +155,11 @@ const limiter = limits({ windowMs, limit: 1000 });
 	}) => ({
 		status,
 		type: headers["content-type"].replace(/(json);.*$/, "$1"),
-		file: headers["content-disposition"],
+		// Express from 5.3.0 quotes a filename only where it must.
+		file: headers["content-disposition"]?.replace(
+			/filename="([\w.-]+)"/,
+			"filename=$1",
+		),
 	});
 	let root: string;
 	const edit = (file: string, change: (text: string) => string): void => {

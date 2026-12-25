@@ -1,5 +1,6 @@
 import { Logger } from "@expressots/core";
 import { Request, Response, NextFunction } from "express";
+import { settleContentType } from "../../express-utils/content-type.js";
 import { CircuitBreaker, CircuitBreakerConfig } from "./circuit-breaker.js";
 
 /**
@@ -118,6 +119,7 @@ export class ServiceProxy {
 
         // Send body
         const body = await result.text();
+        settleContentType(res);
         res.send(body);
       } catch (error: unknown) {
         const { name, message } = Object(error) as Partial<Error>;
