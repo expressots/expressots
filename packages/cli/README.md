@@ -193,6 +193,11 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
 - `.dockerignore` has no line for `.npmrc`: the settings in it are for the build too. So
   the file is in the image of development and of the `dev` preset, and not in the one of
   production. Name a token in it as a variable, such as `${NPM_TOKEN}`.
+- The Deployment for Kubernetes runs the app as the user of the generated image, by its
+  number 1001, without capabilities, and with the seccomp profile `RuntimeDefault`. The
+  image of `dev` runs as root, so there the user is left out. For a Dockerfile that is not
+  from the CLI there is a comment in place of the `securityContext`. `expressots migrate`
+  from Docker Compose to Kubernetes does the same for the app.
 - A project with local packages (`file:`) gets `docker:setup` in its `package.json`,
   and `docker:build` and `docker:run` when there is a `Dockerfile`. A script that
   exists with another command stays, unless `--force`.

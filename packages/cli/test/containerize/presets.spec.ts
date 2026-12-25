@@ -125,7 +125,7 @@ it("secure: Compose and Kubernetes lock the app in", async () => {
 	await dockerfile("standard");
 	expect(read("docker-compose.yml")).not.toContain("read_only");
 	await dockerfile("standard", { target: "kubernetes" });
-	expect(read("k8s/deployment.yaml")).not.toContain("securityContext");
+	expect(read("k8s/deployment.yaml")).not.toContain("readOnlyRootFilesystem");
 });
 
 describe("fast-startup", () => {
