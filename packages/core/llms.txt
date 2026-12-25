@@ -30,6 +30,16 @@ await bootstrap(App); // App extends AppExpress
 - No `.env` file (container): `bootstrap(App, { envFileConfig: { required: ["DATABASE_URL"],
   validateFile: false } })` starts when `process.env` has a value for every `required`
   variable; without `validateFile: false` a missing `.env.{environment}` stops the start.
+- Behind a proxy call `this.setTrustProxy(1)` in `configureServices()`: the number of
+  proxies, or all their addresses as a list. Without it `req.ip` is the proxy's, and a
+  rate limit counts all clients as one.
+- Start order: the port opens, then `postServerInitialization()`, then the providers'
+  `bootstrap()`, so requests can arrive before a provider is ready. To be ready first,
+  `await this.getRequestListener()` in an override of `listen()`, before `super.listen()`;
+  `getHttpServer()` then throws in `postServerInitialization()`, Studio's agent does not
+  start, and under `createTestApp()` `isDevelopment()` is false. A `bootstrap()` that
+  never settles, with nothing else open, then ends the process without naming the
+  provider: with status 0 and no message, or 13 under a top-level `await`.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,
@@ -89,6 +99,7 @@ start, in every environment, until fixed or marked as meant.
 | EXP4002 | A class decorated with `@controller` is loaded and no module given to `configContainer()` lists it, so the start is refused. An application serves the controllers its modules list. In v5 the application starts, the routes answer 404, and `expressots check` warns | Add it to a module: `CreateModule([XController])`, and give that module to `configContainer()`. In v5: `createModule()` and `createApp()` |
 | EXP4004 | A route or controller declares a guard (`@UseGuards`, `@RequireRoles`, …) and authorization is not set up, so the start is refused | In `configureServices()`, call `setupAuthorizationForExpress(this.container.Container, {}, this.Middleware, YourAuthProvider)` |
 | EXP4005 | CORS is set to allow credentials for any origin (`origin: true` or `"*"` with `credentials: true`), so the start is refused | List the allowed origins: `cors: { origin: ["https://app.example.com"], credentials: true }`, or remove `credentials: true`. In the overrides of a preset, add `rateLimit` too (EXP4010) |
+| EXP4006 | An option or a value that cannot be used, such as `setTrustProxy(true)` in v4 or an unknown option in v5. The message names it | Do what the message's `Fix` says |
 | EXP4008 | A variable in `required` of `envFileConfig` has no value, or the `.env.{environment}` file is missing, so `bootstrap()` refuses the start. In v5: `defineEnv()` refuses a variable | Set the variables the message names, in the file it names or where the application is started. No file on purpose: `validateFile: false` in `envFileConfig` |
 | EXP4009 | Two decorators register one class: `@provide(X)` or `@provideSingleton(X)` beside `@controller()`, or two of the `@provide` family. The application stops when the file loads | Remove the one named in the message: `@controller()` alone registers a controller |
 | EXP4010 | Warning: `security` in the overrides of `applyPreset()` replaces the preset's and leaves out settings it has, such as the rate limit, so they do not apply | Repeat what you keep, as in `security: { cors: {...}, rateLimit: { windowMs: 60_000, max: 100 } }`, or write `rateLimit: false` if you mean it |
