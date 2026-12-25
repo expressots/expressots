@@ -17,6 +17,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "node:url";
 import { glob } from "glob";
+import { isInProject, resolveInProject } from "./project-path.js";
 import type { CodeAnalysisResult, GeneratedCode } from "./types/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -30,35 +31,6 @@ const pkgVersion = (() => {
     return "0.0.0";
   }
 })();
-
-function isWithinProjectRoot(projectRoot: string, userPath: string): boolean {
-  const root = path.resolve(projectRoot);
-  const candidate = path.resolve(root, userPath);
-  // Allow `root` itself; reject anything that doesn't have `root + sep` as a prefix.
-  return candidate === root || candidate.startsWith(root + path.sep);
-}
-
-/**
- * Resolve `userPath` against `projectRoot` and refuse to leave the project
- * sandbox. Without this guard a malicious caller could pass `../../etc/passwd`
- * (or an absolute path) and the unmodified `path.resolve` would happily
- * produce a path outside the workspace.
- *
- * Returns the validated absolute path, or throws when the resolved path
- * escapes the project root.
- */
-function assertWithinProjectRoot(
-  projectRoot: string,
-  userPath: string,
-): string {
-  const root = path.resolve(projectRoot);
-  if (!isWithinProjectRoot(root, userPath)) {
-    throw new Error(
-      `Path traversal blocked: '${userPath}' resolves outside of the project root (${root}).`,
-    );
-  }
-  return path.resolve(root, userPath);
-}
 
 import { generateCrud } from "./tools/generate-crud.js";
 import { generateDto } from "./tools/generate-dto.js";
@@ -378,7 +350,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
 
         case "generate_test": {
           const testOptions = args as unknown as GenerateTestOptions;
-          assertWithinProjectRoot(projectRoot, testOptions.targetFile);
+          resolveInProject(projectRoot, testOptions.targetFile);
           const result = generateTest(testOptions, projectRoot);
           return {
             content: [
@@ -392,7 +364,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
 
         case "analyze_code": {
           const filePath = (args as { filePath: string }).filePath;
-          const absolutePath = assertWithinProjectRoot(projectRoot, filePath);
+          const absolutePath = resolveInProject(projectRoot, filePath);
           const result = analyzeCode(absolutePath);
           return {
             content: [
@@ -418,7 +390,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
 
         case "read_file": {
           const filePath = (args as { path: string }).path;
-          const absolutePath = assertWithinProjectRoot(projectRoot, filePath);
+          const absolutePath = resolveInProject(projectRoot, filePath);
           const content = fs.readFileSync(absolutePath, "utf-8");
           return {
             content: [
@@ -435,7 +407,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
             path: string;
             content: string;
           };
-          const absolutePath = assertWithinProjectRoot(projectRoot, filePath);
+          const absolutePath = resolveInProject(projectRoot, filePath);
 
           // Ensure directory exists
           const dir = path.dirname(absolutePath);
@@ -457,7 +429,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
         case "list_files": {
           const pattern = (args as { pattern: string }).pattern;
           const files = (await glob(pattern, { cwd: projectRoot })).filter(
-            (file) => isWithinProjectRoot(projectRoot, file),
+            (file) => isInProject(projectRoot, file),
           );
           return {
             content: [
@@ -518,7 +490,7 @@ export function createMCPServer(config: MCPServerConfig): Server {
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     const { uri } = request.params;
     const filePath = uri.replace("file://", "");
-    const absolutePath = assertWithinProjectRoot(projectRoot, filePath);
+    const absolutePath = resolveInProject(projectRoot, filePath);
 
     if (!fs.existsSync(absolutePath)) {
       throw new Error(`Resource not found: ${uri}`);
