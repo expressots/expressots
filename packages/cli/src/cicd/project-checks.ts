@@ -135,6 +135,12 @@ function findFormat(
 		.exec(scripts.format ?? "")?.[1]
 		.replace(/\s(--write|-w)(?=\s|$)/, "")
 		.trim();
+	if (!files && /^prettier\s/.test(scripts.format ?? "")) {
+		printWarning(
+			`The format check reads src alone: ${JSON.stringify(scripts.format)}, the format script in package.json, is more than one plain command. Add a "format:check" script, and run this again with --force.`,
+			"cicd",
+		);
+	}
 	const { command, args } = getExecCommand(packageManager, "prettier", [
 		"--check",
 		files || "src",
