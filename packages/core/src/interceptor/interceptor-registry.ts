@@ -1,5 +1,11 @@
 import "reflect-metadata";
 import { inject, injectable, Container, interfaces } from "../di/inversify.js";
+import { INJECT_TAG } from "../di/constants/metadata_keys.js";
+import {
+  createMockRequest,
+  getBindingDictionary,
+} from "../di/planning/planner.js";
+import { Request } from "../di/planning/request.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { INTERCEPTOR_METADATA_KEY } from "./interceptor-constants.js";
 import type {
@@ -12,6 +18,34 @@ import {
   PerformanceInterceptor,
   PerformanceInterceptorService,
 } from "./interceptors/performance.interceptor.js";
+
+/** What the container had for a class when `initialize()` created it. */
+interface Discovered {
+  bindings: ReadonlyArray<interfaces.Binding<unknown>>;
+  /** The number in its `@Interceptor()`. */
+  priority?: number;
+}
+
+/** Whether the container may use the binding for the request. */
+function matches(
+  binding: interfaces.Binding<unknown>,
+  { parentContext, parentRequest, target }: interfaces.Request,
+): boolean {
+  try {
+    return binding.constraint(
+      new Request(
+        binding.serviceIdentifier,
+        parentContext,
+        parentRequest,
+        binding,
+        target,
+      ),
+    );
+  } catch {
+    // A when() of the application's that expects a parent, for example.
+    return false;
+  }
+}
 
 /**
  * Registry for auto-discovering and resolving interceptors
@@ -40,6 +74,9 @@ import {
 export class InterceptorRegistry {
   private interceptors: Map<NewableFunction | IInterceptor, IInterceptor> =
     new Map();
+  /** What the routes run, each decided when it is first asked for. */
+  private settled: Map<unknown, IInterceptor> = new Map();
+  private discovered: Map<unknown, Discovered> = new Map();
   private initialized = false;
 
   constructor(
@@ -74,6 +111,10 @@ export class InterceptorRegistry {
             instance.priority = metadata.priority;
           }
           this.interceptors.set(metadata.interceptor, instance);
+          this.discovered.set(metadata.interceptor, {
+            bindings: this.bindingsOf(serviceId),
+            priority: metadata.priority,
+          });
           this.logger.debug(
             `Registered interceptor: ${metadata.interceptor.name} (priority: ${instance.priority})`,
             "interceptor-registry",
@@ -95,7 +136,81 @@ export class InterceptorRegistry {
   }
 
   /**
-   * Get an interceptor instance from registry or container
+   * Bind what `setupInterceptorsForExpress()` was asked for. The binding gives
+   * way to one the application adds with `bind()`, where two would be
+   * ambiguous: for a request the application's matches, and that is not for
+   * a list, as `@multiInject()` is.
+   *
+   * @param value - The instance, for a class the container cannot create.
+   * @internal
+   */
+  bindDefault(type: InterceptorClass, value?: IInterceptor): void {
+    const binding = this.container.bind<IInterceptor>(type);
+    const scoped =
+      value === undefined
+        ? binding.toSelf().inSingletonScope()
+        : binding.toConstantValue(value);
+    const staysFor = (request: interfaces.Request): boolean =>
+      request.target.isArray() ||
+      !this.bindingsOf(type).some(
+        // By the constraint: container.snapshot() leaves a copy of the binding.
+        (other) => other.constraint !== staysFor && matches(other, request),
+      );
+    scoped.when(staysFor);
+  }
+
+  /** What the container chooses from for a class. */
+  private bindingsOf(
+    type: interfaces.ServiceIdentifier,
+  ): ReadonlyArray<interfaces.Binding<unknown>> {
+    let container: interfaces.Container | null = this.container;
+    while (container) {
+      // Optional: a test may stand in for the container.
+      const bindings = getBindingDictionary(container);
+      // A copy: a later bind() adds to the list itself.
+      if (bindings?.hasKey(type)) return [...bindings.get(type)];
+      container = container.parent;
+    }
+    return [];
+  }
+
+  /**
+   * The bindings a route may run the class from: not one that is only for a
+   * name or a parent.
+   * @internal
+   */
+  bindingsForRoutes(
+    interceptor: InterceptorClass,
+  ): Array<interfaces.Binding<unknown>> {
+    const type = interceptor as interfaces.ServiceIdentifier;
+    const request = createMockRequest(this.container, type, INJECT_TAG, type);
+    return this.bindingsOf(type).filter((one) => matches(one, request));
+  }
+
+  /**
+   * Whether the application has bound the class anew for the routes since
+   * `initialize()`, and no route has run it yet.
+   * @internal
+   */
+  isReplaced(interceptor: InterceptorClass): boolean {
+    const discovered = this.discovered.get(interceptor);
+    if (!discovered || this.settled.has(interceptor)) return false;
+    return this.bindingsForRoutes(interceptor).some(
+      (binding) => !discovered.bindings.includes(binding),
+    );
+  }
+
+  /**
+   * The number in `@Interceptor()` that `initialize()` read for the class.
+   * @internal
+   */
+  numberOf(interceptor: InterceptorClass): number | undefined {
+    return this.discovered.get(interceptor)?.priority;
+  }
+
+  /**
+   * Get an interceptor instance from registry or container. The first call for
+   * a class decides which instance that is: a binding made later has no effect.
    * @param interceptor - Interceptor class or instance
    * @returns Resolved interceptor instance
    */
@@ -105,19 +220,47 @@ export class InterceptorRegistry {
       return interceptor;
     }
 
-    // Check if already in registry
-    if (this.interceptors.has(interceptor)) {
-      return this.interceptors.get(interceptor)!;
-    }
+    // One lookup: the executor asks for each interceptor of each request.
+    const settled = this.settled.get(interceptor);
+    if (settled) return settled;
 
+    const held = this.interceptors.get(interceptor);
+    const instance = !held
+      ? this.create(interceptor)
+      : this.isReplaced(interceptor)
+        ? (this.replacement(interceptor) ?? held)
+        : held;
+    this.register(interceptor, instance);
+    return instance;
+  }
+
+  /** From the application's later binding, or undefined when it gives none. */
+  private replacement(interceptor: InterceptorClass): IInterceptor | undefined {
+    try {
+      const instance = this.container.get<IInterceptor>(
+        interceptor as unknown as interfaces.ServiceIdentifier<IInterceptor>,
+      );
+      // As in initialize(): the class keeps its place on the route.
+      if (instance.priority === undefined) {
+        instance.priority = this.numberOf(interceptor);
+      }
+      return instance;
+    } catch (error) {
+      this.logger.warn(
+        `The later binding of ${interceptor.name} gives no interceptor, so the earlier one runs: ${String(error).split("\n")[0]}`,
+        "interceptor-registry",
+      );
+      return undefined;
+    }
+  }
+
+  private create(interceptor: InterceptorClass): IInterceptor {
     // Try to resolve from container
     try {
       const serviceId =
         interceptor as unknown as interfaces.ServiceIdentifier<IInterceptor>;
       if (this.container.isBound(serviceId)) {
-        const instance = this.container.get<IInterceptor>(serviceId);
-        this.interceptors.set(interceptor, instance);
-        return instance;
+        return this.container.get<IInterceptor>(serviceId);
       }
     } catch (error) {
       this.logger.debug(
@@ -128,9 +271,7 @@ export class InterceptorRegistry {
 
     // Create new instance (for interceptors not in container)
     try {
-      const instance = this.createBuiltIn(interceptor) ?? new interceptor();
-      this.interceptors.set(interceptor, instance);
-      return instance;
+      return this.createBuiltIn(interceptor) ?? new interceptor();
     } catch (error) {
       this.logger.error(
         `Failed to create interceptor instance ${interceptor.name}: ${error}`,
@@ -177,7 +318,8 @@ export class InterceptorRegistry {
   }
 
   /**
-   * The instance the registry holds, without creating one.
+   * The instance the registry holds, without creating one. The routes run
+   * another when {@link isReplaced} says so.
    * @internal
    */
   created(interceptor: InterceptorClass): IInterceptor | undefined {
@@ -201,6 +343,7 @@ export class InterceptorRegistry {
    */
   register(key: NewableFunction | IInterceptor, instance: IInterceptor): void {
     this.interceptors.set(key, instance);
+    this.settled.set(key, instance);
   }
 
   /**
@@ -223,6 +366,8 @@ export class InterceptorRegistry {
    */
   clear(): void {
     this.interceptors.clear();
+    this.settled.clear();
+    this.discovered.clear();
     this.initialized = false;
   }
 }

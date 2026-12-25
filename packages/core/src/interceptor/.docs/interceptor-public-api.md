@@ -121,6 +121,12 @@ The number in `@Interceptor()` counts for a class the container has when `setupI
 `@provide()` or in `customInterceptors`. A field always counts: `readonly priority = 1;`. Where a number is not read
 and the order differs, the start says so (EXP4017).
 
+### Replacing an Interceptor
+
+`container.rebind(LoggingInterceptor).to(MyLogging)` counts up to the first request that runs the class, also after
+`setupInterceptorsForExpress()` and in `postServerInitialization()`. It keeps the number in `@Interceptor()`. A binding with a
+condition, such as `whenTargetNamed()`, counts only where the condition does.
+
 ## Execution Context
 
 Access request, response, and container information:
@@ -228,7 +234,8 @@ const metrics = container.get(PerformanceInterceptorService).getMetrics();
 metrics["GET /users/:id"]; // { avgTime, maxTime, minTime, callCount, slowCalls, … } of all users
 ```
 
-The container has this service once `setupInterceptorsForExpress()` has run, or after you bind it yourself.
+The container has this service once `setupInterceptorsForExpress()` has run, or after you bind it yourself as a
+singleton. Without either, `container.get()` gives a new, empty one, and `getMetrics()` answers `{}`.
 
 The warning about a slow call names the address that was called. When you call `recordCall(key, …)` yourself, pass
 the route's pattern: each different key is kept until `clearMetrics()`.

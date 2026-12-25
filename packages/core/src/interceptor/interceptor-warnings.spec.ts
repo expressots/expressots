@@ -128,6 +128,37 @@ describe("a priority that is not read", () => {
     expect(warnings(Plain, First, Second)).toEqual([]);
   });
 
+  it("is not named when container.onActivation() may set it", () => {
+    container.bind(First).toSelf();
+    container.onActivation(First, (_context, first) =>
+      Object.assign(first, { priority: 1 }),
+    );
+    expect(warnings(Plain, First)).toEqual([]);
+  });
+
+  it("is not named when a parent's onActivation() may set the other's", () => {
+    const parent = new Container();
+    parent.onActivation(Plain, (_context, plain) =>
+      Object.assign(plain, { priority: 0 }),
+    );
+    container.parent = parent;
+    container.bind(Plain).toSelf();
+    expect(warnings(Plain, First)).toEqual([]);
+  });
+
+  it("is not named when the container fills a property of that name", () => {
+    container.bind("priority").toConstantValue(1);
+    container.bind(Injected).toSelf();
+    expect(warnings(Plain, Injected)).toEqual([]);
+  });
+
+  it("is read again for a class the application binds later", () => {
+    container.bind(First).toSelf().inSingletonScope();
+    container.get(InterceptorRegistry).initialize();
+    container.rebind(First).toSelf().inSingletonScope();
+    expect(warnings(Plain, First)).toEqual([]);
+  });
+
   it("is not named when the registry has read it", () => {
     container.bind(First).toSelf().inSingletonScope();
     container.get(InterceptorRegistry).initialize();
@@ -136,6 +167,12 @@ describe("a priority that is not read", () => {
 });
 
 const sometimes = (type: typeof Base) => whenInterceptor(() => true, type);
+
+// As TypeScript compiles a property with @inject(): not part of the source.
+@Interceptor({ priority: 1 })
+@injectable()
+class Injected extends Base {}
+inject("priority")(Injected.prototype, "priority");
 
 class Last extends Base {
   priority = 200;
@@ -235,6 +272,13 @@ describe("what a class outside the container asks for", () => {
     expect(text).toContain("Code: EXP1001");
   });
 
+  it("says while the start goes on that a later binding may end it", () => {
+    warnOfInterceptors(container, new Map([["GET /", [Needs]]]), true);
+    expect(String(warn.mock.calls[0][0])).toContain(
+      "The start has not ended yet: if postServerInitialization() still binds it, ignore this.",
+    );
+  });
+
   it("is not named when the container can create the class, or it needs nothing", () => {
     @injectable()
     class MayHave extends Base {
@@ -249,6 +293,39 @@ describe("what a class outside the container asks for", () => {
     container.bind(Service).toSelf();
     container.bind("Clock").toConstantValue({});
     expect(warnings(Needs, MayHave, TimeoutInterceptor)).toEqual([]);
+  });
+});
+
+describe("a binding that is not used", () => {
+  it("is named when two match a class without @Interceptor()", () => {
+    container.bind(Plain).toConstantValue(new Plain());
+    container.bind(Plain).toConstantValue(new Plain());
+    expect(warnings(Plain)).toEqual([
+      "The binding of Plain is not used: GET / runs new Plain().",
+    ]);
+    const text = String(warn.mock.calls[0][0]);
+    expect(text).toContain("container.rebind(Plain)");
+    expect(text).toContain("Code: EXP1013");
+  });
+
+  it("is not named when it is for a name", () => {
+    container.bind(Plain).toConstantValue(new Plain()).whenTargetNamed("a");
+    container.bind(Plain).toConstantValue(new Plain()).whenTargetNamed("b");
+    expect(warnings(Plain)).toEqual([]);
+  });
+
+  it("has the fix for what the class asks for when that is bound twice", () => {
+    @injectable()
+    class Asks extends Base {
+      constructor(@optional() @inject("Clock") readonly clock?: unknown) {
+        super();
+      }
+    }
+    container.bind(Asks).toSelf();
+    container.bind("Clock").toConstantValue(1);
+    container.bind("Clock").toConstantValue(2);
+    expect(warnings(Asks)).toHaveLength(1);
+    expect(String(warn.mock.calls[0][0])).not.toContain("rebind(Asks)");
   });
 });
 

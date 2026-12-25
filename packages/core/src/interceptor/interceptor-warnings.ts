@@ -1,5 +1,6 @@
 import * as METADATA_KEY from "../di/constants/metadata_keys.js";
 import { LazyServiceIdentifier } from "../di/annotation/lazy_service_identifier.js";
+import { isCheckRun } from "../application/check-run.js";
 import type { interfaces } from "../di/inversify.js";
 import {
   getClassName,
@@ -18,6 +19,7 @@ import {
   isComposedInterceptor,
   isConditionalInterceptor,
   type IInterceptor,
+  type InterceptorClass,
   type InterceptorMetadata,
 } from "./interceptor.interface.js";
 import { LoggingInterceptor } from "./interceptors/logging.interceptor.js";
@@ -76,23 +78,28 @@ export function warnOfSkippedInterceptors(error: unknown, route: string): void {
  * their class says: the constructor gets `undefined` for what it asks for, or
  * the priority in `@Interceptor()` is not read. The code is EXP4017, or that
  * of the container's own error where it has the class and cannot create it.
+ * That error also says why a binding the application made later is not used.
  *
  * It creates nothing and binds nothing, and says only what is certain without
- * that. Call it once the application has registered everything. It may throw,
- * from the application's own code: the caller sees to it that the start goes on.
+ * that. Call it at the end of the start: `postServerInitialization()` may still
+ * bind. A check run does not get that far, and says so. It may throw, from the
+ * application's own code: the caller sees to it that the start goes on.
  *
  * @param routes - The interceptors of each route, by the route's name.
+ * @param isStarting - Whether the start has not ended, so it may still bind.
  * @internal
  */
 export function warnOfInterceptors(
   container: interfaces.Container,
   routes: ReadonlyMap<string, ReadonlyArray<unknown>>,
+  isStarting = false,
 ): void {
   if (routes.size === 0 || !container.isBound(InterceptorRegistry)) return;
   const planned = plannedBinding(container, InterceptorRegistry);
   // Creating the routes has created it. Without it nothing is certain.
   if (planned instanceof FrameworkError || !planned?.cache) return;
   const registry = planned.cache as InterceptorRegistry;
+  const note = unseen(isStarting);
   const incomplete = new Set<unknown>();
   const bindings = new Map<unknown, ReturnType<typeof bindingOf>>();
 
@@ -106,17 +113,28 @@ export function warnOfInterceptors(
         if (!bindings.has(member))
           bindings.set(member, bindingOf(container, member));
         const binding = bindings.get(member);
-        known.push({ ...describe(registry, member, binding), isConditional });
+        known.push({
+          ...describe(container, registry, member, binding),
+          isConditional,
+        });
 
-        if (typeof member !== "function" || registry.created(member)) continue;
+        if (typeof member !== "function") continue;
+        if (registry.created(member)) {
+          if (binding instanceof FrameworkError && registry.isReplaced(member))
+            warnOfUnusedBinding(member, route, binding, true, note);
+          continue;
+        }
         // The container creates it, or that is not known.
         if (binding !== false && !(binding instanceof FrameworkError)) continue;
         // The registry gives a built-in what it asks for.
         if (binding === false && BUILT_IN.has(member)) continue;
         const missing = getsUndefinedFor(member);
-        if (missing.length === 0) continue;
-        incomplete.add(member);
-        warnOfMissing(member, missing, route, binding);
+        if (missing.length > 0) {
+          incomplete.add(member);
+          warnOfMissing(member, missing, route, binding, note);
+        } else if (binding && registry.bindingsForRoutes(member).length > 0) {
+          warnOfUnusedBinding(member, route, binding, false, note);
+        }
       }
     }
 
@@ -174,6 +192,7 @@ const bindingOf = (
 
 /** @param binding - What `bindingOf()` says of it. */
 function describe(
+  container: interfaces.Container,
   registry: InterceptorRegistry,
   member: Interceptor,
   binding: Binding | FrameworkError | false | undefined,
@@ -182,37 +201,67 @@ function describe(
     typeof member === "function" ? member : (member.constructor ?? Object);
   // What the container cannot create, the registry creates with `new`.
   const own = binding && !(binding instanceof FrameworkError) && binding;
+  // The registry creates it again, and gives it the number.
+  const isReplaced =
+    own && typeof member === "function" && registry.isReplaced(member);
   const instance =
     typeof member !== "function"
       ? member
-      : (registry.created(member) ??
-        ((own && own.cache) as IInterceptor | null | undefined | false));
+      : (!isReplaced && registry.created(member)) ||
+        ((own && own.cache) as IInterceptor | null | undefined | false);
   if (!instance) {
     const isOfType =
       binding !== undefined &&
-      (!own || (own.implementationType === type && !own.onActivation));
+      (!own ||
+        (own.implementationType === type &&
+          !own.onActivation &&
+          !hasActivation(container, type)));
     if (!isOfType) return { type };
     if (!BUILT_IN.has(type) && mayHavePriority(type)) return { type };
   }
 
-  const priority = instance ? instance.priority : BUILT_IN.get(type);
-  const runsWith = priority ?? DEFAULT_PRIORITY;
   const written = (
     Reflect.getOwnMetadata(INTERCEPTOR_METADATA_KEY.interceptor, type) as
       InterceptorMetadata | undefined
   )?.priority;
+  const priority =
+    (instance ? instance.priority : BUILT_IN.get(type)) ??
+    (isReplaced ? registry.numberOf(member as InterceptorClass) : undefined);
+  const runsWith = priority ?? DEFAULT_PRIORITY;
   const isRead = priority !== undefined || written === runsWith;
   return { type, runsWith, unread: isRead ? undefined : written };
 }
 
 /**
+ * Whether `container.onActivation()` has a handler for the class, which may
+ * set its priority or give another instance.
+ */
+function hasActivation(
+  container: interfaces.Container,
+  type: NewableFunction,
+): boolean {
+  let one: interfaces.Container | null = container;
+  while (one) {
+    const { _activations } = one as unknown as {
+      _activations: interfaces.Lookup<interfaces.BindingActivation>;
+    };
+    if (_activations.hasKey(type)) return true;
+    one = one.parent;
+  }
+  return false;
+}
+
+/**
  * False only when it is certain that instances have no `priority`: neither the
- * class nor one it extends has the word in its source. A decorator is not part
- * of that source.
+ * class nor one it extends has the word in its source, or a property of that
+ * name the container fills. A decorator is not part of that source.
  */
 function mayHavePriority(type: NewableFunction): boolean {
-  return classesOf(type).some((one) =>
-    /\bpriority\b/.test(Function.prototype.toString.call(one)),
+  return classesOf(type).some(
+    (one) =>
+      /\bpriority\b/.test(Function.prototype.toString.call(one)) ||
+      "priority" in
+        (Reflect.getOwnMetadata(METADATA_KEY.TAGGED_PROP, one) ?? {}),
   );
 }
 
@@ -318,12 +367,21 @@ const reasonOf = (error: unknown): string =>
  */
 const IF_OPTIONAL = "Where undefined is meant, add @optional() instead.";
 
+/** What is not known yet, for a finding that a later binding ends. */
+const unseen = (isStarting: boolean): string =>
+  isCheckRun()
+    ? " A check does not run postServerInitialization(): if that binds it, ignore this."
+    : isStarting
+      ? " The start has not ended yet: if postServerInitialization() still binds it, ignore this."
+      : "";
+
 /** @param refusal - Of a class the container has and cannot create. */
 function warnOfMissing(
   type: NewableFunction,
   missing: Array<string>,
   route: string,
   refusal: FrameworkError | false,
+  note: string,
 ): void {
   const name = getClassName(type);
   const summary = `${name} gets undefined for ${listNames(missing)} on ${route}.`;
@@ -334,7 +392,7 @@ function warnOfMissing(
         summary,
         details: {
           ...refusal.details,
-          why: `the container cannot create ${name}, so it is created without what it asks for. ${reasonOf(refusal)}`,
+          why: `the container cannot create ${name}, so it is created without what it asks for. ${reasonOf(refusal)}${note}`,
           fix: [refusal.details.fix, IF_OPTIONAL].filter(Boolean).join(" "),
         },
       }),
@@ -351,8 +409,43 @@ function warnOfMissing(
     () => ({
       summary,
       details: {
-        why: `the container does not have ${name}, so it is created without what it asks for.`,
+        why: `the container does not have ${name}, so it is created without what it asks for.${note}`,
         fix: `${fix} ${IF_OPTIONAL}`,
+      },
+    }),
+    name,
+  );
+}
+
+/**
+ * Of a class whose binding the container cannot use.
+ *
+ * @param isCreated - Whether the setup created it, from an earlier binding.
+ */
+function warnOfUnusedBinding(
+  type: NewableFunction,
+  route: string,
+  refusal: FrameworkError,
+  isCreated: boolean,
+  note: string,
+): void {
+  const name = getClassName(type);
+  const reason = reasonOf(refusal);
+  // And not of something the class asks for.
+  const isBoundTwice =
+    refusal.code === "EXP1013" && reason.endsWith(` ${name}`);
+  startupWarning(
+    refusal.code,
+    () => ({
+      summary: isCreated
+        ? `The later binding of ${name} is not used: ${route} runs the earlier one.`
+        : `The binding of ${name} is not used: ${route} runs new ${name}().`,
+      details: {
+        ...refusal.details,
+        why: `the container cannot create ${name} from it. ${reason}${note}`,
+        fix: isBoundTwice
+          ? `keep one binding: container.rebind(${name}) replaces the earlier one, where bind() adds a second.`
+          : refusal.details.fix,
       },
     }),
     name,
