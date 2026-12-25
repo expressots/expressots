@@ -30,12 +30,12 @@ npm test
 This example includes:
 
 - `test/unit/calculator.spec.ts` - pure unit tests for `CalculatorService`
-- `test/integration/api.spec.ts` - HTTP integration tests with `createTestApp`
+- `test/integration/api.spec.ts` - HTTP integration tests with `createTestApp`; `shutdown: true` makes `cleanup()` stop the application, so Jest ends by itself
 - `test/load/smoke.spec.ts` - concurrent request smoke test with `loadTest`
 
 ## Related examples
 
-| Example | Topic |
-| --- | --- |
-| [01-starter-api](../01-starter-api/) | Minimal API |
-| [08-events](../08-events/) | Domain events |
+| Example                              | Topic         |
+| ------------------------------------ | ------------- |
+| [01-starter-api](../01-starter-api/) | Minimal API   |
+| [08-events](../08-events/)           | Domain events |

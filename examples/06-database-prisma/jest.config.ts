@@ -20,7 +20,6 @@ const config: Config = {
     collectCoverageFrom: ["src/**/*.ts", "!src/**/*.d.ts", "!src/main.ts"],
     coverageDirectory: "coverage",
     coverageReporters: ["text", "lcov"],
-    forceExit: true,
 };
 
 export default config;

@@ -17,7 +17,7 @@ describe("JWT_SECRET", () => {
         ["31 bytes long", "x".repeat(31)],
     ])("stops the start when it is %s", async (_case, JWT_SECRET) => {
         await expect(
-            createTestApp(App, { env: { JWT_SECRET } }),
+            createTestApp(App, { env: { JWT_SECRET }, shutdown: true }),
         ).rejects.toThrow(
             "Set JWT_SECRET to a random value of at least 32 bytes",
         );
@@ -45,6 +45,7 @@ describe("Authentication", () => {
                 DEMO_PASSWORD: TEST_DEMO_PASSWORD,
             },
             autoCleanup: false,
+            shutdown: true,
         });
     });
 

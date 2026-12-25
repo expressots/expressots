@@ -29,6 +29,7 @@ describe("The application without a database", () => {
                 DATABASE_URL: "postgresql://nobody@localhost:1/none",
             },
             autoCleanup: false,
+            shutdown: true,
         });
         const { client } = testApp.container.get(PrismaProvider);
         insert = jest.spyOn(client.user, "create");
