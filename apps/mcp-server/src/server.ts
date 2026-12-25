@@ -338,7 +338,10 @@ export function createMCPServer(config: MCPServerConfig): Server {
     try {
       switch (name) {
         case "generate_crud": {
-          const result = generateCrud(args as unknown as GenerateCrudOptions);
+          const result = generateCrud(
+            args as unknown as GenerateCrudOptions,
+            projectRoot,
+          );
           return {
             content: [
               {
