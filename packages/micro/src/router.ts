@@ -58,17 +58,27 @@ export function compilePath(path: string): CompiledPath {
     }
 
     // Text and parameter names by turns, from text to text.
-    const parts = segment.split(PARAM);
+    const parts = segment
+      .split(PARAM)
+      .map((part, at) =>
+        at % 2 ? (keys.push(part), part) : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      );
     if (parts.at(-1)!.includes(":")) {
       throw new Error(
         `Route "${path}": "${segment}" has a ":" that does not start a parameter name.`,
       );
     }
-    source += "/";
-    parts.forEach((part, at) => {
-      if (at % 2) keys.push(part);
-      source += at % 2 ? "([^/]+?)" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    });
+    // A parameter ends at the first text that stands before the next one, so
+    // it must not hold that text after its first character. A segment then
+    // has one way to be read, and the time to match grows with its length.
+    // The last parameter has the rest of the segment.
+    source +=
+      "/" +
+      parts
+        .map((part, at) =>
+          at % 2 ? (parts[at + 2] ? `([^/](?:(?!${parts[at + 1]})[^/])*)` : "([^/]+?)") : part,
+        )
+        .join("");
   });
 
   return { path, keys, regex: new RegExp(`^${source}/?$`, "i") };

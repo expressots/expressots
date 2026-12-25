@@ -182,6 +182,103 @@ describe("v5 guards and the principal", () => {
     expect((await call(app, "/users/both", as("token-bo"))).status).toBe(403);
   });
 
+  // Two guards of one factory: the same name, a different check.
+  const branch = (country: string): Guard => ({
+    name: "branch",
+    check: ({ request }) => request.headers.get("x-branch") === country,
+  });
+  const headers = (country: string): RequestInit => ({
+    headers: { authorization: "Bearer token-ada", "x-branch": country },
+  });
+  const shapes: Array<[string, (guard: Guard) => Guard, string]> = [
+    ["a guard of your own", (guard) => guard, "branch"],
+    ["anyGuards()", (guard) => anyGuards(guard), "anyGuards(branch)"],
+    [
+      "combineGuards()",
+      (guard) => combineGuards(guard),
+      "combineGuards(branch)",
+    ],
+  ];
+  const levels = ["application", "controller", "route"] as const;
+  const pairs = levels.flatMap((first, at) =>
+    levels.slice(at).map((second) => [first, second] as const),
+  );
+  it.each(
+    shapes.flatMap(([title, wrap, name]) =>
+      pairs.map(([first, second]) => ({ title, wrap, name, first, second })),
+    ),
+  )(
+    "runs and lists both guards of one name: $title, on the $first and the $second",
+    async ({ wrap, name, first, second }) => {
+      for (const [one, two] of [
+        ["pt", "es"],
+        ["es", "pt"],
+      ]) {
+        const on = (level: string): Array<Guard> => [
+          ...(first === level ? [wrap(branch(one))] : []),
+          ...(second === level ? [wrap(branch(two))] : []),
+        ];
+        const app = createApp(
+          [
+            defineController("/branches", {
+              guards: on("controller"),
+              routes: (route) => ({
+                get: route.GET("/", { guards: on("route") }, () => "ok"),
+              }),
+            }),
+          ],
+          { authenticate: TokenAuth, guards: on("application") },
+        );
+        expect(app.describe().routes[0].guards).toEqual([name, name]);
+        for (const country of ["pt", "es"])
+          expect((await call(app, "/branches", headers(country))).status).toBe(
+            403,
+          );
+      }
+    },
+  );
+
+  it("tells a role whose name has a comma from two roles", async () => {
+    const app = createApp(
+      [
+        defineController("/roles", {
+          routes: (route) => ({
+            get: route.GET(
+              "/",
+              { guards: [requireRoles("admin", "editor")] },
+              () => "ok",
+            ),
+          }),
+        }),
+      ],
+      {
+        authenticate: TokenAuth,
+        guards: [requireRoles("admin, editor")],
+      },
+    );
+    expect((await call(app, "/roles", as("token-ada"))).status).toBe(403);
+    expect(app.describe().routes[0].guards).toHaveLength(2);
+  });
+
+  it("runs requireAuth() once when the application, a controller and a route list it", () => {
+    const app = createApp(
+      [
+        defineController("/me", {
+          guards: [requireAuth<Account>()],
+          routes: (route) => ({
+            get: route.GET(
+              "/",
+              { guards: [requireAuth<Account>()] },
+              () => "ok",
+            ),
+          }),
+        }),
+      ],
+      { authenticate: TokenAuth, guards: [requireAuth()] },
+    );
+    expect(app.describe().routes[0].guards).toEqual(["requireAuth"]);
+  });
+
   it("authenticates only on guarded routes, once per request", async () => {
     const app = appOf();
     await call(app, "/users/open", as("token-ada"));
@@ -647,6 +744,166 @@ describe("v5 events", () => {
     release();
     await Promise.all(kept);
     expect(done).toBe(true);
+  });
+
+  /** Listeners of UserCreated that end when told to, a route that defers one, and what was handed over. */
+  const deferring = (
+    during: (events: EventEmitter, id: number) => unknown = () => undefined,
+  ) => {
+    const ends = new Map<number, () => void>();
+    const ended: Array<number> = [];
+    const kept: Array<Promise<unknown>> = [];
+    let events!: EventEmitter;
+    const Slow = on(
+      UserCreated,
+      { name: "slow", deps: { events: EventEmitter } },
+      async ({ id }, deps) => {
+        await new Promise<void>((resolve) => ends.set(id, resolve));
+        await during(deps.events, id);
+        ended.push(id);
+      },
+    );
+    const app = createApp([
+      createModule(
+        [
+          Slow,
+          defineController("/later", {
+            deps: { events: EventEmitter },
+            routes: (route) => ({
+              emits: route.POST("/:id", {}, async ({ params }, deps) => {
+                events = deps.events;
+                const id = Number(params.id);
+                await events.emit(new UserCreated(id), { defer: true });
+                await held.get(id);
+                if (id === 13) throw new AppError("no", 409);
+                return "answered";
+              }),
+              other: route.GET("/", {}, () => "nothing emitted"),
+            }),
+          }),
+        ],
+        { name: "Root" },
+      ),
+    ]);
+    const held = new Map<number, Promise<void>>();
+    const send = (path: string, method = "POST") =>
+      app.handler(
+        new Request(`https://app.test/later${path}`, { method }),
+        undefined,
+        { waitUntil: (promise) => void kept.push(promise) },
+      );
+    const settled = async (promise: Promise<unknown>): Promise<boolean> => {
+      let is = false;
+      void promise.then(() => (is = true));
+      await new Promise((resolve) => setImmediate(resolve));
+      return is;
+    };
+    const emit = (id: number) =>
+      events.emit(new UserCreated(id), { defer: true });
+    return { app, send, ends, ended, kept, held, settled, emit };
+  };
+
+  it("hands a deferred listener over with its own request, not with those after it", async () => {
+    const { send, ends, kept, settled } = deferring();
+    await send("/1");
+    await send("/", "GET");
+    expect(kept).toHaveLength(1);
+    await send("/2");
+    expect(kept).toHaveLength(2);
+    ends.get(2)!();
+    expect(await settled(kept[1])).toBe(true);
+    expect(await settled(kept[0])).toBe(false);
+    ends.get(1)!();
+    expect(await settled(kept[0])).toBe(true);
+  });
+
+  it("hands a deferred listener over with its own request when another one answers first", async () => {
+    const { send, ends, kept, held, settled } = deferring();
+    let answer!: () => void;
+    held.set(1, new Promise((resolve) => (answer = resolve)));
+    const first = send("/1");
+    await new Promise((resolve) => setImmediate(resolve));
+    await send("/", "GET");
+    const before = kept.length;
+    answer();
+    await first;
+    expect(kept).toHaveLength(before + 1);
+    expect(await settled(kept[before])).toBe(false);
+    ends.get(1)!();
+    expect(await settled(kept[before])).toBe(true);
+  });
+
+  it("hands a deferred listener over when the handler throws after it", async () => {
+    const { send, ends, kept, settled } = deferring();
+    expect((await send("/13")).status).toBe(409);
+    expect(kept).toHaveLength(1);
+    expect(await settled(kept[0])).toBe(false);
+    ends.get(13)!();
+    expect(await settled(kept[0])).toBe(true);
+  });
+
+  it("waits for what a deferred listener defers in turn", async () => {
+    const { send, ends, ended, kept, settled } = deferring((events, id) =>
+      id < 3
+        ? events.emit(new UserCreated(id + 1), { defer: true })
+        : undefined,
+    );
+    await send("/1");
+    for (const id of [1, 2, 3]) {
+      expect(await settled(kept[0])).toBe(false);
+      ends.get(id)!();
+    }
+    expect(await settled(kept[0])).toBe(true);
+    expect(ended).toEqual([1, 2, 3]);
+  });
+
+  it("hands a listener deferred after an answer over with the next request, once", async () => {
+    const { send, ends, kept, settled, emit } = deferring();
+    await send("/1");
+    ends.get(1)!();
+    await Promise.all(kept);
+    await emit(2);
+    await send("/", "GET");
+    await send("/", "GET");
+    expect(kept).toHaveLength(2);
+    expect(await settled(kept[1])).toBe(false);
+    ends.get(2)!();
+    await kept[1];
+  });
+
+  it("stops after a listener deferred outside a request", async () => {
+    const { app, send, ends, ended, kept, settled, emit } = deferring();
+    await app.start();
+    await send("/1");
+    ends.get(1)!();
+    await Promise.all(kept);
+    await emit(2);
+    const stopped = app.stop();
+    expect(await settled(stopped)).toBe(false);
+    ends.get(2)!();
+    await stopped;
+    expect(ended).toEqual([1, 2]);
+  });
+
+  it("stops without waiting again for a listener that was handed over", async () => {
+    const { app, send, ended, kept } = deferring();
+    await app.start();
+    await send("/1");
+    expect(kept).toHaveLength(1);
+    await app.stop();
+    expect(ended).toEqual([]);
+  });
+
+  it("logs a deferred listener that fails, and what was handed over does not reject", async () => {
+    const errors = jest.spyOn(console, "error").mockImplementation();
+    const { send, ends, kept } = deferring(() => {
+      throw new Error("mail server is away");
+    });
+    await send("/1");
+    ends.get(1)!();
+    await expect(Promise.all(kept)).resolves.toBeDefined();
+    expect(errors).toHaveBeenCalledTimes(1);
+    errors.mockRestore();
   });
 
   it("makes an event handler once per application, and stops the start when @provide() makes it per request (EXP1008)", () => {
