@@ -27,6 +27,7 @@ import {
   type TestAppResult,
 } from "@expressots/core";
 import * as fs from "node:fs";
+import * as net from "node:net";
 import * as path from "node:path";
 import * as ts from "typescript";
 import {
@@ -484,6 +485,51 @@ describe("an interceptor of the application's own, in place of a built-in", () =
       expect([callsIn(chosen), callsIn(bound)]).toEqual([[2], []]);
     });
 
+    it.each<[string, InterceptorSystemOptions]>([
+      ["the setup alone", {}],
+      ["builtIn.performance", performance],
+    ])("with %s, a subclass keeps the one it was created with", async (_name, options) => {
+      let created = 0;
+      @Interceptor({ priority: 1 })
+      @injectable()
+      class Measured extends PerformanceInterceptor {
+        constructor(
+          @inject(Logger) logger: Logger,
+          @inject(PerformanceInterceptorService) readonly kept: PerformanceInterceptorService,
+        ) {
+          super(logger, kept);
+          created++;
+        }
+      }
+      @controller("/measured")
+      class MeasuredController {
+        @UseInterceptors(Measured) @Get("/") get() {
+          return "ok";
+        }
+      }
+      const own = new PerformanceInterceptorService();
+      class App extends AppExpress {
+        readonly modules: AppContainer = this.configContainer(
+          [CreateModule([MeasuredController])],
+          { controllers: "listed" },
+        );
+        async configureServices() {
+          this.modules.Container.bind(Measured).toSelf().inSingletonScope();
+          setupInterceptorsForExpress(this.modules.Container, options);
+        }
+        async postServerInitialization() {
+          this.modules.Container.rebind(PerformanceInterceptorService).toConstantValue(own);
+        }
+      }
+      app = await createTestApp(App, { autoCleanup: false });
+      for (let i = 0; i < 3; i++) expect((await ask(app, "/measured")).status).toBe(200);
+      await later(20);
+
+      expect(callsIn(app.container.get(Measured).kept)).toEqual([3]);
+      expect(callsIn(own)).toEqual([]);
+      expect(created).toBe(1);
+    });
+
     it("two that match leave the interceptor the one from the start, and it is said", async () => {
       let first!: PerformanceInterceptorService;
       const app = await startWith(
@@ -903,6 +949,39 @@ describe("the check for EXP4017", () => {
 
       expect(findings()).toHaveLength(0);
     });
+  });
+
+  it("says nothing, and runs no hook, when the port is taken before listen() opens it", async () => {
+    @injectable()
+    class PortTaken extends NeedsClock {}
+    const hook = jest.fn();
+    const app = new (appWith(PortTaken, hook))();
+    const other = net.createServer();
+    const internals = app as unknown as { ensurePortAvailable(port: number): Promise<boolean> };
+    const probe = internals.ensurePortAvailable.bind(app);
+    jest.spyOn(internals, "ensurePortAvailable").mockImplementation(async (port) => {
+      const isFree = await probe(port);
+      await new Promise<void>((resolve) => other.listen(port, resolve));
+      return isFree;
+    });
+    const signals = process.listenerCount("SIGTERM");
+    try {
+      const free = net.createServer();
+      await new Promise<void>((resolve) => free.listen(0, resolve));
+      const { port } = free.address() as net.AddressInfo;
+      await new Promise((resolve) => free.close(resolve));
+
+      await expect(app.listen(port)).rejects.toThrow(`Port ${port} is already in use`);
+      await later(100);
+
+      expect(hook).not.toHaveBeenCalled();
+      expect(warned()).not.toMatch(/EXP4017/);
+      expect(process.listenerCount("SIGTERM")).toBe(signals);
+      // What the start had made ready can still be stopped.
+      await app.stop();
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
   });
 
   describe("when the process ends at once after getRequestListener()", () => {

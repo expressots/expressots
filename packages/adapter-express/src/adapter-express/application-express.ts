@@ -1055,7 +1055,11 @@ export class AppExpress implements Server.IWebServer {
     }
 
     return new Promise<IWebServerPublic>((resolve, reject) => {
-      this.serverInstance = this.app.listen(this.port, async () => {
+      this.serverInstance = this.app.listen(this.port, async (error?: Error) => {
+        // Express 5 also calls this when the port could not be opened. Nothing
+        // has started then, and the "error" handler below rejects.
+        if (error) return;
+
         // Track all connections for graceful shutdown
         // This enables force-closing connections during hot-reload
         this.serverInstance!.on("connection", (socket) => {

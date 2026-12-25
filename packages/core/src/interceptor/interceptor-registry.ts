@@ -266,36 +266,38 @@ export class InterceptorRegistry {
    * `initialize()` creates PerformanceInterceptor before the application may
    * have bound a service of its own for the metrics. This gives it that one,
    * as if it were created now. One the application created keeps its own.
+   *
+   * So does a subclass: its constructor may have kept the service, or done
+   * something that must not happen twice, which cannot be seen from here.
    */
   private withLaterMetrics(
     interceptor: InterceptorClass,
     held: IInterceptor,
   ): IInterceptor {
     if (
-      !(held instanceof PerformanceInterceptor) ||
+      held.constructor !== PerformanceInterceptor ||
       this.bindingsOf(PerformanceInterceptorService).every((binding) =>
         this.metricsBindings.includes(binding),
       )
     ) {
       return held;
     }
-    const type = held.constructor as interfaces.Newable<PerformanceInterceptor>;
     const isCreatedByContainer = this.bindingsForRoutes(interceptor).some(
-      ({ implementationType }) => implementationType === type,
+      ({ implementationType }) => implementationType === PerformanceInterceptor,
     );
     if (!isCreatedByContainer) return held;
     try {
       // In a child, where the class has one binding and gets a new instance.
       const child = this.container.createChild();
-      child.bind(type).toSelf();
+      child.bind(PerformanceInterceptor).toSelf();
       // Kept, not replaced: the container gives this instance to others.
       const recording = held as unknown as Recording;
       recording.metricsService = (
-        child.get(type) as unknown as Recording
+        child.get(PerformanceInterceptor) as unknown as Recording
       ).metricsService;
     } catch (error) {
       this.logger.warn(
-        `The later binding of PerformanceInterceptorService cannot be used, so ${type.name} records in the earlier one: ${String(error).split("\n")[0]}`,
+        `The later binding of PerformanceInterceptorService cannot be used, so PerformanceInterceptor records in the earlier one: ${String(error).split("\n")[0]}`,
         "interceptor-registry",
       );
     }

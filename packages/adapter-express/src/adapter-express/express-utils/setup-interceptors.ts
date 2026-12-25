@@ -108,7 +108,8 @@ export interface InterceptorSystemSetupResult {
  * It applies none of them: a route runs those its `@UseInterceptors()` names.
  * A `bind()` or `rebind()` of your own for one of these classes, or for
  * `PerformanceInterceptorService`, takes its place, up to the first request
- * that runs it.
+ * that runs it. A subclass of `PerformanceInterceptor` that this call creates
+ * keeps the service it was created with.
  *
  * @param container - The DI container
  * @param options - Configuration options for the interceptor system
