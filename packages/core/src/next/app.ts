@@ -660,9 +660,10 @@ export function createApp<Env = unknown>(
         handler,
         // The same object or class runs once, however often it is listed.
         // Never told by name: two guards may share one and check differently.
+        // Only `true` opens a route: the text "false" from a setting does not.
         guards: [
           ...new Set<GuardInput>([
-            ...(own.public ? [] : (options.guards ?? [])),
+            ...(own.public === true ? [] : (options.guards ?? [])),
             ...(entry.guards ?? []),
             ...(own.guards ?? []),
           ]),
@@ -678,11 +679,11 @@ export function createApp<Env = unknown>(
 
   // Two routes that answer the same request (EXP1009). The router would
   // keep both and serve the first, silently: a guarded route could hide
-  // behind a public one. Parameter names do not matter to the match, so
-  // `/users/:id` and `/users/:userId` are the same route.
+  // behind a public one. Parameter names and letter case do not matter to
+  // the match, so `/users/:id` and `/Users/:userId` are the same route.
   const answering = new Map<string, string>();
   for (const { route, path, handler, guards } of routes) {
-    const key = `${route.method} ${path.replace(/:[^/]+/g, ":")}`;
+    const key = `${route.method} ${path.replace(/:[^/]+/g, ":").toLowerCase()}`;
     const first = answering.get(key);
     if (first !== undefined)
       throw new FrameworkError(
@@ -718,7 +719,9 @@ export function createApp<Env = unknown>(
   // forgetting who may call it.
   if (authenticator && !quiet) {
     const open = routes.flatMap(({ route, path, guards }) =>
-      route.method !== "GET" && !route.options.public && guards.length === 0
+      route.method !== "GET" &&
+      route.options.public !== true &&
+      guards.length === 0
         ? `${route.method} ${path}`
         : [],
     );
