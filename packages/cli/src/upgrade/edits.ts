@@ -6,6 +6,7 @@
 
 import type TS from "typescript";
 import type { TypeScript } from "./typescript";
+import { UpgradeError } from "./upgrade-error";
 
 interface Edit {
 	start: number;
@@ -27,6 +28,25 @@ export interface Hunk {
 	line: number;
 	old: Array<string>;
 	new: Array<string>;
+}
+
+/** What helps where a file cannot be written as it is laid out. */
+export const FORMAT_FIRST =
+	"Run your formatter on it, so that each import, member and statement has a line of its own.";
+
+/** Two changes want the same text, so none is made: which one is right is not known. */
+export class OverlapError extends UpgradeError {
+	constructor(
+		readonly file: TS.SourceFile,
+		/** Where they meet, in v4's text. */
+		readonly position: number,
+	) {
+		const { line } = file.getLineAndCharacterOfPosition(position);
+		super(
+			`Two changes meet in ${file.fileName}:${line + 1}, so upgrade cannot write it.`,
+			`${FORMAT_FIRST} Then run upgrade again.`,
+		);
+	}
 }
 
 export class FileEdits {
@@ -58,7 +78,8 @@ export class FileEdits {
 	/**
 	 * Replace a range. A comment in it moves to its own line above the
 	 * statement or member at `above`, unless {@link keep} says the new text
-	 * has it.
+	 * has it. Where something else stands on that line it stays on it: a line
+	 * end after `return` would end the statement.
 	 */
 	replace(
 		start: number,
@@ -79,7 +100,7 @@ export class FileEdits {
 				end: at,
 				text: alone
 					? `${indent}${comment.text}${this.newline}`
-					: `${comment.text}${this.newline}${indent}`,
+					: `${onOneLine(comment.text)} `,
 				from: comment.pos,
 			});
 		}
@@ -149,6 +170,36 @@ export class FileEdits {
 		return end < 0 ? this.file.text.length : end + 1;
 	}
 
+	/**
+	 * What goes with a statement: its lines, or only the space beside it where
+	 * something else stands there.
+	 */
+	linesOf(start: number, end: number): [number, number] {
+		const { text } = this.file;
+		const from = this.lineStart(start);
+		const to = this.lineEnd(end);
+		const isLast = this.isBlank(end, to);
+		if (isLast && this.isBlank(from, start)) return [from, to];
+		return isLast
+			? [from + text.slice(from, start).trimEnd().length, end]
+			: [start, end + /^[ \t]*/.exec(text.slice(end))![0].length];
+	}
+
+	/** Add lines after a statement and the comments behind it. What follows them on their line gets its own. */
+	insertBehind(end: number, text: string): void {
+		const { file, newline } = this;
+		let at = end;
+		for (const comment of this.ts.getTrailingCommentRanges(
+			file.text,
+			end,
+		) ?? [])
+			at = comment.end;
+		const isLast = this.isBlank(at, this.lineEnd(at));
+		// A comment before other code is about that code.
+		if (!isLast) at = end;
+		this.insert(at, isLast ? text : `${text}${newline}`);
+	}
+
 	indent(position: number): string {
 		return /^[ \t]*/.exec(
 			this.file.text.slice(this.lineStart(position)),
@@ -159,7 +210,7 @@ export class FileEdits {
 		return this.file.text.slice(start, end).trim() === "";
 	}
 
-	/** By position, at one position in the order they came. Two that overlap are a mistake of ours. */
+	/** By position, at one position in the order they came. Two that overlap are a mistake of ours: {@link OverlapError}. */
 	private sorted(): Array<Edit> {
 		const sorted = this.edits
 			.map((edit, order) => ({ edit, order }))
@@ -174,9 +225,7 @@ export class FileEdits {
 			.map(({ edit }) => edit);
 		for (const [index, { start }] of sorted.entries())
 			if (index > 0 && start < sorted[index - 1].end)
-				throw new Error(
-					`two edits of ${this.file.fileName} overlap at ${start}`,
-				);
+				throw new OverlapError(this.file, start);
 		return sorted;
 	}
 
@@ -233,6 +282,13 @@ export class FileEdits {
 		}
 		return hunks;
 	}
+}
+
+/** A comment that code can follow on its line. */
+function onOneLine(comment: string): string {
+	return comment.startsWith("//")
+		? `/* ${comment.slice(2).trim().replace(/\*\//g, "* /")} */`
+		: comment.replace(/\s*\n[\s*]*(?!\/)/g, " ");
 }
 
 function applied(

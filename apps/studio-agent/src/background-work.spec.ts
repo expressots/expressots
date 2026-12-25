@@ -200,3 +200,106 @@ describe("work that a timer of the agent starts", () => {
     expectOneLine("scanning the routes");
   }, 10_000);
 });
+
+describe("scans that are asked for while one runs", () => {
+  /** An agent on `dir` whose scans end when the test lets them. */
+  function gatedAgent() {
+    vi.useRealTimers();
+    const src = path.join(dir, "src");
+    fs.mkdirSync(src);
+    vi.spyOn(process, "cwd").mockReturnValue(dir);
+    const agent = new StudioAgent({ port: 0, enableRecording: false });
+    const { scanner } = agent as unknown as {
+      scanner: { scan(): Promise<unknown> };
+    };
+    const scan = scanner.scan.bind(scanner);
+    /** One for each scan that has started: lets it end, or fail. */
+    const ends: Array<(error?: Error) => void> = [];
+    let running = 0;
+    scanner.scan = async () => {
+      expect(++running).toBe(1);
+      try {
+        const structure = await scan();
+        await new Promise<void>((resolve, reject) =>
+          ends.push((error) => (error ? reject(error) : resolve())),
+        );
+        return structure;
+      } finally {
+        running--;
+      }
+    };
+    const started = (count: number): Promise<void> =>
+      vi.waitFor(() => expect(ends).toHaveLength(count), 10_000);
+    const addController = (name: string): void =>
+      fs.writeFileSync(
+        path.join(src, `${name}.controller.ts`),
+        `@controller("/${name}")\nexport class ${name}Controller {\n  @Get("/")\n  list() {}\n}\n`,
+      );
+    const paths = (): string[] => agent.getRoutes().map((r) => r.path);
+    return { agent, ends, started, addController, paths };
+  }
+
+  it("share one more, which sees the newest files", async () => {
+    const { agent, ends, started, addController, paths } = gatedAgent();
+    addController("old");
+    const first = agent.scanRoutes();
+    await started(1);
+
+    addController("new");
+    const others = Array.from({ length: 17 }, () => agent.scanRoutes());
+    ends[0]();
+    await first;
+    expect(paths()).toEqual(["/old"]);
+
+    await started(2);
+    ends[1]();
+    await Promise.all(others);
+    expect(paths().sort()).toEqual(["/new", "/old"]);
+    expect(ends).toHaveLength(2);
+
+    // Nothing is left behind: the next one scans again.
+    const later = agent.scanRoutes();
+    await started(3);
+    ends[2]();
+    await later;
+  }, 30_000);
+
+  it("run also when the one before them fails", async () => {
+    const { agent, ends, started, addController, paths } = gatedAgent();
+    addController("old");
+    const first = agent.scanRoutes();
+    await started(1);
+    const second = agent.scanRoutes();
+    ends[0](new TypeError("gone"));
+    await first;
+    expect(logged).toEqual([expect.stringContaining("Failed to scan routes")]);
+
+    await started(2);
+    ends[1]();
+    await second;
+    expect(paths()).toEqual(["/old"]);
+  }, 30_000);
+
+  it("do not start any more once the agent stops", async () => {
+    vi.useRealTimers();
+    fs.mkdirSync(path.join(dir, "src"));
+    vi.spyOn(process, "cwd").mockReturnValue(dir);
+    const agent = new StudioAgent({ port: 0, enableRecording: false });
+    const inside = agent as unknown as {
+      startSrcWatcher(): void;
+      shutdownWebSocketServer(): Promise<void>;
+      release(): Promise<void>;
+      rescanTimer: NodeJS.Timeout | null;
+      srcWatcher: fs.FSWatcher | null;
+    };
+    inside.startSrcWatcher();
+    inside.rescanTimer = setTimeout(() => undefined, 60_000);
+    let left: unknown;
+    // The first step that can take long.
+    inside.shutdownWebSocketServer = async () => {
+      left = [inside.rescanTimer, inside.srcWatcher];
+    };
+    await inside.release();
+    expect(left).toEqual([null, null]);
+  });
+});

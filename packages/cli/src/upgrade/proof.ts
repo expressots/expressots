@@ -19,6 +19,8 @@ export interface NewError {
 	message: string;
 	/** The line that does not compile, as rewritten. */
 	line: string;
+	/** What does not even parse. The code does not tell: TS1241 is a type error. */
+	isSyntax: boolean;
 }
 
 /** The errors the edits bring, by file and position. */
@@ -46,7 +48,9 @@ export function newErrors(
 				({ code, start }) => `${code}@${start}`,
 			),
 		);
-		for (const { code, start = 0, messageText } of errors) {
+		const syntax = after.getSyntacticDiagnostics(now);
+		for (const error of errors) {
+			const { code, start = 0, messageText } = error;
 			const position = edits.get(file)?.origin(start) ?? start;
 			if (before.has(`${code}@${position}`)) continue;
 			const { line } = now.getLineAndCharacterOfPosition(start);
@@ -56,6 +60,7 @@ export function newErrors(
 				code,
 				message: ts.flattenDiagnosticMessageText(messageText, " "),
 				line: now.text.split("\n")[line].trim(),
+				isSyntax: syntax.some((one) => one === error),
 			});
 		}
 	}

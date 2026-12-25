@@ -810,8 +810,7 @@ export class ApplicationRewrite {
 		else {
 			const declaration = name.parent.parent.parent;
 			edits.replace(
-				declaration.getStart(),
-				edits.lineEnd(declaration.end),
+				...edits.linesOf(declaration.getStart(), declaration.end),
 				"",
 			);
 		}
