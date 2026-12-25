@@ -14,9 +14,13 @@ import {
   toKebabCase,
   toPascalCase,
 } from "./names.js";
+import { testAppOptions } from "./test-app-options.js";
 
-/** Generate CRUD files for an entity */
-export function generateCrud(options: GenerateCrudOptions): GeneratedCode {
+/** Generate CRUD files for an entity of the project */
+export function generateCrud(
+  options: GenerateCrudOptions,
+  projectRoot: string = process.cwd(),
+): GeneratedCode {
   const {
     entity,
     entityPlural = entity + "s",
@@ -57,7 +61,12 @@ export function generateCrud(options: GenerateCrudOptions): GeneratedCode {
   if (withTests) {
     files.push({
       path: `test/${kebab}.controller.spec.ts`,
-      content: controllerTest(pascal, route, outputDir),
+      content: controllerTest(
+        pascal,
+        route,
+        outputDir,
+        testAppOptions(projectRoot),
+      ),
       action: "create",
     });
   }
@@ -260,6 +269,7 @@ function controllerTest(
   pascal: string,
   route: string,
   outputDir: string,
+  appOptions: string,
 ): string {
   return `import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 import { App } from "../${outputDir}/app";
@@ -271,7 +281,7 @@ describe("${pascal}Controller", () => {
     let testApp: TestAppResult;
 
     beforeAll(async () => {
-        testApp = await createTestApp(App, { autoCleanup: false });
+        testApp = await createTestApp(App, ${appOptions});
     });
 
     afterAll(async () => {
