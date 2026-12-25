@@ -1306,7 +1306,8 @@ export class Rewrite {
 						declaration.end,
 						added.splice(0).join(newline),
 					);
-				else edits.replace(above, edits.lineEnd(declaration.end), "");
+				else
+					edits.replace(...edits.linesOf(above, declaration.end), "");
 				continue;
 			}
 			for (let index = 0; index < elements.length; index++) {
@@ -1335,7 +1336,10 @@ export class Rewrite {
 		const after =
 			v4[v4.length - 1] ?? declarations[declarations.length - 1];
 		if (after)
-			edits.insert(after.end, added.map((one) => newline + one).join(""));
+			edits.insertBehind(
+				after.end,
+				added.map((one) => newline + one).join(""),
+			);
 		else {
 			const start = file.statements[0]?.getStart() ?? 0;
 			edits.insert(start, added.map((one) => one + newline).join(""));
