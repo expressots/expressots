@@ -136,10 +136,36 @@ const noRequest = (text: string): string =>
 		.replace(/who\(@request.*/, 'who() { return { ip: "" }; }')
 		.replace(", request }", " }");
 
+/** What the finding asks for: a fixed value in the call, and once upgraded the expression by hand. */
+function follow(root: string, calls: string, value: string): void {
+	const [step, ...others] = cli(root, "--write").json.findings.filter(
+		({ rule }) => rule === "trust-proxy",
+	);
+	expect(others).toEqual([]);
+	expect(step).toMatchObject({ level: "blocked", file: "src/app.ts" });
+	expect(step.fix).toContain(
+		"the plain statement this.setTrustProxy(<value>)",
+	);
+	expect(step.fix).toContain("into trustProxy of serve() by hand");
+
+	edit(root, "src/app.ts", (text) =>
+		text.replace(calls, "this.setTrustProxy(false);"),
+	);
+	git(root, "commit", "-qam", "one statement");
+	expect(
+		cli(root, "--write").json.findings.filter(
+			({ level }) => level === "blocked",
+		),
+	).toEqual([]);
+	edit(root, "src/main.ts", (text) =>
+		text.replace("trustProxy: false", `trustProxy: ${value}`),
+	);
+}
+
 it.each([
 	["1", CLIENT],
 	["0", "127.0.0.1"],
-])("reads a variable that only .env has: HOPS=%s", async (hops, ip) => {
+])("reads by hand a variable that only .env has: HOPS=%s", async (hops, ip) => {
 	expect(process.env.HOPS).toBeUndefined();
 	const value = "Number(process.env.HOPS ?? 3)";
 	const root = committed({
@@ -163,14 +189,7 @@ it.each([
 
 	edit(root, "src/stays.ts", noRequest);
 	git(root, "commit", "-qam", "no request");
-	expect(
-		cli(root, "--write").json.findings.filter(
-			({ level }) => level === "blocked",
-		),
-	).toEqual([]);
-	expect(fs.readFileSync(path.join(root, "src/main.ts"), "utf8")).toContain(
-		value,
-	);
+	follow(root, `this.setTrustProxy(${value});`, value);
 	edit(root, "src/stays.ts", withAddress);
 	expect(await address()).toBe(ip);
 });
@@ -206,29 +225,7 @@ it.each([
 		// v5 has no request of Express: a finding of its own.
 		edit(root, "src/stays.ts", noRequest);
 		git(root, "commit", "-qam", "no request");
-		const [step, ...others] = cli(root, "--write").json.findings.filter(
-			({ rule }) => rule === "trust-proxy",
-		);
-		expect(others).toEqual([]);
-		expect(step).toMatchObject({ level: "blocked", file: "src/app.ts" });
-		expect(step.fix).toContain(
-			"the plain statement this.setTrustProxy(<value>)",
-		);
-
-		edit(root, "src/app.ts", (text) =>
-			text.replace(calls, `this.setTrustProxy(${value});`),
-		);
-		git(root, "commit", "-qam", "one statement");
-		expect(
-			cli(root, "--write").json.findings.filter(
-				({ level }) => level === "blocked",
-			),
-		).toEqual([]);
-		expect(
-			fs
-				.readFileSync(path.join(root, "src/main.ts"), "utf8")
-				.replace(/\s+/g, " "),
-		).toContain(`trustProxy: ${value}`);
+		follow(root, calls, value);
 		edit(root, "src/stays.ts", withAddress);
 		expect(await seenInRuns(root)).toEqual(expected);
 	},

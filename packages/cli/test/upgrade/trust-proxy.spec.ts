@@ -56,12 +56,6 @@ describe("a call of its own moves into serve()", () => {
 		["a number", "1"],
 		["false", "false"],
 		["a list", `["10.0.0.0/8", "fd00::/8"]`],
-		["the environment", "Number(process.env.PROXIES ?? 0)"],
-		["a condition", "process.env.PROXY ? 1 : false"],
-		[
-			"all that may be in it",
-			`(process.env.A || process.env["B"]) === "1" ? ["10.0.0.0/8"] : parseInt(process.env.C ?? "1", 10)`,
-		],
 	])("%s", (_, value) => {
 		for (const hooks of [
 			{ global: `this.setTrustProxy(${value});` },
@@ -82,6 +76,15 @@ describe("a call of its own moves into serve()", () => {
 		expect(text(result, "src/main.ts")).toContain(
 			`void serve(app, { port: ${PORT}, trustProxy: 1 });`,
 		);
+	});
+
+	it("does not mind what the project does to process.env", () => {
+		expect(
+			main(
+				{ configure: "this.setTrustProxy(1);" },
+				{ "src/late.ts": `process.env.HOPS = "2";\nexport {};\n` },
+			),
+		).toContain("trustProxy: 1 ");
 	});
 
 	it("breaks the lines of a long one, and keeps the port", () => {
@@ -137,7 +140,13 @@ function proxies(hooks: Hooks, files: Record<string, string> = {}): Finding {
 	expect(found[0].message).toContain("v4 counts the last call that runs.");
 	const { fix } = found[0];
 	expect(fix).toMatch(/^Do this first/);
-	expect(fix).toContain("false where it ran no call");
+	expect(fix).toContain(
+		'where it ran no call, that is Express\'s own "trust proxy" if the application sets it, and else false',
+	);
+	expect(fix).toContain(
+		"write the value that is right in production, and false when in doubt",
+	);
+	expect(fix).toContain("into trustProxy of serve() by hand");
 	expect(fix).toMatch(/Then run upgrade again\.$/);
 	expect(fix).not.toMatch(/setTrustProxy\((?!<value>|\))/);
 	expect(fix).not.toContain("trustProxy:");
@@ -277,22 +286,18 @@ describe("all else blocks, with one finding that comes first", () => {
 		["a method of a value", `process.env.PROXIES!.split(",")`],
 		["what waits", "await Promise.resolve(1)"],
 		["true", "true as never"],
-		[
-			"a const in an expression",
-			"process.env.CDN ? TWO : 1",
-			"const TWO = 2;",
-		],
-		[
-			"a Number of its own",
-			"Number(process.env.HOPS)",
-			"const Number = (_: unknown): number => 9;",
-		],
+		["a string", `"10.0.0.0/8" as never`],
+		["the environment", "Number(process.env.HOPS ?? 1)"],
+		["a condition", "process.env.CDN ? 2 : 1"],
+		["a const in an expression", "ONE + 1", "const ONE = 1;"],
 	])("with a value of %s", (_, ...[value, before]) => {
 		const { message } = proxies({
 			before,
 			configure: `this.setTrustProxy(${value});`,
 		});
-		expect(message).toContain(`Its value is none that moves: ${value}`);
+		expect(message).toContain(
+			`Its value is not fixed in the source: ${value}`,
+		);
 	});
 
 	it("names a call outside the class, and a method that is not v4's", () => {
@@ -323,6 +328,7 @@ new Gateway().setTrustProxy(1);
 
 /** Where v5 once believed an address that v4 does not. */
 describe("what a review found over HTTP", () => {
+	const ENV = "Number(process.env.HOPS ?? 1)";
 	const HOPS = `import { provideSingleton } from "@expressots/core";
 @provideSingleton(Hops)
 export class Hops { constructor() { process.env.HOPS = "2"; } }
@@ -330,9 +336,66 @@ export class Hops { constructor() { process.env.HOPS = "2"; } }
 	it.each<[string, Hooks, Record<string, string>, string[]]>([
 		[
 			"a provider that sets the variable",
-			{ configure: "this.setTrustProxy(Number(process.env.HOPS ?? 1));" },
+			{ configure: `this.setTrustProxy(${ENV});` },
 			{ "src/hops.ts": HOPS },
-			['src/hops.ts:3 `process.env.HOPS = "2";`'],
+			[ENV],
+		],
+		[
+			"a provider that calls config()",
+			{ configure: `this.setTrustProxy(${ENV});` },
+			{
+				"src/hops.ts": HOPS.replace(
+					'process.env.HOPS = "2"',
+					"config({ override: true })",
+				).replace(
+					"\n",
+					`\nimport { config } from "@expressots/shared";\n`,
+				),
+			},
+			[ENV],
+		],
+		[
+			"configDotenv() at the top of app.ts",
+			{
+				before: `import { configDotenv } from "@expressots/shared";
+configDotenv({ override: true });`,
+				configure: `this.setTrustProxy(${ENV});`,
+			},
+			{},
+			[ENV],
+		],
+		[
+			"a provider that sets it through globalThis",
+			{ configure: `this.setTrustProxy(${ENV});` },
+			{
+				"src/hops.ts": HOPS.replace(
+					"process.env",
+					"(globalThis as any).process.env",
+				),
+			},
+			[ENV],
+		],
+		[
+			"a process that is imported",
+			{
+				before: `import { process } from "./process";`,
+				configure: `this.setTrustProxy(${ENV});`,
+			},
+			{
+				"src/process.ts": `export const process = { env: { HOPS: "1" } };\n`,
+			},
+			[ENV],
+		],
+		[
+			"a process that is a parameter",
+			{ configure: `this.setTrustProxy(${ENV});` },
+			{
+				"src/hops.ts": `import * as node from "node:process";
+const set = (process: { env: Record<string, string | undefined> }): void => { process.env.HOPS = "2"; };
+export const hops = (): void => set(node);
+`,
+			},
+			[ENV],
 		],
 		[
 			"a provider that sets a property",
@@ -347,7 +410,7 @@ export class Hops { constructor() { process.env.HOPS = "2"; } }
 					"cfg.hops = 2",
 				).replace("\n", `\nimport { cfg } from "./cfg";\n`),
 			},
-			["Its value is none that moves: cfg.hops"],
+			["Its value is not fixed in the source: cfg.hops"],
 		],
 		[
 			"a list that grows after the call",
@@ -357,7 +420,7 @@ const open = (): void => void PROXIES.push("203.0.113.0/24");`,
 				configure: "this.setTrustProxy(PROXIES); open();",
 			},
 			{},
-			["Its value is none that moves: PROXIES"],
+			["Its value is not fixed in the source: PROXIES"],
 		],
 		[
 			"an async globalConfiguration() that ends last",
@@ -379,7 +442,7 @@ const open = (): void => void PROXIES.push("203.0.113.0/24");`,
 				"src/config.ts":
 					"export const HOPS = process.env.CDN ? 2 : 1;\n",
 			},
-			["Its value is none that moves: HOPS", "before .env is loaded"],
+			["Its value is not fixed in the source: HOPS"],
 		],
 		[
 			"a helper that may return first",
@@ -420,93 +483,6 @@ const open = (): void => void PROXIES.push("203.0.113.0/24");`,
 		);
 		expect(message).toContain("`this.setTrustProxy(false);`");
 		expect(message).toContain("does not wait for an async");
-	});
-});
-
-describe("a value of process.env", () => {
-	const HOPS = {
-		configure: "this.setTrustProxy(Number(process.env.HOPS ?? 1));",
-	};
-	const moved = "trustProxy: Number(process.env.HOPS ?? 1)";
-
-	it.each([
-		`process.env.HOPS = "2";`,
-		`process.env["HOPS"] ??= "2";`,
-		`(process.env as Record<string, string>).HOPS = "2";`,
-		`globalThis.process.env.HOPS = "2";`,
-		`[process.env.HOPS] = ["2"];`,
-		`({ hops: process.env.HOPS } = { hops: "2" });`,
-		`for (process.env.HOPS of ["2"]);`,
-		`delete process.env.HOPS;`,
-		`Object.assign(process.env, { HOPS: "2" });`,
-		`export const env = process.env;`,
-		`const { env } = process; env.HOPS = "2";`,
-		`const { ...env } = process.env; void env;`,
-		`import { env } from "node:process"; env.HOPS = "2";`,
-		`import node from "node:process"; node.env.HOPS = "2";`,
-		`process.loadEnvFile();`,
-		`import { loadEnvSync } from "@expressots/core"; export const load = () => loadEnvSync({ force: true });`,
-		`import { loadEnvSync as load } from "@expressots/core"; load();`,
-	])("blocks where a file has: %s", (code) => {
-		const { message } = proxies(HOPS, {
-			"src/late.ts": `${code}\nexport {};\n`,
-		});
-		expect(message).toContain("Its value reads process.env");
-		expect(message).toContain("src/late.ts:1");
-	});
-
-	it("moves where files only read it", () => {
-		expect(
-			main(HOPS, {
-				"src/late.ts": `import process from "node:process";
-const { PORT } = process.env;
-export const all = { ...process.env, PORT, on: typeof process, port: process.env.PORT };
-export const isSet = process.env.A === "1" || !process.env["B"];
-process.on("exit", () => {});
-class Queue { process(_: () => void): void {} }
-new Queue().process(() => {});
-type Env = typeof process.env;
-export type { Env };
-`,
-			}).replace(/\s+/g, " "),
-		).toContain(moved);
-	});
-
-	it("does not mind who writes to it with a value written out", () => {
-		expect(
-			main(
-				{ configure: "this.setTrustProxy(1);" },
-				{ "src/late.ts": `process.env.HOPS = "2";\nexport {};\n` },
-			),
-		).toContain("trustProxy: 1 ");
-	});
-
-	const MAIN = `import { App } from "./app";
-import { bootstrap, loadEnvSync } from "@expressots/core";
-`;
-	it.each<[string, boolean, Record<string, string>]>([
-		[
-			"after bootstrap()",
-			false,
-			{ "src/main.ts": `${MAIN}void bootstrap(App);\nloadEnvSync();\n` },
-		],
-		[
-			"before it",
-			true,
-			{ "src/main.ts": `${MAIN}loadEnvSync();\nvoid bootstrap(App);\n` },
-		],
-		[
-			"by a file main.ts imports first",
-			true,
-			{
-				"src/env.ts": `import { loadEnvSync } from "@expressots/core";\nloadEnvSync();\n`,
-				"src/main.ts": `import "./env";\n\n${MAIN.replace(", loadEnvSync", "")}void bootstrap(App);\n`,
-			},
-		],
-	])("with .env loaded %s", (_, isMoved, files) => {
-		if (isMoved)
-			expect(main(HOPS, files).replace(/\s+/g, " ")).toContain(moved);
-		else expect(proxies(HOPS, files).message).toContain("src/main.ts:4");
 	});
 });
 

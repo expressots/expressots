@@ -2,12 +2,11 @@
  * Which proxies v4 believes: `this.setTrustProxy(1)` becomes `trustProxy: 1`
  * in the options of `serve()`. A wrong value lets clients choose their own
  * address, so only what is certain without following the program moves: one
- * plain statement, with a value that reads the same in `main.ts`. All else is
- * one finding.
+ * plain statement, with a value that is fixed in the source. All else, such as
+ * a value of `process.env`, is one finding.
  */
 
 import type TS from "typescript";
-import type { Start } from "./app-rules";
 import { type Report, short } from "./class-rules";
 import type { Class } from "./classes";
 import { LoadOrder } from "./load-order";
@@ -29,7 +28,6 @@ export class TrustProxy {
 	private readonly express: Array<TS.Node> = [];
 	/** The `const` of a hook that holds the value. */
 	private held?: TS.Node;
-	private readsEnv = false;
 
 	constructor(
 		private readonly p: Project,
@@ -64,7 +62,7 @@ export class TrustProxy {
 	}
 
 	/** The value for `serve()`, as text. What does not move is reported. */
-	read(start: Start | undefined, entry: string, report: Report) {
+	read(entry: string, report: Report) {
 		const { p, app, uses, express } = this;
 		const own = express.filter(
 			(one) => one.getSourceFile() === app.getSourceFile(),
@@ -82,7 +80,7 @@ export class TrustProxy {
 		}
 		const isOne = uses.length === 1 && express.length === 0;
 		const value = isOne ? this.text(this.call()?.arguments[0]) : undefined;
-		const doubts = isOne ? this.doubts(value, start) : [];
+		const doubts = isOne ? this.doubts(value) : [];
 		if (value && doubts.length === 0) return value;
 		const all = [...uses, ...express];
 		const around = all.map((one) => this.around(one));
@@ -109,9 +107,9 @@ export class TrustProxy {
 				.join(" "),
 			[
 				`Do this first, before the other steps. Leave one setTrustProxy in the whole project: the plain statement this.setTrustProxy(<value>), the first of globalConfiguration() or configureServices() of ${p.name(app)}.`,
-				"<value> has to be right in every case: what v4 ends up with, and false where it ran no call.",
-				"Write it as a number, false, a list of strings in place, a const that is such a number or false, or an expression of process.env.X, literals, Number(), parseInt(), ??, ||, === and ? :.",
-				"With process.env, no file may write to it or hand it on, and one loadEnvSync() loads .env: in the entry point before bootstrap(), or in a file it imports first.",
+				'<value> has to be what v4 ends up with: where it ran no call, that is Express\'s own "trust proxy" if the application sets it, and else false.',
+				"Write it as a number, false, a list of strings in place, or a const that is such a number or false.",
+				"If it depends on process.env, write the value that is right in production, and false when in doubt. Once no module is left on v4, write the expression into trustProxy of serve() by hand, and make sure that the variable is set before serve() runs.",
 				express.length > 0 &&
 					`${EXPRESS} Where a setTrustProxy() runs, Express's setting does not count.`,
 				uses.some((one) => !isWithin(one, app)) &&
@@ -153,10 +151,7 @@ export class TrustProxy {
 	}
 
 	/** Why the one use there is does not move. */
-	private doubts(
-		value: string | undefined,
-		start: Start | undefined,
-	): Array<string> {
+	private doubts(value: string | undefined): Array<string> {
 		const call = this.call();
 		if (!call)
 			return [
@@ -166,16 +161,11 @@ export class TrustProxy {
 		const before = statements
 			.slice(0, statements.indexOf(call.parent as TS.Statement))
 			.filter((one) => !this.isHarmless(one));
-		const env = this.readsEnv ? this.environment(start) : [];
-		const list = (nodes: ReadonlyArray<TS.Node>): string =>
-			nodes.map((one) => this.shown(one)).join(", ");
 		return [
 			before.length > 0 &&
-				`What stands before it may keep it from running: ${list(before)}.`,
+				`What stands before it may keep it from running: ${before.map((one) => this.shown(one)).join(", ")}.`,
 			!value &&
-				`Its value is none that moves: ${short(call.arguments[0].getText())} What a file reads from process.env as it loads, v4 may read before .env is loaded.`,
-			env.length > 0 &&
-				`Its value reads process.env, which v5 may find changed by then: ${list(env)}.`,
+				`Its value is not fixed in the source: ${short(call.arguments[0].getText())}.`,
 		].flatMap((one) => one || []);
 	}
 
@@ -219,14 +209,18 @@ export class TrustProxy {
 		return isSafe;
 	}
 
-	/** The value as `main.ts` can say it, if it is one of the few that are certain. */
+	/** The value as `main.ts` can say it, if it is fixed in the source. */
 	text(node: TS.Expression | undefined): string | undefined {
 		if (!node) return undefined;
-		const holder = this.holder(node);
-		return holder ? this.literal(holder.initializer!) : this.written(node);
+		const { ts } = this.p;
+		if (ts.isArrayLiteralExpression(node))
+			return node.elements.every(ts.isStringLiteral)
+				? `[${node.elements.map((one) => one.getText()).join(", ")}]`
+				: undefined;
+		return this.literal(this.holder(node)?.initializer ?? node);
 	}
 
-	/** The `const` a name stands for, if it is set to a number, `false` or a string. */
+	/** The `const` a name stands for, if it is set to a number or `false`. */
 	private holder(node: TS.Expression): TS.VariableDeclaration | undefined {
 		const { p } = this;
 		const { ts } = p;
@@ -243,170 +237,9 @@ export class TrustProxy {
 	private literal(node: TS.Expression): string | undefined {
 		const { ts } = this.p;
 		return ts.isNumericLiteral(node) ||
-			ts.isStringLiteral(node) ||
 			node.kind === ts.SyntaxKind.FalseKeyword
 			? node.getText()
 			: undefined;
-	}
-
-	private written(node: TS.Expression): string | undefined {
-		const { p } = this;
-		const { ts } = p;
-		const { SyntaxKind } = ts;
-		/** All of them, or nothing. */
-		const all = (
-			nodes: ReadonlyArray<TS.Expression>,
-			join: (texts: Array<string>) => string,
-		): string | undefined => {
-			const texts = nodes.flatMap((one) => this.written(one) ?? []);
-			return texts.length === nodes.length ? join(texts) : undefined;
-		};
-		if (ts.isParenthesizedExpression(node))
-			return all([node.expression], ([one]) => `(${one})`);
-		if (ts.isNonNullExpression(node))
-			return all([node.expression], ([one]) => `${one}!`);
-		if (ts.isArrayLiteralExpression(node))
-			return node.elements.every(ts.isStringLiteral)
-				? all(node.elements, (texts) => `[${texts.join(", ")}]`)
-				: undefined;
-		if (ts.isConditionalExpression(node))
-			return all(
-				[node.condition, node.whenTrue, node.whenFalse],
-				([test, one, other]) => `${test} ? ${one} : ${other}`,
-			);
-		if (ts.isBinaryExpression(node))
-			return [
-				SyntaxKind.QuestionQuestionToken,
-				SyntaxKind.BarBarToken,
-				SyntaxKind.EqualsEqualsEqualsToken,
-			].includes(node.operatorToken.kind)
-				? all([node.left, node.right], (texts) =>
-						texts.join(` ${node.operatorToken.getText()} `),
-					)
-				: undefined;
-		if (ts.isCallExpression(node))
-			return /^(Number|parseInt)$/.test(node.expression.getText()) &&
-				p.isBuiltin(node.expression) &&
-				!ts.isOptionalChain(node)
-				? all(
-						node.arguments,
-						(texts) =>
-							`${node.expression.getText()}(${texts.join(", ")})`,
-					)
-				: undefined;
-		if (/^process\.env(\.\w+|\["\w+"\])$/.test(node.getText())) {
-			this.readsEnv = true;
-			return node.getText();
-		}
-		return this.literal(node);
-	}
-
-	/**
-	 * What may give a variable another value for `serve()` than for v4's hook:
-	 * code that writes to `process.env` or hands it on, and `.env` loaded
-	 * other than before both.
-	 */
-	private environment(start: Start | undefined): Array<TS.Node> {
-		const { p } = this;
-		const { ts } = p;
-		const found: Array<TS.Node> = [];
-		const isLoadedFirst = (node: TS.Node): boolean =>
-			!start
-				? true // It has a finding of its own.
-				: start.env
-					? isWithin(node, start.env) &&
-						start.env.pos < start.call.pos
-					: // `import "./env"` of `main.ts` runs before the application in both.
-						start.file.statements.some(
-							(one) =>
-								ts.isImportDeclaration(one) &&
-								!one.importClause &&
-								p.checker
-									.getSymbolAtLocation(one.moduleSpecifier)
-									?.declarations?.includes(
-										node.getSourceFile(),
-									),
-						);
-		for (const file of this.files)
-			p.walk(file, (node) => {
-				const { parent } = node;
-				if (
-					ts.isTypeNode(node) &&
-					!ts.isExpressionWithTypeArguments(node)
-				)
-					return false;
-				if (ts.isStringLiteralLike(node)) {
-					// `import process from "node:process"` is the global one.
-					const isAlias =
-						/^(node:)?process$/.test(node.text) &&
-						!/^import (\* as )?process from/.test(parent.getText());
-					const isLoader = /^(@[\w-]+\/)?dotenv/.test(node.text);
-					if (isAlias || (isLoader && !isLoadedFirst(node)))
-						found.push(node);
-				} else if (!ts.isIdentifier(node)) return;
-				else if (/^loadEnv(Sync|File)?$/.test(node.text)) {
-					const isImport =
-						ts.isImportSpecifier(parent) && !parent.propertyName;
-					if (!isImport && !isLoadedFirst(node)) found.push(node);
-				} else if (node.text === "process" && !this.isRead(node))
-					found.push(node);
-				return;
-			});
-		return found;
-	}
-
-	/** Whether code only reads variables of `process.env`, or something else of `process`. */
-	private isRead(name: TS.Identifier): boolean {
-		const { p } = this;
-		const { ts } = p;
-		/** What uses a node, out of `(process.env as Settings)`. */
-		const user = (node: TS.Node): TS.Node => {
-			const { parent } = node;
-			return p.unwrap(parent as TS.Expression) === parent
-				? parent
-				: user(parent);
-		};
-		const isGlobal = /^(globalThis|global)\.process$/.test(
-			name.parent.getText(),
-		);
-		// `queue.process()`, or a name of the project's own.
-		if ((name.parent as TS.NamedDeclaration).name === name && !isGlobal)
-			return true;
-		const env = user(isGlobal ? name.parent : name);
-		if (!ts.isPropertyAccessExpression(env))
-			return ts.isTypeOfExpression(env);
-		if (env.name.text !== "env") return true;
-		const read = user(env);
-		if (ts.isVariableDeclaration(read))
-			return (
-				ts.isObjectBindingPattern(read.name) &&
-				!read.name.elements.some((one) => one.dotDotDotToken)
-			);
-		if (
-			!ts.isPropertyAccessExpression(read) &&
-			!(
-				ts.isElementAccessExpression(read) &&
-				p.unwrap(read.expression) === env
-			)
-		)
-			return ts.isSpreadAssignment(read);
-		// Not where it is set, also as in `[process.env.A] = list`.
-		for (let at: TS.Node = read; !ts.isStatement(at); at = at.parent) {
-			const { parent } = at;
-			if (ts.isFunctionLike(at)) break;
-			if (
-				ts.isDeleteExpression(parent) ||
-				/^(\+\+|--)|(\+\+|--)$/.test(parent.getText()) ||
-				(ts.isForOfStatement(parent) && parent.initializer === at) ||
-				(ts.isBinaryExpression(parent) &&
-					parent.left === at &&
-					parent.operatorToken.kind >=
-						ts.SyntaxKind.FirstAssignment &&
-					parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
-			)
-				return false;
-		}
-		return true;
 	}
 
 	/** The function a use is in. */

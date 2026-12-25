@@ -482,7 +482,6 @@ export class AppRules {
 		const { p, app } = this;
 		const { start } = this.reading;
 		const value = this.proxies.read(
-			start,
 			join(p.sourceRoot, `${p.entryPoint}.ts`),
 			this.report,
 		);

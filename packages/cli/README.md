@@ -460,15 +460,18 @@ What the code becomes:
   `createApp()`: v5 runs it before the guards.
 - `this.setTrustProxy(<value>)` moves to `trustProxy` of `serve()` if it is the only one in
   the project, a plain statement directly in `globalConfiguration()` or
-  `configureServices()`, and nothing before it can keep it from running. The value is a
-  number, `false`, a list of strings written in place, a `const` that is such a number or
-  `false`, or an expression of `process.env.X`, literals, `Number()`, `parseInt()`, `??`,
-  `||`, `===` and `? :`. With `process.env`, no file may write to it or hand it on.
-  Everything else is one `trust-proxy` finding, which comes first: it names every use.
-  Write one such statement in place of them all and run `upgrade` again. Which value is
-  right in every case is for you to say, `upgrade` suggests none: a wrong one would trust
-  a forged address. Express's own `app.set("trust proxy", …)` is named too, and not
-  converted: the two read some `X-Forwarded-For` headers differently.
+  `configureServices()`, and nothing before it can keep it from running. The value is fixed
+  in the source: a number, `false`, a list of strings written in place, or a `const` that
+  is such a number or `false`. Everything else is one `trust-proxy` finding, which comes
+  first and names every use. `upgrade` suggests no value: a wrong one would trust a forged
+  address.
+- A value that reads `process.env` does not move, since the variable may change between
+  v4's call and v5's start. Put the fixed value that is right in production into the call,
+  `false` when in doubt, and run `upgrade` again. Once no module is left on v4, write the
+  expression into `trustProxy` of `serve()` by hand, and make sure that the variable is set
+  before `serve()` runs.
+- Express's own `app.set("trust proxy", …)` is named too, and not converted: the two read
+  some `X-Forwarded-For` headers differently.
 - Guards keep v4's order on a route. `unknown-code` blocks where that order depends on
   a `priority` the code does not tell: the class or its base sets it in code, has a
   decorator on the field, or gives `this` to other code in its constructor.
