@@ -167,7 +167,7 @@ describe("several parameters in one segment", () => {
         .map((text, at) => (at < count ? `${text}:${"pqrs"[at]}` : text && `(${text}`))
         .join("")}`;
       const shortest = new RegExp(
-        `^${route.replace(/[.(]/g, "\\$&").replace(/:[pqrs]/g, "([^/]+?)")}/?$`,
+        `^${route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/:[pqrs]/g, "([^/]+?)")}/?$`,
         "i",
       );
       // A letter after ":p" is part of the name: this route is another one.
