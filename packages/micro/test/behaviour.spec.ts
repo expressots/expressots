@@ -34,6 +34,25 @@ describe("micro routing", () => {
     expect(await response.json()).toEqual({ id: "café" });
   });
 
+  it("answers an object as JSON, whatever its fields and prototype", async () => {
+    const values: Array<object> = [
+      { constructor: "x", then: 1 },
+      Object.assign(Object.create(null) as object, { a: 1 }),
+      { toJSON: () => ({ b: 2 }) },
+      new (class Point {
+        x = 3;
+      })(),
+    ];
+    for (const value of values) {
+      const response = await call(
+        micro().get("/", () => value),
+        "/",
+      );
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect(await response.text()).toBe(JSON.stringify(value));
+    }
+  });
+
   it("matches as Express does: any case, with or without a trailing slash", async () => {
     const app = micro().get("/Users", () => "ok");
     expect((await call(app, "/users")).status).toBe(200);
