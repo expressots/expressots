@@ -98,8 +98,15 @@ describe("compilePath()", () => {
     ["/:from-:to", "/1-2", { from: "1", to: "2" }],
     ["/a.b/:id", "/axb/1", undefined],
     ["/x/*rest", "/x/a/b", { rest: "a/b" }],
+    ["/:a/:b", "/1+2/caf%C3%A9%2F", { a: "1+2", b: "café/" }],
   ])("matches %s with %s", (path, pathname, params) => {
     expect(matchPath(compilePath(path), pathname)).toEqual(params);
+  });
+
+  it("refuses a value that is not valid percent-encoding, naming its parameter", () => {
+    expect(() => matchPath(compilePath("/:a/:b"), "/1/2%")).toThrow(
+      'The path parameter "b" is not valid percent-encoding.',
+    );
   });
 
   it("refuses a colon that starts no name", () => {

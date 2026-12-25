@@ -6,6 +6,7 @@
 
 import type { IncomingMessage } from "node:http";
 import { forward } from "./forward.js";
+import { headerOf } from "./raw-headers.js";
 
 const REAL = Symbol("real");
 const HREF = Symbol("href");
@@ -94,7 +95,7 @@ export function urlReader(): (req: IncomingMessage) => URL {
     // "//x" stays a path instead of becoming the host "x".
     if (target.charCodeAt(0) !== 47) return new URL(target);
     const scheme = (req.socket as { encrypted?: boolean }).encrypted === true ? "https" : "http";
-    const host = req.headers.host ?? "localhost";
+    const host = (headerOf(req, "host") as string | undefined) ?? "localhost";
     const href = `${scheme}://${host}${target}`;
     const hosts = known[scheme];
     if (target.length <= LONGEST && hosts.has(host) && !FOR_PARSER.test(target)) {

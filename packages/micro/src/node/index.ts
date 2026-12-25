@@ -37,6 +37,7 @@ import {
   type LightResponse,
 } from "./light.js";
 import { urlReader } from "./light-url.js";
+import { bodyWriter, type BodyWriter } from "./one-write.js";
 import { listenError } from "./port-in-use.js";
 import {
   checkShutdown,
@@ -256,6 +257,7 @@ export function toNodeHandler<TEnv = unknown>(
     addressOf: addressReader(options.trustProxy, "toNodeHandler", environment),
   };
   const readUrl = urlReader();
+  const endWith = bodyWriter();
   const answerTo = DIRECT.get(fetch) ?? fetch;
   return (req, res) => {
     let url: URL;
@@ -273,10 +275,12 @@ export function toNodeHandler<TEnv = unknown>(
     const write = (response: Response): Promise<void> | void => {
       const handover = request[HANDOVER];
       if (handover) {
-        return unlessAnswered(handover, () => writeLight(response, res, head)).catch(failed);
+        return unlessAnswered(handover, () => writeLight(response, res, head, endWith)).catch(
+          failed,
+        );
       }
       try {
-        return writeLight(response, res, head)?.catch(failed);
+        return writeLight(response, res, head, endWith)?.catch(failed);
       } catch (error) {
         return failed(error);
       }
@@ -298,19 +302,26 @@ export function toNodeHandler<TEnv = unknown>(
 }
 
 /** Write a response, straight from its parts while it is still a light one. */
-function writeLight(response: Response, res: ServerResponse, head: boolean): Promise<void> | void {
+function writeLight(
+  response: Response,
+  res: ServerResponse,
+  head: boolean,
+  endWith: BodyWriter,
+): Promise<void> | void {
   const parts = (response as unknown as LightResponse)[LIGHT_PARTS];
   if (!parts) return writeResponse(response, res, head);
   const [body, status, headers] = parts;
   // The body's own length, whatever middleware set. Without a body only a
   // HEAD or a 304 can name one, that of the answer it stands for.
-  if (body !== null) headers["content-length"] = String(Buffer.byteLength(body));
+  const length = body === null ? 0 : Buffer.byteLength(body);
+  if (body !== null) headers["content-length"] = String(length);
   else if (status === 204) delete headers["content-length"];
   else if (status !== 304 && !(head && "content-length" in headers)) {
     headers["content-length"] = "0";
   }
   res.writeHead(status, headers);
-  res.end(head ? undefined : (body ?? undefined));
+  if (body === null || head) res.end();
+  else endWith(res, body, length);
 }
 
 /**

@@ -332,7 +332,7 @@ export function populate(
       if (override) {
         envObject[key] = parsedValue;
         if (debug) {
-          log(`"${key}" was overwritten to "${parsedValue}"`, LogLevel.Debug);
+          log(`"${key}" was overwritten`, LogLevel.Debug);
         }
       } else if (debug) {
         log(`"${key}" was NOT overwritten (already exists)`, LogLevel.Debug);
@@ -341,7 +341,7 @@ export function populate(
       // Variable doesn't exist in process.env, so set it
       envObject[key] = parsedValue;
       if (debug) {
-        log(`"${key}" was set to "${parsedValue}"`, LogLevel.Debug);
+        log(`"${key}" was set`, LogLevel.Debug);
       }
     }
   }

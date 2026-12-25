@@ -99,8 +99,10 @@ export function matchPath(
   if (!match) return undefined;
   const params: Record<string, string> = {};
   compiled.keys.forEach((key, index) => {
+    const raw = match[index + 1];
     try {
-      params[key] = decodeURIComponent(match[index + 1]);
+      // Decoding costs more than the match, and most values need none.
+      params[key] = raw.includes("%") ? decodeURIComponent(raw) : raw;
     } catch {
       throw new HttpError(400, `The path parameter "${key}" is not valid percent-encoding.`);
     }
@@ -253,7 +255,8 @@ export class RouteIndex {
   candidates(method: string, pathname: string): Array<number> {
     let node = this.root;
     // Segment by segment, so that a long path ends at the first one no route has.
-    for (let start = 1; start;) {
+    // Below a node with no children nothing is looked up: a parameter's value.
+    for (let start = 1; start && node.children.size;) {
       const next = pathname.indexOf("/", start) + 1;
       const segment = pathname.slice(start, next ? next - 1 : undefined).toLowerCase();
       const child = segment && node.children.get(segment);

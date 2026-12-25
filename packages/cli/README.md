@@ -185,6 +185,19 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   the pipelines.
 - When a file is kept and one that belongs to it is new, such as a compose file and
   its Dockerfile, it says that they may not fit. It merges nothing.
+- The image of production has the folder that `outDir` names in `tsconfig.build.json`, or
+  in `tsconfig.json`. Folders and env files may have spaces and letters of any language
+  in their names. For a name that a Dockerfile cannot have, such as one with a quote, a
+  line break or a `$`, the command stops before it writes, and says which file has it
+  and what to change. An env file with such a name is left out, with a warning.
+- `.dockerignore` has no line for `.npmrc`: the settings in it are for the build too. So
+  the file is in the image of development and of the `dev` preset, and not in the one of
+  production. Name a token in it as a variable, such as `${NPM_TOKEN}`.
+- The Deployment for Kubernetes runs the app as the user of the generated image, by its
+  number 1001, without capabilities, and with the seccomp profile `RuntimeDefault`. The
+  image of `dev` runs as root, so there the user is left out. For a Dockerfile that is not
+  from the CLI there is a comment in place of the `securityContext`. `expressots migrate`
+  from Docker Compose to Kubernetes does the same for the app.
 - A project with local packages (`file:`) gets `docker:setup` in its `package.json`,
   and `docker:build` and `docker:run` when there is a `Dockerfile`. A script that
   exists with another command stays, unless `--force`.
