@@ -42,6 +42,26 @@ Missing required @injectable annotation in: InMemoryDBProvider.
 
 ---
 
+### F-4: Jest does not end after the tests (`Jest did not exit one second after...`)
+
+**Severity:** Medium (CI and scripts such as `npm test | tail` appear frozen)
+
+**Cause:** A provider opened something, such as a connection pool or a timer, and nothing closed it. By default, `cleanup()` of `createTestApp()` closes the HTTP server only.
+
+**Fix:** Since 4.6.1, pass `shutdown: true` and call `cleanup()` in `afterAll`. It then stops the application as a signal does, and the providers' `shutdown()` and `serverShutdown()` run too:
+
+```typescript
+beforeAll(async () => {
+  testApp = await createTestApp(App, { autoCleanup: false, shutdown: true });
+});
+
+afterAll(() => testApp.cleanup());
+```
+
+If Jest still does not end, `npx jest --detectOpenHandles` helps to find what is open: close it in the `shutdown()` of the provider that opened it. Do not set `forceExit: true`, which hides it. No v4 example needs it.
+
+---
+
 ## Documentation drift
 
 ### D-1: `@principal()` is exported from `@expressots/adapter-express`, not `@expressots/core`
@@ -70,19 +90,11 @@ Missing required @injectable annotation in: InMemoryDBProvider.
 
 ## Example gaps (not framework bugs)
 
-| Item | Notes |
-| --- | --- |
-| Postgres / Redis examples | Tests use in-memory fallbacks when services are unavailable; integration tests skip with `SKIP_DB=1` or `SKIP_DB=true` |
-
-### F-4: Jest hangs after tests (`Jest did not exit one second after...`)
-
-**Severity:** Medium (CI/local scripts using `npm test | tail` appear frozen)
-
-**Cause:** `createTestApp` leaves HTTP server or provider handles open; Jest waits indefinitely.
-
-**Workaround:** `forceExit: true` in `jest.config.ts` (applied to all v4 examples). Prefer proper `testApp.cleanup()` in `afterAll` long term.
-| Prisma example | Requires `npx prisma generate` after install |
-| Middleware preset warnings | `helmet`, `cors`, `compression`, `express-rate-limit` not installed by default (expected; preset warns) |
+| Item                       | Notes                                                                                                                  |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Postgres / Redis examples  | Tests use in-memory fallbacks when services are unavailable; integration tests skip with `SKIP_DB=1` or `SKIP_DB=true` |
+| Prisma example             | Requires `npx prisma generate` after install                                                                           |
+| Middleware preset warnings | `helmet`, `cors`, `compression`, `express-rate-limit` not installed by default (expected; preset warns)                |
 
 ## Preview stability assessment
 

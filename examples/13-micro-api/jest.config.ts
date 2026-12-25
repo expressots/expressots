@@ -5,7 +5,6 @@ const config: Config = {
     testEnvironment: "node",
     rootDir: ".",
     testMatch: ["<rootDir>/test/**/*.spec.ts"],
-    forceExit: true,
 };
 
 export default config;

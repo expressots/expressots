@@ -91,7 +91,11 @@ function build(name, entry) {
     gzipBytes: buffers.reduce((total, buffer) => total + gzipSync(buffer).byteLength, 0),
     // The class declaration, not the bare name: error messages and comments
     // may legitimately mention AppExpress without the DI stack being bundled.
-    includesAppExpress: buffers.some((buffer) => /\bclass AppExpress\b/.test(buffer.toString("utf8"))),
+    // esbuild may rename it (`class _AppExpress`, `AppExpress2`) or, minified,
+    // drop the name, and then still records it: `__name(this, "AppExpress")`.
+    includesAppExpress: buffers.some((buffer) =>
+      /\bclass _*AppExpress\d*\b|\bthis,\s*"AppExpress"\)/.test(buffer.toString("utf8")),
+    ),
   };
 }
 
