@@ -44,8 +44,9 @@ export class PostgresProvider implements IBootstrap, IShutdown {
     }
 
     async shutdown(): Promise<void> {
-        // There is no pool if bootstrap() failed before it made one.
-        await this.pool?.end();
+        // No pool if bootstrap() failed before it made one; pg refuses a second end().
+        if (!this.pool || this.pool.ending) return;
+        await this.pool.end();
         this.logger.info("Postgres pool closed", "PostgresProvider");
     }
 
