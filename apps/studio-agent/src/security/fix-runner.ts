@@ -12,13 +12,16 @@
  *   - Only commands matching a small allow-list of fix kinds run. The
  *     command string from the WS message is never forwarded to the
  *     shell verbatim; the runner re-builds the argv from a vetted
- *     `kind` enum + optional `pkg@version` tuple.
+ *     `kind` enum + optional `pkg@version` tuple. Name and version have
+ *     to be what npm allows (`package-spec.ts`), on every system: on
+ *     Windows the argv goes through a shell.
  *   - 10 min hard timeout. `npm install` over a slow network can easily
  *     take a few minutes; anything beyond that is a hung process.
  *   - 4 MB stdout / 256 KB stderr caps so a runaway can't OOM the agent.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { refusedPackageSpec } from "./package-spec.js";
 
 /** Lifecycle states surfaced to the UI for the "fix in progress" banner. */
 export type FixState = "running" | "success" | "error";
@@ -75,9 +78,8 @@ export function buildFixArgs(
 ): { cmd: string; args: string[]; pretty: string } | null {
   switch (input.kind) {
     case "install": {
-      if (!input.package || !input.version) return null;
-      // Keep the *exact* spec the resolver emitted — quoting is not
-      // needed for spawn() because we bypass the shell.
+      // What passes needs no quoting, in a shell or without one.
+      if (refusedPackageSpec(input.package, input.version)) return null;
       const spec = `${input.package}@${input.version}`;
       return {
         cmd: "npm",
@@ -117,7 +119,9 @@ export function runFix(
         durationMs: 0,
         stdoutTail: "",
         stderrTail:
-          "Invalid fix command (missing package/version for install).",
+          (input.kind === "install" &&
+            refusedPackageSpec(input.package, input.version)) ||
+          "Unknown kind of fix command.",
       });
       return;
     }
