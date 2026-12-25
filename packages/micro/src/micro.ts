@@ -605,7 +605,7 @@ export function micro<TEnv = unknown>(
     const hooks = adapterHooks(request);
     const url = hooks ? hooks[PARSED_URL] : new URL(request.url);
     const pathname = url.pathname;
-    const method = request.method.toUpperCase();
+    const method = request.method;
     let body: Promise<unknown> | undefined;
     const ctx: Context = new Context(
       request,

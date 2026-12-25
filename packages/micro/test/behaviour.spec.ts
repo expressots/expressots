@@ -40,6 +40,21 @@ describe("micro routing", () => {
     expect((await call(app, "/USERS/")).status).toBe(200);
   });
 
+  it("takes the method as it is sent: letter case is part of its name", async () => {
+    const app = micro().patch("/orders", () => "ok");
+    // Not through call(): a Node server refuses such a method before the application.
+    const send = (method: string) =>
+      app.handler({
+        url: "https://example.test/orders",
+        method,
+        headers: new Headers(),
+        body: null,
+      } as Request);
+    expect((await send("PATCH")).status).toBe(200);
+    expect((await send("patch")).status).toBe(404);
+    expect((await send("Patch")).status).toBe(404);
+  });
+
   it("puts the global prefix before every route", async () => {
     const app = micro({ globalPrefix: "/api/" }).get("/health", () => ({ ok: true }));
     expect((await call(app, "/api/health")).status).toBe(200);
