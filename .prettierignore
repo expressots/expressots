@@ -12,3 +12,6 @@ coverage/
 
 # Vendored / fetched content
 node_modules/
+
+# Pipelines with {{placeholders}}: no YAML until the CLI has filled them in.
+templates/cli-templates/cicd/**/*.yml

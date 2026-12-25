@@ -12,6 +12,7 @@ import {
 	type RequiredVariables,
 } from "../analyzers/required-variables";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
+import { isPlainPath } from "../../utils/project-values";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 type GeneratorOptions = {
@@ -185,6 +186,12 @@ function envFilesOf(
 	];
 }
 
+/** A path in YAML, with quotes where it may be read as something else. */
+const yamlPath = (file: string, rest = ""): string =>
+	isPlainPath(file) && /^(\.\/)?\.?[a-z]/i.test(file)
+		? file + rest
+		: JSON.stringify(file + rest);
+
 /** The variables that have a value in one of these env files. */
 function variablesIn(files: Array<string>): Set<string> {
 	return new Set(
@@ -275,7 +282,7 @@ function generateAppService(
       - "${port}:${port}"${isDev ? `\n      - "127.0.0.1:9229:9229"  # Debug port` : ""}`;
 
 	if (envFiles.length > 0) {
-		service += `\n    env_file:${envFiles.map((file) => `\n      - ${file}`).join("")}`;
+		service += `\n    env_file:${envFiles.map((file) => `\n      - ${yamlPath(file)}`).join("")}`;
 	}
 
 	// These win over the ones of env_file. In development, one that is not set
@@ -296,7 +303,7 @@ function generateAppService(
       - ./src:/app/src`;
 		// Mount env file for hot reload if using env files
 		if (envFiles.length > 0) {
-			service += `\n      - ./${envFiles[0]}:/app/${envFiles[0]}:ro`;
+			service += `\n      - ${yamlPath(`./${envFiles[0]}`, `:/app/${envFiles[0]}:ro`)}`;
 		}
 	}
 

@@ -15,7 +15,14 @@ import {
 	findHealthCheck,
 	healthCheckInstruction,
 } from "../analyzers/health-check";
-import { detectEntryPoint } from "../analyzers/entry-point";
+import { detectBuild, type Build } from "../analyzers/entry-point";
+import {
+	copyInstruction,
+	imageNameOf,
+	PATH_RULE,
+	unusable,
+	writablePath,
+} from "../../utils/project-values";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 type GeneratorOptions = {
@@ -43,7 +50,6 @@ export async function generateDockerfiles(
 	analysis?: ProjectAnalysis,
 ): Promise<Array<WrittenFile>> {
 	const preset = getPresetConfig(options.preset);
-	const entryPoint = detectEntryPoint();
 
 	printSection(
 		`📝 Generating Dockerfile${options.environment !== "all" ? `.${options.environment}` : "s"}`,
@@ -61,6 +67,27 @@ export async function generateDockerfiles(
 			? ["development", "production"]
 			: [options.environment];
 	const { force } = options;
+	// Before the first file, so that an error leaves none behind.
+	// A Dockerfile that is kept needs nothing of it.
+	const build = environments.some(
+		(env) =>
+			isProductionLikeEnv(env) &&
+			(force || !fs.existsSync(dockerfileOf(env))),
+	)
+		? detectBuild()
+		: undefined;
+	if (build?.outDir === "." && preset.multiStage !== false) {
+		throw new Error(
+			`${unusable(".", build.place)} It is the project's own folder, and the image gets the build alone: name a folder for it, such as "dist".`,
+		);
+	}
+	const { unusableEnvFiles = [], mainFile } = analysis?.bootstrapConfig ?? {};
+	for (const file of unusableEnvFiles) {
+		printWarning(
+			`${unusable(file, `an env file in ${mainFile}`)} It is left out, so the application does not find it in the container. ${PATH_RULE}`,
+			"containerize",
+		);
+	}
 	const files: Array<WrittenFile> = [];
 
 	for (const env of environments) {
@@ -72,7 +99,7 @@ export async function generateDockerfiles(
 						env,
 						preset,
 						analysis,
-						entryPoint,
+						isProductionLikeEnv(env) ? build : undefined,
 					),
 				{ force, uses: [".dockerignore", "docker-setup.js"] },
 			),
@@ -123,13 +150,13 @@ function generateDockerfileContent(
 	environment: string,
 	preset: PresetConfig,
 	analysis: ProjectAnalysis | undefined,
-	entryPoint: string,
+	build: Build | undefined,
 ): string {
 	const nodeVersion = nodeVersionFor(preset, environment, analysis);
 	const packageManager = analysis?.packageManager || "npm";
 	const port = analysis?.port || 3000;
 
-	if (!isProductionLikeEnv(environment)) {
+	if (!build) {
 		return generateDevelopmentDockerfile(
 			nodeVersion,
 			packageManager,
@@ -145,7 +172,7 @@ function generateDockerfileContent(
 		port,
 		preset,
 		analysis,
-		entryPoint,
+		build,
 		environment,
 	);
 }
@@ -287,7 +314,7 @@ function generateEnvFileCopies(
 	// Only copy files that exist
 	if (bootstrapConfig.existingEnvFiles.includes(envFile)) {
 		copies.push(`\n# Copy environment file for ${environment}`);
-		copies.push(`COPY ${envFile} ./${envFile}`);
+		copies.push(copyInstruction(envFile, `./${envFile}`));
 	}
 
 	// Also copy .env if it exists (base configuration)
@@ -307,7 +334,7 @@ function generateProductionDockerfile(
 	port: number,
 	preset: PresetConfig,
 	analysis: ProjectAnalysis | undefined,
-	entryPoint: string,
+	build: Build,
 	environment: string = "production",
 ): string {
 	const runtimeImage = resolveBaseImage(preset, nodeVersion);
@@ -327,7 +354,7 @@ function generateProductionDockerfile(
 			port,
 			preset,
 			analysis,
-			entryPoint,
+			build,
 			environment,
 		);
 	}
@@ -465,7 +492,7 @@ ${getNonRootUserSetup(isAlpine)}
 WORKDIR /app
 
 # Copy necessary files${preset.locked ? ". They belong to root, so the app cannot change them" : ""}
-COPY --from=builder ${owner}/app/dist ./dist
+${copyInstruction(`/app/${build.outDir}`, `./${build.outDir}`, `--from=builder ${owner}`)}
 COPY --from=${installsPerPlatform ? "dependencies" : "builder"} ${owner}/app/node_modules ./node_modules
 COPY --from=builder ${owner}/app/package*.json ./
 ${
@@ -515,7 +542,7 @@ ${healthCheckInstruction(analysis?.healthCheck ?? findHealthCheck(), port)}`
 }
 
 # Start application
-CMD ["node", "${entryPoint}"]
+CMD ["node", ${JSON.stringify(build.entryPoint)}]
 `;
 }
 
@@ -557,7 +584,7 @@ function generateSingleStageDockerfile(
 	port: number,
 	preset: PresetConfig,
 	analysis: ProjectAnalysis | undefined,
-	entryPoint: string,
+	{ entryPoint }: Build,
 	environment: string = "production",
 ): string {
 	const hasLocalDeps = analysis?.hasLocalDependencies ?? false;
@@ -639,7 +666,7 @@ ENV NODE_ENV=${environment}
 ENV PORT=${port}
 
 # Start application
-CMD ["node", "${entryPoint}"]
+CMD ["node", ${JSON.stringify(entryPoint)}]
 `;
 }
 
@@ -826,7 +853,14 @@ function getWorkspaceManifestCopyLines(analysis?: ProjectAnalysis): string[] {
 	if (!analysis?.workspacePackagePaths?.length) return [];
 	return analysis.workspacePackagePaths.map((dir) => {
 		const normalized = dir.replace(/^\.\//, "").replace(/\/+$/, "");
-		return `COPY ${normalized}/package.json ./${normalized}/`;
+		writablePath(
+			normalized,
+			`a folder of ${analysis.hasPnpmWorkspace ? "packages in pnpm-workspace.yaml" : "workspaces in package.json"}`,
+		);
+		return copyInstruction(
+			`${normalized}/package.json`,
+			`./${normalized}/`,
+		);
 	});
 }
 
@@ -1003,6 +1037,9 @@ ${envFileSection}
 # OS
 .DS_Store
 Thumbs.db
+
+# What Studio records on this machine
+.studio/
 
 # Testing
 coverage/
@@ -1218,9 +1255,7 @@ export function addDockerScripts(
 	};
 	// These are for the production image.
 	if (fs.existsSync(path.join(process.cwd(), "Dockerfile"))) {
-		const imageName =
-			packageJson.name?.replace(/[^a-z0-9-]/gi, "-").toLowerCase() ||
-			"expressots-app";
+		const imageName = imageNameOf(packageJson.name ?? "", "expressots-app");
 		const setup = getRunScriptShellInvocation(
 			packageManager,
 			"docker:setup",

@@ -3,6 +3,7 @@ import path from "path";
 import chalk from "chalk";
 import inquirer from "inquirer";
 import type { CIPlatform, CIStrategy } from "./cli";
+import { imageNameOf } from "../utils/project-values";
 import { DEFAULT_NODE } from "../containerize/analyzers/node-version";
 import {
 	analyzeProject,
@@ -387,7 +388,7 @@ async function generatePlatformConfig(
 	const outputDir = options.outputDir || "";
 
 	const generatorOptions = {
-		projectName: path.basename(process.cwd()),
+		projectName: imageNameOf(path.basename(process.cwd()), "app"),
 		nodeVersion:
 			options.nodeVersion || analysis?.nodeVersion || DEFAULT_NODE,
 		packageManager: analysis?.packageManager || "npm",
