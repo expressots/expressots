@@ -689,7 +689,10 @@ export class StudioAgent {
    * Tears down the WebSocket server (with a hard timeout so host shutdown
    * never hangs), stops the tracer, closes the recorder database, restores
    * the original console methods, and stops the security and coverage
-   * engines along with their watchers and timers. Safe to call multiple
+   * engines along with their watchers and timers. The commands they run
+   * (git, `npm audit`, a coverage run) are ended, without waiting for them;
+   * an "Apply fix" finishes alone, as npm cut short can leave the project
+   * half installed. Safe to call multiple
    * times; only the first call performs the teardown.
    *
    * @returns Resolves once teardown has completed (or timed out).
@@ -706,7 +709,14 @@ export class StudioAgent {
   private async release(): Promise<void> {
     this.released = true;
 
-    // First, so that no scan starts while the rest shuts down.
+    // First, so that the commands they run get the rest of the shutdown to
+    // end, and nothing new starts in it.
+    this.securityEngine?.stop();
+    this.securityEngine = null;
+    this.coverageEngine?.stop();
+    this.coverageEngine = null;
+
+    // Early too, so that no scan starts while the rest shuts down.
     if (this.rescanTimer) {
       clearTimeout(this.rescanTimer);
       this.rescanTimer = null;
@@ -737,15 +747,6 @@ export class StudioAgent {
     // Restore original console.* so the host process logs untouched.
     this.logCapture.uninstall();
 
-    if (this.securityEngine) {
-      this.securityEngine.stop();
-      this.securityEngine = null;
-    }
-
-    if (this.coverageEngine) {
-      this.coverageEngine.stop();
-      this.coverageEngine = null;
-    }
     if (this.coverageRescanTimer) {
       clearTimeout(this.coverageRescanTimer);
       this.coverageRescanTimer = null;
@@ -1795,10 +1796,13 @@ export class StudioAgent {
       // report once it re-parses the artifact.
       on("run_coverage", async ({ runner }) => {
         if (!this.coverageEngine) return;
-        const result = await this.coverageEngine.runCoverage(
+        const engine = this.coverageEngine;
+        const result = await engine.runCoverage(
           typeof runner === "string" ? runner : undefined,
           (msg) => this.broadcast("coverage_run_progress", msg),
         );
+        // Stopped meanwhile, and perhaps started again.
+        if (this.coverageEngine !== engine) return;
         this.broadcast("coverage_run_result", result);
       });
 
@@ -1816,7 +1820,8 @@ export class StudioAgent {
             '"targetKind" has to be "finding" or "fix-group".',
           );
         }
-        const result = await this.securityEngine.applyFix(
+        const engine = this.securityEngine;
+        const result = await engine.applyFix(
           {
             targetKind,
             targetId: textField(params, "targetId"),
@@ -1826,6 +1831,7 @@ export class StudioAgent {
             this.broadcast("fix_progress", msg);
           },
         );
+        if (this.securityEngine !== engine) return;
         this.broadcast("fix_result", result);
       });
 

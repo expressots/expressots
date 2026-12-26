@@ -36,7 +36,7 @@ import {
   type Identity,
   type Principal,
 } from "./auth.js";
-import { Container, scopeOf } from "./container.js";
+import { Container } from "./container.js";
 import { EventEmitter } from "./events.js";
 import type { Interceptor, InterceptorInput } from "./interceptors.js";
 import type { JsonSchema, SchemaConverter } from "./json-schema.js";
@@ -449,7 +449,6 @@ export function createApp<Env = unknown>(
   const { process } = globalThis as {
     process?: { env?: Record<string, string | undefined> };
   };
-  const production = environmentOf(environment) === "production";
 
   // Providers by token, each listed once, with the module that lists it.
   const providers = new Map<
@@ -481,7 +480,7 @@ export function createApp<Env = unknown>(
       // is settled below, once what it injects is known.
       list(
         inferredScope.has(entry)
-          ? { ...entry.provider, scope: "request" }
+          ? ({ ...entry.provider, scope: "request" } as ProviderRecord)
           : entry.provider,
         record.name,
       );
@@ -555,14 +554,17 @@ export function createApp<Env = unknown>(
   // The emitter every application has, and the data-style listeners' dependencies.
   const emitter = new EventEmitter(environment);
   if (!providers.has(EventEmitter))
-    list({ token: EventEmitter, useValue: emitter }, "createApp");
+    list(
+      { token: EventEmitter, useValue: emitter, scope: "application" },
+      "createApp",
+    );
   const dataListeners = modules.flatMap(({ listeners = [] }) => listeners);
   for (const { deps } of dataListeners) if (deps) list(deps, "listeners");
 
   // Wire everything now, so a mistake stops the start. Constructors only
   // wire (rule 3), which is what makes this safe to do without I/O.
   for (const { record } of providers.values()) {
-    if (scopeOf(record) === "application") container.get(record.token);
+    if (record.scope === "application") container.get(record.token);
   }
   // Each request-scoped controller is made once on a trial request, so a
   // missing provider or a cycle under it shows now, not on a request. One
@@ -571,7 +573,7 @@ export function createApp<Env = unknown>(
   const perRequest = new Set<ControllerRecord>();
   for (const entry of controllers) {
     const inferred = inferredScope.has(entry);
-    if (!inferred && scopeOf(entry.provider) === "application") continue;
+    if (!inferred && entry.provider.scope === "application") continue;
     const frame = new Map();
     container.get(entry.provider.token, frame);
     if (inferred && frame.size === 1) {
@@ -658,9 +660,10 @@ export function createApp<Env = unknown>(
         handler,
         // The same object or class runs once, however often it is listed.
         // Never told by name: two guards may share one and check differently.
+        // Only `true` opens a route: the text "false" from a setting does not.
         guards: [
           ...new Set<GuardInput>([
-            ...(own.public ? [] : (options.guards ?? [])),
+            ...(own.public === true ? [] : (options.guards ?? [])),
             ...(entry.guards ?? []),
             ...(own.guards ?? []),
           ]),
@@ -676,11 +679,11 @@ export function createApp<Env = unknown>(
 
   // Two routes that answer the same request (EXP1009). The router would
   // keep both and serve the first, silently: a guarded route could hide
-  // behind a public one. Parameter names do not matter to the match, so
-  // `/users/:id` and `/users/:userId` are the same route.
+  // behind a public one. Parameter names and letter case do not matter to
+  // the match, so `/users/:id` and `/Users/:userId` are the same route.
   const answering = new Map<string, string>();
   for (const { route, path, handler, guards } of routes) {
-    const key = `${route.method} ${path.replace(/:[^/]+/g, ":")}`;
+    const key = `${route.method} ${path.replace(/:[^/]+/g, ":").toLowerCase()}`;
     const first = answering.get(key);
     if (first !== undefined)
       throw new FrameworkError(
@@ -707,14 +710,18 @@ export function createApp<Env = unknown>(
   }
 
   // Warnings are for development. The one about roles comes once.
-  let quiet = production || process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
+  let quiet =
+    environmentOf(environment) === "production" ||
+    process?.env?.EXPRESSOTS_DEV_WARNINGS === "off";
 
   // A write route nobody guards is worth a word, when the application
   // authenticates at all: it is the mistake of adding an endpoint and
   // forgetting who may call it.
   if (authenticator && !quiet) {
     const open = routes.flatMap(({ route, path, guards }) =>
-      route.method !== "GET" && !route.options.public && guards.length === 0
+      route.method !== "GET" &&
+      route.options.public !== true &&
+      guards.length === 0
         ? `${route.method} ${path}`
         : [],
     );
@@ -726,10 +733,7 @@ export function createApp<Env = unknown>(
     }
   }
 
-  const router = micro<Env>({
-    ...options,
-    globalPrefix: options.prefix,
-  });
+  const router = micro<Env>(options, authenticator && scheme);
   if (outer.length > 0) router.use(...outer);
 
   const known = new Set(container.singletons.values());
@@ -737,11 +741,9 @@ export function createApp<Env = unknown>(
     // Frozen: a handler that keeps a caller's data on the controller would
     // hand it to the next caller, so that throws instead. A freeze is one
     // level deep, so a field that holds a collection stops the start.
-    const ownInstance = perRequest.has(entry);
-    const shared = ownInstance
-      ? undefined
-      : Object.freeze(container.get(entry.provider.token));
-    for (const [field, value] of Object.entries(shared ?? {})) {
+    if (perRequest.has(entry)) continue;
+    const shared = Object.freeze(container.get(entry.provider.token) as object);
+    for (const [field, value] of Object.entries(shared)) {
       if (isMutable(value, known))
         throw new FrameworkError(
           `${entry.name}.${field} can change, and every request shares it.`,
@@ -753,184 +755,189 @@ export function createApp<Env = unknown>(
           },
         );
     }
-    for (const { route, path, ...uses } of routes) {
-      if (uses.entry !== entry) continue;
-      const { body, maxBodySize, status, middleware = [] } = route.options;
-      if (maxBodySize !== undefined)
-        checkLimit(maxBodySize, 1, `${route.method} ${path} (${uses.handler})`);
-      const parts = PART_NAMES.slice(1).filter((part) => route.options[part]);
-      const guards = uses.guards.map(made<Guard>);
-      const interceptors = uses.interceptors.map(made<Interceptor>);
-      const routeInfo = Object.freeze({
-        method: route.method,
-        path,
-        controller: entry.name,
-        handler: route.name,
-      });
-      const run = (input: RouteInput): unknown => {
-        const instance = ownInstance
-          ? container.get(entry.provider.token, new Map())
-          : shared;
-        let result: unknown;
-        if (interceptors.length === 0)
-          result = route.call(instance, input as unknown as Input);
-        else {
-          const context = Object.freeze({
-            request: input.request,
-            route: routeInfo,
-            input: input as unknown as Readonly<Record<string, unknown>>,
-            principal: input.principal,
-          });
-          const next = (index: number): Promise<unknown> =>
-            index === interceptors.length
-              ? Promise.resolve().then(() =>
-                  route.call(instance, input as unknown as Input),
-                )
-              : adopt(
-                  interceptors[index].intercept(context, () =>
-                    heldPromise(next(index + 1)),
-                  ),
-                );
-          result = next(0);
-        }
-        return status === undefined
-          ? result
-          : answerTo(result, adapterHooks(input.request), status);
-      };
-      const readsBody = body !== undefined || route.method !== "GET";
-      const checked = (ctx: RouteContext<Env>, input: RouteInput): unknown => {
-        // Each part is checked only where the route has a schema for it,
-        // and with no promise where the schema answers at once.
-        const errors: Array<FieldError> = [];
-        const pending: Array<Promise<void>> = [];
-        const finish = (): unknown =>
-          pending.length > 0
-            ? Promise.all(pending.splice(0)).then(finish)
-            : errors.length > 0
-              ? validationResponse(errors, ctx.url.pathname)
-              : run(input);
-        for (const part of parts)
+  }
+  for (const { entry, route, path, handler: name, ...uses } of routes) {
+    const shared = perRequest.has(entry)
+      ? undefined
+      : container.get(entry.provider.token);
+    const { body, maxBodySize, status, middleware = [] } = route.options;
+    if (maxBodySize !== undefined)
+      checkLimit(maxBodySize, 1, `${route.method} ${path} (${name})`);
+    const parts = PART_NAMES.slice(1).filter((part) => route.options[part]);
+    const guards = uses.guards.map(made<Guard>);
+    const interceptors = uses.interceptors.map(made<Interceptor>);
+    const routeInfo = Object.freeze({
+      method: route.method,
+      path,
+      controller: entry.name,
+      handler: route.name,
+    });
+    const run = (input: RouteInput): unknown => {
+      const instance = shared ?? container.get(entry.provider.token, new Map());
+      let result: unknown;
+      if (interceptors.length === 0)
+        result = route.call(instance, input as unknown as Input);
+      else {
+        const context = Object.freeze({
+          request: input.request,
+          route: routeInfo,
+          input: input as unknown as Readonly<Record<string, unknown>>,
+          principal: input.principal,
+        });
+        const next = (index: number): Promise<unknown> =>
+          index === interceptors.length
+            ? Promise.resolve().then(() =>
+                route.call(instance, input as unknown as Input),
+              )
+            : adopt(
+                interceptors[index].intercept(context, () =>
+                  heldPromise(next(index + 1)),
+                ),
+              );
+        result = next(0);
+      }
+      return status === undefined
+        ? result
+        : answerTo(result, adapterHooks(input.request), status);
+    };
+    const readsBody = body !== undefined || route.method !== "GET";
+    const checked = (ctx: RouteContext<Env>, input: RouteInput): unknown => {
+      // Each part is checked only where the route has a schema for it,
+      // and with no promise where the schema answers at once.
+      const errors: Array<FieldError> = [];
+      const pending: Array<Promise<void>> = [];
+      const finish = (): unknown =>
+        pending.length > 0
+          ? Promise.all(pending.splice(0)).then(finish)
+          : errors.length > 0
+            ? validationResponse(errors, ctx.url.pathname)
+            : run(input);
+      for (const part of parts)
+        take(
+          route.options[part]!["~standard"].validate(input[part]),
+          input,
+          part,
+          errors,
+          pending,
+        );
+      if (!readsBody) return finish();
+      return ctx.body().then((value) => {
+        input.body = value;
+        if (body)
           take(
-            route.options[part]!["~standard"].validate(input[part]),
+            body["~standard"].validate(value),
             input,
-            part,
+            "body",
             errors,
             pending,
           );
-        if (!readsBody) return finish();
-        return ctx.body().then((value) => {
-          input.body = value;
-          if (body)
-            take(
-              body["~standard"].validate(value),
-              input,
-              "body",
-              errors,
-              pending,
-            );
-          return finish();
-        });
-      };
-      // Guards first: authenticate once, then each guard in order; the first
-      // refusal answers, before the schemas say anything about the route.
-      // No promise is made where the authenticator and the guards answer at once.
-      // Only `true` lets a caller through. What is no boolean is awaited, so
-      // that a promise of another realm or library counts for what it gives.
-      const afterGuards = (
-        ctx: RouteContext<Env>,
-        input: RouteInput,
-        context: GuardContext,
-        from: number,
-      ): unknown => {
-        for (let index = from; index < guards.length; index++) {
-          const verdict = guards[index].check(context);
-          if (verdict === true) continue;
-          return verdict
-            ? adopt(verdict).then((allowed) =>
-                allowed === true
-                  ? afterGuards(ctx, input, context, index + 1)
-                  : refusal(context, ctx.url.pathname, scheme),
-              )
-            : refusal(context, ctx.url.pathname, scheme);
+        return finish();
+      });
+    };
+    // Guards first: authenticate once, then each guard in order; the first
+    // refusal answers, before the schemas say anything about the route.
+    // No promise is made where the authenticator and the guards answer at once.
+    // Only `true` lets a caller through. What is no boolean is awaited, so
+    // that a promise of another realm or library counts for what it gives.
+    const afterGuards = (
+      ctx: RouteContext<Env>,
+      input: RouteInput,
+      context: GuardContext,
+      from: number,
+    ): unknown => {
+      for (let index = from; index < guards.length; index++) {
+        const verdict = guards[index].check(context);
+        if (verdict === true) continue;
+        return verdict
+          ? adopt(verdict).then((allowed) =>
+              allowed === true
+                ? afterGuards(ctx, input, context, index + 1)
+                : refusal(context, ctx.url.pathname, scheme),
+            )
+          : refusal(context, ctx.url.pathname, scheme);
+      }
+      return checked(ctx, input);
+    };
+    const identify = (
+      ctx: RouteContext<Env>,
+      input: RouteInput,
+      identity: unknown,
+    ): unknown => {
+      if (isPending(identity))
+        return adopt(identity).then((found) => identify(ctx, input, found));
+      // Only an object says who is calling: `true` or a string is no caller.
+      let principal: Principal | undefined;
+      if (identity && typeof identity === "object") {
+        // One without `details` is a mistake: `{}`, a Response, a bare user.
+        // So is an error, which has to be thrown: an AppError has `details`.
+        // So are details nobody awaited: they do not say who it is.
+        if (
+          !("details" in identity) ||
+          isPending(identity.details) ||
+          identity instanceof Error
+        )
+          throw new FrameworkError(
+            `${authenticatorName} gave an Error or no details.`,
+            "EXP4016",
+            {
+              why: "that is no caller.",
+              fix: "Return { details, roles }, or undefined for no caller.",
+            },
+          );
+        principal = new CallerPrincipal(identity as Identity);
+        if (
+          !quiet &&
+          (identity as Identity).roles &&
+          (identity as Identity).roles !== principal.roles
+        ) {
+          quiet = true;
+          console.warn(
+            `[expressots] ${authenticatorName} gave roles that are no array.\n` +
+              "  Fix: return an array.",
+          );
         }
-        return checked(ctx, input);
+      }
+      input.principal = principal;
+      const context = {
+        request: input.request,
+        params: ctx.params,
+        query: ctx.query,
+        env: ctx.env,
+        principal,
       };
-      const identify = (
-        ctx: RouteContext<Env>,
-        input: RouteInput,
-        identity: unknown,
-      ): unknown => {
-        if (isPending(identity))
-          return adopt(identity).then((found) => identify(ctx, input, found));
-        // Only an object says who is calling: `true` or a string is no caller.
-        let principal: Principal | undefined;
-        if (identity && typeof identity === "object") {
-          // One without `details` is a mistake: `{}`, a Response, a bare user.
-          // So is an error, which has to be thrown: an AppError has `details`.
-          if (!("details" in identity) || identity instanceof Error)
-            throw new FrameworkError(
-              `${authenticatorName} gave an Error or no details.`,
-              "EXP4016",
-              {
-                why: "that is no caller.",
-                fix: "Return { details, roles }, or undefined for no caller.",
-              },
-            );
-          principal = new CallerPrincipal(identity as Identity);
-          if (
-            !quiet &&
-            (identity as Identity).roles &&
-            (identity as Identity).roles !== principal.roles
-          ) {
-            quiet = true;
-            console.warn(
-              `[expressots] ${authenticatorName} gave roles that are no array.\n` +
-                "  Fix: return an array.",
-            );
-          }
-        }
-        input.principal = principal;
-        const context = {
-          request: input.request,
-          params: ctx.params,
-          query: ctx.query,
-          env: ctx.env,
-          principal,
-        };
-        return afterGuards(ctx, input, context, 0);
-      };
-      const handler = (request: Request, ctx: RouteContext<Env>): unknown => {
-        const input = new RouteInput(request, ctx.env, ctx.params, ctx.query);
-        return guards.length === 0
-          ? checked(ctx, input)
-          : identify(ctx, input, authenticator!.authenticate(request, ctx.env));
-      };
-      (
-        router[route.method.toLowerCase() as "get"] as (
-          path: string,
-          ...handlers: Array<unknown>
-        ) => unknown
-      )(
-        `${entry.prefix}/${route.path}`,
-        ...middleware,
-        Object.assign(
-          listenerList.length === 0
-            ? handler
-            : async (
-                request: Request,
-                ctx: RouteContext<Env>,
-              ): Promise<unknown> => {
-                const first = awaited;
-                try {
-                  return await adopt(handler(request, ctx));
-                } finally {
-                  if (first < emitter.deferred) ctx.waitUntil(settle(first));
-                }
-              },
-          { maxBodySize },
-        ),
-      );
-    }
+      return afterGuards(ctx, input, context, 0);
+    };
+    const handler = (request: Request, ctx: RouteContext<Env>): unknown => {
+      const input = new RouteInput(request, ctx.env, ctx.params, ctx.query);
+      return guards.length === 0
+        ? checked(ctx, input)
+        : identify(ctx, input, authenticator!.authenticate(request, ctx.env));
+    };
+    (
+      router[route.method.toLowerCase() as "get"] as (
+        path: string,
+        ...handlers: Array<unknown>
+      ) => unknown
+    )(
+      path,
+      ...middleware,
+      Object.assign(
+        listenerList.length === 0
+          ? handler
+          : async (
+              request: Request,
+              ctx: RouteContext<Env>,
+            ): Promise<unknown> => {
+              const first = awaited;
+              try {
+                return await adopt(handler(request, ctx));
+              } finally {
+                if (first < emitter.deferred) ctx.waitUntil(settle(first));
+              }
+            },
+        { maxBodySize },
+      ),
+    );
   }
 
   // The life cycle, as v4's IBootstrap and IShutdown: bootstrap() in the
@@ -1062,7 +1069,7 @@ export function createApp<Env = unknown>(
                 : "useClass" in record
                   ? ("class" as const)
                   : ("factory" as const),
-            scope: scopeOf(record),
+            scope: record.scope,
             module: owner,
           })),
         edges: [...container.edges.values()],

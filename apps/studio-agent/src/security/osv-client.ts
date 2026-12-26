@@ -61,8 +61,14 @@ interface OsvVulnFull {
  * avoid repeat network calls within the cache TTL.
  */
 export class OsvClient {
-  /** @param cache - Persistent cache consulted before any network call. */
-  constructor(private readonly cache: OsvCache) {}
+  /**
+   * @param cache - Persistent cache consulted before any network call.
+   * @param signal - Once aborted, a lookup rejects and stores nothing.
+   */
+  constructor(
+    private readonly cache: OsvCache,
+    private readonly signal?: AbortSignal,
+  ) {}
 
   /**
    * Look up advisories for every (package, version) pair and return
@@ -107,6 +113,9 @@ export class OsvClient {
     }
     const fullAdvisories = await this.fetchFullAdvisories([...uniqueIds]);
 
+    // What is missing now is no answer: it must not reach the cache.
+    this.signal?.throwIfAborted();
+
     // Phase 4: rebuild per-package advisory lists and store in cache.
     for (const pkg of cacheMisses) {
       const ids = advisoryIdsByPkg.get(pkgKey(pkg)) ?? [];
@@ -145,7 +154,7 @@ export class OsvClient {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
-      });
+      }, this.signal);
 
       if (!resp.ok) {
         // Treat as empty results for this batch; the caller will simply
@@ -185,7 +194,7 @@ export class OsvClient {
         const idx = cursor++;
         const id = ids[idx];
         try {
-          const resp = await fetchWithTimeout(`${OSV_VULN_URL}/${encodeURIComponent(id)}`);
+          const resp = await fetchWithTimeout(`${OSV_VULN_URL}/${encodeURIComponent(id)}`, {}, this.signal);
           if (!resp.ok) continue;
           const json = (await resp.json()) as OsvVulnFull;
           out.set(id, json);
@@ -295,12 +304,14 @@ function numericSeverityToLabel(score: number | undefined): Severity {
  */
 async function fetchWithTimeout(
   url: string,
-  init?: RequestInit,
+  init: RequestInit,
+  stop: AbortSignal | undefined,
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const signal = stop ? AbortSignal.any([controller.signal, stop]) : controller.signal;
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, { ...init, signal });
   } finally {
     clearTimeout(timer);
   }

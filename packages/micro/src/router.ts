@@ -225,7 +225,7 @@ const indexNode = (parent: IndexNode | undefined): IndexNode => ({
  *   each addition clears them.
  * - `candidates()` gives the stack positions to try for a request, in stack
  *   order.
- * - `addMiddleware()` is a route without a method at the root, so it is on
+ * - Middleware is added as a route without a method at the root, so it is on
  *   every walk and in every list.
  */
 export class RouteIndex {
@@ -246,10 +246,6 @@ export class RouteIndex {
     node.routes.push({ at, method });
     this.methods.add(method);
     for (const known of this.nodes) known.lists.clear();
-  }
-
-  addMiddleware(at: number): void {
-    this.addRoute(at, "", "/");
   }
 
   candidates(method: string, pathname: string): Array<number> {

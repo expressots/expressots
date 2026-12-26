@@ -35,24 +35,18 @@ export const provideAliases = new Map<Token, Class>();
  * `@provide()` is provided as `@provide()` would: once per request.
  */
 export function providerRecord(input: ProviderInput): ProviderRecord {
-  if (typeof input === "function") input = { provide: input, useClass: input };
-  const token = input.provide;
-  return Object.freeze(
-    "useValue" in input
-      ? { token, useValue: input.useValue }
-      : "useClass" in input
-        ? {
-            token,
-            useClass: input.useClass,
-            scope:
-              input.scope ?? provideScopes.get(input.useClass) ?? "request",
-          }
-        : {
-            token,
-            useFactory: input.useFactory,
-            scope: input.scope ?? "request",
-          },
-  );
+  const { provide: token, ...how } =
+    typeof input === "function" ? { provide: input, useClass: input } : input;
+  return Object.freeze({
+    token,
+    ...how,
+    scope:
+      "useValue" in how
+        ? "application"
+        : (how.scope ??
+          provideScopes.get((how as { useClass: Class }).useClass) ??
+          "request"),
+  } as ProviderRecord);
 }
 
 /**
