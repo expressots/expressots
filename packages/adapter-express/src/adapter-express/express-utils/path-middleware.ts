@@ -9,6 +9,7 @@ import {
 } from "@expressots/core";
 import express from "express";
 import type { MiddlewareConfig } from "../application-express.types.js";
+import { withUnreadBodyHeaders } from "./unread-body-headers.js";
 
 /** On a handler whose number of parameters does not say that it answers. */
 const ANSWERS = Symbol("expressots.answers");
@@ -157,7 +158,7 @@ export function mountPath(
       continue;
     }
     try {
-      app.use(at.length === 1 ? at[0] : at, handler);
+      app.use(at.length === 1 ? at[0] : at, ...withUnreadBodyHeaders(handler));
     } catch (error) {
       throw new FrameworkError(
         `Express cannot read the path "${path}" of this.Middleware.add().`,

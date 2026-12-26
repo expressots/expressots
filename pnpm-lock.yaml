@@ -263,6 +263,9 @@ importers:
       '@expressots/studio-agent':
         specifier: workspace:*
         version: link:../../apps/studio-agent
+      '@types/cors':
+        specifier: ^2.8.19
+        version: 2.8.19
       '@types/express':
         specifier: ^5.0.6
         version: 5.0.6
@@ -281,6 +284,9 @@ importers:
       class-validator:
         specifier: ^0.15.1
         version: 0.15.1
+      cors:
+        specifier: ^2.8.6
+        version: 2.8.6
       eslint:
         specifier: 10.17.0
         version: 10.17.0(jiti@2.7.0)

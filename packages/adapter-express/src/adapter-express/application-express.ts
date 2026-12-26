@@ -67,6 +67,7 @@ import {
   warnOfUnusedPaths,
   type MountedPath,
 } from "./express-utils/path-middleware.js";
+import { withUnreadBodyHeaders } from "./express-utils/unread-body-headers.js";
 import { applyTrustProxy, checkTrustProxy, type TrustProxy } from "./express-utils/trust-proxy.js";
 import { ValidationService } from "./express-utils/validation-service.js";
 import { setEngineEjs, setEngineHandlebars, setEnginePug } from "./render/engine.js";
@@ -605,7 +606,7 @@ export class AppExpress implements Server.IWebServer {
     for (const entry of middlewareEntries) {
       const handler = toHandler(entry);
       if (handler) {
-        app.use(handler);
+        app.use(...withUnreadBodyHeaders(handler));
       } else if (entry && "middlewares" in entry) {
         const at = mountPaths(this.globalPrefix, entry.path);
         mounted.push(mountPath(app, at, entry, warnOfUnusable));
