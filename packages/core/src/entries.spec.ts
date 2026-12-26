@@ -39,7 +39,8 @@ it("needs @expressots/micro and nothing else", () => {
 describe("a v4 project without the alias", () => {
   /** The errors of a file, against this package's source. */
   function compile(code: string): Array<string> {
-    const file = join(__dirname, "forgotten-alias.ts");
+    // TypeScript asks its host for names with "/", on Windows too.
+    const file = join(__dirname, "forgotten-alias.ts").replace(/\\/g, "/");
     const options: ts.CompilerOptions = {
       strict: true,
       noEmit: true,
@@ -84,7 +85,7 @@ export const config: AppContainer = new AppContainer(class {});
       expect(error).toContain(ALIAS.replace(/"/g, "'"));
       expect(error).toContain("npx expressots upgrade");
     }
-  });
+  }, 30_000); // a whole type check, slow on a cold machine
 
   it("reads the same in the EXP1012 a call throws", () => {
     const v4 = { ...core, ...testing } as unknown as Record<
