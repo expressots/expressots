@@ -6,13 +6,19 @@
 // production, through `devWarning` in `@expressots/core`.
 
 import type { Request } from "express";
-import { detectSchemaType, devWarning, devWarningsEnabled } from "@expressots/core";
+import {
+  ClassValidatorAdapter,
+  detectSchemaType,
+  devWarning,
+  devWarningsEnabled,
+} from "@expressots/core";
 import { PARAMETER_TYPE } from "./constants.js";
 import type { NewableFunction, ParameterMetadata } from "./interfaces.js";
 import { getControllerParameterMetadata } from "./utils.js";
 import {
   getSchemalessParameters,
   getValidationMetadata,
+  sourceOfParameter,
   type SchemalessParameter,
 } from "./validation-decorators.js";
 import type { ValidationService } from "./validation-service.js";
@@ -120,6 +126,51 @@ export function warnIfBodyTypeUnknown(controller: NewableFunction, methodName: s
       fix: "name the schema in the decorator, @validatedBody(YourDto), which does not depend on emitted metadata, or run a build that emits it.",
     },
   }));
+}
+
+/**
+ * Refuse a handler whose value is validated by a class with rules when the
+ * packages that apply them are not installed. Unlike the warnings here it
+ * holds in every environment: every request to the handler would fail.
+ *
+ * It looks at the classes `ValidationService.validateParameters()` uses:
+ * those the decorators name, or, when none is named and types are read,
+ * the types of the parameters.
+ *
+ * @param controller - The controller class.
+ * @param methodName - The handler's method name.
+ * @param service - The application's validation service.
+ */
+export function refuseUnappliedRules(
+  controller: NewableFunction,
+  methodName: string,
+  service: ValidationService | undefined,
+): void {
+  if (!service?.isEnabled()) return;
+
+  const registry = service.getRegistry();
+  const named = getValidationMetadata(controller, methodName);
+  const schemas: Array<{ schema: unknown; forced?: string }> = named.map(({ schema, options }) => ({
+    schema,
+    forced: (options as { adapter?: string } | undefined)?.adapter,
+  }));
+  if (named.length === 0 && service.readsTypes()) {
+    const types = Reflect.getMetadata("design:paramtypes", controller.prototype, methodName) as
+      Array<unknown> | undefined;
+    const parameters = getControllerParameterMetadata(controller)?.[methodName];
+    types?.forEach((schema, index) => {
+      const from = sourceOfParameter(parameters, index);
+      if (from && from.source !== "argument") schemas.push({ schema });
+    });
+  }
+
+  for (const { schema, forced } of schemas) {
+    if (typeof schema !== "function") continue;
+    const adapter = forced ? registry.get(forced) : registry.detect(schema);
+    if (adapter instanceof ClassValidatorAdapter) {
+      adapter.refuseUnappliedRules(schema, `${controller.name}.${methodName}`);
+    }
+  }
 }
 
 /** Types a build records for a parameter that has no class of its own. */

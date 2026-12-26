@@ -179,20 +179,21 @@ D1 and default headers together do not fit. That is why headers are a line in th
 
 ### For a v4 project that takes the one line
 
-| Change                                                                                                           | What handles it                                                                              |
-| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `@expressots/core` is v5                                                                                         | Tombstones (EXP1012) name the alias line; Upgrade writes it                                  |
-| `adapter-express` left below 5: two copies of v4's core, and no warning                                          | EXP4018, at the start and in `check`                                                         |
-| `adapter-express` needs core as a peer                                                                           | Every template already lists core                                                            |
-| An error with no handler answers a problem document in production, not Express's HTML page                       | Announced in the 4.x changelog. EXP2002 says it today. `setErrorHandler()` still wins        |
-| The banner is JSON in production                                                                                 | An environment variable restores text; log parsers gain                                      |
-| `AppFactory` tombstone and `setEngine()` removed, as announced                                                   | Compile error; `this.Middleware.render()`                                                    |
-| Node 20 dropped (end of life since April 2026)                                                                   | `engines`; `check` says so ([Q3](#7-decisions))                                              |
-| A class with a custom scope (`@provideInScope()`, `inScope()`, …) refuses the start                              | EXP4013 names every class; `@provideSingleton()` with the tenant's or user's id in each call |
-| `SecurityContext`, `ISecurityContext`, `PermissionPreloaderMiddleware` and `defaultAuthorizationConfig` removed  | Compile error; load permissions in `getUser()`, answer in the principal's `hasPermission()`  |
-| `enableCaching`, `enablePreloading`, `scopeExtractors`, `defaultGuardPriority` removed; they never had an effect | Compile error; in JavaScript a development warning names each and its replacement            |
-| A subclass of `PermissionGuard` that the container makes asks the principal; it refused everybody                | Nothing to do; check who the principal's `hasPermission()` lets in                           |
-| A class that extends `GuardCache` and overrides a method refuses the start                                       | EXP4019; implement `IGuardCache`                                                             |
+| Change                                                                                                                      | What handles it                                                                              |
+| --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `@expressots/core` is v5                                                                                                    | Tombstones (EXP1012) name the alias line; Upgrade writes it                                  |
+| `adapter-express` left below 5: two copies of v4's core, and no warning                                                     | EXP4018, at the start and in `check`                                                         |
+| `adapter-express` needs core as a peer                                                                                      | Every template already lists core                                                            |
+| An error with no handler answers a problem document in production, not Express's HTML page                                  | Announced in the 4.x changelog. EXP2002 says it today. `setErrorHandler()` still wins        |
+| The banner is JSON in production                                                                                            | An environment variable restores text; log parsers gain                                      |
+| `AppFactory` tombstone and `setEngine()` removed, as announced                                                              | Compile error; `this.Middleware.render()`                                                    |
+| Node 20 dropped (end of life since April 2026)                                                                              | `engines`; `check` says so ([Q3](#7-decisions))                                              |
+| `ValidateDTO()`, or a route validated by a class with rules, without class-validator or class-transformer refuses the start | EXP3002; install both packages                                                               |
+| A class with a custom scope (`@provideInScope()`, `inScope()`, …) refuses the start                                         | EXP4013 names every class; `@provideSingleton()` with the tenant's or user's id in each call |
+| `SecurityContext`, `ISecurityContext`, `PermissionPreloaderMiddleware` and `defaultAuthorizationConfig` removed             | Compile error; load permissions in `getUser()`, answer in the principal's `hasPermission()`  |
+| `enableCaching`, `enablePreloading`, `scopeExtractors`, `defaultGuardPriority` removed; they never had an effect            | Compile error; in JavaScript a development warning names each and its replacement            |
+| A subclass of `PermissionGuard` that the container makes asks the principal; it refused everybody                           | Nothing to do; check who the principal's `hasPermission()` lets in                           |
+| A class that extends `GuardCache` and overrides a method refuses the start                                                  | EXP4019; implement `IGuardCache`                                                             |
 
 ### For code that moves to v5
 
