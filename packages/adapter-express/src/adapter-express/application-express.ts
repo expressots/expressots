@@ -59,7 +59,13 @@ import { createDefaultErrorHandler } from "./express-utils/default-error-handler
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
 import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
 import { StartCheck, endsUnfinished } from "./express-utils/start-check.js";
-import { checkShutdown, DEFAULT_TIMEOUT, finishRequests } from "./express-utils/shutdown.js";
+import {
+  checkShutdown,
+  DEFAULT_TIMEOUT,
+  finishRequests,
+  requestTime,
+  reserveOf,
+} from "./express-utils/shutdown.js";
 import {
   markAnswering,
   mountPath,
@@ -385,37 +391,40 @@ export class AppExpress implements Server.IWebServer {
   /**
    * Performs graceful shutdown of the application.
    *
-   * 1. Take no new connection, and finish the requests in progress, for as
-   *    long as `shutdown.timeout` allows
+   * 1. Take no new connection, and finish the requests in progress
    * 2. Execute the shutdown hooks of all IShutdown providers, then the user's
-   *    serverShutdown hook: together as long again
+   *    serverShutdown hook
    * 3. Close what connections are left, such as WebSockets
    *
-   * A step that fails keeps none of the later ones from running.
+   * A step that fails keeps none of the later ones from running, and one that
+   * hangs leaves them a second each (a tenth, when `time` is short).
    *
    * @param signal - The signal that triggered the shutdown
+   * @param time - What all of it together may take, in milliseconds
    * @returns Promise that resolves when shutdown is complete, and rejects
    *   with the first error once every step has run
    * @internal
    */
-  private async handleExit(signal?: NodeJS.Signals): Promise<void> {
+  private async handleExit(signal?: NodeJS.Signals, time = this.shutdownTimeout): Promise<void> {
+    const end = performance.now() + time;
+    const reserve = reserveOf(time);
     this.startCheck?.cancel();
     this.unwatchStart();
     this.cutOff = false;
-    const timeout = this.shutdownTimeout;
     const server = this.serverInstance;
 
     // The providers go after the requests: a handler still needs its database.
-    if (server && !(await finishRequests(server, this.activeConnections, timeout))) {
+    if (server && !(await finishRequests(server, this.activeConnections, requestTime(time)))) {
       this.cutOff = true;
       this.logger.warn(
-        `Requests were still in progress after ${timeout} ms and were cut off. ` +
+        `Requests were still in progress after ${Math.round(requestTime(time))} ms and were cut off: ` +
+          `the rest of the ${Math.round(time)} ms is for the shutdown hooks. ` +
           "Raise bootstrap(App, { shutdown: { timeout } }) if they need longer.",
         "adapter-express",
       );
     }
 
-    const until = performance.now() + timeout;
+    const providersEnd = end - reserve;
     let failed: { error: unknown } | undefined;
     // A cleanup that never ends (an exporter, a slow driver) must not hold
     // back the ones after it, nor the end of the process.
@@ -424,6 +433,7 @@ export class AppExpress implements Server.IWebServer {
       ms: number,
       slow?: () => string,
     ): Promise<void> => {
+      ms = Math.max(0, ms);
       let timer: NodeJS.Timeout | undefined;
       try {
         const late = new Promise<true>((resolve) => (timer = setTimeout(resolve, ms, true)));
@@ -448,19 +458,18 @@ export class AppExpress implements Server.IWebServer {
     };
 
     // The agent caps its own drains at 500 ms; instrumentations may drag.
-    await attempt(stopStudio, Math.min(1500, timeout));
+    await attempt(stopStudio, Math.min(1500, (providersEnd - performance.now()) / 2));
     if (this.lifecycleRegistry) {
       const registry = this.lifecycleRegistry;
       await attempt(
         () => registry.executeShutdown(signal),
-        until - performance.now(),
+        providersEnd - performance.now(),
         () => `shutdown() of ${registry.unfinished().join(", ")}`,
       );
     }
-    // Providers that took all the time leave this one a moment.
     await attempt(
       () => this.serverShutdown(signal),
-      Math.max(until - performance.now(), Math.min(1000, timeout)),
+      end - performance.now(),
       () => "serverShutdown()",
     );
 
@@ -955,7 +964,8 @@ export class AppExpress implements Server.IWebServer {
   }
 
   /**
-   * Stop on a signal that came during the start, once that has ended.
+   * Stop on a signal that came during the start, once that has ended. The wait
+   * for it counts: `shutdown.timeout` is for all of it.
    *
    * @returns Whether all went well: the process is about to end.
    */
@@ -963,17 +973,19 @@ export class AppExpress implements Server.IWebServer {
     signal: NodeJS.Signals,
     starting: Promise<{ error?: unknown }>,
   ): Promise<boolean> {
+    const end = performance.now() + this.shutdownTimeout;
+    const startTime = Math.round(requestTime(this.shutdownTimeout));
     // The start holds its output back, and may never come to show it.
     AppExpress.stopBuffering();
     AppExpress.flushBufferedLogs();
     this.logger.info(
       `${signal}: the application is still starting. It is stopped once it has, or after ` +
-        `${this.shutdownTimeout} ms. A second signal ends the process at once.`,
+        `${startTime} ms. A second signal ends the process at once.`,
       "adapter-express",
     );
     // No port is open that would keep the process running until the hooks end.
     setInterval(() => undefined, 1000);
-    const late = new Promise<undefined>((resolve) => setTimeout(resolve, this.shutdownTimeout));
+    const late = new Promise<undefined>((resolve) => setTimeout(resolve, startTime));
     const how = await Promise.race([starting, late]);
 
     let clean = true;
@@ -981,12 +993,14 @@ export class AppExpress implements Server.IWebServer {
       clean = false;
       this.logger.error(message, "adapter-express");
     };
-    if (!how) fail(`The start had not ended after ${this.shutdownTimeout} ms.`);
+    if (!how) fail(`The start had not ended after ${startTime} ms.`);
     else if ("error" in how) fail(`The start failed: ${messageOf(how.error)}`);
     // Those started before this one end with the process too.
     const all = new Set([this, ...AppExpress.startedWithoutPort]);
-    for (const end of await Promise.allSettled([...all].map((app) => app.stop(signal)))) {
-      if (end.status === "rejected") fail(`Error during shutdown: ${messageOf(end.reason)}`);
+    const left = Math.max(0, end - performance.now());
+    const stops = [...all].map((app) => app.stopWithin(signal, left));
+    for (const stop of await Promise.allSettled(stops)) {
+      if (stop.status === "rejected") fail(`Error during shutdown: ${messageOf(stop.reason)}`);
     }
     return clean && ![...all].some((app) => app.cutOff);
   }
@@ -1005,8 +1019,8 @@ export class AppExpress implements Server.IWebServer {
    * `serverShutdown()`. It is what a signal does after `listen()`, without
    * ending the process, for an application started with
    * {@link getRequestListener}. The hooks run once, however often it is called,
-   * also while that start still runs. `shutdown.timeout` of `listen()` bounds
-   * the requests, and then the hooks: 10 seconds each when it is left out.
+   * also while that start still runs. All of it together has the
+   * `shutdown.timeout` of `listen()`, 10 seconds when that is left out.
    *
    * Every hook runs and the server is closed even when a hook fails. A
    * provider's error is logged; with one from `serverShutdown()` it rejects.
@@ -1015,8 +1029,12 @@ export class AppExpress implements Server.IWebServer {
    * @public API
    */
   public stop(signal?: NodeJS.Signals): Promise<void> {
+    return this.stopWithin(signal);
+  }
+
+  private stopWithin(signal?: NodeJS.Signals, time?: number): Promise<void> {
     this.isShuttingDown = true;
-    return (this.stopping ??= this.handleExit(signal).finally(() => {
+    return (this.stopping ??= this.handleExit(signal, time).finally(() => {
       this.removeShutdownHandlers();
       this.serverInstance = null;
       this.portlessStart = undefined;
@@ -1040,8 +1058,8 @@ export class AppExpress implements Server.IWebServer {
    *
    * @param port - The port number to listen on.
    * @param appInfo - Optional message to display the app name and version.
-   * @param options - `shutdown: { timeout }` is how long requests in progress
-   *   may take on a signal, and then the hooks, in milliseconds (10 000).
+   * @param options - `shutdown: { timeout }` is how long a stop may take, the
+   *   requests in progress and the hooks together, in milliseconds (10 000).
    *   `shutdown: false` leaves signals to you: call {@link stop} yourself.
    * @public API
    */
@@ -1217,10 +1235,10 @@ export class AppExpress implements Server.IWebServer {
 
   /**
    * Have a signal stop the application and end the process. One during the
-   * start waits for `starting`; another one then ends the process at once.
+   * start waits for `starting`. Another one ends the process at once.
    *
    * @returns What to call once the port is open: from then on requests are
-   *   finished, and further signals wait for that.
+   *   finished first.
    */
   private handleSignals(starting: Promise<{ error?: unknown }>): () => void {
     let isStarting = true;
@@ -1231,7 +1249,8 @@ export class AppExpress implements Server.IWebServer {
       process.stdout.write("\n");
       this.logger.info(
         `Signal ${signal} received, initiating graceful shutdown: requests in progress ` +
-          `have ${this.shutdownTimeout} ms to finish.`,
+          `have ${Math.round(requestTime(this.shutdownTimeout))} ms to finish. ` +
+          "A second signal ends the process at once.",
         "adapter-express",
       );
       this.stopping = this.handleExit(signal);
@@ -1249,15 +1268,13 @@ export class AppExpress implements Server.IWebServer {
 
     for (const signal of SHUTDOWN_SIGNALS) {
       const handler = (): void => {
-        if (this.isShuttingDown) {
-          // Someone waits at a terminal, and no request would be cut off.
-          if (isStarting && signalledAt && performance.now() - signalledAt > SIGNAL_ECHO) {
-            process.exit(128 + constants.signals[signal]);
-          }
-          return;
+        if (signalledAt && performance.now() - signalledAt > SIGNAL_ECHO) {
+          process.exit(128 + constants.signals[signal]);
         }
+        const isStopping = this.isShuttingDown;
+        signalledAt ||= performance.now();
+        if (isStopping) return;
         this.isShuttingDown = true;
-        signalledAt = performance.now();
         void end(signal).then(async (clean) => {
           // A pipe may still be holding the last lines.
           await written(process.stdout);

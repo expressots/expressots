@@ -7,6 +7,16 @@ import type { ShutdownOptions } from "@expressots/shared";
 /** The time limit of `serve()` in v5. */
 export const DEFAULT_TIMEOUT = 10_000;
 
+/**
+ * What a stop that has `time` milliseconds keeps back for each of the steps
+ * after the current one, so that a request or a provider that hangs leaves the
+ * others a moment: requests, providers, `serverShutdown()`.
+ */
+export const reserveOf = (time: number): number => Math.min(1000, time / 10);
+
+/** What the requests in progress have of it. */
+export const requestTime = (time: number): number => time - 2 * reserveOf(time);
+
 /** How often to look for connections whose request has been answered. */
 const LOOK_AGAIN = 50;
 
@@ -24,7 +34,7 @@ export function checkShutdown(app: string, options: false | ShutdownOptions | un
     "EXP4006",
     {
       requestedBy: app,
-      why: "it is how many milliseconds requests in progress may take to finish when the application stops.",
+      why: "it is how many milliseconds a stop may take: requests in progress and the shutdown hooks together.",
       fix: "give a number of 0 or more, as in bootstrap(App, { shutdown: { timeout: 10_000 } }), or shutdown: false to handle signals yourself.",
     },
   );

@@ -106,8 +106,30 @@ it("cuts off what is still open after shutdown.timeout, says so, and runs the ho
   expect(await stream).toBe("one ECONNRESET");
   expect(events).toEqual(["serverShutdown"]);
   expect((Logger.prototype.warn as jest.Mock).mock.calls.flat().join()).toContain(
-    "Requests were still in progress after 200 ms and were cut off.",
+    "Requests were still in progress after 160 ms and were cut off: the rest of the 200 ms",
   );
+});
+
+it("has one time limit for the requests and the hooks together", async () => {
+  let ran = "";
+  class Hangs extends App {
+    protected async serverShutdown(): Promise<void> {
+      ran += "serverShutdown";
+      await new Promise(() => undefined);
+    }
+  }
+  jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+  app = new Hangs();
+  await app.listen(0, undefined, { shutdown: { timeout: 1000 } });
+  const stream = ask(await app.getPort(), "/stream");
+  await arrived;
+  const begun = performance.now();
+  await app.stop();
+  const took = performance.now() - begun;
+  await stream;
+  expect(ran).toBe("serverShutdown");
+  expect(took).toBeGreaterThan(900);
+  expect(took).toBeLessThan(1500);
 });
 
 it("does not wait for an upgraded connection", async () => {
@@ -187,9 +209,23 @@ ${start}`,
       "shutdown() { return never(); }",
       `bootstrap(App, { port: 0, shutdown: { timeout: 300 } }).then(() => signal("SIGTERM"));`,
     );
-    expect(stdout + stderr).toContain("shutdown() of Database had not ended after 300 ms");
+    expect(stdout + stderr).toContain("shutdown() of Database had not ended after 2");
     expect(stdout).toContain("serverShutdown");
     expect(status).toBe(1);
+  }, 90_000);
+
+  it("a second signal ends the process at once, also after the start", () => {
+    const { status, stdout } = run(
+      `shutdown() { console.log("shutdown"); return never(); }`,
+      `bootstrap(App, { port: 0 }).then(() => {
+         signal("SIGTERM");
+         setTimeout(() => signal("SIGTERM"), 30); // an echo, as npm sends one
+         setTimeout(() => signal("SIGINT"), 500);
+       });`,
+    );
+    expect(stdout).toContain("shutdown");
+    expect(stdout).not.toContain("serverShutdown");
+    expect(status).toBe(130);
   }, 90_000);
 
   it("a signal during bootstrap() opens no port, runs the hooks and ends with 0", () => {

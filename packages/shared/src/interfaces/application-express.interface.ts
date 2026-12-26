@@ -3,18 +3,18 @@ import { Server as HTTPServer } from "http";
 import { IConsoleMessage } from "./console.interface.js";
 
 /**
- * Options of `shutdown` when an application starts to listen. They are those
- * of `serve()` in v5.
+ * Options of `shutdown` when an application starts to listen.
  * @public API
  */
 export interface ShutdownOptions {
   /**
-   * How long requests in progress may take to finish on a signal, in
-   * milliseconds; what is left is cut off. The shutdown hooks then have as long
-   * again, together. A signal during the start gives the start this time to
-   * end, and then the hooks. Defaults to 10 000. Keep twice this below what the
-   * platform waits before it kills the process: 30 seconds on Kubernetes, 10
-   * for `docker stop`.
+   * How long a stop may take, in milliseconds: what still starts, the requests
+   * in progress and the shutdown hooks together. Requests are cut off two
+   * seconds before the end (a fifth of it, when it is under 10 seconds), and a
+   * provider's `shutdown()` that hangs is left behind one second before, so
+   * that `serverShutdown()` always runs. Defaults to 10 000. Keep it below what
+   * the platform waits before it kills the process: 30 seconds on Kubernetes,
+   * 10 for `docker stop`.
    */
   timeout?: number;
 }

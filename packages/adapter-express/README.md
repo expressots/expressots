@@ -70,7 +70,7 @@ A provider therefore cannot call the application's own address in `bootstrap()`.
 
 ## Stopping
 
-On SIGTERM or SIGINT the application takes no new connection and finishes the requests in progress. Then it runs the providers' `shutdown()` and `serverShutdown()`. All of it together has 10 seconds; what is left then is cut off, and the exit status is 1 instead of 0. Idle keep-alive connections are closed at once. A second signal ends the process at once.
+On SIGTERM or SIGINT the application takes no new connection and finishes the requests in progress. Then it runs the providers' `shutdown()` and `serverShutdown()`. All of it together has 10 seconds: requests are cut off after 8, a provider that hangs is left behind after 9, and `serverShutdown()` has what is left. The exit status is then 1 instead of 0. A slow client may read its answer to the end within that time. A second signal ends the process at once.
 
 ```typescript
 bootstrap(App, { port: 3000, shutdown: { timeout: 30_000 } }); // milliseconds, as in v5's serve()
@@ -112,7 +112,7 @@ void main();
 - It runs all that `bootstrap(App)` runs except reading `.env` files (`loadEnvSync()` does that), and rejects with the same errors, before `serve()` opens a port. `postServerInitialization()` runs before the server exists: `getHttpServer()` throws there, so attach WebSockets to the server `serve()` returns.
 - A provider's `bootstrap()` that never settles, with nothing else open, ends the process with status 1 and a message that names the provider.
 - `serve()` handles the signals and stops both halves, v5 first, then v4's `shutdown()` and `serverShutdown()`: on a signal, when its server is closed, and when it fails to start. After a signal the exit status is 1 if either half failed to stop; a v4 provider whose `shutdown()` fails is only logged, as with `bootstrap()`. To try again after a `serve()` that failed, make a `new App()`.
-- A SIGTERM or SIGINT while v4 still starts waits for that start, 5 seconds at most, runs v4's shutdown hooks and ends the process: with 0, or with 1 when the start or a hook failed. A second signal ends it at once. If your own code listens for the signal, it alone decides: the start goes on, and nothing is stopped.
+- A SIGTERM or SIGINT while v4 still starts waits for that start, 8 seconds at most, runs v4's shutdown hooks and ends the process: with 0, or with 1 when the start or a hook failed. A second signal ends it at once. If your own code listens for the signal, it alone decides: the start goes on, and nothing is stopped.
 - `v4.stop()` runs every hook and closes the server also when a hook fails. A provider's error is logged; one from `serverShutdown()` rejects `stop()`. It does not wait for a start that still runs.
 - `serve()`'s `shutdown.timeout` covers both halves together. Within it, v4 still gives its providers, then `serverShutdown()`, 5 seconds each, and goes on without a word when that is over.
 - Give `serve()` the listener itself: it cannot stop what is behind a function around it. With `toNodeHandler()` or your own server, call `v4.stop()` yourself. Calling it as well does no harm: the hooks run once.

@@ -485,10 +485,10 @@ describe("a signal during the start of getRequestListener()", () => {
   it("waits no longer for a start that hangs than for a hook, and ends with 1", () => {
     const { ran, status, stdout } = run({
       bootstrap: `signal(); await later(60_000);`,
-      before: "v4.shutdownTimeout = 200;",
+      before: "v4.shutdownTimeout = 1000;",
     });
     expect(ran).toEqual(["configureServices", "shutdown SIGTERM", "serverShutdown SIGTERM"]);
-    expect(stdout).toContain("The start had not ended after 200 ms.");
+    expect(stdout).toContain("The start had not ended after 800 ms.");
     expect(status).toBe(1);
   }, 90_000);
 

@@ -14,7 +14,8 @@ How a v4 application starts, stops and protects itself.
 
 **Stop**
 
-- SIGTERM and SIGINT finish the running requests, then run the shutdown hooks: 10 seconds together, or `bootstrap(App, { port, shutdown: { timeout: 30_000 } })`.
+- SIGTERM and SIGINT finish the running requests, then run the shutdown hooks: 10 seconds together, or `bootstrap(App, { port, shutdown: { timeout: 30_000 } })`. Requests have 8 of the 10, so a request or a provider that hangs does not keep `serverShutdown()` from running.
+- A second signal ends the process at once.
 
 **Production**
 

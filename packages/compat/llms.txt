@@ -42,7 +42,8 @@ await bootstrap(App); // App extends AppExpress
   application's own address in `bootstrap()`: do that in `postServerInitialization()`.
 - On SIGTERM or SIGINT the port closes, running requests finish, then the providers'
   `shutdown()` and `serverShutdown()` run: 10 seconds together, or
-  `bootstrap(App, { port, shutdown: { timeout: 30_000 } })`. Status 0, or 1 when time ran out.
+  `bootstrap(App, { port, shutdown: { timeout: 30_000 } })`. Status 0, or 1 when time
+  ran out. A second signal ends the process at once.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false, shutdown: true })`,
