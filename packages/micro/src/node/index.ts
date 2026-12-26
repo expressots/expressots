@@ -15,7 +15,6 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { Readable } from "node:stream";
 import {
   CLIENT_ADDRESS,
   DIRECT,
@@ -26,19 +25,14 @@ import {
   READ_BODY,
   RESPOND,
   UNMATCHED,
+  type AdapterRequest,
 } from "../adapter-hooks.js";
 import { environmentOf, log, requestFields } from "../log.js";
 import { adopt, type FetchHandler } from "../micro.js";
+import { bodySource, wholeBody, type BodySource } from "./body.js";
 import { isCheckRun, logCheckRun } from "./check-run.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
-import {
-  handOver,
-  isV4,
-  lazyBody,
-  stopperOf,
-  type Fallback,
-  type StopFallback,
-} from "./fallback.js";
+import { handOver, isV4, stopperOf, type Fallback, type StopFallback } from "./fallback.js";
 import {
   HANDOVER,
   installRequestShim,
@@ -178,7 +172,12 @@ function environmentGiven(handler: object): string | undefined {
   return (handler as { [ENVIRONMENT]?: string })[ENVIRONMENT];
 }
 
-function toRequest(req: IncomingMessage, url: URL, signal: AbortSignal, lazy: boolean): Request {
+function toRequest(
+  req: IncomingMessage,
+  url: URL,
+  signal: AbortSignal,
+  source: BodySource | undefined,
+): Request {
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
@@ -186,8 +185,8 @@ function toRequest(req: IncomingMessage, url: URL, signal: AbortSignal, lazy: bo
   }
   const method = req.method ?? "GET";
   const init: RequestInit & { duplex?: "half" } = { method, headers, signal };
-  if (method !== "GET" && method !== "HEAD") {
-    init.body = lazy ? lazyBody(req) : (Readable.toWeb(req) as ReadableStream<Uint8Array>);
+  if (source) {
+    init.body = source.stream;
     init.duplex = "half";
   }
   return new Request(url, init);
@@ -337,7 +336,6 @@ const NODE_REQUEST = Symbol("nodeRequest");
 
 /** What every full request carries for the core: its answers then know the length of their text. */
 const HOOKS = {
-  [READ_BODY]: (): undefined => undefined,
   [RESPOND]: textResponse,
   [EXPLAIN_ERROR]: (error: unknown): unknown => error,
 };
@@ -361,9 +359,10 @@ function standardHandler<TEnv>(
 
     let request: Request;
     let url: URL;
+    const source = req.method === "GET" || req.method === "HEAD" ? undefined : bodySource(req);
     try {
       url = readUrl(req);
-      request = toRequest(req, url, aborted.signal, fallback !== undefined);
+      request = toRequest(req, url, aborted.signal, source);
     } catch {
       res.statusCode = 400;
       res.end();
@@ -374,6 +373,8 @@ function standardHandler<TEnv>(
       [NODE_REQUEST]: req,
       [CLIENT_ADDRESS]: readAddress,
       [PARSED_URL]: url,
+      [READ_BODY]: (): ReturnType<AdapterRequest[typeof READ_BODY]> =>
+        wholeBody(request, source, req, res),
       ...HOOKS,
     });
     let handover: Promise<Response> | undefined;

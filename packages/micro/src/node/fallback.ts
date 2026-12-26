@@ -5,7 +5,6 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
 import { log, requestFields } from "../log.js";
 import { adopt } from "../micro.js";
 import { originForm } from "./light-url.js";
@@ -114,25 +113,4 @@ export function handOver(
       failed(error);
     }
   });
-}
-
-/**
- * A request's body that touches the socket only when it is read, where
- * `Readable.toWeb()` starts at once and would leave the fallback less.
- */
-export function lazyBody(req: IncomingMessage): ReadableStream<Uint8Array> {
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  const open = (): ReadableStreamDefaultReader<Uint8Array> =>
-    (reader ??= (Readable.toWeb(req) as ReadableStream<Uint8Array>).getReader());
-  return new ReadableStream<Uint8Array>(
-    {
-      async pull(controller): Promise<void> {
-        const { done, value } = await open().read();
-        if (done) controller.close();
-        else controller.enqueue(value);
-      },
-      cancel: (reason) => open().cancel(reason),
-    },
-    { highWaterMark: 0 },
-  );
 }
