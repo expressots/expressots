@@ -331,6 +331,20 @@ describe("the v5 container", () => {
       "EXP1009: GET /api/orders/:orderId is answered by both Orders.find and OrdersAgain.open.",
     );
 
+    // The router does not tell letter case, so neither does this.
+    @controller("/Orders")
+    class OrdersInCapitals {
+      @GET("/:ID")
+      find(): string {
+        return "find";
+      }
+    }
+    expect(
+      code(() => createApp(createModule([Orders, OrdersInCapitals]))),
+    ).toBe(
+      "EXP1009: GET /Orders/:ID is answered by both Orders.find and OrdersInCapitals.find.",
+    );
+
     // Another method on the same path is another route.
     @controller("/orders")
     class OrdersWrite {

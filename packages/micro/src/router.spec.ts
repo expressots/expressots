@@ -79,9 +79,9 @@ describe("the route index", () => {
 
   it("keeps every middleware layer, in order, among the routes", () => {
     const index = new RouteIndex();
-    index.addMiddleware(0);
+    index.addRoute(0, "", "/");
     index.addRoute(1, "GET", "/a");
-    index.addMiddleware(2);
+    index.addRoute(2, "", "/");
     index.addRoute(3, "GET", "/b/:id");
     index.addRoute(4, "POST", "/a");
     expect(index.candidates("GET", "/a")).toEqual([0, 1, 2]);

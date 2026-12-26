@@ -188,7 +188,11 @@ export interface RouteRecord {
  */
 export type ProviderRecord =
   | { readonly token: Token; readonly useClass: Class; readonly scope: Scope }
-  | { readonly token: Token; readonly useValue: unknown }
+  | {
+      readonly token: Token;
+      readonly useValue: unknown;
+      readonly scope: "application";
+    }
   | {
       readonly token: Token;
       readonly useFactory: () => unknown;
