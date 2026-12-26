@@ -36,7 +36,7 @@ Or scaffold a project without a global install:
 npx @expressots/cli new my-app
 ```
 
-Note: scaffolding fetches templates from [expressots/templates](https://github.com/expressots/templates) at the git tag matching the CLI version (for example, CLI `4.0.0` clones the `v4.0.0` templates tag), so the CLI and its templates always move together.
+Note: scaffolding fetches templates from [expressots/templates](https://github.com/expressots/templates) at the git tag matching the CLI version (for example, CLI `4.0.0` clones the `v4.0.0` templates tag), so the CLI and its templates always move together. Without that tag, `new` and `create` fail and name it; they copy from no other version.
 
 ## What This Package Does
 
