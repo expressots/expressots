@@ -116,6 +116,8 @@ export interface BodySource {
   stream: ReadableStream<Uint8Array>;
   /** Set before the first read: the whole body, given as the only piece. */
   whole?: () => Promise<Uint8Array>;
+  /** Set when the body is read past the stream, whose end then is not the body's. */
+  passed?: boolean;
 }
 
 /**
@@ -140,7 +142,7 @@ export function bodySource(req: IncomingMessage): BodySource {
           if (done) controller.close();
           else controller.enqueue(value);
         },
-        cancel: (reason) => open().cancel(reason),
+        cancel: (reason) => (source.passed ? undefined : open().cancel(reason)),
       },
       { highWaterMark: 0 },
     ),
@@ -149,8 +151,8 @@ export function bodySource(req: IncomingMessage): BodySource {
 }
 
 /**
- * Reads the body of a full `Request` through its own stream, so the request
- * knows that it was read, but in one piece: the core keeps an object for each.
+ * Reads the body of a full `Request` whole, past its stream: the core would
+ * keep an object for each piece. The stream ends as read, for whoever asks.
  * `undefined` when code has read it already, or is reading it.
  */
 export function wholeBody(
@@ -167,9 +169,15 @@ export function wholeBody(
     limit: number,
     tooLarge: (limit: number) => Error,
   ): Promise<Array<Uint8Array>> => {
+    if (body === source.stream) {
+      source.passed = true;
+      void body.getReader().cancel();
+      return collect(req, res, limit, tooLarge);
+    }
+    // The request was copied, and the copy has to get the body, too.
     source.whole = (): Promise<Uint8Array> => collect(req, res, limit, tooLarge).then(toBytes);
     const reader = body.getReader();
-    // More than one where a copy of the request had begun to read.
+    // More than one where the copy had begun to read.
     const pieces: Array<Uint8Array> = [];
     let total = 0;
     for (;;) {
@@ -186,10 +194,7 @@ export function wholeBody(
   return {
     contentType: headers.get("content-type") ?? "",
     contentLength: length === null ? Number.NaN : Number(length),
-    read: async (limit, tooLarge): Promise<Uint8Array> => {
-      const pieces = await read(limit, tooLarge);
-      return pieces.length === 1 ? pieces[0] : toBytes(pieces);
-    },
+    read: async (limit, tooLarge): Promise<Uint8Array> => toBytes(await read(limit, tooLarge)),
     text: async (limit, tooLarge): Promise<string> => toText(await read(limit, tooLarge)),
   };
 }

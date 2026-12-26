@@ -32,7 +32,7 @@ import {
   type Method,
 } from "./light-headers.js";
 import { headerOf } from "./raw-headers.js";
-import { TEXT_BYTES } from "./write.js";
+import { TEXT } from "./write.js";
 
 /** What the adapter's requests share: made once, when the handler is. */
 export interface Adapter {
@@ -255,7 +255,7 @@ export class LightResponse {
   /** Made when `headers` is first read, so a response nothing touches has none. */
   [HEADERS]: LightHeaders | undefined;
   /** Set with the real one, which no longer says so. */
-  declare [TEXT_BYTES]: number | undefined;
+  declare [TEXT]: string | null | undefined;
 
   constructor(body: string | null, status: number, headers: Record<string, string>) {
     this[LIGHT_PARTS] = [body, status, headers];
@@ -297,7 +297,7 @@ function realResponse(self: LightResponse): Response {
     // `Response` gives a string body a type of its own, also where middleware deleted it.
     if (!("content-type" in record)) real.headers.delete("content-type");
     self[REAL] = real;
-    self[TEXT_BYTES] = body === null ? 0 : Buffer.byteLength(body);
+    self[TEXT] = body;
     self[LIGHT_PARTS] = undefined;
   }
   return self[REAL] as Response;

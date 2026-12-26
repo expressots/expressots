@@ -309,6 +309,38 @@ describe.each([
     });
   });
 
+  describe("a request's body", () => {
+    const post = (server: Server, type: string): Promise<string> =>
+      raw(
+        server,
+        `POST / HTTP/1.1\r\nHost: a.test\r\nContent-Type: ${type}\r\nContent-Length: 8\r\nConnection: close\r\n\r\n{"a":1} `,
+      );
+
+    it("is read whole, also by a copy made before, and then counts as read", async () => {
+      const app = micro();
+      app.post("/", async (request, ctx) => {
+        const copy = request.clone();
+        const body = await ctx.body();
+        return { body, copy: await copy.text(), used: request.bodyUsed };
+      });
+      const answer = await post(await serving(app), "application/json");
+      expect(JSON.parse(bodyOf(answer))).toEqual({ body: { a: 1 }, copy: '{"a":1} ', used: true });
+    });
+
+    it("counts as read when it was read without a copy", async () => {
+      const app = micro();
+      app.post("/", async (request, ctx) => {
+        request.headers.set("x-seen", "1");
+        const bytes = (await ctx.body()) as Uint8Array;
+        // No memory that other requests' bytes pass through.
+        const own = bytes.buffer.byteLength === bytes.byteLength;
+        return { size: bytes.byteLength, own, used: request.bodyUsed };
+      });
+      const answer = await post(await serving(app), "application/octet-stream");
+      expect(JSON.parse(bodyOf(answer))).toEqual({ size: 8, own: true, used: true });
+    });
+  });
+
   describe("an answer that was fetched", () => {
     const PACKED: Array<[string, Buffer]> = [
       ["gzip", gzipSync(TEXT)],

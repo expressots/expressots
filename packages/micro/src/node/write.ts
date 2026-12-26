@@ -9,45 +9,39 @@ import type { ServerResponse } from "node:http";
 import { packed, unpackedByFetch } from "./content-coding.js";
 
 /**
- * On a response micro made from a handler's value: the bytes of its text, 0
- * for none. Its `Content-Length` is known then, whatever middleware set.
+ * On a response micro made from a handler's value: its text, `null` for none.
+ * It is written from here, with the length it has, whatever middleware set.
  */
-export const TEXT_BYTES = Symbol("textBytes");
+export const TEXT = Symbol("text");
 
-/** {@link TEXT_BYTES} of a response, when it has it. */
-const textBytesOf = (response: Response): number | undefined =>
-  (response as { [TEXT_BYTES]?: number })[TEXT_BYTES];
-
-/** The response to a handler's value: a full one, which carries its length. */
+/** The response to a handler's value: a full one, which carries its text. */
 export function textResponse(
   body: string | null,
   status: number,
   headers: Record<string, string>,
 ): Response {
-  return Object.assign(new Response(body, { status, headers }), {
-    [TEXT_BYTES]: body === null ? 0 : Buffer.byteLength(body),
-  });
+  const response = new Response(body, { status, headers });
+  (response as { [TEXT]?: string | null })[TEXT] = body;
+  return response;
 }
 
+/** What Node says itself. The rest an application may mean, such as `Connection: close`. */
+const OF_NODE: ReadonlySet<string> = new Set(["transfer-encoding", "keep-alive"]);
+
 /** Headers about one connection, which an answer fetched over another does not bring along. */
-const OF_ONE_CONNECTION = [
+const OF_ONE_CONNECTION: ReadonlySet<string> = new Set([
   ...["connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade"],
   ...["proxy-connection", "proxy-authenticate", "proxy-authentication-info"],
   "proxy-authorization",
-];
+]);
 
 /** The names of the headers this response is sent without. */
-function leftOut(headers: Headers, fetched: boolean): Set<string> {
+function leftOut(headers: Headers, fetched: boolean): ReadonlySet<string> {
   const connection = headers.get("connection")?.toLowerCase();
-  if (fetched) {
-    const named = connection ? connection.split(",").map((name) => name.trim()) : [];
-    return new Set([...OF_ONE_CONNECTION, ...named]);
-  }
-  // Node says these itself. The rest an application may mean, such as
-  // `Connection: close`, or `Upgrade` with a 426.
-  const names = new Set(["transfer-encoding", "keep-alive"]);
-  if (connection === "keep-alive") names.add("connection");
-  return names;
+  if (!fetched) return connection === "keep-alive" ? new Set([...OF_NODE, "connection"]) : OF_NODE;
+  if (!connection) return OF_ONE_CONNECTION;
+  const named = connection.split(",").map((name) => name.trim());
+  return new Set([...OF_ONE_CONNECTION, ...named]);
 }
 
 /** A `Content-Length` as a number, `undefined` without one. */
@@ -95,8 +89,10 @@ export async function writeResponse(
   res: ServerResponse,
   head: boolean,
 ): Promise<void> {
+  const text = (response as { [TEXT]?: string | null })[TEXT];
+  const known = text !== undefined && !response.bodyUsed && !response.body?.locked;
   // Of a body that was read already, or is being read, this throws.
-  const reader = response.body?.getReader();
+  const reader = known ? undefined : response.body?.getReader();
   if (isGone(res)) return reader && cancelUnread(reader);
 
   let begun = false;
@@ -111,20 +107,21 @@ export async function writeResponse(
     giveUp();
     resume?.();
   };
-  res.once("close", leave);
-  const waiting = res.socket ? undefined : res.req?.socket;
+  const waiting = !reader || res.socket ? undefined : res.req?.socket;
+  if (reader) res.once("close", leave);
   waiting?.once("close", leave);
 
   try {
     const { headers, status } = response;
-    const text = textBytesOf(response);
     const fetched = response.url !== "";
     const coding = headers.get("content-encoding");
     const without = leftOut(headers, fetched);
 
     let part: ReadableStreamReadResult<Uint8Array> | undefined;
+    // Then the coding is not the body's any more, nor is the length.
+    let unpacked = false;
     if (coding !== null && text === undefined) {
-      let unpacked = fetched && unpackedByFetch(coding);
+      unpacked = fetched && unpackedByFetch(coding);
       if (!unpacked && reader) {
         // A copy, `new Response(answer.body, answer)`, says no more that it was
         // fetched, and versions of a runtime differ: the bytes tell.
@@ -134,27 +131,27 @@ export async function writeResponse(
         if (left) return;
         unpacked = part.done || !packed(coding, Buffer.from(part.value));
       }
-      if (unpacked) without.add("content-encoding").add("content-length");
     }
 
-    let length = without.has("content-length")
-      ? undefined
-      : lengthOf(headers.get("content-length"));
+    let length =
+      unpacked || without.has("content-length")
+        ? undefined
+        : lengthOf(headers.get("content-length"));
     // Only the answer to a HEAD and a 304 name the length of a body they come without.
     const bodiless = head || status === 304;
-    if (text !== undefined && (reader || !bodiless)) {
+    if (typeof text === "string" || (text === null && !bodiless)) {
       // Only a chunked answer can announce a trailer.
-      length = headers.has("trailer") ? undefined : text;
+      length = headers.has("trailer") ? undefined : Buffer.byteLength(text ?? "");
     }
     if (status === 204) length = undefined;
-    else if (length && !reader && !bodiless) throw differs(length, "0");
+    else if (length && !reader && !text && !bodiless) throw differs(length, "0");
 
     res.statusCode = status;
     if (response.statusText) res.statusMessage = response.statusText;
     headers.forEach((value, name) => {
-      if (name !== "set-cookie" && name !== "content-length" && !without.has(name)) {
-        res.setHeader(name, value);
-      }
+      if (name === "set-cookie" || name === "content-length" || without.has(name)) return;
+      if (unpacked && name === "content-encoding") return;
+      res.setHeader(name, value);
     });
     if (length !== undefined) res.setHeader("content-length", length);
     // Each cookie stays its own header; joined, a browser reads one cookie.
@@ -163,7 +160,7 @@ export async function writeResponse(
 
     if (!reader || head) {
       giveUp();
-      res.end();
+      res.end(head ? undefined : text);
       return;
     }
 
