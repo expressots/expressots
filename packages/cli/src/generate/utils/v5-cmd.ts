@@ -1,9 +1,8 @@
 /**
- * `expressots generate` in a v5 preview project (`preview: "v5"` in
- * `expressots.config.ts`).
+ * `expressots generate` in a v5 project, as `projectApi()` says.
  *
  * The commands, aliases, path forms and file names are v4's; the code in
- * the files is the v5 API from `@expressots/core/next`. Imports are
+ * the files is the v5 API from the project's core. Imports are
  * relative, so no tsconfig path alias is added.
  */
 
@@ -22,6 +21,7 @@ import {
 	relativeImport,
 	type WiringResult,
 } from "../../utils/v5-wiring";
+import type { V5Import } from "../../utils/project-api";
 import { eventClass } from "./event-class";
 import {
 	freeName,
@@ -45,6 +45,8 @@ import {
 import { handlerOptions } from "./v4-names";
 
 type V5Options = {
+	/** What the code imports the v5 API from. */
+	core: V5Import;
 	event?: string;
 	priority?: number;
 };
@@ -265,6 +267,7 @@ async function generateService(
 	target: string,
 	method: string,
 	config: ExpressoConfig,
+	core: V5Import,
 ): Promise<void> {
 	const shape = routeShape(method);
 	const project = readProject(config.sourceRoot);
@@ -325,6 +328,7 @@ async function generateService(
 	const className = plan.names[0].name;
 	const data = {
 		...shape,
+		core,
 		method: shape.decorator,
 		className,
 		fileName,
@@ -363,6 +367,7 @@ async function generateService(
 			template: {
 				path: `${TEMPLATES}/module-service.tpl`,
 				data: {
+					core,
 					className,
 					moduleName: anyCaseToPascalCase(c.moduleName),
 					path: relativeImport(modulePath, c.outputPath),
@@ -389,18 +394,18 @@ export async function v5Process(
 	target: string,
 	method: string,
 	config: ExpressoConfig,
-	options: V5Options = {},
+	options: V5Options,
 ): Promise<string> {
 	if (V5_REFUSED[schematic]) {
 		printError(
-			`No ${schematic} in a v5 preview project: ${V5_REFUSED[schematic]}`,
+			`No ${schematic} in a v5 project: ${V5_REFUSED[schematic]}`,
 			schematic,
 		);
 		process.exit(1);
 	}
 
 	if (schematic === "service") {
-		await generateService(target, method, config);
+		await generateService(target, method, config, options.core);
 		return target;
 	}
 
@@ -451,7 +456,10 @@ export async function v5Process(
 	const write = (template: string, data: Record<string, string | boolean>) =>
 		writeTemplate({
 			outputPath: f.outputPath,
-			template: { path: `${TEMPLATES}/${template}`, data },
+			template: {
+				path: `${TEMPLATES}/${template}`,
+				data: { core: options.core, ...data },
+			},
 		});
 
 	switch (schematic) {

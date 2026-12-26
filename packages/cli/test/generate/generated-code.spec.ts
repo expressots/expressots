@@ -176,7 +176,7 @@ beforeEach(() => {
 	dir = fs.mkdtempSync(path.join(os.tmpdir(), "g-code-"));
 	process.chdir(dir);
 	fs.mkdirSync("src");
-	fs.writeFileSync("package.json", `{"dependencies":{"zod":"4"}}`);
+	fs.writeFileSync("package.json", `{"dependencies":{"zod":"4","@expressots/adapter-express":"^5.0.0"}}`);
 	fs.writeFileSync("tsconfig.json", `{"compilerOptions":{}}`);
 	jest.spyOn(console, "log").mockImplementation(() => undefined);
 	jest.spyOn(process, "exit").mockImplementation((code) => {

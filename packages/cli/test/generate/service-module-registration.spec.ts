@@ -78,6 +78,10 @@ function readModuleImportSpec(): string | null {
 beforeEach(() => {
 	originalCwd = process.cwd();
 	tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-svc-"));
+	fs.writeFileSync(
+		path.join(tmpDir, "package.json"),
+		`{"dependencies":{"@expressots/adapter-express":"^5.0.0"}}`,
+	);
 	process.chdir(tmpDir);
 	loadConfigMock.mockReset();
 	loadConfigMock.mockResolvedValue({

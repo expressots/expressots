@@ -28,6 +28,7 @@ import {
 	withV4Half,
 } from "../check/cli";
 import Compiler from "../utils/compiler";
+import { projectApi } from "../utils/project-api";
 import { v4Half } from "./v4-routes";
 import { formatV5Report, type V5Description } from "./v5-report";
 
@@ -160,7 +161,7 @@ export const inspectCommand = (): CommandModule<
 	return {
 		command: "inspect",
 		describe:
-			"Print the project's routes, providers, middleware and dependencies: read from source, or in a v5 preview project from the application's describe(), which runs app.ts without starting it. In a project on v4 and v5 it lists the routes of both.",
+			"Print the project's routes, providers, middleware and dependencies: read from source, or in a v5 project from the application's describe(), which runs app.ts without starting it. In a project on v4 and v5 it lists the routes of both.",
 		builder: {
 			json: {
 				type: "boolean",
@@ -175,13 +176,13 @@ export const inspectCommand = (): CommandModule<
 			app: {
 				type: "string",
 				description:
-					"v5 preview projects: the file that exports the application (default: <sourceRoot>/app.ts)",
+					"v5 projects: the file that exports the application (default: <sourceRoot>/app.ts)",
 			},
 		},
 		handler: async (argv) => {
 			// A v5 project: the application's own describe(), not a scan.
 			const config = await Compiler.loadConfigIfPresent();
-			if (config?.preview === "v5") {
+			if (projectApi(config).api === "v5") {
 				process.exit(await inspectV5(argv));
 			}
 			if (!existsSync(studioBinPath(process.cwd()))) {
