@@ -151,7 +151,10 @@ With `opinionated: false`, `g s` and `g c` write the route of the method you giv
 apart. Without a method the controller is an empty class.
 
 A v5 route always has both, `/user/create`. One that the project answers already, with
-the same method, is refused, since the application would not start (`EXP1009`).
+the same method, is refused, since the application would not start (`EXP1009`). A new
+route is listed before the one that would take its requests, `/users/me` before
+`/users/:id`; if their modules come in the other order, `g` writes nothing and names
+what to change in `createApp()`.
 
 ### Guidance for AI coding tools
 
@@ -593,7 +596,9 @@ route that loses it. Without an `Authenticator` those routes stay on v4
 When two routes match one request, v4 asks the controller imported last and v5 the
 one listed first. Where that is another one, `shadowed-route` blocks and names both.
 List v4's winner first, as in `CreateModule([DraftController, PageController])`: v4
-does not go by the list, so its answers stay.
+does not go by the list, so its answers stay. A route v4 never reaches, as
+`/users/me` after `/users/:id`, blocks too: delete it, or put it first in one
+controller and look at its guards.
 
 More that v5 would do without a word is named:
 

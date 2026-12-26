@@ -5,7 +5,7 @@
  * field or the constructor of something the container creates.
  */
 
-import { FrameworkError } from "../diagnostics/framework-error.js";
+import { adviceFor, fail } from "./option-names.js";
 import type { ProviderRecord, Scope } from "./records.js";
 import { provideAliases, provideScopes, providerRecord } from "./registry.js";
 import { nameOf, type Class, type Token } from "./tokens.js";
@@ -58,13 +58,10 @@ export function inject<T>(
   options: InjectOptions = {},
 ): T | undefined {
   if (!active) {
-    throw new FrameworkError(
-      `inject(${nameOf(token)}) was called outside the application.`,
-      "EXP1005",
-      {
-        fix: "Call inject() in a field or the constructor of a provider or controller, which createApp() creates.",
-      },
-    );
+    throw fail("EXP1005", `inject(${nameOf(token)})`, "cannot work here", [
+      "it was called outside the application.",
+      "Call it in a field or the constructor of a provider or controller.",
+    ]);
   }
   return active.container.resolve(token, active, options.optional === true) as
     T | undefined;
@@ -117,18 +114,19 @@ export class Container {
         provideAliases.get(token) ??
         (provideScopes.has(token) ? (token as Class) : undefined);
       if (!cls) {
-        if (optional) return undefined;
-        throw new FrameworkError(
-          `${owner || "The application"} needs ${name}, but nothing provides it.`,
+        if (optional && token) return undefined;
+        throw fail(
           "EXP1001",
-          {
-            ...(owner && { requestedBy: owner }),
-            dependencyChain: pathTo(from, name),
-            fix:
-              typeof token === "function"
-                ? `Mark ${name} with @provide(), @provideSingleton() or @provideTransient().`
-                : `List { provide: ${name}, useValue } (or useClass, useFactory) in a module.`,
-          },
+          owner || "createApp()",
+          `needs ${name}`,
+          adviceFor(
+            token,
+            "nothing provides it.",
+            typeof token === "function"
+              ? `Mark ${name} with @provide() or @provideSingleton().`
+              : `List { provide: ${name}, useValue } in a module.`,
+          ),
+          pathTo(from, name),
         );
       }
       record = providerRecord({ provide: token, useClass: cls });
@@ -144,13 +142,15 @@ export class Container {
       const holder =
         from.chain.filter((link) => link.scope !== "transient").pop()?.name ??
         owner;
-      throw new FrameworkError(
-        `${holder} is created once per application but injects ${name}, which is created per request.`,
+      throw fail(
         "EXP1003",
-        {
-          dependencyChain: pathTo(from, name),
-          fix: `Make ${holder} per request too (@provide(), or { scope: "request" } on a controller), make ${name} @provideSingleton(), or pass the value as an argument.`,
-        },
+        holder,
+        `injects ${name}, which is created per request`,
+        [
+          `${holder} is created once per application.`,
+          `Mark ${name} with @provideSingleton(), create ${holder} per request too, or pass the value as an argument.`,
+        ],
+        pathTo(from, name),
       );
     }
 
@@ -168,21 +168,20 @@ export class Container {
       const first = from.chain.findIndex((link) => link.token === token);
       if (first >= 0) {
         const loop = pathTo(from, name).slice(first);
-        throw new FrameworkError(
-          `${loop[0]} needs ${loop.slice(1).join(", which needs ")}.`,
+        throw fail(
           "EXP1004",
-          {
-            dependencyChain: loop,
-            fix: "Move what they share into a third provider, or pass one of them as an argument.",
-          },
+          loop[0],
+          `needs ${loop.slice(1).join(", which needs ")}`,
+          ["each waits for the next.", "Move what both need into a third."],
+          loop,
         );
       }
       const previous = active;
+      // One made for the application is made outside any request, so
+      // nothing it needs can be per request.
       active = {
         container: this,
         owner: name,
-        // One made for the application is made outside any request, so
-        // nothing it needs can be per request.
         frame: lasting ? undefined : from.frame,
         chain: [...from.chain, { name, scope, token }],
       };

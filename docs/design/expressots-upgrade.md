@@ -410,11 +410,13 @@ Checked by sending requests to both, and in the code of both routers. Neither pr
 | Of controllers  | The one whose file is **loaded last** comes first. The lists of the modules do not count | As listed, module by module     |
 | In a controller | As written                                                                               | As written                      |
 | The same route  | The first of that order answers, the other never does                                    | `createApp()` stops: EXP1009    |
+| One it covers   | `/users/me` after `/users/:id`: never answers                                            | `createApp()` stops: EXP1009    |
 | `id: number`    | Does not choose the route: `/latest` reaches `/:id` as `NaN`                             | Does not either: it answers 400 |
 
 - `upgrade` follows the imports from the entry point as Node loads them, once with the imports only decorator metadata needs (`tsc`) and once without (`tsx`). If the two differ, or a file is loaded by `import()`, the order is not known and an overlap blocks.
-- Only where the winner differs does it block. The fix is the order of the list: v4 does not read it, so its answers stay, and v5 then has v4's winner. A test makes each fix word for word.
-- A module that is on v5 already answers before v4 today, and goes on doing so, since the modules that move are listed after it. Only the same route twice blocks there.
+- Two routes that share only some requests block only where the winner differs. The fix is the order of the list: v4 does not read it, so its answers stay, and v5 then has v4's winner. A test makes each fix word for word.
+- **A route v4 never reaches blocks, and `upgrade` never reorders it.** Another one answers the same requests, or takes them all, as `/users/:id` does with `/users/me`. An upgrade must not open a route that never answered, whose guards nobody has tried. The finding names both; the fix is to delete the hidden one, or to put it first in one controller and look at its guards.
+- A module that is on v5 already answers before v4 today, and goes on doing so, since the modules that move are listed after it. Only a route that one of the served routes hides completely blocks there.
 
 ### What kept callers out
 

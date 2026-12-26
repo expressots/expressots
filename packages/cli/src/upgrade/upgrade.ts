@@ -42,6 +42,9 @@ import {
 import { UpgradeError } from "./upgrade-error";
 import type { Listed } from "./mixed";
 import type { WritePlan } from "./write";
+import { covers } from "../utils/route-covers";
+
+export { covers };
 
 export interface UpgradeOptions {
 	cwd: string;
@@ -117,7 +120,7 @@ class Upgrade {
 	private loadOrder?: LoadOrder;
 	private isCompared = false;
 	/** The routes of the modules on v5 already, by what `createApp()` compares. */
-	private served: ReadonlyMap<string, string> = new Map();
+	private served: ReadonlyArray<Served> = [];
 
 	constructor(
 		private readonly p: Project,
@@ -1428,7 +1431,7 @@ class Upgrade {
 					.map((route) => ({ route, slice })),
 			),
 		);
-		const say = ({ method, path, handler }: Route): string =>
+		const say = ({ method, path, handler }: Served): string =>
 			`${method} ${path} (${handler})`;
 		const found: Array<() => void> = [];
 		/** The modules, or controllers, one of which has to come first. */
@@ -1440,14 +1443,18 @@ class Upgrade {
 			then: Route;
 		}> = [];
 		routes.forEach(({ route, slice }, index) => {
-			const taken = this.served.get(answering(route));
+			const taken = this.served.find(
+				(one) => one.method === route.method && hides(one, route),
+			);
 			if (taken !== undefined)
 				found.push(() =>
 					this.reporter(slice.name, slice)(
 						"blocked",
 						"shadowed-route",
 						route.node,
-						`${say(route)} answers the same requests as ${taken}, on v5 already, and createApp() refuses to start with both (EXP1009).`,
+						answering(taken) === answering(route)
+							? `${say(route)} answers the same requests as ${say(taken)}, on v5 already, and createApp() refuses to start with both (EXP1009).`
+							: `${say(taken)}, on v5 already, takes every request for ${say(route)}, and createApp() refuses to start with a route nothing can reach (EXP1009).`,
 						"v5 answers them already, so this one is never reached: delete it, or give it another path.",
 					),
 				);
@@ -1465,10 +1472,9 @@ class Upgrade {
 							other.owner,
 							route.owner,
 						);
+				/** As v4 has them. */
+				const [wins, never] = isLater ? [other, route] : [route, other];
 				if (answering(route) === answering(other)) {
-					const [wins, never] = isLater
-						? [other, route]
-						: [route, other];
 					found.push(() =>
 						this.reporter(slice.name, slice)(
 							"blocked",
@@ -1490,7 +1496,22 @@ class Upgrade {
 							"Put both methods in one controller, the one that answers in v4 first: v4 and v5 both take the first there. Or give one another path.",
 						),
 					);
-				else {
+				else if (covers(wins.path, never.path)) {
+					const its = never === route ? slice : next.slice;
+					found.push(() =>
+						this.reporter(its.name, its)(
+							"blocked",
+							"shadowed-route",
+							never.node,
+							`${say(wins)} takes every request for ${say(never)}: v4 never reaches ${never.handler}, and createApp() refuses to start with a route nothing can reach (EXP1009).`,
+							`Delete ${never.handler}: it never answered on v4. If it should answer, ${
+								isOne
+									? "write it first"
+									: "put both methods in one controller, this one first"
+							}, and look at its guards: callers reach it for the first time.`,
+						),
+					);
+				} else {
 					const [first, second] =
 						slice === next.slice
 							? [other.owner, route.owner]
@@ -1536,11 +1557,11 @@ class Upgrade {
 	}
 
 	/** What the modules on v5 already serve, as far as decorators say it. */
-	private servedRoutes(): Map<string, string> {
+	private servedRoutes(): Array<Served> {
 		const { p } = this;
 		const { ts } = p;
 		const { v5, prefix } = this.reading;
-		const found = new Map<string, string>();
+		const found: Array<Served> = [];
 		const visit = (node: TS.Expression): void => {
 			const value = p.valueOf(
 				ts.isSpreadElement(node) ? node.expression : node,
@@ -1568,10 +1589,10 @@ class Upgrade {
 						method: origin.name,
 						path: joinPath(prefix, base, path),
 					};
-					found.set(
-						answering(route),
-						`${route.method} ${route.path} (${p.name(owner)}.${member.name?.getText()})`,
-					);
+					found.push({
+						...route,
+						handler: `${p.name(owner)}.${member.name?.getText()}`,
+					});
 				}
 		};
 		if (v5) visit(v5.modules);
@@ -2340,6 +2361,13 @@ class Upgrade {
 	}
 }
 
+/** A route, and the method that answers it. */
+type Served = Pick<Route, "method" | "path" | "handler">;
+
+/** Whether nothing is left for `route` after `first`. */
+const hides = (first: Served, route: Served): boolean =>
+	answering(first) === answering(route) || covers(first.path, route.path);
+
 /** What `createApp()` compares: two routes with the same are EXP1009. */
 function answering({ method, path }: { method: string; path: string }): string {
 	return `${method} ${path.replace(/:[^/]+/g, ":")}`;
@@ -2383,26 +2411,6 @@ function keysWhere<K, V>(
 function startsWithPath(path: string, start: string): boolean {
 	const read = (one: string): string => `${joinPath(one)}/`.toLowerCase();
 	return read(path).startsWith(read(start));
-}
-
-/** Whether every path of `other` is one `path` answers: `/users/:id` covers `/users/export`. */
-export function covers(path: string, other: string): boolean {
-	const parts = joinPath(path).toLowerCase().split("/").filter(Boolean);
-	const others = joinPath(other).toLowerCase().split("/").filter(Boolean);
-	for (const [index, part] of parts.entries()) {
-		if (part.startsWith("*")) return others.length > index;
-		const against = others[index];
-		if (against === undefined || against.startsWith("*")) return false;
-		if (part === against) continue;
-		if (!part.includes(":")) return false;
-		// `:id` matches any one segment; `v:id` what starts with `v`.
-		const pattern = part
-			.split(/:[a-z_$][\w$]*/)
-			.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-			.join("[^/]+");
-		if (!new RegExp(`^${pattern}$`).test(against)) return false;
-	}
-	return parts.length === others.length;
 }
 
 /** Whether one request could have both paths. A pattern of Express's own is taken as any text. */

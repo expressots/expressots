@@ -139,7 +139,7 @@ describe("trustProxy as a list", () => {
 
 describe("a trustProxy that cannot be used stops the start", () => {
   it.each<[string, unknown, string]>([
-    ["true", true, "cannot use true as trustProxy"],
+    ["true", true, "cannot use true"],
     ["every IPv4 address", ["0.0.0.0/0"], "no wider than 10.0.0.0/8"],
     ["every IPv6 address", ["::/0"], "no wider than 10.0.0.0/8"],
     ["every address in halves", ["0.0.0.0/1", "128.0.0.0/1"], "no wider than 10.0.0.0/8"],

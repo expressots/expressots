@@ -181,7 +181,7 @@ describe("serve() in production", () => {
       ["The fallback did not stop cleanly", "The server did not start"],
       1,
     ],
-    ["the port is none", "options.port = 'abc';", ["v5", "v4", "The server did not start"], 1],
+    ["the port is none", "options.port = 'abc';", ["v4", "The server did not start"], 1],
     ["the port is taken", "taken = true;", ["v5", "v4", "The server did not start"], 1],
   ])("logs each thing once, in order, when %s", async (_, change, expected, status) => {
     const { code, out, err } = await run(
@@ -214,7 +214,7 @@ describe("serve() in production", () => {
       `process.on("unhandledRejection", (e) => console.log("own " + e.message)); serve(micro(), { port: 70000 });`,
     ).ended;
     expect(own.code).toBe(0);
-    expect(own.out).toContain("own options.port");
+    expect(own.out).toContain("own serve({ port }) was given no port number.");
   });
 
   it("leaves other failures as they are", async () => {

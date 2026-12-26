@@ -285,11 +285,14 @@ describe("the Node adapter", () => {
       const requestedBy = `serve({ port: ${port} })`;
       const fix =
         "Stop that process, or start on another port: PORT=<n>, where the application passes it to serve(app, { port }).";
+      const why =
+        "two processes cannot listen on one port: often it is this application, started before.";
+      const what = `cannot listen on 127.0.0.1: port ${port} is in use by another process`;
       await expect(serve(app, { port, hostname: "127.0.0.1" })).rejects.toMatchObject({
         name: "FrameworkError",
         code: "EXP4001",
-        message: `Port ${port} on 127.0.0.1 is in use by another process.\n  Requested by: ${requestedBy}\n  Fix: ${fix}\n  Code: EXP4001`,
-        details: { requestedBy, fix },
+        message: `${requestedBy} ${what}.\n  Requested by: ${requestedBy}\n  Why: ${why}\n  Fix: ${fix}\n  Code: EXP4001`,
+        details: { requestedBy, why, fix },
       });
       expect(stopped).toBe(true);
     } finally {
