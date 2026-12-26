@@ -7,7 +7,7 @@
  * carries the requests.
  */
 
-import { log } from "../log.js";
+import { environmentOf, log } from "../log.js";
 import type { FetchHandler } from "../micro.js";
 import { compilePath, type CompiledPath } from "../router.js";
 import type { Fallback } from "./fallback.js";
@@ -71,9 +71,9 @@ function isMissing(error: unknown, specifier: string): boolean {
  *
  * @param routes - The application's routes, when it can list them.
  * @param describe - The application as data, when it can describe itself.
- * @param environment - The application's, for what this logs.
+ * @param environment - The one the application was given, if any.
  * @param setting - `false` never starts it; `true` or options start it in
- *   any environment; left out, it starts in development only.
+ *   any environment; left out, it starts where {@link environmentOf} says development.
  */
 export async function startStudio(
   routes: (() => Array<{ method: string; path: string }>) | undefined,
@@ -83,9 +83,7 @@ export async function startStudio(
   environment?: string,
 ): Promise<StudioSession | undefined> {
   if (setting === false || process.env.EXPRESSOTS_STUDIO === "false") return undefined;
-  const nodeEnv = process.env.NODE_ENV;
-  const development = nodeEnv === undefined || nodeEnv === "development";
-  if (!development && setting === undefined) return undefined;
+  if (setting === undefined && environmentOf(environment) !== "development") return undefined;
 
   let StudioAgent: AgentClass | undefined;
   try {

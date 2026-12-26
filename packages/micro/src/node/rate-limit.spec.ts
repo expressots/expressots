@@ -93,6 +93,19 @@ describe("rateLimit()", () => {
     expect(await status(app, "2001:db8:0:2::1")).toBe(200);
   });
 
+  it("counts a link-local client, whatever its interface is called", async () => {
+    const limit = rateLimit({ max: 1 });
+    const url = new URL("http://localhost/");
+    const ask = async (clientAddress: string): Promise<number> => {
+      const ctx = { clientAddress, url } as never;
+      return (
+        (await limit(new Request(url), ctx, () => Promise.resolve(new Response("ok")))) as Response
+      ).status;
+    };
+    expect(await ask("fe80::1%a-long-interface-name-with:colons")).toBe(200);
+    expect(await ask("fe80::1%a-long-interface-name-with:colons")).toBe(429);
+  });
+
   it("keeps separate limits for separate calls, and one for a shared one", async () => {
     const shared = rateLimit({ max: 1 });
     const app = micro()
