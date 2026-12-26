@@ -1,6 +1,6 @@
 {
   "name": "@expressots/compat",
-  "version": "4.6.1",
+  "version": "4.6.2",
   "description": "Expressots - the v4 API of @expressots/core, for applications that move to v5 step by step (@compat)",
   "author": "Richard Zampieri",
   "main": "./lib/cjs/index.js",
