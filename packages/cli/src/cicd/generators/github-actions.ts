@@ -6,6 +6,7 @@ import { githubImageScan } from "../image-scan";
 import { otherImage } from "../other-image";
 import { githubSetup } from "../package-manager";
 import { INFORMATIVE, type ProjectChecks } from "../project-checks";
+import { githubInstall, githubYarnVariables } from "../registry-install";
 import { testSteps } from "../test-job";
 import {
 	getCiInstallCommand,
@@ -62,7 +63,10 @@ function generateWorkflowContent(options: GeneratorOptions): string {
 	} = options;
 
 	const registry = dockerRegistry || "ghcr.io";
-	const installCmd = getCiInstallCommand(packageManager);
+	const install = githubInstall(
+		packageManager,
+		getCiInstallCommand(packageManager),
+	);
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const setupSteps = githubSetup(packageManager);
 	const deploysPushed =
@@ -83,7 +87,7 @@ on:
 env:
   NODE_VERSION: '${nodeVersion}'
   REGISTRY: ${registry}
-  IMAGE_NAME: \${{ github.repository }}
+  IMAGE_NAME: \${{ github.repository }}${githubYarnVariables(packageManager)}
 
 jobs:
 `;
@@ -99,7 +103,7 @@ jobs:
 ${setupSteps}
       
       - name: Install dependencies
-        run: ${installCmd}
+        ${install}
       
       - name: Run linter
         run: ${checks.lint}
@@ -118,7 +122,7 @@ ${setupSteps}
 ${setupSteps}
       
       - name: Install dependencies
-        run: ${installCmd}
+        ${install}
       
 ${testSteps.github(checks.tests)}`;
 
@@ -215,7 +219,7 @@ ${testSteps.github(checks.tests)}`;
 ${setupSteps}
       
       - name: Install dependencies
-        run: ${installCmd}
+        ${install}
       
       - name: Build application
         run: ${buildCmd}
@@ -242,7 +246,7 @@ ${
 ${setupSteps}
       
       - name: Install dependencies
-        run: ${installCmd}
+        ${install}
       
       - name: Build application
         run: ${buildCmd}
