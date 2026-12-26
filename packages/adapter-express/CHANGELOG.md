@@ -1,5 +1,70 @@
 # @expressots/adapter-express
 
+## 4.6.2
+
+### Patch Changes
+
+- 3afb0c1: Error answers are always sent as JSON, whatever content type the handler or a middleware had set for the answer that was not sent.
+
+  - **Error handlers.** `{ code, error }` is `application/json`, and a problem document of a built-in exception filter is `application/problem+json`. A JSON type that is already set stays, `application/vnd.api+json` for example. Without exception filters, `problemJson: true` always sends `application/problem+json`.
+  - **`sendErrorResponse()` of an exception filter.** A JSON type the filter sets itself stays. Any other type becomes `application/json`. Without a type it is `application/problem+json`, as before.
+  - **Other answers of the framework.** A JSON type is also sent for a failed validation, a refused upload, `406`, the health check, the view debugger, a lazy module that is not ready, `404` of `micro()`, the errors of `createProxy()` and the `500` of `vercelAdapter()`.
+
+  Status and body are the same as before, and so is everything a handler sends itself.
+
+- 7ee2528: A v4 application with `"type": "module"` loads its optional packages. An ES module application whose `this.Middleware.security()` or preset had no effect now sends helmet's headers, applies its CORS settings and applies its rate limit. `parse()` with cookies, `compress()`, `session()`, `logger()`, `@FileUpload` and `render()` work there too. Before, each package was reported as not installed, and an upload was answered with 500.
+
+  Check after the update of an ES module application:
+
+  - The Content-Security-Policy that helmet sends, on pages with inline scripts or with scripts, styles or images from other origins.
+  - The allowed CORS origins. Before, the application sent no CORS headers, so browsers let no other origin read its answers. Without a `cors` setting of your own, `security()` and its presets allow every origin, except `"strict"`, which allows none. Set `cors: { origin: [...] }` to name yours.
+  - The rate limit. Requests over it are answered with 429.
+
+  CommonJS applications find the same packages in the same folders as before. In both kinds, `EXP4011` and "not installed" now appear only when a package is missing. A package that is installed but fails while it loads is named with its error.
+
+- Release v4.6.2
+- 3afb0c1: `cloudflareAdapter()` and `awsLambdaAdapter()` keep the content type a handler sets for a string or a `Buffer`, and for JSON when it is a JSON type. `res.type("text/plain").send(text)` arrives as `text/plain`, and `res.type("application/problem+json").json(body)` as `application/problem+json`.
+
+  - Without a type, or with an empty one, `send()` of a string is `text/html`, as before. Of a list of types the first is sent.
+  - `json()` and `send()` of an object keep a JSON type only, such as `application/vnd.api+json`, with or without parameters. With any other type, or none, they send `application/json`, as before.
+  - `send()` of a `Buffer` without a type is `application/octet-stream`, as in Express.
+  - On AWS Lambda, strings and JSON are encoded as before, whatever type is set: as text, unless `binaryContentTypes` lists `text/html` for strings or `application/json` for JSON. A `Buffer` with a type follows `binaryContentTypes`, as before. A `Buffer` without a type goes out as text when its bytes are valid UTF-8, as before, and otherwise as base64, so that it arrives byte for byte.
+
+- 0b8f9e9: A v4 start that fails early no longer ends without a word. When a field initializer, the constructor or `globalConfiguration()` of the application threw, and the caller of `bootstrap()` caught the rejection and ended the process, it ended with status 1 and no output at all, not even what the caller printed: output is held back during a start, so that the banner comes first, and a start that failed that early never let it go. `bootstrap()` now prints what was held back, in order, and then the error, whatever the caller does with it. The console works normally again afterwards, also for an application that catches the error and goes on.
+
+  The same holds without `bootstrap()`, for `new App()` with `listen()` or `getRequestListener()`, and when the application itself calls `process.exit()` during its start: what was held back is printed at the latest when the process ends. A callback given to `process.stdout.write()` or `process.stderr.write()` is now called during a start too.
+
+  A start that works prints the same as before.
+
+- 8f25dc5: `PerformanceInterceptor` records in the application's own `PerformanceInterceptorService`, also when that is bound after `setupInterceptorsForExpress()`: with `bind()` or `rebind()`, up to the first request that runs the interceptor. The metrics of the new service stayed empty after `rebind()`, and `bind()` made it ambiguous (EXP1013). A subclass of `PerformanceInterceptor` that the setup creates keeps the service it was created with, as before.
+
+  The warning EXP4017 about interceptors no longer comes after a start that failed or was stopped. A process that ends because nothing is left to do, while `postServerInitialization()` still waits, now gives it before it ends.
+
+  When `listen()` cannot open its port, for example because another process took it a moment before, the start now ends there: `postServerInitialization()` and the providers' `bootstrap()` no longer run, no banner is printed and no signal handlers are added. `listen()` rejects as before.
+
+- e715286: What a handler returns keeps the content type the handler has set, on every Express 5 version.
+
+  - **A type set as a list,** as in `res.setHeader("Content-Type", ["application/problem+json"])`: with Express 5.3.0 it was replaced by `text/html`. The client now receives the first entry of the list, with `; charset=utf-8`, and with `Vary: Accept-Encoding` where answers are compressed, as for a type set as text.
+  - **An empty type or an empty list:** the client now receives Express's default for the value, such as `application/json; charset=utf-8` for an object and `text/html; charset=utf-8` for a string.
+  - This holds for every value a handler returns, in controllers, `@Render()` views, `micro()`, `createMicroAPI()` and the service proxy.
+
+- Updated dependencies [cfc279c]
+- Updated dependencies [3afb0c1]
+- Updated dependencies [7ee2528]
+- Updated dependencies [090b7b8]
+- Updated dependencies [8e9abd6]
+- Updated dependencies
+- Updated dependencies [e67c224]
+- Updated dependencies [c32d45c]
+- Updated dependencies [8ad617e]
+- Updated dependencies [0b8f9e9]
+- Updated dependencies [8f25dc5]
+- Updated dependencies [2352c8f]
+- Updated dependencies [b2a06e1]
+- Updated dependencies [062509a]
+  - @expressots/core@4.6.2
+  - @expressots/shared@4.6.2
+
 ## 4.6.1
 
 ### Patch Changes
