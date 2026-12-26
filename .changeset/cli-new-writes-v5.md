@@ -8,3 +8,4 @@
 - Generated v5 code imports from `@expressots/core` with core 5, and from `@expressots/core/next` with 4.6.
 - **Removed: `expressots templates`.** `containerize`, `cicd` and `migrate` write their files without templates.
 - **Removed: `containerize --preset dev`.** `expressots containerize docker development` writes an image to develop in.
+- A v4 service from `generate service` imports its DTOs as types, so `expressots check` and `start` work with Bun, which failed with `Export named 'ICreateRequestDTO' not found`.
