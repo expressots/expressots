@@ -2,17 +2,6 @@
 
 import { AppExpress } from "../application-express";
 
-// Mocking the necessary functions from './render/engine'
-jest.mock("../render/engine", () => {
-  const actual = jest.requireActual("../render/engine");
-  return {
-    ...actual,
-    setEngineEjs: jest.fn(),
-    setEngineHandlebars: jest.fn(),
-    setEnginePug: jest.fn(),
-  };
-});
-
 // Mock classes and types
 
 describe("AppExpress.setGlobalRoutePrefix() setGlobalRoutePrefix method", () => {

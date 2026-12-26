@@ -8,14 +8,6 @@ class AppExpressTestable extends AppExpress {
   }
 }
 
-jest.mock("../render/engine", () => {
-  return {
-    setEngineEjs: jest.fn(),
-    setEngineHandlebars: jest.fn(),
-    setEnginePug: jest.fn(),
-  };
-});
-
 jest.mock("express", () => {
   return {
     Application: jest.fn(),

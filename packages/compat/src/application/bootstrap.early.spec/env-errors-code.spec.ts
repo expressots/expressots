@@ -236,7 +236,7 @@ describe("an environment that is not valid (EXP4008)", () => {
       ...expected.config,
     };
 
-    it("rejects with the code, who asked, why and the fix, and logs nothing", async () => {
+    it("rejects with the code, who asked, why and the fix, and logs it once", async () => {
       prepare(expected);
 
       const error = await refused(start({ envFileConfig: config }));
@@ -253,7 +253,12 @@ describe("an environment that is not valid (EXP4008)", () => {
         "  Code: EXP4008",
       ]);
       expect(error.message).not.toContain(SECRET);
-      expect(logged).not.toHaveBeenCalled();
+      // As every other failure of a start: a caller that only sets the exit
+      // code must not end in silence.
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(logged.mock.calls[0][0]).toBe(
+        `Bootstrap failed: ${error.message}`,
+      );
       expect(listen).not.toHaveBeenCalled();
     });
 
@@ -306,11 +311,11 @@ describe("an environment that is not valid (EXP4008)", () => {
       server: { port: 0 },
     });
 
-    it("rejects with that error, and logs nothing", async () => {
+    it("rejects with that error, and logs it once", async () => {
       const error = await refused(start(config()));
 
       expect(error).toBeInstanceOf(TypeError);
-      expect(logged).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledTimes(1);
     });
 
     it("is reported by a check run", async () => {

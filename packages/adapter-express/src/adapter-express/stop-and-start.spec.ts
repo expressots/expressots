@@ -202,8 +202,8 @@ describe("the environment of listen()", () => {
     expect(await started(undefined)).toMatchObject({ env: "development", development: true });
   });
 
-  it("is development with NODE_ENV=test, until 5.0", async () => {
-    expect(await started("test")).toMatchObject({ env: "development", development: true });
+  it("is test when NODE_ENV says so", async () => {
+    expect(await started("test")).toMatchObject({ env: "test", development: false });
   });
 
   it("is staging when NODE_ENV says so", async () => {
@@ -230,9 +230,8 @@ describe("the environment of listen()", () => {
       process.env.NODE_ENV = before;
     });
 
-    it("leaves an application what it has behind isDevelopment()", async () => {
-      const response = await app.request.get("/dev").expectStatus(200).execute();
-      expect(response.body).toEqual({ dev: true });
+    it("leaves out what an application has behind isDevelopment()", async () => {
+      await app.request.get("/dev").expectStatus(404).execute();
     });
   });
 
@@ -346,9 +345,9 @@ describe("a signal after listen()", () => {
     expect(ran).toEqual([
       "configureServices",
       "started",
+      "closed",
       "shutdown SIGTERM",
       "serverShutdown SIGTERM",
-      "closed",
     ]);
     expect(stdout).toContain("Error during shutdown: stuck");
     expect(status).toBe(1);
@@ -530,7 +529,7 @@ describe("the signal listeners of getRequestListener()", () => {
     expect(count()).toEqual(none);
   });
 
-  it("are not added by listen()'s start", async () => {
+  it("are there from the start of listen() until the stop", async () => {
     const none = count();
     let during: Array<number> = [];
     class Counting extends App {
@@ -540,7 +539,7 @@ describe("the signal listeners of getRequestListener()", () => {
     }
     const app = new Counting();
     await app.listen(0);
-    expect(during).toEqual(none);
+    expect(during).toEqual(none.map((before) => before + 1));
     await app.stop();
     expect(count()).toEqual(none);
   });
