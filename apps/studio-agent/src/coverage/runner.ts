@@ -1,11 +1,11 @@
 /**
  * Spawn a test runner with coverage enabled and stream its output back
  * line-by-line. Generic and policy-free: the caller supplies a vetted
- * argv (from `framework-adapters`), this owns spawning, the timeout,
- * buffer caps, and line splitting. Modelled on the security fix-runner.
+ * argv (from `framework-adapters`), this owns the time limit, buffer
+ * caps, and line splitting. Modelled on the security fix-runner.
  */
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { runCommand } from '../run-command.js';
 
 /** Hard cap for a test run (10 min — slow suites + cold caches). */
 const RUN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -42,45 +42,34 @@ export type RunProgressHandler = (line: string, stream: 'stdout' | 'stderr') => 
 /**
  * Spawn the command, stream progress through `onProgress`, and resolve
  * once the child exits or the timeout fires. Never throws — spawn
- * failures resolve as `state: 'error'`.
+ * failures resolve as `state: 'error'`. Once `signal` aborts, the run ends
+ * with all it started, and resolves the same way.
  */
-export function runCoverageCommand(
+export async function runCoverageCommand(
   input: CoverageRunInput,
   onProgress: RunProgressHandler,
+  signal?: AbortSignal,
 ): Promise<CoverageRunResult> {
-  return new Promise<CoverageRunResult>((resolve) => {
-    const started = Date.now();
-    let child: ChildProcess;
-    try {
-      child = spawn(input.cmd, input.args, {
-        cwd: input.cwd,
-        // npx / node resolve differently on Windows; the shell flag lets
-        // the OS find the right binary. Vetted adapters pass only
-        // constant args; `input.shell` is set solely for a developer's
-        // own configured command string.
-        shell: input.shell ?? process.platform === 'win32',
-        env: process.env,
-      });
-    } catch (err) {
-      resolve({
-        state: 'error',
-        exitCode: null,
-        command: input.pretty,
-        durationMs: 0,
-        stdoutTail: '',
-        stderrTail: (err as Error).message || 'failed to spawn test runner',
-      });
-      return;
-    }
+  const started = Date.now();
+  let stdoutBytes = 0;
+  let stderrBytes = 0;
+  let stdoutTail = '';
+  let stderrTail = '';
+  let pendingOut = '';
+  let pendingErr = '';
 
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    let stdoutTail = '';
-    let stderrTail = '';
-    let pendingOut = '';
-    let pendingErr = '';
-
-    child.stdout?.on('data', (chunk: Buffer) => {
+  const { code, error } = await runCommand({
+    cmd: input.cmd,
+    args: input.args,
+    cwd: input.cwd,
+    // npx / node resolve differently on Windows; the shell flag lets
+    // the OS find the right binary. Vetted adapters pass only
+    // constant args; `input.shell` is set solely for a developer's
+    // own configured command string.
+    shell: input.shell ?? process.platform === 'win32',
+    limitMs: RUN_TIMEOUT_MS,
+    signal,
+    onStdout: (chunk) => {
       stdoutBytes += chunk.length;
       const text = chunk.toString('utf-8');
       if (stdoutBytes <= MAX_STDOUT_BYTES) {
@@ -91,9 +80,8 @@ export function runCoverageCommand(
       }
       pendingOut += text;
       pendingOut = flushLines(pendingOut, (line) => onProgress(line, 'stdout'));
-    });
-
-    child.stderr?.on('data', (chunk: Buffer) => {
+    },
+    onStderr: (chunk) => {
       stderrBytes += chunk.length;
       const text = chunk.toString('utf-8');
       if (stderrBytes <= MAX_STDERR_BYTES) {
@@ -104,37 +92,21 @@ export function runCoverageCommand(
       }
       pendingErr += text;
       pendingErr = flushLines(pendingErr, (line) => onProgress(line, 'stderr'));
-    });
-
-    let settled = false;
-    const settle = (state: CoverageRunResult['state'], code: number | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (pendingOut.trim().length > 0) onProgress(pendingOut.trim(), 'stdout');
-      if (pendingErr.trim().length > 0) onProgress(pendingErr.trim(), 'stderr');
-      resolve({
-        state,
-        exitCode: code,
-        command: input.pretty,
-        durationMs: Date.now() - started,
-        stdoutTail,
-        stderrTail,
-      });
-    };
-
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // already exited
-      }
-      setTimeout(() => settle('error', null), 250);
-    }, RUN_TIMEOUT_MS);
-
-    child.on('error', () => settle('error', null));
-    child.on('close', (code) => settle(code === 0 ? 'success' : 'error', code ?? null));
+    },
   });
+
+  if (!signal?.aborted) {
+    if (pendingOut.trim().length > 0) onProgress(pendingOut.trim(), 'stdout');
+    if (pendingErr.trim().length > 0) onProgress(pendingErr.trim(), 'stderr');
+  }
+  return {
+    state: code === 0 ? 'success' : 'error',
+    exitCode: code,
+    command: input.pretty,
+    durationMs: Date.now() - started,
+    stdoutTail,
+    stderrTail: stderrTail || (error?.message ?? ''),
+  };
 }
 
 /** Split on newlines, emit complete lines, return the partial remainder. */

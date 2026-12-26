@@ -18,9 +18,9 @@
  * result plus a `state` value the engine maps onto `scanState.audit`.
  */
 
-import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { runCommand } from '../run-command.js';
 import type {
   DependencyFinding,
   Severity,
@@ -104,9 +104,10 @@ interface NpmAuditV2Advisory {
  * Run `npm audit --json` in `cwd` and return findings. The function is
  * resilient to npm not being installed, the project missing a
  * lockfile, or audit returning malformed JSON — every error path
- * yields a structured `NpmAuditResult` instead of throwing.
+ * yields a structured `NpmAuditResult` instead of throwing. Once `signal`
+ * aborts, npm ends and the result means nothing.
  */
-export async function runNpmAudit(cwd: string): Promise<NpmAuditResult> {
+export async function runNpmAudit(cwd: string, signal?: AbortSignal): Promise<NpmAuditResult> {
   // Bail early if there's no lockfile — `npm audit` would just fail
   // anyway, and we want to give the UI a clearer signal so it can
   // render an empty state with instructions.
@@ -118,7 +119,7 @@ export async function runNpmAudit(cwd: string): Promise<NpmAuditResult> {
   let stderr = '';
 
   try {
-    const result = await spawnAudit(cwd);
+    const result = await spawnAudit(cwd, signal);
     stdout = result.stdout;
     stderr = result.stderr;
 
@@ -344,23 +345,22 @@ interface SpawnResult {
  * Spawn `npm audit --json`, captures both streams, enforces the
  * timeout, and resolves once the child exits (or we kill it).
  */
-function spawnAudit(cwd: string): Promise<SpawnResult> {
-  return new Promise<SpawnResult>((resolve, reject) => {
+async function spawnAudit(cwd: string, signal?: AbortSignal): Promise<SpawnResult> {
+  let stdout = '';
+  let stderr = '';
+  let bytes = 0;
+
+  const { code, error } = await runCommand({
+    cmd: 'npm',
+    args: ['audit', '--json'],
+    cwd,
     // On Windows the actual binary is `npm.cmd`. Spawn through the shell
     // so platform differences don't matter. We don't pass any user input
     // through the shell — only constant flags — so this is safe.
-    const child = spawn('npm', ['audit', '--json'], {
-      cwd,
-      shell: process.platform === 'win32',
-      // Inherit env so npm picks up the user's registry config / proxy.
-      env: process.env,
-    });
-
-    let stdout = '';
-    let stderr = '';
-    let bytes = 0;
-
-    child.stdout.on('data', (chunk: Buffer) => {
+    shell: process.platform === 'win32',
+    limitMs: AUDIT_TIMEOUT_MS,
+    signal,
+    onStdout: (chunk) => {
       bytes += chunk.length;
       if (bytes > MAX_STDOUT_BYTES) {
         // Truncate rather than ENOMEM. The first 16 MB of audit output
@@ -373,47 +373,16 @@ function spawnAudit(cwd: string): Promise<SpawnResult> {
         return;
       }
       stdout += chunk.toString('utf-8');
-    });
-
-    child.stderr.on('data', (chunk: Buffer) => {
+    },
+    onStderr: (chunk) => {
       // npm warning lines can be plentiful but are short; cap conservatively.
       if (stderr.length < 32 * 1024) {
         stderr += chunk.toString('utf-8');
       }
-    });
-
-    let settled = false;
-    const settle = (result: SpawnResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // already gone
-      }
-      // Give it 250ms to actually die before resolving with what we have.
-      setTimeout(() => {
-        settle({ stdout, stderr, code: null });
-      }, 250);
-    }, AUDIT_TIMEOUT_MS);
-
-    child.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(err);
-    });
-
-    child.on('close', (code) => {
-      settle({ stdout, stderr, code });
-    });
+    },
   });
+  if (error) throw error;
+  return { stdout, stderr, code };
 }
 
 /**

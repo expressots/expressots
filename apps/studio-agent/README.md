@@ -61,6 +61,11 @@ const routes = agent.getRoutes();
 await agent.stop();
 ```
 
+`stop()` also ends the commands that the agent runs (`git`, `npm audit`, a
+coverage run), with all the processes they started. An "Apply fix" that is
+running finishes by itself instead, also after the application has ended,
+because `npm install` cut short can leave the project half installed.
+
 ## Configuration
 
 ```typescript
