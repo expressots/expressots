@@ -11,6 +11,7 @@ import {
 import type { AuthOptions, Profile, SignInHandler } from "./auth.js";
 import { CookieSigner, cookieName, cookiesOf, readCookie, setCookie } from "./cookies.js";
 import { challengeOf, randomText, sameText, utf8 } from "./encoding.js";
+import { holdsPromise, isPromise } from "./promises.js";
 import { ProviderClient, isSafeUrl } from "./provider-client.js";
 
 /** How long a user has to finish at the provider. */
@@ -45,6 +46,14 @@ interface Call {
 
 const refused = (message: string, status = 400): AppError =>
   new AppError(message, status, { errorCode: "EXP2007" });
+
+/** A promise nobody awaited: it would count as an answer, or be kept as `{}`. */
+const unawaited = (requestedBy: string, field: string): FrameworkError =>
+  new FrameworkError(`${requestedBy} gave a promise in ${field}.`, "EXP4016", {
+    requestedBy,
+    why: "a promise does not say who is calling.",
+    fix: `\`await\` what goes into ${field} before you return it.`,
+  });
 
 /** `Set-Cookie` values by cookie name: what a route's answer will carry, however it ends. */
 type Cookies = Map<string, string>;
@@ -105,8 +114,10 @@ export class SignIn {
         "secret: at least 32 random bytes (each, in a list), e.g. from `openssl rand -hex 32`",
       );
     for (const { id, clientId, clientSecret, issuer, endpoints } of providers) {
-      if (!clientId) wrong.push(`${id}'s clientId: from the provider's console`);
-      if (!clientSecret) wrong.push(`${id}'s clientSecret: from the provider's console`);
+      if (!clientId || isPromise(clientId))
+        wrong.push(`${id}'s clientId: from the provider's console`);
+      if (!clientSecret || isPromise(clientSecret))
+        wrong.push(`${id}'s clientSecret: from the provider's console`);
       if (issuer !== undefined && !isSafeUrl(issuer))
         wrong.push(`${id}'s issuer: an https URL (http only for localhost)`);
       const { authorization, token, keys = token } = endpoints ?? {};
@@ -117,7 +128,7 @@ export class SignIn {
       throw new FrameworkError("createAuth() is missing settings it needs.", "EXP1011", {
         requestedBy: "createAuth()",
         why: "a sign-in that starts without them is not safe, so there are no default values.",
-        fix: `Set these, from the environment:\n    - ${wrong.join("\n    - ")}`,
+        fix: `Set these, from the environment, each a value and not a promise:\n    - ${wrong.join("\n    - ")}`,
       });
     await this.cookies.load(secrets, this.origin);
   }
@@ -203,12 +214,15 @@ export class SignIn {
       if (typeof query.code !== "string" || query.code === "" || query.error !== undefined)
         throw refused(`The sign-in with ${id} was cancelled or refused there. Sign in again.`);
 
-      const { claims, ...user } = await client.userOf({
+      const found = await client.userOf({
         code: query.code,
         verifier: pending.verifier,
         nonce: pending.nonce,
         redirectUri: `${this.origin}${pathOf(request)}`,
       });
+      for (const [field, value] of Object.entries(found))
+        if (isPromise(value)) throw unawaited(`${id}'s user()`, field);
+      const { claims, ...user } = found;
       const profile: Profile = { id: `${id}:${user.subject}`, provider: id, ...user };
       // Someone has signed in. Until they get a session, this browser has
       // none: the last user's must not outlive a refusal of this one.
@@ -224,6 +238,8 @@ export class SignIn {
           why: "that is no caller.",
           fix: "Return { details, roles }, or undefined to refuse the sign-in. Throw an error, do not return it.",
         });
+      for (const field of ["details", "roles"] as const)
+        if (holdsPromise(result[field])) throw unawaited("onSignIn", field);
       const session = await this.cookies.sign(
         "session",
         // JSON drops `undefined`, and a session without details is no caller.

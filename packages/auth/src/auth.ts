@@ -12,6 +12,7 @@ import {
   type ModuleRecord,
   type RouteDeclaration,
 } from "@expressots/core/next";
+import { isPromise } from "./promises.js";
 import type { Provider, ProviderUser } from "./providers.js";
 import { SCHEME, SignIn, noteEnvironment } from "./sign-in.js";
 
@@ -48,7 +49,8 @@ export interface SignInHandler<T = unknown> {
    * Return the identity to keep in the session cookie, as small as it can
    * be; `undefined` to refuse the account (403); or a `Response` that starts
    * a session of the application's own. Throw an `AppError` to answer with
-   * it: a returned error is a 500 (EXP4016).
+   * it: a returned error is a 500 (EXP4016), and so is a promise in
+   * `details` or `roles`.
    */
   handle(
     profile: Profile,
@@ -123,6 +125,13 @@ function checkOptions({ providers, sessionMaxAge }: AuthOptions<unknown>): void 
         "Give each its own id: accounts are told apart by it.",
       );
     seen.add(id);
+    const pending = isPromise(params)
+      ? "params"
+      : Object.keys(params ?? {})
+          .filter((name) => isPromise(params![name]))
+          .map((name) => `params.${name}`)[0];
+    if (pending)
+      stop(`${id}'s ${pending} is a promise.`, `\`await\` it before you call createAuth().`);
     const reserved = RESERVED.filter((name) => Object.hasOwn(params ?? {}, name));
     if (reserved.length > 0)
       stop(

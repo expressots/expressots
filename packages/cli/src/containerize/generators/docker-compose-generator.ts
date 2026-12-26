@@ -13,6 +13,7 @@ import {
 } from "../analyzers/required-variables";
 import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
 import { isPlainPath } from "../../utils/project-values";
+import { findRegistry, type BuildSecret } from "../../utils/registry";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 type GeneratorOptions = {
@@ -217,6 +218,8 @@ function generateDockerComposeContent(
 	const hasDatabase = analysis?.hasDatabase || false;
 	const hasRedis = analysis?.hasRedis || false;
 
+	const { secrets } = findRegistry(analysis?.packageManager ?? "npm");
+
 	const services: string[] = [];
 
 	// App service
@@ -228,6 +231,7 @@ function generateDockerComposeContent(
 		variablesOf(environment, analysis),
 		missing,
 		envFilesOf(environment, analysis?.bootstrapConfig),
+		secrets,
 		preset.locked,
 	);
 	services.push(appService);
@@ -258,7 +262,7 @@ ${hasDatabase ? "  postgres_data:\n    driver: local\n" : ""}${hasRedis ? "  red
 		: ""
 }
 ${generateNetworkConfig()}
-`;
+${secrets.length > 0 ? `\n# For the build alone. Compose reads a variable from the shell or from .env\nsecrets:${secrets.map(({ id, env, file, optional }) => `\n  ${id}:\n    ${file ? `file: ${file}` : `environment: ${env}${optional ? " # optional" : ""}`}`).join("")}\n` : ""}`;
 }
 
 function generateAppService(
@@ -269,6 +273,7 @@ function generateAppService(
 	variables: Record<string, string>,
 	missing: Array<string>,
 	envFiles: Array<string>,
+	secrets: Array<BuildSecret>,
 	locked?: boolean,
 ): string {
 	const isDev = environment === "development";
@@ -276,7 +281,7 @@ function generateAppService(
 	let service = `  app:
     build:
       context: .
-      dockerfile: ${dockerfileOf(environment)}
+      dockerfile: ${dockerfileOf(environment)}${secrets.length > 0 ? `\n      secrets:${secrets.map(({ id }) => `\n        - ${id}`).join("")}` : ""}
     container_name: expressots-app-${environment}
     ports:
       - "${port}:${port}"${isDev ? `\n      - "127.0.0.1:9229:9229"  # Debug port` : ""}`;
