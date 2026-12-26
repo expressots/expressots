@@ -1,5 +1,12 @@
 # @expressots/shared
 
+## 4.6.2
+
+### Patch Changes
+
+- Release v4.6.2
+- e67c224: With `debug: true`, `config()`, `configDotenv()` and `populate()` log which variables they set or overwrote, by name. The values are no longer part of the message.
+
 ## 4.6.1
 
 ### Patch Changes

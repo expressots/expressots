@@ -1,5 +1,54 @@
 # @expressots/cli
 
+## 4.6.2
+
+### Patch Changes
+
+- e67c224: `containerize`, `cicd` and `migrate` write the values of a project's own files so that the generated file can be read:
+
+    - The production image copies the `outDir` of the project's tsconfig, not always `dist`. The name may have spaces and letters of any language, as may env files and workspace folders.
+    - A value that cannot be written stops the command before the first file: it names the value, the file that has it and what to change. This is for `outDir`, `sourceRoot`, `entryPoint`, workspace folders and the version of pnpm. An env file with such a name is left out, with a warning.
+    - The image name in `Jenkinsfile`, `azure-pipelines.yml` and the `docker:build` script is always one that Docker takes.
+
+- e67c224: The `.dockerignore` of `containerize` lists `.studio/`, so what Studio records on a machine stays out of an image.
+- e67c224: The Deployment that `containerize kubernetes` writes has a `securityContext` with every preset, not with `secure` alone: the app runs as the user of the generated image, by its number, without capabilities, without a way to gain rights, and with the seccomp profile `RuntimeDefault`. The image of `dev` runs as root, so its Deployment names no user. `migrate` from Docker Compose to Kubernetes does the same. Where the Dockerfile is not from the CLI, a comment says what to add.
+- 7385478: `expressots upgrade` says where guards and interceptors run in another order in v5, and writes files that have several statements on one line.
+
+    - `unknown-code` blocks a route with two or more guards where the code does not tell the `priority` of one: its class or a base class sets it in code, has a decorator on the field, or gives `this` to other code while it is made, as in `Object.assign(this, options)`. `upgrade` took v4's default, so the guards could be written in the wrong order.
+    - `guard-status` names a guard of a route, `@RequireRoles()` and `@RequireAuthentication()` too, that v4 ran before a guard of the controller. v5 runs the controller's first: the same callers get in, but each guard runs for other callers than before. The fix keeps v4's order without leaving a route open.
+    - `express-interceptor` (`changed`) names the routes that have guards and interceptors. v4 ran the interceptors first, so they saw the callers a guard refuses; in v5 they do not. A middleware does.
+    - Several imports, or a whole class, on one line are upgraded. That stopped with "Cannot find name" or "two edits overlap". Where two changes still meet, `unknown-code` names the file and says to run the formatter on it; the other modules move.
+
+- ecacef0: `expressots upgrade` carries `this.setTrustProxy()` over to `trustProxy` of `serve()`, so v5 sees the same client address behind a proxy. It stopped at the call with `app-hook`.
+
+    - It moves where the value is certain: the only `setTrustProxy` in the project, a plain statement directly in `globalConfiguration()` or `configureServices()`, with a value that is fixed in the source: a number, `false`, a list of strings in place, or a `const` that is such a number or `false`.
+    - Everything else is one `trust-proxy` finding, listed first: several calls, a call behind a condition or in a helper, and every value read at run time, such as from `process.env`. It names every use and says what to write. It suggests no value.
+    - While a module stays on v4, `App` keeps its call and `serve()` gets the option as well. If `serve()` already has another value than the call, `trust-proxy` blocks. If `App` has no call, a `trustProxy` you gave `serve()` stays as it is, without a finding, and counts for the modules that move.
+    - Express's own `app.set("trust proxy", …)` is `trust-proxy` too, and is not converted: it reads some `X-Forwarded-For` headers differently. The advice to move it to `bootstrap()` of a provider was wrong, since a provider has no Express application.
+
+- b061ee7: The pipelines and images of `expressots cicd` and `expressots containerize` run through for a project with Yarn, and CircleCI reaches the Kubernetes cluster that it deploys to.
+
+    - **Yarn 2 and later:** on every platform, each job enables Corepack before it calls Yarn, and installs Corepack first on Node 25 and later. The install stopped, as the images have Yarn 1. A project with `yarnPath` in `.yarnrc.yml` runs that Yarn, without Corepack. The install is `yarn install --immutable`.
+    - **Which Yarn:** the version in `packageManager` decides, and not only whether there is a `.yarnrc.yml`.
+    - **Audit** of `containerize`'s pipelines: `yarn npm audit --all --recursive --severity` for Yarn 2 and later, which stopped at `--audit-level`, and `yarn audit --level` for Yarn 1, which ignored it.
+    - **Audit with Yarn 2 and later**, in both commands: covers the dependencies of dependencies and every workspace. `cicd` checked only the direct ones of the root, and passed for a weakness below them.
+    - **Image** with Yarn 2 and later: it builds without a `.yarn` folder in the repository, and on Node 25.
+    - **CircleCI and Kubernetes:** the deployment takes the kubeconfig, in base64, from `KUBE_CONFIG`, an environment variable of the project. It had no access to a cluster. Without the variable the job stops and names it.
+
+    Files that were generated earlier stay as they are until the command runs again with `--force`.
+
+- f973dcf: A new project installs, builds and tests with Yarn 4, with one copy of `@expressots/core`.
+
+    - **One copy of core with Yarn 4.** A new application had two versions of `express`: the starter named 5.2.1, and `@expressots/adapter-express` got 5.3.0 from its range `^5.1.0`. `express` is a peer of `@expressots/core`, so Yarn 4 installed a copy of core for each, and the build stopped with "Types have separate declarations of a private property 'container'" (TS2322 in `src/app.ts`). The starters now name the adapter's range.
+    - **An existing application with Yarn 4 and this error:** keep all `@expressots/*` packages on one version, write `"express": "^5.1.0"` in `package.json`, and run `yarn install`.
+    - **`expressots new` with Yarn 2 or later** installs the project. It stopped at the option `--ignore-engines`, which only Yarn 1 has. It also writes `nodeLinker: node-modules` to `.yarnrc.yml`, unless the project has that file: with Yarn's Plug'n'Play, the tests of a new project do not run on Node 20 and 22.
+    - **When Yarn refuses a version that is younger than its `npmMinimalAgeGate`,** `expressots new` says what to do: wait until it is old enough, or list each package that Yarn names under `npmPreapprovedPackages` in `.yarnrc.yml`.
+
+- Release v4.6.2
+- Updated dependencies
+- Updated dependencies [e67c224]
+    - @expressots/shared@4.6.2
+
 ## 4.6.1
 
 ### Patch Changes
