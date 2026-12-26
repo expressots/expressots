@@ -45,7 +45,7 @@ import { serve } from "@expressots/micro/node";
 @controller("/hello")
 class HelloController {
   @GET("/:name")
-  hello({ params }: { params: { name: string } }) {
+  hello({ params }: { params: Record<string, string> }) {
     return { hello: params.name };
   }
 }

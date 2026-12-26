@@ -109,10 +109,24 @@ Every name core exports is the same object as compat's, so there is one containe
 | Where compat takes `FrameworkError` from | `@expressots/core-v5/diagnostics`, an internal entry with the three files. From core's root, every v4 application would load all of v5 at its start, about 22 ms            |
 | `testing`                                | v5's is in core and has nothing of v4. compat's wraps it, so that `createTestApp()` still takes an application of either kind and both use one table of in-process handlers |
 | Optional packages (`node-require.ts`)    | Found from the application's `@expressots/core/di`, or `@expressots/compat/di`: an entry only v4's API has                                                                  |
-| Tombstones                               | `bootstrap`, `AppContainer`, `CreateModule`, `loadEnvSync`, and `setupExpressoTSMatchers` in `/testing`. The names below cannot have one                                    |
+| Tombstones                               | `bootstrap`, `AppContainer`, `CreateModule`, `loadEnvSync`, and `setupExpressoTSMatchers` in `/testing`. Names v5 also has: below                                           |
 | `adapter-express` in the workspace       | Core is a peer and, for its own build and tests, a development dependency under the alias                                                                                   |
 
-**A forgotten alias with a name both versions have.** `inject`, `provide`, `provideSingleton`, `provideTransient`, `AppError`, `StatusCode`, `FrameworkError`, `EventEmitter`, `combineGuards`, `combineModules`, `createModule`, and the types `Principal`, `Guard`, `GuardContext`, `Interceptor`, `EventClass`, `OnEventOptions` and `Scope`. A file with only these gets the compiler's own error: `@inject(TOKEN)` is TS2345 ("not assignable to `Token`"), a class that implements `Principal` TS2416 (`isInRole`), `createTestApp(App)` TS2345 (and EXP1012 at run time). Every v4 application also has one of the four tombstones, in the file that starts it, so the line is always shown once.
+**A forgotten alias with a name both versions have [ran].** Such a name cannot be a tombstone:
+
+| v4 code                                                                          | What core 5 shows                                                                                            |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `@provide(X)`, `@provideSingleton(X)`                                            | **Nothing.** v5's decorator takes options in that place and ignores a class. The class is provided as itself |
+| `@inject(TOKEN)` on a property                                                   | TS2345: not assignable to `Token`                                                                            |
+| `new AppError(message, status, "service")`                                       | TS2559 at the third argument. With two arguments it is right in both                                         |
+| `implements Guard`, `combineGuards("AND", …)`                                    | TS2420, TS2345: v5's guard is `{ name, check }`                                                              |
+| `implements Principal`                                                           | TS2416: `isInRole()` answers `boolean`, not a promise                                                        |
+| `OnEventOptions` with `async`                                                    | TS2353                                                                                                       |
+| `createTestApp(App)`                                                             | TS2345, and EXP1012 at run time                                                                              |
+| `StatusCode`, `EventEmitter`, `combineModules()`, `Interceptor`                  | Nothing in the uses tried                                                                                    |
+| `FrameworkError`, `errorTypeUriForStatus`, `EventClass`, `GuardContext`, `Scope` | Not tried                                                                                                    |
+
+None of these names the alias line, but an application cannot start without `bootstrap`, whose tombstone does. A library of v4 providers alone, such as `templates/provider`, has none of the four names: the upgrade guide has to tell its author.
 
 ## 2. What v5 lacks
 
