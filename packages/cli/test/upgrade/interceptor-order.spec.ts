@@ -1,8 +1,9 @@
 /**
- * v4 counts `@Interceptor({ priority })` only where the project calls
- * `setupInterceptorsForExpress()`, and only for a class the container has. A
- * `priority` field counts always. Each project here runs in v4 and, once
- * rewritten, in v5: the interceptors run in the same order.
+ * 4.x counts `@Interceptor({ priority })` only where the project calls
+ * `setupInterceptorsForExpress()`, and only for a class the container has;
+ * 5.0's `@expressots/compat` counts it always. A `priority` field counts in
+ * both. The projects over HTTP are on compat, which is what this repository
+ * builds: they run in v4 and, once rewritten, in v5 with the same order.
  */
 
 import type { Finding } from "../../src/upgrade/findings";
@@ -56,19 +57,19 @@ export const Orders = CreateModule([Order, Outer]);
 
 const IMPORT = `import { setupInterceptorsForExpress } from "@expressots/adapter-express";`;
 const CONTAINER = "this.container.Container";
-const NEVER = {
-	bound: ["First", "Bound"],
-	loose: ["First", "Loose"],
-	all: ["Field", "Heir", "First", "Loose", "Bound", "Late"],
-	outer: ["First", "Bound"],
-};
-const BOUND = {
+const ORDER = {
 	bound: ["Bound", "First"],
-	loose: ["First", "Loose"],
-	all: ["Bound", "Field", "Heir", "First", "Loose", "Late"],
+	loose: ["Loose", "First"],
+	field: ["Field", "First"],
+	late: ["First", "Late"],
+	heir: ["Heir", "First"],
+	all: ["Bound", "Loose", "Field", "Heir", "First", "Late"],
 	outer: ["Bound", "First"],
 };
-type Order = typeof NEVER;
+/** The one line that puts a v4 project on 5.0. */
+const ON_COMPAT = {
+	"package.json": `{ "name": "v4-project", "private": true, "dependencies": { "@expressots/core": "npm:@expressots/compat@^5.0.0" } }\n`,
+};
 
 interface Setup {
 	imports?: string;
@@ -96,24 +97,22 @@ const CALL = `setupInterceptorsForExpress(${CONTAINER});`;
 const HELPER = `import { setupInterceptorsForExpress as setup } from "@expressots/adapter-express";
 export const around = (container: any) => { setup(container); };`;
 
-const RUN: Array<[string, Setup, Order]> = [
-	["no call", {}, NEVER],
-	["a call", { imports: IMPORT, configure: CALL }, BOUND],
+const RUN: Array<[string, Setup]> = [
+	["no call", {}],
+	["a call", { imports: IMPORT, configure: CALL }],
 	[
 		"an alias",
 		{
 			imports: `import { setupInterceptorsForExpress as setup } from "@expressots/adapter-express";`,
 			configure: `setup(${CONTAINER});`,
 		},
-		BOUND,
 	],
 	[
-		"a namespace import, and a list with a class v4 cannot make",
+		"a namespace import, and a list with a class 4.x cannot make",
 		{
 			imports: `import * as adapter from "@expressots/adapter-express";\nimport { Loose } from "./around";`,
 			configure: `adapter.setupInterceptorsForExpress(${CONTAINER}, { customInterceptors: [Loose] });`,
 		},
-		BOUND,
 	],
 	[
 		"a call that finds nothing",
@@ -121,12 +120,12 @@ const RUN: Array<[string, Setup, Order]> = [
 			imports: IMPORT,
 			configure: `setupInterceptorsForExpress(${CONTAINER}, { autoDiscover: false });`,
 		},
-		NEVER,
 	],
 ];
 
 describe("the order of interceptors, over HTTP", () => {
-	it.each(RUN)("%s", async (_name, setup, order) => {
+	it.each(RUN)("%s", async (_name, own) => {
+		const setup = { ...own, files: ON_COMPAT };
 		const sent = [
 			...Object.keys(ROUTES).map((path) => ({
 				path: `/api/order/${path}`,
@@ -142,12 +141,7 @@ describe("the order of interceptors, over HTTP", () => {
 				(body as { ran: Array<string> }).ran,
 			]),
 		);
-		expect(ran).toEqual({
-			field: ["Field", "First"],
-			late: ["First", "Late"],
-			heir: ["Heir", "First"],
-			...order,
-		});
+		expect(ran).toEqual(ORDER);
 
 		const v5 = committed(files(setup));
 		const { status, json } = cli(v5, "--write");
@@ -238,6 +232,18 @@ describe("where the priority of the decorator counts", () => {
 			);
 		},
 	);
+
+	it("counts always on 5.0, whether the call runs or not", () => {
+		for (const setup of [{}, when(`if (process.env.X) { ${CALL} }`)])
+			for (const name of ["Bound", "Loose"]) {
+				const all = found(
+					{ ...setup, files: ON_COMPAT },
+					routeWith(name, "@UseInterceptors(First)"),
+				);
+				expect(all).toHaveLength(1);
+				expect(all[0]).toContain(`${name} on One.a has the priority`);
+			}
+	});
 
 	const IF = when(`if (process.env.X) { ${CALL} }`);
 
