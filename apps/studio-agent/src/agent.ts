@@ -13,7 +13,10 @@ import { createServer, Server as HttpServer } from "http";
 import { StudioTracer } from "./instrumentation/tracer.js";
 import { openServerSpan, untraced } from "./instrumentation/server-span.js";
 import { RouteScanner } from "./discovery/route-scanner.js";
-import { RequestRecorder } from "./recording/request-recorder.js";
+import {
+  RECORDING_NEEDS_SQLITE,
+  RequestRecorder,
+} from "./recording/request-recorder.js";
 import { replay } from "./recording/replay.js";
 import {
   announcesBody,
@@ -39,6 +42,7 @@ import {
   guarded,
   type MessageFields,
   onClientMessage,
+  RefusedMessage,
   textField,
   UnreadableMessage,
 } from "./client-messages.js";
@@ -205,6 +209,10 @@ export class StudioAgent {
   private tracer: StudioTracer;
   private scanner: RouteScanner;
   private recorder: RequestRecorder;
+  /** The recorder is open, and what it held is free of credentials. */
+  private recorderReady = false;
+  /** How often a client has turned recording on or off. */
+  private recordingAsked = 0;
   private introspector: ContainerIntrospector | null = null;
   private containerSnapshot: ContainerSnapshot | null = null;
   private databaseIntrospector: DatabaseIntrospector | null = null;
@@ -342,35 +350,13 @@ export class StudioAgent {
     }
     this.released = false;
 
-    // Initialize recorder. Best-effort: request recording is backed by
-    // Node's built-in `node:sqlite` (Node >=22.5). On older runtimes the
-    // recorder stays disabled and every other Studio feature keeps working,
-    // so a missing/unavailable SQLite backend must never abort startup.
+    // Best-effort: a recorder that cannot be opened must never abort startup,
+    // and every other Studio feature works without it.
     if (this.config.enableRecording) {
-      try {
-        await this.recorder.initialize();
-        if (this.recorder.isAvailable() && this.config.redactSecrets) {
-          // Exchanges recorded before redaction existed still hold
-          // credentials on disk; clean them once.
-          const cleaned = this.recorder.redactStoredCredentials();
-          if (cleaned > 0) {
-            console.warn(
-              `[studio-agent] Removed credentials from ${cleaned} previously recorded entries.`,
-            );
-          }
-        }
-        if (!this.recorder.isAvailable()) {
-          this.config.enableRecording = false;
-          console.warn(
-            "StudioAgent: request recording disabled (node:sqlite unavailable, requires Node >=22.5). All other Studio features remain active.",
-          );
-        }
-      } catch (error) {
+      const refusal = await this.openRecorder();
+      if (refusal) {
         this.config.enableRecording = false;
-        const message = error instanceof Error ? error.message : String(error);
-        console.warn(
-          `StudioAgent: request recording disabled (${message}). All other Studio features remain active.`,
-        );
+        console.warn(`StudioAgent: request recording is off. ${refusal}`);
       }
     }
 
@@ -382,6 +368,38 @@ export class StudioAgent {
     } catch (error) {
       await this.release();
       throw error;
+    }
+  }
+
+  /**
+   * Open the recorder, unless it is open. Never throws.
+   *
+   * @returns Why nothing can be recorded, in sentences that a client may
+   *   read, or `null` when it can.
+   */
+  private async openRecorder(): Promise<string | null> {
+    if (this.recorderReady && this.recorder.isAvailable()) return null;
+    try {
+      await this.recorder.initialize();
+      if (!this.recorder.isAvailable()) return RECORDING_NEEDS_SQLITE;
+      if (this.config.redactSecrets) {
+        // Exchanges recorded before redaction existed still hold
+        // credentials on disk; clean them once.
+        const cleaned = this.recorder.redactStoredCredentials();
+        if (cleaned > 0) {
+          console.warn(
+            `[studio-agent] Removed credentials from ${cleaned} previously recorded entries.`,
+          );
+        }
+      }
+      this.recorderReady = true;
+      return null;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(
+        `StudioAgent: cannot open the database of recorded requests (${message}).`,
+      );
+      return "The agent could not open its database, so it records nothing. The log of the application says why.";
     }
   }
 
@@ -1628,8 +1646,18 @@ export class StudioAgent {
         this.broadcast("endpoint_stats", this.getEndpointStats());
       });
 
-      on("set_recording", (fields) => {
-        this.config.enableRecording = booleanField(fields, "enabled");
+      on("set_recording", async (fields) => {
+        const enabled = booleanField(fields, "enabled");
+        const asked = ++this.recordingAsked;
+        if (enabled) {
+          const refusal = await this.openRecorder();
+          if (refusal) throw new RefusedMessage(refusal);
+          // The agent stopped while the database was opened.
+          if (this.released) return this.recorder.close();
+          // A later message counts, and is answered to every client.
+          if (asked !== this.recordingAsked) return;
+        }
+        this.config.enableRecording = enabled;
         this.broadcast("recording_state", {
           enabled: this.config.enableRecording,
         });

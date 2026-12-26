@@ -35,6 +35,10 @@ this line in the project's `.yarnrc`:
 --install.ignore-engines true
 ```
 
+Recording requests needs the SQLite that is built into Node.js 24 or later, and
+into 22 from 22.13. On an older version the application and the rest of Studio
+work, and Studio says why recording stays off.
+
 ## Quick Start
 
 ```typescript
@@ -116,7 +120,7 @@ yourself, catch the error. A restart by `tsx watch` finds the port free again
 within that time.
 
 Give the second application another port, and open Studio for it on ports of its
-own. Then set the agent URL in Studio's Settings to `ws://localhost:3335`:
+own. Its page connects to the `--agent-port` you give:
 
 ```bash
 EXPRESSOTS_STUDIO_PORT=3335   # in the second application's .env
@@ -241,7 +245,8 @@ it only accepts local connections by default.
   database is not committed. To delete the recordings, use "Clear all recorded
   requests" in Studio.
 - **Turning recording off.** The pause button in Studio stops it until the
-  application starts again. `EXPRESSOTS_STUDIO=false` starts an application
+  application starts again. With `enableRecording: false` the agent starts with
+  recording off, and the button turns it on. `EXPRESSOTS_STUDIO=false` starts an application
   without the agent. An agent you create yourself takes `enableRecording: false`.
 
 ## Components
