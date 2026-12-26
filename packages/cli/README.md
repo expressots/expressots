@@ -590,7 +590,9 @@ route that loses it. Without an `Authenticator` those routes stay on v4
 When two routes match one request, v4 asks the controller imported last and v5 the
 one listed first. Where that is another one, `shadowed-route` blocks and names both.
 List v4's winner first, as in `CreateModule([DraftController, PageController])`: v4
-does not go by the list, so its answers stay.
+does not go by the list, so its answers stay. A route v4 never reaches, as
+`/users/me` after `/users/:id`, blocks too: delete it, or put it first in one
+controller and look at its guards.
 
 More that v5 would do without a word is named:
 
