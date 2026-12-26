@@ -1,14 +1,13 @@
-// The development warning that names the options of setupAuthorization() that
-// have no effect. That guards decide the same with them, over HTTP, is in the
+// The development warning that names the options setupAuthorization() no longer
+// has: an application in JavaScript can still set them. That guards decide the same with them, over HTTP, is in the
 // Express adapter's `authorization-no-effect.spec.ts`.
 
 import "reflect-metadata";
-import type { AuthorizationConfig } from "./authorization-config.interface";
 
-describe("setupAuthorization() with options that have no effect", () => {
+describe("setupAuthorization() with options that 5.0 removed", () => {
   const environment = { ...process.env };
   let logged: Array<Array<unknown>>;
-  let start: (config?: AuthorizationConfig) => void;
+  let start: (config?: object, securityContext?: unknown) => void;
 
   beforeEach(async () => {
     // Fresh modules: the warning is printed once per process.
@@ -23,10 +22,12 @@ describe("setupAuthorization() with options that have no effect", () => {
       .mockImplementation((...args: Array<unknown>) => {
         logged.push(args);
       });
-    start = (config) => {
+    start = (config, securityContext) => {
       const container = new Container();
       container.bind(Container).toConstantValue(container);
       container.bind(Logger).toSelf().inSingletonScope();
+      if (securityContext)
+        container.bind("ISecurityContext").toConstantValue(securityContext);
       setupAuthorization(container, config);
     };
     process.env.NODE_ENV = "development";
@@ -39,7 +40,7 @@ describe("setupAuthorization() with options that have no effect", () => {
   });
 
   it("names every one that is set in one warning, once, with what to do instead", () => {
-    const config: AuthorizationConfig = {
+    const config = {
       enablePreloading: true,
       enableCaching: true,
       scopeExtractors: {},
@@ -50,7 +51,7 @@ describe("setupAuthorization() with options that have no effect", () => {
 
     expect(logged).toEqual([[expect.any(String), "dev-warning"]]);
     expect(logged[0][0]).toMatch(
-      /have no effect: enablePreloading, enableCaching, scopeExtractors, defaultGuardPriority\.\n {2}Why: [^]*\n {2}Fix: remove them/,
+      /no longer has, and does not read: enablePreloading, enableCaching, scopeExtractors, defaultGuardPriority\.\n {2}Why: [^]*\n {2}Fix: remove it\./,
     );
     for (const instead of [
       "hasPermission()",
@@ -70,7 +71,16 @@ describe("setupAuthorization() with options that have no effect", () => {
     start(config);
 
     expect(logged).toHaveLength(1);
-    expect(logged[0][0]).toContain(`have no effect: ${name}.`);
+    expect(logged[0][0]).toContain(`does not read: ${name}.`);
+  });
+
+  it("names an ISecurityContext that the application binds itself", () => {
+    start({}, { hasPermission: () => true });
+
+    expect(logged).toHaveLength(1);
+    expect(logged[0][0]).toContain(
+      "does not read: the ISecurityContext in the container.",
+    );
   });
 
   it("says nothing about the defaults", () => {

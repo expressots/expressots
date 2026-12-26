@@ -1,28 +1,20 @@
 import { interfaces } from "../di/inversify.js";
 import { GuardRegistry } from "./guard-registry.js";
 import { GuardExecutor } from "./guard-executor.js";
-import { GuardCache } from "./services/guard-cache.js";
-import { SecurityContext } from "./services/security-context.js";
+import {
+  GuardCache,
+  refuseGuardCacheSubclass,
+} from "./services/guard-cache.js";
 import { PermissionService } from "./services/permission-service.js";
 import { PermissionHierarchy } from "./services/permission-hierarchy.js";
 import { devWarningsEnabled } from "../diagnostics/dev-warning.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import type { AuthorizationConfig } from "./authorization-config.interface.js";
 import type { IGuardCache } from "./services/guard-cache.interface.js";
-import type { ISecurityContext } from "./services/security-context.interface.js";
 import type { IPermissionService } from "./services/permission-service.interface.js";
 
-/**
- * Default authorization configuration
- */
-export const defaultAuthorizationConfig: AuthorizationConfig = {
-  enablePreloading: true,
-  enableCaching: true,
-  defaultGuardPriority: 100,
-};
-
-/** The options that have no effect, and what to do instead. */
-const WITHOUT_EFFECT = {
+/** The options 5.0 removed, and what to do instead of each. */
+const REMOVED = {
   enablePreloading:
     "load permissions in your AuthProvider's getUser(), and answer for them in the principal's hasPermission()",
   enableCaching:
@@ -31,29 +23,37 @@ const WITHOUT_EFFECT = {
     "bind your own IScopeExtractor before setupAuthorizationForExpress()",
   defaultGuardPriority:
     "set priority in the @Guard() of a guard you pass as a class, and as a property of one you pass as an instance",
-} satisfies Partial<Record<keyof AuthorizationConfig, string>>;
+};
 
 /** Whether the warning below was printed: it is printed once per process. */
-let warnedOfNoEffect = false;
+let warnedOfRemoved = false;
 
 /**
- * Name in development the options the application sets that have no effect.
- * Logged like `devWarning()`, without a code: the catalogue has none for it.
+ * Name in development the removed options an application in JavaScript, or one
+ * with a cast, still sets. Logged like `devWarning()`, without a code: the
+ * catalogue has none for it.
  *
- * @param config - What the application passed, without the defaults.
+ * @param config - What the application passed.
+ * @param ownSecurityContext - Whether it bound an `ISecurityContext` itself.
  */
-function warnOfNoEffect(config: AuthorizationConfig): void {
-  if (warnedOfNoEffect || !devWarningsEnabled()) return;
-  const set = Object.entries(WITHOUT_EFFECT).filter(
-    ([name]) => config[name as keyof typeof WITHOUT_EFFECT] !== undefined,
+function warnOfRemoved(config: object, ownSecurityContext: boolean): void {
+  if (warnedOfRemoved || !devWarningsEnabled()) return;
+  const set = Object.entries(REMOVED).filter(
+    ([name]) => (config as Record<string, unknown>)[name] !== undefined,
   );
+  if (ownSecurityContext) {
+    set.push([
+      "the ISecurityContext in the container",
+      "answer for permissions in the principal's hasPermission(), which is what every guard asks",
+    ]);
+  }
   if (set.length === 0) return;
-  warnedOfNoEffect = true;
+  warnedOfRemoved = true;
   new Logger().warn(
     [
-      `Options of setupAuthorization() that are deprecated and have no effect: ${set.map(([name]) => name).join(", ")}.`,
-      "  Why: nothing reads them. Guards decide the same with them and without them.",
-      "  Fix: remove them. If you need what one stands for:",
+      `setupAuthorization() no longer has, and does not read: ${set.map(([name]) => name).join(", ")}.`,
+      "  Why: 5.0 removed what had no effect on the guards.",
+      "  Fix: remove it. If you need what it stands for:",
       ...set.map(([name, instead]) => `    ${name}: ${instead}.`),
     ].join("\n"),
     "dev-warning",
@@ -110,14 +110,13 @@ function warnOfPermissionHierarchy(): void {
  * **Internal Architecture**
  *
  * This function:
- * 1. Registers core services (GuardCache, SecurityContext, GuardRegistry, GuardExecutor)
+ * 1. Registers core services (GuardCache, GuardRegistry, GuardExecutor)
  * 2. Registers optional services (PermissionService, PermissionHierarchy)
  * 3. Configures PermissionHierarchy if provided (deprecated: no guard reads it)
  * 4. Initializes guard registry (auto-discovers guards)
  *
  * **Service Registration:**
  * - `IGuardCache`: Singleton scope (shared cache)
- * - `ISecurityContext`: Request scope (one per lookup in the container)
  * - `GuardRegistry`: Singleton scope (shared registry)
  * - `GuardExecutor`: Singleton scope (shared executor)
  * - `IPermissionService`: Singleton scope (the tenant's id is an argument)
@@ -143,23 +142,16 @@ export function setupAuthorization(
   container: interfaces.Container,
   config: AuthorizationConfig = {},
 ): void {
-  const finalConfig = { ...defaultAuthorizationConfig, ...config };
-  warnOfNoEffect(config);
+  warnOfRemoved(config, container.isBound("ISecurityContext"));
 
   // Register core services
+  refuseGuardCacheSubclass(container);
   if (!container.isBound("IGuardCache")) {
     container
       .bind<IGuardCache>("IGuardCache")
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .to(GuardCache as any)
       .inSingletonScope();
-  }
-  if (!container.isBound("ISecurityContext")) {
-    container
-      .bind<ISecurityContext>("ISecurityContext")
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .to(SecurityContext as any)
-      .inRequestScope();
   }
   if (!container.isBound(GuardRegistry)) {
     container.bind(GuardRegistry).toSelf().inSingletonScope();
@@ -185,12 +177,12 @@ export function setupAuthorization(
   }
 
   // Kept for code that asks IPermissionHierarchy itself. No guard does.
-  if (finalConfig.permissionHierarchy) {
+  if (config.permissionHierarchy) {
     warnOfPermissionHierarchy();
     const hierarchy = container.get<PermissionHierarchy>(
       "IPermissionHierarchy",
     );
-    hierarchy.configure(finalConfig.permissionHierarchy);
+    hierarchy.configure(config.permissionHierarchy);
   }
 
   // Initialize guard registry (auto-discovers guards)

@@ -128,7 +128,7 @@ Setup authorization system with optional configuration.
 **Parameters:**
 
 - `container` - DI container from your app
-- `config` - Optional. All its options are deprecated: `permissionHierarchy` only configures the `IPermissionHierarchy` service, and `enablePreloading`, `enableCaching`, `scopeExtractors` and `defaultGuardPriority` have no effect
+- `config` - Optional. Its one option is deprecated: `permissionHierarchy` only configures the `IPermissionHierarchy` service
 
 **Example:**
 
