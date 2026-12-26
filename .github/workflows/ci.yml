@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [20, 22]
+        node-version: [22, 24]
     steps:
       - uses: actions/checkout@v4
 
@@ -63,6 +63,36 @@ jobs:
       - name: Test
         run: pnpm test --continue
 
+  # A v4 project moves to 5.x by changing its @expressots lines: example 01
+  # does so here with npm, pnpm, Yarn and Bun, against the packages of this
+  # build. The templates are type-checked too.
+  one-line:
+    name: v4 project on v5 packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      # npm comes with Node, and corepack brings pnpm and Yarn.
+      - name: Install Bun
+        run: npm install --global bun@1.5.0
+
+      - name: Test
+        run: pnpm test:one-line
+
   # Cloudflare binding providers, verified where they run: the acceptance
   # suite executes inside workerd against Miniflare's KV, D1, R2 and Queue
   # implementations, and the bundle gate measures what a Worker project
@@ -83,8 +113,6 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          # workerd's tooling requires Node 22; the package itself still
-          # supports Node 20, which the build-and-test matrix covers.
           node-version: 22
           cache: pnpm
 
