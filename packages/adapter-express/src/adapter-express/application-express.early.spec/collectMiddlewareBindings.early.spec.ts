@@ -1,4 +1,7 @@
 import express from "express";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AppExpress } from "../application-express";
 import {
   getControllerMetadata,
@@ -85,5 +88,27 @@ describe("AppExpress.collectMiddlewareBindings() method", () => {
         routePath: "/users/:id",
       },
     ]);
+  });
+
+  it.each(["8", "9"])("names helmet %s, which gives no name from 9 on", (major) => {
+    class UserController {}
+    (getControllersFromMetadata as jest.Mock).mockReturnValue([UserController]);
+    (getControllerMethodMetadata as jest.Mock).mockReturnValue([]);
+    (getControllerMetadata as jest.Mock).mockReturnValue({
+      path: "/users",
+      middleware: [jest.requireActual(`helmet-${major}`)()],
+    });
+
+    const folder = mkdtempSync(join(tmpdir(), "bindings-"));
+    const installed = join(__dirname, "../../../node_modules", `helmet-${major}`);
+    mkdirSync(join(folder, "node_modules"));
+    symlinkSync(installed, join(folder, "node_modules/helmet"), "junction");
+    const cwd = jest.spyOn(process, "cwd").mockReturnValue(folder);
+    try {
+      expect(collect()).toMatchObject([{ middlewareName: "helmetMiddleware" }]);
+    } finally {
+      cwd.mockRestore();
+      rmSync(folder, { recursive: true });
+    }
   });
 });

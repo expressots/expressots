@@ -1,6 +1,5 @@
 import chalk from "chalk";
 import { Presets, SingleBar } from "cli-progress";
-import degit from "degit";
 import inquirer from "inquirer";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,6 +7,7 @@ import { BUNDLE_VERSION } from "../cli";
 import { centerText } from "../utils/center-text";
 import { changePackageName } from "../utils/change-package-info";
 import { printError } from "../utils/cli-ui";
+import { cloneTemplate } from "../utils/clone-template";
 import { isValidPackageManager } from "../utils/input-validation";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { applyCloudflareTarget } from "./cloudflare-target";
@@ -590,7 +590,7 @@ async function cloneFromGitHub({
 	const primaryRepo = buildTemplateRepo(templateFolder, primaryRef);
 
 	try {
-		await degit(primaryRepo, { force: false }).clone(targetDir);
+		await cloneTemplate(primaryRepo, targetDir);
 		progressBar.update(30, { doing: "Template ready" });
 		return;
 	} catch (err: any) {
@@ -615,7 +615,7 @@ async function cloneFromGitHub({
 			templateFolder,
 			PREVIEW_FALLBACK_REF,
 		);
-		await degit(fallbackRepo, { force: false }).clone(targetDir);
+		await cloneTemplate(fallbackRepo, targetDir);
 		progressBar.update(30, { doing: "Template ready (fallback ref)" });
 	}
 }

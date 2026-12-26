@@ -31,6 +31,7 @@ import { settleContentType } from "../express-utils/content-type.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
 import { normalizePrefix } from "../express-utils/path-middleware.js";
 import { thrownError } from "../express-utils/thrown-error.js";
+import { withUnreadBodyHeaders } from "../express-utils/unread-body-headers.js";
 
 /**
  * Minimal configuration for micro API
@@ -451,9 +452,9 @@ export function micro<TRequest extends express.Request = express.Request>(
 
     use(...args: Array<unknown>) {
       if (typeof args[0] === "string") {
-        app.use(args[0], ...(args.slice(1) as Array<Middleware>));
+        app.use(args[0], ...(args.slice(1) as Array<Middleware>).flatMap(withUnreadBodyHeaders));
       } else {
-        app.use(...(args as Array<Middleware>));
+        app.use(...(args as Array<Middleware>).flatMap(withUnreadBodyHeaders));
       }
       return microApp;
     },
