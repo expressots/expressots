@@ -139,7 +139,7 @@ ${SCANS.map((each) => `${comment(each, "          ")}          - ${run} ${REMOTE
 };
 
 /** Jenkins stops at a credential it does not have, so an optional one is tried. */
-function jenkinsCredentials(
+export function jenkinsCredentials(
 	secrets: Array<BuildSecret>,
 	build: string,
 ): string {
