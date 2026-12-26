@@ -31,6 +31,7 @@ describe('a copied request', () => {
   const FORM = 'application/x-www-form-urlencoded';
   const JSON_TYPE = 'application/json';
   let seen: { type?: string; body?: unknown }[] = [];
+  let last: express.Request | undefined;
   let origin = '';
   const app = express();
   app.use(
@@ -38,6 +39,7 @@ describe('a copied request', () => {
     express.urlencoded({ extended: true }),
     express.text({ type: 'text/*' }),
     (request, response) => {
+      last = request;
       seen.push({ type: request.headers['content-type'], body: request.body as unknown });
       response.end();
     },
@@ -86,6 +88,31 @@ describe('a copied request', () => {
     await runFetch(toFetch(recorded(type, body)));
     expect(seen).toEqual([{ type, body }]);
   });
+
+  // JavaScript that is pasted into a page, or read by an engine before ES2019.
+  const breaking = '</script><script>throw 1</script><!--\u2028\u2029\\u003C`${1}"\'';
+
+  it('as fetch() has nothing that ends a script or a string, and is parsed as recorded', async () => {
+    const request = recorded('text/plain', breaking);
+    Object.assign(request.request, { url: `/r?q=${breaking}` });
+    Object.assign(request.request.headers!, { 'x-note': '</script>' });
+    const code = toFetch(request);
+    expect(code).not.toMatch(/[<\u2028\u2029]/);
+    seen = [];
+    await runFetch(code);
+    expect(seen).toEqual([{ type: 'text/plain', body: breaking }]);
+    expect(last?.headers['x-note']).toBe('</script>');
+    expect(last?.query).toEqual({ q: breaking });
+  });
+
+  it.each(['\n', '\r', '\u2028', '\u2029'])(
+    'keeps the recorded type inside its comment: %j',
+    (end) => {
+      const upload = recorded(`multipart/x${end}stop()`, { a: '1' });
+      expect(toFetch(upload).split(/[\n\r\u2028\u2029]/)[1]).toBe('// This call has no body.');
+      expect(toCurl(upload).split(/[\n\r]/)[1]).toBe('# This command has no body.');
+    },
+  );
 
   curl.each(bodies)('as cURL is parsed as it was recorded: %s %j', async (type, body) => {
     seen = [];

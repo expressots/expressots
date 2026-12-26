@@ -1,5 +1,25 @@
 # @expressots/studio-agent
 
+## 4.6.2
+
+### Patch Changes
+
+- Release v4.6.2
+- 45406b2: A recorded request shows its cookies under the names the application was sent: only the "; " between two cookies is removed, and every name is recorded, also `__proto__`. "Apply fix" checks the name and the version of a package against npm's rules before it starts `npm install`, and a refusal names the value and what is allowed. `buildFixArgs()` and `runFix()` take one exact version, such as `1.2.3`, not a range or a tag.
+- a8eca9f: The Studio agent answers only when it is called by a name of this machine, the API client shows a redirect as the answer, and the coverage view reads only files of the coverage report.
+
+  - **Names.** Without a token, the agent answers to `localhost`, `127.0.0.1` and `[::1]`, on any port. If you call it by another name, such as one from your hosts file, add an origin with that name to `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS` (`http://studio.test:3333`), or set `EXPRESSOTS_STUDIO_TOKEN`: then every name is answered. The name and the origin are looked at for every request. A refused one gets a `403` that says what to add, and the application logs that once for each name.
+  - **API client.** A redirect is shown with its status, headers and `Location`, and is not followed, as in a replay. To see where it leads, send a request to that address.
+  - **Coverage.** A source file is shown when the last coverage report lists it and it is inside the project folder, also after links are followed. Otherwise the view says which of the two is missing.
+  - The agent no longer serves the files of the Socket.IO client under `/socket.io/`. Studio brings its own.
+
+- b985432: `expressots-studio clean` removes only the files Studio wrote, wherever `--db-path` points. Before, it removed the whole folder of `--db-path`: with `--db-path x.db` that was the project itself. It now lists what it removed, and what it left and why. The folder `.studio` goes only when it is empty afterwards. `coverage.json`, which you write yourself, stays, and so do symbolic links and files that are not Studio's. When `--db-path` names a folder, or a file cannot be removed, the command says what to do and exits with code 1.
+- 2a76b13: The Studio agent runs one project scan at a time. `rescan` messages, file changes and calls of `scanRoutes()` that come in while a scan runs share one more scan after it, which reads the newest files. Before, each started a scan of its own. A client whose `rescan` fails gets an `error` message, and `stop()` starts no further scan.
+- 2a76b13: A response that an Express application writes in pieces (`res.write()` and then `res.end(last)`) is no longer recorded as its last piece only, and bytes that are not UTF-8 text, such as an image, are no longer recorded as text. Studio says why such a body is not recorded, and the comparison of a replay does not count it as a difference. `res.end(callback)` is recorded as an empty answer, `res.end(text, "base64")` as the text it sends, and an answer to `HEAD` without a body.
+- 5fc64c4: Studio shows the full path of routes on a router that the application mounted by hand, also with `router` 2.3.0 (Express 5.3.0), and no longer puts the global prefix before routes outside it.
+
+  A route given a list of paths, `app.get(["/a", "/b"])`, shows as one route for each path, not as `/a,/b`.
+
 ## 4.6.1
 
 ### Patch Changes

@@ -1,0 +1,581 @@
+// Every failure of v5 names its fix. Each error code v5 can raise is caused
+// here for real, as an application would, and its text is checked. The last
+// test compares the codes in the source with the cases: a new code needs one.
+// Runs in both decorator modes, as next.spec.ts does.
+
+import { readdirSync, readFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
+import { join } from "node:path";
+import { cors } from "@expressots/micro/middleware";
+import { rateLimit, serve } from "@expressots/micro/node";
+import { z } from "zod";
+import {
+  GET,
+  POST,
+  controller,
+  cookie,
+  createApp,
+  createModule,
+  defineEnv,
+  inject,
+  onEvent,
+  provide,
+  provideSingleton,
+  requireAuth,
+  requireRoles,
+  token,
+} from "./index";
+
+/** In every environment variable, header, cookie and body below, and in no text. */
+const SECRET = "s3cret-Zq81";
+/** What stands in a text where the name of something was not known. */
+const NAMELESS = /\(anonymous\)|undefined|\[object \w+\]/;
+
+type Failure = Error & {
+  code?: string;
+  details?: { requestedBy?: string; why?: string; fix?: string };
+};
+type Check = "requestedBy" | "why" | "fix" | "names";
+
+/** A mistake whose error the developer reads: at the start, or in the log. */
+interface Mistake {
+  code: string;
+  mistake: string;
+  /** Makes the mistake: throws, rejects, or gives what was logged. */
+  make: () => unknown;
+  /** What the text has to name. */
+  names: ReadonlyArray<string>;
+  /**
+   * Known faults: what this text lacks today. Each runs as `it.failing`, so
+   * it turns red once it is fixed. Then take it out of the list.
+   */
+  lacks?: ReadonlyArray<Check>;
+  /** Words that hold "undefined" and mean the value, not a missing name. */
+  means?: string;
+}
+
+/** A failure that answers a request. The caller reads it, so it holds no fix. */
+interface Answer {
+  code: string;
+  failure: string;
+  status: number;
+  app: () => ReturnType<typeof createApp>;
+  request?: [path: string, init?: RequestInit];
+  /** What the answer has to name. */
+  names?: ReadonlyArray<string>;
+  /** What the answer must not tell its caller. */
+  hides?: ReadonlyArray<string>;
+  /** What the line in the log has to name, where there is one. */
+  logs?: ReadonlyArray<string>;
+  /** A known fault, as `lacks` above. */
+  logLacksName?: boolean;
+}
+
+const API_KEY = token<string>("API_KEY");
+
+class Accounts {
+  authenticate(request: Request) {
+    const id = request.headers.get("x-user");
+    return id ? { details: { id }, roles: ["editor"] } : undefined;
+  }
+}
+
+@controller("/users")
+class UserController {
+  @GET("/")
+  list() {
+    return [];
+  }
+}
+
+@controller("/admin")
+class AdminController {
+  @GET("/", { guards: [requireAuth()] })
+  read() {
+    return "for a caller";
+  }
+
+  @GET("/audit", { guards: [requireRoles("superuser")] })
+  audit() {
+    return "for few";
+  }
+}
+
+const start = (entries: Parameters<typeof createModule>[0], more?: object) =>
+  createApp(
+    [createModule(entries, { name: "ShopModule" })],
+    more as Parameters<typeof createApp>[1],
+  );
+
+/** The application's answer, with a secret in all a caller can send. */
+const call = (
+  app: ReturnType<typeof createApp>,
+  path: string,
+  { headers, ...init }: RequestInit = {},
+) =>
+  app.handler(
+    new Request(`https://shop.test${path}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${SECRET}`,
+        cookie: `sid=${SECRET}`,
+        ...(headers as Record<string, string>),
+      },
+    }),
+  );
+
+let logged: jest.SpyInstance;
+beforeEach(() => {
+  process.env.SHOP_SECRET = SECRET;
+  logged = jest.spyOn(console, "error").mockImplementation(() => undefined);
+});
+afterEach(() => {
+  delete process.env.SHOP_SECRET;
+  logged.mockRestore();
+});
+
+const mistakes: ReadonlyArray<Mistake> = [
+  {
+    code: "EXP1001",
+    mistake: "a token no module provides",
+    make: () => {
+      @provideSingleton()
+      class Mailer {
+        readonly key = inject(API_KEY);
+      }
+      return start([Mailer]);
+    },
+    names: ["Mailer", "API_KEY"],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP1001",
+    mistake: "an instance as authenticate, not its class",
+    make: () => start([AdminController], { authenticate: new Accounts() }),
+    names: ["authenticate"],
+    lacks: ["requestedBy", "why", "fix", "names"],
+  },
+  {
+    code: "EXP1003",
+    mistake: "a singleton that injects what is made per request",
+    make: () => {
+      @provide()
+      class Tenant {}
+      @provideSingleton()
+      class Reports {
+        readonly tenant = inject(Tenant);
+      }
+      return start([Tenant, Reports]);
+    },
+    names: ["Reports", "Tenant"],
+    lacks: ["requestedBy", "why"],
+  },
+  {
+    code: "EXP1003",
+    mistake: "an authenticator made per request",
+    make: () => {
+      @provide()
+      class Sessions extends Accounts {}
+      return start([AdminController], { authenticate: Sessions });
+    },
+    names: ["Sessions"],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP1004",
+    mistake: "two providers that need each other",
+    make: () => {
+      @provideSingleton()
+      class Orders {
+        readonly stock: unknown = inject(Stock);
+      }
+      @provideSingleton()
+      class Stock {
+        readonly orders: unknown = inject(Orders);
+      }
+      return start([Orders, Stock]);
+    },
+    names: ["Orders", "Stock"],
+    lacks: ["requestedBy", "why"],
+  },
+  {
+    code: "EXP1005",
+    mistake: "inject() outside of a constructor",
+    make: () => inject(API_KEY),
+    names: ["API_KEY"],
+    lacks: ["requestedBy", "why"],
+  },
+  {
+    code: "EXP1006",
+    mistake: "one token provided twice",
+    make: () =>
+      start([
+        { provide: API_KEY, useValue: SECRET },
+        { provide: API_KEY, useValue: `${SECRET}-2` },
+      ]),
+    names: ["API_KEY", "ShopModule"],
+    lacks: ["requestedBy", "why"],
+  },
+  {
+    code: "EXP1007",
+    mistake: "guards without an authenticator",
+    make: () => start([AdminController]),
+    names: ["GET /admin", "AdminController.read", "authenticate"],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP1008",
+    mistake: "an event handler made per request",
+    make: () => {
+      class OrderPlaced {}
+      @onEvent(OrderPlaced)
+      @provide()
+      class SendReceipt {
+        handle() {}
+      }
+      return start([SendReceipt]);
+    },
+    names: ["SendReceipt"],
+    lacks: ["requestedBy", "why"],
+  },
+  {
+    code: "EXP1009",
+    mistake: "two handlers for one route",
+    make: () => {
+      @controller("/users")
+      class PeopleController {
+        @GET("/")
+        all() {
+          return [];
+        }
+      }
+      return start([UserController, PeopleController]);
+    },
+    names: ["GET /users", "UserController.list", "PeopleController.all"],
+  },
+  {
+    code: "EXP1010",
+    mistake: "a shared controller with a field that can change",
+    make: () => {
+      @controller("/cart")
+      class CartController {
+        readonly items = [SECRET];
+        @GET("/")
+        list() {
+          return this.items;
+        }
+      }
+      return start([CartController]);
+    },
+    names: ["CartController.items"],
+  },
+  {
+    code: "EXP4001",
+    mistake: "a port that is in use",
+    make: async () => {
+      const other = createServer();
+      await new Promise<void>((resolve) => other.listen(0, resolve));
+      const { port } = other.address() as AddressInfo;
+      try {
+        const server = await serve(start([UserController]), {
+          port,
+          studio: false,
+          shutdown: false,
+        });
+        server.close();
+      } finally {
+        other.close();
+      }
+    },
+    names: ["Port ", "serve("],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a provider among the modules",
+    make: () => {
+      @provideSingleton()
+      class Mailer {}
+      return createApp([Mailer as never]);
+    },
+    names: ["createApp()", "Mailer"],
+    lacks: ["requestedBy", "why"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a module an import cycle left undefined",
+    make: () => createApp([undefined as never]),
+    names: ["createApp()"],
+    lacks: ["requestedBy", "why", "names"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a misspelled option of createApp()",
+    make: () => start([UserController], { interceptor: [] }),
+    names: ["createApp()", '"interceptor"', "interceptors"],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a misspelled option of a route",
+    make: () => {
+      @controller("/orders")
+      class OrderController {
+        @POST("/", { stauts: 201 } as object)
+        create() {
+          return "made";
+        }
+      }
+      return start([OrderController]);
+    },
+    names: ["POST /orders", "OrderController.create", '"stauts"', "status"],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a size limit that is no number",
+    make: () => start([UserController], { maxBodySize: "1mb" }),
+    names: ["maxBodySize", "1mb"],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a cookie's value in place of its name",
+    make: () => cookie(`${SECRET}=`, "sid"),
+    names: ["cookie()", "name"],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "an origin of cors() that no browser sends",
+    make: () => cors({ origin: "https://shop.test/" }),
+    names: ["cors({ origin })", "https://shop.test/"],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a rateLimit() of no requests",
+    make: () => rateLimit({ max: 0 }),
+    names: ["rateLimit({ max })"],
+    lacks: ["why"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a trustProxy that trusts everyone",
+    make: () =>
+      serve(start([UserController]), {
+        port: 0,
+        studio: false,
+        shutdown: false,
+        trustProxy: true as never,
+      }),
+    names: ["serve({ trustProxy })"],
+  },
+  {
+    code: "EXP4008",
+    mistake: "variables that are missing or not valid",
+    make: () =>
+      defineEnv(z.object({ SHOP_SECRET: z.url(), SHOP_PORT: z.string() })),
+    names: ["SHOP_SECRET", "SHOP_PORT"],
+  },
+  {
+    code: "EXP4008",
+    mistake: "a schema that throws",
+    make: () =>
+      defineEnv(
+        z.object({
+          SHOP_SECRET: z.string().transform((value) => new URL(value).href),
+        }),
+      ),
+    names: ["defineEnv()"],
+  },
+  {
+    code: "EXP4016",
+    mistake: "an authenticator that gives a bare user",
+    make: async () => {
+      class Tokens {
+        authenticate(request: Request) {
+          return { id: 1, token: request.headers.get("authorization") };
+        }
+      }
+      const app = start([AdminController], { authenticate: Tokens });
+      expect((await call(app, "/admin")).status).toBe(500);
+      return logged.mock.calls.flat().find((part) => part instanceof Error);
+    },
+    names: ["Tokens"],
+    means: "undefined for no caller",
+    lacks: ["requestedBy"],
+  },
+];
+
+const answers: ReadonlyArray<Answer> = [
+  {
+    code: "EXP2002",
+    failure: "a handler throws",
+    status: 500,
+    app: () => {
+      @controller("/broken")
+      class BrokenController {
+        @GET("/")
+        read() {
+          throw new Error(`no connection to postgres://shop:${SECRET}@db`);
+        }
+      }
+      return start([BrokenController], { environment: "production" });
+    },
+    request: ["/broken"],
+    logs: ["GET /broken"],
+  },
+  {
+    code: "EXP2003",
+    failure: "no route matches",
+    status: 404,
+    app: () => start([UserController]),
+    request: [`/orders?key=${SECRET}`],
+    names: ["GET /orders"],
+  },
+  {
+    code: "EXP2005",
+    failure: "a guarded route without a caller",
+    status: 401,
+    app: () => start([AdminController], { authenticate: Accounts }),
+    request: ["/admin"],
+  },
+  {
+    code: "EXP2006",
+    failure: "a caller without the role",
+    status: 403,
+    app: () => start([AdminController], { authenticate: Accounts }),
+    request: ["/admin/audit", { headers: { "x-user": "7" } }],
+    // The role is not the caller's to know.
+    hides: ["superuser", "editor", "requireRoles"],
+  },
+  {
+    code: "EXP3003",
+    failure: "a body the schema refuses",
+    status: 400,
+    app: () => {
+      @controller("/users")
+      class SignUpController {
+        @POST("/", { body: z.object({ age: z.number() }) })
+        create() {
+          return "made";
+        }
+      }
+      return start([SignUpController]);
+    },
+    request: [
+      "/users",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ age: SECRET, password: SECRET }),
+      },
+    ],
+    names: ["age"],
+  },
+  {
+    code: "EXP4003",
+    failure: "bootstrap() failed",
+    status: 503,
+    app: () => {
+      @provideSingleton()
+      class Database {
+        async bootstrap() {
+          throw new Error(`no connection to postgres://shop:${SECRET}@db`);
+        }
+      }
+      return start([Database, UserController], { environment: "production" });
+    },
+    request: ["/users"],
+    logs: ["Database"],
+    logLacksName: true,
+  },
+];
+
+const failureOf = async ({ make }: Mistake): Promise<Failure> => {
+  try {
+    return (await make()) as Failure;
+  } catch (error) {
+    return error as Failure;
+  }
+};
+
+const isText = (value: unknown, means = ""): boolean =>
+  typeof value === "string" &&
+  value.trim() !== "" &&
+  !NAMELESS.test(value.replace(means, ""));
+
+describe("a mistake names its fix", () => {
+  describe.each(mistakes)("$code: $mistake", (entry) => {
+    const { code, names, lacks = [], means } = entry;
+    const check = (what: Check) => (lacks.includes(what) ? it.failing : it);
+
+    it("is a FrameworkError with its code, and repeats no secret", async () => {
+      const failure = await failureOf(entry);
+      expect(failure).toMatchObject({ name: "FrameworkError", code });
+      expect(failure.message).toContain(`Code: ${code}`);
+      expect(failure.message + JSON.stringify(failure.details)).not.toContain(
+        SECRET,
+      );
+    });
+
+    for (const part of ["requestedBy", "why", "fix"] as const)
+      check(part)(`says ${part}`, async () => {
+        const { message, details } = await failureOf(entry);
+        expect(isText(details?.[part], means)).toBe(true);
+        expect(message).toContain(details?.[part]);
+      });
+
+    check("names")("names what is concerned", async () => {
+      const { message } = await failureOf(entry);
+      for (const name of names) expect(message).toContain(name);
+      expect(isText(message, means)).toBe(true);
+    });
+  });
+});
+
+describe("a failed request is answered with its code", () => {
+  describe.each(answers)("$code: $failure", (entry) => {
+    const { code, status, names = [], hides = [], logs, logLacksName } = entry;
+    const answer = () => call(entry.app(), ...(entry.request ?? ["/"]));
+
+    it("tells the caller what failed, and no secret", async () => {
+      const response = await answer();
+      const text = await response.text();
+      const { errorCode, title, detail, type } = JSON.parse(text);
+      expect([response.status, errorCode]).toEqual([status, code]);
+      for (const part of [title, detail, type]) expect(isText(part)).toBe(true);
+      for (const name of names) expect(text).toContain(name);
+      for (const hidden of [SECRET, ...hides])
+        expect(text).not.toContain(hidden);
+    });
+
+    if (logs)
+      (logLacksName ? it.failing : it)(
+        "tells the developer where, in the log",
+        async () => {
+          await answer();
+          const line = JSON.parse(logged.mock.calls[0][0]).message;
+          for (const name of logs) expect(line).toContain(name);
+        },
+      );
+  });
+});
+
+it("has a case for every code in the source, and no other", () => {
+  const roots = [__dirname, join(__dirname, "../../../micro/src")];
+  const files = roots.flatMap((root) =>
+    readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((file) => /(?<!\.spec|\.d)\.ts$/.test(file))
+      .map((file) => join(root, file)),
+  );
+  const raised = files.flatMap((file) =>
+    [...readFileSync(file, "utf8").matchAll(/["'`](EXP\d{4})["'`]/g)].map(
+      ([, code]) => code,
+    ),
+  );
+  const tried = [...mistakes, ...answers].map(({ code }) => code);
+  const sorted = (codes: Array<string>) => [...new Set(codes)].sort();
+  expect(sorted(tried)).toEqual(sorted(raised));
+});
