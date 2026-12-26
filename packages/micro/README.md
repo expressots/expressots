@@ -27,17 +27,33 @@ app.post("/users", async (request, ctx) => {
 
 What a handler returns is the response:
 
-| Returned                                                 | Response                                                         |
-| -------------------------------------------------------- | ---------------------------------------------------------------- |
-| a `Response`                                             | sent as it is, so a status, headers or a stream are yours to set |
-| a string                                                 | `text/plain`                                                     |
-| `undefined`                                              | 204 No Content                                                   |
-| a `ReadableStream`, `Blob`, `ArrayBuffer` or typed array | the body, streamed                                               |
-| anything else                                            | JSON                                                             |
+| Returned                                       | Response                                                                    |
+| ---------------------------------------------- | --------------------------------------------------------------------------- |
+| a `Response`                                   | sent as it is, so a status, headers or a stream are yours to set            |
+| a string                                       | `text/plain`                                                                |
+| `undefined`                                    | 204 No Content                                                              |
+| a `ReadableStream`, `ArrayBuffer`, typed array | the body, as `application/octet-stream`                                     |
+| a `Blob` or `File`                             | the body, with its own `type`, or `application/octet-stream` if it has none |
+| anything else                                  | JSON                                                                        |
 
 A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
 
-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
+**A file someone uploaded** has the `type` its sender wrote, not one the server checked. Name the type yourself when you send it back, and have it saved, not opened:
+
+```ts
+app.get("/files/:id", async (_request, ctx) => {
+  const file = await load(ctx.params.id); // the File from ctx.body()
+  return new Response(file, {
+    headers: {
+      "content-type": "application/octet-stream", // or a type you checked, such as image/png
+      "content-disposition": "attachment",
+      "x-content-type-options": "nosniff",
+    },
+  });
+});
+```
+
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array; the object has no prototype, so any name is a plain name), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
 
 ```ts
 const upTo5MiB: Middleware = (_request, ctx) => {

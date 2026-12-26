@@ -4,6 +4,11 @@ import { azureImageScan } from "../image-scan";
 import { otherImage } from "../other-image";
 import { ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
+import {
+	azureAudit,
+	azureInstall,
+	emptyYarnVariables,
+} from "../registry-install";
 import { checkAzureVariables, testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
@@ -40,9 +45,8 @@ function generateAzureContent(options: GeneratorOptions): string {
 		port,
 	} = options;
 
-	const installCmd = ciInstall(packageManager);
+	const install = azureInstall(packageManager, ciInstall(packageManager));
 	const buildCmd = getRunScriptCommand(packageManager, "build");
-	const auditCmd = getAuditCommand(packageManager);
 	const lockfile = getLockfileName(packageManager);
 
 	const afterLint = checks.lint ? "\n        dependsOn: Lint" : "";
@@ -96,8 +100,7 @@ ${
                 npm | "$(Agent.OS)"
               path: $(npm_config_cache)
           
-          - script: ${installCmd}
-            displayName: 'Install dependencies'
+${install}
           
           - script: ${checks.lint}
             displayName: 'Run linter'
@@ -114,8 +117,7 @@ ${
             inputs:
               versionSpec: '$(nodeVersion)'
           
-          - script: ${installCmd}
-            displayName: 'Install dependencies'
+${install}
           
 ${testSteps.azure(checks.tests)}`;
 
@@ -148,12 +150,10 @@ ${testSteps.azure(checks.tests)}`;
             inputs:
               versionSpec: '$(nodeVersion)'
           
-          - script: ${installCmd}
-            displayName: 'Install dependencies'
+${install}
           
           # ${INFORMATIVE}
-          - script: ${auditCmd} || true
-            displayName: 'Dependency audit'
+${azureAudit(packageManager, getAuditCommand(packageManager), "Dependency audit")}
 `;
 
 		if (strategy === "security-focused") {
@@ -193,8 +193,7 @@ ${testSteps.azure(checks.tests)}`;
             inputs:
               versionSpec: '$(nodeVersion)'
           
-          - script: ${installCmd}
-            displayName: 'Install dependencies'
+${install}
           
           - script: ${buildCmd}
             displayName: 'Build application'
@@ -238,8 +237,7 @@ ${
             inputs:
               versionSpec: '$(nodeVersion)'
           
-          - script: ${installCmd}
-            displayName: 'Install dependencies'
+${install}
           
           - script: ${buildCmd}
             displayName: 'Build application'
@@ -293,7 +291,7 @@ ${azureImageScan("imageName")}`;
 		content += generateAzureDeployStage(deployTarget, branch);
 	}
 
-	return content;
+	return emptyYarnVariables(content, packageManager);
 }
 
 function generateAzureDeployStage(target: string, branch: string): string {

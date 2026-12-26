@@ -124,7 +124,7 @@ export const app = createApp([UserModule], {
 ```
 
 - **No caller is a 401** that names the scheme `Bearer`.
-- **An object without `details` is a 500** (`EXP4016`): return `{ details, roles }`, not the user itself. So is an error you return: throw it.
+- **An object without `details` is a 500** (`EXP4016`): return `{ details, roles }`, not the user itself. So are `details` that are a promise: `await` them. So is an error you return: throw it. A thrown `AppError` with status 401 gets the same `WWW-Authenticate` and `Cache-Control: no-store` as a guard's 401.
 - **Write a class instead** to `inject()` a provider or to name another scheme: `@provideSingleton() class KeyAuth implements Authenticator`, with the same `authenticate(request, env)` and, if needed, `readonly scheme = "ApiKey"`; then `authenticate: KeyAuth`. `inject()` in the function is a 500 at the first guarded request (`EXP1005`).
 - **Write an arrow function.** A `function` that has no parameter or says `this` may be a class compiled to ES5, so it stops the start (`EXP1007`) if a route has guards.
 
@@ -146,6 +146,7 @@ upload({ body }: { body: unknown }) {
 
 - **A misspelled option stops the start too**, on any route, controller or `createApp()`: `guard` for `guards` is `EXP4006`, not an open route.
 - **Over the limit is 413.** A declared length is refused before a byte is read; without one, bytes are counted as they arrive. Guards run first, so a refused caller is answered with no byte of the body read.
+- **A `File`'s `type` is what its sender wrote.** To send an upload back, return a `Response` with a type of your own: [how](https://github.com/expressots/expressots/tree/main/packages/micro#an-application).
 - **The body is held in memory whole.** For large files, let the client upload to your storage with a signed URL.
 - **A middleware of `createApp()` that reads the body** reads it under the application's limit: a body over that is refused on every route, and a route's smaller limit is applied after. A route's own `middleware` has the route's limit, but runs before the guards: do not read the body there on a guarded upload.
 

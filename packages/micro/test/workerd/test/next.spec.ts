@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { cors, secureHeaders } from "@expressots/micro/middleware";
 import {
+  AppError,
   EventEmitter,
   GET,
   POST,
@@ -249,6 +250,26 @@ describe("@expressots/core/next guards and events on workerd", () => {
     expect(anonymous.headers.get("www-authenticate")).toBe("Bearer");
     expect(anonymous.headers.get("cache-control")).toBe("no-store");
     expect((await send("/orders", "bo", "POST")).status).toBe(403);
+  });
+
+  it("answers a 401 that authenticate throws with the same headers", async () => {
+    const app = createApp(createModule([Orders, Shipping]), {
+      authenticate: () => {
+        throw new AppError("The session has expired.", 401);
+      },
+    });
+    const answer = await app.handler(new Request("https://worker.test/orders", { method: "POST" }));
+    expect(answer.status).toBe(401);
+    expect(answer.headers.get("www-authenticate")).toBe("Bearer");
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("takes no details that are a promise for a caller", async () => {
+    const app = createApp(createModule([Orders, Shipping]), {
+      authenticate: () => ({ details: Promise.resolve({ name: "ada" }) }),
+    });
+    const answer = await app.handler(new Request("https://worker.test/orders", { method: "POST" }));
+    expect(answer.status).toBe(500);
   });
 
   it("runs a deferred listener after the response, through waitUntil", async () => {

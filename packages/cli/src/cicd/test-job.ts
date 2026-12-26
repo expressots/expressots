@@ -76,7 +76,7 @@ export function findTestJob(
 }
 
 /** Where each platform keeps the values, and who does not get them. */
-const WHERE = {
+export const WHERE = {
 	github: "the secrets of the repository, under Actions. A pull request from a fork or by Dependabot gets none",
 	gitlab: "the CI/CD variables of the project. A merge request from a fork gets none, and a protected variable is for protected branches only",
 	circleci:
@@ -89,7 +89,7 @@ const lines = (names: Array<string>, line: (name: string) => string): string =>
 	names.map((name) => `${line(name)}\n`).join("");
 
 /** One command as it is, more of them as a block of YAML. */
-const command = (script: Array<string>, indent: string): string =>
+export const commandBlock = (script: Array<string>, indent: string): string =>
 	script.length === 1
 		? script[0]
 		: ["|", ...script.map((line) => indent + line)].join("\n");
@@ -136,7 +136,7 @@ export const testSteps = {
 			.map(
 				({ name, run, variables, unchecked }) =>
 					`      - name: ${name === PLAIN ? plain : name}
-        run: ${command(
+        run: ${commandBlock(
 			[...checkVariables(unchecked, WHERE.github), run],
 			" ".repeat(10),
 		)}
@@ -149,7 +149,7 @@ ${variables.length > 0 ? `        env:\n${lines(variables, (each) => `          
 			.map(
 				({ name, run, unchecked }) => `      - run:
           name: ${name}
-          command: ${command(
+          command: ${commandBlock(
 				[...checkVariables(unchecked, WHERE.circleci), run],
 				" ".repeat(12),
 			)}
@@ -172,7 +172,7 @@ ${variables.length > 0 ? `        env:\n${lines(variables, (each) => `          
 				const checks = checkAzureVariables(unchecked, WHERE.azure);
 				// A script goes on after a command that fails.
 				if (checks.length > 0) checks.unshift("set -e");
-				return `          - script: ${command([...checks, run], " ".repeat(14))}
+				return `          - script: ${commandBlock([...checks, run], " ".repeat(14))}
             displayName: '${name}'
 ${variables.length > 0 ? `            env:\n${lines(variables, (each) => `              ${each}: $(${each})`)}` : ""}`;
 			})
