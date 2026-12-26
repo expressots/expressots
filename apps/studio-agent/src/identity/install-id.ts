@@ -11,9 +11,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { ensureStudioDirIgnored } from "../access/studio-dir.js";
+import { INSTALL_CONFIG_FILE } from "../files/studio-files.js";
 
 const CONFIG_DIR = ".studio";
-const CONFIG_FILE = "config.json";
 
 interface StudioConfig {
   installId: string;
@@ -35,7 +35,11 @@ interface StudioConfig {
 export function resolveInstallId(explicitId?: string): string {
   if (explicitId) return explicitId;
 
-  const configPath = path.resolve(process.cwd(), CONFIG_DIR, CONFIG_FILE);
+  const configPath = path.resolve(
+    process.cwd(),
+    CONFIG_DIR,
+    INSTALL_CONFIG_FILE,
+  );
 
   // Try to read existing config
   try {

@@ -332,4 +332,20 @@ describe("maxBodySize and cookie() in a v5 application", () => {
     );
     expect(await back.json()).toEqual({ a: "1; Domain=x", b: "é" });
   });
+
+  it("reads a cookie's name as it was sent, with any space that is part of it", async () => {
+    for (const space of ["\u00a0", "\u2000", "\u3000", "\ufeff"])
+      for (const other of [`${space}id`, `id${space}`])
+        for (const sent of [`${other}=2; id=1`, `id=1; ${other}=2`]) {
+          const request = new Request("https://worker.test/cookies");
+          // Set past `Headers`, which takes only U+00A0 of these on every runtime.
+          request.headers.get = () => sent;
+          const answer = await files.handler(request);
+          expect(await answer.json()).toEqual({ id: "1", [other]: "2" });
+        }
+    const request = new Request("https://worker.test/cookies", {
+      headers: { cookie: "\u00a0id=2; id=1" },
+    });
+    expect(await (await files.handler(request)).json()).toEqual({ id: "1", "\u00a0id": "2" });
+  });
 });

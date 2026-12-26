@@ -11,6 +11,11 @@ import {
 	getCiInstallCommand,
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
+import {
+	flyBuildSecrets,
+	githubBuildSecrets,
+	secretVariables,
+} from "../../utils/registry";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export interface GeneratorOptions {
@@ -296,7 +301,7 @@ ${
           tags: \${{ steps.meta.outputs.tags }}
           labels: \${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max${githubBuildSecrets(packageManager)}
 `;
 
 	// Add container vulnerability scan
@@ -329,7 +334,7 @@ ${
 }
 
 function generateDeployJob(target: string, options: GeneratorOptions): string {
-	const { branch } = options;
+	const { branch, packageManager } = options;
 
 	switch (target) {
 		case "kubernetes":
@@ -409,9 +414,9 @@ ${otherImage("render", "      ")}      - name: Deploy to Render
         uses: ${action("superfly/flyctl-actions/setup-flyctl")}
       
 ${otherImage("fly", "      ")}      - name: Deploy to Fly.io
-        run: flyctl deploy --remote-only
+        run: flyctl deploy --remote-only${flyBuildSecrets(packageManager)}
         env:
-          FLY_API_TOKEN: \${{ secrets.FLY_API_TOKEN }}
+          FLY_API_TOKEN: \${{ secrets.FLY_API_TOKEN }}${secretVariables(packageManager, "          ", (name) => `\${{ secrets.${name} }}`)}
 
 `;
 
