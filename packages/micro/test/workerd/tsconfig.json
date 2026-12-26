@@ -11,8 +11,9 @@
     // Standard mode is covered on Node by core's jest.next-standard.config.ts.
     "experimentalDecorators": true,
     "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"],
-    // The fixture does not depend on core; it reads the built v5 API, as the tests and the bundle do.
+    // The fixture does not depend on core or auth; it reads what they built, as the tests and the bundle do.
     "paths": {
+      "@expressots/auth": ["../../../auth/lib/esm/types/index.d.ts"],
       "@expressots/core/next": ["../../../core/lib/esm/types/next/index.d.ts"],
       "@expressots/core/testing": ["../../../core/lib/esm/types/testing/index.d.ts"]
     }
