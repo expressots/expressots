@@ -340,6 +340,20 @@ describe("maxBodySize and cookie() in a v5 application", () => {
       expect((await send(path, body)).status).toBe(413);
   });
 
+  it("answers a controller's path in plain letters, and describes it as written", async () => {
+    @controller("/café")
+    class Cafe {
+      @GET("/:id")
+      find({ params }: { params: Record<string, string> }) {
+        return params;
+      }
+    }
+    const app = createApp(createModule([Cafe]));
+    const answer = await app.handler(new Request("https://worker.test/café/7"));
+    expect(await answer.json()).toEqual({ id: "7" });
+    expect(app.describe().routes[0].path).toBe("/café/:id");
+  });
+
   it("sends two cookies, and reads them back", async () => {
     const sent = (await send("/cookies")).headers.getSetCookie();
     expect(sent).toEqual([

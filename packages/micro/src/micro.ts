@@ -20,11 +20,11 @@ import { environmentOf, log, requestFields } from "./log.js";
 import { errorTypeUri, HttpError, problemFromError, problemResponse } from "./problem.js";
 import {
   compilePath,
+  encodePath,
   joinPath,
   matchPath,
   RouteIndex,
   suggestRoutes,
-  underMount,
   type CompiledPath,
 } from "./router.js";
 
@@ -199,6 +199,7 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 type Layer<TEnv> =
   // Only a route has a handler: that tells the two apart.
+  // The mount encoded and in lower case, as a request's path is compared with it.
   | { mount: string; middleware: Array<Middleware<TEnv>>; handler?: undefined }
   | {
       method: Method;
@@ -392,7 +393,9 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
     const { value } = part;
     total += value.byteLength;
     if (limit > 0 && total > limit) {
-      await reader.cancel();
+      // Not waited for: where a middleware holds a clone, it settles only once
+      // the clone is read or cancelled.
+      reader.cancel().catch(() => undefined);
       throw tooLarge(limit);
     }
     chunks.push(value);
@@ -671,7 +674,9 @@ export function micro<TEnv = unknown>(
       for (let position = from; position < reachable.length; position++) {
         const layer = stack[reachable[position]];
         if (!layer.handler) {
-          if (!underMount(layer.mount, pathname)) continue;
+          // The mount path or below it, as Express's `app.use(path)` decides.
+          if (layer.mount !== "/" && !`${pathname.toLowerCase()}/`.startsWith(`${layer.mount}/`))
+            continue;
           return chain(layer.middleware, 0, () => dispatch(position + 1));
         }
         const params = matchPath(layer.compiled, pathname);
@@ -729,7 +734,8 @@ export function micro<TEnv = unknown>(
     delete: adder("DELETE"),
 
     use(...args: Array<string | Middleware<TEnv>>) {
-      const mount = typeof args[0] === "string" ? joinPath(args.shift() as string, "") : "/";
+      const path = typeof args[0] === "string" ? (args.shift() as string) : "";
+      const mount = encodePath(joinPath(path, "")).toLowerCase();
       if (args.some((item) => typeof item !== "function")) {
         throw new TypeError("use() takes middleware functions, after an optional path.");
       }

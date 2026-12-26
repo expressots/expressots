@@ -68,6 +68,8 @@ A limit is a whole number of bytes, and `0` is no limit. Anything else, such as 
 
 Paths match as Express matches them: in any case, with or without a trailing slash. `:name` is a parameter, also inside a segment (`/files/:name.:ext`), and `*name` as the last segment is the rest of the path. `app.routes()` lists the routes.
 
+Write a path in plain letters, `/café` or `/a b`, or encoded, `/caf%C3%A9`: both match what a browser sends. `routes()` shows it as you wrote it. "In any case" is for A to Z: `/É` and `/é` are two paths. A `%` in a path stands as it is, and a request is not decoded to find its route: `/%61dmin` is not `/admin`.
+
 ## Middleware
 
 ```ts

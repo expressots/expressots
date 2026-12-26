@@ -1,4 +1,4 @@
-import { compilePath, matchPath, RouteIndex, suggestRoutes } from "./router";
+import { compilePath, encodePath, matchPath, RouteIndex, suggestRoutes } from "./router";
 
 /** A small seeded generator, so a failure names a case that comes back. */
 function random(seed: number): () => number {
@@ -12,7 +12,7 @@ describe("the route index", () => {
   it("picks the route a scan of every route picks, for any table and path", () => {
     const next = random(42);
     const pick = <T>(items: Array<T>): T => items[Math.floor(next() * items.length)];
-    const literals = ["api", "API", "users", "v1", "a.b", "caf%C3%A9", "x-y", "me"];
+    const literals = ["api", "API", "users", "v1", "a.b", "caf%C3%A9", "café", "a b", "x-y", "me"];
     const requestSegments = [
       "api",
       "Api",
@@ -22,6 +22,9 @@ describe("the route index", () => {
       "a.b",
       "axb",
       "caf%c3%a9",
+      "CAF%C3%A9",
+      "caf%C3%89",
+      "a%20b",
       "me",
       "7",
       "x-y",
@@ -88,6 +91,22 @@ describe("the route index", () => {
     expect(index.candidates("HEAD", "/b/1")).toEqual([0, 2, 3]);
     expect(index.candidates("POST", "/A/")).toEqual([0, 2, 4]);
     expect(index.candidates("OPTIONS", "/a")).toEqual([0, 2]);
+  });
+});
+
+describe("encodePath()", () => {
+  it("encodes each character as the URL parser does, and leaves the rest", () => {
+    // Ends or rewrites the path; "^" is encoded by newer runtimes only.
+    const others = new Set(["?", "#", "\\", "^", "\t", "\n", "\r"]);
+    for (let code = 0; code < 0x11000; code++) {
+      if (code >= 0xd800 && code < 0xe000) continue; // half a character
+      const letter = String.fromCodePoint(code);
+      if (others.has(letter)) continue;
+      const written = `/a${letter}b/x`;
+      const { pathname } = new URL(`http://host${written}`);
+      if (encodePath(written) !== pathname) throw new Error(`U+${code.toString(16)}: ${pathname}`);
+      if (encodePath(pathname) !== pathname) throw new Error(`${pathname} is encoded twice`);
+    }
   });
 });
 
