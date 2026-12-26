@@ -46,10 +46,10 @@ await bootstrap(App); // App extends AppExpress
   provider: with status 0 and no message, or 13 under a top-level `await`.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
-- Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false, shutdown: true })`,
+- Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,
   then `await request.get("/path").expectStatus(200).execute()`, and `cleanup()`
-  in `afterAll`. With `shutdown: true` `cleanup()` also runs the providers'
-  `shutdown()` and `serverShutdown()` (default in 5.0). A v5 `app` from
+  in `afterAll`. `cleanup()` also runs the providers' `shutdown()` and
+  `serverShutdown()`, and puts back `process.env`. A v5 `app` from
   `createApp()` works the same, with no port and neither option.
 
 ## Check your work (4.4+)
@@ -91,6 +91,7 @@ at every start, in every environment, until fixed or marked as meant.
 | EXP1001 | A class asked the container for a dependency nothing provides | Put `@provide(X)` on the class, or bind it in a module, and make sure its file is imported before the application starts |
 | EXP1002 | The container cannot tell what to inject into a constructor parameter, a class or its base class has no decorator, or a class takes fewer arguments than its base class. Or a parameter would be `undefined` or get another one's argument, as with `@unmanaged()` before a parameter the container fills: the start is refused | Add `@inject(X)` to the parameter. For a class, follow the `Fix:` line: `@injectable()` on your own, a field instead of `extends` for one from a library. In a base class, `@unmanaged()` on each parameter that `super()` fills, behind the others |
 | EXP1013 | A class asked for one dependency, and two or more bindings match. `Why:` lists them | Remove all but one: a class with `@provide()` needs no `bind()` too. Or give each a name, `bind(X).to(A).whenTargetNamed("a")`, and ask with `@inject(X) @named("a")` |
+| EXP1014 | `createTestApp()` found no container in the application, so it could not register the mocks | Let the class extend `AppExpress` and leave its container in place |
 | EXP2001 | `@body()` is `undefined` although the request carried a body | Call `this.Middleware.parse()` in `configureServices()`, or add a parser for the content type |
 | EXP2002 | A handler threw an error nothing caught. With no error handler registered, the response is a problem document outside production and Express's HTML page in production | Fix the error named in the response's `detail`, and call `this.Middleware.setErrorHandler({ problemJson: true })` so every environment answers the same way |
 | EXP2003 | No route matches the request's method and path | Check the path, the method and the global prefix. Outside production the response lists close matches in `suggestions` |
@@ -111,7 +112,7 @@ at every start, in every environment, until fixed or marked as meant.
 | EXP4012 | Warning: the `csrf` option of `security()` does nothing | Add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header. Then remove `csrf` |
 | EXP4013 | A class has a custom scope, as in `@provideInScope(X, "tenant")`. It would have one instance for the application, shared by all requests and all users, so the start is refused | Use `@provideSingleton()`, keep no user's or customer's data in the class, and pass the id in each call |
 | EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself is fine: `express.Router().use(middleware)` ends the message, for an object `.use(object.use.bind(object))` |
-| EXP4015 | `createTestApp()` was given `shutdown: true` and the application has no `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Update `@expressots/adapter-express` to the version of `@expressots/core`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
+| EXP4015 | `createTestApp()` or `mockProvider()` got a mock without a value, or `shutdown: true` for an application without `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Write `{ provide, useValue }`; let the class extend `AppExpress`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
 | EXP4017 | Warning: a setting of an interceptor has no effect: `defaultTimeout`, the number in `@Interceptor({ priority })`, or what a class outside the container asks for in its constructor | Follow the `Fix:` line: `@UseInterceptors(new TimeoutInterceptor({ timeout: 5000 }))` on the route, a field `priority = 1;` in the class, or `customInterceptors: [X]` in `setupInterceptorsForExpress()` |
 | EXP4018 | `@expressots/adapter-express` is below 5, beside this package. It brings a core 4 of its own, which does not read these decorators: an `@OnEvent` handler would never run, so the start is refused | Set `@expressots/adapter-express` and `@expressots/shared` to `^5.0.0` in `package.json` and install |
 | EXP4019 | A class extends `GuardCache` and overrides `get()`, `set()` or `clearScope()`, which nothing would call, so the start is refused | Implement `IGuardCache`; do not extend `GuardCache` |

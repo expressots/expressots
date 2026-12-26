@@ -138,8 +138,9 @@ export interface FluentRequest {
   auth(token: string, type?: "Bearer" | "Basic"): FluentRequest;
 
   /**
-   * Has no effect: the file is not read and not sent. To test an upload, call
-   * `fetch()` with a `FormData` body on the `baseUrl` of a v4 application.
+   * Throws (EXP4006): the file would not be sent.
+   * @deprecated To test an upload, call `fetch()` with a `FormData` body on
+   * the `baseUrl` of a v4 application, or on `app.handler()` of a v5 one.
    */
   attach(field: string, filePath: string): FluentRequest;
 
