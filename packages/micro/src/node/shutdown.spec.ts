@@ -286,7 +286,7 @@ describe("serve() on a signal", () => {
       const start = jest.fn();
       const app = { handler: micro().handler, start };
       await expect(serve(app, { shutdown: { timeout: value as number } })).rejects.toThrow(
-        "Give milliseconds, 0 or more, or shutdown: false",
+        "Give milliseconds, 0 or more, such as 10_000, or shutdown: false",
       );
       expect(start).not.toHaveBeenCalled();
     },

@@ -94,7 +94,7 @@ export class Guarded {
   }
 }
 
-export const typedRoles = [
+export const typedRoles = () => [
   Roles.require("admin", "editor"),
   // @ts-expect-error a role the application did not declare
   Roles.require("admni"),

@@ -236,7 +236,7 @@ describe("the v5 container", () => {
   it("stops the start when nothing provides a dependency (EXP1001)", () => {
     const root = createModule([UserService, AuditLog], { name: "Root" });
     expect(code(() => createApp(root))).toBe(
-      "EXP1001: UserService needs API_KEY, but nothing provides it.",
+      "EXP1001: UserService needs API_KEY.",
     );
   });
 
@@ -249,7 +249,7 @@ describe("the v5 container", () => {
     }
     const root = createModule([Tracker, RequestContext], { name: "Root" });
     expect(code(() => createApp(root))).toBe(
-      "EXP1003: Tracker is created once per application but injects RequestContext, which is created per request.",
+      "EXP1003: Tracker injects RequestContext, which is created per request.",
     );
   });
 
@@ -287,7 +287,7 @@ describe("the v5 container", () => {
 
   it("refuses inject() outside the application (EXP1005)", () => {
     expect(code(() => inject(AuditLog))).toBe(
-      "EXP1005: inject(AuditLog) was called outside the application.",
+      "EXP1005: inject(AuditLog) cannot work here.",
     );
   });
 
@@ -295,7 +295,7 @@ describe("the v5 container", () => {
     const other = createModule([AuditLog], { name: "Other" });
     const root = createModule([AuditLog], { name: "Root" });
     expect(code(() => createApp([other, root]))).toBe(
-      "EXP1006: AuditLog is provided twice, by Other and Root.",
+      "EXP1006: Root provides AuditLog again.",
     );
 
     const fake = { record: jest.fn() };
@@ -328,7 +328,7 @@ describe("the v5 container", () => {
         createApp(createModule([Orders, OrdersAgain]), { prefix: "/api" }),
       ),
     ).toBe(
-      "EXP1009: GET /api/orders/:orderId is answered by both Orders.find and OrdersAgain.open.",
+      "EXP1009: GET /api/orders/:orderId (OrdersAgain.open) can never answer a request.",
     );
 
     // The router does not tell letter case, so neither does this.
@@ -342,7 +342,7 @@ describe("the v5 container", () => {
     expect(
       code(() => createApp(createModule([Orders, OrdersInCapitals]))),
     ).toBe(
-      "EXP1009: GET /Orders/:ID is answered by both Orders.find and OrdersInCapitals.find.",
+      "EXP1009: GET /Orders/:ID (OrdersInCapitals.find) can never answer a request.",
     );
 
     // Nor whether a letter is written encoded.
@@ -361,7 +361,7 @@ describe("the v5 container", () => {
       }
     }
     expect(code(() => createApp(createModule([Cafe, CafeEncoded])))).toBe(
-      "EXP1009: GET /caf%c3%a9 is answered by both Cafe.find and CafeEncoded.find.",
+      "EXP1009: GET /caf%c3%a9 (CafeEncoded.find) can never answer a request.",
     );
     // A capital outside ASCII is another path to the router.
     @controller("/CAF\u00c9")
@@ -1128,7 +1128,7 @@ describe("the list of modules", () => {
     ]);
   });
 
-  it("lets the first of two routes that match answer", async () => {
+  it("refuses a route that an earlier one leaves nothing (EXP1009)", async () => {
     const Me = createModule([
       defineController("/users", {
         name: "MeController",
@@ -1137,8 +1137,34 @@ describe("the list of modules", () => {
     ]);
     const first = createApp([Me, AppModule]);
     expect(await (await call(first, "/users/me")).text()).toBe("me");
-    const last = createApp([AppModule, Me]);
-    expect(await (await call(last, "/users/me")).text()).not.toBe("me");
+    expect(() => createApp([AppModule, Me])).toThrow(
+      /GET \/users\/me .*can never answer[^]*GET \/users\/:id[^]*List \/users\/me first/,
+    );
+  });
+
+  it.each([
+    [["/:id", "/me"], false],
+    [["/me", "/:id"], true],
+    [["/*rest", "/a/:b"], false],
+    [["/:id", "/*rest"], true],
+    [["/:id/*rest", "/*all"], true],
+    [["/*rest", "/:id/*all"], false],
+    [["/:name.json", "/:id"], true],
+    [["/:id", "/:name.json"], false],
+    [["/:a/b", "/a/:b"], true],
+  ])("in the order %j can all answer: %s", (paths, all) => {
+    const list = createModule([
+      defineController("/", {
+        name: "Paths",
+        routes: (route) => ({
+          first: route.GET(paths[0], {}, () => 1),
+          last: route.GET(paths[1], {}, () => 2),
+          other: route.POST(paths[1], {}, () => 3),
+        }),
+      }),
+    ]);
+    if (all) expect(createApp(list).routes()).toHaveLength(3);
+    else expect(() => createApp(list)).toThrow("can never answer a request");
   });
 
   it("serves a controller once, however often it is listed", () => {
@@ -1181,11 +1207,11 @@ describe("the list of modules", () => {
     ["a provider", AuditLog, "AuditLog"],
     ["a class without a decorator", Bare, "Bare"],
     ["an event handler", BareHandler, "BareHandler"],
-    ["a value", { provide: API_KEY, useValue: "SECRET-KEY" }, "API_KEY"],
+    ["a value", { provide: API_KEY, useValue: "SECRET-KEY" }, "entry "],
     ["a listener", on(Bare, {}, () => undefined), "on(Bare)"],
-    ["what an import cycle leaves", undefined, "undefined"],
-    ["null", null, "null"],
-    ["a list in the list", [AppModule], "(anonymous)"],
+    ["what an import cycle leaves", undefined, "entry "],
+    ["null", null, "entry "],
+    ["a list in the list", [AppModule], "entry "],
   ])("refuses %s, and says where it belongs", (_what, entry, name) => {
     const roots = [[AppModule, entry], [entry]];
     // Alone, a list is only a list.
@@ -1200,10 +1226,16 @@ describe("the list of modules", () => {
       expect(error).toBeInstanceOf(FrameworkError);
       expect(error).toMatchObject({
         code: "EXP4006",
-        details: { fix: "List it in a createModule([...])." },
+        details: {
+          requestedBy: "createApp()",
+          fix:
+            entry === undefined
+              ? "Move what both need into a third."
+              : "List it in a createModule([...]).",
+        },
       });
       expect((error as Error).message).toContain(
-        `createApp() lists modules, not ${name}.`,
+        `createApp() cannot take ${name}`,
       );
       expect((error as Error).message).not.toContain("SECRET-KEY");
     }
@@ -1250,9 +1282,11 @@ describe("v4's names and v4's meanings", () => {
     @controller("/broken")
     class Broken {
       readonly missing = inject(Unmarked);
+      @GET("/")
+      get(): void {}
     }
     expect(code(() => createApp(createModule([Broken])))).toBe(
-      "EXP1001: Broken needs Unmarked, but nothing provides it.",
+      "EXP1001: Broken needs Unmarked.",
     );
   });
 
@@ -1371,9 +1405,7 @@ describe("v4's names and v4's meanings", () => {
         get(): void {}
       }
       expect(code(() => createApp(createModule([Shared])))).toBe(
-        refused
-          ? "EXP1010: Shared.held can change, and every request shares it."
-          : undefined,
+        refused ? "EXP1010: Shared.held can change." : undefined,
       );
       expect(code(() => createApp(createModule([PerRequest])))).toBeUndefined();
     }
@@ -1396,10 +1428,10 @@ describe("v4's names and v4's meanings", () => {
       error = thrown;
     }
     expect(error).toBeInstanceOf(FrameworkError);
-    expect((error as FrameworkError).details).toEqual({
-      requestedBy: "Seen",
-      why: expect.stringContaining("one caller's data would reach the next"),
-      fix: expect.stringContaining("@provideSingleton()"),
+    expect((error as FrameworkError).details).toMatchObject({
+      requestedBy: "Seen.names",
+      why: "every request shares it.",
+      fix: "Use a local variable, a provider, or Object.freeze().",
     });
   });
 

@@ -4,6 +4,7 @@
  * to `createApp()`.
  */
 
+import { adviceFor, cannotTake, checkNames, fail } from "./option-names.js";
 import type {
   ControllerRecord,
   ListenerRecord,
@@ -13,7 +14,7 @@ import type {
   Scope,
   SourceLocation,
 } from "./records.js";
-import type { Class, Token } from "./tokens.js";
+import { nameOf, type Class, type Token } from "./tokens.js";
 
 // Standard decorators keep metadata under Symbol.metadata, which Node and
 // Bun do not define yet. It has to exist before a decorated class is.
@@ -97,26 +98,37 @@ export function createModule(
   const controllers: Array<ControllerRecord> = [];
   const providers: Array<ProviderRecord> = [];
   const listeners: Array<ListenerRecord> = [];
-  for (const listed of entries) {
-    // A decorated controller is the record its decorator made.
-    const entry = controllerRecords.get(listed) ?? listed;
+  const name = options.name ?? moduleNameOf(source);
+  checkNames(options, ["name"], `createModule() of ${name}`);
+  entries.forEach((listed, index) => {
+    // A decorated controller is the record its decorator made. Plain
+    // JavaScript can list anything, and an import cycle lists undefined.
+    const entry = Object(controllerRecords.get(listed) ?? listed) as Exclude<
+      ModuleEntry,
+      Class
+    >;
     if (typeof entry === "function" || "provide" in entry)
       providers.push(providerRecord(entry));
-    else if ("routes" in entry && "prefix" in entry && "provider" in entry)
-      controllers.push(entry);
-    else if ("event" in entry && "call" in entry) listeners.push(entry);
-    else {
-      throw new TypeError(
-        "createModule() lists controllers, providers, event handlers and on() listeners; this entry is none of them.",
+    else if ("routes" in entry) controllers.push(entry);
+    else if ("event" in entry) listeners.push(entry);
+    else
+      throw fail(
+        "EXP4006",
+        name,
+        cannotTake(listed, index),
+        adviceFor(
+          listed,
+          "it is no controller, provider or listener.",
+          "List classes, { provide } objects, defineController() or on().",
+        ),
       );
-    }
-  }
+  });
   return Object.freeze({
-    name: options.name ?? moduleNameOf(source),
-    controllers: Object.freeze(controllers),
-    providers: Object.freeze(providers),
-    imports: Object.freeze([]),
-    listeners: Object.freeze(listeners),
+    name,
+    controllers,
+    providers,
+    imports: [],
+    listeners,
     source,
   });
 }
@@ -129,7 +141,7 @@ export function combineModules(
   ...modules: ReadonlyArray<ModuleRecord>
 ): ModuleRecord {
   return Object.freeze({
-    name: `combineModules(${modules.map((record) => record.name).join(", ")})`,
+    name: `combineModules(${modules.map(nameOf).join(", ")})`,
     controllers: Object.freeze([]),
     providers: Object.freeze([]),
     imports: Object.freeze(modules),

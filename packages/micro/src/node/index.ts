@@ -31,6 +31,7 @@ import { environmentOf, log, requestFields } from "../log.js";
 import { adopt, type FetchHandler } from "../micro.js";
 import { bodySource, wholeBody, type BodySource } from "./body.js";
 import { isClientLeft } from "./client-left.js";
+import { checkServe } from "./check-serve.js";
 import { isCheckRun, logCheckRun } from "./check-run.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
 import { handOver, isV4, stopperOf, type Fallback, type StopFallback } from "./fallback.js";
@@ -213,6 +214,7 @@ export function toNodeHandler<TEnv = unknown>(
   app: Fetchable<TEnv>,
   options: NodeHandlerOptions<TEnv> = {},
 ): RequestListener {
+  checkServe("toNodeHandler()", app, options);
   const fetch = typeof app === "function" ? app : app.handler;
   if (options.lightweight === false) return standardHandler(fetch, options);
   installRequestShim();
@@ -438,9 +440,11 @@ export async function serve<TEnv = unknown>(
   app: Fetchable<TEnv>,
   options: ServeOptions<TEnv> = {},
 ): Promise<Server> {
-  const environment = environmentGiven(typeof app === "function" ? app : app.handler);
-  const stopFallback = stopperOf(options.fallback, environment);
+  // Neither has been checked yet: what a wrong call left running is stopped too.
+  const environment = environmentGiven((typeof app === "function" ? app : app?.handler) ?? {});
+  const stopFallback = stopperOf(options?.fallback, environment);
   try {
+    checkServe("serve()", app, options);
     return await listen(app, options, environment, stopFallback);
   } catch (error) {
     if (isStopping(options)) {

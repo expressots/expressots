@@ -532,7 +532,7 @@ describe("serve() and what stops the fallback", () => {
   it.each([
     ["an option is refused", {}, { shutdown: { timeout: -1 } }, "shutdown.timeout", ["v4"]],
     ["start() fails", { start: fails("no database") }, {}, "no database", ["no database", "v4"]],
-    ["the port is no port", {}, { port: "abc" }, /port/i, ["v5", "v4"]],
+    ["the port is no port", {}, { port: "abc" }, /port/i, ["v4"]],
   ])("stops the fallback when %s", async (_, changes, wrong, message, expected) => {
     const start = serve(app(changes), { ...options, ...wrong, fallback: fallback() });
     await expect(start).rejects.toThrow(message);

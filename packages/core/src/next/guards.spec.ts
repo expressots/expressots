@@ -342,25 +342,25 @@ describe("v5 guards and the principal", () => {
     },
   );
 
-  it.each([
-    ["combineGuards()", combineGuards()],
-    ["anyGuards()", anyGuards()],
-  ])("refuses everybody with %s, which has no guards", async (name, guard) => {
-    @controller("/")
-    class Notes {
-      @GET("/list", { guards: [guard] })
-      list(): string {
-        return "in";
+  it.each([["combineGuards()", combineGuards()]])(
+    "refuses everybody with %s, which has no guards",
+    async (name, guard) => {
+      @controller("/")
+      class Notes {
+        @GET("/list", { guards: [guard] })
+        list(): string {
+          return "in";
+        }
       }
-    }
-    const app = createApp(createModule([Notes]), {
-      authenticate: class {
-        authenticate = () => ({ details: { id: 1 } });
-      },
-    });
-    expect((await call(app, "/list")).status).toBe(403);
-    expect(app.describe().routes[0].guards).toEqual([name]);
-  });
+      const app = createApp(createModule([Notes]), {
+        authenticate: class {
+          authenticate = () => ({ details: { id: 1 } });
+        },
+      });
+      expect((await call(app, "/list")).status).toBe(403);
+      expect(app.describe().routes[0].guards).toEqual([name]);
+    },
+  );
 
   it("runs a guard that comes twice once, as when a route repeats the application's requireAuth", async () => {
     let checks = 0;
@@ -465,7 +465,7 @@ describe("v5 guards and the principal", () => {
     }
     expect((error as FrameworkError).code).toBe("EXP1003");
     expect((error as Error).message.split("\n")[0]).toBe(
-      "createApp() keeps one PerRequestAuth for the application, but @provide() makes it per request.",
+      "createApp cannot use PerRequestAuth, which is created per request.",
     );
   });
 
@@ -479,7 +479,7 @@ describe("v5 guards and the principal", () => {
     expect(error).toBeInstanceOf(FrameworkError);
     expect((error as FrameworkError).code).toBe("EXP1007");
     expect((error as Error).message.split("\n")[0]).toBe(
-      "GET /users/me has guards, but createApp() was given no authenticate.",
+      "GET /users/me (Users.me) has guards, but createApp() has no authenticate.",
     );
   });
 
@@ -983,7 +983,7 @@ describe("v5 events", () => {
       }
       expect((error as FrameworkError).code).toBe("EXP1008");
       expect((error as Error).message.split("\n")[0]).toBe(
-        `${handler.name} handles events (@onEvent) but is created per request.`,
+        `${handler.name} handles events, so it must be created once.`,
       );
     }
     @onEvent(UserCreated)

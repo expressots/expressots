@@ -16,6 +16,7 @@ import {
   UNMATCHED,
   type AdapterRequest,
 } from "./adapter-hooks.js";
+import { failure } from "./failure.js";
 import { environmentOf, log, requestFields } from "./log.js";
 import { errorTypeUri, HttpError, problemFromError, problemResponse } from "./problem.js";
 import {
@@ -355,17 +356,15 @@ const BODY_SIZE = /* @__PURE__ */ Symbol("bodySize");
 /**
  * Refuse a body limit that is not a whole number of bytes, `least` or more:
  * NaN, which an unset variable gives, would otherwise compare as no limit.
- * Reads as core's `FrameworkError`, as `optionError()` does.
  * @internal
  */
 export function checkLimit(limit: number, least: 0 | 1, requestedBy: string): void {
   if (Number.isInteger(limit) && limit >= least) return;
-  const fix = `Use a whole number of bytes${least ? " above 0" : ", or 0 for no limit"}.`;
-  throw Object.assign(
-    new Error(
-      `maxBodySize is ${limit}.\n  Requested by: ${requestedBy}\n  Fix: ${fix}\n  Code: EXP4006`,
-    ),
-    { name: "FrameworkError", code: "EXP4006", details: { requestedBy, fix } },
+  throw failure(
+    requestedBy,
+    `cannot use ${limit} as maxBodySize`,
+    "it counts bytes.",
+    `Use a whole number of bytes${least ? " above 0" : ", or 0 for no limit"}.`,
   );
 }
 
@@ -381,29 +380,6 @@ function checkSize(ctx: BodyLimit, size: number): void {
   checkLimit(limit, 0, "ctx.maxBodySize");
   ctx[BODY_SIZE] = size;
   if (limit > 0 && size > limit) throw tooLarge(limit);
-}
-
-/** Read a body stream, stopping at `limit` bytes (0 for none) as it streams. */
-async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array> {
-  const reader = body.getReader();
-  const chunks: Array<Uint8Array> = [];
-  let total = 0;
-  let part;
-  while (!(part = await reader.read()).done) {
-    const { value } = part;
-    total += value.byteLength;
-    if (limit > 0 && total > limit) {
-      // Not waited for: where a middleware holds a clone, it settles only once
-      // the clone is read or cancelled.
-      reader.cancel().catch(() => undefined);
-      throw tooLarge(limit);
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  // From the last one back, so that `total` counts down to where each begins.
-  for (const chunk of chunks.reverse()) bytes.set(chunk, (total -= chunk.byteLength));
-  return bytes;
 }
 
 /** Decodes UTF-8. Without `stream` a decode keeps no state, so one serves every request. */
@@ -441,9 +417,28 @@ async function readBody(
     text = await direct.text(limit, tooLarge);
     if (text === "") return undefined;
   } else {
-    const bytes = direct
-      ? await direct.read(limit, tooLarge)
-      : await readBytes(request.body as ReadableStream<Uint8Array>, limit);
+    let bytes: Uint8Array;
+    if (direct) bytes = await direct.read(limit, tooLarge);
+    else {
+      // Read the stream, stopping at `limit` bytes (0 for none) as it arrives.
+      const reader = (request.body as ReadableStream<Uint8Array>).getReader();
+      const chunks: Array<Uint8Array> = [];
+      let total = 0;
+      let part;
+      while (!(part = await reader.read()).done) {
+        total += part.value.byteLength;
+        if (limit > 0 && total > limit) {
+          // Not waited for: where a middleware holds a clone, it settles only
+          // once the clone is read or cancelled.
+          reader.cancel().catch(() => undefined);
+          throw tooLarge(limit);
+        }
+        chunks.push(part.value);
+      }
+      bytes = new Uint8Array(total);
+      // From the last one back, so that `total` counts down to where each begins.
+      for (const chunk of chunks.reverse()) bytes.set(chunk, (total -= chunk.byteLength));
+    }
     if (!(ctx[BODY_SIZE] = bytes.byteLength)) return undefined;
     if (type === "multipart/form-data") {
       try {
@@ -489,7 +484,9 @@ export function micro<TEnv = unknown>(
   challenge?: string,
 ): MicroApp<TEnv> {
   const { environment } = options;
-  const production = environmentOf(environment) === "production";
+  // An error's own words are for whoever develops. Any other name, `prod` or
+  // `staging`, is a place where strangers call.
+  const shows = /^(development|test)$/.test(environmentOf(environment));
 
   // 1 MiB, as the Cloudflare adapter has.
   const maxBodySize = options.maxBodySize ?? 1024 * 1024;
@@ -539,14 +536,23 @@ export function micro<TEnv = unknown>(
   const index = new RouteIndex();
   let errorHandler: ErrorHandler<TEnv> | undefined;
 
+  /** Refuse what no request could call: it would fail, or let requests by, much later. */
+  const onlyFunctions = (requestedBy: string, list: ReadonlyArray<unknown>): void => {
+    if (list.some((item) => typeof item !== "function"))
+      throw failure(
+        requestedBy,
+        "lists something that is no function",
+        "it is no handler or middleware, or not loaded yet.",
+        "List functions. Two files that import each other need a third.",
+      );
+  };
+
   /** The function that registers routes for a method. */
   const adder =
     (method: Method) =>
     (path: string, ...handlers: Array<Middleware<TEnv> | Handler<TEnv>>): MicroApp<TEnv> => {
-      const handler = handlers.pop() as Handler<TEnv> | undefined;
-      if (typeof handler !== "function") {
-        throw new TypeError(`Route ${method} ${path} has no handler.`);
-      }
+      const handler = handlers.pop() as Handler<TEnv>;
+      onlyFunctions(`${method} ${path}`, [handler, ...handlers]);
       const compiled = compilePath(joinPath(options.globalPrefix ?? "", path));
       index.addRoute(
         stack.push({ method, compiled, middleware: handlers as Array<Middleware<TEnv>>, handler }) -
@@ -556,22 +562,6 @@ export function micro<TEnv = unknown>(
       );
       return app;
     };
-
-  /** An OPTIONS request no route answers: the methods its path has, as Express answers it. */
-  const allowed = (pathname: string): Response | "" => {
-    const methods = stack.flatMap((layer) =>
-      layer.handler && layer.compiled.regex.test(pathname)
-        ? layer.method === "GET"
-          ? "GET,HEAD"
-          : layer.method
-        : [],
-    );
-    const allow = [...new Set(methods)].join(",");
-    return (
-      allow &&
-      new Response(allow, { headers: { allow, "content-type": "text/plain; charset=utf-8" } })
-    );
-  };
 
   const answerError = async (
     error: unknown,
@@ -591,7 +581,7 @@ export function micro<TEnv = unknown>(
     const answerWith = (failure: unknown): Response => {
       const problem = problemFromError(failure, {
         instance: ctx.url.pathname,
-        exposeUnexpected: !production,
+        exposeUnexpected: shows,
       });
       const response = problemResponse(problem, challenge);
       // Also an error with a 4xx status whose text was withheld, which has
@@ -688,11 +678,28 @@ export function micro<TEnv = unknown>(
           ? answerTo(layer.handler(request, ctx), hooks)
           : chain(layer.middleware, 0, () => answerTo(layer.handler(request, ctx), hooks));
       }
+      // An OPTIONS request no route answers: the methods its path has, as
+      // Express answers it.
+      const allow =
+        method === "OPTIONS" &&
+        stack
+          .flatMap((layer) =>
+            layer.handler && layer.compiled.regex.test(pathname)
+              ? layer.method === "GET"
+                ? ["GET", "HEAD"]
+                : layer.method
+              : [],
+          )
+          .filter((own, at, all) => all.indexOf(own) === at)
+          .join();
       const answer =
-        (method === "OPTIONS" && allowed(pathname)) ||
+        (allow &&
+          new Response(allow, {
+            headers: { allow, "content-type": "text/plain; charset=utf-8" },
+          })) ||
         (request as Partial<AdapterRequest>)[UNMATCHED]?.();
       if (answer) return answer;
-      const suggestions = production ? [] : suggestRoutes(app.routes(), method, pathname);
+      const suggestions = shows ? suggestRoutes(app.routes(), method, pathname) : [];
       return problemResponse({
         type: errorTypeUri("not-found"),
         title: "Route Not Found",
@@ -736,9 +743,7 @@ export function micro<TEnv = unknown>(
     use(...args: Array<string | Middleware<TEnv>>) {
       const path = typeof args[0] === "string" ? (args.shift() as string) : "";
       const mount = encodePath(joinPath(path, "")).toLowerCase();
-      if (args.some((item) => typeof item !== "function")) {
-        throw new TypeError("use() takes middleware functions, after an optional path.");
-      }
+      onlyFunctions("use()", args);
       index.addRoute(
         stack.push({ mount, middleware: args as Array<Middleware<TEnv>> }) - 1,
         "",

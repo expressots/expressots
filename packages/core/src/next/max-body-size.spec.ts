@@ -260,10 +260,11 @@ describe("a route's maxBodySize", () => {
     } catch (thrown) {
       error = thrown;
     }
-    const core = new FrameworkError(`maxBodySize is ${limit}.`, "EXP4006", {
-      requestedBy,
-      fix,
-    });
+    const core = new FrameworkError(
+      `${requestedBy} cannot use ${limit} as maxBodySize.`,
+      "EXP4006",
+      { requestedBy, why: "it counts bytes.", fix },
+    );
     expect(error).toBeInstanceOf(Error);
     expect({
       ...(error as Error),

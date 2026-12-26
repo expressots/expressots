@@ -17,56 +17,14 @@ export const ERROR_TYPE_BASE_URI = "https://doc.expresso-ts.com/docs/errors/";
 /** What the response says about an error it must not describe. */
 const UNEXPECTED_ERROR = "An unexpected error occurred.";
 
-const errorTypeNames: Record<number, string> = {
-  400: "bad-request",
-  401: "unauthorized",
-  403: "forbidden",
-  404: "not-found",
-  409: "conflict",
-  415: "unsupported-media-type",
-  422: "validation-failed",
-  500: "internal-server-error",
-};
+/** The problem types this package names itself. The others are the title in lower case. */
+const TYPED = [400, 401, 403, 404, 409, 415, 422, 500];
 
-const statusTitles: Record<number, string> = {
-  400: "Bad Request",
-  401: "Unauthorized",
-  402: "Payment Required",
-  403: "Forbidden",
-  404: "Not Found",
-  405: "Method Not Allowed",
-  406: "Not Acceptable",
-  408: "Request Timeout",
-  409: "Conflict",
-  410: "Gone",
-  411: "Length Required",
-  412: "Precondition Failed",
-  413: "Content Too Large",
-  414: "URI Too Long",
-  415: "Unsupported Media Type",
-  416: "Range Not Satisfiable",
-  417: "Expectation Failed",
-  418: "I'm a Teapot",
-  421: "Misdirected Request",
-  422: "Unprocessable Content",
-  423: "Locked",
-  424: "Failed Dependency",
-  425: "Too Early",
-  426: "Upgrade Required",
-  428: "Precondition Required",
-  429: "Too Many Requests",
-  431: "Request Header Fields Too Large",
-  451: "Unavailable For Legal Reasons",
-  500: "Internal Server Error",
-  501: "Not Implemented",
-  502: "Bad Gateway",
-  503: "Service Unavailable",
-  504: "Gateway Timeout",
-  505: "HTTP Version Not Supported",
-  507: "Insufficient Storage",
-  508: "Loop Detected",
-  511: "Network Authentication Required",
-};
+/** The titles from 400 on, then from 500 on, in order. One string is half the size of a table. */
+const TITLES = [
+  "Bad Request,Unauthorized,Payment Required,Forbidden,Not Found,Method Not Allowed,Not Acceptable,,Request Timeout,Conflict,Gone,Length Required,Precondition Failed,Content Too Large,URI Too Long,Unsupported Media Type,Range Not Satisfiable,Expectation Failed,I'm a Teapot,,,Misdirected Request,Unprocessable Content,Locked,Failed Dependency,Too Early,Upgrade Required,,Precondition Required,Too Many Requests,,Request Header Fields Too Large,,,,,,,,,,,,,,,,,,,,Unavailable For Legal Reasons",
+  "Internal Server Error,Not Implemented,Bad Gateway,Service Unavailable,Gateway Timeout,HTTP Version Not Supported,,Insufficient Storage,Loop Detected,,,Network Authentication Required",
+];
 
 /**
  * An RFC 9457 problem document, as this package sends it.
@@ -90,19 +48,10 @@ export function errorTypeUri(name: string): string {
   return `${ERROR_TYPE_BASE_URI}${name}`;
 }
 
-/**
- * The type URI for an error known only by its status: the status's own
- * type when it has one, and `about:blank` (RFC 9457, section 4.2.1) when it
- * does not.
- */
-export function errorTypeUriForStatus(status: number): string {
-  const name = errorTypeNames[status];
-  return name ? errorTypeUri(name) : "about:blank";
-}
-
 /** The reason phrase of an error status, e.g. `"Not Found"`. */
 export function statusTitle(status: number): string {
-  return statusTitles[status] ?? (status >= 500 ? "Server Error" : "Client Error");
+  const server = status >= 500;
+  return TITLES[+server].split(",")[status % 100] || (server ? "Server Error" : "Client Error");
 }
 
 /**
@@ -184,6 +133,11 @@ export function problemFromError(
   // error, such as a string, is not echoed back, even outside production.
   const message = typeof like.message === "string" ? like.message : "";
   const { code } = like;
+  // The status's own type when it has one, and "about:blank" (RFC 9457,
+  // section 4.2.1) when it does not.
+  const typed = meantForClient ? status : 500;
+  const typeName =
+    typed === 422 ? "validation-failed" : statusTitle(typed).toLowerCase().replace(/ /g, "-");
   const ownCode =
     meantForClient && typeof like.errorCode === "string"
       ? like.errorCode
@@ -192,7 +146,8 @@ export function problemFromError(
   // A member that is undefined is not in the JSON.
   return {
     type:
-      (appError && (like.type as string)) || errorTypeUriForStatus(meantForClient ? status : 500),
+      (appError && (like.type as string)) ||
+      (TYPED.includes(typed) ? errorTypeUri(typeName) : "about:blank"),
     title: statusTitle(status),
     status,
     detail:

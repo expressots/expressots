@@ -12,7 +12,6 @@ import {
   ERROR_TYPE_BASE_URI,
   HttpError,
   PROBLEM_JSON,
-  errorTypeUriForStatus,
   problemFromError,
   statusTitle,
 } from "../../../micro/src/problem";
@@ -26,10 +25,10 @@ describe("problem documents, compared with @expressots/core", () => {
     expect(PROBLEM_JSON).toBe(CORE_PROBLEM_JSON);
     expect(ERROR_TYPE_BASE_URI).toBe(CORE_BASE_URI);
     for (let status = 400; status <= 599; status++) {
-      expect([status, errorTypeUriForStatus(status)]).toEqual([
+      expect([
         status,
-        coreTypeUriForStatus(status),
-      ]);
+        problemFromError(new HttpError(status, "x")).type,
+      ]).toEqual([status, coreTypeUriForStatus(status)]);
       expect([status, statusTitle(status)]).toEqual([
         status,
         coreStatusTitle(status),

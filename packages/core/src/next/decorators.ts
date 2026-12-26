@@ -26,7 +26,7 @@ import {
   provideAliases,
   provideScopes,
 } from "./registry.js";
-import { checkNames } from "./option-names.js";
+import { checkNames, fail } from "./option-names.js";
 import type { GuardInput } from "./auth.js";
 import type { InterceptorInput } from "./interceptors.js";
 import type { Class, Token } from "./tokens.js";
@@ -99,6 +99,7 @@ const CONTROLLER_NAMES = ["scope", "guards", "interceptors"] as const;
  * @public API
  */
 export function controller(prefix: string, options: ControllerOptions = {}) {
+  checkPath(prefix, "@controller", prefix);
   const source = callerLocation();
   return <T extends Class>(
     target: T,
@@ -125,15 +126,18 @@ export function controller(prefix: string, options: ControllerOptions = {}) {
         scope: options.scope ?? "application",
       }),
       routes: Object.freeze(routes),
-      guards: Object.freeze([...(options.guards ?? [])]),
-      interceptors: Object.freeze([...(options.interceptors ?? [])]),
+      guards: options.guards,
+      interceptors: options.interceptors,
       source,
-      check: () =>
-        checkNames(
-          options,
-          CONTROLLER_NAMES,
-          `@controller() on ${target.name}`,
-        ),
+      check: () => {
+        const who = `@controller() on ${target.name}`;
+        checkNames(options, CONTROLLER_NAMES, who);
+        if (!routes.length)
+          throw fail("EXP4006", who, "has no routes", [
+            "it would answer nothing.",
+            'Mark a method with @GET("/"), or mark the class @provide() instead.',
+          ]);
+      },
     });
     if (options.scope === undefined) inferredScope.add(record);
     controllerRecords.set(target, record);
@@ -162,8 +166,9 @@ function route(method: Method) {
   return <const O extends KnownRouteOptions<O> = Record<never, never>>(
     path: string,
     options?: O,
-  ): RouteDecorator<O> =>
-    ((value: unknown, context: unknown, descriptor?: unknown): void => {
+  ): RouteDecorator<O> => {
+    checkPath(path, `@${method}`, options);
+    return ((value: unknown, context: unknown, descriptor?: unknown): void => {
       if (isContext(context)) {
         const routes = ownRoutes(
           (context.metadata ?? {}) as Record<PropertyKey, unknown>,
@@ -187,6 +192,7 @@ function route(method: Method) {
       });
       legacyRoutes.set(prototype, routes);
     }) as RouteDecorator<O>;
+  };
 }
 
 /** @public API */
@@ -230,3 +236,14 @@ export const provideSingleton = /* @__PURE__ */ provider("application");
  * @public API
  */
 export const provideTransient = /* @__PURE__ */ provider("transient");
+
+/** Refuse a decorator with no path, also one that stands there uncalled. */
+function checkPath(path: unknown, who: string, target?: unknown): void {
+  if (typeof path === "string") return;
+  const on =
+    typeof target === "string" ? target : (target as { name?: string })?.name;
+  throw fail("EXP4006", on ? `${who} on ${on}` : `${who}()`, "has no path", [
+    "it says which requests to answer.",
+    `Write ${who}("/").`,
+  ]);
+}
