@@ -485,12 +485,21 @@ describe("what authenticate is", () => {
   });
 
   it("stops the start for a class with no authenticate(), in every form", () => {
-    for (const source of [EMPTY, OTHER])
-      for (const target of [ES5, ts.ScriptTarget.ES2022]) {
-        const error = refusal(compiled(source, target, { byKey }));
-        expect(["EXP1007", "EXP4006"]).toContain(error.code);
-        expect(error.message).toMatch(/Fix: Pass a.* with authenticate\(/);
-      }
+    for (const source of [EMPTY, OTHER]) {
+      // Compiled to ES5 it is a function, and nothing says it is more.
+      stops(compiled(source, ES5, { byKey }));
+      const error = refusal(
+        compiled(source, ts.ScriptTarget.ES2022, { byKey }),
+      );
+      expect(error).toMatchObject({
+        code: "EXP4006",
+        details: {
+          requestedBy: "createApp()",
+          why: "it has no authenticate().",
+          fix: "Pass an object or a class with authenticate().",
+        },
+      });
+    }
   });
 
   describe("a plain function, which 4.6.1 and 4.6.2 took", () => {

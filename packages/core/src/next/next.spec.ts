@@ -1152,6 +1152,38 @@ describe("the list of modules", () => {
     [["/:name.json", "/:id"], true],
     [["/:id", "/:name.json"], false],
     [["/:a/b", "/a/:b"], true],
+    // Several parameters, or a colon, in one segment: not every value fits.
+    [["/::x", "/:id"], true],
+    [["/:id", "/::x"], false],
+    [["/:a:b", "/:id"], true],
+    [["/:id", "/:a:b"], false],
+    [["/:a-:b", "/:id"], true],
+    [["/:a-:b", "/:x-to-:y"], false],
+    [["/:x-to-:y", "/:a-:b"], true],
+    // Text around a parameter.
+    [["/v:n", "/:id"], true],
+    [["/v:n", "/v1"], false],
+    [["/v:n", "/v"], true],
+    [["/:name.json", "/:file.min.json"], false],
+    [["/:file.min.json", "/:name.json"], true],
+    [["/file-:a.json", "/:name.json"], true],
+    // Wildcards: one takes a segment or more, a parameter exactly one.
+    [["/a/*rest", "/a"], true],
+    [["/a/*rest", "/a/:b/c"], false],
+    [["/:id", "/:id/*rest"], true],
+    [["/:a/:b", "/:a/*rest"], true],
+    // Letter case and encoding, as the router reads them.
+    [["/Me", "/me"], false],
+    [["/:id", "/ME"], false],
+    [["/caf\u00e9", "/caf%C3%A9"], false],
+    [["/:id", "/caf\u00e9"], false],
+    // Longer and shorter ones.
+    [["/:id", "/:id/orders"], true],
+    [["/:id/orders", "/:id"], true],
+    [["/:id/orders", "/7/orders"], false],
+    [["/v1/:id", "/v2/:id"], true],
+    [["/v1/:id", "/v2/me"], true],
+    [["/v1/:id", "/v1/me"], false],
   ])("in the order %j can all answer: %s", (paths, all) => {
     const list = createModule([
       defineController("/", {
@@ -1165,6 +1197,54 @@ describe("the list of modules", () => {
     ]);
     if (all) expect(createApp(list).routes()).toHaveLength(3);
     else expect(() => createApp(list)).toThrow("can never answer a request");
+  });
+
+  it("keeps routes of other methods, and of other versions, apart", () => {
+    const of = (prefix: string) =>
+      defineController(prefix, {
+        name: `Users${prefix}`,
+        routes: (route) => ({ one: route.GET("/:id", {}, () => 1) }),
+      });
+    const Me = defineController("/v2/users", {
+      name: "Me",
+      routes: (route) => ({
+        change: route.PATCH("/me", {}, () => 2),
+        remove: route.DELETE("/me", {}, () => 3),
+      }),
+    });
+    const list = createModule([of("/v1/users"), of("/v2/users"), Me]);
+    expect(createApp(list).routes()).toHaveLength(4);
+  });
+
+  it("says what helps: another order, or one route less", () => {
+    const fixOf = (...paths: Array<string>): unknown => {
+      try {
+        createApp(
+          createModule(
+            paths.map((path, index) =>
+              defineController("/users", {
+                name: `C${index}`,
+                routes: (route) => ({ get: route.GET(path, {}, () => 1) }),
+              }),
+            ),
+          ),
+        );
+      } catch (error) {
+        return (error as FrameworkError).details;
+      }
+      return undefined;
+    };
+    expect(fixOf("/:id", "/me")).toMatchObject({
+      requestedBy: "GET /users/me (C1.get)",
+      why: "GET /users/:id (C0.get) is first and takes all of them.",
+      fix: "List /users/me first, or change its path.",
+    });
+    // Each takes all of the other's: listed the other way, one still hides.
+    for (const path of ["/:id", "/:key"])
+      expect(fixOf("/:id", path)).toMatchObject({
+        why: "GET /users/:id (C0.get) is first and takes all of them.",
+        fix: "Delete one, or change its path.",
+      });
   });
 
   it("serves a controller once, however often it is listed", () => {
@@ -1201,22 +1281,26 @@ describe("the list of modules", () => {
   class BareHandler {
     handle(): void {}
   }
-  it.each<[string, unknown, string]>([
+  it.each<[string, unknown, string | undefined]>([
     ["a controller", HealthController, "HealthController"],
     ["a controller from defineController", Version, "VersionController"],
     ["a provider", AuditLog, "AuditLog"],
     ["a class without a decorator", Bare, "Bare"],
     ["an event handler", BareHandler, "BareHandler"],
-    ["a value", { provide: API_KEY, useValue: "SECRET-KEY" }, "entry "],
+    ["a value", { provide: API_KEY, useValue: "SECRET-KEY" }, "API_KEY"],
     ["a listener", on(Bare, {}, () => undefined), "on(Bare)"],
-    ["what an import cycle leaves", undefined, "entry "],
-    ["null", null, "entry "],
-    ["a list in the list", [AppModule], "entry "],
+    ["what an import cycle leaves", undefined, undefined],
+    ["null", null, undefined],
+    ["a list in the list", [AppModule], undefined],
   ])("refuses %s, and says where it belongs", (_what, entry, name) => {
-    const roots = [[AppModule, entry], [entry]];
+    // What has no name is told by its place.
+    const roots: Array<[unknown, string]> = [
+      [[AppModule, entry], "entry 2"],
+      [[entry], "entry 1"],
+    ];
     // Alone, a list is only a list.
-    if (!Array.isArray(entry)) roots.push(entry as never);
-    for (const root of roots) {
+    if (!Array.isArray(entry)) roots.push([entry, "entry 1"]);
+    for (const [root, place] of roots) {
       let error: unknown;
       try {
         createApp(root as never);
@@ -1234,8 +1318,8 @@ describe("the list of modules", () => {
               : "List it in a createModule([...]).",
         },
       });
-      expect((error as Error).message).toContain(
-        `createApp() cannot take ${name}`,
+      expect((error as Error).message.split("\n")[0]).toBe(
+        `createApp() cannot take ${name ?? place}.`,
       );
       expect((error as Error).message).not.toContain("SECRET-KEY");
     }

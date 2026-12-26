@@ -43,12 +43,16 @@ export function adviceFor(value: unknown, why: string, fix: string): Advice {
     : [why, fix];
 }
 
-/** Says which entry of a list is wrong: its name, or its place where it has none. */
-export function cannotTake(entry: unknown, index = 0): string {
-  return `cannot take ${Object(entry).name || `entry ${index + 1}`}`;
+/**
+ * Says which entry of a list is wrong: its name, or its token's, or its place
+ * where it has none.
+ */
+export function cannotTake(entry: unknown, place = "an entry"): string {
+  const { name, provide } = Object(entry);
+  return `cannot take ${name || provide?.name || place}`;
 }
 
-/** Options that take a list. A written `guards: undefined` is no list either. */
+/** Options that take a list. One that is written but `undefined` is no list either. */
 const LISTS = ["guards", "interceptors", "middleware", "overrides"];
 
 /** The parts of a request a route's options can hold a schema for. */
@@ -79,7 +83,7 @@ export function checkNames<O extends object, K extends keyof O & string>(
     const list = LISTS.includes(name);
     if (
       list
-        ? !Array.isArray(value) && (value !== undefined || name === "guards")
+        ? !Array.isArray(value)
         : PART_NAMES.includes(name as never) &&
           !(value as Partial<StandardSchema> | null)?.["~standard"]?.validate
     )

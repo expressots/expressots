@@ -115,7 +115,7 @@ export function createModule(
       throw fail(
         "EXP4006",
         name,
-        cannotTake(listed, index),
+        cannotTake(listed, `entry ${index + 1}`),
         adviceFor(
           listed,
           "it is no controller, provider or listener.",

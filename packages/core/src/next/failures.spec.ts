@@ -418,11 +418,36 @@ const mistakes: ReadonlyArray<Mistake> = [
     make: () => start([UserController, undefined as never]),
     names: ["ShopModule", "entry 2", "import each other"],
   },
-  ...["guards", "body", "params", "query", "headers"].map((name) => ({
+  ...[
+    "guards",
+    "interceptors",
+    "middleware",
+    "body",
+    "params",
+    "query",
+    "headers",
+  ].map((name) => ({
     code: "EXP4006" as const,
     mistake: `${name} of a route, written but undefined`,
     make: () => start([routeWith({ [name]: undefined })]),
     names: ["POST /orders", name, "import each other"],
+  })),
+  ...["guards", "interceptors", "middleware"].map((name) => ({
+    code: "EXP4006" as const,
+    mistake: `${name} of createApp(), written but undefined`,
+    make: () => start([UserController], { [name]: undefined }),
+    names: ["createApp()", name, "import each other"],
+  })),
+  ...["guards", "interceptors"].map((name) => ({
+    code: "EXP4006" as const,
+    mistake: `a nameless object among the ${name} of a route`,
+    // The application's own come first, and are not counted.
+    make: () =>
+      start([routeWith({ [name]: [{}] })], {
+        authenticate: Accounts,
+        [name]: [name === "guards" ? requireAuth() : { intercept: () => 1 }],
+      }),
+    names: ["POST /orders", "cannot take an entry."],
   })),
   // What would be left out without a word.
   {

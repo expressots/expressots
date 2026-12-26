@@ -542,8 +542,8 @@ export function micro<TEnv = unknown>(
       throw failure(
         requestedBy,
         "lists something that is no function",
-        "it is no handler or middleware, or not loaded yet.",
-        "List functions. Two files that import each other need a third.",
+        "it is no middleware or handler, or not loaded yet: two files import each other.",
+        "List functions, or move what both need into a third.",
       );
   };
 
@@ -682,16 +682,17 @@ export function micro<TEnv = unknown>(
       // Express answers it.
       const allow =
         method === "OPTIONS" &&
-        stack
-          .flatMap((layer) =>
-            layer.handler && layer.compiled.regex.test(pathname)
-              ? layer.method === "GET"
-                ? ["GET", "HEAD"]
-                : layer.method
-              : [],
-          )
-          .filter((own, at, all) => all.indexOf(own) === at)
-          .join();
+        [
+          ...new Set(
+            stack.flatMap((layer) =>
+              layer.handler && layer.compiled.regex.test(pathname)
+                ? layer.method === "GET"
+                  ? ["GET", "HEAD"]
+                  : layer.method
+                : [],
+            ),
+          ),
+        ].join();
       const answer =
         (allow &&
           new Response(allow, {

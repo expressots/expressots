@@ -378,16 +378,16 @@ export function createApp<Env = unknown>(
   // In the order of the list, each once: of two routes that match a request,
   // the first answers.
   const controllers = new Set<ControllerRecord>();
-  const visit = (record: ModuleRecord, index?: number): void => {
+  const visit = (record: ModuleRecord, index = 0): void => {
     if (visiting.has(record)) return;
     visiting.add(record);
     // Plain JavaScript can list anything, and an import cycle lists undefined.
-    const entry = record as (ModuleRecord & { provide?: Token }) | undefined;
+    const entry = record as ModuleRecord | undefined;
     if (!entry?.imports)
       throw fail(
         "EXP4006",
         "createApp()",
-        cannotTake(entry, index),
+        cannotTake(entry, `entry ${index + 1}`),
         adviceFor(
           entry,
           "it is no module.",
@@ -471,7 +471,7 @@ export function createApp<Env = unknown>(
           owner,
           `cannot use ${cls.name}, which is created per request`,
           [
-            `${owner} keeps one for the application.`,
+            "one serves every request.",
             `Mark ${cls.name} with @provideSingleton(), or remove its decorator.`,
           ],
         );
@@ -527,17 +527,15 @@ export function createApp<Env = unknown>(
       // Only `true` opens a route: the text "false" from a setting does not.
       const uses = {
         guards: [
-          ...new Set<GuardInput>([
-            ...(own.public === true ? [] : (options.guards ?? [])),
-            ...(entry.guards ?? []),
-            ...(own.guards ?? []),
-          ]),
+          ...new Set(
+            [own.public === true ? {} : options, entry, own].flatMap(
+              (from: Pick<CreateAppOptions, "guards">) => from.guards ?? [],
+            ),
+          ),
         ],
-        interceptors: [
-          ...(options.interceptors ?? []),
-          ...(entry.interceptors ?? []),
-          ...(own.interceptors ?? []),
-        ],
+        interceptors: [options, entry, own].flatMap(
+          (from) => from.interceptors ?? [],
+        ),
       };
       provideClasses(uses, entry.name);
       return {
@@ -553,6 +551,13 @@ export function createApp<Env = unknown>(
         }),
         validates: PART_NAMES.filter((part) => own[part]),
         regex: compilePath(path).regex,
+        // The request that is hardest for another route to take, for EXP1009. A
+        // parameter holds one character, which is in no path: a space is
+        // encoded. A wildcard holds "/", which only a wildcard takes. What
+        // matches this matches every longer value too.
+        sample: encodePath(path)
+          .replace(/:[\w$]+/g, " ")
+          .replace(/\/\*.*/, "//"),
         ...uses,
       };
     });
@@ -610,9 +615,9 @@ export function createApp<Env = unknown>(
         throw fail(
           "EXP1008",
           name,
-          "handles events, so it must be created once",
+          "handles events, but is created per request",
           [
-            "an event belongs to no request.",
+            "an event has no request.",
             `Mark ${name} with @provideSingleton(), or remove its decorator.`,
           ],
         );
@@ -641,7 +646,7 @@ export function createApp<Env = unknown>(
   /** A guard or interceptor as listed, or the instance of its class. */
   const made =
     <T extends object>(method: keyof T & string, owner: string) =>
-    (input: T | Class<T>, index?: number): T => {
+    (input: T | Class<T>): T => {
       const part =
         typeof input === "function"
           ? container.get(input as Token<T>)
@@ -650,7 +655,7 @@ export function createApp<Env = unknown>(
         throw fail(
           "EXP4006",
           owner,
-          cannotTake(input, index),
+          cannotTake(input),
           adviceFor(
             input,
             `it has no ${method}().`,
@@ -667,25 +672,17 @@ export function createApp<Env = unknown>(
 
   // Two routes that answer the same request (EXP1009). The router would keep
   // both and serve the first, silently: a guarded route could hide behind a
-  // public one. Parameter names, letter case and whether a letter is written
-  // encoded do not matter to the match, so `/users/:id` and `/Users/:userId`
-  // are the same route, and `/users/:id` takes every request for `/users/me`.
-  // A route is refused only where an earlier one takes all of its requests:
-  // with a wildcard, both one segment and more than a parameter can hold.
+  // public one. A route is refused only where an earlier one takes all of its
+  // requests, so `/users/me` after `/users/:id`, and `/Users/:key` too.
+  const covers = (first: (typeof routes)[0], other: typeof first): boolean =>
+    first.route.method === other.route.method && first.regex.test(other.sample);
   for (const entry of routes) {
-    const { route, path } = entry;
-    const own = encodePath(path);
-    // Itself, where no earlier route takes a request as general as its path.
-    const first = routes.find(
-      (other) =>
-        other.route.method === route.method &&
-        other.regex.test(own) &&
-        other.regex.test(own.replace(/\*.*/, "$&//")),
-    )!;
+    // Itself, where no earlier route takes them.
+    const first = routes.find((other) => covers(other, entry))!;
     if (first !== entry)
       throw fail("EXP1009", entry.owner, "can never answer a request", [
         `${first.owner} is first and takes all of them.`,
-        `List ${path} first, or change one path.`,
+        `${covers(entry, first) ? "Delete one" : `List ${entry.path} first`}, or change its path.`,
       ]);
 
     // A guarded route needs to know who is calling (EXP1007).
@@ -963,7 +960,7 @@ export function createApp<Env = unknown>(
               // where someone said "development": an unset NODE_ENV is a guess.
               const detail =
                 (environment || process?.env?.NODE_ENV) === "development"
-                  ? `: ${error instanceof Error ? error.message : String(error)}`
+                  ? `: ${(error as Error | undefined)?.message ?? error}`
                   : ". The error is in its log.";
               down = micro<Env>({ environment }).use(
                 ...outer,
@@ -987,12 +984,12 @@ export function createApp<Env = unknown>(
     (started ? direct : (handler as typeof direct))(request, env, ctx),
   );
 
-  // In `describe()`, a provider of the module "provide" was found by `@provide()` when first
-  // injected: no module lists it.
   return Object.freeze({
     handler: Object.assign(handler, { [ENVIRONMENT]: environment }),
     routes: router.routes,
     describe({ schemas }: { schemas?: SchemaConverter } = {}): AppDescription {
+      // Found by `@provide()` when first injected: no module lists it.
+      container.provided.forEach((record) => list(record, "provide"));
       return {
         version: 1,
         prefix: options.prefix ?? "",
@@ -1024,18 +1021,11 @@ export function createApp<Env = unknown>(
             source: entry.source,
           };
         }),
-        providers: [
-          ...providers.values(),
-          ...container.provided.map((record) => ({
-            record,
-            module: "provide",
-          })),
-        ]
-          .filter(
-            ({ record }) =>
-              ![...controllers].some(
-                (entry) => entry.provider.token === record.token,
-              ),
+        providers: [...providers.values()]
+          .filter(({ record }) =>
+            [...controllers].every(
+              (entry) => entry.provider.token !== record.token,
+            ),
           )
           .map(({ record, module: owner }) => ({
             token: nameOf(record.token),

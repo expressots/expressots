@@ -983,7 +983,7 @@ describe("v5 events", () => {
       }
       expect((error as FrameworkError).code).toBe("EXP1008");
       expect((error as Error).message.split("\n")[0]).toBe(
-        `${handler.name} handles events, so it must be created once.`,
+        `${handler.name} handles events, but is created per request.`,
       );
     }
     @onEvent(UserCreated)
