@@ -3,6 +3,7 @@ import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { AppError } from "./app-error";
 import {
   PROBLEM_JSON,
+  isWithheld,
   problemFromError,
   problemInstance,
   sendProblem,
@@ -227,6 +228,25 @@ describe("problemFromError", () => {
       expect(problemFromError(undefined).status).toBe(500);
       expect(problemFromError(null).status).toBe(500);
     });
+  });
+
+  it("asks a class that is only named AppError for a status too", () => {
+    const Own = { AppError: class extends Error {} }.AppError;
+    const error = Object.assign(new Own("password rejected"), {
+      type: "urn:secret",
+      details: { host: "db.internal" },
+      errorCode: "DB",
+    });
+
+    expect(isWithheld(error, true)).toBe(true);
+    expect(problemFromError(error)).toEqual({
+      type: `${TYPES}internal-server-error`,
+      title: "Internal Server Error",
+      status: 500,
+      detail: "An unexpected error occurred.",
+      errorCode: "EXP2002",
+    });
+    expect(isWithheld(Object.assign(error, { status: 409 }), true)).toBe(false);
   });
 
   describe("the stack trace", () => {

@@ -16,6 +16,14 @@ import {
   statusTitle,
 } from "../../../micro/src/problem";
 
+/** An error class of the application, with the name of another one. */
+const named = (name: string): new (message: string) => Error =>
+  ({
+    [name]: class extends Error {
+      public readonly details = { host: "secret" };
+    },
+  })[name];
+
 // @expressots/micro cannot import core, so it carries its own copy of the
 // problem document rules. These tests keep that copy equal to core's. They
 // live here, not in micro, so micro does not depend on core: core depends
@@ -83,6 +91,15 @@ describe("problem documents, compared with @expressots/core", () => {
         expose: true,
       }),
     ],
+    [
+      "a class that is only named AppError, without a status",
+      new (named("AppError"))("secret"),
+    ],
+    [
+      "a class that is only named AppError, with a status",
+      Object.assign(new (named("AppError"))("Taken"), { statusCode: 409 }),
+    ],
+    ["an AppError with a status that is no error", new AppError("secret", 200)],
   ])("builds the same document as core for %s", (_, error) => {
     for (const exposeUnexpected of [false, true]) {
       const options = { instance: "/users/42", exposeUnexpected };

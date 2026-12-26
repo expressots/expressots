@@ -161,18 +161,18 @@ function isAppError(error: unknown): error is AppError {
 
 /**
  * Whether the error was raised on purpose, with a message meant for the
- * client: an `AppError`, or an error marked `expose: true`, as `http-errors`
- * and the body parser mark theirs. A 4xx status alone does not say so: the
+ * client: it has an error status, and is an `AppError` or marked
+ * `expose: true`, as `http-errors` and the body parser mark theirs. A class
+ * that is only named `AppError` and has no status says nothing. A 4xx status alone does not say so: the
  * error of an HTTP client has the status another server answered with, and a
  * text about that server. It is the rule of `@expressots/micro`.
  * @internal
  */
 export function isMeantForClient(error: unknown): boolean {
-  if (isAppError(error)) return true;
   const like = (error ?? {}) as ErrorLike;
   return (
-    like.expose === true &&
-    (isErrorStatus(like.status) || isErrorStatus(like.statusCode))
+    (isErrorStatus(like.status) || isErrorStatus(like.statusCode)) &&
+    (like.expose === true || isAppError(error))
   );
 }
 
@@ -300,7 +300,7 @@ export function problemFromError(
   const unreadable = unreadableRequest(error);
   const meantForClient = unreadable !== undefined || isMeantForClient(error);
   const message = unreadable ?? messageOf(error);
-  const appError = isAppError(error) ? error : undefined;
+  const appError = meantForClient && isAppError(error) ? error : undefined;
   const like = (error ?? {}) as ErrorLike;
 
   const problem: ProblemDetails = {
