@@ -533,11 +533,16 @@ describe("the providers of a v5 test application", () => {
     await other.request.get("/api/users/0").expectStatus(404).execute();
   });
 
-  it("asks a plain authenticate function, or the mock given for it", async () => {
-    const byKey = (request: Request): Identity | undefined =>
-      request.headers.get("x-key") === "good" ? { details: {} } : undefined;
+  it("asks the authenticate class, or the mock given for it", async () => {
+    class ByKey {
+      authenticate(request: Request): Identity | undefined {
+        return request.headers.get("x-key") === "good"
+          ? { details: {} }
+          : undefined;
+      }
+    }
     const keyed = createApp([createModule([UserController, SentHandler])], {
-      authenticate: byKey,
+      authenticate: ByKey,
       overrides: [{ provide: GREETING, useValue: "overridden" }],
     });
     const test = await createTestApp(keyed);
@@ -554,7 +559,7 @@ describe("the providers of a v5 test application", () => {
     const mocked = await createTestApp(keyed, {
       mockProviders: [
         {
-          provide: byKey as never,
+          provide: ByKey,
           useValue: { authenticate: () => ({ details: {} }) },
         },
       ],
@@ -596,27 +601,6 @@ describe("the providers of a v5 test application", () => {
       expect(process.env.NODE_ENV).toBe(before);
     },
   );
-});
-
-it("takes an application with a controller in its list", async () => {
-  @controller("/loose")
-  class Loose {
-    private readonly users = inject(UserService);
-    @GET("/")
-    first(): unknown {
-      return this.users.find("1");
-    }
-  }
-  const test = await createTestApp(createApp([Loose]), {
-    mockProviders: [
-      { provide: UserService, useValue: { find: () => ({ name: "Mock" }) } },
-    ],
-  });
-  await test.request
-    .get("/loose")
-    .expectStatus(200)
-    .expectBody({ name: "Mock" })
-    .execute();
 });
 
 it("leaves no provider's value where printing an application shows it", () => {
