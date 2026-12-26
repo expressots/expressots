@@ -5,6 +5,7 @@ import { circleCiImageScan } from "../image-scan";
 import { otherImage } from "../other-image";
 import { ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
+import { circleCiInstallCommand } from "../registry-install";
 import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import {
@@ -41,7 +42,10 @@ function generateCircleCIContent(options: GeneratorOptions): string {
 		branch,
 	} = options;
 
-	const installCmd = ciInstall(packageManager, { sudo: true });
+	const install = circleCiInstallCommand(
+		packageManager,
+		ciInstall(packageManager, { sudo: true }),
+	);
 	const buildCmd = getRunScriptCommand(packageManager, "build");
 	const lockfile = getLockfileName(packageManager);
 
@@ -70,7 +74,7 @@ commands:
             - v1-deps-
       - run:
           name: Install dependencies
-          command: ${installCmd}
+          ${install}
       - save_cache:
           key: v1-deps-{{ checksum "${lockfile}" }}
           paths:
