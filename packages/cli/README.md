@@ -348,6 +348,9 @@ them. The script lists what it left out; a package that needs it names it in `fi
 `expressots dev` runs the project with the `tsx` in its `node_modules`, or the one on
 PATH, and names the command that installs it when there is neither.
 
+`expressots dev` sets `NODE_ENV=development` in a v5 project unless it has a
+value: v5 takes an unset one for production.
+
 ### Checking a Dockerfile or an image
 
 `expressots profile container` scores a Dockerfile (`-f`), `report` gives the same as
