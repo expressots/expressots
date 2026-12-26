@@ -114,17 +114,17 @@ Every name core exports is the same object as compat's, so there is one containe
 
 **A forgotten alias with a name both versions have [ran].** Such a name cannot be a tombstone:
 
-| v4 code                                                                          | What core 5 shows                                                                                            |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `@provide(X)`, `@provideSingleton(X)`                                            | **Nothing.** v5's decorator takes options in that place and ignores a class. The class is provided as itself |
-| `@inject(TOKEN)` on a property                                                   | TS2345: not assignable to `Token`                                                                            |
-| `new AppError(message, status, "service")`                                       | TS2559 at the third argument. With two arguments it is right in both                                         |
-| `implements Guard`, `combineGuards("AND", …)`                                    | TS2420, TS2345: v5's guard is `{ name, check }`                                                              |
-| `implements Principal`                                                           | TS2416: `isInRole()` answers `boolean`, not a promise                                                        |
-| `OnEventOptions` with `async`                                                    | TS2353                                                                                                       |
-| `createTestApp(App)`                                                             | TS2345, and EXP1012 at run time                                                                              |
-| `StatusCode`, `EventEmitter`, `combineModules()`, `Interceptor`                  | Nothing in the uses tried                                                                                    |
-| `FrameworkError`, `errorTypeUriForStatus`, `EventClass`, `GuardContext`, `Scope` | Not tried                                                                                                    |
+| v4 code                                                                           | What core 5 shows                                                                                            |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `@provide(X)`, `@provideSingleton(X)`                                             | **Nothing.** v5's decorator takes options in that place and ignores a class. The class is provided as itself |
+| `@inject(TOKEN)` on a property                                                    | TS2345: not assignable to `Token`                                                                            |
+| `new AppError(message, status, "service")`                                        | TS2559 at the third argument. With two arguments it is right in both                                         |
+| `implements Guard`, `combineGuards("AND", …)`                                     | TS2420, TS2345: v5's guard is `{ name, check }`                                                              |
+| `implements Principal`                                                            | TS2416: `isInRole()` answers `boolean`, not a promise                                                        |
+| `OnEventOptions` with `async`                                                     | TS2353                                                                                                       |
+| `createTestApp(App)`                                                              | TS2345, and EXP1012 at run time                                                                              |
+| `StatusCode`, `EventEmitter`, `createModule()`, `combineModules()`, `Interceptor` | Nothing in the uses tried                                                                                    |
+| `FrameworkError`, `errorTypeUriForStatus`, `EventClass`, `GuardContext`, `Scope`  | Not tried                                                                                                    |
 
 None of these names the alias line, but an application cannot start without `bootstrap`, whose tombstone does. A library of v4 providers alone, such as `templates/provider`, has none of the four names: the upgrade guide has to tell its author.
 
