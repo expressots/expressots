@@ -60,6 +60,15 @@ export interface MicroConfig {
 }
 
 /**
+ * The request a route handler of `micro()` gets. It is `express.Request` under
+ * a name of this package: the declarations of an application that exports its
+ * `micro()` name it, and need no package below `@types/express` (TS2742).
+ * @public API
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- the name is the point
+export interface MicroRequest extends express.Request {}
+
+/**
  * Route handler that can return a value or use res directly
  */
 type RouteHandler<TRequest extends express.Request = express.Request> = (
@@ -96,7 +105,7 @@ export interface MicroErrorHandlerOptions {
  * without casts.
  * @public API
  */
-export interface MicroApp<TRequest extends express.Request = express.Request> {
+export interface MicroApp<TRequest extends express.Request = MicroRequest> {
   /** Register a GET route */
   get(path: string, ...handlers: [...Array<Middleware>, RouteHandler<TRequest>]): this;
 
@@ -152,7 +161,7 @@ export interface MicroApp<TRequest extends express.Request = express.Request> {
  * @returns MicroApp instance
  * @public API
  */
-export function micro<TRequest extends express.Request = express.Request>(
+export function micro<TRequest extends express.Request = MicroRequest>(
   config?: MicroConfig,
 ): MicroApp<TRequest> {
   // Disable the banner-first log buffering; micro() has no banner system.

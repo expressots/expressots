@@ -220,15 +220,7 @@ async function typeChecks(from, dest, registry) {
     await step("prisma", ["npx", "prisma", "generate"], dir, dest);
   const isLibrary = !fs.existsSync(path.join(dir, "tsconfig.json"));
   const project = isLibrary ? ["-p", "tsconfig.cjs.json"] : [];
-  // No declarations: with pnpm, those of templates/micro name Express's types.
-  const only = [
-    "--noEmit",
-    "--declaration",
-    "false",
-    "--declarationMap",
-    "false",
-  ];
-  await step("type check", tsc(...only, ...project), dir, dest);
+  await step("type check", tsc("--noEmit", ...project), dir, dest);
 }
 
 const projectsIn = (top) =>
