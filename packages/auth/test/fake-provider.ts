@@ -11,7 +11,7 @@ export const ACCESS_TOKEN = "access-token-that-must-never-show";
 
 type Json = Record<string, unknown>;
 
-const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text);
+const bytesOf = (text: string) => new TextEncoder().encode(text);
 
 export function base64Url(value: Uint8Array | ArrayBuffer | string): string {
   const bytes = typeof value === "string" ? bytesOf(value) : new Uint8Array(value as ArrayBuffer);
