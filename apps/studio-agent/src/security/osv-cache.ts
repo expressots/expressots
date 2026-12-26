@@ -11,8 +11,9 @@
  * cache-miss rather than failing the scan.
  */
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { SECURITY_CACHE_FILE } from "../files/studio-files.js";
 
 const TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const CACHE_VERSION = 1;
@@ -68,7 +69,7 @@ export class OsvCache {
   constructor(dbPath: string) {
     // Co-locate with the studio db file so users only need to gitignore
     // one folder (`.studio/`) to opt out of committing tooling state.
-    this.filePath = path.join(path.dirname(dbPath), 'security-cache.json');
+    this.filePath = path.join(path.dirname(dbPath), SECURITY_CACHE_FILE);
   }
 
   /** Load cache from disk; safe to call repeatedly. */
@@ -77,7 +78,7 @@ export class OsvCache {
     this.loaded = true;
 
     try {
-      const raw = fs.readFileSync(this.filePath, 'utf-8');
+      const raw = fs.readFileSync(this.filePath, "utf-8");
       const parsed = JSON.parse(raw) as CacheFile;
       if (parsed?.version === CACHE_VERSION && parsed.entries) {
         this.data = parsed;

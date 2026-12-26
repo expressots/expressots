@@ -44,6 +44,7 @@ import {
   type FixCommandKind,
   type FixRunResult,
 } from "./fix-runner.js";
+import { refusedPackageSpec } from "./package-spec.js";
 
 /** How often the engine will re-run posture analysis on event-driven triggers. */
 const POSTURE_DEBOUNCE_MS = 2000;
@@ -361,14 +362,15 @@ export class SecurityEngine {
     }
 
     const target = this.resolveFixTarget(input);
-    if (!target) {
+    if (!target || "refused" in target) {
       return {
         targetId: input.targetId,
         success: false,
         exitCode: null,
         durationMs: 0,
         command: "",
-        summary: "Fix target not found. Rescan and try again.",
+        summary:
+          target?.refused ?? "Fix target not found. Rescan and try again.",
       };
     }
 
@@ -443,14 +445,18 @@ export class SecurityEngine {
   /**
    * Look up the FixSpec corresponding to the user's request and convert
    * it into the argv tuple `runFix` expects. Returns `null` for unknown
-   * ids / nothing-to-do specs.
+   * ids / nothing-to-do specs, and why when npm would not allow the
+   * package's name or version.
    */
-  private resolveFixTarget(input: ApplyFixInput): {
-    kind: FixCommandKind;
-    pretty: string;
-    package?: string;
-    version?: string;
-  } | null {
+  private resolveFixTarget(input: ApplyFixInput):
+    | {
+        kind: FixCommandKind;
+        pretty: string;
+        package?: string;
+        version?: string;
+      }
+    | { refused: string }
+    | null {
     const spec =
       input.targetKind === "fix-group"
         ? this.lastFixGroups.find((g) => g.id === input.targetId)?.fix
@@ -477,10 +483,16 @@ export class SecurityEngine {
     let pkg: string | undefined;
     let ver: string | undefined;
     if (kind === "install") {
-      const m = spec.command.match(/^npm install\s+(.+?)@([^@]+)$/);
+      // Split as npm does: at the first "@" that does not start a scope.
+      const m = spec.command.match(/^npm install (@?[^@]*)@(.*)$/s);
       if (!m) return null;
-      pkg = m[1].trim();
-      ver = m[2].trim().replace(/^['"]|['"]$/g, "");
+      pkg = m[1];
+      // The resolver quotes a version for the reader's shell.
+      ver = m[2].replace(/^'(.*)'$/s, (_, inner: string) =>
+        inner.replace(/\\(['\\])/g, "$1"),
+      );
+      const refused = refusedPackageSpec(pkg, ver);
+      if (refused) return { refused };
     }
     const argv = buildFixArgs({
       cwd: this.deps.cwd,

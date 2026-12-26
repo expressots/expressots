@@ -11,6 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { countField, guarded } from "./client-messages.js";
+import { removeFolder } from "./remove-folder.fixture.mjs";
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
@@ -180,7 +181,7 @@ const STAND_INS: Record<string, string> = {
 };
 
 const compiledTo = fs.mkdtempSync(path.join(os.tmpdir(), "studio-agent-"));
-afterAll(() => fs.promises.rm(compiledTo, { recursive: true, force: true }));
+afterAll(() => removeFolder(compiledTo));
 
 // The one that vite brings, which it does not export.
 const compiler = createRequire(createRequire(import.meta.url).resolve("vite"))(
@@ -248,13 +249,13 @@ async function compileAgent(progress: Progress): Promise<string> {
 // other packages took over 50 s for this, which is half a second elsewhere.
 const compilation = new Progress();
 const agentFile = await within(300_000, compileAgent(compilation))
-  .catch((error: unknown) => {
-    // No hook runs when a file cannot be loaded.
-    fs.rmSync(compiledTo, { recursive: true, force: true });
-    throw compilation.failure(error);
-  })
   // Its process, also when it does not answer.
-  .finally(() => compiler.stop());
+  .finally(() => compiler.stop())
+  .catch(async (error: unknown) => {
+    // No hook runs when a file cannot be loaded.
+    await removeFolder(compiledTo);
+    throw compilation.failure(error);
+  });
 
 async function startApplication(
   mode?: "failing",
@@ -286,13 +287,7 @@ async function startApplication(
       child.kill();
       await exited.catch(() => undefined);
     }
-    // Windows can hold on to the files of a process that has just ended.
-    await fs.promises.rm(directory, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    });
+    await removeFolder(directory);
   });
   const told = <T>(): Promise<T> =>
     Promise.race([
