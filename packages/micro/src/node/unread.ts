@@ -12,7 +12,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { unbuiltHeaders } from "./raw-headers.js";
 
-/** Up to this many bytes are read for the sake of the connection, as Go's server does. */
+/**
+ * Up to this many bytes are read for the sake of the connection, as Go's
+ * server does: dropped, or kept for whoever still holds the body.
+ */
 const KEEP = 256 * 1024;
 /** Past those, as many are read, for as long, while the client may still read the answer. */
 const LINGER_BYTES = 64 * 1024 * 1024;
@@ -113,9 +116,10 @@ export function settleBody(req: IncomingMessage, res: ServerResponse): void {
   res.prependListener("finish", () => {
     if (request[UNWANTED] !== undefined || isUntouched(request)) return drain(request);
     request[ANSWERED] = true;
-    // Who holds the body may begin to read it only now. Asked for once, it
-    // is no longer Node's to drop.
-    if (req.readableFlowing === null) req.read(0);
+    // Who holds the body may read on only later, or never. Asked for more than
+    // there is, Node drops nothing and takes in up to this much meanwhile, so
+    // that the connection's next request need not wait for the reader.
+    if (!req.complete) req.read(KEEP);
   });
 }
 

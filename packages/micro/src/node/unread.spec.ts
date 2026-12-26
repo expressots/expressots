@@ -228,6 +228,76 @@ describe.each([
     expect(read).toHaveLength(MB);
   });
 
+  describe("that something still holds after the answer", () => {
+    let held: ReadableStreamDefaultReader<Uint8Array>;
+    const holding = (): MicroApp =>
+      micro()
+        .post("/half", async (request) => {
+          held = request.body!.getReader() as typeof held;
+          const { value } = await held.read();
+          return `read ${value!.byteLength}`;
+        })
+        .post("/released", async (request) => {
+          const reader = request.body!.getReader();
+          await reader.read();
+          reader.releaseLock();
+          held = request.body!.getReader() as typeof held;
+          return "answered";
+        })
+        .post("/unbegun", (request) => {
+          held = request.body!.getReader() as typeof held;
+          return "answered";
+        });
+    const FRAMINGS: Array<[string, string, string]> = [
+      ["70,000 bytes", "Content-Length: 70000", "x".repeat(69_999)],
+      ["250 KiB", `Content-Length: ${250 * KB}`, "x".repeat(250 * KB - 1)],
+      ["chunks", "Transfer-Encoding: chunked", `${chunk(64 * KB).repeat(3)}0\r\n\r\n`],
+    ];
+
+    describe.each(["/half", "/released", "/unbegun"])("%s", (path) => {
+      it.each(FRAMINGS)(
+        "leaves the connection to the next request, and can be read to its end: %s",
+        async (_name, framing, rest) => {
+          await serving(holding());
+          const one = client();
+          await one.post(path, framing);
+          await one.send(framing.startsWith("T") ? chunk(1) : "x");
+          await until(() => one.statuses().length === 1);
+          await one.send(rest);
+          await one.next();
+          await until(() => one.statuses().length === 2);
+          expect(one.received).toContain("the next answer");
+          expect(one.received).not.toMatch(/^connection: close/im);
+          let total = path === "/unbegun" ? 0 : 1;
+          for (;;) {
+            const { done, value } = await held.read();
+            if (done) break;
+            total += value.byteLength;
+          }
+          expect(total).toBe(rest.replace(/[^x]/g, "").length + 1);
+        },
+      );
+    });
+
+    it("is not taken in without limit", async () => {
+      await serving(holding());
+      const one = client();
+      await one.post("/half", `Content-Length: ${64 * MB}`);
+      void one.send(Buffer.alloc(64 * MB));
+      await until(() => one.statuses().length === 1);
+      await until(() => requests[0].readableLength >= 256 * KB);
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+      expect(requests[0].readableLength).toBeLessThan(MB);
+      let total = Number(/read (\d+)/.exec(one.received)![1]);
+      for (;;) {
+        const { done, value } = await held.read();
+        if (done) break;
+        total += value.byteLength;
+      }
+      expect(total).toBe(64 * MB);
+    });
+  });
+
   it("can still be sent back while it arrives", async () => {
     await serving(micro().post("/echo", (request) => new Response(request.body)));
     const one = client();
