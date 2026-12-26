@@ -597,9 +597,10 @@ class Logger implements IProvider {
    * @param groupedEntry - Grouped log entry
    */
   private sendGroupedEntry(groupedEntry: GroupedLogEntry): void {
-    const isStructured =
-      logFormatFromEnv() === "json" ||
-      (this.config.structured ?? process.env.NODE_ENV === "production");
+    const asked = logFormatFromEnv();
+    const isStructured = asked
+      ? asked === "json"
+      : (this.config.structured ?? process.env.NODE_ENV === "production");
     const formatOptions = {
       redact:
         this.config.redaction?.enabled ?? process.env.NODE_ENV === "production",
