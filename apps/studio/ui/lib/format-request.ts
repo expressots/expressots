@@ -36,6 +36,24 @@ function shellEscape(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+/** Recorded text for a comment: a line break in it would end the comment, and the rest would run. */
+function inComment(value: string): string {
+  return value.replace(/[\r\n\u2028\u2029]+/g, ' ');
+}
+
+/**
+ * A value as JavaScript source that means the same wherever it is pasted. In
+ * the `<script>` of a page, `</script>` in a string would end the script, and
+ * engines older than ES2019 end a string at U+2028 and U+2029. JSON has these
+ * characters only inside strings, where the escapes stand for them.
+ */
+function asSource(value: unknown): string {
+  return JSON.stringify(value, null, 2)
+    .replace(/</g, '\\u003C')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 /** The recorded type names a boundary or a format that nothing is sent in. */
 function withoutType(headers: Record<string, string>): void {
   for (const name of Object.keys(headers)) {
@@ -69,7 +87,7 @@ export function toCurl(
   }
 
   const command = parts.join(' \\\n  ');
-  return refused ? `# ${refused}\n# This command has no body.\n${command}` : command;
+  return refused ? `# ${inComment(refused)}\n# This command has no body.\n${command}` : command;
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -90,8 +108,8 @@ export function toFetch(
   const bodiless = method === 'GET' || method === 'HEAD';
   if (!bodiless) init.body = body;
 
-  const call = `await fetch(${JSON.stringify(url)}, ${JSON.stringify(init, null, 2)});`;
-  if (refused) return `// ${refused}\n// This call has no body.\n${call}`;
+  const call = `await fetch(${asSource(url)}, ${asSource(init)});`;
+  if (refused) return `// ${inComment(refused)}\n// This call has no body.\n${call}`;
   return bodiless && body !== undefined
     ? `// fetch() cannot send the body recorded with this ${method}. The cURL command does.\n${call}`
     : call;
