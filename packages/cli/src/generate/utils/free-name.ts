@@ -10,6 +10,7 @@ import { globSync } from "glob";
 import { printError, printSuccess, printWarning } from "../../utils/cli-ui";
 import { claimFile, getHttpMethod, type FileOutput } from "./command-utils";
 import { anyCaseToKebabCase, anyCaseToPascalCase } from "./string-utils";
+import type { Place } from "./route-order";
 import { typeScriptOf, v4Controllers } from "./v4-routes";
 
 /**
@@ -17,6 +18,14 @@ import { typeScriptOf, v4Controllers } from "./v4-routes";
  * classes that do not exist.
  */
 const COMMENT_LINE = /^[ \t]*(?:\/\/|\*(?!\/)|\/\*(?!.*\*\/)).*$/gm;
+
+/** A route of v5, as the source has it. */
+export type V5Route = {
+	method: string;
+	path: string;
+	name: string;
+	file: string;
+};
 
 /** What the project's files say, tests left out: each name, and its files. */
 export type Project = {
@@ -31,6 +40,10 @@ export type Project = {
 	 * once `readV4Routes()` has read them.
 	 */
 	answers: Map<string, Array<string>>;
+	/** v5's routes, with the class that has each. */
+	routes: Array<V5Route>;
+	/** Every file that was read. */
+	files: Array<string>;
 	/** The prefixes of the v4 controllers that cannot be read. */
 	prefixes: Map<string, Array<string>>;
 };
@@ -64,6 +77,8 @@ export function readProject(sourceRoot: string): Project {
 		exported: new Map(),
 		controllers: [],
 		answers: new Map(),
+		routes: [],
+		files: [],
 		prefixes: new Map(),
 	};
 	for (const file of globSync(`${sourceRoot}/**/*.ts`, {
@@ -71,6 +86,7 @@ export function readProject(sourceRoot: string): Project {
 		posix: true,
 	}).sort()) {
 		const source = fs.readFileSync(file, "utf8").replace(COMMENT_LINE, "");
+		project.files.push(file);
 		for (const [, name] of source.matchAll(
 			/\b(?:class|const|interface|type)\s+([\w$]+)/g,
 		))
@@ -82,16 +98,19 @@ export function readProject(sourceRoot: string): Project {
 		if (/@(?:[\w$]+\.)?controller\(/.test(source))
 			project.controllers.push(file);
 		let prefix = "";
-		for (const [, what, path = ""] of source.matchAll(
-			/@(controller|GET|POST|PUT|PATCH|DELETE)\((?:\s*["'`]([^"'`]*)["'`])?/g,
+		let name = "";
+		for (const [, what, path = "", className] of source.matchAll(
+			/@(controller|GET|POST|PUT|PATCH|DELETE)\((?:\s*["'`]([^"'`]*)["'`])?|\bclass\s+([\w$]+)/g,
 		)) {
-			if (what === "controller") prefix = path;
-			else
-				add(
-					project.answers,
-					answerKey(what, `${prefix}/${path}`),
-					file,
-				);
+			if (className) name = className;
+			else if (what === "controller") prefix = path;
+			else {
+				const whole = `/${prefix}/${path}`
+					.replace(/\/{2,}/g, "/")
+					.replace(/(.)\/$/, "$1");
+				add(project.answers, answerKey(what, whole), file);
+				project.routes.push({ method: what, path: whole, name, file });
+			}
 		}
 	}
 	return project;
@@ -183,7 +202,12 @@ export function freeName(project: Project, naming: Naming): Named {
 }
 
 /** The files of a command, and their names. Nothing is written yet. */
-export type Plan = { files: Array<FileOutput>; names: Array<Named> };
+export type Plan = {
+	files: Array<FileOutput>;
+	names: Array<Named>;
+	/** Where its route goes. With `refuse`, nothing is written. */
+	place?: Place;
+};
 
 /**
  * Others refer to an event and a config by the name that was given: no folder
@@ -263,6 +287,10 @@ export async function planFiles<P extends Plan>(
 			`${why}. Nothing was written. Take another name.`,
 			schematic,
 		);
+		process.exit(1);
+	}
+	if (plan.place?.refuse) {
+		printError(plan.place.refuse, schematic);
 		process.exit(1);
 	}
 	for (const file of plan.files) await claimFile(file, sourceRoot);

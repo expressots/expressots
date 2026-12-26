@@ -733,6 +733,126 @@ export class Users {
 		);
 	});
 
+	it.each([
+		["service users/me", "MeController"],
+		["controller users/me", "MeController"],
+		["service users/me/", "MeController"],
+	])(
+		"g %s goes in front of the route that would hide it",
+		async (command, entry) => {
+			setup("v5");
+			await g("service users/get patch");
+			const shown = (list: string): string =>
+				`export const UsersModule = createModule([${list}]);`;
+			const id = read("src/users/users.module.ts");
+			fs.writeFileSync(
+				"src/users/one.controller.ts",
+				USERS.replace(`@GET("/")`, `@GET("/:id")`),
+			);
+			fs.writeFileSync(
+				"src/users/users.module.ts",
+				id.replace("[GetController]", "[GetController, Users]"),
+			);
+			await g(command);
+			expect(printed.join("\n")).not.toContain("EXP1009");
+			const file = files().find((one) => /me\.controller/.test(one))!;
+			const module =
+				files().find((one) => /me\/me\.module/.test(one)) ??
+				"users/users.module.ts";
+			expect(file).toBeDefined();
+			expect(read(`src/${module}`)).toContain(
+				shown(`GetController, ${entry}, Users`),
+			);
+		},
+	);
+
+	const LIST = (name: string, entries: string): string =>
+		`import { createModule } from "@expressots/core/next";
+export const ${name}Module = createModule([
+	${entries},
+]);
+`;
+	const APP = (list: string): string =>
+		`import { createApp } from "@expressots/core/next";
+export const app = createApp(${list}, {});
+`;
+	const ANY = `@controller("/")
+export class Any {
+	@GET("/:one/:two")
+	any() {}
+}
+`;
+
+	it.each([
+		["AnyModule", "[ProfileModule, AnyModule]"],
+		["[AnyModule]", "[ProfileModule, AnyModule]"],
+		[
+			"[\n\tFirst, // AnyModule\n\tAnyModule,\n]",
+			"[\n\tFirst, // AnyModule\n\tProfileModule,\n\tAnyModule,\n]",
+		],
+	])(
+		"a new module goes in front of the one that hides it: %s",
+		async (list, expected) => {
+			setup("v5");
+			fs.writeFileSync("src/any.ts", `${ANY}${LIST("Any", "Any")}`);
+			fs.writeFileSync("src/app.ts", APP(list));
+			await g("service profile/me");
+			expect(read("src/app.ts")).toContain(`createApp(${expected}, {})`);
+		},
+	);
+
+	it("is refused where its module comes too late, and works after the fix", async () => {
+		setup("v5");
+		await g("service profile/list post");
+		fs.writeFileSync("src/any.ts", `${ANY}${LIST("Any", "Any")}`);
+		fs.writeFileSync("src/app.ts", APP("[AnyModule, ProfileModule]"));
+		const before = files();
+		await expect(g("service profile/me")).rejects.toThrow("exit 1");
+		expect(printed).toContain(
+			"List ProfileModule before AnyModule in src/app.ts first: GET /:one/:two in src/any.ts takes every request for GET /profile/me, and the application does not start with a route nothing can reach (EXP1009). Nothing was written.",
+		);
+		expect(files()).toEqual(before);
+		fs.writeFileSync("src/app.ts", APP("[ProfileModule, AnyModule]"));
+		await g("service profile/me");
+		expect(files()).toContain("profile/me.controller.ts");
+	});
+
+	it("is refused where it would hide a later route", async () => {
+		setup("v5");
+		await g("service users/list");
+		fs.writeFileSync(
+			"src/me.ts",
+			`${ANY.replace("GET", "DELETE").replace("/:one/:two", "/users/me")}${LIST("Any", "Any")}`,
+		);
+		fs.writeFileSync("src/app.ts", APP("[UsersModule, AnyModule]"));
+		await expect(g("service users delete")).rejects.toThrow("exit 1");
+		expect(printed.join("\n")).toContain(
+			"List AnyModule before UsersModule in src/app.ts first: DELETE /users/:id takes every request for DELETE /users/me in src/me.ts",
+		);
+	});
+
+	it("says what to list first where it lists nothing itself", async () => {
+		setup("v5");
+		fs.writeFileSync("src/own.ts", `${ANY}${LIST("Any", "Any")}`);
+		await g("controller users/me");
+		expect(printed.join("\n")).toContain(
+			"List MeController before Any: GET /:one/:two in src/own.ts takes every request for GET /users/me",
+		);
+	});
+
+	it("says so when it is listed too late already", async () => {
+		setup("v5");
+		await g("service users/me post");
+		fs.writeFileSync("src/users/any.ts", ANY);
+		const module = read("src/users/users.module.ts");
+		fs.writeFileSync(
+			"src/users/users.module.ts",
+			module.replace("[MeController]", "[Any, MeController]"),
+		);
+		await g("service users/me");
+		expect(printed.join("\n")).toContain("List MeController before Any: ");
+	});
+
 	it("takes another method, and its own file again", async () => {
 		setup("v5");
 		fs.writeFileSync("src/own.ts", USERS);

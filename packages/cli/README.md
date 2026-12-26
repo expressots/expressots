@@ -145,7 +145,10 @@ With `opinionated: false`, `g s` and `g c` write the route of the method you giv
 apart. Without a method the controller is an empty class.
 
 A v5 route always has both, `/user/create`. One that the project answers already, with
-the same method, is refused, since the application would not start (`EXP1009`).
+the same method, is refused, since the application would not start (`EXP1009`). A new
+route is listed before the one that would take its requests, `/users/me` before
+`/users/:id`; if their modules come in the other order, `g` writes nothing and names
+what to change in `createApp()`.
 
 ### Guidance for AI coding tools
 

@@ -431,8 +431,9 @@ export const app`,
 		expect(text.status).toBe(0);
 		const printed = text.stdout + text.stderr;
 		expect(printed.split(warnings[0].summary)).toHaveLength(2);
-		// The first letter apart: it says "Fix: add guards ...".
-		expect(printed).toContain(warnings[0].fix.slice(1));
+		expect(printed).toContain(
+			"Fix: add guards, or mark the route { public: true }.",
+		);
 
 		for (const env of [
 			{ EXPRESSOTS_DEV_WARNINGS: "off" },
@@ -468,8 +469,9 @@ export const app`,
 		const result = run("check");
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(
-			"Check failed: GET /api/users is answered by both Users.list and Users.create.",
+			"GET /api/users (Users.create) can never answer a request.",
 		);
+		expect(result.stderr).toContain("Delete one, or change its path.");
 	});
 
 	it("names the problem when the app file exports no application", () => {
