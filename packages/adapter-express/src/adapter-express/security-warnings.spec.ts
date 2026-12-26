@@ -1,5 +1,5 @@
 // What a start says about a protection the application asked for and does not
-// have (EXP4010 to EXP4012), about a class that is shared by all requests
+// have (EXP4011, EXP4012), about a class that is shared by all requests
 // (EXP4013), and about a middleware whose path no route has (EXP4014). It is said in every environment.
 //
 // Applications are started in their own process, through bootstrap(), from a
@@ -59,13 +59,15 @@ class App extends AppExpress {
 bootstrap(App).then(async (server) => {
   const { port } = (await server.getHttpServer()).address() as { port: number };
   const statuses: number[] = [];
+  const limits: Array<string | null> = [];
   const bodies: Array<Record<string, number>> = [];
   for (let request = 0; request < 4; request++) {
     const response = await fetch("http://127.0.0.1:" + port + "/");
     statuses.push(response.status);
+    limits.push(response.headers.get("x-ratelimit-limit"));
     if (response.ok) bodies.push(await response.json());
   }
-  require("node:fs").writeFileSync("results.json", JSON.stringify({ statuses, bodies }));
+  require("node:fs").writeFileSync("results.json", JSON.stringify({ statuses, bodies, limits }));
   process.exit(0);
 });
 `;
@@ -110,7 +112,7 @@ const cors = { origin: ["https://app.example.com"] };
 const limited = ["cors", "express-rate-limit"];
 
 describe("the rate limit of a preset", () => {
-  it("is gone when the overrides have only cors, and production says so", () => {
+  it("stays when the overrides have only cors", () => {
     const run = start({
       env: { NODE_ENV: "production" },
       preset: "api",
@@ -118,12 +120,11 @@ describe("the rate limit of a preset", () => {
       installed: limited,
     });
 
-    expect(statuses(run)).toEqual([200, 200, 200, 200]);
-    expect(times(run, "EXP4010")).toBe(1);
-    expect(output(run)).toContain("requests are not limited");
+    expect(run.results).toMatchObject({ limits: ["100", "100", "100", "100"] });
+    expect(times(run, "EXP4010")).toBe(0);
   });
 
-  it("limits when it is repeated, without a word", () => {
+  it("gives way to the limit of the overrides", () => {
     const run = start({
       env: { NODE_ENV: "production" },
       preset: "api",
@@ -223,7 +224,6 @@ it("lists them in the outcome of a check, which passes", () => {
   };
   expect(check.ok).toBe(true);
   expect(check.warnings.map(({ code }) => code).sort()).toEqual([
-    "EXP4010",
     "EXP4011",
     "EXP4012",
     "EXP4013",

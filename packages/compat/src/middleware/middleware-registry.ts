@@ -21,9 +21,7 @@ interface IExpressoMiddleware {
  * Middleware entry type (can be handler, array, or class).
  */
 export type MiddlewareEntry =
-  | RequestHandler
-  | Array<RequestHandler>
-  | IExpressoMiddleware;
+  RequestHandler | Array<RequestHandler> | IExpressoMiddleware;
 
 /**
  * Singleton middleware registry instance.
