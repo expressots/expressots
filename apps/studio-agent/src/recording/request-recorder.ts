@@ -125,7 +125,7 @@ interface NodeSqliteModule {
  * original `process.emitWarning` immediately after, leaving every other
  * warning untouched. The warning is already gone on Node >=24.15.
  */
-async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
+export async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
   const original = process.emitWarning;
   process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
     const name =

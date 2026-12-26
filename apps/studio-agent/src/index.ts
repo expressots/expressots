@@ -56,6 +56,11 @@ export {
   type ArtifactKind,
   type IstanbulCoverageData,
 } from "./coverage/index.js";
+export {
+  cleanStudioFiles,
+  type CleanResult,
+  type KeptPath,
+} from "./files/index.js";
 export { resolveInstallId } from "./identity/index.js";
 export {
   buildOpenApiDocument,

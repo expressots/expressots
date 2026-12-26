@@ -33,7 +33,7 @@ npx expressots-studio start --port 3333 --agent-port 3334
 # Show project info
 npx expressots-studio info
 
-# Clean Studio data
+# Remove the files Studio wrote
 npx expressots-studio clean
 ```
 
@@ -95,11 +95,30 @@ Options:
 
 ### `clean`
 
-Remove all Studio data (database, cache).
+Remove the files Studio wrote, and nothing else. Stop the application and Studio
+first.
 
 Options:
 
-- `-d, --db-path <path>` - Database path (default: .studio/studio.db)
+- `-d, --db-path <path>` - Database path (default: .studio/studio.db). Give the
+  path Studio was started with, also when it came from `EXPRESSOTS_STUDIO_DB`.
+
+It removes:
+
+- the database, with the `-wal`, `-shm` and `-journal` files SQLite keeps beside it;
+- `coverage-history.json` and `security-cache.json` in the same folder;
+- `config.json` (the install id) and the `.gitignore` Studio wrote, in `.studio`;
+- the folder `.studio`, when it is empty afterwards. No other folder is removed.
+
+It leaves everything else and says why, for example:
+
+- `coverage.json`, the coverage settings you wrote yourself;
+- outside `.studio`, a file whose content is not what Studio writes, and a
+  database with tables of your own in it;
+- symbolic links, which it does not follow.
+
+To see whether a database that is not `.studio/studio.db` is Studio's, it needs
+Node 22.13 or later. On an older version it leaves the database and says so.
 
 ## Configuration
 
