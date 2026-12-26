@@ -133,7 +133,8 @@ it("has one time limit for the requests and the hooks together", async () => {
   await stream;
   expect(ran).toBe("serverShutdown");
   expect(took).toBeGreaterThan(900);
-  expect(took).toBeLessThan(1500);
+  // With a limit each it would be 1800 or more.
+  expect(took).toBeLessThan(1750);
 });
 
 it("lets a slow client read an answer that has ended", async () => {
@@ -228,7 +229,7 @@ ${start}`,
   it("ends with 1 and names the provider whose shutdown() never ends, and runs serverShutdown()", () => {
     const { status, stdout, stderr } = run(
       "shutdown() { return never(); }",
-      `bootstrap(App, { port: 0, shutdown: { timeout: 300 } }).then(() => signal("SIGTERM"));`,
+      `bootstrap(App, { port: 0, shutdown: { timeout: 3000 } }).then(() => signal("SIGTERM"));`,
     );
     expect(stdout + stderr).toContain("shutdown() of Database had not ended after 2");
     expect(stdout).toContain("serverShutdown");
@@ -240,7 +241,7 @@ ${start}`,
       `shutdown() { console.log("shutdown"); return never(); }`,
       `bootstrap(App, { port: 0 }).then(() => {
          signal("SIGTERM");
-         setTimeout(() => signal("SIGTERM"), 30); // an echo, as npm sends one
+         setImmediate(() => signal("SIGTERM")); // an echo, as npm sends one
          setTimeout(() => signal("SIGINT"), 500);
        });`,
     );

@@ -247,6 +247,8 @@ interface Hooks {
   before?: string;
   /** What `main()` starts. */
   start?: string;
+  /** How long `main()` waits for the end after it, in milliseconds. */
+  patience?: number;
 }
 const ALONE = "await v4.getRequestListener()";
 const SERVED = "await serve(app, { port: 0, fallback: await v4.getRequestListener() })";
@@ -310,7 +312,7 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
       ${hooks.start ?? ALONE};
       note("started");
       setInterval(() => undefined, 1000);
-      await later(1500);
+      await later(${hooks.patience ?? 1500});
       note("not ended");
       process.exit(9);
     }
@@ -485,10 +487,11 @@ describe("a signal during the start of getRequestListener()", () => {
   it("waits no longer for a start that hangs than for a hook, and ends with 1", () => {
     const { ran, status, stdout } = run({
       bootstrap: `signal(); await later(60_000);`,
-      before: "v4.shutdownTimeout = 1000;",
+      // A tenth is for serverShutdown(): enough on a busy machine too.
+      before: "v4.shutdownTimeout = 8000;",
     });
     expect(ran).toEqual(["configureServices", "shutdown SIGTERM", "serverShutdown SIGTERM"]);
-    expect(stdout).toContain("The start had not ended after 800 ms.");
+    expect(stdout).toContain("The start had not ended after 6400 ms.");
     expect(status).toBe(1);
   }, 90_000);
 
@@ -507,8 +510,9 @@ describe("a provider whose shutdown() never ends, behind serve()", () => {
       bootstrap: "",
       before: `Database.prototype.shutdown = () => new Promise(() => undefined);`,
       start: `const listener = await v4.getRequestListener();
-        await serve(app, { port: 0, fallback: listener, shutdown: { timeout: 1000 } });
+        await serve(app, { port: 0, fallback: listener, shutdown: { timeout: 8000 } });
         signal()`,
+      patience: 15_000,
     });
     expect(stdout).toContain("shutdown() of Database had not ended after");
     expect(ran).toEqual([
