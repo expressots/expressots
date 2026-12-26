@@ -28,7 +28,7 @@ How a v4 application starts, stops and protects itself.
 
 **Protections**
 
-- `security` in the overrides of `applyPreset()` is merged with the preset's. EXP4010 is gone.
+- `security` in the overrides of `applyPreset()` is merged with the preset's. EXP4010 is no longer raised.
 - `security()` also looks for `helmet`, `cors` and `express-rate-limit` from the entry file.
 
 **Removed, as announced:** `setEngine()` (use `this.Middleware.render()`), the `AppFactory` tombstone, `logSlowCalls`, `logAllCalls` and `builtIn.timeout.defaultTimeout`, which had no effect.

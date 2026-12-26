@@ -80,6 +80,7 @@ a `Fix:` line above it.
 | EXP4006 | A value that cannot be used, e.g. in `setTrustProxy()` (proxies)       | Do what the message's `Fix:` says                                        |
 | EXP4008 | A required environment variable or its `.env` file is missing          | Set the variables it names, in the file or the platform, as `Fix:` says  |
 | EXP4009 | Two decorators register one class, e.g. `@provide` and `@controller`   | Remove the one it names: `@controller()` alone is enough                 |
+| EXP4010 | Only in 4.x: `security` overrides replaced those of `applyPreset()`    | Update to 5.0, which merges the two                                      |
 | EXP4011 | `helmet`, `cors` or `express-rate-limit` is asked for, not installed   | Install it, or write `headers`, `cors` or `rateLimit: false` if meant    |
 | EXP4012 | `csrf` in `security()` does nothing                                    | Add a CSRF package, or `SameSite` cookies and an `Origin` check          |
 | EXP4013 | A custom scope has one instance, shared by all requests and users      | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
