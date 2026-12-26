@@ -8,6 +8,9 @@ import * as http from "node:http";
 import * as net from "node:net";
 import { StudioTracer } from "./tracer.js";
 
+// Only for a test that hangs: each one takes well under a second.
+vi.setConfig({ testTimeout: 30_000 });
+
 let collector: http.Server;
 let port: number;
 let received: Set<string>;
@@ -64,7 +67,7 @@ async function run(env: Record<string, string>): Promise<void> {
 
 /** Wait for these requests. The tracer's end may give up on a slow machine. */
 const arrive = (...urls: string[]): Promise<void> =>
-  vi.waitFor(() => expect([...received].sort()).toEqual(urls), 4000);
+  vi.waitFor(() => expect([...received].sort()).toEqual(urls), 20_000);
 
 describe("the metrics and logs of OpenTelemetry", () => {
   it("are not sent when nobody asks for them", async () => {

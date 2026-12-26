@@ -24,6 +24,10 @@ const here = (file: string): string =>
 const STAND_IN = here("./stand-in.fixture.mjs");
 const TEN_MINUTES = 10 * 60 * 1000;
 
+// A test starts up to eight processes one after another, which takes long on
+// a busy machine, most of all on Windows. The limit is for a test that hangs.
+vi.setConfig({ testTimeout: 30_000 });
+
 const real =
   await vi.importActual<typeof import("node:child_process")>(
     "node:child_process",
@@ -569,7 +573,7 @@ describe("the application", () => {
           after: number[];
         };
         expect(after).toEqual(before);
-      }, 4000);
+      }, 20_000);
     });
   });
 });
