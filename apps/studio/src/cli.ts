@@ -228,21 +228,11 @@ program
 
 program
   .command("clean")
-  .description("Clean Studio data")
+  .description("Remove the files Studio wrote, and nothing else")
   .option("-d, --db-path <path>", "Database path", ".studio/studio.db")
   .action(async (options: CleanOptions) => {
-    const fs = await import("fs");
-    const path = await import("path");
-
-    const dbPath = path.resolve(process.cwd(), options.dbPath);
-    const studioDir = path.dirname(dbPath);
-
-    if (fs.existsSync(studioDir)) {
-      fs.rmSync(studioDir, { recursive: true });
-      console.log(chalk.green("✓"), "Studio data cleaned");
-    } else {
-      console.log(chalk.yellow("No Studio data found"));
-    }
+    const { runClean } = await import("./clean.js");
+    process.exitCode = await runClean(options.dbPath);
   });
 
 program

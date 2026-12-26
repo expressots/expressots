@@ -12,6 +12,7 @@ import {
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
+import { circleCiBuildSecrets } from "../../utils/registry";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateCircleCI(
@@ -178,7 +179,7 @@ ${testSteps.circleci(checks.tests)}`;
       - docker/check
       - docker/build:
           image: $CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME
-          tag: $CIRCLE_SHA1,latest
+          tag: $CIRCLE_SHA1,latest${circleCiBuildSecrets(packageManager)}
       - docker/push:
           image: $CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME
           tag: $CIRCLE_SHA1,latest
