@@ -243,8 +243,8 @@ async function main() {
 
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-line-"));
   console.log(`Projects and tarballs: ${dest}`);
-  await packWorkspace(dest);
   // What only the monorepo has: example 16 names it as `workspace:*`.
+  await packWorkspace(dest, ["@expressots/auth"]);
   const registry = await serveTarballs(dest);
 
   const queue = [
