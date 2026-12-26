@@ -140,7 +140,7 @@ createModule((bind) => {
 });
 ```
 
-One instance for the application, as with `inSingletonScope()`. The start warns about it (EXP4013).
+One instance for the application, as with `inSingletonScope()`. An application does not start with one (EXP4013).
 
 ### Extended Callbacks
 

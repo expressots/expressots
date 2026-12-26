@@ -94,7 +94,7 @@ graph TD
 - Uses `fluentProvide().inScope(scopeName)`
 - Stores custom scope name in metadata
 - One instance for each scope name, so one for the application, whatever the current tenant or user is
-- Deprecated: `provideSingleton()` is the same without the warning at the start (EXP4013)
+- Deprecated: refused at the start (EXP4013). `provideSingleton()` has the same one instance
 
 ### 5. @Provider()
 
@@ -160,7 +160,7 @@ Used for:
 
 ### Custom Scopes
 
-`@provideInScope(X, "reports")` is deprecated: a custom scope is a name with one instance for the application. Use `@provideSingleton(X)` and pass a tenant's or user's id in each call.
+`@provideInScope(X, "reports")` is refused at the start (EXP4013): a custom scope is a name with one instance for the application. Use `@provideSingleton(X)` and pass a tenant's or user's id in each call.
 
 ### Rich Metadata
 

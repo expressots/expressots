@@ -84,7 +84,7 @@ container.load(buildProviderModule());
 
 ### Custom Scopes
 
-A custom scope is a name. `inScope("tenant")` and `@provideInScope(X, "tenant")` give one instance for the application, not one for each tenant, and the start says so (EXP4013). Register a singleton, which is the same, and pass the id in each call:
+A custom scope is a name. `inScope("tenant")` and `@provideInScope(X, "tenant")` give one instance for the application, not one for each tenant, so an application does not start with one (EXP4013). Register a singleton, which is the same, and pass the id in each call:
 
 ```typescript
 @provideSingleton(TenantSettings)

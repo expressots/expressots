@@ -40,7 +40,7 @@ import {
   isCheckRun,
   middlewareNameOf,
   reportCheckResult,
-  warnOfCustomScopes,
+  refuseCustomScopes,
 } from "@expressots/core";
 
 /**
@@ -659,7 +659,7 @@ export class AppExpress implements Server.IWebServer {
     if (this[TRUST_PROXY] !== undefined) applyTrustProxy(tempApp, this[TRUST_PROXY]);
 
     // The application has registered everything it registers.
-    warnOfCustomScopes(this.appContainer.Container);
+    refuseCustomScopes(this.appContainer.Container, this.constructor.name);
 
     const sortedMiddlewarePipeline = (this.Middleware as Middleware).getMiddlewarePipeline();
     const pipeline = sortedMiddlewarePipeline.map(({ middleware, condition }) =>

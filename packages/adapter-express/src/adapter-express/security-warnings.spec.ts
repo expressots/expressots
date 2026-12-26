@@ -1,6 +1,7 @@
 // What a start says about a protection the application asked for and does not
-// have (EXP4010 to EXP4012), about a class that is shared by all requests
-// (EXP4013), and about a middleware whose path no route has (EXP4014). It is said in every environment.
+// have (EXP4010 to EXP4012), and about a middleware whose path no route has
+// (EXP4014). It is said in every environment. A class with a scope of its own
+// refuses the start in every environment (EXP4013).
 //
 // Applications are started in their own process, through bootstrap(), from a
 // folder that has only the packages a test gives it.
@@ -13,17 +14,19 @@ import {
   type ApplicationResult,
 } from "../../test/support/run-application";
 
-const application = `
+const source = (withScopes: boolean): string => `
 import { AppExpress, controller, Get } from "@expressots/adapter-express";
 import { bootstrap, CreateModule, inject, provide, provideInScope } from "@expressots/core";
 
-@provideInScope(Settings, "tenant")
-class Settings {
-  readonly id = Math.random();
-}
+${
+  withScopes
+    ? `@provideInScope(Settings, "tenant")
+class Settings {}
 
 @provideInScope(Prices, "tenant")
-class Prices {}
+class Prices {}`
+    : ""
+}
 
 @provide(PerRequest)
 class PerRequest {
@@ -32,11 +35,8 @@ class PerRequest {
 
 @controller("/")
 class HomeController {
-  constructor(
-    @inject(Settings) private readonly settings: Settings,
-    @inject(PerRequest) private readonly perRequest: PerRequest,
-  ) {}
-  @Get("/") home() { return { settings: this.settings.id, perRequest: this.perRequest.id }; }
+  constructor(@inject(PerRequest) private readonly perRequest: PerRequest) {}
+  @Get("/") home() { return { perRequest: this.perRequest.id }; }
 }
 
 class App extends AppExpress {
@@ -70,18 +70,23 @@ bootstrap(App).then(async (server) => {
 });
 `;
 
-const files = { "main.cjs": compileApplication(application, ts.ModuleKind.CommonJS) };
+const compiled = (withScopes: boolean) => ({
+  "main.cjs": compileApplication(source(withScopes), ts.ModuleKind.CommonJS),
+});
+const files = compiled(false);
+const filesWithScopes = compiled(true);
 
 interface Start {
   env?: Record<string, string>;
   preset?: string;
   security?: unknown;
   installed?: Array<string>;
+  withScopes?: boolean;
 }
 
-function start({ env, preset, security, installed = [] }: Start): ApplicationResult {
+function start({ env, preset, security, installed = [], withScopes }: Start): ApplicationResult {
   return runApplication({
-    files,
+    files: withScopes ? filesWithScopes : files,
     command: ["main.cjs"],
     installed: [...defaultInstalled, ...installed],
     collect: ["check.json"],
@@ -161,7 +166,6 @@ describe.each<[string, Record<string, string>]>([
   it("says each warning once", () => {
     expect(times(run, "EXP4011")).toBe(1);
     expect(times(run, "EXP4012")).toBe(1);
-    expect(times(run, "EXP4013")).toBe(1);
     expect(times(run, "EXP4014")).toBe(1);
   });
 
@@ -171,17 +175,20 @@ describe.each<[string, Record<string, string>]>([
     expect(output(run)).not.toMatch(/(helmet|cors) not installed/);
   });
 
-  it("names every class with a custom scope", () => {
-    expect(output(run)).toContain("have one instance each, shared by all requests");
-    expect(output(run)).toMatch(/Prices and Settings \(scope \\?"tenant\\?"\)/);
-    expect(output(run)).not.toMatch(/PerRequest \(scope|HomeController/);
-  });
-
-  it("gives two requests the same instance of a class with a custom scope", () => {
+  it("gives each request its own instance, whatever scope the module has", () => {
     const { bodies } = run.results as { bodies: Array<Record<string, number>> };
 
-    expect(new Set(bodies.map(({ settings }) => settings)).size).toBe(1);
     expect(new Set(bodies.map(({ perRequest }) => perRequest)).size).toBe(4);
+  });
+
+  it("does not start with a class that has a scope of its own", () => {
+    const refused = start({ env, withScopes: true });
+
+    expect(refused.status).toBe(1);
+    expect(refused.results).toBeUndefined();
+    expect(times(refused, "EXP4013")).toBeGreaterThan(0);
+    expect(output(refused)).toMatch(/Prices and Settings \(scope \\?"tenant\\?"\)/);
+    expect(output(refused)).not.toMatch(/PerRequest \(scope|HomeController/);
   });
 });
 
@@ -197,7 +204,6 @@ it("logs them in production as JSON lines at WARN, which LOG_LEVEL can leave out
   expect(lines.map(({ code, level }) => `${level} ${code}`)).toEqual([
     "WARN EXP4011",
     "WARN EXP4012",
-    "WARN EXP4013",
     "WARN EXP4014",
   ]);
 
@@ -226,13 +232,19 @@ it("lists them in the outcome of a check, which passes", () => {
     "EXP4010",
     "EXP4011",
     "EXP4012",
-    "EXP4013",
     "EXP4014",
   ]);
   for (const { summary, why, fix } of check.warnings) {
     expect([summary, why, fix]).not.toContain(undefined);
   }
-  expect(check.warnings.find(({ code }) => code === "EXP4013")?.summary).toContain(
-    "Prices and Settings",
-  );
+});
+
+it("fails a check for a class that has a scope of its own", () => {
+  const run = start({
+    env: { NODE_ENV: "production", EXPRESSOTS_CHECK: "1", EXPRESSOTS_CHECK_RESULT: "check.json" },
+    withScopes: true,
+  });
+
+  expect(run.status).toBe(1);
+  expect(JSON.stringify(run.collected["check.json"])).toContain("EXP4013");
 });

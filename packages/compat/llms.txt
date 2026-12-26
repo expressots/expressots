@@ -83,8 +83,8 @@ await bootstrap(App); // App extends AppExpress
 
 A framework error or development warning ends with a `Code: EXPnnnn` line, with
 a `Fix:` line above it. Development warnings are off in production and with
-`EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4014 and EXP4017 are logged at every
-start, in every environment, until fixed or marked as meant.
+`EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4012, EXP4014 and EXP4017 are logged
+at every start, in every environment, until fixed or marked as meant.
 
 | Code | What happened | Fix |
 | --- | --- | --- |
@@ -109,11 +109,12 @@ start, in every environment, until fixed or marked as meant.
 | EXP4010 | Warning: `security` in the overrides of `applyPreset()` replaces the preset's and leaves out settings it has, such as the rate limit, so they do not apply | Repeat what you keep, as in `security: { cors: {...}, rateLimit: { windowMs: 60_000, max: 100 } }`, or write `rateLimit: false` if you mean it |
 | EXP4011 | Warning: `security()` or a preset asks for `helmet`, `cors` or `express-rate-limit`, and the package is not installed, so that middleware is not applied | Run the `npm install` of the message, or write `headers: false`, `cors: false` or `rateLimit: false` if you mean it |
 | EXP4012 | Warning: the `csrf` option of `security()` does nothing | Add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header. Then remove `csrf` |
-| EXP4013 | Warning: a class has a custom scope, as in `@provideInScope(X, "tenant")`. It has one instance for the application, shared by all requests and all users | Keep no user's or customer's data in it: pass the id in each call. `@provideSingleton()` is the same without the warning |
+| EXP4013 | A class has a custom scope, as in `@provideInScope(X, "tenant")`. It would have one instance for the application, shared by all requests and all users, so the start is refused | Use `@provideSingleton()`, keep no user's or customer's data in the class, and pass the id in each call |
 | EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself is fine: `express.Router().use(middleware)` ends the message, for an object `.use(object.use.bind(object))` |
 | EXP4015 | `createTestApp()` was given `shutdown: true` and the application has no `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Update `@expressots/adapter-express` to the version of `@expressots/core`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
 | EXP4017 | Warning: a setting of an interceptor has no effect: `defaultTimeout`, the number in `@Interceptor({ priority })`, or what a class outside the container asks for in its constructor | Follow the `Fix:` line: `@UseInterceptors(new TimeoutInterceptor({ timeout: 5000 }))` on the route, a field `priority = 1;` in the class, or `customInterceptors: [X]` in `setupInterceptorsForExpress()` |
 | EXP4018 | `@expressots/adapter-express` is below 5, beside this package. It brings a core 4 of its own, which does not read these decorators: an `@OnEvent` handler would never run, so the start is refused | Set `@expressots/adapter-express` and `@expressots/shared` to `^5.0.0` in `package.json` and install |
+| EXP4019 | A class extends `GuardCache` and overrides `get()`, `set()` or `clearScope()`, which nothing would call, so the start is refused | Implement `IGuardCache`; do not extend `GuardCache` |
 
 ## Error responses (4.4+)
 
