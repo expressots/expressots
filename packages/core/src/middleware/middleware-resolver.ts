@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { markMiddleware } from "./known-middleware.js";
 import { safeCorsOptions } from "./safe-cors-options.js";
 import {
   forgetMissingPackages,
@@ -282,7 +283,7 @@ function middlewareResolver(
   try {
     // Filter out undefined options to avoid passing them to middleware
     const filteredOptions = options.filter((opt) => opt !== undefined);
-    return factory(...filteredOptions);
+    return markMiddleware(factory(...filteredOptions), packageName);
   } catch (error) {
     getLogger().error(
       `Failed to initialize middleware [${middlewareName}]: ${error}`,

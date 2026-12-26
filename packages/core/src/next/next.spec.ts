@@ -345,6 +345,34 @@ describe("the v5 container", () => {
       "EXP1009: GET /Orders/:ID is answered by both Orders.find and OrdersInCapitals.find.",
     );
 
+    // Nor whether a letter is written encoded.
+    @controller("/caf\u00e9")
+    class Cafe {
+      @GET("/")
+      find(): string {
+        return "find";
+      }
+    }
+    @controller("/caf%c3%a9")
+    class CafeEncoded {
+      @GET("/")
+      find(): string {
+        return "find";
+      }
+    }
+    expect(code(() => createApp(createModule([Cafe, CafeEncoded])))).toBe(
+      "EXP1009: GET /caf%c3%a9 is answered by both Cafe.find and CafeEncoded.find.",
+    );
+    // A capital outside ASCII is another path to the router.
+    @controller("/CAF\u00c9")
+    class CafeInCapitals {
+      @GET("/")
+      find(): string {
+        return "find";
+      }
+    }
+    expect(() => createApp(createModule([Cafe, CafeInCapitals]))).not.toThrow();
+
     // Another method on the same path is another route.
     @controller("/orders")
     class OrdersWrite {
@@ -354,6 +382,24 @@ describe("the v5 container", () => {
       }
     }
     expect(() => createApp(createModule([Orders, OrdersWrite]))).not.toThrow();
+  });
+
+  it("answers a path in plain letters, and describes it as it was written", async () => {
+    @controller("/caf\u00e9")
+    class Cafe {
+      @GET("/:id")
+      find({ params }: { params: Record<string, string> }): unknown {
+        return params;
+      }
+    }
+    const app = createApp(createModule([Cafe]), { prefix: "/gr\u00f6\u00dfe" });
+    const answer = await app.handler(
+      new Request("http://localhost/gr\u00f6\u00dfe/caf\u00e9/7"),
+    );
+    expect(await answer.json()).toEqual({ id: "7" });
+    const path = "/gr\u00f6\u00dfe/caf\u00e9/:id";
+    expect(app.routes()).toEqual([{ method: "GET", path }]);
+    expect(app.describe().routes[0].path).toBe(path);
   });
 
   it("gives undefined for an optional dependency nothing provides", () => {
@@ -1051,7 +1097,7 @@ describe("the v5 data API", () => {
   );
 });
 
-describe("a controller listed beside modules", () => {
+describe("the list of modules", () => {
   @controller("/health")
   class HealthController {
     @GET("/")
@@ -1063,41 +1109,10 @@ describe("a controller listed beside modules", () => {
     name: "VersionController",
     routes: (route) => ({ get: route.GET("/", {}, () => "v5") }),
   });
-  const outline = (app: ReturnType<typeof createApp>) =>
-    app
-      .describe()
-      .modules.map(({ name, controllers, imports }) => [
-        name,
-        controllers,
-        imports,
-      ]);
+  const Health = createModule([HealthController], { name: "Health" });
 
-  it("is served, a class or a record, in the module createApp", async () => {
-    const app = createApp([AppModule, HealthController, Version], {
-      prefix: "/api",
-    });
-    expect(await (await call(app, "/api/health")).text()).toBe("up");
-    expect(await (await call(app, "/api/version")).text()).toBe("v5");
-    expect((await call(app, "/api/users/1")).status).toBe(200);
-    expect(outline(app)).toEqual([
-      ["AppModule", ["UserController"], []],
-      ["createApp", ["HealthController", "VersionController"], ["AppModule"]],
-    ]);
-  });
-
-  it("needs no list when it is alone", async () => {
-    for (const [root, path, name] of [
-      [HealthController, "/health", "HealthController"],
-      [Version, "/version", "VersionController"],
-    ] as const) {
-      const app = createApp(root);
-      expect((await call(app, path)).status).toBe(200);
-      expect(outline(app)).toEqual([["createApp", [name], []]]);
-    }
-  });
-
-  it("keeps the order of the list, for routes and providers", () => {
-    const app = createApp([HealthController, AppModule, Version]);
+  it("keeps its order, for routes and providers", () => {
+    const app = createApp([Health, AppModule, createModule([Version])]);
     const { routes, providers } = app.describe();
     expect(routes.map((route) => route.path)).toEqual([
       "/health",
@@ -1113,35 +1128,45 @@ describe("a controller listed beside modules", () => {
     ]);
   });
 
-  it("answers before a module listed after it, where both match", async () => {
-    const Me = defineController("/users", {
-      name: "MeController",
-      routes: (route) => ({ me: route.GET("/me", {}, () => "me") }),
-    });
+  it("lets the first of two routes that match answer", async () => {
+    const Me = createModule([
+      defineController("/users", {
+        name: "MeController",
+        routes: (route) => ({ me: route.GET("/me", {}, () => "me") }),
+      }),
+    ]);
     const first = createApp([Me, AppModule]);
     expect(await (await call(first, "/users/me")).text()).toBe("me");
     const last = createApp([AppModule, Me]);
     expect(await (await call(last, "/users/me")).text()).not.toBe("me");
   });
 
-  it("is served once when a module or the list has it too", () => {
-    const Health = createModule([HealthController], { name: "Health" });
+  it("serves a controller once, however often it is listed", () => {
+    const Again = createModule([HealthController], { name: "Again" });
     for (const list of [
-      [Health, HealthController],
-      [HealthController, Health],
-      [HealthController, HealthController],
+      [Health, Health],
+      [Health, Again],
     ]) {
       expect(createApp(list).describe().routes).toHaveLength(1);
     }
   });
 
-  it("changes nothing for one module, listed or not", () => {
+  it("is the module createApp, which one module alone does not need", () => {
+    const outline = (app: ReturnType<typeof createApp>) =>
+      app
+        .describe()
+        .modules.map(({ name, controllers, imports }) => [
+          name,
+          controllers,
+          imports,
+        ]);
     expect(outline(createApp(AppModule))).toEqual([
       ["AppModule", ["UserController"], []],
     ]);
-    expect(outline(createApp([AppModule]))).toEqual([
+    expect(outline(createApp([AppModule, Health]))).toEqual([
       ["AppModule", ["UserController"], []],
-      ["createApp", [], ["AppModule"]],
+      ["Health", ["HealthController"], []],
+      ["createApp", [], ["AppModule", "Health"]],
     ]);
   });
 
@@ -1151,8 +1176,10 @@ describe("a controller listed beside modules", () => {
     handle(): void {}
   }
   it.each<[string, unknown, string]>([
+    ["a controller", HealthController, "HealthController"],
+    ["a controller from defineController", Version, "VersionController"],
     ["a provider", AuditLog, "AuditLog"],
-    ["a class without @controller", Bare, "Bare"],
+    ["a class without a decorator", Bare, "Bare"],
     ["an event handler", BareHandler, "BareHandler"],
     ["a value", { provide: API_KEY, useValue: "SECRET-KEY" }, "API_KEY"],
     ["a listener", on(Bare, {}, () => undefined), "on(Bare)"],
@@ -1160,7 +1187,10 @@ describe("a controller listed beside modules", () => {
     ["null", null, "null"],
     ["a list in the list", [AppModule], "(anonymous)"],
   ])("refuses %s, and says where it belongs", (_what, entry, name) => {
-    for (const root of [[AppModule, entry], [entry]]) {
+    const roots = [[AppModule, entry], [entry]];
+    // Alone, a list is only a list.
+    if (!Array.isArray(entry)) roots.push(entry as never);
+    for (const root of roots) {
       let error: unknown;
       try {
         createApp(root as never);
@@ -1170,12 +1200,10 @@ describe("a controller listed beside modules", () => {
       expect(error).toBeInstanceOf(FrameworkError);
       expect(error).toMatchObject({
         code: "EXP4006",
-        details: {
-          fix: "Mark it with @controller(), or list it in a createModule([...]).",
-        },
+        details: { fix: "List it in a createModule([...])." },
       });
       expect((error as Error).message).toContain(
-        `createApp() lists controllers and modules, not ${name}.`,
+        `createApp() lists modules, not ${name}.`,
       );
       expect((error as Error).message).not.toContain("SECRET-KEY");
     }
@@ -1518,7 +1546,7 @@ describe("what v4's parameter decorators read, from the handler's one object", (
         })),
       }),
     });
-    const response = await call(createApp(route), "/h", {
+    const response = await call(createApp(createModule([route])), "/h", {
       headers: { "X-Agent": "a" },
     });
     expect(await response.json()).toEqual({
@@ -1564,7 +1592,9 @@ describe("what v4's parameter decorators read, from the handler's one object", (
             ),
           }),
         });
-        expect(await (await call(createApp(route), "/h")).text()).toBe("done");
+        expect(
+          await (await call(createApp(createModule([route])), "/h")).text(),
+        ).toBe("done");
         expect(seen).toEqual([made, made]);
       }
     },

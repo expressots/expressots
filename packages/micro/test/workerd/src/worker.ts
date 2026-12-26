@@ -2,6 +2,9 @@ import { micro } from "@expressots/micro";
 import { cloudflareBindings, servicesOf } from "@expressots/micro/cloudflare";
 import type { Env, QueueJob } from "./env";
 
+// For test/sign-in.spec.ts alone.
+export { SignInApp, SignInProvider } from "./sign-in";
+
 // The Worker of the adapter's acceptance suite
 // (packages/adapter-express/test/cloudflare-bindings-worker), route for route,
 // on @expressots/micro. test/bindings.spec.ts is that suite, unchanged.

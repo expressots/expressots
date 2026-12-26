@@ -107,6 +107,108 @@ describe("micro routing", () => {
   });
 });
 
+describe("micro paths with characters a URL encodes", () => {
+  const status = async (app: MicroApp, path: string) => (await call(app, path)).status;
+
+  it("matches a route written in plain letters, or encoded in either case", async () => {
+    for (const path of ["/café", "/caf%C3%A9", "/caf%c3%a9"]) {
+      const app = micro().get(path, () => "ok");
+      for (const sent of ["/café", "/caf%C3%A9", "/caf%c3%a9", "/CAF%C3%A9/"])
+        expect([path, sent, await status(app, sent)]).toEqual([path, sent, 200]);
+      expect(await status(app, "/cafe")).toBe(404);
+    }
+    const app = micro()
+      .get("/a b", () => "ok")
+      .get("/{x}", () => "ok")
+      .get("/日本/🎉", () => "ok");
+    for (const sent of ["/a%20b", "/{x}", "/%7bx%7D", "/日本/🎉"])
+      expect([sent, await status(app, sent)]).toEqual([sent, 200]);
+  });
+
+  it("takes parameters and a wildcard beside such letters", async () => {
+    const app = micro()
+      .get("/menü/:id", (request, ctx) => ctx.params)
+      .get("/von:fromé:to", (request, ctx) => ctx.params)
+      .get("/größe/*rest", (request, ctx) => ctx.params);
+    expect(await (await call(app, "/menü/crème")).json()).toEqual({ id: "crème" });
+    expect(await (await call(app, "/von1é2")).json()).toEqual({ from: "1", to: "2" });
+    expect(await (await call(app, "/größe/a/ü")).json()).toEqual({ rest: "a/ü" });
+  });
+
+  it.each(["/menü", "/men%C3%BC", "/men%c3%bc", "menü/"])(
+    "runs middleware mounted at %s, whichever route answers",
+    async (mount) => {
+      const seen: Array<string> = [];
+      const app = micro()
+        .use(mount, (request, ctx, next) => {
+          seen.push(ctx.url.pathname);
+          return next();
+        })
+        .get("/:page/x", () => "page")
+        .get("/*rest", () => "rest");
+      for (const path of ["/men%C3%BC", "/men%c3%bc/x", "/MEN%C3%BC/y/z"]) await call(app, path);
+      expect(seen).toEqual(["/men%C3%BC", "/men%c3%bc/x", "/MEN%C3%BC/y/z"]);
+      await call(app, "/men%C3%BCs");
+      await call(app, "/menu/x");
+      expect(seen).toHaveLength(3);
+    },
+  );
+
+  it("takes them in the global prefix, and lists every path as it was written", async () => {
+    const app = micro({ globalPrefix: "/größe" })
+      .get("/a b", () => "ok")
+      .post("/caf%C3%A9", () => "ok")
+      .get("/café", () => "ok");
+    expect(await status(app, "/gr%C3%B6%C3%9Fe/a%20b")).toBe(200);
+    expect(app.routes()).toEqual([
+      { method: "GET", path: "/größe/a b" },
+      { method: "POST", path: "/größe/caf%C3%A9" },
+      { method: "GET", path: "/größe/café" },
+    ]);
+    const options = await call(app, "/größe/café", { method: "OPTIONS" });
+    expect(options.headers.get("allow")).toBe("POST,GET,HEAD");
+  });
+
+  it("suggests such a route, as it was written", async () => {
+    const app = micro({ environment: "development" }).post("/café", () => "ok");
+    const suggested = async (path: string) =>
+      (await (await call(app, path)).json()).suggestions[0] as object;
+    expect(await suggested("/café")).toEqual({
+      method: "POST",
+      path: "/café",
+      similarity: 100,
+      reason: "Route exists but method is POST (you used GET)",
+    });
+    expect(await suggested("/cafés")).toMatchObject({
+      path: "/café",
+      reason: "Very similar route",
+    });
+  });
+
+  it("decodes nothing of a request: an encoded plain letter is another path", async () => {
+    let ran = 0;
+    const app = micro()
+      .use("/admin", (request, ctx, next) => (ran++, next()))
+      .get("/admin", () => "admin")
+      .get("/:page", (request, ctx) => ctx.params);
+    expect(await (await call(app, "/%61dmin")).json()).toEqual({ page: "admin" });
+    expect(ran).toBe(0);
+    expect(await (await call(app, "/admin")).text()).toBe("admin");
+    expect(ran).toBe(1);
+  });
+
+  it("takes a % as it stands, and é as one character or two as two paths", async () => {
+    const app = micro()
+      .get("/100%", () => "ok")
+      .get("/caf\u00e9", () => "one")
+      .get("/cafe\u0301", () => "two");
+    expect(await status(app, "/100%")).toBe(200);
+    expect(await status(app, "/100%25")).toBe(404);
+    expect(await (await call(app, "/caf%C3%A9")).text()).toBe("one");
+    expect(await (await call(app, "/cafe%CC%81")).text()).toBe("two");
+  });
+});
+
 describe("micro routing among many routes", () => {
   it("answers the first route that matches, in the order they were added", async () => {
     const app = micro()
@@ -428,6 +530,53 @@ describe("micro requests", () => {
       `maxBodySize is ${limit}.\n  Requested by: createApp() or micro()\n` +
         "  Fix: Use a whole number of bytes, or 0 for no limit.\n  Code: EXP4006",
     );
+  });
+
+  describe("with a streamed body over the limit", () => {
+    // Not through call(): this is the fetch handler's own reading of a body.
+    const send = (app: MicroApp, cancel: () => Promise<void> | void) => {
+      let left = 40;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (left-- > 0) controller.enqueue(new Uint8Array(65536));
+          else controller.close();
+        },
+        cancel,
+      });
+      return app.handler(
+        new Request("https://example.test/", {
+          method: "POST",
+          body,
+          duplex: "half",
+        } as RequestInit),
+      );
+    };
+
+    it("answers 413 while a middleware holds a clone nobody reads", async () => {
+      const clones: Array<Request> = [];
+      const app = micro({ maxBodySize: 100000 })
+        .use((request, ctx, next) => (clones.push(request.clone()), next()))
+        .post("/", (request, ctx) => ctx.body());
+      let cancelled = 0;
+      expect((await send(app, () => void cancelled++)).status).toBe(413);
+      // The clone still has the whole body for whoever holds it.
+      expect(cancelled).toBe(0);
+      expect((await clones[0].arrayBuffer()).byteLength).toBe(40 * 65536);
+    });
+
+    it("cancels the body, and answers 413 also when that fails or never ends", async () => {
+      const app = micro({ maxBodySize: 100000 }).post("/", (request, ctx) => ctx.body());
+      let cancelled = 0;
+      for (const end of [
+        () => undefined,
+        () => Promise.reject(new Error("no")),
+        () => new Promise<void>(() => undefined),
+      ])
+        expect((await send(app, () => (cancelled++, end()))).status).toBe(413);
+      expect(cancelled).toBe(3);
+      // A rejection nobody handled would fail the run by now.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
   });
 
   it("reads any size with a maxBodySize of 0", async () => {

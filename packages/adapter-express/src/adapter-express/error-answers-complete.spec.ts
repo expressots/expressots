@@ -61,6 +61,14 @@ let asked: Array<unknown> = [];
 let handle: Handle | undefined;
 
 const later = (ms = 5) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/**
+ * When a client here gives up. It decides nothing on the way: an answer that
+ * ends is reported at its end, however slow the machine. It is below the
+ * minute after which the framework ends a quiet answer, so one that is ended
+ * only then is "left open", and below Jest's limit, so the test can say it.
+ */
+const GIVE_UP = 20_000;
+jest.setTimeout(GIVE_UP + 10_000);
 const LONG = "x".repeat(8 * 1024 * 1024);
 /** Pieces that take a while to send, one after another. */
 async function* slowly(): AsyncGenerator<string> {
@@ -364,7 +372,10 @@ async function start(errors?: ErrorOptions): Promise<string> {
 }
 
 async function send(baseUrl: string, path: string, init?: RequestInit) {
-  const answer = await fetch(`${baseUrl}${path}`, { signal: AbortSignal.timeout(3000), ...init });
+  const answer = await fetch(`${baseUrl}${path}`, {
+    signal: AbortSignal.timeout(GIVE_UP),
+    ...init,
+  });
   const text = await answer.text();
   let parsed: Record<string, unknown> = {};
   try {
@@ -377,11 +388,7 @@ async function send(baseUrl: string, path: string, init?: RequestInit) {
 }
 
 /** How the answer to a request came to its end. */
-function endOf(
-  baseUrl: string,
-  path: string,
-  within = 1500,
-): Promise<{ end: string; text: string }> {
+function endOf(baseUrl: string, path: string): Promise<{ end: string; text: string }> {
   return new Promise((resolve) => {
     let text = "";
     const request = get(`${baseUrl}${path}`, { agent: false }, (res) => {
@@ -389,7 +396,7 @@ function endOf(
       res.on("end", () => done("complete"));
       res.on("error", () => done("cut off"));
     });
-    const timer = setTimeout(() => done("left open"), within);
+    const timer = setTimeout(() => done("left open"), GIVE_UP);
     request.on("error", () => done("no answer"));
     function done(end: string): void {
       clearTimeout(timer);
@@ -572,7 +579,7 @@ describe.each(withFilters)("an answer on its way, with %s", (_name, errors) => {
 
   it("is ended a little later when a middleware ends it, and it was half", async () => {
     const baseUrl = await start(errors);
-    expect((await endOf(baseUrl, "/answers/half-later-end", 4000)).end).toBe("cut off");
+    expect((await endOf(baseUrl, "/answers/half-later-end")).end).toBe("cut off");
   });
 
   it("is ended when the handler that outlived its interceptor fails", async () => {
@@ -798,7 +805,7 @@ class NewController { @GET("/") list() { return { half: "v5" }; } }
       res.on("data", (piece) => (text += piece));
       res.on("end", () => done("complete"));
       res.on("error", () => done("cut off"));
-      const timer = setTimeout(() => done("left open"), 1500);
+      const timer = setTimeout(() => done("left open"), 10000); // One of them, within the 60 s of runApplication().
       function done(end) { clearTimeout(timer); resolve({ end, status: res.statusCode, text }); request.destroy(); }
     });
   });

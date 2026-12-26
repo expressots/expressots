@@ -11,8 +11,11 @@ import type { WSMessageType } from "./types/index.js";
 /** The fields of a message, unread: a client may send anything. */
 export type MessageFields = Record<string, unknown>;
 
-/** A message the agent cannot read. Its text is sent to the client. */
-export class UnreadableMessage extends Error {}
+/** What a client asks for and does not get. Its text is sent to the client. */
+export class RefusedMessage extends Error {}
+
+/** A message the agent cannot read. */
+export class UnreadableMessage extends RefusedMessage {}
 
 /**
  * Register the handler of a client's message. What it throws, or its
@@ -62,7 +65,7 @@ export async function guarded(
     await work();
   } catch (error) {
     try {
-      if (error instanceof UnreadableMessage) {
+      if (error instanceof RefusedMessage) {
         onFailure?.(error.message);
         return;
       }

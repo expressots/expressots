@@ -287,56 +287,62 @@ export const DataKept = defineController("/data-kept", {
   }),
 });
 
-// createApp() lists modules and controllers. TypeScript cannot see
-// @controller on a class, so a class whose constructor takes nothing compiles
-// with or without it: createApp() refuses that one when it starts.
-class TakesArguments {
-  constructor(readonly name: string) {}
-}
+// createApp() lists modules. What a module lists belongs in createModule().
 const NAME = token<string>("NAME");
 export const lists = (): Array<unknown> => [
-  createApp([createModule([Checked]), Checked, Data]),
+  createApp(createModule([Checked, Data])),
+  createApp([createModule([Checked]), createModule([Data])]),
+  // @ts-expect-error a controller
+  createApp([createModule([Data]), Checked]),
+  // @ts-expect-error a controller alone
   createApp(Checked),
-  // @ts-expect-error a class whose constructor takes arguments
-  createApp([TakesArguments]),
-  // @ts-expect-error a provider's object form belongs in createModule()
+  // @ts-expect-error a controller from defineController
+  createApp([Data]),
+  // @ts-expect-error that one alone
+  createApp(Data),
+  // @ts-expect-error a provider's object form
   createApp([{ provide: NAME, useValue: "x" }]),
-  // @ts-expect-error so does a listener
+  // @ts-expect-error a listener
   createApp([on(Date, {}, () => undefined)]),
   // @ts-expect-error a list in the list
-  createApp([[Data]]),
+  createApp([[createModule([Data])]]),
   // @ts-expect-error a name
   createApp(["Checked"]),
   // @ts-expect-error what an import may not have
   createApp([undefined]),
 ];
 
-// `authenticate`: the function's parameters need no types, and its result is
-// checked as a class's is.
-const ACCOUNTS = new Map([["key", { name: "Ada", roles: ["admin"] }]]);
+// `authenticate` takes a class, and checks what its authenticate() gives.
 export const authenticated = (none: ModuleRecord): Array<unknown> => [
-  createApp([none], {
-    authenticate: (request, env) => {
-      const account = ACCOUNTS.get(request.headers.get("x-api-key") ?? "");
-      // @ts-expect-error `env` is unknown until it is checked
-      void env.KEY;
-      return account && { details: account, roles: account.roles };
-    },
-  }),
-  createApp([none], { authenticate: async () => undefined }),
   createApp([none], {
     authenticate: class {
       authenticate(): undefined {}
     },
   }),
-  // @ts-expect-error a caller has `details`
-  createApp([none], { authenticate: () => ({ name: "Ada" }) }),
-  // @ts-expect-error `true` says nothing about who is calling
-  createApp([none], { authenticate: () => true }),
+  // @ts-expect-error an arrow function
+  createApp([none], { authenticate: () => undefined }),
+  // @ts-expect-error an async function
+  createApp([none], { authenticate: async () => undefined }),
+  createApp([none], {
+    // @ts-expect-error a function that takes the request and gives a caller
+    authenticate: function (request: Request) {
+      return { details: request.url };
+    },
+  }),
+  createApp([none], {
+    // @ts-expect-error a caller has `details`
+    authenticate: class {
+      authenticate = () => ({ name: "Ada" });
+    },
+  }),
+  createApp([none], {
+    // @ts-expect-error `true` says nothing about who is calling
+    authenticate: class {
+      authenticate = () => true;
+    },
+  }),
   // @ts-expect-error the class has no authenticate()
   createApp([none], { authenticate: class {} }),
-  // @ts-expect-error a function has no place for another scheme
-  createApp([none], { authenticate: () => undefined, scheme: "ApiKey" }),
 ];
 
 describe("handler types", () => {

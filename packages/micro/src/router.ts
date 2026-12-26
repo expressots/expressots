@@ -11,7 +11,7 @@ import { HttpError } from "./problem.js";
 
 /** A route's path, compiled. */
 export interface CompiledPath {
-  /** The path as written, with the global prefix. */
+  /** The path as the developer wrote it, with the global prefix. */
   path: string;
   regex: RegExp;
   /** Parameter names, in the order of the regular expression's groups. */
@@ -28,6 +28,18 @@ const NAME = /^[A-Za-z_$][\w$]*$/;
  */
 export function joinPath(prefix: string, path: string): string {
   return `/${prefix}/${path}`.replace(/\/+/g, "/").replace(/(?!^)\/$/, "");
+}
+
+/**
+ * A path as a URL holds it: what the `URL` parser encodes on every runtime is
+ * encoded. A `%` stays, so a path that is encoded already comes back the same.
+ * Nothing is normalized: `é` as one character or as two are two addresses.
+ *
+ * Done when a path is registered, so a request is compared as it arrived.
+ * @internal
+ */
+export function encodePath(path: string): string {
+  return path.replace(/[^!-~]+|["<>`{}]/g, encodeURI);
 }
 
 /**
@@ -61,7 +73,7 @@ export function compilePath(path: string): CompiledPath {
     const parts = segment
       .split(PARAM)
       .map((part, at) =>
-        at % 2 ? (keys.push(part), part) : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        at % 2 ? (keys.push(part), part) : encodePath(part).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
       );
     if (parts.at(-1)!.includes(":")) {
       throw new Error(
@@ -108,11 +120,6 @@ export function matchPath(
     }
   });
   return params;
-}
-
-/** Whether a pathname is a mount path or below it, as Express's `app.use(path)` decides. */
-export function underMount(mount: string, pathname: string): boolean {
-  return mount === "/" || `${pathname.toLowerCase()}/`.startsWith(`${mount.toLowerCase()}/`);
 }
 
 /** A route offered in a 404's `suggestions`. */
@@ -162,12 +169,13 @@ export function suggestRoutes(
   // Too different to be close, but below the path that was asked for: these come last.
   const below: Array<RouteSuggestion> = [];
   for (const { method: own, path } of routes) {
-    const candidate = normalize(path);
+    const encoded = encodePath(path);
+    const candidate = normalize(encoded);
     // Never a division by 0: a normalized path has at least its "/".
     const similarity =
       1 - distance(requested, candidate) / Math.max(requested.length, candidate.length);
     const close = similarity >= 0.3;
-    if (close || path.startsWith(prefix)) {
+    if (close || encoded.startsWith(prefix)) {
       (close ? found : below).push({
         method: own,
         path,
@@ -179,7 +187,7 @@ export function suggestRoutes(
               ? "Very similar route"
               : similarity >= 0.6
                 ? "Similar route"
-                : !close || path.startsWith(pathname)
+                : !close || encoded.startsWith(pathname)
                   ? "Route starts with this path"
                   : "Possible match",
       });
@@ -218,9 +226,8 @@ const indexNode = (parent: IndexNode | undefined): IndexNode => ({
  *
  * - `addRoute()` puts a route under the literal segments its path starts
  *   with, lowercased: a request can match the path only when its own first
- *   segments are these. They stop at a parameter, a wildcard, or a segment
- *   with characters other than printable ASCII, whose case-insensitive match
- *   a lowercase compare might not mirror.
+ *   segments are these. They stop at a parameter or a wildcard. Encoded, both
+ *   are ASCII, where lowercase compares as the regular expression does.
  *   A route or middleware added after requests came in changes every list, so
  *   each addition clears them.
  * - `candidates()` gives the stack positions to try for a request, in stack
@@ -235,9 +242,8 @@ export class RouteIndex {
 
   addRoute(at: number, method: string, path: string): void {
     let node = this.root;
-    for (const part of path.split("/").filter(Boolean)) {
-      if (/^\*|:|[^\x20-\x7e]/.test(part)) break;
-      const segment = part.toLowerCase();
+    for (const segment of encodePath(path).toLowerCase().split("/").filter(Boolean)) {
+      if (/^\*|:/.test(segment)) break;
       const child = node.children.get(segment) ?? indexNode(node);
       node.children.set(segment, child);
       this.nodes.add(child);

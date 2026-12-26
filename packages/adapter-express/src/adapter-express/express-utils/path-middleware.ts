@@ -4,11 +4,13 @@
 import {
   startupWarning,
   FrameworkError,
+  middlewareNameOf,
   type ExpressoMiddleware,
   type FrameworkErrorDetails,
 } from "@expressots/core";
 import express from "express";
 import type { MiddlewareConfig } from "../application-express.types.js";
+import { withUnreadBodyHeaders } from "./unread-body-headers.js";
 
 /** On a handler whose number of parameters does not say that it answers. */
 const ANSWERS = Symbol("expressots.answers");
@@ -157,7 +159,7 @@ export function mountPath(
       continue;
     }
     try {
-      app.use(at.length === 1 ? at[0] : at, handler);
+      app.use(at.length === 1 ? at[0] : at, ...withUnreadBodyHeaders(handler));
     } catch (error) {
       throw new FrameworkError(
         `Express cannot read the path "${path}" of this.Middleware.add().`,
@@ -177,7 +179,9 @@ export function mountPath(
 /** `this.Middleware.add({ … })` as the application wrote it, for a message. */
 function added(path: string, middlewares: ReadonlyArray<unknown>): string {
   const names = middlewares.map((one) =>
-    typeof one === "function" ? one.name || "a function" : (one?.constructor?.name ?? "unknown"),
+    typeof one === "function"
+      ? middlewareNameOf(one) || "a function"
+      : (one?.constructor?.name ?? "unknown"),
   );
   return `this.Middleware.add({ path: "${path}", middlewares: [${names.join(", ")}] })`;
 }
