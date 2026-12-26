@@ -21,7 +21,6 @@ function sendValidationProblem(
   req: Request,
   res: Response,
   errors: FieldErrors,
-  oldMembers: Record<string, unknown>,
 ): void {
   // An error about the whole body, such as a list, names no property.
   const named = errors.map((error) => ({
@@ -41,14 +40,7 @@ function sendValidationProblem(
     errorCode: "EXP3003",
     errors: fields,
   };
-  sendRefusal(
-    req,
-    res,
-    StatusCode.BadRequest,
-    detail ?? "",
-    members,
-    oldMembers,
-  );
+  sendRefusal(req, res, StatusCode.BadRequest, detail ?? "", members);
 }
 
 /** What a DTO is refused with whose rules nothing can apply. */
@@ -109,6 +101,11 @@ export function ValidateDTO<T extends object>(
       );
 
       if (errors.length > 0) {
+        if (wantsProblemJson(req)) {
+          sendValidationProblem(req, res, errors);
+          return;
+        }
+
         type DTOError = { property: string; messages: Array<string> };
         const DTO = errors.reduce(
           (
@@ -132,11 +129,6 @@ export function ValidateDTO<T extends object>(
         );
 
         const errorMessage = "Bad Request";
-        if (wantsProblemJson(req)) {
-          sendValidationProblem(req, res, errors, { errorMessage, DTO });
-          return;
-        }
-
         ensureJsonType(res, "application/json");
         res.status(StatusCode.BadRequest).json({
           errorCode: StatusCode.BadRequest,

@@ -125,6 +125,39 @@ describe("problemFromError", () => {
       });
     });
 
+    it("sends the members of an error marked expose", () => {
+      const error = Object.assign(httpError(409, "Taken"), {
+        errorCode: "TAKEN",
+        details: { field: "email" },
+        validationErrors: [{ property: "email", messages: ["already used"] }],
+      });
+      expect(problemFromError(error)).toMatchObject({
+        detail: "Taken",
+        errorCode: "TAKEN",
+        details: { field: "email" },
+        validationErrors: [{ property: "email", messages: ["already used"] }],
+      });
+    });
+
+    it("keeps the status of an error that carries only a status, and withholds the rest", () => {
+      const error = Object.assign(new Error("GET http://billing.internal"), {
+        status: 404,
+        errorCode: "BILLING",
+        details: { host: "billing.internal" },
+        validationErrors: [{ property: "id", messages: ["billing"] }],
+      });
+      expect(problemFromError(error)).toEqual({
+        type: `${TYPES}internal-server-error`,
+        title: "Not Found",
+        status: 404,
+        detail: "An unexpected error occurred.",
+        errorCode: "EXP2002",
+      });
+      expect(problemFromError(error, { exposeUnexpected: true }).detail).toBe(
+        "GET http://billing.internal",
+      );
+    });
+
     it("withholds a message the middleware does not expose", () => {
       const problem = problemFromError(
         httpError(401, "token signature mismatch", false),
@@ -165,7 +198,7 @@ describe("problemFromError", () => {
 
     it("treats a 5xx from middleware as unexpected", () => {
       const problem = problemFromError(
-        httpError(502, "upstream at 10.0.0.7 refused"),
+        httpError(502, "upstream at 10.0.0.7 refused", false),
       );
 
       expect(problem.status).toBe(502);

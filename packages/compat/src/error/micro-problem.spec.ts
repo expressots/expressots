@@ -53,6 +53,26 @@ describe("problem documents, compared with @expressots/core", () => {
       }),
     ],
     [
+      "another error with a 4xx status",
+      Object.assign(new Error("secret"), {
+        status: 404,
+        details: { host: "secret" },
+      }),
+    ],
+    [
+      "an exposed error with its members",
+      Object.assign(new Error("Taken"), {
+        status: 409,
+        expose: true,
+        errorCode: "TAKEN",
+        details: { field: "email" },
+      }),
+    ],
+    [
+      "an exposed 503",
+      Object.assign(new Error("Closed"), { status: 503, expose: true }),
+    ],
+    [
       "a withheld 400",
       Object.assign(new Error("secret"), { status: 400, expose: false }),
     ],
@@ -71,22 +91,6 @@ describe("problem documents, compared with @expressots/core", () => {
         coreProblemFromError(error, options),
       );
     }
-  });
-
-  // They differ here on purpose. For core a 4xx status is enough to send an
-  // error's text. micro asks for `HttpError`, `AppError` or `expose: true`:
-  // the error of an HTTP client has a 4xx status too, and its text is not
-  // for the caller.
-  it("keeps the text of another error with a 4xx status, where core sends it", () => {
-    const error = Object.assign(new Error("Unexpected token"), { status: 400 });
-    expect(problemFromError(error)).toEqual({
-      type: "https://doc.expresso-ts.com/docs/errors/internal-server-error",
-      title: "Bad Request",
-      status: 400,
-      detail: "An unexpected error occurred.",
-      errorCode: "EXP2002",
-    });
-    expect(coreProblemFromError(error).detail).toBe("Unexpected token");
   });
 
   // Another difference from core: core sends a thrown string as `detail`

@@ -215,6 +215,28 @@ describe("with problemJson", () => {
     );
   });
 
+  it("in production keeps a 4xx status, withholds the text and logs it", async () => {
+    process.env.NODE_ENV = "production";
+    const { handler } = handlerFor({ problemJson: true });
+    const upstream = Object.assign(new Error("billing.internal said no"), {
+      status: 404,
+    });
+
+    const { status, body } = await answer(handler, upstream, "/orders?page=2");
+
+    expect(status).toBe(404);
+    expect(body).toMatchObject({
+      detail: "An unexpected error occurred.",
+      error: "An unexpected error occurred.",
+    });
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(logged).toHaveBeenCalledWith(
+      "Unhandled error in GET /orders",
+      "error-handler",
+      upstream,
+    );
+  });
+
   it("puts the stack trace in the document only with showStackTrace", async () => {
     const stdout = jest
       .spyOn(process.stdout, "write")

@@ -9,6 +9,7 @@
  */
 
 import type { Application, Request, Response } from "express";
+import { isProductionEnvironment } from "./environment.js";
 import { AppError, type ProblemDetails } from "./app-error.js";
 import {
   errorTypeUri,
@@ -115,6 +116,9 @@ interface ErrorLike {
   statusCode?: unknown;
   expose?: unknown;
   code?: unknown;
+  errorCode?: unknown;
+  details?: unknown;
+  validationErrors?: unknown;
 }
 
 function isErrorStatus(value: unknown): value is number {
@@ -144,17 +148,32 @@ export function statusOfError(error: unknown): number {
   return 500;
 }
 
+/** An `AppError`, also one of a second copy of core, told by its name. */
+function isAppError(error: unknown): error is AppError {
+  if (error instanceof AppError) return true;
+  let like = error as object | null | undefined;
+  while (like && typeof like === "object") {
+    if (like.constructor?.name === "AppError") return true;
+    like = Object.getPrototypeOf(like);
+  }
+  return false;
+}
+
 /**
  * Whether the error was raised on purpose, with a message meant for the
- * client: an `AppError`, or a client error (4xx) from middleware that
- * does not ask for its message to be withheld.
+ * client: an `AppError`, or an error marked `expose: true`, as `http-errors`
+ * and the body parser mark theirs. A 4xx status alone does not say so: the
+ * error of an HTTP client has the status another server answered with, and a
+ * text about that server. It is the rule of `@expressots/micro`.
+ * @internal
  */
-function isMeantForClient(error: unknown, status: number): boolean {
-  if (error instanceof AppError) return true;
+export function isMeantForClient(error: unknown): boolean {
+  if (isAppError(error)) return true;
   const like = (error ?? {}) as ErrorLike;
-  const carriesStatus =
-    isErrorStatus(like.status) || isErrorStatus(like.statusCode);
-  return carriesStatus && status < 500 && like.expose !== false;
+  return (
+    like.expose === true &&
+    (isErrorStatus(like.status) || isErrorStatus(like.statusCode))
+  );
 }
 
 /**
@@ -227,12 +246,29 @@ export function unreadableRequest(error: unknown): string | undefined {
 }
 
 /**
+ * Whether the client is not told an error's text, so that it has to be
+ * logged: in production, unless the error is meant for the client.
+ * @internal
+ */
+export function isWithheld(
+  error: unknown,
+  production: boolean = isProductionEnvironment(),
+): boolean {
+  return (
+    production &&
+    unreadableRequest(error) === undefined &&
+    !isMeantForClient(error)
+  );
+}
+
+/**
  * Build the problem document for an error.
  *
  * - `status` is the error's own (see {@link statusOfError}).
  * - `title` is the status's reason phrase, the same for every occurrence.
- * - `detail` is the error's message when it was meant for the client. For
- *   an unexpected error it is a fixed sentence, unless
+ * - `detail` is the error's message when it was meant for the client: an
+ *   `AppError`, or an error with `expose: true`. For any other error, also
+ *   one that carries a 4xx status, it is a fixed sentence, unless
  *   {@link ProblemOptions.exposeUnexpected} is set. A body or a path that
  *   could not be read has a fixed sentence too, and no stack trace: the
  *   parser's message quotes what was sent.
@@ -261,10 +297,11 @@ export function problemFromError(
   options: ProblemOptions = {},
 ): ProblemDetails {
   const status = statusOfError(error);
-  const meantForClient = isMeantForClient(error, status);
   const unreadable = unreadableRequest(error);
+  const meantForClient = unreadable !== undefined || isMeantForClient(error);
   const message = unreadable ?? messageOf(error);
-  const appError = error instanceof AppError ? error : undefined;
+  const appError = isAppError(error) ? error : undefined;
+  const like = (error ?? {}) as ErrorLike;
 
   const problem: ProblemDetails = {
     type:
@@ -283,16 +320,24 @@ export function problemFromError(
   const instance = appError?.instance ?? options.instance;
   if (instance) problem.instance = instance;
 
-  const ownCode = appError?.errorCode ?? frameworkCodeOf(error);
+  const ownCode =
+    meantForClient && typeof like.errorCode === "string"
+      ? like.errorCode
+      : frameworkCodeOf(error);
   if (ownCode) {
     problem.errorCode = ownCode;
   } else if (!meantForClient) {
     problem.errorCode = "EXP2002";
   }
 
-  if (appError?.details) problem.details = appError.details;
-  if (appError?.validationErrors)
-    problem.validationErrors = appError.validationErrors;
+  if (meantForClient) {
+    if (like.details && typeof like.details === "object") {
+      problem.details = like.details;
+    }
+    if (Array.isArray(like.validationErrors)) {
+      problem.validationErrors = like.validationErrors;
+    }
+  }
 
   if (options.includeStack && !unreadable) {
     const stack = (error as ErrorLike | null)?.stack;
@@ -425,9 +470,6 @@ export function wantsProblemJson(req: Request): boolean {
  * @param status - An error status.
  * @param detail - What the client is told.
  * @param members - Members to add, or to set instead of the status's own.
- * @param oldMembers - What the answer held before it was a problem document,
- *   so a client that reads it keeps working in 4.x. 5.0 drops this parameter,
- *   and with it these members of all refusals.
  * @internal
  */
 export function sendRefusal(
@@ -436,9 +478,8 @@ export function sendRefusal(
   status: number,
   detail: string,
   members?: Partial<ProblemDetails>,
-  oldMembers?: Record<string, unknown>,
 ): void {
   const instance = problemInstance(req.originalUrl || req.url);
   const problem = problemFromError(new AppError(detail, status), { instance });
-  sendProblem(res, { ...problem, ...members, ...oldMembers });
+  sendProblem(res, { ...problem, ...members });
 }

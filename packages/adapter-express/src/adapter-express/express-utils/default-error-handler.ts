@@ -14,6 +14,7 @@ import {
   problemInstance,
   sendProblem,
   setRefusalHeaders,
+  isWithheld,
   statusOfError,
   type Logger,
 } from "@expressots/core";
@@ -94,7 +95,7 @@ export function createDefaultErrorHandler(
       });
       sendProblem(res, problem);
 
-      if (problem.status >= 500) {
+      if (problem.status >= 500 || isWithheld(error, production)) {
         logger.error(`Unhandled error in ${req.method} ${path ?? ""}`, context, error);
       }
     } catch (failure) {

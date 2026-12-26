@@ -1011,7 +1011,7 @@ export function FileUpload(
       return new Promise((resolve, reject) => {
         const answer = (error: string): void => {
           if (!res.headersSent) {
-            if (wantsProblemJson(req)) sendRefusal(req, res, 400, error, {}, { error });
+            if (wantsProblemJson(req)) sendRefusal(req, res, 400, error);
             else {
               // Optional: a unit test may hand in a response of `{ status, json }`.
               res.type?.("json");

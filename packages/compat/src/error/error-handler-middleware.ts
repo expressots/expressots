@@ -1,8 +1,10 @@
 import { NextFunction, Request, Response } from "express";
+import { Logger } from "../provider/logger/logger.provider.js";
 import { AppError } from "./app-error.js";
 import { isProductionEnvironment } from "./environment.js";
 import {
   ensureJsonType,
+  isWithheld,
   problemInstance,
   problemFromError,
   sendProblem,
@@ -68,7 +70,9 @@ export type ProblemReporter = (
  *
  * Outside production the `detail` of an unexpected error is its message.
  * In production it is a fixed sentence: the message of an error nobody
- * planned for can name a table, a file or a secret.
+ * planned for can name a table, a file or a secret. An error with a 4xx
+ * status is unexpected too, unless it is an `AppError` or has
+ * `expose: true`. Its status is kept, and what is withheld is logged.
  *
  * @param error - The value that was thrown.
  * @param req - The Express request object.
@@ -98,6 +102,15 @@ export function problemErrorHandler(
       legacyMembers: true,
     });
     sendProblem(res, problem);
+    // The reporter logs a 5xx. A 4xx sent without its text would leave no
+    // trace of what it was.
+    if (problem.status < 500 && isWithheld(error)) {
+      new Logger().error(
+        `Unhandled error in ${req.method} ${problem.instance ?? ""}`,
+        "error-handler",
+        error,
+      );
+    }
     report?.(error, problem.status, req);
   } catch (failure) {
     next(failure);
