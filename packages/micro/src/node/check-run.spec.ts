@@ -79,7 +79,7 @@ describe("serve() in a check run", () => {
 
   it("still refuses an option it would refuse, before a port opens", async () => {
     const { code, err } = await run(`serve(app, { ...options, shutdown: { timeout: -1 } });`);
-    expect(err).toContain("shutdown.timeout -1");
+    expect(err).toContain("cannot use -1 as shutdown.timeout.");
     expect(code).toBe(1);
   });
 

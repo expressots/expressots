@@ -465,8 +465,8 @@ export async function serve<TEnv = unknown>(
 }
 
 /** Whether a signal is ending this process and `serve()` handles it: then no port is opened any more. */
-function isStopping({ shutdown }: Pick<ServeOptions, "shutdown">): boolean {
-  return shutdown !== false && stoppingOn() !== undefined;
+function isStopping(options: Pick<ServeOptions, "shutdown"> | null): boolean {
+  return options?.shutdown !== false && stoppingOn() !== undefined;
 }
 
 /**
@@ -615,7 +615,8 @@ async function listen<TEnv>(
   );
   const direct = DIRECT.get(handler);
   if (direct) DIRECT.set(served, (request, env) => direct(request, env, context));
-  const server = createServer(toNodeHandler(served, { ...options, fallback }));
+  const { env, lightweight, trustProxy } = options;
+  const server = createServer(toNodeHandler(served, { env, lightweight, fallback, trustProxy }));
   // Before the port opens, and before the start's own handling ends: a signal
   // in between must not find none.
   const release =

@@ -76,7 +76,7 @@ export function cors(options: CorsOptions): Middleware {
       `Name the origins, e.g. origin: ${EXAMPLE}, or "*" for any site, without credentials.`,
     );
   }
-  for (const item of any || typeof origins === "function" ? [] : origins) {
+  for (const [index, item] of any || typeof origins === "function" ? [] : origins.entries()) {
     const meant = originOf(item);
     if (meant !== item) {
       throw optionError(
@@ -86,6 +86,8 @@ export function cors(options: CorsOptions): Middleware {
         meant
           ? `Write "${meant}", as browsers send it.`
           : `Write a scheme and a host, e.g. ${EXAMPLE}. For a pattern, pass a function.`,
+        undefined,
+        Array.isArray(origin) ? index : undefined,
       );
     }
   }

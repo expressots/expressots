@@ -345,7 +345,7 @@ const mistakes: ReadonlyArray<Mistake> = [
     code: "EXP4006",
     mistake: "an origin of cors() that no browser sends",
     make: () => cors({ origin: "https://shop.test/" }),
-    names: ["cors({ origin })", "https://shop.test/"],
+    names: ["cors({ origin })", 'Write "https://shop.test"'],
   },
   {
     code: "EXP4006",

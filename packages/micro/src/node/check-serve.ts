@@ -1,8 +1,8 @@
 import { failure } from "../failure.js";
 
-const OPTIONS = "env, lightweight, fallback, trustProxy, port, hostname, studio, shutdown".split(
-  ", ",
-);
+const HANDLER_OPTIONS = ["env", "lightweight", "fallback", "trustProxy"];
+/** What only `serve()` does: listen, start and stop. */
+const SERVE_OPTIONS = ["port", "hostname", "studio", "shutdown"];
 
 /** Names people know from other servers, and what they are called here. */
 const MEANT: Record<string, string> = {
@@ -24,6 +24,7 @@ function kindOf(app: unknown): string {
  * that could not do what it says.
  */
 export function checkServe(who: string, app: unknown, options: unknown): void {
+  const serves = who === "serve()";
   if (typeof app !== "function" && typeof (app as { handler?: unknown })?.handler !== "function") {
     const kind = kindOf(app);
     throw failure(
@@ -40,17 +41,21 @@ export function checkServe(who: string, app: unknown, options: unknown): void {
       who,
       `was given ${typeof options === "number" ? options : "something else"} in place of its options`,
       "its second argument is an object.",
-      `Write ${who.replace("()", "(app, { port: 3000 })")}.`,
+      `Write ${who.replace("()", `(app, { ${serves ? "port: 3000" : "trustProxy: 1"} })`)}.`,
     );
   }
+  const known = serves ? [...HANDLER_OPTIONS, ...SERVE_OPTIONS] : HANDLER_OPTIONS;
   for (const name of Object.keys(options)) {
-    if (OPTIONS.includes(name)) continue;
-    const meant = Object.hasOwn(MEANT, name) ? `Did you mean ${MEANT[name]}? ` : "";
+    if (known.includes(name)) continue;
+    const meant = Object.hasOwn(MEANT, name) ? MEANT[name] : name;
+    let hint = "";
+    if (!serves && SERVE_OPTIONS.includes(meant)) hint = `Use serve(app, { ${meant} }). `;
+    else if (meant !== name) hint = `Did you mean ${meant}? `;
     throw failure(
       who,
       `has no option "${name}"`,
       "it would do nothing.",
-      `${meant}The options are ${OPTIONS.join(", ")}.`,
+      `${hint}The options are ${known.join(", ")}.`,
     );
   }
   const { port, fallback } = options as { port?: unknown; fallback?: unknown };

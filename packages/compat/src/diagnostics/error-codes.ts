@@ -54,7 +54,7 @@ export const frameworkErrorCodes = {
   EXP1007: {
     title: "Guarded route with no authenticator",
     summary:
-      "A route has guards, which need to know who is calling, and createApp() was given no authenticate. Or what it was given is no class with authenticate(request), such as a plain function.",
+      "A route has guards, which need to know who is calling, and createApp() was given no authenticate. Or what it was given is no class with authenticate(request), such as a plain function or an instance of a class.",
     preview: true,
   },
   EXP1008: {
@@ -64,9 +64,9 @@ export const frameworkErrorCodes = {
     preview: true,
   },
   EXP1009: {
-    title: "Two routes answer the same request",
+    title: "Route that can never answer",
     summary:
-      "Two routes have the same method and path, so only the first would ever run: createApp() stops instead.",
+      "An earlier route takes every request this one could answer: the same path, or one with a parameter or a wildcard, such as /users/:id before /users/me. createApp() stops. List the other one first, or delete one.",
     preview: true,
   },
   EXP1010: {
