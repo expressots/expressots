@@ -11,6 +11,7 @@ import { compileApplication, runApplication } from "../../test/support/run-appli
 import { AppExpress } from "./application-express";
 import { controller, Get, response } from "./express-utils/decorators";
 
+const BIG = 30 * 1024 * 1024;
 const events: Array<string> = [];
 let finish: () => void = () => undefined;
 let arrived: Promise<void>;
@@ -25,6 +26,9 @@ class HomeController {
     hasArrived();
     await new Promise<void>((resolve) => (finish = resolve));
     if (!res.destroyed) res.end("slow");
+  }
+  @Get("/big") big(@response() res: http.ServerResponse): void {
+    res.end(Buffer.alloc(BIG, 97));
   }
   @Get("/stream") stream(@response() res: http.ServerResponse): Promise<void> {
     res.write("one");
@@ -130,6 +134,23 @@ it("has one time limit for the requests and the hooks together", async () => {
   expect(ran).toBe("serverShutdown");
   expect(took).toBeGreaterThan(900);
   expect(took).toBeLessThan(1500);
+});
+
+it("lets a slow client read an answer that has ended", async () => {
+  app = new App();
+  await app.listen(0);
+  const client = net.connect(await app.getPort());
+  let read = 0;
+  const closed = new Promise((resolve) => client.once("close", resolve));
+  client.on("error", () => undefined);
+  client.write("GET /big HTTP/1.1\r\nHost: a\r\n\r\n");
+  await new Promise((resolve) => client.once("readable", resolve));
+  const stopped = app.stop();
+  // Longer than the pause between two looks at the connections.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  client.on("data", (part) => (read += part.length));
+  await Promise.all([closed, stopped]);
+  expect(read).toBeGreaterThan(BIG);
 });
 
 it("does not wait for an upgraded connection", async () => {

@@ -153,6 +153,26 @@ describe("serve() on a signal", () => {
     expect([code, err]).toEqual([0, ""]);
   });
 
+  it("lets a slow client read an answer that has ended", async () => {
+    const size = 30 * 1024 * 1024;
+    const before = `app.get("/big", () => "a".repeat(${size}));`;
+    const app = await run("{}", { before });
+    const client = connect(app.port, "127.0.0.1");
+    client.on("error", () => undefined);
+    const closed = new Promise((resolve) => client.once("close", resolve));
+    client.write("GET /big HTTP/1.1\r\nHost: a\r\n\r\n");
+    await new Promise((resolve) => client.once("readable", resolve));
+    app.signal();
+    await app.printed("finishing the requests");
+    // Longer than the pause between two looks at the connections.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    let read = 0;
+    client.on("data", (part) => (read += part.length));
+    await closed;
+    expect(read).toBeGreaterThan(size);
+    expect((await app.ended).code).toBe(0);
+  });
+
   it("finishes the work a handler gave waitUntil() before stop()", async () => {
     const app = await run();
     await answerOf(app.port, "/later");

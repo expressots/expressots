@@ -49,6 +49,21 @@ const isBusy = (socket: Socket): boolean =>
   !socket.destroyed && (socket as Socket & { parser?: unknown }).parser !== null;
 
 /**
+ * Node also closes a connection whose answer has ended and is still on its way
+ * to a slow client, and `server.close()` does it too. While there is one, no
+ * connection is closed for being idle.
+ */
+function keepUnsent(server: Server, connections: ReadonlySet<Socket>): void {
+  const closeIdle = server.closeIdleConnections;
+  server.closeIdleConnections = (): void => {
+    for (const socket of connections) {
+      if (socket.writableLength > 0 && isBusy(socket)) return;
+    }
+    closeIdle.call(server);
+  };
+}
+
+/**
  * Take no new connection, and let the requests in progress finish.
  *
  * @param connections - Those that are open, kept up to date by the caller.
@@ -61,6 +76,7 @@ export async function finishRequests(
   timeout: number,
 ): Promise<boolean> {
   const until = performance.now() + timeout;
+  keepUnsent(server, connections);
   server.close();
   // Node keeps a connection open for the client's next request.
   server.prependListener("request", (_, res: ServerResponse) => {
