@@ -55,7 +55,10 @@ import { Env, IWebServerPublic, Server, type ListenOptions } from "@expressots/s
 
 import { getModuleControllers, interfaces, schemaToJsonSchema } from "@expressots/core";
 import { ExpressHandler, MiddlewareConfig } from "./application-express.types.js";
-import { createDefaultErrorHandler } from "./express-utils/default-error-handler.js";
+import {
+  createDefaultErrorHandler,
+  createLateErrorHandler,
+} from "./express-utils/default-error-handler.js";
 import { HttpStatusCodeMiddleware } from "./express-utils/http-status-middleware.js";
 import { InversifyExpressServer } from "./express-utils/inversify-express-server.js";
 import { StartCheck, endsUnfinished } from "./express-utils/start-check.js";
@@ -760,6 +763,7 @@ export class AppExpress implements Server.IWebServer {
       const errorHandler =
         this.Middleware.getErrorHandler() ?? createDefaultErrorHandler(this.logger);
       app.use(errorHandler as express.ErrorRequestHandler);
+      app.use(createLateErrorHandler(this.logger));
     });
 
     this.app = expressServer.build();

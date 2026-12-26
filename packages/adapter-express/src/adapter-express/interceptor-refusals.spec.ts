@@ -149,10 +149,12 @@ describe.each([
     },
   );
 
-  it("does not run the handler after a 408", async () => {
+  it("does not run the handler after a 408, and leaves the connection open", async () => {
     const first = await get("/late");
     expect(first.status).toBe(408);
     await later(250);
     expect(steps).toEqual(["guard"]);
+    expect(await get("/late")).toEqual({ status: 408, port: first.port });
+    await later(250);
   });
 });

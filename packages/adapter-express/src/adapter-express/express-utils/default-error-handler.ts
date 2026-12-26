@@ -99,3 +99,21 @@ export function createDefaultErrorHandler(
     }));
   };
 }
+
+/**
+ * Create the handler for an error of a request that is answered already: a
+ * guard that refuses, or a handler that fails, after an interceptor gave up
+ * waiting and answered 408. Express would close the connection, which is there
+ * to end an answer that broke off. This one is complete, and the client may
+ * have sent its next request on the same connection.
+ *
+ * It comes after the application's own error handler.
+ */
+export function createLateErrorHandler(logger: Logger): ErrorRequestHandler {
+  return (error: unknown, req: Request, res: Response, next: NextFunction): void => {
+    if (!res.writableEnded) return next(error);
+    if (statusOfError(error) < 500) return;
+    const path = problemInstance(req.originalUrl || req.url) ?? "";
+    logger.error(`Error in ${req.method} ${path}, already answered`, "adapter-express", error);
+  };
+}
