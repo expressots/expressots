@@ -466,7 +466,9 @@ describe("a 401 that is thrown", () => {
         }),
       }),
     });
-    const answer = await ask(createApp([Login]) as ReturnType<typeof start>);
+    const answer = await ask(
+      createApp(createModule([Login])) as ReturnType<typeof start>,
+    );
     expect(told(answer).slice(0, 3)).toEqual([401, null, null]);
   });
 });

@@ -405,10 +405,13 @@ describe("a handler's promise that has its own then", () => {
   const listener = on(Saved, { name: "log" }, () => undefined);
 
   describe.each<[string, App]>([
-    ["in an application", createApp(orders)],
+    ["in an application", createApp(createModule([orders]))],
     [
       "in one with listeners",
-      createApp([orders, createModule([listener], { name: "Events" })]),
+      createApp([
+        createModule([orders]),
+        createModule([listener], { name: "Events" }),
+      ]),
     ],
   ])("%s", (_name, app) => {
     const check = async (ask: (path: string) => Promise<Response>) => {
@@ -563,8 +566,8 @@ describe.each<[string, typeof own]>([
   ])("over %s, %s", (over, listeners) => {
     const app = createApp(
       listeners === "with listeners"
-        ? [routes, createModule([listener], { name: "Events" })]
-        : routes,
+        ? [createModule([routes]), createModule([listener], { name: "Events" })]
+        : createModule([routes]),
       { authenticate, environment: "production" },
     );
     let ask = overHandler(app);
@@ -630,7 +633,7 @@ describe.each<[string, typeof own]>([
 
   it("is kept by waitUntil()", async () => {
     const logged = jest.spyOn(console, "error").mockImplementation(() => {});
-    const app = createApp(routes, {
+    const app = createApp(createModule([routes]), {
       authenticate,
       middleware: [
         (request, ctx) => {
@@ -807,8 +810,8 @@ describe.each<[string, Changed]>([
   ])("over %s, %s", (over, listeners) => {
     const app = createApp(
       listeners === "with listeners"
-        ? [routes, createModule([listener], { name: "Events" })]
-        : routes,
+        ? [createModule([routes]), createModule([listener], { name: "Events" })]
+        : createModule([routes]),
       { authenticate, environment: "production" },
     );
     let ask = overHandler(app);
