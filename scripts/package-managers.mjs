@@ -4,7 +4,7 @@
  * What a person does after `expressots new`, with each package manager: a new
  * project from templates/, with tarballs of this build instead of the versions
  * on npm, is installed, built and tested. Then it has to hold one copy of
- * @expressots/core. With two, TypeScript refuses the project ("Types have
+ * @expressots/core, and a v4 one one of @expressots/compat. With two, TypeScript refuses the project ("Types have
  * separate declarations of a private property"), and each copy has its own
  * registries.
  *
@@ -21,6 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { failure } from "./release/exec.mjs";
+import { addressesFor } from "./release/steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = path.join(ROOT, "packages/cli/bin/cli.js");
@@ -64,7 +65,7 @@ const start = (program, args, cwd, env) =>
     maxBuffer: 64 * 2 ** 20,
   });
 
-const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 
 /** Pack every public package. Returns its name -> `file:` address. */
 export async function packWorkspace(dest) {
@@ -90,9 +91,10 @@ export async function packWorkspace(dest) {
 }
 
 /** Take @expressots/* from the tarballs, also below other packages. */
-function linkTarballs(dir, manager, version, packed) {
+function linkTarballs(dir, manager, version, tarballs) {
   const file = path.join(dir, "package.json");
   const pkg = readJson(file);
+  const packed = addressesFor(pkg, tarballs);
   for (const section of ["dependencies", "devDependencies"])
     for (const name of Object.keys(pkg[section]))
       if (packed[name]) pkg[section][name] = packed[name];
@@ -120,27 +122,26 @@ function linkTarballs(dir, manager, version, packed) {
   fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
 }
 
-/** Where the copies of a package are that a project installed. */
+/**
+ * Where the copies of a package are that a project installed, whatever name
+ * they have there: a v4 project has @expressots/compat as @expressots/core.
+ */
 export function copiesOf(name, dir) {
-  const [scope, base] = name.split("/");
-  const parent = path.join("node_modules", scope);
+  const parent = path.join("node_modules", "@expressots");
   // Links are not followed, so pnpm's store below node_modules counts once.
   return fs
     .readdirSync(path.join(dir, "node_modules"), {
       recursive: true,
       withFileTypes: true,
     })
-    .filter(
-      (entry) =>
-        entry.isDirectory() &&
-        entry.name === base &&
-        entry.parentPath.endsWith(parent),
-    )
-    .map((entry) => path.join(entry.parentPath, entry.name));
+    .filter((entry) => entry.isDirectory() && entry.parentPath.endsWith(parent))
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .filter((copy) => readJson(path.join(copy, "package.json")).name === name);
 }
 
 /**
- * One starter with one package manager. Returns the copies of core and micro.
+ * One starter with one package manager. Returns the copies of core, compat and
+ * micro.
  * Throws when a step fails; the project stays in `dest`.
  */
 export async function tryStarter(starter, spec, packed, dest) {
@@ -188,7 +189,12 @@ async function main(specs) {
           const copies = Object.entries(
             await tryStarter(starter, spec, packed, dest),
           );
-          const one = copies.every(([, dirs]) => dirs.length === 1);
+          // A v5 application has nothing of v4.
+          const one = copies.every(
+            ([name, dirs]) =>
+              dirs.length ===
+              (name === "compat" && starter === "v5-preview" ? 0 : 1),
+          );
           if (!one) process.exitCode = 1;
           result = `${one ? "ok" : "FAILED"}, copies: ${copies.map(([name, dirs]) => `${dirs.length} of ${name}`).join(", ")}`;
         } catch (error) {
