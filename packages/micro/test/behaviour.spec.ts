@@ -996,24 +996,26 @@ describe("micro errors", () => {
     expect(problem.suggestions[0].reason).toBe("Route exists but method is POST (you used GET)");
   });
 
-  it("takes the environment from NODE_ENV, and treats a Worker without one as production", async () => {
-    const runtime = globalThis as {
-      process?: { env?: Record<string, string | undefined> };
-      navigator?: { userAgent?: string };
+  it("takes the environment from NODE_ENV, and is production without one", async () => {
+    // A Worker has no process, unless it asks for nodejs_compat.
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+      ?.env;
+    const saved = env?.NODE_ENV;
+    const showsRoutes = async (): Promise<boolean> => {
+      const app = micro().get("/users", () => []);
+      return (await (await call(app, "/user")).json()).suggestions !== undefined;
     };
-    const named = runtime.process?.env?.NODE_ENV;
-    const production = named
-      ? named === "production"
-      : Boolean(runtime.process?.env?.AWS_LAMBDA_FUNCTION_NAME) ||
-        runtime.navigator?.userAgent === "Cloudflare-Workers" ||
-        !runtime.process;
-    const problem = await (
-      await call(
-        micro().get("/users", () => []),
-        "/user",
-      )
-    ).json();
-    expect(problem.suggestions === undefined).toBe(production);
+    try {
+      delete env?.NODE_ENV;
+      expect(await showsRoutes()).toBe(false);
+      if (!env) return;
+      env.NODE_ENV = "";
+      expect(await showsRoutes()).toBe(false);
+      env.NODE_ENV = "development";
+      expect(await showsRoutes()).toBe(true);
+    } finally {
+      if (env && saved !== undefined) env.NODE_ENV = saved;
+    }
   });
 
   it("lists no routes in production", async () => {

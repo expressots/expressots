@@ -195,7 +195,7 @@ if (error.status === 404) throw new HttpError(404, "No such order");
 
 In `development` and `test` the message of any error is sent, to help you find the cause. In every other environment, such as `production`, `prod` or `staging`, it is only in the log.
 
-The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node, Bun and Deno, as in the rest of ExpressoTS, and `"production"` on Cloudflare Workers and AWS Lambda, which have no `NODE_ENV`. `micro({ environment })` sets it explicitly. `createApp()` in `@expressots/core/next` follows the same rule, and says why it did not start (503, `EXP4003`) only when `environment` or `NODE_ENV` is `"development"`.
+The environment is `NODE_ENV`. When it is not set, it is `"production"` on every runtime, so set `NODE_ENV=development` to see details. `node --test` and `deno test` do not set it; Jest, Vitest and `bun test` set `test`. `micro({ environment })` decides over `NODE_ENV`. `createApp()` in `@expressots/core` follows the same rule, and says why it did not start (503, `EXP4003`) only when `environment` or `NODE_ENV` is `"development"`.
 
 `app.setErrorHandler((error, request, ctx) => ...)` answers errors your way. When it returns nothing, the problem document is sent.
 
@@ -318,7 +318,7 @@ A `Response` you return is sent as it is, its body as it streams, and `serve()` 
 - When the client leaves, the body is cancelled, so a file it was read from is closed.
 - An answer that cannot be sent becomes a 500 with `Cache-Control: no-store` and nothing of the first one's headers.
 
-**ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, that is where [the environment](#errors) is `"development"`, given or found. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
+**ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, that is where [the environment](#errors) is `"development"`; it does not where `NODE_ENV` is not set. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
 
 ## License
 
