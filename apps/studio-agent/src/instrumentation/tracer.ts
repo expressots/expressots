@@ -187,6 +187,15 @@ function registeredProvider(): TracerProvider {
     : provider;
 }
 
+/** Whether the environment asks OpenTelemetry to export these. */
+function asksFor(what: "METRICS" | "LOGS"): boolean {
+  return [
+    `OTEL_${what}_EXPORTER`,
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    `OTEL_EXPORTER_OTLP_${what}_ENDPOINT`,
+  ].some((name) => process.env[name]?.trim());
+}
+
 /**
  * Wrapper around the OpenTelemetry Node SDK used by the agent.
  *
@@ -243,6 +252,9 @@ export class StudioTracer {
         [ATTR_SERVICE_VERSION]: this.serviceVersion,
       }),
       spanProcessors: [this.spanProcessor],
+      // Left out, the SDK sends both to a collector at localhost:4318.
+      ...(asksFor("METRICS") ? {} : { metricReaders: [] }),
+      ...(asksFor("LOGS") ? {} : { logRecordProcessors: [] }),
       instrumentations: this.instrumentations,
     });
 

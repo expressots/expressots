@@ -85,6 +85,31 @@ describe("Studio for a micro application", () => {
     expect(agent.made).toHaveLength(0);
   });
 
+  it.each<[string, string | undefined, Record<string, string>, boolean]>([
+    ["production given", "production", {}, false],
+    ["another one given", "staging", {}, false],
+    ["production given, development in NODE_ENV", "production", { NODE_ENV: "development" }, false],
+    [
+      "a platform that is production by itself",
+      undefined,
+      { AWS_LAMBDA_FUNCTION_NAME: "f" },
+      false,
+    ],
+    ["production in NODE_ENV", undefined, { NODE_ENV: "production" }, false],
+    ["nothing said", undefined, {}, true],
+    ["development given", "development", {}, true],
+    ["development given, production in NODE_ENV", "development", { NODE_ENV: "production" }, true],
+  ])("goes by the application's environment: %s", async (_, given, variables, starts) => {
+    delete process.env.NODE_ENV;
+    Object.assign(process.env, variables);
+    const agent = fakeAgent();
+    await startStudio(undefined, undefined, agent.load, undefined, given);
+    expect(agent.made).toHaveLength(starts ? 1 : 0);
+    // Who asks for Studio gets it in any of them.
+    await startStudio(undefined, true, agent.load, undefined, given);
+    expect(agent.made).toHaveLength(starts ? 2 : 1);
+  });
+
   it("does nothing when the agent is not installed", async () => {
     process.env.NODE_ENV = "development";
     expect(await startStudio(undefined, undefined, async () => undefined)).toBeUndefined();

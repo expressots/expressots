@@ -30,6 +30,7 @@ import {
 import { environmentOf, log, requestFields } from "../log.js";
 import { adopt, type FetchHandler } from "../micro.js";
 import { bodySource, wholeBody, type BodySource } from "./body.js";
+import { isClientLeft } from "./client-left.js";
 import { isCheckRun, logCheckRun } from "./check-run.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
 import { handOver, isV4, stopperOf, type Fallback, type StopFallback } from "./fallback.js";
@@ -54,6 +55,7 @@ import {
 } from "./shutdown.js";
 import { endQuietly } from "./start-failure.js";
 import { onlyRoutes, startStudio, type StudioOptions, type StudioSession } from "./studio.js";
+import { isClosing, settleBody } from "./unread.js";
 import { clearHead, lengthOf, textResponse, writeResponse } from "./write.js";
 
 export { clientAddress } from "../adapter-hooks.js";
@@ -225,10 +227,12 @@ export function toNodeHandler<TEnv = unknown>(
   const endWith = bodyWriter();
   const answerTo = DIRECT.get(fetch) ?? fetch;
   return (req, res) => {
+    if (isClosing(req)) return;
     let url: URL;
     try {
       url = readUrl(req);
     } catch {
+      settleBody(req, res);
       res.statusCode = 400;
       res.end();
       return;
@@ -240,12 +244,12 @@ export function toNodeHandler<TEnv = unknown>(
     const write = (response: Response): Promise<void> | void => {
       const handover = request[HANDOVER];
       if (handover) {
-        return unlessAnswered(handover, () => writeLight(response, res, head, endWith)).catch(
+        return unlessAnswered(handover, () => writeLight(response, req, res, head, endWith)).catch(
           failed,
         );
       }
       try {
-        return writeLight(response, res, head, endWith)?.catch(failed);
+        return writeLight(response, req, res, head, endWith)?.catch(failed);
       } catch (error) {
         return failed(error);
       }
@@ -269,6 +273,7 @@ export function toNodeHandler<TEnv = unknown>(
 /** Write a response, straight from its parts while it is still a light one. */
 function writeLight(
   response: Response,
+  req: IncomingMessage,
   res: ServerResponse,
   head: boolean,
   endWith: BodyWriter,
@@ -284,6 +289,7 @@ function writeLight(
   else if (status !== 304 && !(head && "content-length" in headers)) {
     headers["content-length"] = "0";
   } else lengthOf(headers["content-length"] as string | undefined);
+  settleBody(req, res);
   res.writeHead(status, headers);
   if (body === null || head) res.end();
   else endWith(res, body, length);
@@ -318,13 +324,16 @@ function fail(
   res: ServerResponse,
   environment: string | undefined,
 ): void {
-  // The path alone, as the application has it: a query holds tokens.
-  const at = requestFields(request.method, new URL(request.url).pathname);
-  log(environment, "error", `Could not answer ${at.method} ${at.path}`, { ...at, error });
+  if (!isClientLeft(error)) {
+    // The path alone, as the application has it: a query holds tokens.
+    const at = requestFields(request.method, new URL(request.url).pathname);
+    log(environment, "error", `Could not answer ${at.method} ${at.path}`, { ...at, error });
+  }
   if (res.headersSent) {
     res.destroy();
   } else {
     clearHead(res);
+    if (res.req) settleBody(res.req, res);
     res.statusCode = 500;
     res.setHeader("cache-control", "no-store");
     res.setHeader("content-length", 0);
@@ -352,6 +361,7 @@ function standardHandler<TEnv>(
     return addressOf(this[NODE_REQUEST]);
   }
   return (req, res) => {
+    if (isClosing(req)) return;
     const aborted = new AbortController();
     res.once("close", () => {
       if (!res.writableFinished) aborted.abort();
@@ -364,6 +374,7 @@ function standardHandler<TEnv>(
       url = readUrl(req);
       request = toRequest(req, url, aborted.signal, source);
     } catch {
+      settleBody(req, res);
       res.statusCode = 400;
       res.end();
       return;
@@ -374,7 +385,7 @@ function standardHandler<TEnv>(
       [CLIENT_ADDRESS]: readAddress,
       [PARSED_URL]: url,
       [READ_BODY]: (): ReturnType<AdapterRequest[typeof READ_BODY]> =>
-        wholeBody(request, source, req, res),
+        wholeBody(request, source, req),
       ...HOOKS,
     });
     let handover: Promise<Response> | undefined;
@@ -583,6 +594,7 @@ async function listen<TEnv>(
         try {
           await adopt(promise);
         } catch (error) {
+          if (isClientLeft(error)) return;
           log(environment, "error", "A waitUntil() promise failed", { error });
         }
       };

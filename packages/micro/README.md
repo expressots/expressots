@@ -201,7 +201,7 @@ The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node
 
 ## Logs
 
-In production, what this package and `createApp()` log is one line of JSON for each entry, so a log collector keeps a stack together: errors whose text was not sent and every 5xx, failed listeners and `waitUntil()` work, a start that failed, and the start and stop of `serve()`. Elsewhere it is text. The environment is the one above.
+In production, what this package and `createApp()` log is one line of JSON for each entry, so a log collector keeps a stack together: errors whose text was not sent and every 5xx, failed listeners and `waitUntil()` work, a start that failed, and the start and stop of `serve()`. Elsewhere it is text. The environment is the one above. A client that leaves before its body is there is no error: nothing is logged, and `requestLog()` shows the request with status 400.
 
 ```json
 {"time":"2026-12-22T10:00:00.000Z","level":"info","severity":"INFO","message":"Listening on http://[::]:3000","address":"::","port":3000,"routes":12,"environment":"production"}
@@ -281,7 +281,7 @@ await serve(app, { trustProxy: 1 }); // one proxy or load balancer in front
 await serve(app, { trustProxy: ["10.0.0.0/8", "2001:db8:1::/48"] }); // or their addresses
 ```
 
-The header is then read from its right end, past your proxies and no further, so what a client puts in it is never used. Give the number only when clients cannot reach the application around the proxies, and give the exact one: with a number too high, a client can choose its address. A setting that would trust everyone (`true`, `"0.0.0.0/0"`) stops the start with `EXP4006`. A request that did not come through that many proxies, or whose entry is no address, has the socket's address. Left out, a request with the header is reported once in the log; `trustProxy: false` says there is no proxy.
+The header is then read from its right end, past your proxies and no further, so what a client puts in it is never used. Give the number only when clients cannot reach the application around the proxies, and give the exact one: with a number too high, a client can choose its address. A setting that would trust everyone (`true`, `"0.0.0.0/0"`) stops the start with `EXP4006`. A request that did not come through that many proxies, or whose entry is no address, has the socket's address. A link-local address in the list goes without its zone (`fe80::1`, not `fe80::1%eth0`), and is trusted on every interface; `clientAddress` keeps the zone. Left out, a request with the header is reported once in the log; `trustProxy: false` says there is no proxy.
 
 `clientAddress` is `undefined` on a Unix socket without `trustProxy`, on a copy of the request (`request.clone()`), and on other runtimes. On Workers read `request.headers.get("cf-connecting-ip")`: Cloudflare sets it there, and only there. It is not read for you, because behind anything else a client can send it.
 
@@ -314,10 +314,11 @@ A `Response` you return is sent as it is, its body as it streams, and `serve()` 
 
 - `return fetch(url)` passes the answer on. Where `fetch()` has unpacked the body, `Content-Encoding` and `Content-Length` are left out, as are the headers of the other connection (`Connection` and what it names, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate` and the like). A copy, which `cors()` and `secureHeaders()` make, is handled the same.
 - A `Content-Length` you set must be the body's. An answer that has more or fewer bytes, or whose length is no number, is a 500 and logged; where part of it was sent already, the connection is closed. The length of a value's JSON or text is always set for you.
+- A request's body need not be read. On Node, up to 256 KiB of it is dropped, and the connection is kept; with more left, also after a 413, the client gets its answer and the connection closes. A stream you began to read is yours after the answer, too: cancel it when you need no more, as with over 256 KiB left it holds up the connection's next request.
 - When the client leaves, the body is cancelled, so a file it was read from is closed.
 - An answer that cannot be sent becomes a 500 with `Cache-Control: no-store` and nothing of the first one's headers.
 
-**ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, as adapter-express does. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
+**ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, that is where [the environment](#errors) is `"development"`, given or found. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
 
 ## License
 
