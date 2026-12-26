@@ -32,8 +32,10 @@ function begins(unpack: (sample: Uint8Array) => unknown, sample: Uint8Array): bo
     unpack(sample);
     return true;
   } catch (error) {
-    // Anything else, such as more output than asked for, came after it had begun.
-    return !/Z_DATA_ERROR|ERROR_FORMAT/.test(String((error as { code?: unknown }).code));
+    const { code, message } = error as { code?: string; message?: string };
+    // Anything else, such as more output than asked for, came after it had
+    // begun. Deno says it for Brotli in the message alone.
+    return !/Z_DATA_ERROR|ERROR_FORMAT/.test(`${code} ${message}`);
   }
 }
 

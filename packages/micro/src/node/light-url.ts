@@ -31,7 +31,7 @@ const LONGEST = 256;
 const PLAIN_HOST = /^(?:\[[\da-f:.]+\]|[^\s/?#\\@:[\]]+)(?::\d*)?$/i;
 
 /** What stands before the path of a target that names its host: scheme and host. */
-const BEFORE_PATH = /^https?:\/\/([^/?#\\]*)/i;
+const BEFORE_PATH = /^https?:\/\/([^/?#]*)/i;
 
 /** An absolute target in origin form, as a request that names its host apart has it. */
 export function originForm(target: string): string {

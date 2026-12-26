@@ -13,7 +13,15 @@ import {
 } from "node:http";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { join } from "node:path";
-import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from "node:zlib";
+import {
+  brotliCompressSync,
+  brotliDecompressSync,
+  deflateRawSync,
+  deflateSync,
+  gzipSync,
+  inflateRawSync,
+  unzipSync,
+} from "node:zlib";
 import { micro, type MicroApp } from "../micro";
 import { cors } from "../middleware";
 import { serve, type Fallback } from "./index";
@@ -41,6 +49,29 @@ const get = (target: string, host: string | undefined, version = "1.1"): string 
 
 const statusOf = (answer: string): number => Number(answer.slice(9, 12));
 const bodyOf = (answer: string): string => answer.slice(answer.indexOf("\r\n\r\n") + 4);
+/** An answer's text, unpacked from the coding it names: no `fetch()` knows all of them. */
+async function read(server: Server): Promise<string> {
+  const { headers, body } = await new Promise<{
+    headers: IncomingMessage["headers"];
+    body: Buffer;
+  }>((resolve, reject) => {
+    httpRequest({ port: portOf(server), host: "127.0.0.1", agent: false }, (res) => {
+      const chunks: Array<Buffer> = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => resolve({ headers: res.headers, body: Buffer.concat(chunks) }));
+      res.on("error", reject);
+    })
+      .on("error", reject)
+      .end();
+  });
+  const coding = headers["content-encoding"];
+  if (coding === undefined) return body.toString();
+  if (coding === "br") return brotliDecompressSync(body).toString();
+  // Raw deflate, which some servers send, has no header to tell it by.
+  const raw = coding === "deflate" && (body[0] & 0x0f) !== 8;
+  return (raw ? inflateRawSync(body) : unzipSync(body)).toString();
+}
+
 /** A header's value in a raw answer. */
 const header = (answer: string, name: string): string | undefined =>
   new RegExp(`^${name}: (.*)\r$`, "im").exec(answer.split("\r\n\r\n")[0] + "\r")?.[1];
@@ -297,8 +328,7 @@ describe.each([
           res.end(packed);
         });
         const server = await serving(micro().get("/", async () => change(await fetch(url))));
-        const answer = await fetch(`http://127.0.0.1:${portOf(server)}/`);
-        expect(await answer.text()).toBe(TEXT);
+        expect(await read(server)).toBe(TEXT);
         const head = await raw(server, get("/", "a.test").replace("GET", "HEAD"));
         expect(statusOf(head)).toBe(200);
         // Either both say how the body is sent, or neither does.
