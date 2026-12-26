@@ -19,13 +19,19 @@ afterEach(() => {
 });
 
 it.each([
-	["application", ["-t", "application"]],
-	["application, another preset", ["-t", "application", "-s", "minimal"]],
-	["application with events", ["-t", "application", "--events"]],
-	["micro", ["-t", "micro"]],
-	["micro on Cloudflare", ["-t", "micro", "--target", "cloudflare"]],
-	["the v5 preview", ["--preview"]],
-	["a directory", ["-t", "micro", "-d", "apps"]],
+	["application", ["--compat"]],
+	[
+		"application, another preset",
+		["--compat", "-t", "application", "-s", "minimal"],
+	],
+	["application with events", ["--compat", "-t", "application", "--events"]],
+	["micro", ["--compat", "-t", "micro"]],
+	[
+		"micro on Cloudflare",
+		["--compat", "-t", "micro", "--target", "cloudflare"],
+	],
+	["v5", []],
+	["a directory", ["--compat", "-t", "micro", "-d", "apps"]],
 ])(
 	"%s: a failed install leaves the project's name",
 	(_what, flags) => {
@@ -48,7 +54,11 @@ it.each([
 		);
 		expect(`${stdout}${stderr}`).toContain("npm install failed");
 		expect(status).not.toBe(0);
-		const root = path.join(cwd, flags.includes("-d") ? "apps" : "", "my-api");
+		const root = path.join(
+			cwd,
+			flags.includes("-d") ? "apps" : "",
+			"my-api",
+		);
 		expect(
 			JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"))
 				.name,

@@ -70,9 +70,9 @@ describe("new: template repo pinning", () => {
 			// eslint-disable-next-line @typescript-eslint/no-var-requires
 			const form = require("../../src/new/form");
 			expect(form.resolveTemplateRef()).toBe("feature/v4.0");
-			expect(form.buildTemplateRepo("micro", form.resolveTemplateRef())).toBe(
-				"expressots/templates/micro#feature/v4.0",
-			);
+			expect(
+				form.buildTemplateRepo("micro", form.resolveTemplateRef()),
+			).toBe("expressots/templates/micro#feature/v4.0");
 		});
 	});
 });

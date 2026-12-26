@@ -39,8 +39,8 @@ const MANAGERS = [
 
 /** The arguments of `expressots new` for each starter. */
 export const STARTERS = {
-  application: ["-t", "application", "-s", "api"],
-  "v5-preview": ["--preview"],
+  application: ["--compat"],
+  "v5-preview": [],
 };
 
 const ENV = {
