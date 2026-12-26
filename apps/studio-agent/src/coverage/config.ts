@@ -14,11 +14,12 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { COVERAGE_SETTINGS_FILE } from '../files/studio-files.js';
 import type { CoverageConfig } from '../types/index.js';
 
 /** Resolve the config file path from the agent's `dbPath` directory. */
 export function coverageConfigPath(dbPath: string): string {
-  return path.join(path.dirname(dbPath) || '.studio', 'coverage.json');
+  return path.join(path.dirname(dbPath) || '.studio', COVERAGE_SETTINGS_FILE);
 }
 
 /** Load + validate `.studio/coverage.json`, or `{}` when absent/invalid. */
