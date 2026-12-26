@@ -9,6 +9,7 @@ import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import { getRunScriptCommand } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
+import { ciSecretOptions } from "../../utils/registry";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 /** The `postgres` service of the end-to-end job. */
@@ -199,7 +200,7 @@ docker:
   before_script:
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
   script:
-    - docker build -t $DOCKER_IMAGE:$CI_COMMIT_SHA -t $DOCKER_IMAGE:latest .
+    - docker build ${ciSecretOptions(packageManager)}-t $DOCKER_IMAGE:$CI_COMMIT_SHA -t $DOCKER_IMAGE:latest .
     - docker push $DOCKER_IMAGE:$CI_COMMIT_SHA
     - docker push $DOCKER_IMAGE:latest
   only:

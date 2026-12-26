@@ -57,7 +57,7 @@ me({ principal }: { principal: Principal<Profile> }): Profile {
 - `github({ clientId, clientSecret })`
 - `oidc({ id, issuer, clientId, clientSecret })`: Keycloak, Auth0, Entra ID and others. `issuer` is written exactly as in the provider's `/.well-known/openid-configuration`.
 
-Each takes `scopes`, and `params` for extra authorize parameters such as `{ prompt: "select_account" }`. A provider is data (`Provider`), so you can write one for an OAuth service with an API of its own: `id`, `endpoints` and `user(get)`.
+Each takes `scopes`, and `params` for extra authorize parameters such as `{ prompt: "select_account" }`. A provider is data (`Provider`), so you can write one for an OAuth service with an API of its own: `id`, `endpoints` and `user(get)`, which returns values and no promises.
 
 ## Your own users, roles and sessions
 
@@ -78,7 +78,7 @@ export class AccountSignInHandler implements SignInHandler<Account> {
 createAuth({ ..., onSignIn: AccountSignInHandler });
 ```
 
-What it returns is kept in the session cookie. Return a `Response` instead to start a session of your own, and give `createApp()` your own authenticator. The second argument holds `claims` (all the provider said), `request` and `env`.
+What it returns is kept in the session cookie, so `await` all that goes into `details` and `roles`: a promise in them is refused (EXP4016). Return a `Response` instead to start a session of your own, and give `createApp()` your own authenticator. The second argument holds `claims` (all the provider said), `request` and `env`.
 
 | Option          | Default          |                                                                       |
 | --------------- | ---------------- | --------------------------------------------------------------------- |
@@ -165,6 +165,7 @@ await serve(app, { port: 3000, trustProxy: 1 }); // the number of proxies in fro
 | EXP2007 | 400    | The sign-in expired, was cancelled, or began in another browser              | Sign in again, at `origin`                             |
 | EXP2007 | 403    | `onSignIn` refused the account, or another site tried to log out             |                                                        |
 | EXP2008 | 502    | The provider did not answer, refused the application, or its token was wrong | `detail` says what to check; the log has the same line |
+| EXP4016 | 500    | `onSignIn` or `user()` gave a promise in a field, or `onSignIn` no caller    | `await` what the log names; the answer says EXP2002    |
 
 A whole application: [`examples/16-oauth-sign-in`](https://github.com/expressots/expressots/tree/main/examples/16-oauth-sign-in).
 
