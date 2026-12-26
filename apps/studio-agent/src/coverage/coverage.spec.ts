@@ -12,6 +12,7 @@ import { parseTestResults } from './test-results-parser.js';
 import { CoverageEngine } from './coverage-engine.js';
 import { loadCoverageConfig, mergeCoverageConfig } from './config.js';
 import { resolveThresholds } from './thresholds.js';
+import { removeFolder } from '../remove-folder.fixture.mjs';
 import type { FileCoverage } from '../types/index.js';
 
 /** Build a throwaway project dir with a package.json (+ optional config). */
@@ -289,7 +290,7 @@ describe.runIf(gitAvailable())('computeDiffCoverage (real git repo)', () => {
     expect(diff.files[0].uncoveredChanged).toEqual([3]);
     expect(diff.files[0].pct).toBe(0);
 
-    fs.rmSync(tmp, { recursive: true, force: true });
+    await removeFolder(tmp);
     // Three git commands and a diff: seconds on Windows, where starting a
     // process costs far more than it does elsewhere.
   }, 30_000);
@@ -314,7 +315,7 @@ describe.runIf(gitAvailable())('computeDiffCoverage (real git repo)', () => {
     // The link first, and as what it is on each platform.
     if (process.platform === 'win32') fs.rmdirSync(link);
     else fs.unlinkSync(link);
-    fs.rmSync(dir, { recursive: true, force: true });
+    await removeFolder(dir);
   }, 30_000);
 
   it('compares against the base ref it is given', async () => {
@@ -329,14 +330,14 @@ describe.runIf(gitAvailable())('computeDiffCoverage (real git repo)', () => {
     expect(diff.base).toBe('HEAD~1');
     expect(diff.files.map((f) => f.uncoveredChanged)).toEqual([[2]]);
 
-    fs.rmSync(dir, { recursive: true, force: true });
+    await removeFolder(dir);
   }, 30_000);
 
   it('reports unavailable outside a git repository', async () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cov-nogit-')));
     const diff = await computeDiffCoverage(tmp, []);
     expect(diff.unavailable).toBe(true);
-    fs.rmSync(tmp, { recursive: true, force: true });
+    await removeFolder(tmp);
   });
 });
 
@@ -524,7 +525,8 @@ describe('CoverageEngine.readSource', () => {
       fs.writeFileSync(path.join(root, file), `// ${file}`);
     }
   });
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  // `refresh()` does not wait for the git that it starts in the project.
+  afterEach(() => removeFolder(root));
 
   /** An engine in `cwd` whose last report lists these files. */
   async function engineWith(files: string[], cwd = project): Promise<CoverageEngine> {

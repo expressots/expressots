@@ -48,12 +48,12 @@ function redactHeader<T>(name: string, value: T): T | string {
   return redactFields(value, inText, kind) as T | string;
 }
 
-/** Copy of a parsed cookie map with every value replaced. */
+/** Copy of a parsed cookie map with every value replaced, of any name. */
 export function redactCookies(
   cookies: Record<string, string> | undefined,
 ): Record<string, string> | undefined {
   if (!cookies) return cookies;
-  const out: Record<string, string> = {};
+  const out = Object.create(null) as Record<string, string>;
   for (const name of Object.keys(cookies)) {
     out[name] = REDACTED;
   }

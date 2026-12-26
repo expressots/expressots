@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { cors, secureHeaders } from "@expressots/micro/middleware";
 import {
+  AppError,
   EventEmitter,
   GET,
   POST,
@@ -251,6 +252,26 @@ describe("@expressots/core/next guards and events on workerd", () => {
     expect((await send("/orders", "bo", "POST")).status).toBe(403);
   });
 
+  it("answers a 401 that authenticate throws with the same headers", async () => {
+    const app = createApp(createModule([Orders, Shipping]), {
+      authenticate: () => {
+        throw new AppError("The session has expired.", 401);
+      },
+    });
+    const answer = await app.handler(new Request("https://worker.test/orders", { method: "POST" }));
+    expect(answer.status).toBe(401);
+    expect(answer.headers.get("www-authenticate")).toBe("Bearer");
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("takes no details that are a promise for a caller", async () => {
+    const app = createApp(createModule([Orders, Shipping]), {
+      authenticate: () => ({ details: Promise.resolve({ name: "ada" }) }),
+    });
+    const answer = await app.handler(new Request("https://worker.test/orders", { method: "POST" }));
+    expect(answer.status).toBe(500);
+  });
+
   it("runs a deferred listener after the response, through waitUntil", async () => {
     const kept: Array<Promise<unknown>> = [];
     const created = await send("/orders", "ada", "POST", (promise) => kept.push(promise));
@@ -317,6 +338,20 @@ describe("maxBodySize and cookie() in a v5 application", () => {
       ["/other", stream(1001)],
     ] as const)
       expect((await send(path, body)).status).toBe(413);
+  });
+
+  it("answers a controller's path in plain letters, and describes it as written", async () => {
+    @controller("/café")
+    class Cafe {
+      @GET("/:id")
+      find({ params }: { params: Record<string, string> }) {
+        return params;
+      }
+    }
+    const app = createApp(createModule([Cafe]));
+    const answer = await app.handler(new Request("https://worker.test/café/7"));
+    expect(await answer.json()).toEqual({ id: "7" });
+    expect(app.describe().routes[0].path).toBe("/café/:id");
   });
 
   it("sends two cookies, and reads them back", async () => {

@@ -529,7 +529,7 @@ describe("the pipelines", () => {
 		await containerize({ includeCi: true, ciPlatform: "azure" });
 		for (const text of [azure, read(FILES.azure)]) {
 			const { steps } = objects(load(text)).find(
-				(one) => one.steps?.[0]?.bash,
+				({ steps }) => steps?.[0]?.bash && steps[1].task === "Docker@2",
 			);
 			const [{ bash, env }, next] = steps;
 			expect(env).toEqual({ NPM_TOKEN: "$(NPM_TOKEN)" });
@@ -554,8 +554,8 @@ describe("the pipelines", () => {
 			' --build-secret B="$B" ${A:+--build-secret A="$A"}',
 		);
 		expect(describeCiSecrets("npm")).toEqual([
-			"B - The registry's token, which the build of the image reads",
-			"A (optional) - A setting in .npmrc, which the build of the image reads",
+			"B - The registry's token, which the installs and the build of the image read",
+			"A (optional) - A setting in .npmrc, which the installs and the build of the image read",
 		]);
 	});
 });

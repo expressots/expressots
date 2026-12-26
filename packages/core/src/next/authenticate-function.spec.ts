@@ -7,6 +7,7 @@ import {
   GET,
   controller,
   createApp,
+  defineController,
   createModule,
   inject,
   provideSingleton,
@@ -193,6 +194,12 @@ describe("authenticate as a plain function", () => {
       ["a Response", new Response("no")],
       ["an object of the application's own", new Account()],
       ["a promise of one", Promise.resolve({ id: 1 })],
+      ["details nobody awaited", { details: Promise.resolve({ id: 1 }) }],
+      [
+        "a promise of details nobody awaited",
+        Promise.resolve({ details: Promise.resolve(undefined) }),
+      ],
+      ["another library's promise as details", { details: library({ id: 1 }) }],
       ["another library's promise of one", library({ id: 1 })],
       ["an AppError", new AppError("Suspended", 403)],
       [
@@ -230,6 +237,15 @@ describe("authenticate as a plain function", () => {
             `  Code: ${CODE}`,
         );
       }
+    });
+
+    it("logs nothing else when such details reject later", async () => {
+      const app = start(() => {
+        const details = Promise.reject(new Error("no such account"));
+        details.catch(() => undefined);
+        return { details };
+      });
+      expect((await ask(app, "ada")).status).toBe(500);
     });
 
     it("runs no guard after it, also not one that asks for no caller", async () => {
@@ -377,6 +393,81 @@ describe("authenticate as a plain function", () => {
     expect(await answer.text()).toContain(
       "inject(UserRepository) was called outside the application.",
     );
+  });
+});
+
+describe("a 401 that is thrown", () => {
+  const expired = () => new AppError("The session has expired.", 401);
+  class Basic {
+    scheme = 'Basic realm="app"';
+    authenticate(): Identity<Account> {
+      throw expired();
+    }
+  }
+  const told = (response: Response) => [
+    response.status,
+    response.headers.get("www-authenticate"),
+    response.headers.get("cache-control"),
+    response.headers.get("content-type"),
+  ];
+
+  it.each([
+    [
+      "at once",
+      () => {
+        throw expired();
+      },
+      "Bearer",
+    ],
+    ["in a promise", () => Promise.reject(expired()), "Bearer"],
+    ["by a class with a scheme", Basic, 'Basic realm="app"'],
+  ])(
+    "by authenticate %s has the headers of the others",
+    async (_, authenticate, scheme) => {
+      const answer = await ask(start(authenticate));
+      expect(told(answer)).toEqual([
+        401,
+        scheme,
+        "no-store",
+        "application/problem+json",
+      ]);
+      expect(await answer.json()).toMatchObject({
+        detail: "The session has expired.",
+        instance: "/me",
+      });
+    },
+  );
+
+  it("by a guard has them too, and another status has not", async () => {
+    for (const [status, headers] of [
+      [401, ["Bearer", "no-store"]],
+      [403, [null, null]],
+    ] as const) {
+      const app = start(() => ADA, {
+        guards: [
+          {
+            name: "throws",
+            check: () => {
+              throw new AppError("No.", status);
+            },
+          },
+        ],
+      });
+      expect(told(await ask(app)).slice(0, 3)).toEqual([status, ...headers]);
+    }
+  });
+
+  it("names no scheme in an application that authenticates nobody", async () => {
+    const Login = defineController("/me", {
+      name: "Login",
+      routes: (route) => ({
+        read: route.GET("/", {}, () => {
+          throw expired();
+        }),
+      }),
+    });
+    const answer = await ask(createApp([Login]) as ReturnType<typeof start>);
+    expect(told(answer).slice(0, 3)).toEqual([401, null, null]);
   });
 });
 

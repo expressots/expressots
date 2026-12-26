@@ -10,7 +10,6 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
 import {
   CLIENT_ADDRESS,
   EXPLAIN_ERROR,
@@ -22,8 +21,9 @@ import {
   type AdapterRequest,
   type DirectBody,
 } from "../adapter-hooks.js";
+import { bodySource, collect, toBytes, toText, wholeBody, type BodySource } from "./body.js";
 import type { AddressReader } from "./client-address.js";
-import { handOver, lazyBody, type Fallback } from "./fallback.js";
+import { handOver, type Fallback } from "./fallback.js";
 import { forward } from "./forward.js";
 import {
   headersOf,
@@ -32,6 +32,7 @@ import {
   type Method,
 } from "./light-headers.js";
 import { headerOf } from "./raw-headers.js";
+import { TEXT } from "./write.js";
 
 /** What the adapter's requests share: made once, when the handler is. */
 export interface Adapter {
@@ -57,6 +58,7 @@ const HREF = Symbol("href");
 const ADAPTER = Symbol("adapter");
 const ABORT = Symbol("abort");
 const BODY = Symbol("body");
+const SOURCE = Symbol("source");
 
 /** Set once the fallback has the request: settles as {@link handOver}'s promise does. */
 export const HANDOVER = Symbol("handover");
@@ -72,80 +74,6 @@ export type LightParts = [body: string | null, status: number, headers: HeaderRe
 
 /** The body: not read yet, being read by `ctx.body()`, refused, or its chunks once read. */
 type BodyState = "unread" | "reading" | "failed" | Array<Buffer>;
-
-/** Collect a Node request's body, refused past `limit` bytes (0 for none). */
-function collect(
-  req: IncomingMessage,
-  res: ServerResponse,
-  limit: number,
-  tooLarge: (limit: number) => Error,
-): Promise<Array<Buffer>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Array<Buffer> = [];
-    let total = 0;
-    const onData = (chunk: Buffer): void => {
-      total += chunk.byteLength;
-      if (limit > 0 && total > limit) {
-        cleanup();
-        // The rest of the body is read and dropped, so the 413 reaches the
-        // client, and the connection closes after it, so a body that never
-        // ends is not read for long.
-        res.shouldKeepAlive = false;
-        req.resume();
-        reject(tooLarge(limit));
-        return;
-      }
-      chunks.push(chunk);
-    };
-    const onEnd = (): void => {
-      cleanup();
-      resolve(chunks);
-    };
-    const onError = (error: Error): void => {
-      cleanup();
-      reject(error);
-    };
-    const onClose = (): void => {
-      if (req.complete) return;
-      cleanup();
-      reject(new Error("The client closed the connection before sending the whole body."));
-    };
-    const cleanup = (): void => {
-      req.off("data", onData);
-      req.off("end", onEnd);
-      req.off("error", onError);
-      req.off("close", onClose);
-    };
-    req.on("data", onData);
-    req.on("end", onEnd);
-    req.on("error", onError);
-    req.on("close", onClose);
-  });
-}
-
-/**
- * The bytes in a fresh `Uint8Array` of their own: a `Buffer` from Node's
- * pool would share its memory, and so other requests' bytes, through
- * `.buffer`.
- */
-function toBytes(chunks: Array<Buffer>): Uint8Array {
-  let total = 0;
-  for (const chunk of chunks) total += chunk.byteLength;
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
-
-/** UTF-8 text as `TextDecoder` gives it, which drops a byte order mark. */
-function toText(chunks: Array<Buffer>): string {
-  const text =
-    chunks.length === 1 ? chunks[0].toString("utf8") : Buffer.concat(chunks).toString("utf8");
-  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-}
 
 /**
  * Node `fetch()` reads a `Request`'s internal state, which a light request
@@ -169,6 +97,8 @@ export class NodeRequest implements AdapterRequest {
   declare [ABORT]: AbortController | undefined;
   declare [BODY]: BodyState;
   declare [REAL]: Request | undefined;
+  /** The real one's body, where it is read from Node's request. */
+  declare [SOURCE]: BodySource | undefined;
   declare [HANDOVER]: Promise<Response> | undefined;
 
   constructor(req: IncomingMessage, res: ServerResponse, url: URL, adapter: Adapter) {
@@ -215,7 +145,9 @@ export class NodeRequest implements AdapterRequest {
   [READ_BODY](): DirectBody | null | undefined {
     const method = this.method;
     if (method === "GET" || method === "HEAD") return null;
-    if (this[REAL] || this[BODY] !== "unread") return undefined;
+    if (this[BODY] !== "unread") return undefined;
+    const real = this[REAL];
+    if (real) return this[SOURCE] && wholeBody(real, this[SOURCE], this[REQ]);
     const req = this[REQ];
     const length = headerOf(req, "content-length");
     const read = <T>(
@@ -224,7 +156,7 @@ export class NodeRequest implements AdapterRequest {
       as: (chunks: Array<Buffer>) => T,
     ): Promise<T> => {
       this[BODY] = "reading";
-      return collect(req, this[RES], limit, tooLarge).then(
+      return collect(req, limit, tooLarge).then(
         (chunks) => as((this[BODY] = chunks)),
         (error: unknown) => {
           this[BODY] = "failed";
@@ -297,9 +229,8 @@ export class NodeRequest implements AdapterRequest {
       }
       if (Array.isArray(state)) init.body = toBytes(state);
       else if (state === "unread") {
-        init.body = this[ADAPTER].fallback
-          ? lazyBody(this[REQ])
-          : (Readable.toWeb(this[REQ]) as ReadableStream);
+        this[SOURCE] = bodySource(this[REQ]);
+        init.body = this[SOURCE].stream;
       }
       init.duplex = "half";
     }
@@ -323,6 +254,8 @@ export class LightResponse {
   [REAL]: Response | undefined;
   /** Made when `headers` is first read, so a response nothing touches has none. */
   [HEADERS]: LightHeaders | undefined;
+  /** Set with the real one, which no longer says so. */
+  declare [TEXT]: string | null | undefined;
 
   constructor(body: string | null, status: number, headers: Record<string, string>) {
     this[LIGHT_PARTS] = [body, status, headers];
@@ -364,6 +297,7 @@ function realResponse(self: LightResponse): Response {
     // `Response` gives a string body a type of its own, also where middleware deleted it.
     if (!("content-type" in record)) real.headers.delete("content-type");
     self[REAL] = real;
+    self[TEXT] = body;
     self[LIGHT_PARTS] = undefined;
   }
   return self[REAL] as Response;

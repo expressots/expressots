@@ -77,6 +77,16 @@ describe("trustProxy as a number of proxies", () => {
     expect(read(proxies, "::ffff:10.0.0.1", header)).toBe(expected);
   });
 
+  it.each([
+    ["the zone of an address in the list", ["fe80::1"], "203.0.113.9"],
+    ["the zone of an address in a range", ["10.0.0.0/8", "fe80::/64"], "203.0.113.9"],
+    ["an address that is not in the list", ["fe80::2"], "fe80::1%eth0"],
+    ["a number of proxies", 1, "203.0.113.9"],
+    ["no proxy", false as const, "fe80::1%eth0"],
+  ])("reads a link-local peer: %s", (_, trustProxy, expected) => {
+    expect(read(trustProxy, "fe80::1%eth0", "203.0.113.9")).toBe(expected);
+  });
+
   it("works for a proxy on a Unix socket, which has no address", () => {
     expect(read(1, undefined, "1.1.1.1, 203.0.113.9")).toBe("203.0.113.9");
     expect(read(1, undefined)).toBeUndefined();
@@ -140,6 +150,8 @@ describe("a trustProxy that cannot be used stops the start", () => {
     ["an empty string", [""], "Write an address or a range"],
     ["a wrong length", ["10.0.0.0/33"], "Write an address or a range"],
     ["a number in a list", [1], "Write an address or a range"],
+    ["an address with a zone", ["fe80::1%eth0"], "Leave out the zone"],
+    ["a range with a zone", ["fe80::%eth0/64"], "Leave out the zone"],
     ["a string", "10.0.0.0/8", "Give the number of proxies"],
     ["a negative number", -1, "Give the number of proxies"],
     ["a fraction", 1.5, "Give the number of proxies"],
@@ -195,6 +207,19 @@ describe.each([true, false])("over HTTP, lightweight: %s", (lightweight) => {
     copy: null,
   });
   const at = (): object => ({ host: "127.0.0.1", port: (server.address() as AddressInfo).port });
+
+  it("is there for a link-local peer, with a list of proxies too", async () => {
+    server = await serve(app, {
+      port: 0,
+      lightweight,
+      trustProxy: ["10.0.0.0/8"],
+      shutdown: false,
+    });
+    server.prependListener("connection", (socket) =>
+      Object.defineProperty(socket, "remoteAddress", { value: "fe80::1%eth0" }),
+    );
+    expect(await get(at())).toEqual(seen("fe80::1%eth0"));
+  });
 
   it("is the socket's in middleware and handlers", async () => {
     server = await serve(app, { port: 0, lightweight, trustProxy: false, shutdown: false });

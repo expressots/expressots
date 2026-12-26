@@ -40,10 +40,12 @@ import {
 } from "./reachability.js";
 import {
   buildFixArgs,
+  isFixRunning,
   runFix,
   type FixCommandKind,
   type FixRunResult,
 } from "./fix-runner.js";
+import { refusedPackageSpec } from "./package-spec.js";
 
 /** How often the engine will re-run posture analysis on event-driven triggers. */
 const POSTURE_DEBOUNCE_MS = 2000;
@@ -134,10 +136,12 @@ export class SecurityEngine {
   /** State of an in-flight Apply-fix job (one at a time). */
   private fixState: SecurityReport["scanState"]["fix"] = undefined;
   private fixInFlight: Promise<FixResultMessage> | null = null;
+  /** Aborted by `stop()`: no command, request or report comes after it. */
+  private readonly stopping = new AbortController();
 
   constructor(private readonly deps: SecurityEngineDeps) {
     this.osvCache = new OsvCache(deps.dbPath);
-    this.osvClient = new OsvClient(this.osvCache);
+    this.osvClient = new OsvClient(this.osvCache, this.stopping.signal);
     this.lastReport = emptyReport(this.snapshotScanState(0));
   }
 
@@ -157,6 +161,8 @@ export class SecurityEngine {
    * promise so we never spawn two `npm audit` children at once.
    */
   async runFullScan(): Promise<void> {
+    const { signal } = this.stopping;
+    if (signal.aborted) return;
     if (this.auditInFlight) return this.auditInFlight;
 
     this.auditInFlight = (async () => {
@@ -164,7 +170,8 @@ export class SecurityEngine {
       this.auditError = undefined;
       this.emitProgress();
 
-      const audit = await runNpmAudit(this.deps.cwd);
+      const audit = await runNpmAudit(this.deps.cwd, signal);
+      if (signal.aborted) return;
       this.missingLockfile = audit.state === "missing-lockfile";
       this.lastFixAvailability = audit.fixAvailability;
 
@@ -183,6 +190,7 @@ export class SecurityEngine {
         } catch {
           // OSV failures degrade gracefully — we still ship npm audit findings.
         }
+        if (signal.aborted) return;
       }
 
       // Reconcile npm + OSV first; then enrich with lockfile root-cause
@@ -197,6 +205,7 @@ export class SecurityEngine {
         this.deps.cwd,
         this.deps.getStructure(),
       );
+      if (signal.aborted) return;
       this.lastDependencies = this.enrichDependencies(reconciled);
       this.lastFixGroups = buildFixGroups(this.lastDependencies);
 
@@ -237,7 +246,7 @@ export class SecurityEngine {
    * debounce window collapse to a single posture pass.
    */
   scheduleRefresh(): void {
-    if (this.postureTimer) return;
+    if (this.postureTimer || this.stopping.signal.aborted) return;
     this.postureTimer = setTimeout(() => {
       // The timer stays set until the work is done: the line that a failure
       // logs asks for a refresh too, as any other, and that one would fail
@@ -250,8 +259,13 @@ export class SecurityEngine {
     }, POSTURE_DEBOUNCE_MS);
   }
 
-  /** Cancel any pending refresh — called from `StudioAgent.stop()`. */
+  /**
+   * End the audit that runs and cancel any pending refresh, for good —
+   * called from `StudioAgent.stop()`. A fix that runs is left to finish, and
+   * nothing follows it. Does not wait for either.
+   */
   stop(): void {
+    this.stopping.abort();
     if (this.postureTimer) {
       clearTimeout(this.postureTimer);
       this.postureTimer = null;
@@ -315,6 +329,7 @@ export class SecurityEngine {
 
   /** Emit a transient "scan running / error" frame even when findings haven't changed. */
   private emitProgress(): void {
+    if (this.stopping.signal.aborted) return;
     const report = buildSecurityReport({
       dependencies: this.lastDependencies,
       posture: this.lastReport.posture,
@@ -349,7 +364,7 @@ export class SecurityEngine {
     input: ApplyFixInput,
     onProgress: FixProgressListener,
   ): Promise<FixResultMessage> {
-    if (this.fixInFlight) {
+    if (this.fixInFlight || isFixRunning(this.deps.cwd)) {
       return {
         targetId: input.targetId,
         success: false,
@@ -361,14 +376,15 @@ export class SecurityEngine {
     }
 
     const target = this.resolveFixTarget(input);
-    if (!target) {
+    if (!target || "refused" in target) {
       return {
         targetId: input.targetId,
         success: false,
         exitCode: null,
         durationMs: 0,
         command: "",
-        summary: "Fix target not found. Rescan and try again.",
+        summary:
+          target?.refused ?? "Fix target not found. Rescan and try again.",
       };
     }
 
@@ -395,6 +411,7 @@ export class SecurityEngine {
             line,
             timestamp: Date.now(),
           }),
+        this.stopping.signal,
       );
 
       const summary =
@@ -443,14 +460,18 @@ export class SecurityEngine {
   /**
    * Look up the FixSpec corresponding to the user's request and convert
    * it into the argv tuple `runFix` expects. Returns `null` for unknown
-   * ids / nothing-to-do specs.
+   * ids / nothing-to-do specs, and why when npm would not allow the
+   * package's name or version.
    */
-  private resolveFixTarget(input: ApplyFixInput): {
-    kind: FixCommandKind;
-    pretty: string;
-    package?: string;
-    version?: string;
-  } | null {
+  private resolveFixTarget(input: ApplyFixInput):
+    | {
+        kind: FixCommandKind;
+        pretty: string;
+        package?: string;
+        version?: string;
+      }
+    | { refused: string }
+    | null {
     const spec =
       input.targetKind === "fix-group"
         ? this.lastFixGroups.find((g) => g.id === input.targetId)?.fix
@@ -477,10 +498,16 @@ export class SecurityEngine {
     let pkg: string | undefined;
     let ver: string | undefined;
     if (kind === "install") {
-      const m = spec.command.match(/^npm install\s+(.+?)@([^@]+)$/);
+      // Split as npm does: at the first "@" that does not start a scope.
+      const m = spec.command.match(/^npm install (@?[^@]*)@(.*)$/s);
       if (!m) return null;
-      pkg = m[1].trim();
-      ver = m[2].trim().replace(/^['"]|['"]$/g, "");
+      pkg = m[1];
+      // The resolver quotes a version for the reader's shell.
+      ver = m[2].replace(/^'(.*)'$/s, (_, inner: string) =>
+        inner.replace(/\\(['\\])/g, "$1"),
+      );
+      const refused = refusedPackageSpec(pkg, ver);
+      if (refused) return { refused };
     }
     const argv = buildFixArgs({
       cwd: this.deps.cwd,

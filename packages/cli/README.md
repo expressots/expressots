@@ -204,6 +204,10 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
     then in `.dockerignore`, and a pipeline reads its text from the secret `NPMRC`. Yarn 2
     and later needs its file for every command, so there only a variable works, and
     `containerize` says so.
+  - In a pipeline, the steps that install or audit on its runner use the same secret. They
+    write the text of `NPMRC` to the file for as long as the command runs, and keep a file
+    that is in the checkout. GitHub, Jenkins and Azure DevOps give the secret to these
+    steps alone. GitLab, CircleCI and Bitbucket give it to every job by themselves.
   - Without a token nothing changes: `docker build .`
 
   Run `containerize --force` and `cicd --force` again when a project gets its first token.
