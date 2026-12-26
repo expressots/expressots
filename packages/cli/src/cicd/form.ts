@@ -26,6 +26,7 @@ import {
 import { printUnread, TEST_VALUES } from "./test-job";
 import { GITHUB_DOCKER_PIPELINE, PIPELINE_FILES } from "./pipeline-files";
 import { printSection, printWarning } from "../utils/cli-ui";
+import { describeCiSecrets } from "../utils/registry";
 import { printOutcome, type WrittenFile } from "../utils/write-file";
 
 export interface CICDOptions {
@@ -238,7 +239,12 @@ async function generatePlatforms(
 		if (options.includeE2E && !e2e) printWarning(NO_END_TO_END, "cicd");
 		printProjectChecks(checks, options.includeCoverage, "cicd");
 		printUnread(checks.job?.unread ?? [], "cicd");
-		printNextSteps(options, checks, e2e?.variables);
+		printNextSteps(
+			options,
+			checks,
+			describeCiSecrets(analysis.packageManager),
+			e2e?.variables,
+		);
 	}
 	console.log();
 }
@@ -425,6 +431,7 @@ async function generatePlatformConfig(
 function printNextSteps(
 	options: CICDOptions,
 	{ coverage, job }: ProjectChecks,
+	forImage: Array<string>,
 	forEndToEnd: Array<string> = [],
 ): void {
 	const forTests = job?.variables ?? [];
@@ -439,6 +446,7 @@ function printNextSteps(
 	const secrets = [
 		"DOCKER_USERNAME - Docker registry username",
 		"DOCKER_PASSWORD - Docker registry password/token",
+		...forImage,
 	];
 
 	if (options.includeSecurity) {

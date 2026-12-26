@@ -161,7 +161,7 @@ ${jenkinsCredentials(e2e.variables)}            steps {
             }
         }
         
-${jenkinsImage({ branch, scan: includeSecurity })}`;
+${jenkinsImage({ branch, packageManager, scan: includeSecurity })}`;
 
 	// Deploy stage
 	if (deployTarget !== "none") {

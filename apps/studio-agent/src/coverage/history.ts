@@ -10,11 +10,11 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { COVERAGE_HISTORY_FILE } from '../files/studio-files.js';
 import type { CoverageHistoryPoint, CoverageMetrics } from '../types/index.js';
 
 /** Keep the trend readable and the file tiny. */
 const MAX_POINTS = 100;
-const FILE_NAME = 'coverage-history.json';
 
 /**
  * Append-only store of per-run coverage totals, persisted as a small
@@ -28,7 +28,7 @@ export class CoverageHistory {
 
   /** `dbPath` is the agent's `.studio/studio.db`; we sit next to it. */
   constructor(dbPath: string) {
-    this.file = path.join(path.dirname(dbPath) || '.studio', FILE_NAME);
+    this.file = path.join(path.dirname(dbPath) || '.studio', COVERAGE_HISTORY_FILE);
   }
 
   /** Load persisted points (best-effort; corrupt files reset to empty). */

@@ -12,6 +12,7 @@ import {
 	getRunScriptCommand,
 } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
+import { azureBuildSecrets, azureUnsetSecrets } from "../../utils/registry";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateAzureDevOps(
@@ -258,7 +259,7 @@ ${
         displayName: 'Build & Push Docker Image'
         pool:
           vmImage: $(vmImageName)
-        steps:
+        steps:${azureUnsetSecrets(packageManager)}
           - task: Docker@2
             displayName: 'Build Docker image'
             inputs:
@@ -268,7 +269,7 @@ ${
               Dockerfile: '**/Dockerfile'
               tags: |
                 $(Build.BuildId)
-                latest
+                latest${azureBuildSecrets(packageManager)}
           
           - task: Docker@2
             displayName: 'Push Docker image'
