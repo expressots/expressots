@@ -137,20 +137,27 @@ describe("stop() when a hook fails", () => {
 });
 
 describe("stop() from a start hook of getRequestListener()", () => {
+  // No timeout ever fires here: a stop() that waited for the start, for
+  // however long, would never end. Nothing else in it needs one.
+  beforeEach(() => {
+    jest.useFakeTimers({
+      doNotFake: ["Date", "nextTick", "performance", "queueMicrotask", "setImmediate"],
+    });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it("runs the shutdown hooks at once, and does not wait for the start it is part of", async () => {
     ran = [];
     providerFails = serverFails = undefined;
-    let took = Infinity;
     class Leaving extends App {
       protected async postServerInitialization(): Promise<void> {
-        const from = performance.now();
         await this.stop();
-        took = performance.now() - from;
       }
     }
     await new Leaving().getRequestListener();
     expect(ran).toEqual(["shutdown", "serverShutdown"]);
-    expect(took).toBeLessThan(1000);
   });
 });
 
