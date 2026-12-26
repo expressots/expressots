@@ -9,6 +9,7 @@ import { testSteps } from "../test-job";
 import { PIPELINE_FILES } from "../pipeline-files";
 import { getRunScriptCommand } from "../../utils/package-manager-commands";
 import type { GeneratorOptions } from "./github-actions";
+import { ciSecretOptions } from "../../utils/registry";
 import { writeProjectFile, type WrittenFile } from "../../utils/write-file";
 
 export async function generateBitbucketPipelines(
@@ -97,7 +98,7 @@ ${
         caches:
           - docker
         script:
-          - docker build -t \${DOCKER_IMAGE}:\${BITBUCKET_COMMIT} .
+          - docker build ${ciSecretOptions(packageManager)}-t \${DOCKER_IMAGE}:\${BITBUCKET_COMMIT} .
           - docker tag \${DOCKER_IMAGE}:\${BITBUCKET_COMMIT} \${DOCKER_IMAGE}:latest
           - echo \${DOCKER_PASSWORD} | docker login -u \${DOCKER_USERNAME} --password-stdin
           - docker push \${DOCKER_IMAGE}:\${BITBUCKET_COMMIT}
