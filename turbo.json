@@ -17,7 +17,7 @@
       ]
     },
     "@expressots/compat#test": {
-      "dependsOn": ["^build", "build", "@expressots/core#build"]
+      "dependsOn": ["^build", "build", "@expressots/core#test"]
     },
     "lint": {},
     "format": {}
