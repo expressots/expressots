@@ -13,7 +13,7 @@ import {
 } from "react";
 import { io, Socket } from "socket.io-client";
 import { useAppStore } from "../stores/app-store";
-import { scanErrorAfter } from "../lib/scan-error";
+import { recordingErrorAfter, scanErrorAfter } from "../lib/agent-error";
 import type {
   WSMessage,
   TraceInfo,
@@ -66,6 +66,9 @@ interface SocketContextValue {
   scanError: string | null;
   clearRecordings: () => void;
   setRecording: (enabled: boolean) => void;
+  /** Why recording could not be turned on, until it is or is dismissed. */
+  recordingError: string | null;
+  dismissRecordingError: () => void;
   requestEndpointStats: () => void;
   requestContainer: () => void;
   /** Re-capture the DI container snapshot (forces agent-side rescan). */
@@ -128,6 +131,7 @@ const SocketContext = createContext<SocketContextValue | null>(null);
 export function SocketProvider({ children }: { children: ReactNode }) {
   const socketRef = useRef<Socket | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
   const {
     agentUrl,
     setConnected,
@@ -171,6 +175,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     (message: WSMessage) => {
       incrementEventCount();
       setScanError((before) => scanErrorAfter(before, message));
+      setRecordingError((before) => recordingErrorAfter(before, message));
       switch (message.type) {
         case "routes":
           setRoutes(message.data as RouteInfo[]);
@@ -476,6 +481,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     emit,
     sendApiRequest,
     scanError,
+    recordingError,
+    dismissRecordingError: useCallback(() => setRecordingError(null), []),
     requestRoutes: useCallback(() => emit("get_routes"), [emit]),
     requestMetrics: useCallback(() => emit("get_metrics"), [emit]),
     requestStructure: useCallback(() => emit("get_structure"), [emit]),

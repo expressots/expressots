@@ -95,7 +95,8 @@ async function launchStudio(options: StudioOptions): Promise<void> {
 		args.push("--port", String(options.port));
 	}
 
-	if (options.agentPort) {
+	// Also one that is not a number: Studio says what is wrong with it.
+	if (options.agentPort !== undefined) {
 		args.push("--agent-port", String(options.agentPort));
 	}
 
@@ -165,6 +166,7 @@ async function studioHandler(options: StudioOptions): Promise<void> {
 interface StudioYargsOptions {
 	port: number;
 	"agent-port": number;
+	browser: boolean;
 	"no-browser": boolean;
 	src: string;
 }
@@ -190,6 +192,14 @@ export function studioCommand(): CommandModule<object, StudioYargsOptions> {
 					default: 3334,
 					description: "Agent WebSocket port",
 				})
+				// yargs reads `--no-browser` as `browser: false`, and strict()
+				// refuses an option that is not declared.
+				.option("browser", {
+					type: "boolean",
+					default: true,
+					hidden: true,
+				})
+				// For --help, and for `--no-browser=true`.
 				.option("no-browser", {
 					type: "boolean",
 					default: false,
@@ -204,7 +214,7 @@ export function studioCommand(): CommandModule<object, StudioYargsOptions> {
 			await studioHandler({
 				port: argv.port,
 				agentPort: argv["agent-port"],
-				noBrowser: argv["no-browser"],
+				noBrowser: argv["no-browser"] || !argv.browser,
 				src: argv.src,
 			});
 		},

@@ -1,12 +1,12 @@
 // The process that `client-messages.spec.ts` starts: an application with a
 // real agent, whose engines are replaced so that no `npm`, scan or test runs.
 //
-//   node client-messages.fixture.mjs <agent> [failing]
+//   node client-messages.fixture.mjs <agent> [failing | paused]
 //
 // The agent is the file that the spec compiles it to. The process works in
 // a directory of its own, which the spec removes afterwards.
 // With `failing`, whatever the agent asks for its answers fails, with an
-// error that quotes a credential.
+// error that quotes a credential. With `paused`, it does not record at first.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -42,6 +42,7 @@ const agent = new StudioAgent({
   // Nothing listens on the port of the application.
   appPort: 1,
   dbPath: path.resolve("studio.db"),
+  enableRecording: mode !== "paused",
 });
 if (failing) {
   // Before the start, for what is sent to a new client and the first scans.

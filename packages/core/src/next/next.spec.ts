@@ -345,6 +345,34 @@ describe("the v5 container", () => {
       "EXP1009: GET /Orders/:ID is answered by both Orders.find and OrdersInCapitals.find.",
     );
 
+    // Nor whether a letter is written encoded.
+    @controller("/caf\u00e9")
+    class Cafe {
+      @GET("/")
+      find(): string {
+        return "find";
+      }
+    }
+    @controller("/caf%c3%a9")
+    class CafeEncoded {
+      @GET("/")
+      find(): string {
+        return "find";
+      }
+    }
+    expect(code(() => createApp(createModule([Cafe, CafeEncoded])))).toBe(
+      "EXP1009: GET /caf%c3%a9 is answered by both Cafe.find and CafeEncoded.find.",
+    );
+    // A capital outside ASCII is another path to the router.
+    @controller("/CAF\u00c9")
+    class CafeInCapitals {
+      @GET("/")
+      find(): string {
+        return "find";
+      }
+    }
+    expect(() => createApp(createModule([Cafe, CafeInCapitals]))).not.toThrow();
+
     // Another method on the same path is another route.
     @controller("/orders")
     class OrdersWrite {
@@ -354,6 +382,24 @@ describe("the v5 container", () => {
       }
     }
     expect(() => createApp(createModule([Orders, OrdersWrite]))).not.toThrow();
+  });
+
+  it("answers a path in plain letters, and describes it as it was written", async () => {
+    @controller("/caf\u00e9")
+    class Cafe {
+      @GET("/:id")
+      find({ params }: { params: Record<string, string> }): unknown {
+        return params;
+      }
+    }
+    const app = createApp(createModule([Cafe]), { prefix: "/gr\u00f6\u00dfe" });
+    const answer = await app.handler(
+      new Request("http://localhost/gr\u00f6\u00dfe/caf\u00e9/7"),
+    );
+    expect(await answer.json()).toEqual({ id: "7" });
+    const path = "/gr\u00f6\u00dfe/caf\u00e9/:id";
+    expect(app.routes()).toEqual([{ method: "GET", path }]);
+    expect(app.describe().routes[0].path).toBe(path);
   });
 
   it("gives undefined for an optional dependency nothing provides", () => {

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import fs from "fs";
+import type { AddressInfo, Server } from "net";
+import os from "os";
 import path from "path";
 
 // Keep the test light: the agent package boots OpenTelemetry on import and
@@ -14,6 +16,7 @@ vi.mock("@expressots/studio-agent", () => ({
   },
 }));
 
+import { withAgentPort } from "./page.js";
 import { Studio } from "./studio.js";
 
 afterEach(() => {
@@ -74,6 +77,56 @@ describe("Studio configuration", () => {
 
     expect(studio.isAgentConnected()).toBe(false);
     expect(studio.getAgent()).toBeNull();
+  });
+});
+
+describe("the port of the agent", () => {
+  it.each([0, -1, 65536, 1.5, NaN, '1"><script>', "4455"])(
+    "is refused when it is %j",
+    (agentPort) => {
+      expect(() => new Studio({ agentPort: agentPort as number })).toThrow(
+        /--agent-port.*from 1 to 65535/,
+      );
+      expect(() => withAgentPort("</head>", agentPort as number)).toThrow(
+        RangeError,
+      );
+    },
+  );
+
+  it("is in the page at every address, and files are served as they are", async () => {
+    const ui = fs.mkdtempSync(path.join(os.tmpdir(), "studio-ui-"));
+    fs.writeFileSync(
+      path.join(ui, "index.html"),
+      "<head><title>Studio</title></head>",
+    );
+    fs.writeFileSync(path.join(ui, "app.js"), "// </head>");
+    const studio = new Studio({ agentPort: 4455 }) as unknown as {
+      config: { uiPort: number };
+      uiServer: Server;
+      findUIDistPath(): string;
+      startUIServer(): Promise<void>;
+      stop(): Promise<void>;
+    };
+    studio.config.uiPort = 0;
+    studio.findUIDistPath = () => ui;
+    try {
+      await studio.startUIServer();
+      const { port } = studio.uiServer.address() as AddressInfo;
+      const get = (at: string) => fetch(`http://127.0.0.1:${port}${at}`);
+
+      for (const at of ["/", "/?a=1", "/index.html", "/some/view"]) {
+        const page = await get(at);
+        expect(page.headers.get("content-type")).toContain("text/html");
+        expect(page.headers.get("cache-control")).toBe("no-cache");
+        expect(await page.text()).toContain(
+          '<meta name="expressots-agent-port" content="4455" />',
+        );
+      }
+      expect(await (await get("/app.js")).text()).toBe("// </head>");
+    } finally {
+      await studio.stop();
+      fs.rmSync(ui, { recursive: true });
+    }
   });
 });
 
