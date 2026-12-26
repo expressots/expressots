@@ -33,11 +33,17 @@ export function ipv4Number(address: string): number {
   return number;
 }
 
-/** A valid address as 32 hex digits, an IPv4 one in its IPv4-mapped form. */
+/**
+ * A valid address as 32 hex digits, an IPv4 one in its IPv4-mapped form.
+ * Without the zone of a link-local one (`fe80::1%eth0`), which names an
+ * interface of this machine.
+ */
 export function hexOf(address: string): string {
   if (!address.includes(":")) {
     return MAPPED + ipv4Number(address).toString(16).padStart(8, "0");
   }
+  const zone = address.indexOf("%");
+  if (zone > 0) address = address.slice(0, zone);
   let hex = "";
   let gap = -1; // where "::" stands for zeros
   for (const group of address.split(":")) {
@@ -81,7 +87,11 @@ function rangeOf(owner: string, item: unknown): Range {
   const family = address ? isIP(address) : 0;
   const width = family === 4 ? 32 : 128;
   if (typeof item !== "string" || !family || Number(length ?? 0) > width) {
-    throw refuse('Write an address or a range, e.g. "10.0.0.7" or "10.0.0.0/8".');
+    throw refuse(
+      String(item).includes("%")
+        ? 'Leave out the zone, "%" and what follows: an address is trusted on every interface.'
+        : 'Write an address or a range, e.g. "10.0.0.7" or "10.0.0.0/8".',
+    );
   }
   const value = (hex: string): bigint => BigInt(`0x${hex}`);
   const base = value(hexOf(address));
@@ -146,7 +156,11 @@ export function addressReader(
   };
 }
 
-/** The address at the other end of the socket: `undefined` on a Unix socket, or once it has closed. */
+/**
+ * The address at the other end of the socket: `undefined` on a Unix socket, or
+ * once it has closed. A link-local one keeps its zone, as Node gives it: the
+ * same address on another interface is another machine.
+ */
 function socketAddress(req: IncomingMessage): string | undefined {
   const address = req.socket.remoteAddress;
   return address === undefined ? undefined : plain(address);

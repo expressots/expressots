@@ -147,7 +147,7 @@ export class NodeRequest implements AdapterRequest {
     if (method === "GET" || method === "HEAD") return null;
     if (this[BODY] !== "unread") return undefined;
     const real = this[REAL];
-    if (real) return this[SOURCE] && wholeBody(real, this[SOURCE], this[REQ], this[RES]);
+    if (real) return this[SOURCE] && wholeBody(real, this[SOURCE], this[REQ]);
     const req = this[REQ];
     const length = headerOf(req, "content-length");
     const read = <T>(
@@ -156,7 +156,7 @@ export class NodeRequest implements AdapterRequest {
       as: (chunks: Array<Buffer>) => T,
     ): Promise<T> => {
       this[BODY] = "reading";
-      return collect(req, this[RES], limit, tooLarge).then(
+      return collect(req, limit, tooLarge).then(
         (chunks) => as((this[BODY] = chunks)),
         (error: unknown) => {
           this[BODY] = "failed";
