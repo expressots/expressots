@@ -132,7 +132,12 @@ describe("registerPathMappings", () => {
     );
     expect(errors).toEqual([]);
 
-    fs.writeFileSync(esmPath, transpiled.outputText, "utf8");
+    // Alone, without the logger that its other functions use.
+    fs.writeFileSync(
+      esmPath,
+      transpiled.outputText.replace(/^import \{ Logger \}.*$/m, ""),
+      "utf8",
+    );
     fs.writeFileSync(
       runnerPath,
       [
