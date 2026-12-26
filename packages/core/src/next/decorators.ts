@@ -129,15 +129,12 @@ export function controller(prefix: string, options: ControllerOptions = {}) {
       guards: options.guards,
       interceptors: options.interceptors,
       source,
-      check: () => {
-        const who = `@controller() on ${target.name}`;
-        checkNames(options, CONTROLLER_NAMES, who);
-        if (!routes.length)
-          throw fail("EXP4006", who, "has no routes", [
-            "it would answer nothing.",
-            'Mark a method with @GET("/"), or mark the class @provide() instead.',
-          ]);
-      },
+      check: () =>
+        checkNames(
+          options,
+          CONTROLLER_NAMES,
+          `@controller() on ${target.name}`,
+        ),
     });
     if (options.scope === undefined) inferredScope.add(record);
     controllerRecords.set(target, record);

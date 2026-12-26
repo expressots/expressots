@@ -535,16 +535,6 @@ const mistakes: ReadonlyArray<Mistake> = [
     make: () => (GET as () => unknown)(),
     names: ["@GET()"],
   },
-  {
-    code: "EXP4006",
-    mistake: "a controller without routes",
-    make: () => {
-      @controller("/orders")
-      class OrderController {}
-      return start([OrderController]);
-    },
-    names: ["OrderController", "@GET"],
-  },
   // Events.
   {
     code: "EXP4006",
