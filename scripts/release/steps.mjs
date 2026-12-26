@@ -48,6 +48,215 @@ export function linkTarballs(pkg, tarballs) {
   return linked;
 }
 
+// --------------------------------------------------------------- versions
+/** 5.0.0-rc.1 -> { base: [5, 0, 0], pre: ["rc", "1"] } */
+function parseVersion(version) {
+  const [base, ...pre] = version.split("-");
+  return {
+    base: base.split(".").map(Number),
+    pre: pre.length ? pre.join("-").split(".") : [],
+  };
+}
+
+export const isCandidate = (version) => parseVersion(version).pre.length > 0;
+
+/** For `sort`: semver's order, where 5.0.0-rc.10 comes before 5.0.0. */
+export function compareVersions(a, b) {
+  const [x, y] = [parseVersion(a), parseVersion(b)];
+  const at = x.base.findIndex((n, i) => n !== y.base[i]);
+  if (at >= 0) return x.base[at] - y.base[at];
+  if (!x.pre.length || !y.pre.length) return y.pre.length - x.pre.length;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const [m, n] = [x.pre[i], y.pre[i]];
+    if (m === n) continue;
+    if (m === undefined) return -1;
+    if (n === undefined) return 1;
+    const [numM, numN] = [m, n].map((id) => /^\d+$/.test(id));
+    if (numM && numN) return m - n;
+    if (numM !== numN) return numM ? -1 : 1;
+    return m < n ? -1 : 1;
+  }
+  return 0;
+}
+
+const newest = (versions) => versions.toSorted(compareVersions).at(-1);
+
+/**
+ * The version changesets makes of `current`. A step from a candidate that it
+ * covers already ends at the candidate's own version: 5.0.0-rc.2 -> 5.0.0.
+ */
+export function nextVersion(current, step, candidate = false) {
+  const { base, pre } = parseVersion(current);
+  const [major, minor, patch] = base;
+  const next = {
+    major: !pre.length || minor || patch ? [major + 1, 0, 0] : base,
+    minor: !pre.length || patch ? [major, minor + 1, 0] : base,
+    patch: pre.length ? base : [major, minor, patch + 1],
+  }[step].join(".");
+  return candidate ? `${next}-rc.${Number(pre[1] ?? 0) + 1}` : next;
+}
+
+// ------------------------------------------------------------- changesets
+/**
+ * What `changeset pre` remembers between candidates; undefined without one.
+ * A candidate keeps its changesets, so that the final version's changelog has
+ * them all, and lists them here.
+ */
+function preState(root) {
+  const file = path.join(root, ".changeset/pre.json");
+  if (!fs.existsSync(file)) return undefined;
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+/** The changesets that no version has yet, not even a candidate. */
+export function pendingChangesets(root) {
+  const used = new Set(preState(root)?.changesets);
+  return fs
+    .readdirSync(path.join(root, ".changeset"))
+    .filter((file) => file.endsWith(".md") && file !== "README.md")
+    .filter((file) => !used.has(file.slice(0, -".md".length)));
+}
+
+/**
+ * `changeset version`, for a candidate or not.
+ *
+ * A candidate is versioned in changesets' pre mode and left out of it again:
+ * in pre mode `changeset publish` takes the word in the version (`rc`) as
+ * dist-tag, and `latest` for a package that only ever had candidates. Out of
+ * it, it takes --tag for every package. pre.json stays until the final
+ * version, which removes it together with the changesets.
+ *
+ * @param manifest package.json of one package that carries the release version
+ * @param changeset runs `changeset` with these arguments
+ */
+export function applyChangesets({ root, candidate, manifest, changeset }) {
+  const before = preState(root);
+  if (before?.mode === "pre") changeset("pre", "exit");
+
+  if (!candidate) {
+    // The release's own say only "Release v5.0.0-rc.1".
+    for (const id of before?.changesets ?? []) {
+      if (/^release-.*-rc\.\d+$/.test(id))
+        fs.rmSync(path.join(root, `.changeset/${id}.md`), { force: true });
+    }
+    changeset("version");
+    return;
+  }
+
+  changeset("pre", "enter", "rc");
+  const text = fs.readFileSync(manifest, "utf8");
+  const { version } = JSON.parse(text);
+  if (!isCandidate(version)) {
+    // changesets counts on from the highest candidate in the `fixed` group,
+    // and would start at rc.0. It writes the real version over this one.
+    fs.writeFileSync(
+      manifest,
+      text.replace(`"version": "${version}"`, '"version": "0.0.0-rc.0"'),
+    );
+  }
+  changeset("version");
+  changeset("pre", "exit");
+}
+
+const STEPS = ["patch", "minor", "major"];
+
+/** The biggest step the changesets ask of the packages in `names`. */
+export function pendingStep(changesets, names) {
+  let biggest;
+  for (const { file, text } of changesets) {
+    const [, head = ""] = text.match(/^---\r?\n([^]*?)\r?\n---/) ?? [];
+    for (const [, name, step] of head.matchAll(
+      /^\s*["']?([^"'\s:]+)["']?\s*:\s*(\w+)\s*$/gm,
+    )) {
+      if (
+        names.includes(name) &&
+        STEPS.indexOf(step) > STEPS.indexOf(biggest?.step)
+      )
+        biggest = { step, file };
+    }
+  }
+  return biggest;
+}
+
+/**
+ * The step to release with. `typed` is the person's answer, `scanned` what the
+ * commits ask for, `pending` what a changeset asks for: changesets takes the
+ * biggest, whatever was typed. On a maintenance line the commits are no
+ * reason, and a changeset that asks for more than was typed is an error.
+ */
+export function chooseStep({
+  current,
+  candidate,
+  maintenance,
+  scanned,
+  pending,
+  typed,
+}) {
+  const step = typed ?? (maintenance ? "patch" : scanned);
+  if (!pending) return step;
+  const version = nextVersion(current, step, candidate);
+  const forced = nextVersion(current, pending.step, candidate);
+  if (compareVersions(forced, version) <= 0) return step;
+  if (!maintenance) return pending.step;
+  throw new ReleaseError(
+    `.changeset/${pending.file} asks for a ${pending.step} version: this would be v${forced}, not v${version}.`,
+    `For v${version}: write "patch" in that changeset and commit it\n` +
+      `For v${forced}: run without --yes and type ${pending.step}`,
+  );
+}
+
+// ----------------------------------------------------------- release line
+/**
+ * Where a version goes. Only its number and what npm has decide that, so a
+ * branch cannot be mistaken for another one.
+ *
+ *   newest       latest    templates: main and tag   GitHub: latest
+ *   older        latest-4  templates: 4.x and tag    GitHub: not latest
+ *   candidate    next      templates: only the tag   GitHub: pre-release
+ *
+ * The tag is not `v4`: npm refuses a dist-tag that is a version range.
+ * `behind` is the newer version that the dist-tag is on already.
+ *
+ * @param tags from distTags()
+ */
+export function releaseLine({ version, tags }) {
+  const [major] = parseVersion(version).base;
+  const candidate = isCandidate(version);
+  const older = tags.latest && compareVersions(version, tags.latest) < 0;
+  const distTag = candidate ? "next" : older ? `latest-${major}` : "latest";
+  const has = tags[distTag];
+  const behind = has && compareVersions(version, has) < 0 ? has : undefined;
+  const branch = older ? `${major}.x` : "main";
+  return {
+    version,
+    distTag,
+    behind,
+    branch,
+    templatesBranch: candidate || behind ? undefined : branch,
+    github: candidate ? "pre-release" : older ? "not latest" : "latest",
+  };
+}
+
+/** One line for a person: everything releaseLine() decided. */
+export const describeLine = (line, { skipTemplates = false } = {}) =>
+  [
+    `v${line.version}`,
+    `npm dist-tag ${line.distTag}`,
+    skipTemplates
+      ? "templates skipped"
+      : `templates to ${line.templatesBranch ? `branch ${line.templatesBranch} and ` : "no branch, only "}tag v${line.version}`,
+    `GitHub release: ${line.github}`,
+  ].join(" | ");
+
+/** Publishing may not move a dist-tag back to an older version. */
+export function assertNotBehind({ version, distTag, behind }) {
+  if (!behind) return;
+  throw new ReleaseError(
+    `npm's ${distTag} is v${behind}. Publishing v${version} would move it back.`,
+    `Release a version above v${behind}`,
+  );
+}
+
 // --------------------------------------------------------------------- git
 /** Tag name -> commit, from `git show-ref --tags -d` or `git ls-remote`. */
 function parseTags(output) {
@@ -106,7 +315,8 @@ function assertTagsAt(tags, head) {
 }
 
 /** Create and push the tags that are missing. Returns the ones it pushed. */
-export function pushTags({ version, lockedNames, run }) {
+export function pushTags({ line, lockedNames, run }) {
+  const { version } = line;
   const names = releaseTags(version, lockedNames);
   const head = run("git", ["rev-parse", "HEAD"]);
   const tags = readTags({ names, run });
@@ -115,8 +325,8 @@ export function pushTags({ version, lockedNames, run }) {
   const branch = run("git", ["branch", "--show-current"]);
   if (!branch && !run("git", ["branch", "-r", "--contains", "HEAD"])) {
     throw new ReleaseError(
-      `The release commit ${short(head)} is on no branch of origin.`,
-      `git push origin HEAD:main && ${RESUME}`,
+      `The release commit ${short(head)} is on no branch of origin. Push it to the branch it was made on.`,
+      `git push origin HEAD:${line.branch} && ${RESUME}`,
     );
   }
 
@@ -169,18 +379,30 @@ function templatesTagged({ version, templatesRepo, run }) {
   return true;
 }
 
+/** What to push from a clone of expressots/templates. A candidate: its tag. */
+const templatesRefs = ({ version, templatesBranch }) => [
+  ...(templatesBranch ? [`HEAD:refs/heads/${templatesBranch}`] : []),
+  `refs/tags/v${version}`,
+];
+
 /**
- * Replace the content of expressots/templates with templates/ and tag it.
- * Returns what it did.
+ * Replace the content of expressots/templates with templates/, on the branch
+ * of the line, and tag it. Returns what it did.
  */
-export function syncTemplates({ version, templatesRepo, templatesDir, run }) {
+export function syncTemplates({ line, templatesRepo, templatesDir, run }) {
+  const { version, templatesBranch } = line;
   if (templatesTagged({ version, templatesRepo, run }))
     return "the tag exists already";
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-templates-"));
   try {
     const cwd = path.join(tmp, "templates");
-    run("git", ["clone", "--depth", "1", templatesRepo, cwd]);
+    // The first release of an older line makes its branch, from main.
+    const exists =
+      templatesBranch &&
+      run("git", ["ls-remote", templatesRepo, `refs/heads/${templatesBranch}`]);
+    const from = ["--branch", exists ? templatesBranch : "main"];
+    run("git", ["clone", "--depth", "1", ...from, templatesRepo, cwd]);
     for (const entry of fs.readdirSync(cwd)) {
       if (entry !== ".git")
         fs.rmSync(path.join(cwd, entry), { recursive: true, force: true });
@@ -196,11 +418,11 @@ export function syncTemplates({ version, templatesRepo, templatesDir, run }) {
       const message = `chore(release): sync from expressots/expressots v${version}`;
       run("git", ["commit", "-m", message], { cwd });
     }
-    // Annotated: --follow-tags leaves a lightweight tag behind, and without
-    // the tag `ex new` fails for the published CLI (degit MISSING_REF).
+    // Without the tag `ex new` fails for the published CLI (degit
+    // MISSING_REF). --atomic: the tag says that the branch is done too.
     const message = `ExpressoTS templates ${version}`;
     run("git", ["tag", "-a", `v${version}`, "-m", message], { cwd });
-    run("git", ["push", "origin", "HEAD", "--follow-tags"], { cwd });
+    run("git", ["push", "--atomic", "origin", ...templatesRefs(line)], { cwd });
     return dirty ? "content updated" : "no content changes, tag only";
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -225,17 +447,62 @@ export function hasRelease({ version, run, repo }) {
 }
 
 // -------------------------------------------------------------------- npm
-/** The registry's own address of a tarball; undefined when not published. */
-async function tarballAddress({ name, version, registry, fetch }) {
+/** What the registry knows of a package; undefined when it was never there. */
+async function metadata({ name, registry, fetch }) {
   const url = `${registry.replace(/\/$/, "")}/${encodeURIComponent(name)}`;
   const res = await fetch(url, {
-    // What a package manager asks for when it installs.
-    headers: { accept: "application/vnd.npm.install-v1+json" },
+    headers: {
+      // What a package manager asks for when it installs.
+      accept: "application/vnd.npm.install-v1+json",
+      // The script blocks while the tests run. The registry closes a kept
+      // connection meanwhile, and the next question would fail on it.
+      connection: "close",
+    },
     signal: AbortSignal.timeout(30_000),
   });
   if (res.status === 404) return undefined;
   if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-  return (await res.json()).versions?.[version]?.dist?.tarball;
+  return res.json();
+}
+
+/** The registry's own address of a tarball; undefined when not published. */
+const tarballAddress = async ({ version, ...where }) =>
+  (await metadata(where))?.versions?.[version]?.dist?.tarball;
+
+/**
+ * Dist-tag -> the newest version it is on, over the packages that carry the
+ * release version: a release that stopped half way moved it for some only.
+ *
+ * npm puts `latest` on the first version of a new package, also when that is a
+ * candidate. Such a `latest` says nothing about the line, so it is left out.
+ *
+ * Throws when npm does not answer. `again` is the command to repeat.
+ */
+export async function distTags({ names, registry, fetch, again }) {
+  const cannot = (why) =>
+    new ReleaseError(
+      `Cannot ask npm which version is latest: ${why}. Without that the release could go to the wrong dist-tag.`,
+      `Check the network and \`npm config get registry\` (now ${registry}), then: ${again}`,
+    );
+  const found = {};
+  for (const name of names) {
+    let known;
+    try {
+      known = await metadata({ name, registry, fetch });
+    } catch (err) {
+      throw cannot(`${name}: ${err.message}`);
+    }
+    if (!known) continue; // a new package
+    if (!known["dist-tags"]?.latest) throw cannot(`${name} has no latest`);
+    for (const [tag, version] of Object.entries(known["dist-tags"])) {
+      if (tag !== "latest" || !isCandidate(version))
+        (found[tag] ??= []).push(version);
+    }
+  }
+  if (!found.latest) throw cannot("it has no release of any package");
+  return Object.fromEntries(
+    Object.entries(found).map(([tag, versions]) => [tag, newest(versions)]),
+  );
 }
 
 /** Why a package cannot be installed yet; undefined when it can. */
@@ -405,7 +672,10 @@ export async function planResume({
   return { steps, unpublished };
 }
 
-/** The version before this one, for the release notes; undefined if none. */
+/**
+ * The version before this one, for the release notes; undefined if none. The
+ * notes of 5.0.0 start at the version before its candidates.
+ */
 export function previousVersion({ version, run }) {
   try {
     return run("git", [
@@ -414,14 +684,22 @@ export function previousVersion({ version, run }) {
       "--abbrev=0",
       "--match=v*",
       `--exclude=v${version}`,
+      ...(isCandidate(version) ? [] : ["--exclude=v*-*"]),
     ]).replace(/^v/, "");
   } catch {
     return undefined;
   }
 }
 
+/** Without a flag GitHub marks the newest version as latest. */
+const GITHUB_FLAGS = {
+  latest: [],
+  "not latest": ["--latest=false"],
+  "pre-release": ["--prerelease"],
+};
+
 /** For `gh`: create the release of vX.Y.Z with generated notes. */
-export const releaseArgs = (version, previous) => [
+export const releaseArgs = ({ version, github }, previous) => [
   "release",
   "create",
   `v${version}`,
@@ -429,10 +707,11 @@ export const releaseArgs = (version, previous) => [
   `ExpressoTS ${version}`,
   "--generate-notes",
   ...(previous ? ["--notes-start-tag", `v${previous}`] : []),
+  ...GITHUB_FLAGS[github],
 ];
 
 /** The same for expressots/templates. */
-export const templatesReleaseArgs = (version) => [
+export const templatesReleaseArgs = ({ version, github }) => [
   "release",
   "create",
   `v${version}`,
@@ -441,6 +720,7 @@ export const templatesReleaseArgs = (version) => [
   "--title",
   `ExpressoTS Templates ${version}`,
   "--generate-notes",
+  ...GITHUB_FLAGS[github],
 ];
 
 // ----------------------------------------------- commands to run by hand
@@ -450,17 +730,17 @@ const printed = (program, args) =>
 
 const tagCommand = (name, message) => `git tag -a "${name}" -m "${message}"`;
 
-export const releaseCommand = (version, previous) =>
-  printed("gh", releaseArgs(version, previous));
+export const releaseCommand = (line, previous) =>
+  printed("gh", releaseArgs(line, previous));
 
-export const templatesReleaseCommand = (version) =>
-  printed("gh", templatesReleaseArgs(version));
+export const templatesReleaseCommand = (line) =>
+  printed("gh", templatesReleaseArgs(line));
 
 /** In a clone of expressots/templates that has the new content. */
-export const templatesByHand = (version) =>
+export const templatesByHand = (line) =>
   // --allow-empty: the content can be there already, with only the tag missing.
-  `git add -A && git commit --allow-empty -m "chore(release): sync v${version}" && ` +
-  `${tagCommand(`v${version}`, `ExpressoTS templates ${version}`)} && git push origin HEAD --follow-tags`;
+  `git add -A && git commit --allow-empty -m "chore(release): sync v${line.version}" && ` +
+  `${tagCommand(`v${line.version}`, `ExpressoTS templates ${line.version}`)} && git push --atomic origin ${templatesRefs(line).join(" ")}`;
 
 export const tagByHand = (version) =>
   `${tagCommand(`v${version}`, `ExpressoTS ${version}`)} && git push --follow-tags`;

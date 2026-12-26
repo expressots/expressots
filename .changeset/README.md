@@ -3,3 +3,23 @@
 Release notes live here. Run `pnpm changeset` to record a change; see https://github.com/changesets/changesets for details.
 
 `@expressots/auth` is not on npm yet, so no changeset here names it: its release notes and the steps to publish it are in [`packages/auth/FIRST-RELEASE.md`](../packages/auth/FIRST-RELEASE.md).
+
+## Releasing (maintainers)
+
+`scripts/release` does the whole release and asks before it publishes. Its first lines say what will happen: the version, the npm dist-tag, where the templates go, and whether GitHub calls the release latest. It finds that out from the version and npm's `latest`:
+
+| Version                | npm dist-tag | expressots/templates    | GitHub release |
+| ---------------------- | ------------ | ----------------------- | -------------- |
+| the newest             | `latest`     | `main` and tag `vX.Y.Z` | latest         |
+| older than `latest`    | `latest-4`   | `4.x` and tag `vX.Y.Z`  | not latest     |
+| candidate `X.Y.Z-rc.N` | `next`       | only tag `vX.Y.Z-rc.N`  | pre-release    |
+
+The 4 is the major version. A dist-tag `v4` is not possible: npm refuses tags that read as a version range.
+
+- **See the plan and the checks, change nothing:** `pnpm release:report`, for a candidate `pnpm release --candidate --report-only`.
+- **Candidate:** `pnpm release --candidate` on `main`. For the first one of a new major, answer `major` to the question about the size; for the next ones press Enter.
+- **Final version:** `pnpm release` on `main`. After `5.0.0-rc.2` it proposes `5.0.0`.
+- **Maintenance:** `pnpm release` on `4.x`. It proposes a patch, whatever the commits say; a bigger step has to be typed.
+- **It stopped half way:** `pnpm release --publish-only`, on the same commit. It does what is missing, with the same tags.
+
+Between the first candidate and the final version, leave `.changeset/pre.json` and the changesets alone, also those that a candidate has used: the changelog of the final version is made from them. Add new changesets as always. Do not run `changeset pre` yourself.
