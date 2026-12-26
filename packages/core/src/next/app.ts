@@ -14,6 +14,7 @@ import {
   answerTo,
   checkLimit,
   DIRECT,
+  encodePath,
   ENVIRONMENT,
   environmentOf,
   heldPromise,
@@ -679,11 +680,13 @@ export function createApp<Env = unknown>(
 
   // Two routes that answer the same request (EXP1009). The router would
   // keep both and serve the first, silently: a guarded route could hide
-  // behind a public one. Parameter names and letter case do not matter to
-  // the match, so `/users/:id` and `/Users/:userId` are the same route.
+  // behind a public one. Parameter names, letter case and whether a letter is
+  // written encoded do not matter to the match, so `/users/:id` and `/Users/:userId` are the same route.
   const answering = new Map<string, string>();
   for (const { route, path, handler, guards } of routes) {
-    const key = `${route.method} ${path.replace(/:[^/]+/g, ":").toLowerCase()}`;
+    const key = `${route.method} ${encodePath(path)
+      .replace(/:[^/]+/g, ":")
+      .toLowerCase()}`;
     const first = answering.get(key);
     if (first !== undefined)
       throw new FrameworkError(
