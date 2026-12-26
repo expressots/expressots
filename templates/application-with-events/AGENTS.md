@@ -85,6 +85,7 @@ a `Fix:` line above it.
 | EXP4014 | The path in `this.Middleware.add({ path, middlewares })` has no route  | Write a route's path as `Fix:` shows, without the global prefix          |
 | EXP4015 | An option of `createTestApp()` cannot be applied, or does nothing      | Update the adapter to core's version, or use `mockProviders`             |
 | EXP4017 | A setting of an interceptor has no effect                              | Follow `Fix:`: often `priority = 1;` as a field of the class             |
+| EXP4018 | The adapter is below 5, beside `@expressots/compat` 5                  | Set the adapter and `@expressots/shared` to `^5.0.0`, and install        |
 
 Three mistakes to avoid:
 

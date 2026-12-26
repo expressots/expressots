@@ -108,17 +108,17 @@ function tail(text: string): string {
 }
 
 /**
- * Find the `@expressots/core` a project would load: the nearest one in a
- * `node_modules` folder at or above the project folder, the way Node
- * looks a package up.
+ * Find a package a project would load: the nearest one in a `node_modules`
+ * folder at or above the project folder, the way Node looks it up.
  *
  * @param cwd - Project folder.
+ * @param name - Under `@expressots`.
  * @returns The package's folder, or `undefined` when none is installed.
  */
-export function findInstalledCore(cwd: string): string | undefined {
+function findInstalled(cwd: string, name: string): string | undefined {
 	let dir = resolvePath(cwd);
 	for (;;) {
-		const candidate = join(dir, "node_modules", "@expressots", "core");
+		const candidate = join(dir, "node_modules", "@expressots", name);
 		if (existsSync(join(candidate, "package.json"))) return candidate;
 		const parent = dirname(dir);
 		if (parent === dir) return undefined;
@@ -133,14 +133,84 @@ export function findInstalledCore(cwd: string): string | undefined {
  * take the port, and stop whatever was already running on it. So this is
  * asked before anything is started.
  *
+ * v4's core is `@expressots/core` up to 4.6. Since 5.0 it is
+ * `@expressots/compat`, which a project installs under core's name or,
+ * beside v5, under its own.
+ *
  * @param cwd - Project folder.
  */
 export function supportsCheckRuns(cwd: string): boolean {
-	const core = findInstalledCore(cwd);
-	return (
-		core !== undefined &&
-		existsSync(join(core, "lib", "cjs", "application", "check-run.js"))
-	);
+	return ["core", "compat"].some((name) => {
+		const found = findInstalled(cwd, name);
+		return (
+			found !== undefined &&
+			existsSync(join(found, "lib", "cjs", "application", "check-run.js"))
+		);
+	});
+}
+
+/** What a v4 project on 5 sets beside core. */
+const THE_OTHERS =
+	'"@expressots/adapter-express" and "@expressots/shared" to "^5.0.0"';
+const ALL_OF_V4 = `Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, ${THE_OTHERS}, and install.`;
+
+/** Why a project cannot be started as a check run, in a failure's words. */
+type Refusal = Required<Pick<CheckFailure, "summary" | "fix">> &
+	Pick<CheckFailure, "code" | "why">;
+
+/** What a project without check runs should install, and why. */
+export function noCheckRuns(cwd: string): Refusal {
+	const core = findInstalled(cwd, "core");
+	return core !== undefined && existsSync(join(core, "lib/cjs/next/app.js"))
+		? {
+				summary:
+					"This project is written for v4, and its @expressots/core is v5.",
+				fix: ALL_OF_V4,
+				code: "EXP1012",
+			}
+		: {
+				summary:
+					"This project's @expressots/core does not support check runs.",
+				fix: "Upgrade @expressots/core and @expressots/adapter-express to 4.4.0 or later.",
+			};
+}
+
+/** The name and major version of an installed package. */
+function installed(
+	cwd: string,
+	name: string,
+): { name?: string; version?: string; major: number } | undefined {
+	const found = findInstalled(cwd, name);
+	if (!found) return undefined;
+	const { name: real, version } = JSON.parse(
+		readFileSync(join(found, "package.json"), "utf8"),
+	) as { name?: string; version?: string };
+	return { name: real, version, major: Number.parseInt(version ?? "", 10) };
+}
+
+/**
+ * What to say where core is on 5 and the Express adapter is not. No package
+ * manager warns: the adapter depends on its own core 4, so there are two
+ * copies of v4, and each reads only its own decorators.
+ *
+ * @param cwd - Project folder.
+ */
+export function mixedVersions(cwd: string): Required<Refusal> | undefined {
+	const adapter = installed(cwd, "adapter-express");
+	if (!adapter || !(adapter.major < 5)) return undefined;
+	const core = ["core", "compat"]
+		.map((name) => installed(cwd, name))
+		.find((one) => one !== undefined && one.major >= 5);
+	if (!core) return undefined;
+	return {
+		summary: `@expressots/adapter-express is ${adapter.version}, beside ${core.name} ${core.version}.`,
+		why: "That adapter brings a core 4 of its own, which does not read the decorators of the other: an @OnEvent handler would never run.",
+		fix:
+			core.name === "@expressots/compat"
+				? `Set ${THE_OTHERS} in package.json and install.`
+				: ALL_OF_V4,
+		code: "EXP4018",
+	};
 }
 
 /**

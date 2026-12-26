@@ -10,7 +10,7 @@ import { MetadataReader } from "../di/planning/metadata_reader.js";
 import { plan } from "../di/planning/planner.js";
 import { getServiceIdentifierAsString } from "../di/utils/serialization.js";
 import { startupWarning } from "../diagnostics/dev-warning.js";
-import { FrameworkError } from "../diagnostics/framework-error.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { listNames } from "../utils/list-names.js";
 import { INTERCEPTOR_METADATA_KEY } from "./interceptor-constants.js";

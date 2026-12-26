@@ -26,7 +26,7 @@ describe("controllersIn", () => {
 export class C {}`),
 		).toEqual(["A"]);
 		expect(
-			names(`import { controller as c } from "@expressots/core/next";
+			names(`import { controller as c } from "@expressots/core";
 @c("/a") class A {}`),
 		).toEqual(["A"]);
 		expect(

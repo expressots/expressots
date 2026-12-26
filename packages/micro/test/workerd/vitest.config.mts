@@ -24,7 +24,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@expressots/auth": here("../../../auth/lib/esm/index.mjs"),
-      "@expressots/core/next": here("../../../core/lib/esm/next/index.js"),
+      "@expressots/core/next": here("../../../core/lib/esm/index.mjs"),
       "@expressots/core/testing": here("../../../core/lib/esm/testing/index.js"),
       "@expressots/micro/cloudflare": here("../../lib/esm/cloudflare/index.js"),
       "@expressots/micro/middleware": here("../../lib/esm/middleware/index.js"),

@@ -3,7 +3,7 @@ import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
 import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 import { NotFoundError } from "../not-found.error.js";
-import { errorTypeUri } from "../error-type.js";
+import { errorTypeUri } from "@expressots/core-v5/diagnostics";
 import { ensureJsonType, PROBLEM_JSON } from "../problem.js";
 
 /**

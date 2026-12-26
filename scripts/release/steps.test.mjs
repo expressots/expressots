@@ -26,6 +26,7 @@ import {
   nextVersion,
   pendingChangesets,
   pendingStep,
+  pinned,
   planResume,
   previousVersion,
   pushTags,
@@ -801,6 +802,29 @@ test("the smoke test overrides every packed package and keeps its own", () => {
   });
 });
 
+test("a v4 project keeps v4's core, under core's name", () => {
+  const spec = "npm:@expressots/compat@4.6.2";
+  assert.equal(pinned(spec, "5.0.0"), "npm:@expressots/compat@5.0.0");
+  assert.equal(pinned("4.6.2", "5.0.0"), "5.0.0");
+
+  const tarballs = {
+    "@expressots/core": "/t/core.tgz",
+    "@expressots/compat": "/t/compat.tgz",
+  };
+  const v4 = linkTarballs(
+    { dependencies: { "@expressots/core": spec } },
+    tarballs,
+  );
+  assert.equal(v4.dependencies["@expressots/core"], "file:/t/compat.tgz");
+  assert.equal(v4.overrides["@expressots/core"], "file:/t/compat.tgz");
+  assert.equal(v4.overrides["@expressots/core-v5"], "file:/t/core.tgz");
+  const v5 = linkTarballs(
+    { dependencies: { "@expressots/core": "5.0.0" } },
+    tarballs,
+  );
+  assert.equal(v5.dependencies["@expressots/core"], "file:/t/core.tgz");
+});
+
 test("the commands it prints push the tags", () => {
   const w = world();
   w.paste(tagByHand("2.0.0"));
@@ -951,7 +975,12 @@ function checkout() {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text, { mode });
   };
-  for (const file of ["pack-local.mjs", "try-v5.mjs", "release/exec.mjs"])
+  for (const file of [
+    "pack-local.mjs",
+    "try-v5.mjs",
+    "release/exec.mjs",
+    "release/steps.mjs",
+  ])
     write(
       `work/scripts/${file}`,
       fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8"),

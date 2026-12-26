@@ -11,7 +11,8 @@
  *
  * 1. This package. In the CJS build that is the module's own `require`.
  *    In the ESM build there is none, so one is created at the place this
- *    package resolves to from the application. `import.meta.url` would be
+ *    package resolves to from the application, which lists it as
+ *    `@expressots/core` or under its own name. `import.meta.url` would be
  *    the direct way to do that, but it cannot appear in source that also
  *    compiles to CJS, and it cannot be reached through `eval` either:
  *    `import.meta` is only valid in module code, and `eval` code is not.
@@ -75,11 +76,15 @@ function resolveModuleRequire(): NodeRequire | undefined {
     return moduleRequire;
   }
 
-  // ESM build: anchor a require at this package's own location.
-  try {
-    moduleRequire = createRequire(appRequire().resolve("@expressots/core"));
-  } catch {
-    // Left unset: the caller falls back to the working directory.
+  // ESM build: anchor a require at this package's own location. `/di` tells
+  // it from v5, which is @expressots/core where no alias says otherwise.
+  for (const name of ["@expressots/core", "@expressots/compat"]) {
+    try {
+      moduleRequire = createRequire(appRequire().resolve(`${name}/di`));
+      break;
+    } catch {
+      // Left unset: the caller falls back to the working directory.
+    }
   }
   return moduleRequire;
 }

@@ -22,7 +22,7 @@ import {
   token,
   type Authenticator,
   type Identity,
-} from "../../../core/src/next/index";
+} from "@expressots/core-v5";
 import {
   cleanupAllTestApps,
   createTestApp,

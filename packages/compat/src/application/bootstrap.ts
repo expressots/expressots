@@ -8,7 +8,7 @@ import {
   isCheckRun,
   reportCheckResult,
 } from "./check-run.js";
-import { FrameworkError } from "../diagnostics/framework-error.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import fs from "fs";
 import path from "path";
 

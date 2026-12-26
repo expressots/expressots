@@ -27,7 +27,7 @@
 ## Install
 
 ```bash
-npm i @expressots/adapter-express
+npm i @expressots/adapter-express @expressots/core@npm:@expressots/compat
 ```
 
 ## What This Package Does
@@ -136,7 +136,8 @@ void main();
 ## Requirements
 
 - Express 5 (the adapter targets the Express 5 API; body parsing uses the Express 5 native parsers)
-- Node.js >= 20.19.0
+- Node.js >= 22
+- `@expressots/core` is a peer dependency, and has to be v4's API: `"@expressots/core": "npm:@expressots/compat@^5.0.0"` in your `package.json`. Set the adapter and `@expressots/shared` to `^5.0.0` with it: an adapter below 5 brings a core 4 of its own, and the start is refused with `EXP4018`. v5 applications need no adapter: they start with `serve()` from `@expressots/micro/node`.
 - `@expressots/studio-agent` is an optional peer dependency: install it to enable ExpressoTS Studio integration, or omit it with no impact on the adapter.
 - `@FileUpload()` and `Middleware.upload()` need `multer` 2 or newer, which your application installs.
 

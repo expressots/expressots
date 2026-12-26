@@ -10,7 +10,7 @@ import {
   listMetadataForTarget,
   listRegisteredBindingsForServiceIdentifier,
 } from "../utils/serialization.js";
-import { FrameworkError } from "../../diagnostics/framework-error.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { getClassName } from "./class_info.js";
 import { Context } from "./context.js";
 import {

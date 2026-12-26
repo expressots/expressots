@@ -44,6 +44,8 @@ Four directories in this repo are project scaffolds consumed by `expressots new`
 | `micro/`                   | Single-file micro API using `micro()` from `@expressots/adapter-express`.                     |
 | `provider/`                | Library scaffold for building reusable DI providers, installed in apps with `expressots add`. |
 
+In a clone of `expressots/expressots`, use the scaffolds of the branch `4.x` until 5.0.0 is on npm: `git clone --branch 4.x https://github.com/expressots/expressots.git`. Those on its `main` name `@expressots/compat`, a package of 5.0.0, and do not install yet.
+
 You can also fetch a scaffold directly without the CLI:
 
 ```bash

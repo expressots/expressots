@@ -25,15 +25,42 @@ export class ReleaseError extends Error {
 const short = (commit) => commit.slice(0, 8);
 
 // ------------------------------------------------------------- smoke test
+/** A v4 project has v4's core, @expressots/compat, under core's name. */
+const ALIAS = "npm:@expressots/compat@";
+const SECTIONS = ["dependencies", "devDependencies", "peerDependencies"];
+
+/** The same dependency at another version: an alias stays an alias. */
+export const pinned = (spec, version) =>
+  spec.startsWith(ALIAS) ? `${ALIAS}${version}` : version;
+
+/**
+ * Where a project finds each package, from the addresses of the tarballs. In a
+ * v4 project core's name is compat's, and compat has v5 as @expressots/core-v5.
+ */
+export function addressesFor(pkg, files) {
+  const isAliased = SECTIONS.some((section) =>
+    pkg[section]?.["@expressots/core"]?.startsWith(ALIAS),
+  );
+  const v5 = files["@expressots/core"];
+  return {
+    ...files,
+    ...(isAliased && { "@expressots/core": files["@expressots/compat"] }),
+    ...(v5 && { "@expressots/core-v5": v5 }),
+  };
+}
+
 /**
  * Point a project at the packed tarballs. The overrides reach the packages it
- * does not list (core depends on compat and micro): right after the version bump their
- * version is on no registry. npm refuses an override that differs from a
- * direct dependency, so both get the same `file:` address.
+ * does not list (core depends on micro, and compat on core): right after the
+ * version bump their version is on no registry. npm refuses an override that
+ * differs from a direct dependency, so both get the same `file:` address.
  */
 export function linkTarballs(pkg, tarballs) {
-  const files = Object.fromEntries(
-    Object.entries(tarballs).map(([name, file]) => [name, `file:${file}`]),
+  const files = addressesFor(
+    pkg,
+    Object.fromEntries(
+      Object.entries(tarballs).map(([name, file]) => [name, `file:${file}`]),
+    ),
   );
   const linked = { ...pkg, overrides: { ...pkg.overrides, ...files } };
   for (const section of ["dependencies", "devDependencies"]) {

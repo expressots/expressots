@@ -28,7 +28,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=18.20.5"
+    "node": ">=22.0.0"
   },
   "author": "Richard Zampieri",
   "scripts": {

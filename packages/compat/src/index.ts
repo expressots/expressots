@@ -28,3 +28,11 @@ export * from "./testing/index.js";
  * These exports are available for manual/advanced scenarios only.
  */
 export { initializePathResolution } from "./path-resolver/index.js";
+
+/**
+ * Only this package has it, so `@expressots/adapter-express` can tell v4's
+ * API from core 5. An ES module that imports a name core 5 lacks stops before
+ * any code runs: Node shows this name, and the line that asks for it.
+ * @internal
+ */
+export const EXP1012_core_is_not_v4 = false;

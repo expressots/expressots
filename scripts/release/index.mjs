@@ -60,6 +60,7 @@ import {
   nextVersion,
   pendingChangesets,
   pendingStep,
+  pinned,
   planResume,
   previousVersion as versionBefore,
   pushTags,
@@ -407,7 +408,8 @@ function syncPinnedVersions(newVersion) {
         let changed = false;
         for (const section of ["dependencies", "devDependencies", "peerDependencies"]) {
           for (const dep of Object.keys(pkg[section] ?? {})) {
-            if (names.has(dep) && pkg[section][dep] !== newVersion) { pkg[section][dep] = newVersion; changed = true; }
+            const spec = pinned(pkg[section][dep], newVersion);
+            if (names.has(dep) && pkg[section][dep] !== spec) { pkg[section][dep] = spec; changed = true; }
           }
         }
         if (changed) {
@@ -493,8 +495,8 @@ async function versionStage(currentVersion, tags, asked) {
     return null;
   }
 
-  const pinned = syncPinnedVersions(newVersion);
-  if (pinned.length) record("version", `templates/examples pinned to v${newVersion}`, "pass", `${pinned.length} package.json file(s)`);
+  const synced = syncPinnedVersions(newVersion);
+  if (synced.length) record("version", `templates/examples pinned to v${newVersion}`, "pass", `${synced.length} package.json file(s)`);
 
   // Stage 2 built compat while package.json still held v${currentVersion}, and
   // stage 6 publishes straight from dist/ without rebuilding, so the

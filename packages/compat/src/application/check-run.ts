@@ -20,7 +20,7 @@ import {
 import {
   FrameworkError,
   type FrameworkErrorDetails,
-} from "../diagnostics/framework-error.js";
+} from "@expressots/core-v5/diagnostics";
 import { getRouteRegistry } from "../provider/logger/logger.suggestions.js";
 
 /**

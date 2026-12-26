@@ -12,7 +12,8 @@ import type { Finding, UpgradeReport } from "../../src/upgrade/findings";
 import { upgrade } from "../../src/upgrade/upgrade";
 
 const PACKAGES = path.resolve(__dirname, "../../..");
-const CORE = path.join(PACKAGES, "core");
+/** v4's core, which a v4 project has under core's name. */
+const COMPAT = path.join(PACKAGES, "compat");
 
 export const CLI = path.resolve(__dirname, "../../bin/cli.js");
 export const FIXTURES = path.join(__dirname, "fixtures");
@@ -72,9 +73,10 @@ const source = (file: string): Array<string> => [
 const SOURCES = {
 	"@expressots/micro/node": source("micro/src/node/index.ts"),
 	"@expressots/micro/middleware": source("micro/src/middleware/index.ts"),
-	"@expressots/compat": source("compat/src/index.ts"),
-	"@expressots/compat/v5-shared": source("compat/src/v5-shared.ts"),
-	"@expressots/core": source("core/src/index.ts"),
+	// As a v4 project has it: compat under core's name.
+	"@expressots/core": source("compat/src/index.ts"),
+	"@expressots/core-v5": source("core/src/index.ts"),
+	"@expressots/core-v5/diagnostics": source("core/src/diagnostics/index.ts"),
 	"@expressots/core/next": source("core/src/next/index.ts"),
 	"@expressots/adapter-express": source("adapter-express/src/index.ts"),
 	"@expressots/shared": source("shared/src/index.ts"),
@@ -138,11 +140,11 @@ export function project(
 		// "junction" makes a directory link on Windows without admin rights.
 		fs.symlinkSync(fs.realpathSync(target), at, "junction");
 	};
-	link("@expressots/core", CORE);
+	link("@expressots/core", COMPAT);
 	for (const name of ["adapter-express", "micro", "shared"])
 		link(`@expressots/${name}`, path.join(PACKAGES, name));
 	for (const name of ["zod", "typescript", "class-validator", "@types/node"])
-		link(name, path.join(CORE, "node_modules", name));
+		link(name, path.join(COMPAT, "node_modules", name));
 	link("tsx", path.resolve(__dirname, "../../node_modules/tsx"));
 	// v4 applies these only where they are installed. What stands for them
 	// here says on each answer that it ran.

@@ -13,9 +13,15 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "target": "ES2020",
-    "types": ["node", "reflect-metadata", "jest"]
+    "types": ["node", "jest"]
   },
   "include": ["src/**/*.ts"],
   "files": ["./src/index.ts"],
-  "exclude": ["node_modules", "**/__tests__/*.spec.ts", "**/*.spec.ts", "scripts/**/*", "**/*early.spec/**"]
+  "exclude": [
+    "node_modules",
+    "**/__tests__/*.spec.ts",
+    "**/*.spec.ts",
+    "scripts/**/*",
+    "**/*early.spec/**"
+  ]
 }

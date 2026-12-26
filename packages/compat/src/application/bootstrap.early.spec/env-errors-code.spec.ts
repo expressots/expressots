@@ -2,7 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { IWebServer } from "@expressots/shared";
-import { FrameworkError } from "../../diagnostics/framework-error";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { Logger } from "../../provider/logger/logger.provider";
 import {
   bootstrap,

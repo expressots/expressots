@@ -31,8 +31,6 @@ const config: JestConfigWithTsJest = {
     "^@src/(.*)$": "<rootDir>/src/$1",
     "^express$":
       "<rootDir>/src/middleware/middleware-service.early.spec/__mocks__/express.js",
-    // v5's source, which some specs import, takes the shared modules from here.
-    "^@expressots/compat/v5-shared$": "<rootDir>/src/v5-shared",
     "^(\\.{1,2}/.*)\\.js$": "$1",
   },
   setupFiles: ["reflect-metadata"],
