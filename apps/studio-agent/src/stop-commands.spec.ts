@@ -417,7 +417,10 @@ describe("the agent", () => {
 
 describe("the application", () => {
   /** Start `stop-commands.fixture.mjs`, with the stand-in as its `npm`. */
-  async function application(kind: "fix" | "coverage"): Promise<{
+  async function application(
+    kind: "fix" | "coverage",
+    ...listener: string[]
+  ): Promise<{
     child: ChildProcess;
     exited: Promise<unknown>;
   }> {
@@ -446,7 +449,13 @@ describe("the application", () => {
 
     const child = real.spawn(
       process.execPath,
-      [here("./stop-commands.fixture.mjs"), runners, kind, STAND_IN],
+      [
+        here("./stop-commands.fixture.mjs"),
+        runners,
+        kind,
+        STAND_IN,
+        ...listener,
+      ],
       {
         cwd: dir,
         stdio: ["ignore", "inherit", "inherit", "ipc"],
@@ -487,14 +496,80 @@ describe("the application", () => {
   );
 
   // Windows has no signals: `kill` ends the process there without a word.
-  it.skipIf(process.platform === "win32")(
-    "ends on a signal that it does not listen to, with its commands",
-    async () => {
+  describe.skipIf(process.platform === "win32")("on a signal", () => {
+    const answer = (child: ChildProcess): Promise<unknown> =>
+      new Promise((resolve) => child.once("message", resolve));
+    const ask = (child: ChildProcess, what: string): Promise<unknown> => {
+      const answered = answer(child);
+      child.send(what);
+      return answered;
+    };
+
+    it("ends with its commands when it does not listen", async () => {
       const { child, exited } = await application("coverage");
       const command = await nextCommand();
       child.kill("SIGINT");
       expect(await command.ended).toEqual(KILLED);
       expect(await exited).toBe("SIGINT");
-    },
-  );
+    });
+
+    it.each(["before", "after"])(
+      "is ended by a listener that does so only when it is alone, added %s the command",
+      async (when) => {
+        const { child, exited } = await application("coverage", "alone", when);
+        const command = await nextCommand();
+        if (when === "after") await ask(child, "listen");
+        child.kill("SIGTERM");
+        expect(await exited).toBe("SIGTERM");
+        expect(await command.ended).toEqual(KILLED);
+        expect(fs.existsSync(path.join(dir, "cleaned-up"))).toBe(true);
+      },
+    );
+
+    it.each(["before", "after"])(
+      "is ended by the listener of a start that began %s the command",
+      async (when) => {
+        const { child, exited } = await application("coverage", "start", when);
+        const command = await nextCommand();
+        if (when === "after") await ask(child, "listen");
+        child.kill("SIGTERM");
+        expect(await exited).toBe(3);
+        expect(await command.ended).toEqual(KILLED);
+      },
+    );
+
+    it.each(["before", "after"])(
+      "goes on after the first with a listener of once(), added %s the command, and ends with the second",
+      async (when) => {
+        // The commands outlive the first signal too.
+        vi.stubEnv("STAND_IN_STUBBORN", "1");
+        const { child, exited } = await application("coverage", "once", when);
+        const command = await nextCommand();
+        if (when === "after") await ask(child, "listen");
+        const wentOn = answer(child);
+        child.kill("SIGINT");
+        expect(await wentOn).toBe("went on");
+        child.kill("SIGINT");
+        expect(await exited).toBe("SIGINT");
+        expect(await command.ended).toEqual(KILLED);
+      },
+    );
+
+    it("keeps no listener once the signal has ended the command", async () => {
+      const { child } = await application("coverage", "always", "before");
+      const command = await nextCommand();
+      const wentOn = answer(child);
+      child.kill("SIGINT");
+      expect(await wentOn).toBe("went on");
+      expect(await command.ended).toEqual(KILLED);
+      // The system may take a moment to clear the processes away.
+      await vi.waitFor(async () => {
+        const { before, after } = (await ask(child, "count")) as {
+          before: number[];
+          after: number[];
+        };
+        expect(after).toEqual(before);
+      }, 4000);
+    });
+  });
 });

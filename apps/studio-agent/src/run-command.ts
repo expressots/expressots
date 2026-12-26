@@ -141,7 +141,8 @@ function endTree(
       .unref();
   } else {
     signalGroup(pid, "SIGTERM");
-    if (groups.has(pid)) groups.set(pid, "SIGKILL");
+    const group = groups.get(pid);
+    if (group) group.next = "SIGKILL";
   }
 
   const grace = setTimeout(() => {
@@ -181,42 +182,80 @@ function signalGroup(pid: number, name: NodeJS.Signals | 0): boolean {
 // neither does an application that ends without stopping the agent. While
 // commands run, these listeners make up for that.
 
-/** The groups that run, by their leader, and the signal each gets next. */
-const groups = new Map<number, "SIGTERM" | "SIGKILL">();
-const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+interface Group {
+  child: ChildProcess;
+  /** The signal that it gets next. */
+  next: "SIGTERM" | "SIGKILL";
+}
+/** The groups that run, by the process id of their leader. */
+const groups = new Map<number, Group>();
+const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+/** Marks the listener, also that of a second copy of this module. */
+const OURS = Symbol.for("expressots.studio-agent.signal-listener");
 
 function endWithApplication(child: ChildProcess): void {
   const { pid } = child;
   if (pid === undefined || process.platform === "win32") return;
-  if (groups.size === 0) {
+  const first = groups.size === 0;
+  groups.set(pid, { child, next: "SIGTERM" });
+  if (first) {
     process.on("exit", endGroups);
-    // First in the row, so that it sees a listener that is there `once`.
-    for (const name of SIGNALS) process.prependListener(name, onSignal);
+    for (const name of SIGNALS) listenFirst(name);
+    process.on("newListener", onNewListener);
   }
-  groups.set(pid, "SIGTERM");
   child.once("close", () => {
     // One that was asked to end is followed by `endTree`.
-    if (groups.get(pid) === "SIGTERM") forget(pid);
+    if (groups.get(pid)?.next === "SIGTERM") forget(pid);
   });
 }
 
 function forget(pid: number): void {
   if (!groups.delete(pid) || groups.size > 0) return;
   process.off("exit", endGroups);
+  process.off("newListener", onNewListener);
   for (const name of SIGNALS) process.off(name, onSignal);
 }
 
 function endGroups(): void {
-  for (const [pid, name] of groups) signalGroup(pid, name);
+  for (const [pid, { next }] of groups) signalGroup(pid, next);
 }
 
-/** A signal that nobody else listens to ends the application, as without us. */
-function onSignal(name: NodeJS.Signals): void {
-  if (process.listenerCount(name) > 1) return;
-  endGroups();
-  for (const pid of [...groups.keys()]) forget(pid);
-  process.kill(process.pid, name);
+/**
+ * Put `onSignal` first in the row, so that it is gone before anybody counts
+ * the listeners, and sees one of `once()` before that is called and gone.
+ */
+function listenFirst(name: NodeJS.Signals): void {
+  if (groups.size === 0 || process.listeners(name)[0] === onSignal) return;
+  process.off(name, onSignal);
+  process.prependListener(name, onSignal);
 }
+
+/** Somebody may put a listener before ours: go before it again. */
+function onNewListener(name: string | symbol, listener: object): void {
+  // Two copies of this module would otherwise overtake each other for ever.
+  if (OURS in listener || !SIGNALS.includes(name as NodeJS.Signals)) return;
+  process.nextTick(listenFirst, name as NodeJS.Signals);
+}
+
+/**
+ * End the commands on a signal, as Ctrl+C in the terminal would, and leave
+ * the application to its own listeners. Some of them, as signal-exit's, end
+ * the process only when they are alone, so this one is gone while they run.
+ * Without any, the signal ends the application, as without us.
+ */
+const onSignal = Object.assign(
+  (name: NodeJS.Signals): void => {
+    process.off(name, onSignal);
+    for (const [pid, { child, next }] of groups) {
+      if (next === "SIGTERM") endTree(child, GRACE_MS);
+      else signalGroup(pid, next);
+    }
+    if (process.listenerCount(name) === 0) process.kill(process.pid, name);
+    // The application goes on. The next signal is for the commands too.
+    process.nextTick(listenFirst, name);
+  },
+  { [OURS]: true },
+);
 
 /**
  * The output of a command that `finishes`, through files. A pipe would break
