@@ -23,6 +23,22 @@ const FOR_PARSER = /[^\w!$%&()*+,./:;=?@~-]|\/(?:\.|%2e)|\?$/i;
 /** The parser is as fast for a longer target. */
 const LONGEST = 256;
 
+/**
+ * A name or an address, with an optional port. Anything else in `Host` could
+ * end the host early once it is joined with the target, and the path would
+ * begin in it: `req.url`, which a fallback goes by, has another one then.
+ */
+const PLAIN_HOST = /^(?:\[[\da-f:.]+\]|[^\s/?#\\@:[\]]+)(?::\d*)?$/i;
+
+/** What stands before the path of a target that names its host: scheme and host. */
+const BEFORE_PATH = /^https?:\/\/([^/?#\\]*)/i;
+
+/** An absolute target in origin form, as a request that names its host apart has it. */
+export function originForm(target: string): string {
+  const path = target.replace(BEFORE_PATH, "");
+  return path.charCodeAt(0) === 47 ? path : `/${path}`;
+}
+
 /** Hosts kept as known, per scheme. All are forgotten when there are more. */
 const MOST_HOSTS = 100;
 
@@ -80,27 +96,39 @@ forward(LightUrl.prototype, URL.prototype, toReal, true);
 /**
  * The function that gives each request's URL, for one handler.
  *
- * A host is known once the parser has read it back unchanged, so none is
- * judged here: `host` then holds nothing that ends or moves it, and the "/"
- * of the target ends it as it did then.
+ * A host is known once it was found plain and the parser has read it back
+ * unchanged, so none is judged twice: it then holds nothing that ends or
+ * moves it, and the "/" of the target ends it as it did then.
  *
- * @throws TypeError from the `URL` parser, for a target or host it refuses.
+ * @throws TypeError for a target or host the `URL` parser refuses, a `Host`
+ *   that is not {@link PLAIN_HOST}, and a target that is neither a path nor
+ *   `http(s)://` with such a host.
  */
 export function urlReader(): (req: IncomingMessage) => URL {
   // Apart, as a port that is the default of one scheme is dropped in it alone.
   const known = { http: new Set<string>(), https: new Set<string>() };
   return (req) => {
     const target = req.url ?? "/";
+    const named = headerOf(req, "host") as string | undefined;
     // An origin-form target ("/path") is appended rather than resolved, so
     // "//x" stays a path instead of becoming the host "x".
-    if (target.charCodeAt(0) !== 47) return new URL(target);
+    if (target.charCodeAt(0) !== 47) {
+      checkHost(named ?? "localhost");
+      checkHost(BEFORE_PATH.exec(target)?.[1] ?? "");
+      return new URL(target);
+    }
     const scheme = (req.socket as { encrypted?: boolean }).encrypted === true ? "https" : "http";
-    const host = (headerOf(req, "host") as string | undefined) ?? "localhost";
+    // HTTP/1.0 has requests without one. Node answers those of HTTP/1.1 itself.
+    const host = named ?? "localhost";
     const href = `${scheme}://${host}${target}`;
     const hosts = known[scheme];
-    if (target.length <= LONGEST && hosts.has(host) && !FOR_PARSER.test(target)) {
-      return new LightUrl(href, target) as unknown as URL;
+    if (hosts.has(host)) {
+      if (target.length <= LONGEST && !FOR_PARSER.test(target)) {
+        return new LightUrl(href, target) as unknown as URL;
+      }
+      return new URL(href);
     }
+    checkHost(host);
     const url = new URL(href);
     if (url.host === host) {
       if (hosts.size >= MOST_HOSTS) hosts.clear();
@@ -108,4 +136,8 @@ export function urlReader(): (req: IncomingMessage) => URL {
     }
     return url;
   };
+}
+
+function checkHost(host: string): void {
+  if (!PLAIN_HOST.test(host)) throw new TypeError("Invalid host");
 }

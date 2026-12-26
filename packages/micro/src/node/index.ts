@@ -112,6 +112,8 @@ export interface NodeHandlerOptions<TEnv = unknown> {
    * route, OPTIONS on a route's path, any case, a trailing slash. A target
    * the two could read as different paths (dot segments, a backslash, a
    * `#`, two slashes at the end) is answered with the 404, not handed over.
+   * One that names its host (`GET http://host/path`) reaches the listener as
+   * its path, `/path`.
    *
    * {@link serve} stops the listener of `AppExpress.getRequestListener()`
    * (ExpressoTS v4) after the application, however the server ends. Pass that
@@ -165,18 +167,7 @@ function environmentGiven(handler: object): string | undefined {
   return (handler as { [ENVIRONMENT]?: string })[ENVIRONMENT];
 }
 
-function urlOf(req: IncomingMessage): URL {
-  const target = req.url ?? "/";
-  // An origin-form target ("/path") is appended rather than resolved, so
-  // "//x" stays a path instead of becoming the host "x".
-  if (target.startsWith("/")) {
-    const encrypted = (req.socket as { encrypted?: boolean }).encrypted === true;
-    return new URL(`${encrypted ? "https" : "http"}://${req.headers.host ?? "localhost"}${target}`);
-  }
-  return new URL(target);
-}
-
-function toRequest(req: IncomingMessage, signal: AbortSignal, lazy: boolean): Request {
+function toRequest(req: IncomingMessage, url: URL, signal: AbortSignal, lazy: boolean): Request {
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
@@ -188,7 +179,7 @@ function toRequest(req: IncomingMessage, signal: AbortSignal, lazy: boolean): Re
     init.body = lazy ? lazyBody(req) : (Readable.toWeb(req) as ReadableStream<Uint8Array>);
     init.duplex = "half";
   }
-  return new Request(urlOf(req), init);
+  return new Request(url, init);
 }
 
 async function writeResponse(
@@ -271,7 +262,7 @@ export function toNodeHandler<TEnv = unknown>(
     const head = req.method === "HEAD";
     const request = new NodeRequest(req, res, url, adapter);
     const failed = (error: unknown): void =>
-      failUnlessAnswered(request[HANDOVER], error, req, res, environment);
+      failUnlessAnswered(request[HANDOVER], error, request, res, environment);
     const write = (response: Response): Promise<void> | void => {
       const handover = request[HANDOVER];
       if (handover) {
@@ -339,22 +330,22 @@ function unlessAnswered(
 function failUnlessAnswered(
   handover: Promise<Response> | undefined,
   error: unknown,
-  req: IncomingMessage,
+  request: Pick<Request, "method" | "url">,
   res: ServerResponse,
   environment: string | undefined,
 ): void {
-  if (handover) void unlessAnswered(handover, () => fail(error, req, res, environment));
-  else fail(error, req, res, environment);
+  if (handover) void unlessAnswered(handover, () => fail(error, request, res, environment));
+  else fail(error, request, res, environment);
 }
 
 function fail(
   error: unknown,
-  req: IncomingMessage,
+  request: Pick<Request, "method" | "url">,
   res: ServerResponse,
   environment: string | undefined,
 ): void {
   // The path alone, as the application has it: a query holds tokens.
-  const at = requestFields(req.method ?? "GET", urlOf(req).pathname);
+  const at = requestFields(request.method, new URL(request.url).pathname);
   log(environment, "error", `Could not answer ${at.method} ${at.path}`, { ...at, error });
   if (res.headersSent) {
     res.destroy();
@@ -373,6 +364,7 @@ function standardHandler<TEnv>(
 ): RequestListener {
   const environment = environmentGiven(fetch);
   const addressOf = addressReader(trustProxy, "toNodeHandler", environment);
+  const readUrl = urlReader();
   function readAddress(this: { [NODE_REQUEST]: IncomingMessage }): string | undefined {
     return addressOf(this[NODE_REQUEST]);
   }
@@ -384,7 +376,7 @@ function standardHandler<TEnv>(
 
     let request: Request;
     try {
-      request = toRequest(req, aborted.signal, fallback !== undefined);
+      request = toRequest(req, readUrl(req), aborted.signal, fallback !== undefined);
     } catch {
       res.statusCode = 400;
       res.end();
@@ -404,7 +396,7 @@ function standardHandler<TEnv>(
         const write = (): Promise<void> => writeResponse(response, res, request.method === "HEAD");
         return handover ? unlessAnswered(handover, write) : write();
       })
-      .catch((error) => failUnlessAnswered(handover, error, req, res, environment));
+      .catch((error) => failUnlessAnswered(handover, error, request, res, environment));
   };
 }
 
