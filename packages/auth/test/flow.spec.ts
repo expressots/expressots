@@ -231,7 +231,17 @@ describe("a sign-in", () => {
     expect(provider.last("/token").form.get("client_secret")).toBe(CLIENT_SECRET);
   });
 
-  it("reads its cookies by their exact names, beside others with a space in theirs", async () => {
+  // A test each, so that a failure names its case, and so that 95 calls to
+  // WebCrypto, one after the other, do not share one test's time limit.
+  it.each(
+    ["\u00a0", "\u2000", "\u3000", "\ufeff"].flatMap((space) => {
+      const code = `U+${space.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+      return [
+        { where: `${code} before`, around: (name: string): string => `${space}${name}` },
+        { where: `${code} after`, around: (name: string): string => `${name}${space}` },
+      ];
+    }),
+  )("reads its cookies by their exact names, beside others with $where", async ({ around }) => {
     /** Set past `Headers`, which takes only U+00A0 of these on every runtime. */
     const send = (url: string, cookie: string): Promise<Response> => {
       const request = new Request(new URL(url, ORIGIN));
@@ -241,27 +251,21 @@ describe("a sign-in", () => {
     };
     await browser.signIn("/api/auth/corp");
     const session = browser.cookies.get(SESSION)!;
-    for (const space of ["\u00a0", "\u2000", "\u3000", "\ufeff"])
-      for (const around of [
-        (name: string): string => `${space}${name}`,
-        (name: string): string => `${name}${space}`,
-      ]) {
-        const other = around(SESSION);
-        for (const [cookie, status] of [
-          [`${other}=x; ${SESSION}=${session}`, 200],
-          [`${SESSION}=${session}; ${other}=x`, 200],
-          [`${other}=${session}`, 401],
-        ] as const)
-          expect([cookie, (await send("/api/me", cookie)).status]).toEqual([cookie, status]);
+    const other = around(SESSION);
+    for (const [cookie, status] of [
+      [`${other}=x; ${SESSION}=${session}`, 200],
+      [`${SESSION}=${session}; ${other}=x`, 200],
+      [`${other}=${session}`, 401],
+    ] as const)
+      expect([cookie, (await send("/api/me", cookie)).status]).toEqual([cookie, status]);
 
-        const callback = await browser.toCallback("/api/auth/corp");
-        const [name] = pendingOf(browser);
-        const value = browser.cookies.get(name)!;
-        browser.cookies.delete(name);
-        expect((await send(callback, `${around(name)}=${value}`)).status).toBe(400);
-        const cookie = `${around(name)}=x; ${name}=${value}`;
-        expect([cookie, (await send(callback, cookie)).status]).toEqual([cookie, 303]);
-      }
+    const callback = await browser.toCallback("/api/auth/corp");
+    const [name] = pendingOf(browser);
+    const value = browser.cookies.get(name)!;
+    browser.cookies.delete(name);
+    expect((await send(callback, `${around(name)}=${value}`)).status).toBe(400);
+    const cookie = `${around(name)}=x; ${name}=${value}`;
+    expect([cookie, (await send(callback, cookie)).status]).toEqual([cookie, 303]);
   });
 
   it("logs out, from this site only", async () => {
