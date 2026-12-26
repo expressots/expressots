@@ -56,7 +56,8 @@ describe("an unknown option stops the start (EXP4006)", () => {
     expect(error.message).toBe(
       'DELETE /api/invoice/:id (Invoices.remove) has no option "guard".\n' +
         "  Requested by: DELETE /api/invoice/:id (Invoices.remove)\n" +
-        "  Fix: Did you mean guards? The options are body, params, query, headers, status, middleware, maxBodySize, guards, interceptors, public.\n" +
+        "  Why: it would do nothing.\n" +
+        "  Fix: The options are body, params, query, headers, status, middleware, maxBodySize, guards, interceptors, public.\n" +
         "  Code: EXP4006",
     );
   });
@@ -72,7 +73,7 @@ describe("an unknown option stops the start (EXP4006)", () => {
     expect(error.message).toContain(
       'GET /api/data (Data.list) has no option "maxBody".',
     );
-    expect(error.details.fix).toContain("Did you mean maxBodySize?");
+    expect(error.details.fix).toMatch(/The options are .*\bmaxBodySize\b/);
   });
 
   it("on @controller()", () => {
@@ -86,7 +87,8 @@ describe("an unknown option stops the start (EXP4006)", () => {
       code: "EXP4006",
       details: {
         requestedBy: "@controller() on Open",
-        fix: "Did you mean guards? The options are scope, guards, interceptors.",
+        why: "it would do nothing.",
+        fix: "The options are scope, guards, interceptors.",
       },
     });
   });
@@ -99,7 +101,7 @@ describe("an unknown option stops the start (EXP4006)", () => {
     });
     const error = refusal(() => start(createModule([Open])));
     expect(error.message).toContain('Open has no option "guard".');
-    expect(error.details.fix).toContain("Did you mean guards?");
+    expect(error.details.fix).toMatch(/The options are .*\bguards\b/);
   });
 
   it("on createApp(), before anything is made", () => {
@@ -116,7 +118,7 @@ describe("an unknown option stops the start (EXP4006)", () => {
     expect(error.message).toContain(
       'createApp() has no option "authenticator".',
     );
-    expect(error.details.fix).toContain("Did you mean authenticate?");
+    expect(error.details.fix).toMatch(/The options are .*\bauthenticate\b/);
     expect(made).toBe(0);
   });
 
@@ -138,6 +140,14 @@ describe("an unknown option stops the start (EXP4006)", () => {
 });
 
 describe("known options", () => {
+  const anything = {
+    "~standard": {
+      version: 1 as const,
+      vendor: "test",
+      validate: (value: unknown) => ({ value }),
+    },
+  };
+
   it("are all accepted, in the four places, in a const and spread in", async () => {
     const shared = { guards: [Roles.require("admin")], interceptors: [] };
     const all = {
@@ -146,10 +156,10 @@ describe("known options", () => {
       maxBodySize: 10,
       middleware: [],
       public: false,
-      body: undefined,
-      params: undefined,
-      query: undefined,
-      headers: undefined,
+      body: anything,
+      params: anything,
+      query: anything,
+      headers: anything,
     };
     class Clock {
       readonly now = 1;
@@ -186,7 +196,7 @@ describe("known options", () => {
   });
 });
 
-describe("the nearest name", () => {
+describe("the names in the fix", () => {
   const known = [
     "body",
     "params",
@@ -202,22 +212,8 @@ describe("the nearest name", () => {
     refusal(() => checkNames<Known, keyof Known>({ [name]: 1 }, known, "x"))
       .details.fix;
 
-  it.each([
-    ["guard", "guards"],
-    ["gaurds", "guards"],
-    ["gards", "guards"],
-    ["param", "params"],
-    ["publik", "public"],
-    ["interceptor", "interceptors"],
-    ["middlewares", "middleware"],
-    ["maxBody", "maxBodySize"],
-    ["statusCode", "status"],
-  ])("for %s is %s", (name, near) => {
-    expect(fixFor(name)).toMatch(new RegExp(`^Did you mean ${near}\\? The`));
-  });
-
-  it.each([["id"], ["port"], ["path"], ["roles"], ["cors"], [""]])(
-    "is not guessed for %j: the fix lists the names",
+  it.each([["guard"], ["id"], ["port"], ["path"], ["roles"], ["cors"], [""]])(
+    "%j is answered with all of them",
     (name) => {
       expect(fixFor(name)).toBe(`The options are ${known.join(", ")}.`);
     },

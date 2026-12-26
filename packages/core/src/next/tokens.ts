@@ -45,8 +45,11 @@ export function token<T>(name: string): TypedToken<T> {
 }
 
 /** The name a token, a guard or any other part goes by in messages and in the data API. */
-export function nameOf(part: object): string {
-  return (part as { name?: string }).name || "(anonymous)";
+export function nameOf(part: object | undefined): string {
+  // An import cycle leaves a name without its value.
+  return part
+    ? (part as { name?: string }).name || "(anonymous)"
+    : "an import not loaded yet";
 }
 
 /**

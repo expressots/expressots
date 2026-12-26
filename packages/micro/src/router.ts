@@ -7,6 +7,7 @@
  * ignored, `:name` for a parameter, `*name` for the rest of the path.
  */
 
+import { failure } from "./failure.js";
 import { HttpError } from "./problem.js";
 
 /** A route's path, compiled. */
@@ -19,7 +20,9 @@ export interface CompiledPath {
 }
 
 const PARAM = /:([A-Za-z_$][\w$]*)/g;
-const NAME = /^[A-Za-z_$][\w$]*$/;
+// What no path can hold: a wildcard with no name or with more after it, a ":" that
+// starts no name, a "?" or a "\", as in Express's patterns.
+const NO_PATH = /(?:^|\/)\*(?![A-Za-z_$][\w$]*\/?$)|:(?![A-Za-z_$:])|\?|\\/;
 
 /**
  * Join a prefix and a path into one path with a leading slash and no
@@ -49,24 +52,20 @@ export function encodePath(path: string): string {
  *   valid name or a wildcard is not the last segment.
  */
 export function compilePath(path: string): CompiledPath {
+  if (NO_PATH.test(path))
+    throw failure(
+      `Route "${path}"`,
+      "is no path the router knows",
+      "it knows no patterns.",
+      "Write /:id for a segment and /*rest, last, for all others.",
+    );
   const keys: Array<string> = [];
   const segments = path.split("/").filter(Boolean);
-  let source = "";
 
-  segments.forEach((segment, index) => {
+  const source = segments.map((segment) => {
     if (segment.startsWith("*")) {
-      const name = segment.slice(1);
-      if (!NAME.test(name)) {
-        throw new Error(
-          `Route "${path}": a wildcard needs a name, as in "/*rest". The value is the rest of the path.`,
-        );
-      }
-      if (segments[index + 1]) {
-        throw new Error(`Route "${path}": a wildcard can only be the last segment.`);
-      }
-      keys.push(name);
-      source += "/(.+)";
-      return;
+      keys.push(segment.slice(1));
+      return "/(.+)";
     }
 
     // Text and parameter names by turns, from text to text.
@@ -75,25 +74,22 @@ export function compilePath(path: string): CompiledPath {
       .map((part, at) =>
         at % 2 ? (keys.push(part), part) : encodePath(part).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
       );
-    if (parts.at(-1)!.includes(":")) {
-      throw new Error(
-        `Route "${path}": "${segment}" has a ":" that does not start a parameter name.`,
-      );
-    }
     // A parameter ends at the first text that stands before the next one, so
     // it must not hold that text after its first character. A segment then
     // has one way to be read, and the time to match grows with its length.
     // The last parameter has the rest of the segment.
-    source +=
+    return (
       "/" +
       parts
+
         .map((part, at) =>
           at % 2 ? (parts[at + 2] ? `([^/](?:(?!${parts[at + 1]})[^/])*)` : "([^/]+?)") : part,
         )
-        .join("");
+        .join("")
+    );
   });
 
-  return { path, keys, regex: new RegExp(`^${source}/?$`, "i") };
+  return { path, keys, regex: new RegExp(`^${source.join("")}/?$`, "i") };
 }
 
 /**
@@ -149,8 +145,7 @@ function distance(a: string, b: string): number {
 function normalize(path: string): string {
   return path
     .replace(/:[^/]+/g, ":param")
-    .replace(/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "/:id")
-    .replace(/\/\d+/g, "/:id");
+    .replace(/\/([\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}|\d+)/gi, "/:id");
 }
 
 /**

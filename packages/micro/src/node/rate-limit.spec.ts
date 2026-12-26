@@ -145,7 +145,7 @@ describe("rateLimit()", () => {
 
   it.each<[string, unknown, string]>([
     ["seconds for milliseconds", { windowMs: 60 }, "60_000 is a minute"],
-    ["a missing variable", { max: Number(undefined) }, "cannot use NaN as max"],
+    ["a missing variable", { max: Number(undefined) }, "cannot use NaN"],
     ["no requests at all", { max: 0 }, "1 or more"],
     ["a string", { max: "10" }, "Give a whole number"],
     ["Infinity", { max: Infinity }, "cannot use Infinity"],

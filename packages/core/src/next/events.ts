@@ -7,6 +7,7 @@
 
 import { log } from "@expressots/micro";
 import { inject } from "./container.js";
+import { adviceFor, fail } from "./option-names.js";
 import type { ListenerRecord, ProviderRecord } from "./records.js";
 import { listenerRecords, provideScopes } from "./registry.js";
 import { token, type Class, type EventClass, type Token } from "./tokens.js";
@@ -34,21 +35,22 @@ interface Bound {
 /**
  * Publishes events to their listeners. Get it with `inject(EventEmitter)`.
  * @public API
+ *
+ * `createApp()` gives it the environment, for what a failure logs, and
+ * subscribes the listeners. `pending` has the deferred runs not finished yet,
+ * by their number: the runtime's `waitUntil` waits for them after a response.
+ * `deferred` is the number the next one gets.
  */
 export class EventEmitter {
   declare private readonly environment?: string;
   private readonly listeners = new Map<EventClass, Array<Bound>>();
-  /** Deferred runs not finished yet, by their number: the runtime's `waitUntil` waits for them after a response. */
   readonly pending = new Map<number, Promise<void>>();
-  /** @internal How many runs have been deferred: the number the next one gets. */
   deferred = 0;
 
-  /** @param environment - The application's, for what a failure logs. `createApp()` gives it. */
   constructor(environment?: string) {
     this.environment = environment;
   }
 
-  /** @internal Subscribe a listener; `createApp()` does it at start. */
   subscribe(event: EventClass, listener: Bound): void {
     const list = this.listeners.get(event) ?? [];
     list.push(listener);
@@ -61,6 +63,7 @@ export class EventEmitter {
    * listener is reported and the others still run; the promise resolves
    * once all have run, or at once with `defer`.
    */
+  emit(event: object, options?: EmitOptions): Promise<void>;
   emit(event: object, options: EmitOptions = {}): Promise<void> {
     const list = this.listeners.get(event.constructor as EventClass);
     if (list) {
@@ -130,6 +133,19 @@ export function onEvent<E extends EventClass>(
     context?: ClassDecoratorContext<T>,
   ): void => {
     void context;
+    const who = `@onEvent() on ${target.name}`;
+    checkEvent(event, who);
+    // A field or a parent class can hold it too: refused is only a class
+    // that shows it nowhere.
+    if (
+      !target.prototype.handle &&
+      Object.getPrototypeOf(target) === Function.prototype &&
+      !/\bhandle\b/.test(String(target))
+    )
+      throw fail("EXP4006", who, "has no handle()", [
+        "nothing would answer the event.",
+        `Add handle(event: ${event.name}) to ${target.name}.`,
+      ]);
     // Decorators below this one run first: a scope they set stays.
     if (!provideScopes.has(target)) provideScopes.set(target, "application");
     const list = listenerRecords.get(target) ?? [];
@@ -166,6 +182,12 @@ export function on<
   spec: { name?: string; deps?: D; priority?: number },
   handler: (event: InstanceType<E>, deps: Instances<D>) => unknown,
 ): ListenerRecord {
+  checkEvent(event, "on()");
+  if (typeof handler !== "function")
+    throw fail("EXP4006", `on(${event.name})`, "has no handler", [
+      "nothing would answer the event.",
+      `Write on(${event.name}, {}, (event) => { ... }).`,
+    ]);
   const name = spec.name ?? `on(${event.name})`;
   const deps = Object.entries(spec.deps ?? {}) as Array<[string, Token]>;
   const provider: ProviderRecord = Object.freeze({
@@ -182,4 +204,19 @@ export function on<
     call: (target: unknown, payload: unknown) =>
       handler(payload as InstanceType<E>, target as Instances<D>),
   });
+}
+
+/** Refuse what no emit() could reach. */
+function checkEvent(event: unknown, who: string): void {
+  if (typeof event !== "function")
+    throw fail(
+      "EXP4006",
+      who,
+      "names no event",
+      adviceFor(
+        event,
+        "an event is told by its class.",
+        "Pass the event's class, such as OrderPlaced.",
+      ),
+    );
 }

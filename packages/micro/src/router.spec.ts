@@ -130,7 +130,7 @@ describe("compilePath()", () => {
 
   it("refuses a colon that starts no name", () => {
     expect(() => compilePath("/users/:id:")).toThrow(
-      'Route "/users/:id:": ":id:" has a ":" that does not start a parameter name.',
+      'Route "/users/:id:" is no path the router knows.',
     );
   });
 });

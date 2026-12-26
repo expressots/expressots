@@ -7,17 +7,22 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { cors } from "@expressots/micro/middleware";
-import { rateLimit, serve } from "@expressots/micro/node";
+import { rateLimit, serve, toNodeHandler } from "@expressots/micro/node";
 import { z } from "zod";
 import {
   GET,
   POST,
+  anyGuards,
+  combineGuards,
   controller,
   cookie,
   createApp,
   createModule,
+  defineController,
   defineEnv,
+  defineRoles,
   inject,
+  on,
   onEvent,
   provide,
   provideSingleton,
@@ -134,6 +139,13 @@ afterEach(() => {
   logged.mockRestore();
 });
 
+/** A controller whose one route has these options. */
+const routeWith = (options: object) =>
+  defineController("/orders", {
+    name: "OrderController",
+    routes: (route) => ({ create: route.POST("/", options, () => "made") }),
+  });
+
 const mistakes: ReadonlyArray<Mistake> = [
   {
     code: "EXP1001",
@@ -146,14 +158,12 @@ const mistakes: ReadonlyArray<Mistake> = [
       return start([Mailer]);
     },
     names: ["Mailer", "API_KEY"],
-    lacks: ["why"],
   },
   {
-    code: "EXP1001",
+    code: "EXP1007",
     mistake: "an instance as authenticate, not its class",
     make: () => start([AdminController], { authenticate: new Accounts() }),
     names: ["authenticate"],
-    lacks: ["requestedBy", "why", "fix", "names"],
   },
   {
     code: "EXP1003",
@@ -168,7 +178,6 @@ const mistakes: ReadonlyArray<Mistake> = [
       return start([Tenant, Reports]);
     },
     names: ["Reports", "Tenant"],
-    lacks: ["requestedBy", "why"],
   },
   {
     code: "EXP1003",
@@ -179,7 +188,6 @@ const mistakes: ReadonlyArray<Mistake> = [
       return start([AdminController], { authenticate: Sessions });
     },
     names: ["Sessions"],
-    lacks: ["why"],
   },
   {
     code: "EXP1004",
@@ -196,14 +204,12 @@ const mistakes: ReadonlyArray<Mistake> = [
       return start([Orders, Stock]);
     },
     names: ["Orders", "Stock"],
-    lacks: ["requestedBy", "why"],
   },
   {
     code: "EXP1005",
     mistake: "inject() outside of a constructor",
     make: () => inject(API_KEY),
     names: ["API_KEY"],
-    lacks: ["requestedBy", "why"],
   },
   {
     code: "EXP1006",
@@ -214,14 +220,12 @@ const mistakes: ReadonlyArray<Mistake> = [
         { provide: API_KEY, useValue: `${SECRET}-2` },
       ]),
     names: ["API_KEY", "ShopModule"],
-    lacks: ["requestedBy", "why"],
   },
   {
     code: "EXP1007",
     mistake: "guards without an authenticator",
     make: () => start([AdminController]),
     names: ["GET /admin", "AdminController.read", "authenticate"],
-    lacks: ["why"],
   },
   {
     code: "EXP1008",
@@ -236,7 +240,6 @@ const mistakes: ReadonlyArray<Mistake> = [
       return start([SendReceipt]);
     },
     names: ["SendReceipt"],
-    lacks: ["requestedBy", "why"],
   },
   {
     code: "EXP1009",
@@ -287,8 +290,7 @@ const mistakes: ReadonlyArray<Mistake> = [
         other.close();
       }
     },
-    names: ["Port ", "serve("],
-    lacks: ["why"],
+    names: ["port ", "serve("],
   },
   {
     code: "EXP4006",
@@ -299,21 +301,18 @@ const mistakes: ReadonlyArray<Mistake> = [
       return createApp([Mailer as never]);
     },
     names: ["createApp()", "Mailer"],
-    lacks: ["requestedBy", "why"],
   },
   {
     code: "EXP4006",
     mistake: "a module an import cycle left undefined",
     make: () => createApp([undefined as never]),
     names: ["createApp()"],
-    lacks: ["requestedBy", "why", "names"],
   },
   {
     code: "EXP4006",
     mistake: "a misspelled option of createApp()",
     make: () => start([UserController], { interceptor: [] }),
     names: ["createApp()", '"interceptor"', "interceptors"],
-    lacks: ["why"],
   },
   {
     code: "EXP4006",
@@ -329,35 +328,30 @@ const mistakes: ReadonlyArray<Mistake> = [
       return start([OrderController]);
     },
     names: ["POST /orders", "OrderController.create", '"stauts"', "status"],
-    lacks: ["why"],
   },
   {
     code: "EXP4006",
     mistake: "a size limit that is no number",
     make: () => start([UserController], { maxBodySize: "1mb" }),
-    names: ["maxBodySize", "1mb"],
-    lacks: ["why"],
+    names: ["maxBodySize", "this string"],
   },
   {
     code: "EXP4006",
     mistake: "a cookie's value in place of its name",
     make: () => cookie(`${SECRET}=`, "sid"),
     names: ["cookie()", "name"],
-    lacks: ["why"],
   },
   {
     code: "EXP4006",
     mistake: "an origin of cors() that no browser sends",
     make: () => cors({ origin: "https://shop.test/" }),
-    names: ["cors({ origin })", "https://shop.test/"],
-    lacks: ["why"],
+    names: ["cors({ origin })", 'Write "https://shop.test"'],
   },
   {
     code: "EXP4006",
     mistake: "a rateLimit() of no requests",
     make: () => rateLimit({ max: 0 }),
     names: ["rateLimit({ max })"],
-    lacks: ["why"],
   },
   {
     code: "EXP4006",
@@ -403,8 +397,232 @@ const mistakes: ReadonlyArray<Mistake> = [
       return logged.mock.calls.flat().find((part) => part instanceof Error);
     },
     names: ["Tokens"],
-    means: "undefined for no caller",
-    lacks: ["requestedBy"],
+    means: "or undefined",
+  },
+  // What an import cycle leaves undefined.
+  {
+    code: "EXP1001",
+    mistake: "inject() of an import that is not loaded yet",
+    make: () => {
+      @provideSingleton()
+      class Mailer {
+        readonly key = inject(undefined as never);
+      }
+      return start([Mailer]);
+    },
+    names: ["Mailer", "not loaded yet"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a provider an import cycle left undefined",
+    make: () => start([UserController, undefined as never]),
+    names: ["ShopModule", "entry 2", "import each other"],
+  },
+  ...[
+    "guards",
+    "interceptors",
+    "middleware",
+    "body",
+    "params",
+    "query",
+    "headers",
+  ].map((name) => ({
+    code: "EXP4006" as const,
+    mistake: `${name} of a route, written but undefined`,
+    make: () => start([routeWith({ [name]: undefined })]),
+    names: ["POST /orders", name, "import each other"],
+  })),
+  ...["guards", "interceptors", "middleware"].map((name) => ({
+    code: "EXP4006" as const,
+    mistake: `${name} of createApp(), written but undefined`,
+    make: () => start([UserController], { [name]: undefined }),
+    names: ["createApp()", name, "import each other"],
+  })),
+  ...["guards", "interceptors"].map((name) => ({
+    code: "EXP4006" as const,
+    mistake: `a nameless object among the ${name} of a route`,
+    // The application's own come first, and are not counted.
+    make: () =>
+      start([routeWith({ [name]: [{}] })], {
+        authenticate: Accounts,
+        [name]: [name === "guards" ? requireAuth() : { intercept: () => 1 }],
+      }),
+    names: ["POST /orders", "cannot take an entry."],
+  })),
+  // What would be left out without a word.
+  {
+    code: "EXP4006",
+    mistake: "guards given to createModule()",
+    make: () =>
+      createModule([UserController], { guards: [requireAuth()] } as object),
+    names: ['"guards"', "The options are name"],
+  },
+  {
+    code: "EXP1009",
+    mistake: "a route that an earlier one with a parameter hides",
+    make: () => {
+      @controller("/users")
+      class PeopleController {
+        @GET("/:id")
+        find() {
+          return "one";
+        }
+        @GET("/me")
+        me() {
+          return "me";
+        }
+      }
+      return start([PeopleController]);
+    },
+    names: ["PeopleController.find", "PeopleController.me", "List /users/me"],
+  },
+  ...["guards", "interceptors", "middleware"].map((name) => ({
+    code: "EXP4006" as const,
+    mistake: `${name} that is no list`,
+    make: () => start([routeWith({ [name]: requireAuth() })]),
+    names: ["POST /orders", `Write ${name}: [`],
+  })),
+  ...["guards", "interceptors"].map((name) => ({
+    code: "EXP4006" as const,
+    mistake: `an entry of ${name} without its method`,
+    make: () =>
+      start([routeWith({ [name]: [{ name: "empty" }] })], {
+        authenticate: Accounts,
+      }),
+    names: [name === "guards" ? "check()" : "intercept()"],
+  })),
+  ...[{}, z, { name: z.string() }].map((body, at) => ({
+    code: "EXP4006" as const,
+    mistake: `a body that is no schema (${at + 1})`,
+    make: () => start([routeWith({ body })]),
+    names: ["POST /orders", "Standard Schema"],
+  })),
+  // Role helpers and joined guards.
+  ...[[], [["admin"]], [undefined]].map((roles, at) => ({
+    code: "EXP4006" as const,
+    mistake: `requireRoles() without a role's name (${at + 1})`,
+    make: () => requireRoles(...(roles as never as Array<string>)),
+    names: ["requireRoles("],
+  })),
+  {
+    code: "EXP4006",
+    mistake: "requireRoles that is not called",
+    make: () =>
+      start([routeWith({ guards: [requireRoles] })], {
+        authenticate: Accounts,
+      }),
+    names: ["requireRoles("],
+  },
+  {
+    code: "EXP4006",
+    mistake: "a role defineRoles() does not have",
+    make: () => defineRoles(["admin"]).require("admni" as never),
+    names: ["admni", "admin"],
+  },
+  ...[[], [[requireAuth()]], [Accounts]].map((guards, at) => ({
+    code: "EXP4006" as const,
+    mistake: `anyGuards() of what is no guard (${at + 1})`,
+    make: () => anyGuards(...(guards as Array<never>)),
+    names: ["anyGuards("],
+  })),
+  {
+    code: "EXP4006",
+    mistake: "combineGuards() of a class",
+    make: () => combineGuards(Accounts as never),
+    names: ["combineGuards("],
+  },
+  // Decorators.
+  {
+    code: "EXP4006",
+    mistake: "@controller without ()",
+    make: () => {
+      @(controller as never as ClassDecorator)
+      class OrderController {}
+      return OrderController;
+    },
+    names: ["@controller on OrderController", '@controller("/")'],
+  },
+  {
+    code: "EXP4006",
+    mistake: "@GET without ()",
+    make: () => {
+      class OrderController {
+        @(GET as never as (...given: Array<unknown>) => void)
+        list() {}
+      }
+      return OrderController;
+    },
+    names: ["@GET on list", '@GET("/")'],
+  },
+  {
+    code: "EXP4006",
+    mistake: "@GET() without a path",
+    make: () => (GET as () => unknown)(),
+    names: ["@GET()"],
+  },
+  // Events.
+  {
+    code: "EXP4006",
+    mistake: "@onEvent() of nothing",
+    make: () => {
+      @((onEvent as never as () => ClassDecorator)())
+      class SendReceipt {
+        handle() {}
+      }
+      return SendReceipt;
+    },
+    names: ["@onEvent() on SendReceipt"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "an event handler without handle()",
+    make: () => {
+      @(onEvent(Accounts) as ClassDecorator)
+      class SendReceipt {}
+      return SendReceipt;
+    },
+    names: ["SendReceipt", "handle("],
+  },
+  {
+    code: "EXP4006",
+    mistake: "on() of nothing",
+    make: () => on(undefined as never, {}, () => undefined),
+    names: ["on()"],
+  },
+  {
+    code: "EXP4006",
+    mistake: "on() without a handler",
+    make: () => on(Accounts, {}, undefined as never),
+    names: ["on(Accounts)"],
+  },
+  // serve() and toNodeHandler().
+  ...(
+    [
+      ["no application", undefined, {}, "not there"],
+      ["a promise", Promise.resolve(), {}, "Await it"],
+      ["a module", createModule([]), {}, "createApp(AppModule)"],
+      ["a number for options", () => new Response(), 3000, "{ port: 3000 }"],
+      ["host", () => new Response(), { host: "::1" }, "mean hostname?"],
+      ["port", () => new Response(), { port: "abc" }, "0 to 65535"],
+      ["fallback", () => new Response(), { fallback: {} }, "Express"],
+      [
+        "a timeout as text",
+        () => new Response(),
+        { shutdown: { timeout: "10s" }, studio: false },
+        "milliseconds",
+      ],
+    ] as Array<[string, unknown, unknown, string]>
+  ).map(([mistake, app, options, says]) => ({
+    code: "EXP4006" as const,
+    mistake: `serve() given ${mistake}`,
+    make: () => serve(app as never, options as never),
+    names: ["serve(", says],
+  })),
+  {
+    code: "EXP4006",
+    mistake: "toNodeHandler() given no application",
+    make: () => toNodeHandler(undefined as never),
+    names: ["toNodeHandler()"],
   },
 ];
 
@@ -489,7 +707,6 @@ const answers: ReadonlyArray<Answer> = [
     },
     request: ["/users"],
     logs: ["Database"],
-    logLacksName: true,
   },
 ];
 
@@ -505,6 +722,34 @@ const isText = (value: unknown, means = ""): boolean =>
   typeof value === "string" &&
   value.trim() !== "" &&
   !NAMELESS.test(value.replace(means, ""));
+
+describe("the text of an unexpected error", () => {
+  it.each([
+    ["development", true],
+    ["test", true],
+    ["production", false],
+    ["staging", false],
+    ["prod", false],
+    ["developments", false],
+  ])(
+    "in the environment %j is told to the caller: %s",
+    async (environment, told) => {
+      @controller("/broken")
+      class BrokenController {
+        @GET("/")
+        read() {
+          throw new Error("no connection to the database");
+        }
+      }
+      const response = await call(
+        start([BrokenController], { environment }),
+        "/broken",
+      );
+      expect(response.status).toBe(500);
+      expect((await response.text()).includes("no connection")).toBe(told);
+    },
+  );
+});
 
 describe("a mistake names its fix", () => {
   describe.each(mistakes)("$code: $mistake", (entry) => {

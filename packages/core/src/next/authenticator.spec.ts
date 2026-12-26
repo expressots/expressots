@@ -167,9 +167,10 @@ describe("what authenticate() gives", () => {
       expect(logged).toHaveLength(1);
       expect(line.error.name).toBe("FrameworkError");
       expect(line.error.message).toBe(
-        "ByKey gave an Error or no details.\n" +
-          "  Why: that is no caller.\n" +
-          "  Fix: Return { details, roles }, or undefined for no caller.\n" +
+        "ByKey gave no caller.\n" +
+          "  Requested by: ByKey\n" +
+          "  Why: it is an Error or has no details.\n" +
+          "  Fix: Return { details, roles } or undefined.\n" +
           `  Code: ${CODE}`,
       );
     });
@@ -400,10 +401,11 @@ describe("what authenticate is", () => {
   const stops = (given: unknown): void => {
     const { code, message } = refusal(given);
     expect(code).toBe("EXP1007");
-    const { name } = given as { name: string };
     expect(message.split("\n")).toEqual([
-      `createApp() has an authenticate that is no class with authenticate(request): ${name || "(anonymous)"}.`,
-      "  Fix: Pass a @provideSingleton() class with authenticate(request).",
+      "createApp() has an authenticate that is no class.",
+      "  Requested by: createApp()",
+      "  Why: a guard asks who is calling.",
+      "  Fix: Pass a @provideSingleton() class, not an instance, with authenticate(request).",
       "  Code: EXP1007",
     ]);
     // A route without guards makes no difference.
@@ -483,9 +485,21 @@ describe("what authenticate is", () => {
   });
 
   it("stops the start for a class with no authenticate(), in every form", () => {
-    for (const source of [EMPTY, OTHER])
-      for (const target of [ES5, ts.ScriptTarget.ES2022])
-        stops(compiled(source, target, { byKey }));
+    for (const source of [EMPTY, OTHER]) {
+      // Compiled to ES5 it is a function, and nothing says it is more.
+      stops(compiled(source, ES5, { byKey }));
+      const error = refusal(
+        compiled(source, ts.ScriptTarget.ES2022, { byKey }),
+      );
+      expect(error).toMatchObject({
+        code: "EXP4006",
+        details: {
+          requestedBy: "createApp()",
+          why: "it has no authenticate().",
+          fix: "Pass an object or a class with authenticate().",
+        },
+      });
+    }
   });
 
   describe("a plain function, which 4.6.1 and 4.6.2 took", () => {
@@ -580,6 +594,6 @@ describe("what authenticate is", () => {
     class Auth {
       authenticate = byKey;
     }
-    expect(refusal(new Auth()).code).toBe("EXP1001");
+    expect(refusal(new Auth()).code).toBe("EXP1007");
   });
 });
