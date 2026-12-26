@@ -3086,20 +3086,25 @@ function textOfRequest(
   );
 }
 
-/** A Cookie header as an object. */
+/**
+ * A Cookie header as an object: the first value of a name wins. Only the
+ * "; " between two cookies goes, any other space belongs to a cookie. The
+ * object has no prototype, so `__proto__` is a name like any other.
+ */
 function cookiesOf(header: string | undefined): Record<string, string> {
-  const cookies: Record<string, string> = {};
-  for (const pair of (header ?? "").split(";")) {
+  const cookies = Object.create(null) as Record<string, string>;
+  for (const pair of (header ?? "").split(/; ?/)) {
     const at = pair.indexOf("=");
     if (at <= 0) continue;
-    const name = pair.slice(0, at).trim();
-    let value = pair.slice(at + 1).trim();
+    const name = pair.slice(0, at);
+    if (name in cookies) continue;
+    let value = pair.slice(at + 1);
     try {
       value = decodeURIComponent(value);
     } catch {
       // keep the raw value
     }
-    if (name && !(name in cookies)) cookies[name] = value;
+    cookies[name] = value;
   }
   return cookies;
 }

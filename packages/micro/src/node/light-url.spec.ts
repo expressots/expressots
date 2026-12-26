@@ -4,8 +4,19 @@ import { micro, type MicroApp } from "../micro";
 import { serve } from "./index";
 import { urlReader } from "./light-url";
 
-/** What the adapter did for every request before: the parser, always. */
+/**
+ * What the parser says, always, once `Host` and the host in the target hold a
+ * name or an address and a port, and nothing else.
+ */
 function parsed(target: string, host: string | undefined, encrypted: boolean): URL {
+  const plain = (name: string): boolean =>
+    !/[@\\/?#\s]/.test(name) &&
+    /^[^[\]]+$|^\[[^[\]]+\](?::\d*)?$/.test(name) &&
+    /^[^:]+(?::\d*)?$/.test(name.replace(/^\[.*\]/, "v6"));
+  if (!plain(host ?? "localhost")) throw new TypeError("Invalid URL");
+  if (!target.startsWith("/") && !plain(/^https?:\/\/([^/?#\\]*)/i.exec(target)?.[1] ?? "")) {
+    throw new TypeError("Invalid URL");
+  }
   return target.startsWith("/")
     ? new URL(`${encrypted ? "https" : "http"}://${host ?? "localhost"}${target}`)
     : new URL(target);
