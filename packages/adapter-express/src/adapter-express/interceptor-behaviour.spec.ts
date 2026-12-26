@@ -49,11 +49,12 @@ const watch: IInterceptor = {
   },
 };
 
+let isAllowed = true;
 const guard = {
   canActivate: async () => {
     await later(10);
     steps.push("guard");
-    return true;
+    return isAllowed;
   },
 } as unknown as IGuard;
 
@@ -165,41 +166,45 @@ describe("a route without a guard", () => {
 });
 
 describe("a route with a guard", () => {
-  it("sends the handler's value, after next.handle() is done", async () => {
+  it("sends the handler's value, before next.handle() is done", async () => {
     const { status, headers, body } = await get("/guarded/value");
     expect({ status, body }).toEqual({ status: 200, body: { from: "handler" } });
     expect(steps).toEqual([
       "interceptor",
-      "handle() gave undefined, answer not sent",
       "guard",
       "handler",
+      "handle() gave undefined, answer sent",
     ]);
     expect(headers.get("x-before")).toBe("1");
-    // In time here only because this guard waits: a race an application can lose.
-    // This test cannot: however late the guard's timer is, handle() needs none.
-    expect(headers.get("x-after")).toBe("1");
+    expect(headers.get("x-after")).toBeNull();
   });
 
   it("does not give the interceptor the handler's error", async () => {
     expect((await get("/guarded/error")).status).toBe(409);
     expect(steps).toEqual([
       "interceptor",
-      "handle() gave undefined, answer not sent",
       "guard",
       "handler",
+      "handle() gave undefined, answer sent",
     ]);
   });
 
-  it("is out of reach of the built-in timeout and performance interceptors", async () => {
-    expect((await get("/guarded/timeout")).status).toBe(200);
+  it("never runs the handler of a request that the guard refuses", async () => {
+    isAllowed = false;
+    try {
+      expect((await get("/guarded/value")).status).toBe(403);
+    } finally {
+      isAllowed = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, HANDLER_MS));
+    expect(steps).toEqual(["interceptor", "guard", "handle() gave undefined, answer sent"]);
+  });
 
-    // By order, not by the time measured: a busy machine can make that any length.
-    steps = [];
-    const recordCall = jest
-      .spyOn(measured, "recordCall")
-      .mockImplementation((route) => void steps.push(`measured ${route}`));
+  it("is under the built-in timeout and performance interceptors", async () => {
+    expect((await get("/guarded/timeout")).status).toBe(408);
     await get("/guarded/performance");
-    recordCall.mockRestore();
-    expect(steps).toEqual(["measured GET /guarded/performance", "guard", "handler"]);
+    expect(
+      measured.getEndpointMetrics("GET /guarded/performance")?.lastTime,
+    ).toBeGreaterThanOrEqual(HANDLER_MS - 10);
   });
 });

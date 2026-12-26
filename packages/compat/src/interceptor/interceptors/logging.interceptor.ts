@@ -18,8 +18,7 @@ import { Interceptor } from "../interceptor-decorators.js";
  *
  * @summary Quick Start
  * Use LoggingInterceptor to log the requests of a route. The second line has
- * the time of the handler only on a route without a guard; with one it is
- * written before the guard has decided. It does not log the handler's errors.
+ * the time of the guards and the handler. It does not log the handler's errors.
  *
  * @example
  * ```typescript

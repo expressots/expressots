@@ -33,9 +33,8 @@ export interface TimeoutOptions {
  * @difficulty beginner
  *
  * @summary Quick Start
- * Use TimeoutInterceptor on routes without a guard. On a route with one, its
- * own or its controller's, it has no effect: `next.handle()` is done before the
- * handler has run. The handler is not stopped: it runs on after the 408.
+ * Use TimeoutInterceptor to answer 408 when a route takes longer, its guards
+ * included. The handler is not stopped: it runs on after the 408.
  *
  * @example
  * ```typescript

@@ -204,8 +204,8 @@ describe("without setupInterceptorsForExpress()", () => {
     expect((await ask(app, "/open/needs")).status).toBe(500);
   });
 
-  it("the number in @Interceptor() still has no effect", async () => {
-    expect((await ask(app, "/open/number")).ran).toEqual(["Second", "First"]);
+  it("the number in @Interceptor() counts", async () => {
+    expect((await ask(app, "/open/number")).ran).toEqual(["First", "Second"]);
   });
 
   it.each(["/open/pipe", "/open/combine"])("%s runs by priority, not as written", async (path) => {
@@ -221,8 +221,8 @@ describe("with setupInterceptorsForExpress()", () => {
     expect((await ask(app, "/open/number")).ran).toEqual(["First", "Second"]);
   });
 
-  it("defaultTimeout limits no route, and a timeout on the route does", async () => {
-    const app = await start({ builtIn: { timeout: { defaultTimeout: 20 } } });
+  it("builtIn.timeout has no limit of its own, and a timeout on the route has", async () => {
+    const app = await start({ builtIn: { timeout: true } });
 
     expect((await ask(app, "/open/timeout")).status).toBe(200);
     expect((await ask(app, "/open/limited")).status).toBe(408);
@@ -237,8 +237,8 @@ describe("with setupInterceptorsForExpress()", () => {
 });
 
 it.each([
-  ["logSlowCalls: false still logs a slow call", { slowThreshold: -1, logSlowCalls: false }, 1],
-  ["logAllCalls: true does not log a fast call", { slowThreshold: 60_000, logAllCalls: true }, 0],
+  ["a slow call is logged", { slowThreshold: -1 }, 1],
+  ["a fast call is not logged", { slowThreshold: 60_000 }, 0],
 ])("%s", async (_name, options, times) => {
   const lines = ["debug", "info"].map((level) =>
     jest.spyOn(Logger.prototype, level as "info").mockImplementation(),
@@ -719,20 +719,28 @@ describe("a start goes on", () => {
   };
   const warned = () => logged.warn.mock.calls.map(([text]) => String(text)).join("\n");
 
-  it("with a second Logger, and says that no interceptor runs and why", async () => {
-    const app = await startWith(Early, (container) => {
-      container.bind(Logger).toConstantValue(new Logger());
+  it("not with a second Logger, as no interceptor could run", async () => {
+    await expect(
+      startWith(Early, (container) => {
+        container.bind(Logger).toConstantValue(new Logger());
+      }),
+    ).rejects.toMatchObject({
+      code: "EXP1013",
+      message: expect.stringContaining(
+        "The interceptors of GET / (HomeController.home) cannot run",
+      ),
+      details: { fix: expect.stringContaining("container.rebind(Logger)") },
     });
-
-    expect(await ask(app, "/")).toEqual({ status: 200, ran: [] });
-    expect(warned()).toContain(
-      "The application runs without its interceptors, such as those of GET / (HomeController.home).",
-    );
-    expect(warned()).toContain("Ambiguous match found for serviceIdentifier: Logger");
-    expect(warned().match(/Code: EXP\d+/g)).toEqual(["Code: EXP1013"]);
   });
 
-  it("with the fix from that warning, and the interceptor runs", async () => {
+  it("not when a route names no interceptor", async () => {
+    await expect(startWith(undefined as never)).rejects.toMatchObject({
+      code: "EXP4017",
+      details: { fix: expect.any(String) },
+    });
+  });
+
+  it("with the fix from that error, and the interceptor runs", async () => {
     const app = await startWith(Early, (container) => {
       container.rebind(Logger).toConstantValue(new Logger());
     });
@@ -888,7 +896,8 @@ describe("the check for EXP4017", () => {
       const waiting = isWaiting();
       const started = begin(app, how);
       await begins;
-      expect(isWaiting()).toBe(waiting + 1);
+      // The check, and the start itself while no port is open.
+      expect(isWaiting()).toBe(waiting + (how === "listen()" ? 1 : 2));
       await app.stop();
       expect(isWaiting()).toBe(waiting);
       await later(200);
@@ -971,7 +980,7 @@ describe("the check for EXP4017", () => {
       const { port } = free.address() as net.AddressInfo;
       await new Promise((resolve) => free.close(resolve));
 
-      await expect(app.listen(port)).rejects.toThrow(`Port ${port} is already in use`);
+      await expect(app.listen(port)).rejects.toThrow(`Port ${port} is in use`);
       await later(100);
 
       expect(hook).not.toHaveBeenCalled();
@@ -1025,7 +1034,7 @@ new App().getRequestListener()${then};`,
     ])("names a true finding, once, when %s", (_when, hook, then, isStarting) => {
       const result = run(hook, then);
 
-      expect(result.status).toBe(0);
+      expect(result.status).toBe(isStarting ? 1 : 0);
       expect(count(result)).toBe(1);
       expect((result.stdout + result.stderr).includes("The start has not ended yet")).toBe(
         isStarting,
@@ -1109,7 +1118,6 @@ class Recorded {
 }
 @Interceptor({ priority: 1 })
 class First extends Recorded {}
-class FirstFixed extends First { priority = 1; }
 
 @provide(Clock)
 class Clock { now() { return 1; } }
@@ -1131,8 +1139,8 @@ class Refused extends (FIXED ? Recorded : Undecorated) {
 @controller("/")
 class HomeController {
   @UseInterceptors(LoggingInterceptor) @Get("/") home() { return "ok"; }
-  @UseInterceptors(LoggingInterceptor, FIXED ? FirstFixed : First) @Get("/number") number() { return "ok"; }
-  @UseInterceptors(LoggingInterceptor, FIXED ? FirstFixed : First) @Get("/again") again() { return "ok"; }
+  @UseInterceptors(LoggingInterceptor, First) @Get("/number") number() { return "ok"; }
+  @UseInterceptors(LoggingInterceptor, First) @Get("/again") again() { return "ok"; }
   @UseInterceptors(NeedsClock) @Get("/needs") needs() { return "ok"; }
   @UseInterceptors(Refused) @Get("/refused") refused() { return "ok"; }
 }
@@ -1143,7 +1151,7 @@ class App extends AppExpress {
   async configureServices() {
     setupInterceptorsForExpress(this.container.Container, FIXED
       ? { customInterceptors: [NeedsClock] }
-      : { builtIn: { timeout: { defaultTimeout: 5000 } } });
+      : { builtIn: { timeout: true } });
   }
   async postServerInitialization() {}
   async serverShutdown() {}
@@ -1170,12 +1178,10 @@ bootstrap(App).then(async (server) => {
     });
 
   const summaries = [
-    "defaultTimeout: 5000 in setupInterceptorsForExpress() has no effect: no route gets this limit.",
-    "The priority 1 in @Interceptor() of First is not read, so it runs with 100 on GET /number (HomeController.number).",
     "NeedsClock gets undefined for Clock on GET /needs (HomeController.needs).",
     "Refused gets undefined for Clock on GET /refused (HomeController.refused).",
   ];
-  const codes = ["EXP4017", "EXP4017", "EXP4017", "EXP1002"];
+  const codes = ["EXP4017", "EXP1002"];
 
   it.each([
     ["development, warnings off", { NODE_ENV: "development", EXPRESSOTS_DEV_WARNINGS: "off" }],
@@ -1202,7 +1208,7 @@ bootstrap(App).then(async (server) => {
     }
     // What a check cannot know, it says.
     const noted = warnings.filter((warning) => /postServerInitialization/.test(warning.why));
-    expect(noted.map(({ summary }) => summary)).toEqual(summaries.slice(2));
+    expect(noted.map(({ summary }) => summary)).toEqual(summaries);
   });
 
   it("is silent once each fix is made, and the route answers", () => {
