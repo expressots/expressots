@@ -7,3 +7,7 @@
 An "Apply fix" that runs is not cut short, as that can leave `node_modules` or the lockfile half written. It finishes alone, also after the application has ended, and does not keep it open. An agent that starts again in the same process refuses a second fix until then.
 
 To read the diff coverage, the agent no longer refreshes git's index.
+
+A signal such as Ctrl+C ends the running commands too, and leaves the application to its own listeners.
+
+The agent no longer sends OpenTelemetry metrics and logs to `localhost:4318`, which nobody asked for, and which could hold a stopped application open for seconds. They are sent only when the environment asks for them: `OTEL_EXPORTER_OTLP_ENDPOINT`, or for one of the two `OTEL_METRICS_EXPORTER` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_LOGS_EXPORTER` or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`.

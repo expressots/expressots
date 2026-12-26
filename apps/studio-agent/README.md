@@ -145,6 +145,9 @@ also with `enableRecording: false`. Its root is a `SERVER` span:
 - Query strings, headers, cookies, bodies, credentials in a URL and the messages
   of errors are left out, whatever `redactSecrets` says. The text of an SQL query is kept, without its
   parameter values, so a value written into the SQL itself is visible.
+- The agent sends no OpenTelemetry metrics or logs, unless the environment asks:
+  `OTEL_EXPORTER_OTLP_ENDPOINT` for both, `OTEL_METRICS_EXPORTER` or
+  `OTEL_LOGS_EXPORTER` for one, or its own `OTEL_EXPORTER_OTLP_*_ENDPOINT`.
 - When the application has registered an OpenTelemetry SDK of its own before the
   agent starts, the spans go to that SDK and Studio shows none.
 - The agent's own requests (advisory lookups, its server, replays and the API
