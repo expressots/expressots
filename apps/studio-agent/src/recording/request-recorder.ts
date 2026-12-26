@@ -153,6 +153,13 @@ export async function loadNodeSqlite(): Promise<NodeSqliteModule | null> {
   }
 }
 
+/** Why a Node without `node:sqlite` records nothing, and what helps. */
+export const RECORDING_NEEDS_SQLITE =
+  "Requests are recorded with the SQLite that is built into Node.js, and " +
+  `the Node.js this application runs on (${process.version}) does not offer it. ` +
+  "To record, start the application with Node.js 24 or later, or with 22.13 " +
+  "or a later 22. The rest of Studio works without it.";
+
 /**
  * The `user_version` of a database that was compacted under today's rules
  * for credentials. Raise it when the rules change, so that what an earlier
@@ -167,7 +174,7 @@ const CLEANUP_INTERVAL = 50;
  * Persists request/response/trace exchanges to a local SQLite database
  * so the Studio UI can browse, search, and replay recorded traffic.
  *
- * Backed by Node's built-in `node:sqlite` (Node >= 22.5). On older
+ * Backed by Node's built-in `node:sqlite` (Node >= 22.13). On older
  * runtimes the recorder degrades gracefully: writes become no-ops and
  * reads return empty results, while the rest of Studio keeps working.
  * Storage is bounded; once the exchange count exceeds `maxExchanges`,
@@ -181,7 +188,7 @@ export class RequestRecorder {
   private db: SqliteDatabase | null = null;
   private dbPath: string;
   private maxExchanges: number;
-  private initialized: boolean = false;
+  private opening: Promise<void> | null = null;
   /** Requests still to come before the next {@link cleanup}. */
   private untilCleanup: number = 0;
 
@@ -204,23 +211,37 @@ export class RequestRecorder {
   /**
    * Whether the SQLite backend is available and ready. When `false`,
    * recording is a no-op and reads return empty results (e.g. on Node
-   * < 22.5 where `node:sqlite` does not exist).
+   * 20, where `node:sqlite` does not exist).
    */
   isAvailable(): boolean {
     return this.db !== null;
   }
 
   /**
-   * Initialize the database. Never throws: if `node:sqlite` is unavailable
-   * the recorder stays disabled and the rest of Studio continues to work.
+   * Open the database, once for all who call this at the same time. Without
+   * `node:sqlite` the recorder stays disabled and the rest of Studio
+   * continues to work.
+   *
+   * @throws When the database cannot be opened. It is closed then, and the
+   *   next call tries again.
    */
-  async initialize(): Promise<void> {
-    if (this.initialized) return;
-    this.initialized = true;
+  initialize(): Promise<void> {
+    this.opening ??= this.open().catch((error: unknown) => {
+      this.opening = null;
+      try {
+        this.close();
+      } finally {
+        this.db = null;
+      }
+      throw error;
+    });
+    return this.opening;
+  }
 
+  private async open(): Promise<void> {
     const sqlite = await loadNodeSqlite();
     if (!sqlite) {
-      // Node < 22.5 (or a build without node:sqlite). Recording is optional;
+      // An older Node, or a build without node:sqlite. Recording is optional;
       // every other Studio feature works without it.
       return;
     }
@@ -944,7 +965,7 @@ export class RequestRecorder {
     if (this.db) {
       this.db.close();
       this.db = null;
-      this.initialized = false;
+      this.opening = null;
     }
   }
 }

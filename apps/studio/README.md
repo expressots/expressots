@@ -62,28 +62,34 @@ await studio.stop();
 ### Integration with ExpressoTS CLI
 
 ```bash
-# Via ExpressoTS CLI (when integrated)
-expressots studio
+# Via ExpressoTS CLI
+expressots studio --agent-port 3335 --no-browser
 ```
 
 ## CLI Commands
 
-### `start` (default)
+### `start`
 
 Start ExpressoTS Studio.
 
 Options:
 
 - `-p, --port <port>` - UI port (default: 3333)
-- `-a, --agent-port <port>` - Agent WebSocket port (default: 3334)
+- `-a, --agent-port <port>` - Agent WebSocket port, which the page connects to as well (default: 3334)
 - `-d, --db-path <path>` - Database path (default: .studio/studio.db)
 - `--src <path>` - Source directory to scan (default: ./src)
 - `--no-browser` - Don't open browser automatically
+- `--standalone` - Run the agent inside Studio, without an application. Only the
+  routes found in the source files are shown
 
 The UI is served on `127.0.0.1`, so only this machine can open it. Set
 `EXPRESSOTS_STUDIO_UI_HOST` to serve it on another interface. If the agent
 requires a token (see the agent's README), add `?token=<value>` to the Agent
 URL in Settings.
+
+Settings keep the Agent URL you type in. When you start Studio with another
+`--agent-port`, a stored `ws://` URL of this machine takes the new port and keeps
+its token. The URL of another machine stays as it is.
 
 ### `info`
 
