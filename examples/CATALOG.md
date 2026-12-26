@@ -31,8 +31,10 @@ Each project maps to one guide or feature doc. Clone the repo, open the folder, 
 
 ## Quick start
 
+Until 5.0.0 is on npm, clone the branch `4.x`: the examples on `main` name packages of 5.0.0, such as `@expressots/compat`, and do not install yet. After that, leave out `--branch 4.x`.
+
 ```bash
-git clone https://github.com/expressots/expressots.git
+git clone --branch 4.x https://github.com/expressots/expressots.git
 cd expressots/examples/01-starter-api
 npm install
 cp .env.example .env
