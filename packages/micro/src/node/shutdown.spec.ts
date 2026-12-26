@@ -140,6 +140,19 @@ describe("serve() on a signal", () => {
     expect(ms).toBeLessThan(4000);
   });
 
+  it("does not wait for a client that has its answer and still sends a large body", async () => {
+    const app = await run();
+    const socket = connect({ port: app.port, host: "127.0.0.1", allowHalfOpen: true });
+    socket.on("error", () => undefined).resume();
+    const answered = new Promise((resolve) => socket.once("end", resolve));
+    socket.write("POST /none HTTP/1.1\r\nHost: a\r\nContent-Length: 1000000\r\n\r\npart");
+    await answered;
+    app.signal();
+    const { code, err } = await app.ended;
+    // Its timeout, which would cut the connection off, makes the code 1.
+    expect([code, err]).toEqual([0, ""]);
+  });
+
   it("finishes the work a handler gave waitUntil() before stop()", async () => {
     const app = await run();
     await answerOf(app.port, "/later");
