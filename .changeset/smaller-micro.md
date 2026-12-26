@@ -2,4 +2,4 @@
 "@expressots/micro": patch
 ---
 
-Smaller bundles, with the same answers and the same speed.
+Repeated code is written once, with the same answers.
