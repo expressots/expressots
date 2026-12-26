@@ -246,7 +246,9 @@ export function toResponse(value: unknown, hooks?: AdapterRequest, status?: numb
     value instanceof ArrayBuffer ||
     ArrayBuffer.isView(value)
   ) {
-    return new Response(value as BodyInit, { status });
+    // A Blob may know its type. Without one a browser would guess from the bytes.
+    const type = (value as Blob).type || "application/octet-stream";
+    return new Response(value as BodyInit, { status, headers: { "content-type": type } });
   }
   const json = JSON.stringify(value);
   // undefined for a function or a symbol: Response.json() then throws as it always has.
@@ -322,11 +324,15 @@ export const answerTo = (
 ): Response | Promise<Response> =>
   isPending(value) ? answerLater(value, hooks, status) : toResponse(value, hooks, status);
 
-/** The fields of a query or a form. A name given more than once becomes an array, in order. */
+/**
+ * The fields of a query or a form. A name given more than once becomes an
+ * array, in order. The object inherits nothing, so `constructor` and
+ * `__proto__` are names like any other.
+ */
 function fieldsOf<T>(source: {
   forEach(visit: (value: T, key: string) => void): void;
 }): Record<string, T | Array<T>> {
-  const fields: Record<string, T | Array<T>> = {};
+  const fields = Object.create(null) as Record<string, T | Array<T>>;
   source.forEach((value, key) => {
     const existing = fields[key];
     if (existing === undefined) fields[key] = value;
@@ -335,9 +341,6 @@ function fieldsOf<T>(source: {
   });
   return fields;
 }
-
-/** Default of {@link MicroOptions.maxBodySize}: 1 MiB, as the Cloudflare adapter has. */
-const DEFAULT_MAX_BODY_SIZE = 1024 * 1024;
 
 function tooLarge(limit: number): HttpError {
   return new HttpError(413, `The request body is larger than ${limit} bytes.`, {
@@ -440,8 +443,12 @@ async function readBody(
       : await readBytes(request.body as ReadableStream<Uint8Array>, limit);
     if (!(ctx[BODY_SIZE] = bytes.byteLength)) return undefined;
     if (type === "multipart/form-data") {
-      const headers = { "content-type": contentType };
-      return fieldsOf(await new Response(bytes, { headers }).formData());
+      try {
+        const headers = { "content-type": contentType };
+        return fieldsOf(await new Response(bytes, { headers }).formData());
+      } catch {
+        throw new HttpError(400, "The request body is not valid multipart/form-data.");
+      }
     }
     if (!textual) return bytes;
     // Text is decoded from the bytes: workerd warns that `text()` on a form
@@ -470,14 +477,19 @@ async function readBody(
  *
  * export default { fetch: app.handler };
  * ```
+ * `challenge` is for `createApp()`: the `WWW-Authenticate` of a 401 that is
+ * thrown, which then no cache keeps.
  * @public API
  */
-export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv> {
-  const prefix = joinPath(options.globalPrefix ?? "", "");
+export function micro<TEnv = unknown>(
+  options: MicroOptions = {},
+  challenge?: string,
+): MicroApp<TEnv> {
   const { environment } = options;
   const production = environmentOf(environment) === "production";
 
-  const maxBodySize = options.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
+  // 1 MiB, as the Cloudflare adapter has.
+  const maxBodySize = options.maxBodySize ?? 1024 * 1024;
   checkLimit(maxBodySize, 0, "createApp() or micro()");
 
   /**
@@ -532,7 +544,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       if (typeof handler !== "function") {
         throw new TypeError(`Route ${method} ${path} has no handler.`);
       }
-      const compiled = compilePath(joinPath(prefix, path));
+      const compiled = compilePath(joinPath(options.globalPrefix ?? "", path));
       index.addRoute(
         stack.push({ method, compiled, middleware: handlers as Array<Middleware<TEnv>>, handler }) -
           1,
@@ -541,20 +553,6 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       );
       return app;
     };
-
-  const notFound = (method: string, pathname: string): Response => {
-    const suggestions = production ? [] : suggestRoutes(app.routes(), method, pathname);
-    return problemResponse({
-      type: errorTypeUri("not-found"),
-      title: "Route Not Found",
-      status: 404,
-      detail: `Route '${method} ${pathname}' does not exist`,
-      instance: pathname,
-      errorCode: "EXP2003",
-      timestamp: new Date().toISOString(),
-      suggestions: suggestions[0] && suggestions,
-    });
-  };
 
   /** An OPTIONS request no route answers: the methods its path has, as Express answers it. */
   const allowed = (pathname: string): Response | "" => {
@@ -592,7 +590,7 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         instance: ctx.url.pathname,
         exposeUnexpected: !production,
       });
-      const response = problemResponse(problem);
+      const response = problemResponse(problem, challenge);
       // Also an error with a 4xx status whose text was withheld, which has
       // this type: here is where to find it.
       if (problem.status >= 500 || problem.type === errorTypeUri("internal-server-error")) {
@@ -617,12 +615,12 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
     const hooks = adapterHooks(request);
     const url = hooks ? hooks[PARSED_URL] : new URL(request.url);
     const pathname = url.pathname;
-    const method = request.method.toUpperCase();
+    const method = request.method;
     let body: Promise<unknown> | undefined;
     const ctx: Context = new Context(
       request,
       url,
-      url.search === "" ? {} : fieldsOf(url.searchParams),
+      url.search === "" ? Object.create(null) : fieldsOf(url.searchParams),
       env as TEnv,
       (promise) => {
         // Adopted for a runtime too: Workers would pass over its own `then`.
@@ -685,19 +683,30 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
           ? answerTo(layer.handler(request, ctx), hooks)
           : chain(layer.middleware, 0, () => answerTo(layer.handler(request, ctx), hooks));
       }
-      return (
+      const answer =
         (method === "OPTIONS" && allowed(pathname)) ||
-        (request as Partial<AdapterRequest>)[UNMATCHED]?.() ||
-        notFound(method, pathname)
-      );
+        (request as Partial<AdapterRequest>)[UNMATCHED]?.();
+      if (answer) return answer;
+      const suggestions = production ? [] : suggestRoutes(app.routes(), method, pathname);
+      return problemResponse({
+        type: errorTypeUri("not-found"),
+        title: "Route Not Found",
+        status: 404,
+        detail: `Route '${method} ${pathname}' does not exist`,
+        instance: pathname,
+        errorCode: "EXP2003",
+        timestamp: new Date().toISOString(),
+        suggestions: suggestions[0] && suggestions,
+      });
     };
 
-    const failed = (error: unknown): Promise<Response> => answerError(error, request, ctx, hooks);
     try {
       const answer = dispatch(0);
-      return isPending(answer) ? answer.catch(failed) : answer;
+      return isPending(answer)
+        ? answer.catch((error) => answerError(error, request, ctx, hooks))
+        : answer;
     } catch (error) {
-      return failed(error);
+      return answerError(error, request, ctx, hooks);
     }
   };
   const handler: FetchHandler<TEnv> = async (request, env, executionContext) => {
@@ -724,7 +733,11 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
       if (args.some((item) => typeof item !== "function")) {
         throw new TypeError("use() takes middleware functions, after an optional path.");
       }
-      index.addMiddleware(stack.push({ mount, middleware: args as Array<Middleware<TEnv>> }) - 1);
+      index.addRoute(
+        stack.push({ mount, middleware: args as Array<Middleware<TEnv>> }) - 1,
+        "",
+        "/",
+      );
       return app;
     },
 

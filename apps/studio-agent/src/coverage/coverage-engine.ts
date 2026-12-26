@@ -120,6 +120,8 @@ export class CoverageEngine {
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private parsing = false;
   private runInFlight = false;
+  /** Aborted by `stop()`: no command, report or file comes after it. */
+  private readonly stopping = new AbortController();
   private readonly history: CoverageHistory;
   private lastTestResults: TestRunSummary;
   private testResultsListener: TestResultsListener | null = null;
@@ -169,6 +171,7 @@ export class CoverageEngine {
    * — most projects won't emit one unless they configure a reporter.
    */
   refreshTestResults(): void {
+    if (this.stopping.signal.aborted) return;
     const file = detectTestReport(this.deps.cwd);
     if (!file) {
       this.emitTestResults(emptyTestSummary());
@@ -202,7 +205,7 @@ export class CoverageEngine {
    * `coverage/` dir in quick succession.
    */
   scheduleRefresh(): void {
-    if (this.refreshTimer) return;
+    if (this.refreshTimer || this.stopping.signal.aborted) return;
     this.refreshTimer = setTimeout(() => {
       this.refreshTimer = null;
       void guarded('reading the coverage report', () => this.refresh());
@@ -211,7 +214,7 @@ export class CoverageEngine {
 
   /** Re-detect, parse, and emit. Safe to call repeatedly. */
   async refresh(): Promise<void> {
-    if (this.parsing) return;
+    if (this.parsing || this.stopping.signal.aborted) return;
     this.parsing = true;
     try {
       const cfg = this.resolveConfig();
@@ -309,7 +312,9 @@ export class CoverageEngine {
         this.deps.cwd,
         report.files,
         diffBase,
+        this.stopping.signal,
       );
+      if (this.stopping.signal.aborted) return;
       if (this.lastReport !== report) return;
       // Force-emit: diff coverage is user-visible and not part of the
       // content hash.
@@ -381,9 +386,21 @@ export class CoverageEngine {
 
     this.runInFlight = true;
     try {
-      const result = await runCoverageCommand(input, (line, stream) =>
-        onProgress({ stream, line, timestamp: Date.now() }),
+      const result = await runCoverageCommand(
+        input,
+        (line, stream) => onProgress({ stream, line, timestamp: Date.now() }),
+        this.stopping.signal,
       );
+      if (this.stopping.signal.aborted) {
+        return {
+          success: false,
+          exitCode: null,
+          durationMs: result.durationMs,
+          command: result.command,
+          runner: runnerLabel,
+          summary: 'The run was ended together with the application.',
+        };
+      }
 
       // Always re-parse afterwards so the report reflects the run's
       // actual artifact — even when tests failed, partial coverage is
@@ -450,8 +467,12 @@ export class CoverageEngine {
     }
   }
 
-  /** Cancel any pending refresh — called from `StudioAgent.stop()`. */
+  /**
+   * End the commands that run and cancel any pending refresh, for good —
+   * called from `StudioAgent.stop()`. Does not wait for them.
+   */
   stop(): void {
+    this.stopping.abort();
     if (this.refreshTimer) {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = null;

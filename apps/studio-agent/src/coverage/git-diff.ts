@@ -12,9 +12,9 @@
  * `DiffCoverage` with a human reason, never a throw.
  */
 
-import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { runCommand } from '../run-command.js';
 import type { DiffCoverage, DiffFileCoverage, FileCoverage } from '../types/index.js';
 import { pctOf } from './metrics.js';
 
@@ -30,20 +30,28 @@ interface GitResult {
  * Compute diff coverage for `files`. `baseOverride` (a git ref) forces
  * the comparison base; otherwise we prefer the merge-base with
  * `origin/HEAD` (what a PR would diff against) and fall back to the
- * working tree vs `HEAD`.
+ * working tree vs `HEAD`. Once `signal` aborts, git ends, no further one
+ * starts, and the result means nothing.
  */
 export async function computeDiffCoverage(
   cwd: string,
   files: FileCoverage[],
   baseOverride?: string,
+  signal?: AbortSignal,
 ): Promise<DiffCoverage> {
-  const root = await gitTopLevel(cwd);
+  const root = await gitTopLevel(cwd, signal);
   if (!root) {
     return unavailable('Not a git repository (or git is not installed).');
   }
 
-  const base = await resolveBase(cwd, baseOverride);
-  const diff = await runGit(cwd, ['diff', '--unified=0', '--no-color', base.diffArg, '--']);
+  const base = await resolveBase(cwd, baseOverride, signal);
+  // Without a refresh of the index: git would write to the repository, and
+  // leave its lock there when it is ended in the middle.
+  const diff = await runGit(
+    cwd,
+    ['-c', 'diff.autoRefreshIndex=false', 'diff', '--unified=0', '--no-color', base.diffArg, '--'],
+    signal,
+  );
   if (diff.code === null) {
     return unavailable('git diff timed out.');
   }
@@ -186,15 +194,16 @@ function parseDiff(stdout: string, root: string): Map<string, number[]> {
 async function resolveBase(
   cwd: string,
   override?: string,
+  signal?: AbortSignal,
 ): Promise<{ diffArg: string; label: string }> {
   if (override && override.trim()) {
     const ref = override.trim();
-    if (await isValidRef(cwd, ref)) return { diffArg: ref, label: ref };
+    if (await isValidRef(cwd, ref, signal)) return { diffArg: ref, label: ref };
   }
 
   // Prefer what a PR would compare against: the merge-base with the
   // upstream default branch. `origin/HEAD` resolves to e.g. origin/main.
-  const mb = await runGit(cwd, ['merge-base', 'HEAD', 'origin/HEAD']);
+  const mb = await runGit(cwd, ['merge-base', 'HEAD', 'origin/HEAD'], signal);
   if (mb.code === 0) {
     const sha = mb.stdout.trim();
     if (sha) return { diffArg: sha, label: 'origin/HEAD' };
@@ -206,13 +215,13 @@ async function resolveBase(
   return { diffArg: 'HEAD', label: 'HEAD (working tree)' };
 }
 
-async function isValidRef(cwd: string, ref: string): Promise<boolean> {
-  const r = await runGit(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+async function isValidRef(cwd: string, ref: string, signal?: AbortSignal): Promise<boolean> {
+  const r = await runGit(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], signal);
   return r.code === 0 && r.stdout.trim().length > 0;
 }
 
-async function gitTopLevel(cwd: string): Promise<string | null> {
-  const r = await runGit(cwd, ['rev-parse', '--show-toplevel']);
+async function gitTopLevel(cwd: string, signal?: AbortSignal): Promise<string | null> {
+  const r = await runGit(cwd, ['rev-parse', '--show-toplevel'], signal);
   if (r.code !== 0) return null;
   const top = r.stdout.trim();
   return top.length > 0 ? top : null;
@@ -239,49 +248,26 @@ function extractGitError(stderr: string): string {
   return first ?? '';
 }
 
-/** Spawn git with a hard timeout; never throws. */
-function runGit(cwd: string, args: string[]): Promise<GitResult> {
-  return new Promise<GitResult>((resolve) => {
-    let child;
-    try {
-      // No shell, on any platform. git is a program, not a script, so it
-      // needs none, and the command interpreter on Windows rewrites
-      // arguments: it drops the `^` of `<ref>^{commit}`.
-      child = spawn('git', args, {
-        cwd,
-        env: process.env,
-      });
-    } catch (err) {
-      resolve({ code: null, stdout: '', stderr: (err as Error).message });
-      return;
-    }
-
-    let stdout = '';
-    let stderr = '';
-    child.stdout?.on('data', (c: Buffer) => {
+/** Run git with a hard timeout; never throws. */
+async function runGit(cwd: string, args: string[], signal?: AbortSignal): Promise<GitResult> {
+  let stdout = '';
+  let stderr = '';
+  const { code, error } = await runCommand({
+    cmd: 'git',
+    args,
+    cwd,
+    // No shell, on any platform. git is a program, not a script, so it
+    // needs none, and the command interpreter on Windows rewrites
+    // arguments: it drops the `^` of `<ref>^{commit}`.
+    shell: false,
+    limitMs: GIT_TIMEOUT_MS,
+    signal,
+    onStdout: (c) => {
       if (stdout.length < 8 * 1024 * 1024) stdout += c.toString('utf-8');
-    });
-    child.stderr?.on('data', (c: Buffer) => {
+    },
+    onStderr: (c) => {
       if (stderr.length < 64 * 1024) stderr += c.toString('utf-8');
-    });
-
-    let settled = false;
-    const settle = (r: GitResult) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(r);
-    };
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // already gone
-      }
-      settle({ code: null, stdout, stderr });
-    }, GIT_TIMEOUT_MS);
-
-    child.on('error', (err) => settle({ code: null, stdout, stderr: err.message }));
-    child.on('close', (code) => settle({ code, stdout, stderr }));
+    },
   });
+  return { code, stdout, stderr: error?.message ?? stderr };
 }

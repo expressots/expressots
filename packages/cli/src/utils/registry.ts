@@ -17,6 +17,8 @@ export interface BuildSecret {
 	file?: string;
 	/** The file says what holds without it, so no build stops for it. */
 	optional?: boolean;
+	/** An empty one would hide its default: `${A-b}`, not `${A:-b}`. */
+	emptyIsSet?: boolean;
 	/** What it is, for the next steps. */
 	what: string;
 }
@@ -111,6 +113,10 @@ export function findRegistry(
 				env: name,
 				// One place that needs it is enough.
 				optional: Boolean(fallback) && before?.optional !== false,
+				emptyIsSet:
+					before?.emptyIsSet ||
+					/^-./.test(fallback ?? "") ||
+					undefined,
 				what:
 					inTokens.has(name) || before?.what === TOKEN
 						? TOKEN
@@ -213,7 +219,7 @@ export const flyBuildSecrets = (packageManager: string): string =>
 export const describeCiSecrets = (packageManager: string): Array<string> =>
 	findRegistry(packageManager).secrets.map(
 		({ env, optional, what }) =>
-			`${env}${optional ? " (optional)" : ""} - ${what}, which the build of the image reads`,
+			`${env}${optional ? " (optional)" : ""} - ${what}, which the installs and the build of the image read`,
 	);
 
 const INSTALL =
