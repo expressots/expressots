@@ -16,7 +16,17 @@ import {
   type ServerResponse,
 } from "node:http";
 import { Readable } from "node:stream";
-import { CLIENT_ADDRESS, DIRECT, ENVIRONMENT, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
+import {
+  CLIENT_ADDRESS,
+  DIRECT,
+  ENVIRONMENT,
+  EXPLAIN_ERROR,
+  LIGHT_PARTS,
+  PARSED_URL,
+  READ_BODY,
+  RESPOND,
+  UNMATCHED,
+} from "../adapter-hooks.js";
 import { environmentOf, log, requestFields } from "../log.js";
 import { adopt, type FetchHandler } from "../micro.js";
 import { isCheckRun, logCheckRun } from "./check-run.js";
@@ -50,6 +60,7 @@ import {
 } from "./shutdown.js";
 import { endQuietly } from "./start-failure.js";
 import { onlyRoutes, startStudio, type StudioOptions, type StudioSession } from "./studio.js";
+import { clearHead, lengthOf, textResponse, writeResponse } from "./write.js";
 
 export { clientAddress } from "../adapter-hooks.js";
 export type { TrustProxy } from "./client-address.js";
@@ -182,42 +193,6 @@ function toRequest(req: IncomingMessage, url: URL, signal: AbortSignal, lazy: bo
   return new Request(url, init);
 }
 
-async function writeResponse(
-  response: Response,
-  res: ServerResponse,
-  head: boolean,
-): Promise<void> {
-  res.statusCode = response.status;
-  if (response.statusText) res.statusMessage = response.statusText;
-  response.headers.forEach((value, name) => {
-    if (name !== "set-cookie") res.setHeader(name, value);
-  });
-  // Each cookie stays its own header; joined, a browser reads one cookie.
-  const cookies = response.headers.getSetCookie();
-  if (cookies.length > 0) res.setHeader("set-cookie", cookies);
-
-  if (response.body === null || head) {
-    await response.body?.cancel();
-    res.end();
-    return;
-  }
-
-  const reader = response.body.getReader();
-  const closed = new Promise<void>((resolve) => res.once("close", resolve));
-  void closed.then(() => {
-    if (!res.writableFinished) reader.cancel().catch(() => undefined);
-  });
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!res.write(value)) {
-      await Promise.race([new Promise((resolve) => res.once("drain", resolve)), closed]);
-    }
-    if (res.destroyed) return;
-  }
-  res.end();
-}
-
 /**
  * A `node:http` request listener for an application, to pass to
  * `http.createServer()`, `https.createServer()` or a framework that takes one.
@@ -309,7 +284,7 @@ function writeLight(
   else if (status === 204) delete headers["content-length"];
   else if (status !== 304 && !(head && "content-length" in headers)) {
     headers["content-length"] = "0";
-  }
+  } else lengthOf(headers["content-length"] as string | undefined);
   res.writeHead(status, headers);
   if (body === null || head) res.end();
   else endWith(res, body, length);
@@ -350,12 +325,22 @@ function fail(
   if (res.headersSent) {
     res.destroy();
   } else {
+    clearHead(res);
     res.statusCode = 500;
+    res.setHeader("cache-control", "no-store");
+    res.setHeader("content-length", 0);
     res.end();
   }
 }
 
 const NODE_REQUEST = Symbol("nodeRequest");
+
+/** What every full request carries for the core: its answers then know the length of their text. */
+const HOOKS = {
+  [READ_BODY]: (): undefined => undefined,
+  [RESPOND]: textResponse,
+  [EXPLAIN_ERROR]: (error: unknown): unknown => error,
+};
 
 /** A full Fetch `Request` for every request, as before the light objects. */
 function standardHandler<TEnv>(
@@ -375,15 +360,22 @@ function standardHandler<TEnv>(
     });
 
     let request: Request;
+    let url: URL;
     try {
-      request = toRequest(req, readUrl(req), aborted.signal, fallback !== undefined);
+      url = readUrl(req);
+      request = toRequest(req, url, aborted.signal, fallback !== undefined);
     } catch {
       res.statusCode = 400;
       res.end();
       return;
     }
 
-    Object.assign(request, { [NODE_REQUEST]: req, [CLIENT_ADDRESS]: readAddress });
+    Object.assign(request, {
+      [NODE_REQUEST]: req,
+      [CLIENT_ADDRESS]: readAddress,
+      [PARSED_URL]: url,
+      ...HOOKS,
+    });
     let handover: Promise<Response> | undefined;
     if (fallback) {
       Object.defineProperty(request, UNMATCHED, {

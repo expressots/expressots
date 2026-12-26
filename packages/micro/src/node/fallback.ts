@@ -9,6 +9,7 @@ import { Readable } from "node:stream";
 import { log, requestFields } from "../log.js";
 import { adopt } from "../micro.js";
 import { originForm } from "./light-url.js";
+import { clearHead } from "./write.js";
 
 /**
  * A Node request listener, such as an Express application, that answers
@@ -101,8 +102,7 @@ export function handOver(
         return;
       }
       // What it had prepared, a cookie or a cache header, is not the error's.
-      for (const name of res.getHeaderNames()) res.removeHeader(name);
-      res.statusMessage = "";
+      clearHead(res);
       reject(error);
     };
     res.once("close", () => resolve(res.statusCode));

@@ -292,6 +292,13 @@ A v4 application is given as `fallback: await v4.getRequestListener()` ([`@expre
 
 Handlers on Node get a light request, which builds a full Fetch `Request` only when code needs one, and a value a handler returns is written without building a `Response`. Its headers are read from what Node parsed, and `ctx.url` from the request's target when the URL parser would give that back as it is; anything but `headers.get()`, or but reading the URL's `href`, `pathname` and `search`, builds the real object. Middleware can read and change that response's headers with `get`, `has`, `set`, `append`, `delete` and `getSetCookie` and it still is not built; iterating over them, `clone()` or reading the body builds it. That makes a request two to three times cheaper than building both. `instanceof Request` holds, and so that `new Request(request)` works, the adapter replaces `globalThis.Request` once with a subclass that accepts the light request, as Hono's Node server does. One difference remains: Node's `fetch()` does not take the light request as it is. Pass `request.clone()`, or `new Request(url, request)` to send it to another URL; in development the error says so. `serve(app, { lightweight: false })` builds a full `Request` for every request and changes no global.
 
+A `Response` you return is sent as it is, its body as it streams, and `serve()` looks after what belongs to the connection:
+
+- `return fetch(url)` passes the answer on. Where `fetch()` has unpacked the body, `Content-Encoding` and `Content-Length` are left out, as are the headers of the other connection (`Connection` and what it names, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate` and the like). A copy, which `cors()` and `secureHeaders()` make, is handled the same.
+- A `Content-Length` you set must be the body's. An answer that has more or fewer bytes, or whose length is no number, is a 500 and logged; where part of it was sent already, the connection is closed. The length of a value's JSON or text is always set for you.
+- When the client leaves, the body is cancelled, so a file it was read from is closed.
+- An answer that cannot be sent becomes a 500 with `Cache-Control: no-store` and nothing of the first one's headers.
+
 **ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, as adapter-express does. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
 
 ## License
