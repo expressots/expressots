@@ -483,9 +483,9 @@ export function createApp<Env = unknown>(
           token: cls,
           useClass: cls,
           scope,
-          // 4.6.1 took a plain function here. `new` would call it, or fail
-          // with no code: what no decorator, method or source shows to be a
-          // class is not created, and stops the start below (EXP1007).
+          // 4.6.1 and 4.6.2 took a plain function here. `new` would call it, or
+          // fail with no code: what no decorator, method or source shows to be
+          // a class is not created, and stops the start below (EXP1007).
           ...(cls === from.authenticate &&
             !provideScopes.has(cls) &&
             !cls.prototype?.authenticate &&

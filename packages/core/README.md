@@ -119,7 +119,7 @@ export const app = createApp([UserModule], {
 
 - **No caller is a 401** that names the scheme `Bearer`. For another one, the class has `readonly scheme = "ApiKey"`.
 - **An object without `details` is a 500** (`EXP4016`): return `{ details, roles }`, not the user itself. So are `details` that are a promise: `await` them. So is an error you return: throw it. A thrown `AppError` with status 401 gets the same `WWW-Authenticate` and `Cache-Control: no-store` as a guard's 401.
-- **A plain function stops the start** (`EXP1007`), as does a class without that method. Release 4.6.1 alone took a function: move its body into the class.
+- **A plain function stops the start** (`EXP1007`), as does a class without that method. Releases 4.6.1 and 4.6.2 took a function: move its body into the class.
 
 ## The Application as Data (v5 preview)
 

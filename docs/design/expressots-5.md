@@ -199,7 +199,7 @@ Suspects, unproven, because transcripts keep only the final answer:
 
 - **T1 stays (#1128), as an exception to the rule.** It is only guidance, it is easy to undo, and it had the best trend.
 - **T2 stays (#1127), as an exception to the rule.** It saved no turns. It stays because it catches wiring mistakes when the tests run.
-- **T3 goes (#1165).** Agents did use it: in `build-admin-delete`, 4 of 5 runs gave `authenticate` a function. It still brought no proven gain, and a second way to write one thing has its own cost. 4.6.1 has published it, so a function now stops the start with EXP1007, which names the class to write.
+- **T3 goes (#1165).** Agents did use it: in `build-admin-delete`, 4 of 5 runs gave `authenticate` a function. It still brought no proven gain, and a second way to write one thing has its own cost. 4.6.1 and 4.6.2 take a function, so one given now stops the start with EXP1007, which names the class to write.
 - **T4 goes (#1164).** All 5 runs of `build-admin-delete` listed `HealthController` directly, but all 10 runs of `build-audit-log` and `build-orders` still wrote a module. So there were two ways side by side, with no proven gain. It was never published. EXP4006, which came with it, stays: it names an entry of `createApp([...])` that is no module.
 
 **Target for 5.0.0:** within 25% of Express, proposed. It decides the wording, not the release.

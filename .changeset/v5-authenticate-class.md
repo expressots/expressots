@@ -2,7 +2,7 @@
 "@expressots/core": patch
 ---
 
-v5 preview: `authenticate` takes a class again, and no plain function, which 4.6.1 took. A function stops the start with `EXP1007`, whether a route has guards or not, and is never called. So does a class with no `authenticate()` method.
+v5 preview: `authenticate` takes a class again, and no plain function, which 4.6.1 and 4.6.2 took. A function stops the start with `EXP1007`, whether a route has guards or not, and is never called. So does a class with no `authenticate()` method.
 
 Move the function's body into a class. It can now `inject()` what it needs:
 

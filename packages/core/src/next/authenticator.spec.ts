@@ -1,6 +1,6 @@
 // `createApp(modules, { authenticate })`: what a class may give, what the
 // answers say, and that nothing but a class is taken. A plain function, which
-// 4.6.1 took, stops the start and is never called.
+// 4.6.1 and 4.6.2 took, stops the start and is never called.
 // Runs in both decorator modes.
 
 import ts from "typescript";
@@ -488,7 +488,7 @@ describe("what authenticate is", () => {
         stops(compiled(source, target, { byKey }));
   });
 
-  describe("a plain function, which 4.6.1 took", () => {
+  describe("a plain function, which 4.6.1 and 4.6.2 took", () => {
     let calls = 0;
     const called = (request?: Request) => {
       calls++;
