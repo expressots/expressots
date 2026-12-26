@@ -57,14 +57,17 @@ function keyFor(
 /**
  * Check an ID token and return its claims.
  *
- * @param keysOf - The provider's keys; with `true`, fetched again, since a
- *   key this process has not seen means the provider rotated its keys.
+ * @param keyIn - Runs `find` on the provider's keys and gives what it finds.
+ *   When it finds none, the keys are fetched again: the provider may have
+ *   rotated them.
  * @throws TokenRefused naming the check that failed.
  */
 export async function verifyIdToken(
   token: string,
   expected: Expected,
-  keysOf: (fresh: boolean) => Promise<ReadonlyArray<PublicKey>>,
+  keyIn: (
+    find: (keys: ReadonlyArray<PublicKey>) => PublicKey | undefined,
+  ) => Promise<PublicKey | undefined>,
 ): Promise<Record<string, unknown>> {
   const [head = "", body = "", signed = "", ...rest] = token.split(".");
   const header = objectOf(head);
@@ -79,8 +82,7 @@ export async function verifyIdToken(
   if (header.crit !== undefined)
     throw new TokenRefused("it uses an extension this package does not know");
 
-  const jwk =
-    keyFor(await keysOf(false), header.kid, alg) ?? keyFor(await keysOf(true), header.kid, alg);
+  const jwk = await keyIn((keys) => keyFor(keys, header.kid, alg));
   if (!jwk) throw new TokenRefused("the provider publishes no key for it");
   // 2048 bits are 342 base64url digits (RFC 7518, section 3.3).
   if (alg === "RS256" && (jwk.n?.length ?? 0) < 342)
