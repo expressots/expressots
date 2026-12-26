@@ -110,7 +110,7 @@ at every start, in every environment, until fixed or marked as meant.
 | EXP4010 | Warning: `security` in the overrides of `applyPreset()` replaces the preset's and leaves out settings it has, such as the rate limit, so they do not apply | Repeat what you keep, as in `security: { cors: {...}, rateLimit: { windowMs: 60_000, max: 100 } }`, or write `rateLimit: false` if you mean it |
 | EXP4011 | Warning: `security()` or a preset asks for `helmet`, `cors` or `express-rate-limit`, and the package is not installed, so that middleware is not applied | Run the `npm install` of the message, or write `headers: false`, `cors: false` or `rateLimit: false` if you mean it |
 | EXP4012 | Warning: the `csrf` option of `security()` does nothing | Add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header. Then remove `csrf` |
-| EXP4013 | A class has a custom scope, as in `@provideInScope(X, "tenant")`. It would have one instance for the application, shared by all requests and all users, so the start is refused | Use `@provideSingleton()`, keep no user's or customer's data in the class, and pass the id in each call |
+| EXP4013 | A class has a custom scope, as in `@provideInScope(X, "tenant")`. It would have one instance for the application, shared by all requests and all users, so the start is refused, or the load of a lazy module | Use `@provideSingleton()`, keep no user's or customer's data in the class, and pass the id in each call |
 | EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself is fine: `express.Router().use(middleware)` ends the message, for an object `.use(object.use.bind(object))` |
 | EXP4015 | `createTestApp()` or `mockProvider()` got a mock without a value, or `shutdown: true` for an application without `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Write `{ provide, useValue }`; let the class extend `AppExpress`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
 | EXP4017 | Warning: a setting of an interceptor has no effect: `defaultTimeout`, the number in `@Interceptor({ priority })`, or what a class outside the container asks for in its constructor | Follow the `Fix:` line: `@UseInterceptors(new TimeoutInterceptor({ timeout: 5000 }))` on the route, a field `priority = 1;` in the class, or `customInterceptors: [X]` in `setupInterceptorsForExpress()` |
@@ -126,8 +126,9 @@ at every start, in every environment, until fixed or marked as meant.
   throws, a missing route (404), an unsupported media type (415) and a failed
   validation (400, with `errors`).
 - Throw `new AppError(message, status)` for a failure you expect: its message
-  is sent as `detail`. Any other error is answered with 500 and logged; its
-  message is sent only outside production.
+  is sent as `detail`. Any other error is answered with its own 4xx `status`, or
+  500. Its message is sent only outside production, unless it has `expose: true`,
+  and is logged when it is not sent.
 - `setErrorHandler({ enableExceptionFilters: true })` asks filter classes, in
   this order (4.6+): `@UseFilters(F)` of the method, of the controller, the
   application's `@Catch(ErrorClass)` classes, then the framework's. `@Catch()`
