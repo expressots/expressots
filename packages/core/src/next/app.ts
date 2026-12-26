@@ -55,7 +55,6 @@ import type {
   SourceLocation,
 } from "./records.js";
 import {
-  controllerRecords,
   inferredScope,
   listenerRecords,
   providerRecord,
@@ -379,73 +378,58 @@ function isMutable(value: unknown, known: Set<unknown>): boolean {
 }
 
 /**
- * What {@link createApp} lists. A type cannot tell a class with `@controller`
- * from another one whose constructor takes nothing: that shows at the start.
- */
-type AppEntry = ModuleRecord | ControllerRecord | Class;
-
-/**
- * Make an application from its modules, and from controllers that need none:
- * classes with `@controller`, or records from `defineController`. Those are in
- * the module `createApp` of `describe()`.
+ * Make an application from its modules. A list of them is the module
+ * `createApp` of `describe()`, which imports each.
  *
  * @example
  * ```typescript
- * export const app = createApp([UserModule, HealthController], { prefix: "/api" });
+ * export const app = createApp([UserModule, AdminModule], { prefix: "/api" });
  * await serve(app, { port: 3000 }); // from @expressots/micro/node
  * ```
  * @throws FrameworkError with its code, when the wiring is wrong: nothing
  *   provides a dependency (EXP1001), a singleton injects a request-scoped
  *   provider (EXP1003), a cycle (EXP1004), a token provided twice (EXP1006),
  *   a controller field every request would share and could change (EXP1010),
- *   something listed that is no module and no controller (EXP4006).
+ *   something listed that is no module (EXP4006).
  * @public API
  */
 export function createApp<Env = unknown>(
-  root: AppEntry | ReadonlyArray<AppEntry>,
+  root: ModuleRecord | ReadonlyArray<ModuleRecord>,
   options: CreateAppOptions = {},
 ): App<Env> {
   checkNames(options, APP_NAMES, "createApp()");
   const { environment, middleware: outer = [] } = options;
   // Modules in the order their providers are listed: imports first, each once.
   const modules: Array<ModuleRecord> = [];
-  const visiting = new Set<unknown>();
+  const visiting = new Set<ModuleRecord>();
   // In the order of the list, each once: of two routes that match a request,
   // the first answers.
   const controllers = new Set<ControllerRecord>();
-  const items = [root].flat() as Array<ModuleRecord>;
-  // The module of a list: it imports the modules and has the controllers.
-  const own = {
-    name: "createApp",
-    controllers: [] as Array<ControllerRecord>,
-    providers: [],
-    imports: items.filter((entry) => entry?.imports),
-  };
-  const visit = (item: ModuleRecord): void => {
+  const visit = (record: ModuleRecord): void => {
+    if (visiting.has(record)) return;
+    visiting.add(record);
     // Plain JavaScript can list anything, and an import cycle lists undefined.
-    const entry = (controllerRecords.get(item) ?? item) as
-      (ModuleRecord & ControllerRecord & { provide?: Token }) | undefined;
-    if (visiting.has(entry)) return;
-    visiting.add(entry);
-    if (entry?.imports) {
-      entry.imports.forEach(visit);
-      modules.push(entry);
-      entry.controllers.forEach((each) => controllers.add(each));
-    } else if (entry?.routes) {
-      own.controllers.push(entry);
-      controllers.add(entry);
-    } else {
+    const entry = record as (ModuleRecord & { provide?: Token }) | undefined;
+    if (!entry?.imports)
       throw new FrameworkError(
-        `createApp() lists controllers and modules, not ${entry && nameOf(entry.provide ?? entry)}.`,
+        `createApp() lists modules, not ${entry && nameOf(entry.provide ?? entry)}.`,
         "EXP4006",
-        {
-          fix: "Mark it with @controller(), or list it in a createModule([...]).",
-        },
+        { fix: "List it in a createModule([...])." },
       );
-    }
+    entry.imports.forEach(visit);
+    modules.push(entry);
+    entry.controllers.forEach((each) => controllers.add(each));
   };
-  items.forEach(visit);
-  if (!modules.includes(root as ModuleRecord)) modules.push(own);
+  if (Array.isArray(root)) {
+    root.forEach(visit);
+    // The module of the list itself.
+    modules.push({
+      name: "createApp",
+      controllers: [],
+      providers: [],
+      imports: [...root],
+    });
+  } else visit(root as ModuleRecord);
   const { process } = globalThis as {
     process?: { env?: Record<string, string | undefined> };
   };

@@ -219,14 +219,14 @@ describe("v5 guards and the principal", () => {
           ...(second === level ? [wrap(branch(two))] : []),
         ];
         const app = createApp(
-          [
+          createModule([
             defineController("/branches", {
               guards: on("controller"),
               routes: (route) => ({
                 get: route.GET("/", { guards: on("route") }, () => "ok"),
               }),
             }),
-          ],
+          ]),
           { authenticate: TokenAuth, guards: on("application") },
         );
         expect(app.describe().routes[0].guards).toEqual([name, name]);
@@ -240,7 +240,7 @@ describe("v5 guards and the principal", () => {
 
   it("tells a role whose name has a comma from two roles", async () => {
     const app = createApp(
-      [
+      createModule([
         defineController("/roles", {
           routes: (route) => ({
             get: route.GET(
@@ -250,7 +250,7 @@ describe("v5 guards and the principal", () => {
             ),
           }),
         }),
-      ],
+      ]),
       {
         authenticate: TokenAuth,
         guards: [requireRoles("admin, editor")],
@@ -262,7 +262,7 @@ describe("v5 guards and the principal", () => {
 
   it("runs requireAuth() once when the application, a controller and a route list it", () => {
     const app = createApp(
-      [
+      createModule([
         defineController("/me", {
           guards: [requireAuth<Account>()],
           routes: (route) => ({
@@ -273,7 +273,7 @@ describe("v5 guards and the principal", () => {
             ),
           }),
         }),
-      ],
+      ]),
       { authenticate: TokenAuth, guards: [requireAuth()] },
     );
     expect(app.describe().routes[0].guards).toEqual(["requireAuth"]);

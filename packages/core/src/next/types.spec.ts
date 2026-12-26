@@ -287,24 +287,25 @@ export const DataKept = defineController("/data-kept", {
   }),
 });
 
-// createApp() lists modules and controllers. TypeScript cannot see
-// @controller on a class, so a class whose constructor takes nothing compiles
-// with or without it: createApp() refuses that one when it starts.
-class TakesArguments {
-  constructor(readonly name: string) {}
-}
+// createApp() lists modules. What a module lists belongs in createModule().
 const NAME = token<string>("NAME");
 export const lists = (): Array<unknown> => [
-  createApp([createModule([Checked]), Checked, Data]),
+  createApp(createModule([Checked, Data])),
+  createApp([createModule([Checked]), createModule([Data])]),
+  // @ts-expect-error a controller
+  createApp([createModule([Data]), Checked]),
+  // @ts-expect-error a controller alone
   createApp(Checked),
-  // @ts-expect-error a class whose constructor takes arguments
-  createApp([TakesArguments]),
-  // @ts-expect-error a provider's object form belongs in createModule()
+  // @ts-expect-error a controller from defineController
+  createApp([Data]),
+  // @ts-expect-error that one alone
+  createApp(Data),
+  // @ts-expect-error a provider's object form
   createApp([{ provide: NAME, useValue: "x" }]),
-  // @ts-expect-error so does a listener
+  // @ts-expect-error a listener
   createApp([on(Date, {}, () => undefined)]),
   // @ts-expect-error a list in the list
-  createApp([[Data]]),
+  createApp([[createModule([Data])]]),
   // @ts-expect-error a name
   createApp(["Checked"]),
   // @ts-expect-error what an import may not have
