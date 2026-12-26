@@ -5,9 +5,10 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Readable } from "node:stream";
 import { log, requestFields } from "../log.js";
 import { adopt } from "../micro.js";
+import { originForm } from "./light-url.js";
+import { clearHead } from "./write.js";
 
 /**
  * A Node request listener, such as an Express application, that answers
@@ -57,12 +58,12 @@ export function stopperOf(
 /**
  * A target Express reads as another path than the application does: one the
  * `URL` parser rewrites (a dot segment, encoded or not, a backslash, a
- * fragment), or one that ends in two slashes, which Express ignores as it
- * does one. `/users/..` is `/` here and `/users/:id` with the id `..` there,
+ * fragment), one with a space of any kind, which Express drops at its end, or
+ * one that ends in two slashes, which Express ignores as it does one. `/users/..` is `/` here and `/users/:id` with the id `..` there,
  * so handing it over would reach the old copy of a route that has moved,
  * past the new one's guards.
  */
-const READ_DIFFERENTLY = /^[^?#]*?(?:[\\#]|\/(?:\.|%2e){1,2}(?:[/?#\\]|$)|\/\/(?:\?|$))/i;
+const READ_DIFFERENTLY = /^[^?#]*?(?:[\\#\s]|\/(?:\.|%2e){1,2}(?:[/?#\\]|$)|\/\/(?:\?|$))/i;
 
 /**
  * Give a request to the fallback.
@@ -78,9 +79,13 @@ export function handOver(
   fallback: Fallback,
   environment: string | undefined,
 ): Promise<number> | undefined {
-  if (READ_DIFFERENTLY.test(req.url ?? "")) return undefined;
+  const sent = req.url ?? "/";
+  const target = sent.charCodeAt(0) === 47 ? sent : originForm(sent);
+  if (READ_DIFFERENTLY.test(target)) return undefined;
+  // Node's older parser, which Express uses, ends some hosts earlier than `URL`.
+  if (target !== sent) req.url = target;
   // Without the query, where tokens travel: the error's message is logged.
-  const at = requestFields(req.method ?? "GET", (req.url ?? "").split("?", 1)[0]);
+  const at = requestFields(req.method ?? "GET", target.split("?", 1)[0]);
   return new Promise((resolve, reject) => {
     // Set as soon as anything listens for the body, before a byte is read.
     if (req.readableFlowing !== null) {
@@ -96,8 +101,7 @@ export function handOver(
         return;
       }
       // What it had prepared, a cookie or a cache header, is not the error's.
-      for (const name of res.getHeaderNames()) res.removeHeader(name);
-      res.statusMessage = "";
+      clearHead(res);
       reject(error);
     };
     res.once("close", () => resolve(res.statusCode));
@@ -109,25 +113,4 @@ export function handOver(
       failed(error);
     }
   });
-}
-
-/**
- * A request's body that touches the socket only when it is read, where
- * `Readable.toWeb()` starts at once and would leave the fallback less.
- */
-export function lazyBody(req: IncomingMessage): ReadableStream<Uint8Array> {
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  const open = (): ReadableStreamDefaultReader<Uint8Array> =>
-    (reader ??= (Readable.toWeb(req) as ReadableStream<Uint8Array>).getReader());
-  return new ReadableStream<Uint8Array>(
-    {
-      async pull(controller): Promise<void> {
-        const { done, value } = await open().read();
-        if (done) controller.close();
-        else controller.enqueue(value);
-      },
-      cancel: (reason) => open().cancel(reason),
-    },
-    { highWaterMark: 0 },
-  );
 }

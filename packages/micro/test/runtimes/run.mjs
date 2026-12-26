@@ -27,6 +27,7 @@ const SUITES = [
   "src/node/replaced-globals.spec.ts",
   "src/node/standard.spec.ts",
   "src/node/fallback.spec.ts",
+  "src/node/framing.spec.ts",
   "src/node/held-body.spec.ts",
   "src/node/shutdown.spec.ts",
 ];

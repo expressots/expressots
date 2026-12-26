@@ -84,6 +84,7 @@ class Routes {
   @UseInterceptors(PerformanceInterceptor)
   @Get("/performance")
   async performance() {
+    steps.push("handler");
     await later(HANDLER_MS);
     return { from: "handler" };
   }
@@ -175,6 +176,7 @@ describe("a route with a guard", () => {
     ]);
     expect(headers.get("x-before")).toBe("1");
     // In time here only because this guard waits: a race an application can lose.
+    // This test cannot: however late the guard's timer is, handle() needs none.
     expect(headers.get("x-after")).toBe("1");
   });
 
@@ -190,9 +192,14 @@ describe("a route with a guard", () => {
 
   it("is out of reach of the built-in timeout and performance interceptors", async () => {
     expect((await get("/guarded/timeout")).status).toBe(200);
+
+    // By order, not by the time measured: a busy machine can make that any length.
+    steps = [];
+    const recordCall = jest
+      .spyOn(measured, "recordCall")
+      .mockImplementation((route) => void steps.push(`measured ${route}`));
     await get("/guarded/performance");
-    expect(measured.getEndpointMetrics("GET /guarded/performance")?.lastTime).toBeLessThan(
-      HANDLER_MS / 2,
-    );
+    recordCall.mockRestore();
+    expect(steps).toEqual(["measured GET /guarded/performance", "guard", "handler"]);
   });
 });
