@@ -30,9 +30,21 @@ export interface Principal<T = unknown> {
 }
 
 /**
- * Says who is calling, as a class. Named in `createApp(..., { authenticate })`;
- * the container creates it, so it can `inject()`. Where neither that nor a
- * `scheme` is needed, `authenticate` takes a plain function instead.
+ * Says who is calling. Named in `createApp(..., { authenticate })`; the
+ * container creates it, so it can `inject()`.
+ *
+ * @example
+ * ```typescript
+ * @provideSingleton()
+ * export class KeyAuth implements Authenticator<User> {
+ *   private readonly users = inject(UserRepository);
+ *
+ *   async authenticate(request: Request) {
+ *     const user = await this.users.byKey(request.headers.get("x-api-key"));
+ *     return user && { details: user, roles: user.roles };
+ *   }
+ * }
+ * ```
  * @public API
  */
 export interface Authenticator<T = unknown> {

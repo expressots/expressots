@@ -1,7 +1,7 @@
 // A validation answer lists the first 100 errors, whatever was sent.
 
 import { z } from "zod";
-import { createApp, defineController } from "./index";
+import { createApp, createModule, defineController } from "./index";
 import { type FieldError, take, validationResponse } from "./schema";
 import type { StandardSchema } from "./records";
 
@@ -20,11 +20,13 @@ const post = async (
   body: unknown,
   query = "",
 ): Promise<Problem> => {
-  const app = createApp([
-    defineController("/items", {
-      routes: (route) => ({ add: route.POST("/", options, () => "ok") }),
-    }),
-  ]);
+  const app = createApp(
+    createModule([
+      defineController("/items", {
+        routes: (route) => ({ add: route.POST("/", options, () => "ok") }),
+      }),
+    ]),
+  );
   const response = await app.handler(
     new Request(`https://app.test/items${query}`, {
       method: "POST",
