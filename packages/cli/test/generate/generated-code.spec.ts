@@ -114,7 +114,7 @@ const declared = (): Array<string> =>
 		.map((match) => match[1])
 		.sort();
 /** The compiler's errors in the project, not in the packages it imports. */
-const typeErrors = (): Array<string> => {
+const typeErrors = (core: "compat" | "core" = "compat"): Array<string> => {
 	const source = (name: string): Array<string> => [
 		path.join(PACKAGES, name, "src/index.ts"),
 	];
@@ -140,7 +140,7 @@ const typeErrors = (): Array<string> => {
 						path.join(CORE, "src/next/index.ts"),
 					],
 					// As a v4 project has it: compat under core's name.
-					"@expressots/core": source("compat"),
+					"@expressots/core": source(core),
 					"@expressots/core-v5": source("core"),
 					"@expressots/core-v5/diagnostics": [
 						path.join(CORE, "src/diagnostics/index.ts"),
@@ -230,6 +230,60 @@ describe("what g writes compiles", () => {
 			expect(asked).toEqual([]);
 		},
 		60_000,
+	);
+});
+
+describe("a project with no `preview` in its config", () => {
+	const plain = (dependencies: Record<string, string>): void => {
+		loadConfigMock.mockResolvedValue({
+			sourceRoot: "src",
+			scaffoldPattern: "kebab-case",
+			opinionated: true,
+		});
+		fs.writeFileSync("package.json", JSON.stringify({ dependencies }));
+		fs.writeFileSync("src/app.ts", APP_V5.replace("core/next", "core"));
+	};
+
+	it("on core 5, without the adapter: v5 code, from @expressots/core", async () => {
+		plain({ "@expressots/core": "^5.0.0", zod: "4" });
+		for (const command of [
+			"event UserCreated",
+			"handler Welcome --event UserCreated",
+			"service order/create post",
+			"controller pay/list",
+			"usecase pay/list",
+			"dto pay/list",
+			"module stock",
+			"provider mail",
+			"entity item",
+			"guard owner",
+			"interceptor timing",
+		])
+			await g(command);
+
+		const from = (file: string): Array<string> =>
+			[...read(file).matchAll(/from "(@expressots\/[^"]+)"/g)].map(
+				(match) => match[1],
+			);
+		const imports = files().flatMap((file) => from(`src/${file}`));
+		expect(imports.length).toBeGreaterThanOrEqual(8);
+		expect(new Set(imports)).toEqual(new Set(["@expressots/core"]));
+		expect(read("src/app.ts")).toContain("createApp([OrderModule");
+		expect(typeErrors("core")).toEqual([]);
+	}, 60_000);
+
+	it.each(["service order/create post", "controller ping", "provider mail"])(
+		"with neither core nor the adapter: g %s is refused",
+		async (command) => {
+			plain({ express: "^5.0.0" });
+			const app = read("src/app.ts");
+			await expect(g(command)).rejects.toThrow("exit 1");
+			expect(printed).toEqual([
+				"No package.json here or above lists @expressots/core or @expressots/adapter-express, so this may be a v4 or a v5 project. Install @expressots/core for v5; a v4 project also has @expressots/adapter-express.",
+			]);
+			expect(files()).toEqual([]);
+			expect(read("src/app.ts")).toBe(app);
+		},
 	);
 });
 
