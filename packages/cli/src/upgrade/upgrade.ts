@@ -1496,9 +1496,10 @@ class Upgrade {
 							"Put both methods in one controller, the one that answers in v4 first: v4 and v5 both take the first there. Or give one another path.",
 						),
 					);
-				else if (covers(wins.path, never.path))
+				else if (covers(wins.path, never.path)) {
+					const its = never === route ? slice : next.slice;
 					found.push(() =>
-						this.reporter(slice.name, slice)(
+						this.reporter(its.name, its)(
 							"blocked",
 							"shadowed-route",
 							never.node,
@@ -1510,7 +1511,7 @@ class Upgrade {
 							}, and look at its guards: callers reach it for the first time.`,
 						),
 					);
-				else {
+				} else {
 					const [first, second] =
 						slice === next.slice
 							? [other.owner, route.owner]
