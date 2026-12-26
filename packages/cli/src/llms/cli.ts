@@ -37,7 +37,7 @@ interface LlmsArgs {
  * ships `llms.txt` describing the current entry points and the removed
  * names; this command prints the copy that matches the version actually
  * installed in the project, so it can be pasted into an agent's context or
- * piped into a rules file. A v5 preview project gets the v5 part.
+ * piped into a rules file. A v5 project gets v5's.
  */
 export const llmsCommand = (): CommandModule<object, LlmsArgs> => ({
 	command: "llms",
@@ -57,7 +57,18 @@ export const llmsCommand = (): CommandModule<object, LlmsArgs> => ({
 				"Append it to the project's agent instructions",
 			),
 	handler: async (argv) => {
-		const lookup = resolveLlms(argv.package, process.cwd());
+		let lookup = resolveLlms(argv.package, process.cwd());
+		const v5Project =
+			argv.package === DEFAULT_PACKAGE && (await isV5Project());
+		if (v5Project && lookup.packageDir) {
+			// A project on both versions has v4's core under this name, which
+			// brings v5's as its own dependency.
+			const beside = resolveLlms(
+				"@expressots/core-v5",
+				lookup.packageDir,
+			);
+			if (beside.llmsPath) lookup = beside;
+		}
 
 		if (!lookup.packageDir) {
 			printError(
@@ -79,13 +90,9 @@ export const llmsCommand = (): CommandModule<object, LlmsArgs> => ({
 
 		// Raw text on stdout, nothing else: the output is meant to be piped.
 		const text = fs.readFileSync(lookup.llmsPath, "utf8");
-		const v5 =
-			argv.package === DEFAULT_PACKAGE && (await isV5Project())
-				? v5Guidance(
-						text,
-						path.relative(process.cwd(), lookup.llmsPath),
-					)
-				: undefined;
+		const v5 = v5Project
+			? v5Guidance(text, path.relative(process.cwd(), lookup.llmsPath))
+			: undefined;
 		process.stdout.write(v5 ?? text);
 	},
 });

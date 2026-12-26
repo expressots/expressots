@@ -18,6 +18,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { buildCheckCommand, buildV5LoadCommand } from "../check/cli";
 import {
 	type CheckOutcome,
+	noCheckRuns,
 	runCheck,
 	supportsCheckRuns,
 } from "../check/run-check";
@@ -352,11 +353,10 @@ function check(plan: WritePlan, isV4: boolean): Promise<CheckOutcome> {
 	const v5 = buildV5LoadCommand(runtime, `./${app}`, "check", root);
 	let { args } = v5;
 	if (isV4) {
-		if (!supportsCheckRuns(root))
-			throw new UpgradeError(
-				`The installed @expressots/core has no check runs. ${NOTHING}`,
-				"Update @expressots/core and @expressots/adapter-express to 4.6 or later.",
-			);
+		if (!supportsCheckRuns(root)) {
+			const { summary, fix } = noCheckRuns(root);
+			throw new UpgradeError(`${summary} ${NOTHING}`, fix);
+		}
 		args = buildCheckCommand(runtime, v4!.sourceRoot, v4!.entryPoint).args;
 	} else if (env && existsSync(join(root, env)))
 		// v5's check does not run main.ts, which loads .env first.

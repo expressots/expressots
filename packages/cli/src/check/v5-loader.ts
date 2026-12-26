@@ -79,14 +79,14 @@ export function halfOf(error: unknown): "v4" | "v5" | "both" {
 	const stack = error instanceof Error ? (error.stack ?? "") : "";
 	for (const line of stack.split("\n")) {
 		const [, name, inside] =
-			/[\\/](core|compat|adapter-express|micro)[\\/]lib[\\/](.*)/.exec(
+			/[\\/](core|core-v5|compat|adapter-express|micro)[\\/]lib[\\/](.*)/.exec(
 				line,
 			) ?? [];
 		if (!name) continue;
 		// The error's own class, which both halves throw.
 		if (/^(cjs|esm)[\\/]diagnostics[\\/]/.test(inside)) continue;
 		return name === "micro" ||
-			(name === "core" && /^(cjs|esm)[\\/]next[\\/]/.test(inside))
+			(name.startsWith("core") && /^(cjs|esm)[\\/]next[\\/]/.test(inside))
 			? "v5"
 			: "v4";
 	}

@@ -139,7 +139,12 @@ const typeErrors = (): Array<string> => {
 					"@expressots/core/next": [
 						path.join(CORE, "src/next/index.ts"),
 					],
-					"@expressots/core": source("core"),
+					// As a v4 project has it: compat under core's name.
+					"@expressots/core": source("compat"),
+					"@expressots/core-v5": source("core"),
+					"@expressots/core-v5/diagnostics": [
+						path.join(CORE, "src/diagnostics/index.ts"),
+					],
 					"@expressots/shared": source("shared"),
 					"@expressots/adapter-express": source("adapter-express"),
 					express: [path.join(CORE, "node_modules/@types/express")],

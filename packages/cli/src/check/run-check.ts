@@ -108,17 +108,17 @@ function tail(text: string): string {
 }
 
 /**
- * Find the `@expressots/core` a project would load: the nearest one in a
- * `node_modules` folder at or above the project folder, the way Node
- * looks a package up.
+ * Find a package a project would load: the nearest one in a `node_modules`
+ * folder at or above the project folder, the way Node looks it up.
  *
  * @param cwd - Project folder.
+ * @param name - Under `@expressots`.
  * @returns The package's folder, or `undefined` when none is installed.
  */
-export function findInstalledCore(cwd: string): string | undefined {
+function findInstalled(cwd: string, name: string): string | undefined {
 	let dir = resolvePath(cwd);
 	for (;;) {
-		const candidate = join(dir, "node_modules", "@expressots", "core");
+		const candidate = join(dir, "node_modules", "@expressots", name);
 		if (existsSync(join(candidate, "package.json"))) return candidate;
 		const parent = dirname(dir);
 		if (parent === dir) return undefined;
@@ -133,14 +133,36 @@ export function findInstalledCore(cwd: string): string | undefined {
  * take the port, and stop whatever was already running on it. So this is
  * asked before anything is started.
  *
+ * v4's core is `@expressots/core` up to 4.6. Since 5.0 it is
+ * `@expressots/compat`, which a project installs under core's name or,
+ * beside v5, under its own.
+ *
  * @param cwd - Project folder.
  */
 export function supportsCheckRuns(cwd: string): boolean {
-	const core = findInstalledCore(cwd);
-	return (
-		core !== undefined &&
-		existsSync(join(core, "lib", "cjs", "application", "check-run.js"))
-	);
+	return ["core", "compat"].some((name) => {
+		const found = findInstalled(cwd, name);
+		return (
+			found !== undefined &&
+			existsSync(join(found, "lib", "cjs", "application", "check-run.js"))
+		);
+	});
+}
+
+/** What a project without check runs should install, and why. */
+export function noCheckRuns(cwd: string): { summary: string; fix: string } {
+	const core = findInstalled(cwd, "core");
+	return core !== undefined && existsSync(join(core, "lib/cjs/next/app.js"))
+		? {
+				summary:
+					"This project is written for v4, and its @expressots/core is v5.",
+				fix: 'Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json and install.',
+			}
+		: {
+				summary:
+					"This project's @expressots/core does not support check runs.",
+				fix: "Upgrade @expressots/core and @expressots/adapter-express to 4.4.0 or later.",
+			};
 }
 
 /**

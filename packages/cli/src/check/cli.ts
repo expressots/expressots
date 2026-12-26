@@ -23,7 +23,12 @@ import {
 	notStarted,
 	ofHalf,
 } from "./both-halves";
-import { runCheck, supportsCheckRuns, type CheckOutcome } from "./run-check";
+import {
+	runCheck,
+	noCheckRuns,
+	supportsCheckRuns,
+	type CheckOutcome,
+} from "./run-check";
 import {
 	findControllers,
 	unlistedControllers,
@@ -329,14 +334,14 @@ async function checkV4(
 ): Promise<CheckOutcome> {
 	const { root, sourceRoot, entryPoint, ...rest } = project;
 	if (!supportsCheckRuns(root)) {
+		const { summary, fix } = noCheckRuns(root);
 		return {
 			ok: false,
 			error: {
 				name: "CheckError",
-				summary:
-					"This project's @expressots/core does not support check runs.",
-				message:
-					"This project's @expressots/core does not support check runs. Upgrade @expressots/core and @expressots/adapter-express to 4.4.0 or later.",
+				summary,
+				message: `${summary} ${fix}`,
+				fix,
 			},
 		};
 	}

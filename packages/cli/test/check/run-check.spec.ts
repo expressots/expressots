@@ -19,7 +19,11 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildCheckCommand, describeFailure } from "../../src/check/cli";
-import { runCheck, supportsCheckRuns } from "../../src/check/run-check";
+import {
+	noCheckRuns,
+	runCheck,
+	supportsCheckRuns,
+} from "../../src/check/run-check";
 
 let dir: string;
 
@@ -279,9 +283,13 @@ setInterval(() => {}, 1000);`,
 
 describe("supportsCheckRuns", () => {
 	/** A project folder with a stand-in @expressots/core installed. */
-	function project(name: string, withCheckRuns: boolean): string {
+	function project(
+		name: string,
+		withCheckRuns: boolean,
+		as = "core",
+	): string {
 		const root = path.join(dir, name);
-		const core = path.join(root, "node_modules", "@expressots", "core");
+		const core = path.join(root, "node_modules", "@expressots", as);
 		const lib = path.join(core, "lib", "cjs");
 		require("node:fs").mkdirSync(path.join(lib, "application"), {
 			recursive: true,
@@ -289,7 +297,7 @@ describe("supportsCheckRuns", () => {
 		writeFileSync(
 			path.join(core, "package.json"),
 			JSON.stringify({
-				name: "@expressots/core",
+				name: `@expressots/${as}`,
 				main: "lib/cjs/index.js",
 			}),
 		);
@@ -306,6 +314,25 @@ describe("supportsCheckRuns", () => {
 
 	it("is false for an older framework, which would start for real", () => {
 		expect(supportsCheckRuns(project("old-core", false))).toBe(false);
+	});
+
+	it("is true with v4's core beside v5, as @expressots/compat", () => {
+		project("both", false);
+		expect(supportsCheckRuns(project("both", true, "compat"))).toBe(true);
+	});
+
+	it("names the alias where the core of a v4 project is v5", () => {
+		const root = project("forgotten", false);
+		expect(noCheckRuns(root).fix).toContain("4.4.0");
+		const next = path.join(
+			root,
+			"node_modules/@expressots/core/lib/cjs/next",
+		);
+		mkdirSync(next);
+		writeFileSync(path.join(next, "app.js"), "");
+		expect(noCheckRuns(root).fix).toContain(
+			'"@expressots/core": "npm:@expressots/compat@^5.0.0"',
+		);
 	});
 
 	it("is false when the framework is not installed", () => {
