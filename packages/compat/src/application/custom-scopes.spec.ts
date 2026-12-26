@@ -4,7 +4,7 @@ import "reflect-metadata";
 import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { setupAuthorization } from "../authorization/setup";
 import { CreateModule } from "../container-module/container-module";
-import { Container, injectable } from "../di/inversify";
+import { Container, inject, injectable, unmanaged } from "../di/inversify";
 import { Logger } from "../provider/logger/logger.provider";
 import { ProviderManager } from "../provider/provider-manager";
 import { CONTROLLER_KEY } from "./check-run";
@@ -104,4 +104,35 @@ it("accepts what setupAuthorization() registers", () => {
   expect(container.get("IPermissionService")).toBe(
     container.get("IPermissionService"),
   );
+});
+
+it("refuses a class whose own @unmanaged() shifts its arguments", () => {
+  const built = jest.fn();
+  @injectable()
+  class Report {
+    constructor(
+      @unmanaged() public readonly limit: number,
+      @inject(Settings) public readonly settings: Settings,
+    ) {
+      built();
+    }
+  }
+  container.bind(Settings).toSelf();
+  container.bind(Report).toSelf();
+
+  const error = refusal("App");
+
+  expect(error?.code).toBe("EXP1002");
+  expect(error?.message).toContain("argument 0 would receive Settings");
+  expect(built).not.toHaveBeenCalled();
+});
+
+it("leaves the other errors of a constructor to the moment it is built", () => {
+  @injectable()
+  class Report {
+    constructor(@inject("nobody provides it") public readonly it: unknown) {}
+  }
+  container.bind(Report).toSelf();
+
+  expect(refusal()).toBeUndefined();
 });

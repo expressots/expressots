@@ -17,6 +17,7 @@ This log tracks significant architectural decisions for the application bootstra
 In ExpressoTS v3.x, the framework automatically loaded `.env` files, which caused issues in containerized deployments (Docker, Kubernetes) where environment variables are injected via `process.env` rather than files.
 
 **Problems**:
+
 - Applications failed in Docker/K8s when `.env` files were missing
 - No way to disable file loading for containerized deployments
 - Breaking change needed for v4.0
@@ -26,6 +27,7 @@ In ExpressoTS v3.x, the framework automatically loaded `.env` files, which cause
 Make `envFileConfig` **undefined by default**. Only load `.env` files when explicitly configured via `envFileConfig`.
 
 **Key Points**:
+
 - Zero-config bootstrap skips .env loading entirely
 - Templates can opt-in by providing `envFileConfig`
 - Backward compatible path: templates show best practices
@@ -33,12 +35,14 @@ Make `envFileConfig` **undefined by default**. Only load `.env` files when expli
 ### Consequences
 
 **Positive**:
+
 - ✅ Non-breaking for containerized deployments
 - ✅ Explicit is better than implicit (Python Zen)
 - ✅ Better developer experience (no surprises)
 - ✅ Enables zero-config for simple apps
 
 **Negative**:
+
 - ⚠️ Templates must opt-in to show best practices
 - ⚠️ Migration guide needed for v3.x users
 - ⚠️ Slightly more verbose for users who want .env files
@@ -46,19 +50,25 @@ Make `envFileConfig` **undefined by default**. Only load `.env` files when expli
 ### Alternatives Considered
 
 #### Alternative 1: Always Load .env
+
 **Rejected** because:
+
 - Breaks containerized deployments
 - No way to disable for CI/CD
 - Violates "explicit is better than implicit"
 
 #### Alternative 2: Environment Variable Flag
+
 **Rejected** because:
+
 - Not discoverable (hidden in env vars)
 - Harder to document
 - Less TypeScript-friendly
 
 #### Alternative 3: Auto-detect .env File Existence
+
 **Rejected** because:
+
 - Silent failures (file missing = no error)
 - Unpredictable behavior
 - Harder to debug
@@ -71,18 +81,20 @@ Make `envFileConfig` **undefined by default**. Only load `.env` files when expli
 ### Migration Guide
 
 **v3.x**:
+
 ```typescript
 // Automatically loaded .env files
 await bootstrap(App);
 ```
 
 **v4.x**:
+
 ```typescript
 // Opt-in to .env file loading
 await bootstrap(App, {
   envFileConfig: {
-    autoCreateTemplate: true
-  }
+    autoCreateTemplate: true,
+  },
 });
 ```
 
@@ -99,6 +111,7 @@ await bootstrap(App, {
 Parallel integration tests often fail with "port already in use" errors. CI/CD environments need dynamic port allocation to run multiple test suites concurrently.
 
 **Problems**:
+
 - Hard-coded ports cause conflicts in parallel tests
 - CI/CD needs dynamic port assignment
 - Express.js supports port 0 (OS-assigned), but it wasn't documented
@@ -108,6 +121,7 @@ Parallel integration tests often fail with "port already in use" errors. CI/CD e
 Allow `port: 0` to request OS-assigned port. Return the actual assigned port in the `IWebServerPublic` interface.
 
 **Implementation**:
+
 - Accept `port: 0` in `BootstrapOptions`
 - Pass through to Express.js `listen(0)`
 - Return actual port via `server.port` property
@@ -115,25 +129,31 @@ Allow `port: 0` to request OS-assigned port. Return the actual assigned port in 
 ### Consequences
 
 **Positive**:
+
 - ✅ Enables parallel test execution
 - ✅ No port conflicts in CI/CD
 - ✅ Better testing patterns
 - ✅ Leverages existing Express.js feature
 
 **Negative**:
+
 - ⚠️ Documentation must explain the pattern
 - ⚠️ Users must read `server.port` to know actual port
 
 ### Alternatives Considered
 
 #### Alternative 1: Auto-detect Available Ports
+
 **Rejected** because:
+
 - Complex implementation
 - Race conditions possible
 - Express.js already solves this with port 0
 
 #### Alternative 2: Port Range Configuration
+
 **Rejected** because:
+
 - More complex API
 - Still possible conflicts
 - Port 0 is simpler and standard
@@ -164,6 +184,7 @@ console.log(`Listening on port: ${server.port}`); // e.g., 54321
 When `autoCreateTemplate: true` and `files` mapping is provided, users expect templates for all mapped environments, not just the current one. This helps set up projects with all necessary `.env` files upfront.
 
 **Problem**:
+
 - Creating only current environment's file leaves others missing
 - Users must manually create files for other environments
 - Poor developer experience
@@ -173,6 +194,7 @@ When `autoCreateTemplate: true` and `files` mapping is provided, users expect te
 When `autoCreateTemplate: true` and `files` mapping exists, create templates for **ALL mapped environments**, not just the current one.
 
 **Flow**:
+
 1. If `autoCreateTemplate: true` AND `files` provided
 2. Loop through all entries in `files` mapping
 3. Create template for each missing file
@@ -181,11 +203,13 @@ When `autoCreateTemplate: true` and `files` mapping exists, create templates for
 ### Consequences
 
 **Positive**:
+
 - ✅ Better project setup experience
 - ✅ All environments ready from start
 - ✅ Consistent file structure
 
 **Negative**:
+
 - ⚠️ Creates multiple files (may be unexpected)
 - ⚠️ More file I/O operations
 
@@ -201,10 +225,10 @@ await bootstrap(App, {
   envFileConfig: {
     files: {
       development: ".env.dev",
-      production: ".env.prod"
+      production: ".env.prod",
     },
-    autoCreateTemplate: true
-  }
+    autoCreateTemplate: true,
+  },
 });
 
 // Creates BOTH .env.dev AND .env.prod (if missing)
@@ -223,6 +247,7 @@ await bootstrap(App, {
 CI/CD environments inject environment variables via platform secrets, not `.env` files. The framework should automatically detect CI environments and adjust behavior accordingly.
 
 **Problem**:
+
 - Manual `ciMode: true` configuration required
 - Easy to forget in CI/CD pipelines
 - Inconsistent behavior across platforms
@@ -230,36 +255,44 @@ CI/CD environments inject environment variables via platform secrets, not `.env`
 ### Decision
 
 Auto-detect CI/CD environments by checking common environment variables. When detected:
+
 - Skip .env file loading
 - Validate `process.env` only
 - Never create template files
 - Provide platform-specific error hints
 
 **Detection**:
+
 - Generic: `process.env.CI`
 - Platform-specific: `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`, etc.
 
 ### Consequences
 
 **Positive**:
+
 - ✅ Zero-config for CI/CD
 - ✅ Better error messages (platform-specific)
 - ✅ Consistent behavior across platforms
 
 **Negative**:
+
 - ⚠️ Detection logic must be maintained
 - ⚠️ Edge cases (custom CI platforms)
 
 ### Alternatives Considered
 
 #### Alternative 1: Manual Configuration Only
+
 **Rejected** because:
+
 - Easy to forget
 - Poor developer experience
 - Inconsistent across projects
 
 #### Alternative 2: Detect via Process Name
+
 **Rejected** because:
+
 - Less reliable
 - Platform-dependent
 - Harder to test
@@ -281,6 +314,7 @@ Auto-detect CI/CD environments by checking common environment variables. When de
 ### Context
 
 Environment validation has two distinct concerns:
+
 1. **File validation**: Does the `.env` file exist?
 2. **Value validation**: Do variables have non-empty values?
 
@@ -289,10 +323,12 @@ These should be independently configurable.
 ### Decision
 
 Separate validation into two options:
+
 - `validateFile?: boolean` - Check if file exists
 - `validateValues?: boolean` - Check if values are non-empty
 
 **Defaults**:
+
 - `validateFile`: `true` locally, `false` in CI
 - `validateValues`: `true` in production/CI, `false` in development
 
@@ -301,11 +337,13 @@ Separate validation into two options:
 ### Consequences
 
 **Positive**:
+
 - ✅ Flexible validation strategy
 - ✅ Better defaults per environment
 - ✅ Clear separation of concerns
 
 **Negative**:
+
 - ⚠️ More options to understand
 - ⚠️ Potential confusion (when to use which)
 
@@ -325,6 +363,7 @@ Separate validation into two options:
 ### Context
 
 Generic error messages don't help developers fix issues quickly. Error messages should be actionable and include:
+
 - Clear problem statement
 - Specific solution steps
 - Documentation links
@@ -333,6 +372,7 @@ Generic error messages don't help developers fix issues quickly. Error messages 
 ### Decision
 
 All custom errors follow this structure:
+
 ```
 ❌ Problem statement
 💡 Actionable solution
@@ -341,6 +381,7 @@ All custom errors follow this structure:
 ```
 
 **Examples**:
+
 - `EnvFileNotFoundError`: Includes template content
 - `CIEnvValidationError`: Platform-specific setup hints
 - `EnvValidationError`: Variable names and example values
@@ -348,11 +389,13 @@ All custom errors follow this structure:
 ### Consequences
 
 **Positive**:
+
 - ✅ Faster problem resolution
 - ✅ Better developer experience
 - ✅ Reduced support burden
 
 **Negative**:
+
 - ⚠️ Longer error messages
 - ⚠️ More maintenance (keep docs links updated)
 
@@ -386,17 +429,21 @@ When adding a new ADR, use this template:
 ### Consequences
 
 **Positive**:
+
 - ✅ [Benefit 1]
 - ✅ [Benefit 2]
 
 **Negative**:
+
 - ⚠️ [Drawback 1]
 - ⚠️ [Drawback 2]
 
 ### Alternatives Considered
 
 #### Alternative 1: [Name]
+
 **Rejected** because:
+
 - [Reason]
 
 ### Related Code
@@ -414,4 +461,3 @@ When adding a new ADR, use this template:
 
 - [Architecture Guide](./architecture.md) - Implementation details
 - [Bootstrap Public API](./bootstrap-public-api.md) - User-facing documentation
-

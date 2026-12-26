@@ -1,6 +1,7 @@
 import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { Scope } from "../di/constants/literal_types.js";
 import type { Container } from "../di/inversify.js";
+import { refuseWrongConstructors } from "../di/planning/check_constructors.js";
 import { listNames } from "../utils/list-names.js";
 import { CONTROLLER_KEY } from "./check-run.js";
 
@@ -8,6 +9,9 @@ import { CONTROLLER_KEY } from "./check-run.js";
  * Refuse the start, in every environment, when the application registered a
  * class with a custom scope: it has one instance for the whole application,
  * and its name suggests one for each tenant or user (EXP4013).
+ *
+ * It also refuses a class whose constructor would get wrong arguments
+ * (EXP1002), which the container otherwise finds when it builds the class.
  *
  * It reads the container's bindings, so it covers every way to register:
  * `@provideInScope()`, `@Provider({ scope })`, a module, `ProviderManager` and
@@ -22,6 +26,7 @@ export function refuseCustomScopes(
   container: Container,
   requestedBy?: string,
 ): void {
+  refuseWrongConstructors(container);
   const byScope = new Map<string, Set<string>>();
   const builtIn: Array<string> = Object.values(Scope);
   // Optional: a test may stand in for the container.

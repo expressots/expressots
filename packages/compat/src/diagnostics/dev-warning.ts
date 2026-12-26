@@ -1,5 +1,5 @@
 import * as diagnosticsChannel from "node:diagnostics_channel";
-import { setDevWarning } from "../di/planning/undecorated_parameter.js";
+import { setLateErrorLog } from "../di/utils/late_error.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import type { FrameworkErrorCode } from "@expressots/core-v5/diagnostics";
 import {
@@ -81,7 +81,7 @@ export function devWarning(
   return true;
 }
 
-setDevWarning(devWarning);
+setLateErrorLog((what, error) => new Logger().error(what, "container", error));
 
 /**
  * Log, once, that the application runs without something its author asked
