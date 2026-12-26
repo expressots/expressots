@@ -10,6 +10,14 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 
+/** The same packages, each failing as it loads. */
+const BROKEN = {
+  multer: 'throw new Error("broken multer");',
+  ejs: 'throw new Error("broken ejs");',
+  pug: 'throw new Error("broken pug");',
+  hbs: 'throw new Error("broken hbs");',
+};
+
 /** Prints, as its last line, what an application gets from each package. */
 const PROGRAM = `
   const loaded = await import(process.argv[2]);
@@ -23,7 +31,13 @@ const PROGRAM = `
   console.log("\\n" + JSON.stringify(globalThis.used ?? []));
 `;
 
-const used = (name: string): string => `(globalThis.used ??= []).push(${JSON.stringify(name)});`;
+/** The packages, each noting that it was used. Fixed texts: no code is put together here. */
+const WORKING = {
+  multer: `module.exports = () => ({ single() { (globalThis.used ??= []).push("multer"); } });`,
+  ejs: `(globalThis.used ??= []).push("ejs");`,
+  pug: `(globalThis.used ??= []).push("pug");`,
+  hbs: `exports.registerPartials = () => { (globalThis.used ??= []).push("hbs"); };`,
+};
 
 describe.each([
   ["ESM", "lib/esm/index.mjs"],
@@ -56,10 +70,7 @@ describe.each([
   }
 
   it("loads every package that is installed, and warns of none", () => {
-    install("multer", `module.exports = () => ({ single() { ${used("multer")} } });`);
-    install("ejs", used("ejs"));
-    install("pug", used("pug"));
-    install("hbs", `exports.registerPartials = () => { ${used("hbs")} };`);
+    for (const [name, code] of Object.entries(WORKING)) install(name, code);
 
     const { packages, output } = start();
 
@@ -75,8 +86,7 @@ describe.each([
   });
 
   it("does not call a package missing that is there and does not load", () => {
-    for (const name of ["multer", "ejs", "pug", "hbs"])
-      install(name, `throw new Error("broken ${name}");`);
+    for (const [name, code] of Object.entries(BROKEN)) install(name, code);
 
     const { output } = start();
 
