@@ -2,12 +2,11 @@
  * The answers this package writes itself: problem documents.
  */
 
-import { PROBLEM_JSON, respond } from "@expressots/micro";
-import {
-  ERROR_TYPE_BLANK,
-  errorTypeUri,
-  type ErrorTypeName,
-} from "../error/error-type.js";
+// micro's `errorTypeUri` rather than core's own: micro's answers need it in any
+// case, so a Worker carries the address once. A test in compat
+// (`src/error/micro-problem.spec.ts`) holds the two addresses equal.
+import { errorTypeUri, PROBLEM_JSON, respond } from "@expressots/micro";
+import { ERROR_TYPE_BLANK, type ErrorTypeName } from "../error/error-type.js";
 
 /**
  * A response with a problem document. With no type name, its type says

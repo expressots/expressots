@@ -18,7 +18,7 @@ export function kindOf(value: unknown): string {
  *
  * It reads as core's `FrameworkError` (name, message, `code`, `details`),
  * which is how `expressots check` recognises one. Core cannot be imported
- * here, since core depends on this package; a test in core
+ * here, since core depends on this package; a test in compat
  * (`src/diagnostics/micro-option-error.spec.ts`) compares the two.
  *
  * `index` is the place of `value` in the list the option holds.

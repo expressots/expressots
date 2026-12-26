@@ -363,7 +363,7 @@ export function checkLimit(limit: number, least: 0 | 1, requestedBy: string): vo
   if (Number.isInteger(limit) && limit >= least) return;
   throw failure(
     requestedBy,
-    `cannot use ${limit} as maxBodySize`,
+    `cannot use this ${typeof limit} as maxBodySize`,
     "it counts bytes.",
     `Use a whole number of bytes${least ? " above 0" : ", or 0 for no limit"}.`,
   );

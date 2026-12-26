@@ -333,7 +333,7 @@ const mistakes: ReadonlyArray<Mistake> = [
     code: "EXP4006",
     mistake: "a size limit that is no number",
     make: () => start([UserController], { maxBodySize: "1mb" }),
-    names: ["maxBodySize", "1mb"],
+    names: ["maxBodySize", "this string"],
   },
   {
     code: "EXP4006",

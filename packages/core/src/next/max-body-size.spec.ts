@@ -261,7 +261,7 @@ describe("a route's maxBodySize", () => {
       error = thrown;
     }
     const core = new FrameworkError(
-      `${requestedBy} cannot use ${limit} as maxBodySize.`,
+      `${requestedBy} cannot use this ${typeof limit} as maxBodySize.`,
       "EXP4006",
       { requestedBy, why: "it counts bytes.", fix },
     );

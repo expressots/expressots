@@ -1,7 +1,6 @@
 ---
 "@expressots/core": patch
 "@expressots/micro": patch
-"@expressots/compat": patch
 "@expressots/cli": patch
 ---
 
@@ -17,7 +16,7 @@ Refused at start, each with a code, `requestedBy`, `why` and `fix`:
 
 An error's own text is part of a 500 only when the environment is `development` or `test`.
 
-`serve({ shutdown: { timeout } })` with a wrong timeout throws EXP4006, no longer a `RangeError`. An instance as `authenticate` is EXP1007, no longer EXP1001. A misspelled option is answered with the list of options. An option that is refused is told by its name and its kind.
+`serve({ shutdown: { timeout } })` with a wrong timeout throws EXP4006, no longer a `RangeError`. An instance as `authenticate` is EXP1007, no longer EXP1001. A misspelled option is answered with the list of options. An option that is refused, `maxBodySize` too, is told by its name and its kind.
 
 `expressots generate` puts a new v5 route in front of the one that would take its requests, `/users/me` before `/users/:id`. Where the modules come in the other order it writes nothing and names the change to `createApp()`.
 

@@ -4,7 +4,7 @@
  * The same documents `@expressots/core` sends, with the same type URIs,
  * titles and `EXP` codes, built without Express so they work on every
  * runtime. Core cannot be imported here: it brings the dependency
- * injection stack and Node's modules with it. A test in core
+ * injection stack and Node's modules with it. A test in compat
  * (`src/error/micro-problem.spec.ts`) compares the two.
  */
 
@@ -43,6 +43,7 @@ export interface ProblemDocument {
 
 /**
  * The URI of a problem type, e.g. `…/errors/not-found`.
+ * @internal
  */
 export function errorTypeUri(name: string): string {
   return `${ERROR_TYPE_BASE_URI}${name}`;
