@@ -255,12 +255,39 @@ describe("problemFromError", () => {
     });
 
     it("is an array of lines, the message first", () => {
-      const problem = problemFromError(new Error("x"), { includeStack: true });
+      const problem = problemFromError(new Error("x"), {
+        includeStack: true,
+        exposeUnexpected: true,
+      });
       const stack = problem.stack as Array<string>;
 
       expect(Array.isArray(stack)).toBe(true);
       expect(stack[0]).toBe("Error: x");
       expect(stack[1]).toMatch(/^\s+at /);
+    });
+
+    it.each([
+      ["one line", "password hunter2 rejected"],
+      ["several lines", "rejected:\n    at hunter2\nhunter2"],
+      ["no text", ""],
+    ])("has no message of %s that is withheld", (_, message) => {
+      const error = new TypeError(message);
+      error.stack += "\nCaused by: Error: hunter2\n    at f (/hunter2.ts:1:1)";
+
+      const { stack } = problemFromError(error, { includeStack: true });
+
+      expect(stack).not.toEqual([]);
+      expect(JSON.stringify(stack)).not.toContain("hunter2");
+      const [first, second] = stack as Array<string>;
+      expect(first).toBe("An unexpected error occurred.");
+      expect(second).toMatch(/^\s+at .*problem\.spec\.ts/);
+    });
+
+    it("keeps the message of an error meant for the client", () => {
+      const error = new AppError("User 42 not found", 404);
+      const { stack } = problemFromError(error, { includeStack: true });
+
+      expect((stack as Array<string>)[0]).toContain("User 42 not found");
     });
 
     it("is cut to twenty lines", () => {

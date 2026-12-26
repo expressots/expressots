@@ -325,6 +325,25 @@ describe("an error no exception filter handles", () => {
     expect(result.body).toEqual({ code: 404, error: "User 42 not found" });
   });
 
+  it("shows its message in the stack trace outside production only", async () => {
+    const middleware = new ExceptionHandlerMiddleware(
+      undefined,
+      noFilters,
+      true,
+    );
+    const stackOf = async (error: Error): Promise<unknown> =>
+      (await answer(middleware.handle as ErrorHandler, error)).body?.stack;
+    const error = new Error("password hunter2 rejected");
+
+    expect(await stackOf(error)).toBe(error.stack);
+    process.env.NODE_ENV = "production";
+    expect(await stackOf(error)).toMatch(
+      /^An unexpected error occurred\.\n\s+at /,
+    );
+    expect(await stackOf(error)).not.toContain("hunter2");
+    expect(await stackOf(new AppError("No user", 404))).toContain("No user");
+  });
+
   it("is handed to the fallback when there is one", async () => {
     const fallback = jest.fn();
     const middleware = new ExceptionHandlerMiddleware(

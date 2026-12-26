@@ -98,7 +98,10 @@ export interface ProblemOptions {
    * for can name a table, a file or a secret.
    */
   exposeUnexpected?: boolean;
-  /** Add the stack trace, as an array of lines. */
+  /**
+   * Add the stack trace, as an array of lines. The calls only, when the
+   * error's message is withheld.
+   */
   includeStack?: boolean;
   /**
    * Add `code` and `error`, the two members of the response the built-in
@@ -342,7 +345,11 @@ export function problemFromError(
   if (options.includeStack && !unreadable) {
     const stack = (error as ErrorLike | null)?.stack;
     if (typeof stack === "string" && stack.length > 0) {
-      problem.stack = stack.split("\n").slice(0, STACK_LINES);
+      const lines =
+        meantForClient || options.exposeUnexpected
+          ? stack.split("\n")
+          : stackWithoutText(stack, message);
+      problem.stack = lines.slice(0, STACK_LINES);
     }
   }
 
@@ -352,6 +359,32 @@ export function problemFromError(
   }
 
   return problem;
+}
+
+/** `    at handler (/app/src/users.controller.ts:12:9)` */
+const STACK_FRAME = /^\s+at /;
+
+/**
+ * The lines of a stack trace for a response that withholds the error's text.
+ * A stack begins with the message, in as many lines as it has, and a library
+ * may append the text of a cause. Only the first run of calls is kept.
+ *
+ * @param stack - The error's `stack`.
+ * @param message - The error's message, which can hold lines like a call's.
+ * @internal
+ */
+export function stackWithoutText(
+  stack: string,
+  message: string,
+): Array<string> {
+  const start = message ? stack.indexOf(message) : -1;
+  const lines = (start < 0 ? stack : stack.slice(start + message.length)).split(
+    "\n",
+  );
+  const first = lines.findIndex((line) => STACK_FRAME.test(line));
+  const calls = first < 0 ? [] : lines.slice(first);
+  const end = calls.findIndex((line) => !STACK_FRAME.test(line));
+  return [UNEXPECTED_ERROR, ...(end < 0 ? calls : calls.slice(0, end))];
 }
 
 /** The framework code an error carries (`EXP` and four digits), if any. */
