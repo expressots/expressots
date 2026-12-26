@@ -162,7 +162,8 @@ class App extends AppExpress {
   modules = this.configContainer([CreateModule([Home])]);
   async serverShutdown() { console.log("serverShutdown"); }
 }
-const signal = (name) => process.kill(process.pid, name);
+// Windows has no signals: process.kill() ends the process there.
+const signal = (name) => process.platform === "win32" ? process.emit(name, name) : process.kill(process.pid, name);
 ${start}`,
           ts.ModuleKind.CommonJS,
         ),
