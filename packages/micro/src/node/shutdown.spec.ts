@@ -163,7 +163,8 @@ describe("serve() on a signal", () => {
     client.write("GET /big HTTP/1.1\r\nHost: a\r\n\r\n");
     await new Promise((resolve) => client.once("readable", resolve));
     app.signal();
-    await app.printed("finishing the requests");
+    // Windows may take all of the answer at once: then the process just ends.
+    await Promise.race([app.printed("finishing the requests"), app.ended]);
     // Longer than the pause between two looks at the connections.
     await new Promise((resolve) => setTimeout(resolve, 200));
     let read = 0;
