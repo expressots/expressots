@@ -25,7 +25,7 @@ import {
   HttpMethod,
   FluentResponse,
 } from "./testing.interfaces.js";
-import { createFluentRequest } from "./fluent-request.js";
+import { createFluentRequest } from "@expressots/core-v5/testing";
 
 /**
  * Internal snapshot request implementation.

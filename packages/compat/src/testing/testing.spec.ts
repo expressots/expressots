@@ -880,7 +880,7 @@ describe("Custom Matchers", () => {
 // ============================================================================
 
 import { loadTest, benchmark, stressTest } from "./load-test";
-import { closeInProcess, openInProcess } from "./in-process";
+import { closeInProcess, openInProcess } from "@expressots/core-v5/testing";
 
 describe("Load Test Utilities", () => {
   describe("benchmark", () => {

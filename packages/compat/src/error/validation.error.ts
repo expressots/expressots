@@ -3,7 +3,7 @@ import {
   type ValidationError as ValidationErrorType,
 } from "./app-error.js";
 import { StatusCode } from "./status-code.js";
-import { errorTypeUri } from "./error-type.js";
+import { errorTypeUri } from "@expressots/core-v5/diagnostics";
 
 /**
  * ValidationError - Specific error type for validation failures

@@ -11,12 +11,13 @@
     "url": "https://github.com/expressots/expressots"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.0.0"
   },
   "packageManager": "pnpm@10.14.0",
   "scripts": {
     "build": "turbo run build",
     "test": "node --test scripts/release/steps.test.mjs scripts/package-managers.test.mjs && turbo run test",
+    "test:one-line": "node scripts/one-line.mjs",
     "test:package-managers": "node scripts/package-managers.mjs",
     "lint": "turbo run lint",
     "format": "turbo run format",

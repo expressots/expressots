@@ -16,6 +16,16 @@
         "default": "./lib/cjs/index.js"
       }
     },
+    "./next": {
+      "import": {
+        "types": "./lib/esm/types/next.d.ts",
+        "default": "./lib/esm/next.js"
+      },
+      "require": {
+        "types": "./lib/cjs/types/next.d.ts",
+        "default": "./lib/cjs/next.js"
+      }
+    },
     "./testing": {
       "import": {
         "types": "./lib/esm/types/testing/index.d.ts",
@@ -54,16 +64,6 @@
       "require": {
         "types": "./lib/cjs/types/path-resolver/index.d.ts",
         "default": "./lib/cjs/path-resolver/index.js"
-      }
-    },
-    "./v5-shared": {
-      "import": {
-        "types": "./lib/esm/types/v5-shared.d.ts",
-        "default": "./lib/esm/v5-shared.js"
-      },
-      "require": {
-        "types": "./lib/cjs/types/v5-shared.d.ts",
-        "default": "./lib/cjs/v5-shared.js"
       }
     }
   },
@@ -110,7 +110,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.0.0"
   },
   "keywords": [
     "expressots",
@@ -137,11 +137,12 @@
     "test:watch": "jest --watch",
     "coverage": "jest --coverage",
     "format": "prettier --write \"src/**/*.ts\" --cache",
-    "lint": "tsc -p tsconfig.neutral.json && eslint \"src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
+    "lint": "eslint \"src/**/*.ts\" --cache --cache-location node_modules/.cache/eslint/",
     "lint:fix": "eslint \"src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/",
     "docs:generate": "node scripts/generate-docs.js"
   },
   "dependencies": {
+    "@expressots/core-v5": "workspace:@expressots/core@*",
     "@expressots/shared": "workspace:*",
     "reflect-metadata": "0.2.2"
   },
@@ -195,6 +196,9 @@
   },
   "typesVersions": {
     "*": {
+      "next": [
+        "./lib/cjs/types/next.d.ts"
+      ],
       "testing": [
         "./lib/cjs/types/testing/index.d.ts"
       ],
@@ -206,9 +210,6 @@
       ],
       "path-resolver": [
         "./lib/cjs/types/path-resolver/index.d.ts"
-      ],
-      "v5-shared": [
-        "./lib/cjs/types/v5-shared.d.ts"
       ]
     }
   }

@@ -1,7 +1,7 @@
 // `EXPRESSOTS_LOG=json`: structured output in any environment, chosen by
 // whoever runs the process and not by the project's code.
 
-import { FrameworkError } from "../../diagnostics/framework-error";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { BannerGenerator } from "./logger.banner";
 import { getDefaultLoggerConfig } from "./logger.config";
 import { formatGroupedProd, formatProd } from "./logger.formatter";

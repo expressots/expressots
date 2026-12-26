@@ -1,7 +1,7 @@
 // micro's own copy, from its source: the package exports none of these.
 import { optionError } from "../../../micro/src/middleware/option-error";
-import { frameworkErrorCodes } from "./error-codes";
-import { FrameworkError } from "./framework-error";
+import { frameworkErrorCodes } from "@expressots/core-v5/diagnostics";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 
 // @expressots/micro cannot import core, which depends on it, so its
 // middleware builds the error for a wrong option itself. These tests keep

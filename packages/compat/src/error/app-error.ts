@@ -1,5 +1,8 @@
 import { StatusCode } from "./status-code.js";
-import { errorTypeUri, errorTypeUriForStatus } from "./error-type.js";
+import {
+  errorTypeUri,
+  errorTypeUriForStatus,
+} from "@expressots/core-v5/diagnostics";
 
 /**
  * Validation error structure for detailed validation failures

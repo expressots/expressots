@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { devWarning, resetDevWarnings } from "../diagnostics/dev-warning";
-import { FrameworkError } from "../diagnostics/framework-error";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { Logger } from "../provider/logger/logger.provider";
 import { getRouteRegistry } from "../provider/logger/logger.suggestions";
 import {

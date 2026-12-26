@@ -10,7 +10,7 @@ import {
   unreadableRequest,
 } from "../problem.js";
 import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
-import { errorTypeUri } from "../error-type.js";
+import { errorTypeUri } from "@expressots/core-v5/diagnostics";
 
 const UNEXPECTED_ERROR = "An unexpected error occurred";
 

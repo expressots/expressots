@@ -2,7 +2,7 @@ import * as INJECT_METADATA from "../di/constants/metadata_keys.js";
 import {
   FrameworkError,
   type FrameworkErrorDetails,
-} from "../diagnostics/framework-error.js";
+} from "@expressots/core-v5/diagnostics";
 
 /** The decorator that registered a class, as it is written in the code. */
 const REGISTERED_BY = "expressots:registered-by";

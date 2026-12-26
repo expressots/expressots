@@ -1,11 +1,11 @@
 import * as diagnosticsChannel from "node:diagnostics_channel";
 import { setDevWarning } from "../di/planning/undecorated_parameter.js";
 import { Logger } from "../provider/logger/logger.provider.js";
-import type { FrameworkErrorCode } from "./error-codes.js";
+import type { FrameworkErrorCode } from "@expressots/core-v5/diagnostics";
 import {
   formatFrameworkError,
   type FrameworkErrorDetails,
-} from "./framework-error.js";
+} from "@expressots/core-v5/diagnostics";
 
 /**
  * The text of a development warning.

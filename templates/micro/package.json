@@ -6,7 +6,7 @@
     "license": "MIT",
     "main": "dist/src/api.js",
     "engines": {
-        "node": ">=20.19.0"
+        "node": ">=22.0.0"
     },
     "scripts": {
         "build": "expressots build",
@@ -25,7 +25,7 @@
     },
     "dependencies": {
         "@expressots/adapter-express": "4.6.2",
-        "@expressots/core": "4.6.2",
+        "@expressots/core": "npm:@expressots/compat@4.6.2",
         "@expressots/shared": "4.6.2",
         "express": "^5.1.0",
         "zod": "^4.6.7"

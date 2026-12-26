@@ -1,80 +1,23 @@
 /**
- * `createTestApp()` for a v5 application. It knows one by its shape and
- * imports nothing of it, so a v4 test never loads the v5 API.
+ * `createTestApp()` for a v5 application: core's own, with the parts of v4's
+ * result that a v5 application cannot have refusing by name.
  */
 
-import type { Container as V4Container } from "../di/inversify.js";
-import { FrameworkError } from "../diagnostics/framework-error.js";
-import { createFluentRequest } from "./fluent-request.js";
-import { closeInProcess, openInProcess } from "./in-process.js";
+import type { Container } from "../di/inversify.js";
+import type { App, TypedToken } from "@expressots/core-v5";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
+import {
+  startTestApp,
+  type CreateTestAppOptions as V5Options,
+} from "@expressots/core-v5/testing";
 import type {
   CreateTestAppOptions,
-  MockProviderConfig,
   ServiceIdentifier,
   TestAppResult,
 } from "./testing.interfaces.js";
-import type {
-  V5App,
-  V5Id,
-  V5Override,
-  V5Parts,
-  V5Token,
-} from "./v5-application.js";
 
 /** What a test may name a provider by; a v5 application has the class and the token. */
-type Id<T = unknown> = ServiceIdentifier<T> | V5Token<T>;
-
-/** What `createApp()` leaves on an application for this file. */
-const PARTS = Symbol.for("expressots.next.parts");
-
-/**
- * What `serve()` puts on a request for `ctx.clientAddress` and
- * `clientAddress(request)` to read: `CLIENT_ADDRESS` in @expressots/micro,
- * which exports it to nobody, so it is reached by its registered name.
- */
-const FROM_LOCALHOST = {
-  [Symbol.for("expressots.micro.clientAddress")]: (): string => "127.0.0.1",
-};
-
-type AppWithParts = V5App & { [PARTS](): V5Parts };
-
-/** Whether a value is an application from v5's `createApp()`. */
-export function isV5App(value: unknown): value is V5App {
-  return typeof value === "object" && value !== null && PARTS in value;
-}
-
-/** A v5 token: a class, or what `token()` returns. */
-function tokenOf(id: Id): V5Id {
-  if (typeof id === "string" || typeof id === "symbol")
-    throw new FrameworkError(
-      `${String(id)} is a ${typeof id}, and a v5 application has no provider under one.`,
-      "EXP4007",
-      { fix: "Give the class, or the token() its module lists." },
-    );
-  return id as V5Id;
-}
-
-/**
- * A mock as createApp() takes an override. Made once for the application,
- * as v4 makes it: a singleton that injects it can.
- */
-function overrideOf(mock: MockProviderConfig): V5Override {
-  const provide = tokenOf(mock.provide);
-  const { useValue, useFactory, useClass } = mock;
-  if (useValue !== undefined) return { provide, useValue };
-  if (useFactory) return { provide, useFactory, scope: "application" };
-  if (useClass)
-    return {
-      provide,
-      useClass: useClass as new () => unknown,
-      scope: "application",
-    };
-  throw new FrameworkError(
-    `mockProviders names ${provide.name} but gives nothing to put in its place.`,
-    "EXP4007",
-    { fix: "Add useValue, useFactory or useClass." },
-  );
-}
+type Id<T = unknown> = ServiceIdentifier<T> | TypedToken<T>;
 
 /** A method v4 has and a v5 application cannot have: it says what to do instead. */
 function refuse(name: string): () => never {
@@ -89,108 +32,26 @@ function refuse(name: string): () => never {
   };
 }
 
-/** Set variables; the function returned puts back what was there. */
-function setEnv(variables: Record<string, string>): () => void {
-  const before = Object.keys(variables).map(
-    (name) => [name, process.env[name]] as const,
-  );
-  Object.assign(process.env, variables);
-  return () => {
-    for (const [name, value] of before) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  };
-}
-
-function partsOf(app: V5App): V5Parts {
-  return (app as AppWithParts)[PARTS]();
-}
-
-/**
- * Make the application again and start it, so that a test gets its own
- * instances: an application starts once, and one that failed to start stays
- * failed.
- */
+/** Start a v5 application for a v4 test. */
 export async function createV5TestApp(
-  original: V5App,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  original: App<any>,
   options: CreateTestAppOptions,
-): Promise<Omit<TestAppResult, "cleanup">> {
-  const restoreEnv = setEnv({ ...options.env, NODE_ENV: "test" });
-  let app: V5App | undefined;
-  try {
-    const { createApp, root, options: given } = partsOf(original);
-    const overrides = [
-      ...(given.overrides ?? []),
-      ...(options.mockProviders ?? []).map(overrideOf),
-    ];
-    // Its warnings were printed when the test imported it: not again per test.
-    const warnAgain = setEnv({ EXPRESSOTS_DEV_WARNINGS: "off" });
-    try {
-      app = createApp(root, { ...given, overrides });
-    } finally {
-      warnAgain();
-    }
-    await app.start();
-  } catch (error) {
-    if (options.shutdown)
-      await app
-        ?.stop()
-        .catch((failed) =>
-          console.error(
-            "shutdown() failed, after the start that failed",
-            failed,
-          ),
-        );
-    restoreEnv();
-    throw error;
-  }
-
-  const { container } = partsOf(app);
-  const pending = new Set<Promise<unknown>>();
-  const context = {
-    waitUntil(promise: Promise<unknown>): void {
-      const settled = promise
-        .catch((error) => console.error("waitUntil() promise failed", error))
-        .finally(() => pending.delete(settled));
-      pending.add(settled);
-    },
-  };
-  const baseUrl = openInProcess((request) =>
-    app.handler(Object.assign(request, FROM_LOCALHOST), undefined, context),
+): Promise<TestAppResult> {
+  // A symbol or string for a provider is v4's: core refuses it by name.
+  const test = await startTestApp(
+    original,
+    options as V5Options,
+    options.shutdown === true,
   );
-  let closing: Promise<void> | undefined;
-  const close = async (): Promise<void> => {
-    closeInProcess(baseUrl);
-    try {
-      while (pending.size > 0) await Promise.all(pending);
-      await app.stop();
-    } finally {
-      restoreEnv();
-    }
-  };
-
-  const get = <T>(id: Id<T>): T =>
-    container.get(tokenOf(id) as V5Id<T>, new Map());
-  const isBound = (id: Id): boolean => {
-    if (typeof id === "string" || typeof id === "symbol") return false;
-    const token = tokenOf(id);
-    // A provider no module lists and nothing has injected yet has no record:
-    // asking for it, as inject() with `optional` does, tells.
-    return (
-      container.records.has(token) ||
-      container.resolve(
-        token,
-        { container, owner: "", frame: new Map(), chain: [] },
-        true,
-      ) !== undefined
-    );
-  };
+  const get = test.app.get as <T>(id: Id<T>) => T;
+  const isBound = test.app.isBound as (id: Id) => boolean;
   return {
+    ...test,
     app: {
       get,
       isBound,
-      close: () => (closing ??= close()),
+      close: test.app.close,
       overrideProvider: refuse("overrideProvider"),
       getHttpServer: (): never => {
         throw new FrameworkError(
@@ -208,9 +69,7 @@ export async function createV5TestApp(
       bind: refuse("container.bind"),
       rebind: refuse("container.rebind"),
       unbind: refuse("container.unbind"),
-    } as unknown as V4Container,
-    request: createFluentRequest(baseUrl),
+    } as unknown as Container,
     port: 0,
-    baseUrl,
   };
 }

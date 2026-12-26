@@ -81,6 +81,12 @@ export const frameworkErrorCodes = {
       "The sign-in is missing a secret or was given a setting it cannot use, so the application does not start.",
     preview: true,
   },
+  EXP1012: {
+    title: "A v4 name without v4's package",
+    summary:
+      "The code uses a name of ExpressoTS v4, and @expressots/core is v5 since 5.0: install @expressots/compat under core's name to stay on v4, or move the code to v5.",
+    preview: true,
+  },
   EXP1013: {
     title: "More than one binding matches",
     summary:

@@ -6,7 +6,7 @@ export {
   errorTypeUri,
   errorTypeUriForStatus,
   type ErrorTypeName,
-} from "./error-type.js";
+} from "@expressots/core-v5/diagnostics";
 export {
   PROBLEM_JSON,
   problemInstance,

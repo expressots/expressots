@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEMPLATES="$ROOT/../templates"
 # The release the starters pin. scripts/release updates their package.json.
-VERSION="$(node -p 'require(process.argv[1]).dependencies["@expressots/core"]' "$TEMPLATES/application/package.json")"
+VERSION="$(node -p 'require(process.argv[1]).dependencies["@expressots/shared"]' "$TEMPLATES/application/package.json")"
 
 copy_application_base() {
   local dir="$1"
@@ -40,7 +40,7 @@ copy_application_base() {
     },
     "dependencies": {
         "@expressots/adapter-express": "${VERSION}",
-        "@expressots/core": "${VERSION}",
+        "@expressots/core": "npm:@expressots/compat@${VERSION}",
         "@expressots/shared": "${VERSION}",
         "express": "^5.1.0"
     },
@@ -95,7 +95,7 @@ copy_micro_base() {
     },
     "dependencies": {
         "@expressots/adapter-express": "${VERSION}",
-        "@expressots/core": "${VERSION}",
+        "@expressots/core": "npm:@expressots/compat@${VERSION}",
         "@expressots/shared": "${VERSION}"
     },
     "devDependencies": {
