@@ -179,15 +179,19 @@ D1 and default headers together do not fit. That is why headers are a line in th
 
 ### For a v4 project that takes the one line
 
-| Change                                                                                     | What handles it                                                                       |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `@expressots/core` is v5                                                                   | Tombstones (EXP1012) name the alias line; Upgrade writes it                           |
-| `adapter-express` left below 5: two copies of v4's core, and no warning                    | EXP4018, at the start and in `check`                                                  |
-| `adapter-express` needs core as a peer                                                     | Every template already lists core                                                     |
-| An error with no handler answers a problem document in production, not Express's HTML page | Announced in the 4.x changelog. EXP2002 says it today. `setErrorHandler()` still wins |
-| The banner is JSON in production                                                           | An environment variable restores text; log parsers gain                               |
-| `AppFactory` tombstone and `setEngine()` removed, as announced                             | Compile error; `this.Middleware.render()`                                             |
-| Node 20 dropped (end of life since April 2026)                                             | `engines`; `check` says so ([Q3](#7-decisions))                                       |
+| Change                                                                                     | What handles it                                                                                                     |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `@expressots/core` is v5                                                                   | Tombstones (EXP1012) name the alias line; Upgrade writes it                                                         |
+| `adapter-express` left below 5: two copies of v4's core, and no warning                    | EXP4018, at the start and in `check`                                                                                |
+| `adapter-express` needs core as a peer                                                     | Every template already lists core                                                                                   |
+| An error with no handler answers a problem document in production, not Express's HTML page | Announced in the 4.x changelog. EXP2002 says it today. `setErrorHandler()` still wins                               |
+| The banner is JSON in production                                                           | An environment variable restores text; log parsers gain                                                             |
+| `AppFactory` tombstone and `setEngine()` removed, as announced                             | Compile error; `this.Middleware.render()`                                                                           |
+| Node 20 dropped (end of life since April 2026)                                             | `engines`; `check` says so ([Q3](#7-decisions))                                                                     |
+| `expressots new` writes v5                                                                 | `expressots new <name> --compat` writes v4. `-t`, `-s`, `-e` and `--target` without it are refused, with the reason |
+| `expressots templates` removed                                                             | One line names `containerize`, `cicd` and `migrate`, which never read those templates                               |
+| `containerize --preset dev` removed                                                        | Refused with `expressots containerize docker development`                                                           |
+| `expressots generate` writes nothing without the adapter or core in `package.json`         | The message names both packages                                                                                     |
 
 ### For code that moves to v5
 

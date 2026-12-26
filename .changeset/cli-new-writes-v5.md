@@ -1,0 +1,10 @@
+---
+"@expressots/cli": major
+---
+
+**`expressots new <name>` writes a v5 project.** `--compat` writes a v4 one, on `@expressots/compat`; `-t`, `-s`, `-e` and `--target` need it. With `-p` nothing is asked. `--preview` is no longer needed.
+
+- **Generators tell v4 from v5 by `package.json`:** with `@expressots/adapter-express` the project is v4, without it v5. `preview: "v5"` in `expressots.config.ts` still wins. In a project with neither the adapter nor `@expressots/core`, `generate` writes nothing and says why.
+- Generated v5 code imports from `@expressots/core` with core 5, and from `@expressots/core/next` with 4.6.
+- **Removed: `expressots templates`.** `containerize`, `cicd` and `migrate` write their files without templates.
+- **Removed: `containerize --preset dev`.** `expressots containerize docker development` writes an image to develop in.
