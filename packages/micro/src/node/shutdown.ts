@@ -9,6 +9,7 @@ import type { Server, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { constants } from "node:os";
 import { log } from "../log.js";
+import { isLingering } from "./unread.js";
 
 /**
  * Options of `shutdown` in `serve()`.
@@ -192,7 +193,9 @@ export function finishOnSignal(
     });
     const release = (): void => {
       server.closeIdleConnections();
-      for (const socket of sockets) if (socket.bytesRead === 0) socket.destroy();
+      for (const socket of sockets) {
+        if (socket.bytesRead === 0 || isLingering(socket)) socket.destroy();
+      }
     };
     release();
     const releasing = setInterval(release, 50);

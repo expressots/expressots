@@ -70,11 +70,6 @@ export function inject<T>(
     T | undefined;
 }
 
-/** The scope a provider record lives in. */
-export function scopeOf(record: ProviderRecord): Scope {
-  return "useValue" in record ? "application" : record.scope;
-}
-
 /** The names that led to a token, outermost first, and its own. */
 function pathTo(from: Resolution, name: string): Array<string> {
   return [...from.chain.map((link) => link.name), name];
@@ -143,7 +138,7 @@ export class Container {
     // A repeat keeps its first place in the order.
     if (owner && owner !== name)
       this.edges.set(`${owner}\u0000${name}`, { from: owner, to: name });
-    const scope = scopeOf(record);
+    const { scope } = record;
     if (scope === "request" && !from.frame) {
       // Rule 4: an instance made once per application cannot hold one made per request.
       const holder =
