@@ -15,6 +15,12 @@ const MAX_ANSWER = 1024 * 1024;
 const CACHE_FOR = 10 * 60_000;
 /** While discovery fails, it is not asked again for this long: anyone can start a sign-in. */
 const FAILED_FOR = 5_000;
+/**
+ * For a key the kept set lacks, the set is fetched again this long after the
+ * last fetch began, not sooner. The token waits and is not refused: the
+ * provider may have published its key just now.
+ */
+const KEYS_APART = 1_000;
 
 /** What to do about the token errors RFC 6749 and GitHub define. The code picks the words; it is not sent. */
 const TOKEN_ERRORS: Readonly<Record<string, string>> = {
@@ -82,11 +88,37 @@ const parsed = (text: string): unknown => {
 
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null;
 
+/**
+ * `work`, run once for all who ask while it is under way. On Workers each
+ * request runs its own: a fetch ends with the request that began it, and
+ * whoever else waits for it then waits for ever.
+ */
+function shared<A extends Array<unknown>, T>(
+  work: (...args: A) => Promise<T>,
+): (...args: A) => Promise<T> {
+  // Not navigator.userAgent, which a compatibility flag removes.
+  if ("WebSocketPair" in globalThis || "EdgeRuntime" in globalThis) return work;
+  let underWay: Promise<T> | undefined;
+  return (...args) =>
+    (underWay ??= work(...args).finally(() => {
+      underWay = undefined;
+    }));
+}
+
+/** The provider's key set, and which fetch of it this was: the first is 1. */
+interface KeySet {
+  readonly list: ReadonlyArray<PublicKey>;
+  readonly at: number;
+  readonly nth: number;
+}
+
 export class ProviderClient {
-  // Values, never promises: a Worker cannot await another request's fetch.
   private found: { endpoints: Endpoints; at: number } | undefined;
   private failed: { error: unknown; at: number } | undefined;
-  private keys: { list: ReadonlyArray<PublicKey>; at: number } | undefined;
+  private keys: KeySet | undefined;
+  /** How many fetches of the key set have begun, and when the last one did. */
+  private keyFetches = 0;
+  private keysAsked = -Infinity;
 
   constructor(readonly provider: Provider) {}
 
@@ -128,19 +160,23 @@ export class ProviderClient {
 
   /** The provider's endpoints: its own, or from its discovery document. */
   async endpoints(): Promise<Endpoints> {
-    const { endpoints, issuer = "" } = this.provider;
+    const { endpoints } = this.provider;
     if (endpoints) return endpoints;
     if (this.found && Date.now() - this.found.at < CACHE_FOR) return this.found.endpoints;
     if (this.failed && Date.now() - this.failed.at < FAILED_FOR) throw this.failed.error;
+    return this.discovered();
+  }
+
+  private readonly discovered = shared(async (): Promise<Endpoints> => {
     try {
-      const found = await this.discover(issuer);
-      this.found = { endpoints: found, at: Date.now() };
-      return found;
+      const endpoints = await this.discover(this.provider.issuer ?? "");
+      this.found = { endpoints, at: Date.now() };
+      return endpoints;
     } catch (error) {
       this.failed = { error, at: Date.now() };
       throw error;
     }
-  }
+  });
 
   private async discover(issuer: string): Promise<Endpoints> {
     const url = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
@@ -163,13 +199,44 @@ export class ProviderClient {
     return { authorization, token, keys, secretIn };
   }
 
-  private async publicKeys(url: string, fresh: boolean): Promise<ReadonlyArray<PublicKey>> {
-    if (!fresh && this.keys && Date.now() - this.keys.at < CACHE_FOR) return this.keys.list;
+  /**
+   * The key `find` picks from the provider's key set. When the kept set lacks
+   * it, a set whose fetch began after this call decides: an earlier one can
+   * be older than the key that signed the token.
+   */
+  private async publicKey(
+    url: string,
+    find: (keys: ReadonlyArray<PublicKey>) => PublicKey | undefined,
+  ): Promise<PublicKey | undefined> {
+    const before = this.keyFetches;
+    let keys = this.keys;
+    if (!keys || Date.now() - keys.at >= CACHE_FOR) keys = await this.fetchKeys(url, false);
+    for (;;) {
+      const key = find(keys.list);
+      if (key || keys.nth > before) return key;
+      keys = await this.fetchKeys(url, true);
+    }
+  }
+
+  /** `apart`: not within {@link KEYS_APART} of the last fetch, for a key the kept set lacks. */
+  private readonly fetchKeys = shared(async (url: string, apart: boolean): Promise<KeySet> => {
+    const begun = this.keyFetches;
+    const wait = apart ? this.keysAsked + KEYS_APART - Date.now() : 0;
+    if (wait > 0) {
+      // Never longer, also when the clock was set back.
+      await new Promise((resolve) => setTimeout(resolve, Math.min(wait, KEYS_APART)));
+      // On Workers another request may have fetched the set meanwhile.
+      if (this.keys && this.keys.nth > begun) return this.keys;
+    }
+    const nth = ++this.keyFetches;
+    this.keysAsked = Date.now();
     const { keys } = (await this.json("its key set", url)) as Json;
     if (!Array.isArray(keys)) throw this.failure("its key set has no keys.");
-    this.keys = { list: keys.filter(isObject), at: Date.now() };
-    return this.keys.list;
-  }
+    const answer = { list: keys.filter(isObject), at: Date.now(), nth };
+    // On Workers a fetch that began later may have ended first.
+    if (!this.keys || this.keys.nth < nth) this.keys = answer;
+    return answer;
+  });
 
   /** Exchange a code, and find out who signed in. */
   async userOf(sent: {
@@ -232,8 +299,8 @@ export class ProviderClient {
     if (typeof token !== "string") throw this.failure("its token endpoint sent no ID token.");
     const { issuer, clientId } = this.provider as { issuer: string; clientId: string };
     try {
-      const claims = await verifyIdToken(token, { issuer, clientId, nonce }, (fresh) =>
-        this.publicKeys(endpoints.keys as string, fresh),
+      const claims = await verifyIdToken(token, { issuer, clientId, nonce }, (find) =>
+        this.publicKey(endpoints.keys as string, find),
       );
       const text = (value: unknown): string | undefined =>
         typeof value === "string" ? value : undefined;

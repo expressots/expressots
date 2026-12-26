@@ -231,6 +231,39 @@ describe("a sign-in", () => {
     expect(provider.last("/token").form.get("client_secret")).toBe(CLIENT_SECRET);
   });
 
+  it("reads its cookies by their exact names, beside others with a space in theirs", async () => {
+    /** Set past `Headers`, which takes only U+00A0 of these on every runtime. */
+    const send = (url: string, cookie: string): Promise<Response> => {
+      const request = new Request(new URL(url, ORIGIN));
+      const get = request.headers.get.bind(request.headers);
+      request.headers.get = (name) => (name.toLowerCase() === "cookie" ? cookie : get(name));
+      return app.handler(request);
+    };
+    await browser.signIn("/api/auth/corp");
+    const session = browser.cookies.get(SESSION)!;
+    for (const space of ["\u00a0", "\u2000", "\u3000", "\ufeff"])
+      for (const around of [
+        (name: string): string => `${space}${name}`,
+        (name: string): string => `${name}${space}`,
+      ]) {
+        const other = around(SESSION);
+        for (const [cookie, status] of [
+          [`${other}=x; ${SESSION}=${session}`, 200],
+          [`${SESSION}=${session}; ${other}=x`, 200],
+          [`${other}=${session}`, 401],
+        ] as const)
+          expect([cookie, (await send("/api/me", cookie)).status]).toEqual([cookie, status]);
+
+        const callback = await browser.toCallback("/api/auth/corp");
+        const [name] = pendingOf(browser);
+        const value = browser.cookies.get(name)!;
+        browser.cookies.delete(name);
+        expect((await send(callback, `${around(name)}=${value}`)).status).toBe(400);
+        const cookie = `${around(name)}=x; ${name}=${value}`;
+        expect([cookie, (await send(callback, cookie)).status]).toEqual([cookie, 303]);
+      }
+  });
+
   it("logs out, from this site only", async () => {
     await browser.signIn("/api/auth/corp");
     const foreign = await browser.request("/api/auth/logout", {
@@ -585,6 +618,35 @@ describe("6. secrets", () => {
     expect(message).not.toContain(CLIENT_SECRET);
   });
 
+  it("does not start with a setting that is a promise", async () => {
+    const later = Promise.resolve(SECRET) as never;
+    const message = await start({
+      origin: later,
+      secret: later,
+      errorPath: later,
+      providers: [
+        google({ clientId: later, clientSecret: later }),
+        oidc({ ...client, id: "corp", issuer: later }),
+      ],
+    });
+    for (const name of [
+      "origin:",
+      "secret:",
+      "google's clientId",
+      "google's clientSecret",
+      "corp's issuer",
+    ])
+      expect(message).toContain(name);
+    expect(await start({ errorPath: later })).toContain("errorPath:");
+    expect(() => appWith({ sessionMaxAge: later })).toThrow("sessionMaxAge");
+  });
+
+  it("does not start with an onSignIn that is a promise", async () => {
+    class Accounts {}
+    const onSignIn = Promise.resolve(singleton(Accounts)) as never;
+    await expect((async () => appWith({ onSignIn }).start())()).rejects.toThrow();
+  });
+
   it.each(["authorization", "token", "keys"])(
     "does not start with an http %s endpoint",
     async (name) => {
@@ -641,6 +703,18 @@ describe("7. redirects", () => {
   ])("stops at a provider whose params set %s", (name) => {
     expect(() => appWith({ providers: [google({ ...client, params: { [name]: "x" } })] })).toThrow(
       expect.objectContaining({ code: "EXP1011" }),
+    );
+  });
+
+  it.each([
+    ["params", Promise.resolve({ prompt: "select_account" })],
+    ["params.prompt", { prompt: Promise.resolve("select_account") }],
+  ])("stops at a provider whose %s is a promise", (name, params) => {
+    expect(() => appWith({ providers: [google({ ...client, params: params as never })] })).toThrow(
+      expect.objectContaining({
+        code: "EXP1011",
+        message: expect.stringContaining(`google's ${name} is a promise`),
+      }),
     );
   });
 
@@ -1078,6 +1152,27 @@ describe("provider answers", () => {
     expect(githubFake.count("/user")).toBe(0);
   });
 
+  it.each(["subject", "name", "email", "emailVerified", "claims"])(
+    "refuses a user() that gives a promise as %s, and says to await it",
+    async (field) => {
+      const own = {
+        ...github(client),
+        user: async () =>
+          ({
+            subject: "1",
+            emailVerified: false,
+            claims: {},
+            [field]: Promise.resolve(false),
+          }) as never,
+      };
+      app = appWith({ providers: [own] });
+      await expectRefusal(await browser.signIn("/api/auth/github"), 500, "EXP2002");
+      expect([...browser.cookies.keys()]).toEqual([]);
+      expect(logText()).toContain("EXP4016");
+      expect(logText()).toContain(`\`await\` what goes into ${field}`);
+    },
+  );
+
   it("L3: does not ask a failing issuer again for five seconds, and then does", async () => {
     const path = "/.well-known/openid-configuration";
     const realNow = Date.now;
@@ -1304,6 +1399,39 @@ describe("onSignIn", () => {
     expect(logText()).toContain("Return { details, roles }, or undefined to refuse the sign-in.");
     expect(logText()).toContain("Throw an error, do not return it.");
     expect([...browser.cookies.keys()]).toEqual([]);
+  });
+
+  /** A promise of another library: `toJSON` gives JSON something else to write. */
+  const thenable = { then: () => undefined, toJSON: () => ({ pending: true }) };
+  it.each([
+    ["details", "are a promise", { details: Promise.resolve({ name: "Ada" }), roles: ["admin"] }],
+    ["details", "are another library's promise", { details: thenable }],
+    ["details", "hold a promise", { details: { user: { name: Promise.resolve("Ada") } } }],
+    ["roles", "are a promise", { details: { name: "Ada" }, roles: Promise.resolve(["admin"]) }],
+    ["roles", "hold a promise", { details: { name: "Ada" }, roles: [Promise.resolve("admin")] }],
+  ])("refuses the sign-in when the %s %s, and says to await them", async (field, _, result) => {
+    class Unawaited {
+      handle() {
+        return result as { details: unknown };
+      }
+    }
+    app = appWith({ onSignIn: singleton(Unawaited) });
+    await expectRefusal(await browser.signIn("/api/auth/corp"), 500, "EXP2002");
+    expect([...browser.cookies.keys()]).toEqual([]);
+    expect((await browser.request("/api/me")).status).toBe(401);
+    expect(logText()).toContain("EXP4016");
+    expect(logText()).toContain(`\`await\` what goes into ${field}`);
+  });
+
+  it("gives no role for roles that are no array", async () => {
+    class OneRole {
+      handle() {
+        return { details: { name: "Ada" }, roles: "admin" as unknown as Array<string> };
+      }
+    }
+    app = appWith({ onSignIn: singleton(OneRole) });
+    await browser.signIn("/api/auth/corp");
+    expect(await me()).toEqual({ details: { name: "Ada" }, roles: [] });
   });
 
   it("keeps a caller whose details are undefined", async () => {
