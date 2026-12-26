@@ -1,6 +1,7 @@
 /**
- * The example route in the v5 template's AGENTS.md is what a coding agent
- * copies: put into the template, it compiles, passes `check` and answers.
+ * The examples in the v5 template's AGENTS.md, a route and a guard, are what a
+ * coding agent copies: put into the template, they compile, pass `check` and
+ * answer.
  */
 
 import { spawnSync } from "node:child_process";
@@ -22,16 +23,22 @@ const MEMBER = "m".repeat(32);
 /** Sends each request to the built application, and prints the answers. */
 const ASK = `
 const { app } = require("./dist/app.js");
-const ask = async ([token, path, body]) => {
+const ask = async ([token, path, body, account]) => {
 	const response = await app.handler(new Request("http://localhost" + path, {
-		method: "POST",
+		method: body ? "POST" : "GET",
 		headers: {
 			"content-type": "application/json",
+			...(account && { "x-account": account }),
 			...(token && { authorization: "Bearer " + token }),
 		},
-		body: JSON.stringify(body),
+		...(body && { body: JSON.stringify(body) }),
 	}));
-	return [response.status, await response.json()];
+	return [
+		response.status,
+		await response.json(),
+		response.headers.get("www-authenticate"),
+		response.headers.get("cache-control"),
+	];
 };
 (async () => {
 	const answers = [];
@@ -40,7 +47,7 @@ const ask = async ([token, path, body]) => {
 })();
 `;
 
-describe("the example in templates/v5-preview/AGENTS.md", () => {
+describe("the examples in templates/v5-preview/AGENTS.md", () => {
 	let dir: string;
 	const run = (...args: Array<string>) =>
 		spawnSync(process.execPath, args, {
@@ -53,6 +60,16 @@ describe("the example in templates/v5-preview/AGENTS.md", () => {
 				PATH: `${BIN}${path.delimiter}${process.env.PATH ?? ""}`,
 			},
 		});
+
+	/** What the built application answers to each [token, path, body, account]. */
+	const ask = (
+		...requests: Array<[string, string, object?, string?]>
+	): Array<[number, object, string | null, string | null]> => {
+		const { stdout, stderr } = run("-e", ASK, JSON.stringify(requests));
+		const answers = /^ANSWERS(.*)$/m.exec(stdout)?.[1];
+		if (!answers) throw new Error(`No answers:\n${stdout}${stderr}`);
+		return JSON.parse(answers);
+	};
 
 	beforeAll(() => {
 		dir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-agents-"));
@@ -82,7 +99,9 @@ describe("the example in templates/v5-preview/AGENTS.md", () => {
 		const guide = fs
 			.readFileSync(path.join(TEMPLATE, "AGENTS.md"), "utf8")
 			.replace(/\r\n/g, "\n");
-		const example = /```ts\n([^]*?)```/.exec(guide)?.[1] ?? "";
+		const [example = "", guardExample = ""] = [
+			...guide.matchAll(/```ts\n([^]*?)```/g),
+		].map((match) => match[1]);
 		const files = example.split(/^(?=\/\/ src\/)/m);
 		expect(
 			files.map((one) => /^\/\/ ([\w./-]+\.ts)/.exec(one)?.[1]),
@@ -93,10 +112,38 @@ describe("the example in templates/v5-preview/AGENTS.md", () => {
 		]);
 
 		const [controller, module, wiring] = files;
+
+		// The guard's file, and its line for a route: put on two routes of the
+		// example's controller, of which the second is public.
+		const [, guardFile] = /^\/\/ ([\w./-]+\.ts)/.exec(guardExample) ?? [];
+		expect(guardFile).toBe("src/auth/same-account.guard.ts");
+		fs.writeFileSync(path.join(dir, guardFile), guardExample);
+		const route = /^\/\/ (@GET\(.*\))$/m.exec(guardExample)?.[1] ?? "";
+		expect(route).toContain("guards: [sameAccount]");
+		const open = route
+			.replace("/mine", "/open")
+			.replace("{ guards", "{ public: true, guards");
+
 		fs.mkdirSync(path.join(dir, "src/notices"));
 		fs.writeFileSync(
 			path.join(dir, "src/notices/notice.controller.ts"),
-			controller,
+			`import { GET } from "@expressots/core/next";
+import { sameAccount } from "../auth/same-account.guard";
+${controller.trimEnd().replace(
+	/\}$/,
+	() => `
+	${route}
+	mine({ principal }: { principal: Principal<Account> }) {
+		return { of: principal.details.name };
+	}
+
+	${open}
+	open() {
+		return { open: true };
+	}
+}
+`,
+)}`,
 		);
 		fs.writeFileSync(
 			path.join(dir, "src/notices/notice.module.ts"),
@@ -125,22 +172,16 @@ describe("the example in templates/v5-preview/AGENTS.md", () => {
 
 		const user = { name: "Grace", email: "grace@example.com" };
 		const text = { text: "Hello" };
-		const { stdout, stderr } = run(
-			"-e",
-			ASK,
-			JSON.stringify([
-				[ADMIN, "/api/users", user],
-				[ADMIN, "/api/notices/1", text],
-				[ADMIN, "/api/notices/1", { text: "", extra: true }],
-				[ADMIN, "/api/notices/x", text],
-				["", "/api/notices/1", text],
-				[MEMBER, "/api/notices/1", text],
-				[ADMIN, "/api/notices/2", text],
-			]),
+		const answers = ask(
+			[ADMIN, "/api/users", user],
+			[ADMIN, "/api/notices/1", text],
+			[ADMIN, "/api/notices/1", { text: "", extra: true }],
+			[ADMIN, "/api/notices/x", text],
+			["", "/api/notices/1", text],
+			[MEMBER, "/api/notices/1", text],
+			[ADMIN, "/api/notices/2", text],
 		);
-		const answers = /^ANSWERS(.*)$/m.exec(stdout)?.[1];
-		if (!answers) throw new Error(`No answers:\n${stdout}${stderr}`);
-		expect(JSON.parse(answers)).toEqual([
+		expect(answers.map(([status, body]) => [status, body])).toEqual([
 			[201, expect.objectContaining({ id: 1 })],
 			[200, { to: "Grace", from: "Ada", text: "Hello" }],
 			[400, expect.objectContaining({ errorCode: "EXP3003" })],
@@ -149,6 +190,48 @@ describe("the example in templates/v5-preview/AGENTS.md", () => {
 			[403, expect.objectContaining({ errorCode: "EXP2006" })],
 			[404, expect.objectContaining({ detail: "No such user" })],
 		]);
+	});
+
+	it("has a guard that lets the right header through, and refuses none or a wrong one", () => {
+		expect(run(TSC, "-p", "tsconfig.build.json").stdout).toBe("");
+
+		const mine = "/api/notices/mine";
+		const open = "/api/notices/open";
+		const forbidden = expect.objectContaining({ errorCode: "EXP2006" });
+		const anonymous = expect.objectContaining({ errorCode: "EXP2005" });
+		expect(
+			ask(
+				[ADMIN, mine, undefined, "Ada"],
+				[ADMIN, mine],
+				[ADMIN, mine, undefined, "Bo"],
+				["", mine, undefined, "Ada"],
+				// `public: true` drops the application's guards, not this one.
+				["", open],
+				["", open, undefined, "Ada"],
+				[MEMBER, open, undefined, "Bo"],
+			),
+		).toEqual([
+			[200, { of: "Ada" }, null, null],
+			[403, forbidden, null, "no-store"],
+			[403, forbidden, null, "no-store"],
+			[401, anonymous, "Bearer", "no-store"],
+			[401, anonymous, "Bearer", "no-store"],
+			[401, anonymous, "Bearer", "no-store"],
+			[200, { open: true }, null, null],
+		]);
+	});
+
+	it("names files of types that the package has", () => {
+		const guide = fs.readFileSync(path.join(TEMPLATE, "AGENTS.md"), "utf8");
+		const line = /^- Types: .*$/m.exec(guide)?.[0] ?? "";
+		const [first, ...beside] = [...line.matchAll(/`([^`]+\.d\.ts)`/g)].map(
+			(match) => match[1],
+		);
+		expect(first).toMatch(/^node_modules\/@expressots\/core\/lib\//);
+		for (const name of [path.basename(first), ...beside])
+			expect(
+				fs.existsSync(path.join(dir, path.dirname(first), name)),
+			).toBe(true);
 	});
 
 	it("passes check, with no warning", () => {
