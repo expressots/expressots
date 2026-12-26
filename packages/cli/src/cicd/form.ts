@@ -467,7 +467,12 @@ function printNextSteps(
 		secrets.push("FLY_API_TOKEN - Fly.io API token");
 	}
 
-	const required = new Set([...forTests, ...forEndToEnd]);
+	const required = new Set(
+		[...forTests, ...forEndToEnd].filter(
+			// The registry has named it already.
+			(name) => !forImage.some((each) => each.startsWith(`${name} `)),
+		),
+	);
 	for (const name of required) {
 		secrets.push(
 			`${name} - The application requires it: a value for the ${forTests.includes(name) ? "" : "end-to-end "}tests`,
