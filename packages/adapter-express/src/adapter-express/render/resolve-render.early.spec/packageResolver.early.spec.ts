@@ -14,6 +14,7 @@ describe("packageResolver() packageResolver method", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.resetModules();
   });
 
   // Happy Path Tests
@@ -27,7 +28,7 @@ describe("packageResolver() packageResolver method", () => {
       const result = packageResolver("mock-package", "arg1", "arg2");
 
       // Assert
-      expect(result).toBe(undefined);
+      expect(result).toBe("function result");
     });
 
     it("should resolve and return a package that exports a default function", () => {
@@ -39,7 +40,7 @@ describe("packageResolver() packageResolver method", () => {
       const result = packageResolver("mock-package", "arg1", "arg2");
 
       // Assert
-      expect(result).toBe(undefined);
+      expect(result).toBe("default function result");
     });
 
     it("should resolve and return a package that exports an object", () => {
@@ -51,7 +52,7 @@ describe("packageResolver() packageResolver method", () => {
       const result = packageResolver("mock-package");
 
       // Assert
-      expect(result).toEqual(undefined);
+      expect(result).toEqual(mockObject);
     });
   });
 
@@ -77,7 +78,7 @@ describe("packageResolver() packageResolver method", () => {
       const result = packageResolver("mock-package");
 
       // Assert
-      expect(result).toEqual(undefined);
+      expect(result).toEqual({ default: mockDefault });
     });
 
     it("should handle a package that exports a non-function value", () => {
@@ -89,7 +90,7 @@ describe("packageResolver() packageResolver method", () => {
       const result = packageResolver("mock-package");
 
       // Assert
-      expect(result).toEqual(undefined);
+      expect(result).toEqual(mockValue);
     });
   });
 });

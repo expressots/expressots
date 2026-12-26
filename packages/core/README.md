@@ -73,18 +73,6 @@ it("is healthy", async () => {
 
 It takes a v5 application too, `createTestApp(app)` with the `app` from `createApp()` in `@expressots/core/next` and neither option: the same requests and assertions, answered in process with no port, from the client address 127.0.0.1. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A v5 `@POST` answers 200 unless its route names a `status`, where v4 answers 201, and every error is a problem document.
 
-## Modules and Controllers (v5 preview)
-
-`createApp()` takes modules, and beside them controllers that need no module: classes with `@controller`, or records from `defineController`.
-
-```typescript
-export const app = createApp([UserModule, HealthController], {
-  prefix: "/api",
-});
-```
-
-Routes and providers keep the order of the list: of two routes that match a request, the first answers. A controller that a module lists too is served once. `describe()`, `expressots inspect` and Studio show these controllers in a module named `createApp`. A provider that needs listing, or an event handler, goes in a `createModule([...])`: in this list it stops the start with `EXP4006`, as does a class without `@controller`.
-
 ## Environment Variables (v5 preview)
 
 `defineEnv()` checks the variables an application needs when it loads, and types them. The schema is any synchronous Standard Schema of an object: zod, valibot, arktype.
@@ -111,22 +99,28 @@ export const ENV = token<typeof env>("ENV");
 
 ## Who Is Calling (v5 preview)
 
-`authenticate` says who is calling, on routes with guards. It is a function that gives the caller, or `undefined` for none, at once or as a promise:
+`authenticate` says who is calling, on routes with guards. It is a class whose `authenticate(request, env)` gives the caller, or `undefined` for none, at once or as a promise:
 
 ```typescript
+@provideSingleton()
+export class KeyAuth implements Authenticator<User> {
+  private readonly users = inject(UserRepository);
+
+  authenticate(request: Request): Identity<User> | undefined {
+    const user = this.users.byKey(request.headers.get("x-api-key") ?? "");
+    return user && { details: user, roles: user.roles };
+  }
+}
+
 export const app = createApp([UserModule], {
   guards: [requireAuth()], // every route, unless it is marked `public: true`
-  authenticate: (request, env) => {
-    const user = USERS.get(request.headers.get("x-api-key") ?? "");
-    return user && { details: user, roles: user.roles };
-  },
+  authenticate: KeyAuth,
 });
 ```
 
-- **No caller is a 401** that names the scheme `Bearer`.
+- **No caller is a 401** that names the scheme `Bearer`. For another one, the class has `readonly scheme = "ApiKey"`.
 - **An object without `details` is a 500** (`EXP4016`): return `{ details, roles }`, not the user itself. So are `details` that are a promise: `await` them. So is an error you return: throw it. A thrown `AppError` with status 401 gets the same `WWW-Authenticate` and `Cache-Control: no-store` as a guard's 401.
-- **Write a class instead** to `inject()` a provider or to name another scheme: `@provideSingleton() class KeyAuth implements Authenticator`, with the same `authenticate(request, env)` and, if needed, `readonly scheme = "ApiKey"`; then `authenticate: KeyAuth`. `inject()` in the function is a 500 at the first guarded request (`EXP1005`).
-- **Write an arrow function.** A `function` that has no parameter or says `this` may be a class compiled to ES5, so it stops the start (`EXP1007`) if a route has guards.
+- **A plain function stops the start** (`EXP1007`), as does a class without that method. Releases 4.6.1 and 4.6.2 took a function: move its body into the class.
 
 ## The Application as Data (v5 preview)
 

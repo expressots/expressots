@@ -2,6 +2,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { Logger } from "../../provider/logger/logger.provider.js";
+import { appRequire } from "../../utils/node-require.js";
 import type { EngineType } from "../render-config.js";
 
 /**
@@ -234,6 +235,6 @@ export class AutoDetection {
    * @internal
    */
   protected resolvePackage(pkg: string): string {
-    return require.resolve(pkg, { paths: [process.cwd()] });
+    return appRequire().resolve(pkg);
   }
 }

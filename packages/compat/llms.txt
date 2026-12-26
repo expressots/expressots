@@ -143,12 +143,6 @@ start, in every environment, until fixed or marked as meant.
   `app.post("/users", validateBody(Schema), (req) => ...)`, with `validateBody`
   from `@expressots/adapter-express`.
 
-## v5 preview: modules and controllers
-
-`createApp([UserModule, HealthController])` takes modules and controllers; a
-controller on its own needs no module. Providers with a value and event handlers go
-in `createModule([...])`: listed here they stop the start with EXP4006.
-
 ## v5 preview: CORS and security headers
 
 `import { cors, secureHeaders } from
@@ -169,11 +163,12 @@ To inject it: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`.
 
 ## v5 preview: who is calling
 
-`createApp(modules, { guards: [requireAuth()], authenticate: (request, env) => {
-const user = USERS.get(request.headers.get("x-api-key") ?? ""); return user && {
-details: user, roles: user.roles }; } })`. `undefined` is no caller: 401; an object without
-`details` or a returned error is a 500 (EXP4016): throw errors. Use an arrow function. To `inject()` a provider or set a `scheme` other than `Bearer`,
-pass a `@provideSingleton()` class with the same `authenticate` method.
+`createApp(modules, { guards: [requireAuth()], authenticate: KeyAuth })`, with
+`@provideSingleton() class KeyAuth implements Authenticator { authenticate(request,
+env) { ... return user && { details: user, roles: user.roles }; } }`. It can
+`inject()`, and names another scheme than `Bearer` with a `scheme` field.
+`undefined` is no caller: 401; an object without `details` or a returned error is
+a 500 (EXP4016): throw errors. A plain function stops the start (EXP1007).
 
 ## v5 preview: uploads and cookies
 

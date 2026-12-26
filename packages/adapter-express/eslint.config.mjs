@@ -50,6 +50,14 @@ export default defineConfig(
       "@typescript-eslint/await-thenable": "error",
       "@typescript-eslint/class-literal-property-style": "error",
       "@typescript-eslint/explicit-function-return-type": "error",
+      // The ESM build is made from the same source and has none of these.
+      "no-restricted-globals": [
+        "error",
+        ...["require", "module", "exports", "__dirname", "__filename"].map((name) => ({
+          name,
+          message: "Not defined in the ESM build. Use createRequire() from node:module.",
+        })),
+      ],
       // This package ships a CJS build and an ESM build. From the CJS one,
       // `import("@expressots/core")` loads core's ESM build: a second copy
       // of the framework, with its own registries. Import it statically.

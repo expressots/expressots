@@ -210,8 +210,25 @@ Suspects, unproven, because transcripts keep only the final answer:
 
 1. The harness records each turn's tool name and target (file or command, no contents). Label turns as read, `node_modules` read, edit, check, build / test or fix. Rerun v5 and Express.
 2. Fix the harness's cache by commit, as the 22 December report asks.
-3. Change one thing at a time: T1, T2, then T3 and T4. Five rounds of five tasks cost about $3 per variant at the prices above. Keep a change only if the ranges of turns do not overlap or it wins on four of five tasks.
+3. Change one thing at a time. Five rounds of five tasks cost about $3 per variant at the prices above. Keep a change only if the ranges of turns do not overlap or it wins on four of five tasks. **Done for T1 to T4 on 26 December 2026; the result is below.**
 4. Add Hono and NestJS, a second agent, and a task that Express fails.
+
+**Result of T1 to T4, 26 December 2026.** The series [`v5-t1-t4`](https://github.com/expressots/benchmark/pull/11) ran each change alone against the same baseline: five rounds of five tasks each, with Claude Sonnet. All 125 runs passed. A round is all five tasks once.
+
+| Variant                 | Turns per round, median (range) | Tokens per round, median | Tasks won of 5 | Decision              |
+| ----------------------- | ------------------------------- | ------------------------ | -------------- | --------------------- |
+| `v5-main`, the baseline | 34 (26–39)                      | 982,944                  |                |                       |
+| T1                      | 29 (28–34)                      | 844,409                  | 2              | Kept, as an exception |
+| T2                      | 34 (30–42)                      | 970,427                  | 1              | Kept, as an exception |
+| T3                      | 33 (28–34)                      | 950,556                  | 2              | Taken out             |
+| T4                      | 33 (25–38)                      | 970,244                  | 1              | Taken out             |
+
+**No proven gain for any of the four.** Every range overlaps the baseline's, and none won four tasks. That is not proof of no effect: five rounds are too few to show a small one. The maintainer decided:
+
+- **T1 stays (#1128), as an exception to the rule.** It is only guidance, it is easy to undo, and it had the best trend.
+- **T2 stays (#1127), as an exception to the rule.** It saved no turns. It stays because it catches wiring mistakes when the tests run.
+- **T3 goes (#1165).** Agents did use it: in `build-admin-delete`, 4 of 5 runs gave `authenticate` a function. It still brought no proven gain, and a second way to write one thing has its own cost. 4.6.1 and 4.6.2 take a function, so one given now stops the start with EXP1007, which names the class to write.
+- **T4 goes (#1164).** All 5 runs of `build-admin-delete` listed `HealthController` directly, but all 10 runs of `build-audit-log` and `build-orders` still wrote a module. So there were two ways side by side, with no proven gain. It was never published. EXP4006, which came with it, stays: it names an entry of `createApp([...])` that is no module.
 
 **Target for 5.0.0:** within 25% of Express, proposed. It decides the wording, not the release.
 
@@ -264,7 +281,7 @@ One row is one PR. PRs 1 to 5 and 7 can go into 4.6.0, since the preview is not 
 | 12    | `maxBodySize` per route; `cookie()`                                                                                                                                               |                      | Q4 if over the gate |
 | 13    | `defineEnv()` (a new EXP code; 4004 to 4006 are taken)                                                                                                                            |                      |                     |
 | 14    | `describe({ schemas })` and `expressots openapi` for v5                                                                                                                           |                      | Q4 if over the gate |
-| 15    | T1–T4, one PR each, each with its benchmark result                                                                                                                                | 8                    | Q7                  |
+| 15    | T1–T4, one PR each, then the benchmark. Done: T1 and T2 stay, T3 and T4 are taken out (section 4)                                                                                 | 8                    | nothing             |
 | 16    | CI: micro's suite on Bun and Deno                                                                                                                                                 |                      |                     |
 | 17    | Create `@expressots/compat`: file moves only                                                                                                                                      | 4.6.0                | Q1                  |
 | 18    | Flip core: root exports v5, tombstones, `adapter-express` peer. CI builds example 01 through the alias on npm, pnpm, Yarn and Bun                                                 | 17                   | Q1, Q3              |
@@ -288,7 +305,7 @@ The maintainer accepted every recommendation below on 22 December 2026, and chan
 4. **The bundle gate has 212 bytes left. Should security headers be a framework default, which needs a higher limit?** Recommended: no. Keep 17 KiB and put `secureHeaders()` in the template. If PRs 12 or 14 do not fit, they come back to you with a measurement.
 5. Withdrawn from this sketch; tracked separately.
 6. **Send returned strings as `text/plain`?** Recommended: yes, before 4.6.0 freezes the behaviour. In bare micro too, or the two differ.
-7. **May `authenticate` take a function, and `createApp()` a bare controller (T3, T4)?** Each is a second way to do something. Recommended: only if the benchmark shows fewer turns.
+7. **May `authenticate` take a function, and `createApp()` a bare controller (T3, T4)?** Each is a second way to do something. Recommended: only if the benchmark shows fewer turns. **Answer, 26 December 2026: no.** The benchmark shows no proven gain for either, so both are taken out before 5.0.
 8. **What gates 5.0.0?** Changed by the maintainer on 25 December 2026: no waiting time. 5.0.0 follows the release candidate as soon as our own checks pass, and it is released only when the framework is secure, token efficient, AI aware, and the most performant compared with its competitors. As before: every v4 example builds through the alias; the v5 examples pass; a guarded route at or below Hono in the HTTP benchmark; the token result published whatever it is.
 9. **Which defaults for the rate limit in the template?** v4's preset has 100 requests a minute per client. Recommended: the same number, on sign-in routes only. A global limit surprises people behind one address.
 

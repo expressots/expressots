@@ -56,7 +56,6 @@ import type {
   SourceLocation,
 } from "./records.js";
 import {
-  controllerRecords,
   inferredScope,
   listenerRecords,
   providerRecord,
@@ -91,33 +90,11 @@ export interface CreateAppOptions {
   /** Providers that replace the modules' own for the same token: for tests. */
   overrides?: ReadonlyArray<ProviderInput>;
   /**
-   * Says who is calling, on routes with guards: a function, or a provider
-   * class the container creates. A guarded route needs one (EXP1007).
-   *
-   * The function is {@link Authenticator.authenticate}: it gives the caller,
-   * or `undefined` for none, at once or as a promise. Write it as an arrow
-   * function: a `function` that has no parameter or says `this` may be a
-   * class compiled to ES5, and stops the start (EXP1007).
-   *
-   * Write a class that implements {@link Authenticator} for either of these:
-   *
-   * - A provider. `inject()` in the function throws during the request, which
-   *   answers 500: "inject(UserRepository) was called outside the
-   *   application." (EXP1005).
-   * - Another scheme than `Bearer` in a 401's `WWW-Authenticate`: the class
-   *   has `scheme`.
-   *
-   * @example
-   * ```typescript
-   * export const app = createApp([UserModule], {
-   *   authenticate: (request) => {
-   *     const user = USERS.get(request.headers.get("x-api-key") ?? "");
-   *     return user && { details: user, roles: user.roles };
-   *   },
-   * });
-   * ```
+   * Says who is calling, on routes with guards: a provider class the
+   * container creates. A guarded route needs one, and anything else given
+   * here, such as a plain function, stops the start (EXP1007).
    */
-  authenticate?: Class<Authenticator> | Authenticator["authenticate"];
+  authenticate?: Class<Authenticator>;
   /**
    * Guards for every route but those marked `public: true`. With
    * `[requireAuth()]`, every route needs a caller unless it says otherwise.
@@ -172,7 +149,7 @@ export interface AppDescription {
   }>;
   edges: Array<{ from: string; to: string }>;
   middleware: Array<string>;
-  /** The class or function named in `authenticate`, if any. A function with no name is `authenticate`. */
+  /** The class named in `authenticate`, if any. */
   authenticator?: string;
   /** What a 401 says in `WWW-Authenticate`: the authenticator's `scheme`. */
   scheme: string;
@@ -380,73 +357,58 @@ function isMutable(value: unknown, known: Set<unknown>): boolean {
 }
 
 /**
- * What {@link createApp} lists. A type cannot tell a class with `@controller`
- * from another one whose constructor takes nothing: that shows at the start.
- */
-type AppEntry = ModuleRecord | ControllerRecord | Class;
-
-/**
- * Make an application from its modules, and from controllers that need none:
- * classes with `@controller`, or records from `defineController`. Those are in
- * the module `createApp` of `describe()`.
+ * Make an application from its modules. A list of them is the module
+ * `createApp` of `describe()`, which imports each.
  *
  * @example
  * ```typescript
- * export const app = createApp([UserModule, HealthController], { prefix: "/api" });
+ * export const app = createApp([UserModule, AdminModule], { prefix: "/api" });
  * await serve(app, { port: 3000 }); // from @expressots/micro/node
  * ```
  * @throws FrameworkError with its code, when the wiring is wrong: nothing
  *   provides a dependency (EXP1001), a singleton injects a request-scoped
  *   provider (EXP1003), a cycle (EXP1004), a token provided twice (EXP1006),
  *   a controller field every request would share and could change (EXP1010),
- *   something listed that is no module and no controller (EXP4006).
+ *   something listed that is no module (EXP4006).
  * @public API
  */
 export function createApp<Env = unknown>(
-  root: AppEntry | ReadonlyArray<AppEntry>,
+  root: ModuleRecord | ReadonlyArray<ModuleRecord>,
   options: CreateAppOptions = {},
 ): App<Env> {
   checkNames(options, APP_NAMES, "createApp()");
   const { environment, middleware: outer = [] } = options;
   // Modules in the order their providers are listed: imports first, each once.
   const modules: Array<ModuleRecord> = [];
-  const visiting = new Set<unknown>();
+  const visiting = new Set<ModuleRecord>();
   // In the order of the list, each once: of two routes that match a request,
   // the first answers.
   const controllers = new Set<ControllerRecord>();
-  const items = [root].flat() as Array<ModuleRecord>;
-  // The module of a list: it imports the modules and has the controllers.
-  const own = {
-    name: "createApp",
-    controllers: [] as Array<ControllerRecord>,
-    providers: [],
-    imports: items.filter((entry) => entry?.imports),
-  };
-  const visit = (item: ModuleRecord): void => {
+  const visit = (record: ModuleRecord): void => {
+    if (visiting.has(record)) return;
+    visiting.add(record);
     // Plain JavaScript can list anything, and an import cycle lists undefined.
-    const entry = (controllerRecords.get(item) ?? item) as
-      (ModuleRecord & ControllerRecord & { provide?: Token }) | undefined;
-    if (visiting.has(entry)) return;
-    visiting.add(entry);
-    if (entry?.imports) {
-      entry.imports.forEach(visit);
-      modules.push(entry);
-      entry.controllers.forEach((each) => controllers.add(each));
-    } else if (entry?.routes) {
-      own.controllers.push(entry);
-      controllers.add(entry);
-    } else {
+    const entry = record as (ModuleRecord & { provide?: Token }) | undefined;
+    if (!entry?.imports)
       throw new FrameworkError(
-        `createApp() lists controllers and modules, not ${entry && nameOf(entry.provide ?? entry)}.`,
+        `createApp() lists modules, not ${entry && nameOf(entry.provide ?? entry)}.`,
         "EXP4006",
-        {
-          fix: "Mark it with @controller(), or list it in a createModule([...]).",
-        },
+        { fix: "List it in a createModule([...])." },
       );
-    }
+    entry.imports.forEach(visit);
+    modules.push(entry);
+    entry.controllers.forEach((each) => controllers.add(each));
   };
-  items.forEach(visit);
-  if (!modules.includes(root as ModuleRecord)) modules.push(own);
+  if (Array.isArray(root)) {
+    root.forEach(visit);
+    // The module of the list itself.
+    modules.push({
+      name: "createApp",
+      controllers: [],
+      providers: [],
+      imports: [...root],
+    });
+  } else visit(root as ModuleRecord);
   const { process } = globalThis as {
     process?: { env?: Record<string, string | undefined> };
   };
@@ -495,17 +457,6 @@ export function createApp<Env = unknown>(
   // Guards, interceptors and the authenticator given as classes are
   // provided by createApp itself: no module has to list them.
   // They are made once, at start, so they cannot be made per request.
-  //
-  // `authenticate` may be a plain function. It becomes what a class gives,
-  // here and once: from now on it is an authenticator like any other. Nothing
-  // given is run to tell the two apart. A class is known by its decorator, by
-  // the method on its prototype, or by its source. What is left is a function,
-  // but for two kinds, which get no authenticator, so that a guarded route
-  // stops the start (EXP1007):
-  // - a `function` with no parameter or with `this`: it may be a constructor
-  //   compiled to ES5, or a bound one, whose source is `function () {...}`;
-  // - a generator: its result, an object, would pass for a caller.
-  const authenticate = options.authenticate as Class<Authenticator> | undefined;
   const provideClasses = (
     from: Pick<CreateAppOptions, "authenticate" | "guards" | "interceptors">,
     owner: string,
@@ -533,13 +484,14 @@ export function createApp<Env = unknown>(
           token: cls,
           useClass: cls,
           scope,
-          ...(cls === authenticate &&
+          // 4.6.1 and 4.6.2 took a plain function here. `new` would call it, or
+          // fail with no code: what no decorator, method or source shows to be
+          // a class is not created, and stops the start below (EXP1007).
+          ...(cls === from.authenticate &&
             !provideScopes.has(cls) &&
             !cls.prototype?.authenticate &&
-            !/^class/.test(cls as unknown as string) && {
-              useValue: !/^[a-z ]*\*|^function([^(]*\(\)|.*\bthis)/s.test(
-                cls as unknown as string,
-              ) && { authenticate },
+            !/^class[\s{]/.test(cls as unknown as string) && {
+              useValue: undefined,
             }),
         },
         owner,
@@ -638,9 +590,16 @@ export function createApp<Env = unknown>(
     typeof input === "function"
       ? container.get(input as Token<T>)
       : (input as T);
+  const { authenticate } = options;
   const authenticator = authenticate && container.get(authenticate);
-  const authenticatorName =
-    authenticate && (authenticate.name || "authenticate");
+  const authenticatorName = authenticate && nameOf(authenticate);
+  const fix = "Pass a @provideSingleton() class with authenticate(request).";
+  if (authenticate && !authenticator?.authenticate)
+    throw new FrameworkError(
+      `createApp() has an authenticate that is no class with authenticate(request): ${authenticatorName}.`,
+      "EXP1007",
+      { fix },
+    );
   const scheme = authenticator?.scheme ?? "Bearer";
 
   // Every route, with its whole path as a caller writes it, and the guards
@@ -701,14 +660,11 @@ export function createApp<Env = unknown>(
     answering.set(key, handler);
 
     // A guarded route needs to know who is calling (EXP1007).
-    if (!authenticator?.authenticate && guards.length > 0)
+    if (!authenticator && guards.length > 0)
       throw new FrameworkError(
-        `${route.method} ${path} has guards, but createApp() has no authenticate it can use.`,
+        `${route.method} ${path} has guards, but createApp() was given no authenticate.`,
         "EXP1007",
-        {
-          requestedBy: handler,
-          fix: "Pass authenticate: (request) => ..., or a @provideSingleton() class with authenticate(request).",
-        },
+        { requestedBy: handler, fix },
       );
   }
 

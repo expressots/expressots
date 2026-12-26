@@ -47,6 +47,13 @@ export default defineConfig(
       "@typescript-eslint/await-thenable": "error",
       "@typescript-eslint/class-literal-property-style": "error",
       "@typescript-eslint/explicit-function-return-type": "error",
+      // The ESM build is made from the same source and has none of these.
+      "no-restricted-globals": [
+        "error",
+        ...["require", "module", "exports", "__dirname", "__filename"].map(
+          (name) => ({ name, message: "Not defined in the ESM build." }),
+        ),
+      ],
     },
   },
   {

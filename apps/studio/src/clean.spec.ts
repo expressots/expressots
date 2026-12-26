@@ -17,12 +17,35 @@ const start = process.cwd();
 const argv = process.argv;
 let root: string;
 
-// Loads what the command needs before the tests, with a limit of its own, so
-// that they time the command and not Vitest. On Windows, Vitest once took over
-// a minute to hand out clean.ts, which cli.ts imports only when it runs.
+// Loads all that the command needs before the tests, with a limit of its own,
+// so that they time the command and not Vitest. On Windows, Vitest once took
+// over a minute to hand out clean.ts, which cli.ts imports only when it runs.
+// `vi.resetModules()` runs our own files anew for each test, but Vitest keeps
+// what it made of them, and Node keeps the packages.
 beforeAll(async () => {
   await import("./studio.js");
   await import("./clean.js");
+
+  // cli.ts runs its command when it is imported. `--version` prints and ends
+  // the process before the import returns, so nothing runs on after this. The
+  // folder is empty, in case that ever changes.
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), "clean-load-"));
+  const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+    throw new Error(`exit ${code}`);
+  });
+  const print = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  try {
+    process.chdir(empty);
+    process.argv = ["node", "expressots-studio", "--version"];
+    await expect(import("./cli.js")).rejects.toThrow("exit 0");
+  } finally {
+    print.mockRestore();
+    exit.mockRestore();
+    process.argv = argv;
+    process.exitCode = undefined;
+    process.chdir(start);
+    fs.rmdirSync(empty);
+  }
 }, 180_000);
 
 beforeEach(() => {
