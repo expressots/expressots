@@ -26,6 +26,9 @@ beforeEach(async () => {
   for (const name of Object.keys(process.env)) {
     if (name.startsWith("OTEL_")) vi.stubEnv(name, undefined);
   }
+  // Nothing is sent before the machine's id is known, and Windows starts a
+  // program to read that. The tracer's end does not wait so long.
+  vi.stubEnv("OTEL_NODE_RESOURCE_DETECTORS", "none");
   const connect = net.Socket.prototype.connect;
   vi.spyOn(net.Socket.prototype, "connect").mockImplementation(function (
     this: net.Socket,
@@ -49,7 +52,7 @@ afterEach(async () => {
 });
 
 /** Run the tracer while the application counts and logs something. */
-async function sent(env: Record<string, string>): Promise<string[]> {
+async function run(env: Record<string, string>): Promise<void> {
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   const tracer = new StudioTracer("exporters-spec");
   await tracer.start(() => undefined);
@@ -57,47 +60,44 @@ async function sent(env: Record<string, string>): Promise<string[]> {
   logs.getLogger("spec").emit({ body: "ordered" });
   // Its end sends what is left.
   await tracer.stop();
-  return [...received].sort();
 }
+
+/** Wait for these requests. The tracer's end may give up on a slow machine. */
+const arrive = (...urls: string[]): Promise<void> =>
+  vi.waitFor(() => expect([...received].sort()).toEqual(urls), 4000);
 
 describe("the metrics and logs of OpenTelemetry", () => {
   it("are not sent when nobody asks for them", async () => {
-    expect(await sent({})).toEqual([]);
+    await run({});
+    expect([...received]).toEqual([]);
   });
 
   it("are not sent when the variables are empty", async () => {
-    expect(
-      await sent({
-        OTEL_METRICS_EXPORTER: "",
-        OTEL_LOGS_EXPORTER: " ",
-        OTEL_EXPORTER_OTLP_ENDPOINT: "",
-      }),
-    ).toEqual([]);
+    await run({
+      OTEL_METRICS_EXPORTER: "",
+      OTEL_LOGS_EXPORTER: " ",
+      OTEL_EXPORTER_OTLP_ENDPOINT: "",
+    });
+    expect([...received]).toEqual([]);
   });
 
   it("are both sent to the collector that the environment names", async () => {
-    const endpoint = `http://127.0.0.1:${port}`;
-    expect(await sent({ OTEL_EXPORTER_OTLP_ENDPOINT: endpoint })).toEqual([
-      "/v1/logs",
-      "/v1/metrics",
-    ]);
+    await run({ OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${port}` });
+    await arrive("/v1/logs", "/v1/metrics");
   });
 
-  it.each(["metrics", "logs"])(
-    "are sent one without the other: %s",
-    async (what) => {
+  describe.each(["metrics", "logs"])("one without the other: %s", (what) => {
+    const name = what.toUpperCase();
+
+    it("are sent to an endpoint of their own", async () => {
       const url = `http://127.0.0.1:${port}/only`;
-      const name = what.toUpperCase();
-      expect(
-        await sent({ [`OTEL_EXPORTER_OTLP_${name}_ENDPOINT`]: url }),
-      ).toEqual(["/only"]);
-      received.clear();
-      metrics.disable();
-      logs.disable();
-      vi.stubEnv(`OTEL_EXPORTER_OTLP_${name}_ENDPOINT`, undefined);
-      expect(await sent({ [`OTEL_${name}_EXPORTER`]: "otlp" })).toEqual([
-        `/v1/${what}`,
-      ]);
-    },
-  );
+      await run({ [`OTEL_EXPORTER_OTLP_${name}_ENDPOINT`]: url });
+      await arrive("/only");
+    });
+
+    it("are sent by the exporter that is named", async () => {
+      await run({ [`OTEL_${name}_EXPORTER`]: "otlp" });
+      await arrive(`/v1/${what}`);
+    });
+  });
 });

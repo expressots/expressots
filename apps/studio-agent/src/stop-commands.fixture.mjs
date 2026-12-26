@@ -15,6 +15,9 @@ const [, , runners, kind, standIn, listener, when] = process.argv;
 
 const SIGNALS = ["SIGINT", "SIGTERM"];
 const START_LISTENER = Symbol("start");
+// Not before the listeners have returned: until then, a second signal can find
+// nobody who listens.
+const wentOn = () => setImmediate(() => process.send("went on"));
 const listeners = {
   // As signal-exit: somebody else who listens ends the process.
   alone() {
@@ -38,11 +41,11 @@ const listeners = {
   },
   // It handles one signal, and goes on.
   once() {
-    process.prependOnceListener("SIGINT", () => process.send("went on"));
+    process.prependOnceListener("SIGINT", wentOn);
   },
   // It handles each signal, and goes on.
   always() {
-    process.on("SIGINT", () => process.send("went on"));
+    process.on("SIGINT", wentOn);
   },
 };
 const count = () =>
