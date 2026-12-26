@@ -130,6 +130,7 @@ describe("the list of files", () => {
       "files/clean.ts", // a copy in the temporary folder, removed at once
       "identity/install-id.ts",
       "recording/request-recorder.ts",
+      "run-command.ts", // in the temporary folder, removed at once
       "security/osv-cache.ts",
     ]);
   });

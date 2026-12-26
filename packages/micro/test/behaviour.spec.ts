@@ -40,6 +40,21 @@ describe("micro routing", () => {
     expect((await call(app, "/USERS/")).status).toBe(200);
   });
 
+  it("takes the method as it is sent: letter case is part of its name", async () => {
+    const app = micro().patch("/orders", () => "ok");
+    // Not through call(): a Node server refuses such a method before the application.
+    const send = (method: string) =>
+      app.handler({
+        url: "https://example.test/orders",
+        method,
+        headers: new Headers(),
+        body: null,
+      } as Request);
+    expect((await send("PATCH")).status).toBe(200);
+    expect((await send("patch")).status).toBe(404);
+    expect((await send("Patch")).status).toBe(404);
+  });
+
   it("puts the global prefix before every route", async () => {
     const app = micro({ globalPrefix: "/api/" }).get("/health", () => ({ ok: true }));
     expect((await call(app, "/api/health")).status).toBe(200);
@@ -154,6 +169,31 @@ describe("micro responses", () => {
     expect(own.headers.get("x-own")).toBe("yes");
   });
 
+  it("names a type for bytes and streams: a Blob's own, or application/octet-stream", async () => {
+    const bytes = new Uint8Array([1, 2]);
+    const app = micro()
+      .get("/typed-array", () => bytes)
+      .get("/array-buffer", () => bytes.buffer)
+      .get("/stream", () => new Response(bytes).body)
+      .get("/blob", () => new Blob([bytes]))
+      .get("/file", () => new File([bytes], "a.bin"))
+      .get("/png", () => new Blob([bytes], { type: "image/png" }))
+      .get("/own", () => new Response(bytes));
+    for (const [path, type] of [
+      ["/typed-array", "application/octet-stream"],
+      ["/array-buffer", "application/octet-stream"],
+      ["/stream", "application/octet-stream"],
+      ["/blob", "application/octet-stream"],
+      ["/file", "application/octet-stream"],
+      ["/png", "image/png"],
+      ["/own", null],
+    ] as const) {
+      const response = await call(app, path);
+      expect([path, response.headers.get("content-type")]).toEqual([path, type]);
+      expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1, 2]);
+    }
+  });
+
   it("answers with the status a handler sets, whatever the method", async () => {
     const app = micro().patch("/users/:id", (request, ctx) => ({ id: ctx.params.id }));
     const response = await call(app, "/users/7", { method: "PATCH" });
@@ -194,6 +234,37 @@ describe("micro requests", () => {
     const app = micro().get("/search", (request, ctx) => ctx.query);
     const body = await (await call(app, "/search?tag=a&tag=b&q=x")).json();
     expect(body).toEqual({ tag: ["a", "b"], q: "x" });
+  });
+
+  it("takes any name in a query or a form as a plain name", async () => {
+    const app = micro()
+      .get("/query", (request, ctx) => ({
+        names: Object.keys(ctx.query),
+        values: Object.values(ctx.query),
+        inherited: String(ctx.query.constructor ?? "none"),
+      }))
+      .post("/form", async (request, ctx) => {
+        const form = (await ctx.body()) as Record<string, unknown>;
+        return [Object.keys(form), Object.values(form)];
+      });
+    const text = "constructor=1&__proto__=2&__proto__=3&toString=4";
+    const names = ["constructor", "__proto__", "toString"];
+    const values = ["1", ["2", "3"], "4"];
+    expect(await (await call(app, `/query?${text}`)).json()).toEqual({
+      names,
+      values,
+      inherited: "1",
+    });
+    for (const path of ["/query", "/query?a=1"])
+      expect(await (await call(app, path)).json()).toMatchObject({ inherited: "none" });
+
+    const multipart = new FormData();
+    new URLSearchParams(text).forEach((value, name) => multipart.append(name, value));
+    for (const body of [new URLSearchParams(text), multipart])
+      expect(await (await call(app, "/form", { method: "POST", body })).json()).toEqual([
+        names,
+        values,
+      ]);
   });
 
   it("parses a body by its content type", async () => {
@@ -479,6 +550,24 @@ describe("micro requests", () => {
     expect(response.status).toBe(400);
     expect(response.headers.get("content-type")).toBe("application/problem+json");
     expect((await response.json()).detail).toBe("The request body is not valid JSON.");
+  });
+
+  it.each([
+    ["has no part", "multipart/form-data; boundary=x", "not a form"],
+    ["ends inside a part", "multipart/form-data; boundary=x", "--x\r\nContent-Disposition: form-d"],
+    ["names no boundary", "multipart/form-data", "--x--"],
+  ])("answers with 400 a multipart body that %s", async (what, type, body) => {
+    const app = micro().post("/form", async (request, ctx) => ctx.body());
+    const response = await call(app, "/form", {
+      method: "POST",
+      headers: { "content-type": type },
+      body,
+    });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("content-type")).toBe("application/problem+json");
+    expect((await response.json()).detail).toBe(
+      "The request body is not valid multipart/form-data.",
+    );
   });
 
   it("gives a Worker's env and execution context to handlers", async () => {

@@ -7,6 +7,7 @@
 
 import type { ServerResponse } from "node:http";
 import { packed, unpackedByFetch } from "./content-coding.js";
+import { settleBody } from "./unread.js";
 
 /**
  * On a response micro made from a handler's value: its text, `null` for none.
@@ -146,6 +147,7 @@ export async function writeResponse(
     if (status === 204) length = undefined;
     else if (length && !reader && !text && !bodiless) throw differs(length, "0");
 
+    if (res.req) settleBody(res.req, res);
     res.statusCode = status;
     if (response.statusText) res.statusMessage = response.statusText;
     headers.forEach((value, name) => {
