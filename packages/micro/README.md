@@ -27,17 +27,33 @@ app.post("/users", async (request, ctx) => {
 
 What a handler returns is the response:
 
-| Returned                                                 | Response                                                         |
-| -------------------------------------------------------- | ---------------------------------------------------------------- |
-| a `Response`                                             | sent as it is, so a status, headers or a stream are yours to set |
-| a string                                                 | `text/plain`                                                     |
-| `undefined`                                              | 204 No Content                                                   |
-| a `ReadableStream`, `Blob`, `ArrayBuffer` or typed array | the body, streamed                                               |
-| anything else                                            | JSON                                                             |
+| Returned                                       | Response                                                                    |
+| ---------------------------------------------- | --------------------------------------------------------------------------- |
+| a `Response`                                   | sent as it is, so a status, headers or a stream are yours to set            |
+| a string                                       | `text/plain`                                                                |
+| `undefined`                                    | 204 No Content                                                              |
+| a `ReadableStream`, `ArrayBuffer`, typed array | the body, as `application/octet-stream`                                     |
+| a `Blob` or `File`                             | the body, with its own `type`, or `application/octet-stream` if it has none |
+| anything else                                  | JSON                                                                        |
 
 A string is text, so one made from what a caller sent cannot run as a page. To send HTML, return `new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })`.
 
-The second argument, `ctx`, holds `params`, `query` (a repeated key is an array), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
+**A file someone uploaded** has the `type` its sender wrote, not one the server checked. Name the type yourself when you send it back, and have it saved, not opened:
+
+```ts
+app.get("/files/:id", async (_request, ctx) => {
+  const file = await load(ctx.params.id); // the File from ctx.body()
+  return new Response(file, {
+    headers: {
+      "content-type": "application/octet-stream", // or a type you checked, such as image/png
+      "content-disposition": "attachment",
+      "x-content-type-options": "nosniff",
+    },
+  });
+});
+```
+
+The second argument, `ctx`, holds `params`, `query` (a repeated key is an array; the object has no prototype, so any name is a plain name), `url`, `env` (a Worker's bindings), `waitUntil()`, `state` for values middleware passes on, `clientAddress` ([on Node](#the-clients-address)), and `body()`, which reads the body once and parses it by its `Content-Type`. A body over 1 MiB is answered with 413; `micro({ maxBodySize })` changes the limit, and `ctx.maxBodySize` changes it for one request, before the body is read. For one route, set it in a middleware of that route:
 
 ```ts
 const upTo5MiB: Middleware = (_request, ctx) => {
@@ -51,6 +67,8 @@ A middleware that reads the body earlier reads it under the limit of that moment
 A limit is a whole number of bytes, and `0` is no limit. Anything else, such as the `NaN` of `Number(process.env.X)` when it is unset, stops `micro()` with `EXP4006`; set on `ctx`, it is answered with 500 and the body is not read.
 
 Paths match as Express matches them: in any case, with or without a trailing slash. `:name` is a parameter, also inside a segment (`/files/:name.:ext`), and `*name` as the last segment is the rest of the path. `app.routes()` lists the routes.
+
+Write a path in plain letters, `/café` or `/a b`, or encoded, `/caf%C3%A9`: both match what a browser sends. `routes()` shows it as you wrote it. "In any case" is for A to Z: `/É` and `/é` are two paths. A `%` in a path stands as it is, and a request is not decoded to find its route: `/%61dmin` is not `/admin`.
 
 ## Middleware
 
@@ -135,7 +153,7 @@ That is development. In production it is [a line of JSON](#logs) with `method`, 
 
 - The query string, headers, cookies and bodies are never logged: they carry tokens and personal data. The path is, so do not put a secret in one.
 - **The client's address is personal data** in many countries. `requestLog({ clientAddress: false })` leaves it out.
-- A request Node cannot read as HTTP, or whose URL is not valid, is answered with 400 before any middleware and is not logged.
+- A request Node cannot read as HTTP, or whose URL is not valid, is answered with 400 before any middleware and is not logged. So is one whose `Host` is more than a host with an optional port, or whose target is neither a path nor `http(s)://` and a host, such as `OPTIONS *`.
 
 ### Rate limit
 
@@ -183,7 +201,7 @@ The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node
 
 ## Logs
 
-In production, what this package and `createApp()` log is one line of JSON for each entry, so a log collector keeps a stack together: errors whose text was not sent and every 5xx, failed listeners and `waitUntil()` work, a start that failed, and the start and stop of `serve()`. Elsewhere it is text. The environment is the one above.
+In production, what this package and `createApp()` log is one line of JSON for each entry, so a log collector keeps a stack together: errors whose text was not sent and every 5xx, failed listeners and `waitUntil()` work, a start that failed, and the start and stop of `serve()`. Elsewhere it is text. The environment is the one above. A client that leaves before its body is there is no error: nothing is logged, and `requestLog()` shows the request with status 400.
 
 ```json
 {"time":"2026-12-22T10:00:00.000Z","level":"info","severity":"INFO","message":"Listening on http://[::]:3000","address":"::","port":3000,"routes":12,"environment":"production"}
@@ -263,7 +281,7 @@ await serve(app, { trustProxy: 1 }); // one proxy or load balancer in front
 await serve(app, { trustProxy: ["10.0.0.0/8", "2001:db8:1::/48"] }); // or their addresses
 ```
 
-The header is then read from its right end, past your proxies and no further, so what a client puts in it is never used. Give the number only when clients cannot reach the application around the proxies, and give the exact one: with a number too high, a client can choose its address. A setting that would trust everyone (`true`, `"0.0.0.0/0"`) stops the start with `EXP4006`. A request that did not come through that many proxies, or whose entry is no address, has the socket's address. Left out, a request with the header is reported once in the log; `trustProxy: false` says there is no proxy.
+The header is then read from its right end, past your proxies and no further, so what a client puts in it is never used. Give the number only when clients cannot reach the application around the proxies, and give the exact one: with a number too high, a client can choose its address. A setting that would trust everyone (`true`, `"0.0.0.0/0"`) stops the start with `EXP4006`. A request that did not come through that many proxies, or whose entry is no address, has the socket's address. A link-local address in the list goes without its zone (`fe80::1`, not `fe80::1%eth0`), and is trusted on every interface; `clientAddress` keeps the zone. Left out, a request with the header is reported once in the log; `trustProxy: false` says there is no proxy.
 
 `clientAddress` is `undefined` on a Unix socket without `trustProxy`, on a copy of the request (`request.clone()`), and on other runtimes. On Workers read `request.headers.get("cf-connecting-ip")`: Cloudflare sets it there, and only there. It is not read for you, because behind anything else a client can send it.
 
@@ -282,6 +300,7 @@ await serve(app, { port: 3000, fallback: legacy });
 - This application's middleware runs first, for every request. It may answer, and it must not read the body of a request it lets through: that is a 500 whose message says so. What `next()` returns for a request the fallback answered carries the status only; changes to it are not sent.
 - OPTIONS on a path that has a route here is answered here, with this application's methods. For CORS, answer preflights in this application's middleware, for both; each application sets the CORS headers of its own responses.
 - A path Express could read as another one (`/users/..`, `/users\7`, a raw `#`, two slashes at the end) gets the 404, so it cannot reach an old copy of a route that has moved.
+- The listener gets the path this application went by: a target that names its host (`GET http://host/orders`) reaches it as `/orders`.
 - If the fallback throws, or returns a promise that rejects, before it has answered, the request is answered with 500 as for a handler.
 - Studio records the requests this application's routes answer, and those a v4 application given as below answers. What any other listener answers is not in Studio, since it may have an agent of its own; for an Express application of yours, [add the agent's middleware](https://www.npmjs.com/package/@expressots/studio-agent) to it.
 
@@ -291,7 +310,15 @@ A v4 application is given as `fallback: await v4.getRequestListener()` ([`@expre
 
 Handlers on Node get a light request, which builds a full Fetch `Request` only when code needs one, and a value a handler returns is written without building a `Response`. Its headers are read from what Node parsed, and `ctx.url` from the request's target when the URL parser would give that back as it is; anything but `headers.get()`, or but reading the URL's `href`, `pathname` and `search`, builds the real object. Middleware can read and change that response's headers with `get`, `has`, `set`, `append`, `delete` and `getSetCookie` and it still is not built; iterating over them, `clone()` or reading the body builds it. That makes a request two to three times cheaper than building both. `instanceof Request` holds, and so that `new Request(request)` works, the adapter replaces `globalThis.Request` once with a subclass that accepts the light request, as Hono's Node server does. One difference remains: Node's `fetch()` does not take the light request as it is. Pass `request.clone()`, or `new Request(url, request)` to send it to another URL; in development the error says so. `serve(app, { lightweight: false })` builds a full `Request` for every request and changes no global.
 
-**ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, as adapter-express does. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
+A `Response` you return is sent as it is, its body as it streams, and `serve()` looks after what belongs to the connection:
+
+- `return fetch(url)` passes the answer on. Where `fetch()` has unpacked the body, `Content-Encoding` and `Content-Length` are left out, as are the headers of the other connection (`Connection` and what it names, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate` and the like). A copy, which `cors()` and `secureHeaders()` make, is handled the same.
+- A `Content-Length` you set must be the body's. An answer that has more or fewer bytes, or whose length is no number, is a 500 and logged; where part of it was sent already, the connection is closed. The length of a value's JSON or text is always set for you.
+- A request's body need not be read. On Node, up to 256 KiB of it is dropped, and the connection is kept; with more left, also after a 413, the client gets its answer and the connection closes. A stream you began to read is yours after the answer, too: cancel it when you need no more, as with over 256 KiB left it holds up the connection's next request.
+- When the client leaves, the body is cancelled, so a file it was read from is closed.
+- An answer that cannot be sent becomes a 500 with `Cache-Control: no-store` and nothing of the first one's headers.
+
+**ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, that is where [the environment](#errors) is `"development"`, given or found. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
 
 ## License
 

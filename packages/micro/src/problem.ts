@@ -207,10 +207,14 @@ export function problemFromError(
   };
 }
 
-/** A response carrying a problem document. */
-export function problemResponse(problem: ProblemDocument): Response {
+/** A response carrying a problem document. A 401 tells the `challenge`, where there is one. */
+export function problemResponse(problem: ProblemDocument, challenge?: string): Response {
   return new Response(JSON.stringify(problem), {
     status: problem.status,
-    headers: { "content-type": PROBLEM_JSON },
+    headers: {
+      "content-type": PROBLEM_JSON,
+      ...(challenge &&
+        problem.status === 401 && { "cache-control": "no-store", "www-authenticate": challenge }),
+    },
   });
 }

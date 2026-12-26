@@ -184,7 +184,8 @@ async function some<T>(
 /**
  * A guard that lets a request through when all of the guards do, as v4's
  * `combineGuards`. A route's own list already needs all of them: this is
- * for a guard made of others, as one entry of `anyGuards`.
+ * for a guard made of others, as one entry of `anyGuards`. Without guards
+ * it refuses everybody, as `anyGuards` does.
  * @public API
  */
 export function combineGuards<T = unknown>(
@@ -192,7 +193,7 @@ export function combineGuards<T = unknown>(
 ): Guard<T> {
   return {
     name: `combineGuards(${guards.map((guard) => guard.name).join(", ")})`,
-    check: (context) => every(guards, context),
+    check: (context) => guards.length > 0 && every(guards, context),
   };
 }
 

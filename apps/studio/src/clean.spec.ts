@@ -1,6 +1,14 @@
 // The command itself, on real folders.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +16,14 @@ import path from "node:path";
 const start = process.cwd();
 const argv = process.argv;
 let root: string;
+
+// Loads what the command needs before the tests, with a limit of its own, so
+// that they time the command and not Vitest. On Windows, Vitest once took over
+// a minute to hand out clean.ts, which cli.ts imports only when it runs.
+beforeAll(async () => {
+  await import("./studio.js");
+  await import("./clean.js");
+}, 180_000);
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "clean-")));

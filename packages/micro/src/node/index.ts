@@ -15,20 +15,25 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { Readable } from "node:stream";
-import { CLIENT_ADDRESS, DIRECT, ENVIRONMENT, LIGHT_PARTS, UNMATCHED } from "../adapter-hooks.js";
+import {
+  CLIENT_ADDRESS,
+  DIRECT,
+  ENVIRONMENT,
+  EXPLAIN_ERROR,
+  LIGHT_PARTS,
+  PARSED_URL,
+  READ_BODY,
+  RESPOND,
+  UNMATCHED,
+  type AdapterRequest,
+} from "../adapter-hooks.js";
 import { environmentOf, log, requestFields } from "../log.js";
 import { adopt, type FetchHandler } from "../micro.js";
+import { bodySource, wholeBody, type BodySource } from "./body.js";
+import { isClientLeft } from "./client-left.js";
 import { isCheckRun, logCheckRun } from "./check-run.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
-import {
-  handOver,
-  isV4,
-  lazyBody,
-  stopperOf,
-  type Fallback,
-  type StopFallback,
-} from "./fallback.js";
+import { handOver, isV4, stopperOf, type Fallback, type StopFallback } from "./fallback.js";
 import {
   HANDOVER,
   installRequestShim,
@@ -50,6 +55,8 @@ import {
 } from "./shutdown.js";
 import { endQuietly } from "./start-failure.js";
 import { onlyRoutes, startStudio, type StudioOptions, type StudioSession } from "./studio.js";
+import { isClosing, settleBody } from "./unread.js";
+import { clearHead, lengthOf, textResponse, writeResponse } from "./write.js";
 
 export { clientAddress } from "../adapter-hooks.js";
 export type { TrustProxy } from "./client-address.js";
@@ -112,6 +119,8 @@ export interface NodeHandlerOptions<TEnv = unknown> {
    * route, OPTIONS on a route's path, any case, a trailing slash. A target
    * the two could read as different paths (dot segments, a backslash, a
    * `#`, two slashes at the end) is answered with the 404, not handed over.
+   * One that names its host (`GET http://host/path`) reaches the listener as
+   * its path, `/path`.
    *
    * {@link serve} stops the listener of `AppExpress.getRequestListener()`
    * (ExpressoTS v4) after the application, however the server ends. Pass that
@@ -165,18 +174,12 @@ function environmentGiven(handler: object): string | undefined {
   return (handler as { [ENVIRONMENT]?: string })[ENVIRONMENT];
 }
 
-function urlOf(req: IncomingMessage): URL {
-  const target = req.url ?? "/";
-  // An origin-form target ("/path") is appended rather than resolved, so
-  // "//x" stays a path instead of becoming the host "x".
-  if (target.startsWith("/")) {
-    const encrypted = (req.socket as { encrypted?: boolean }).encrypted === true;
-    return new URL(`${encrypted ? "https" : "http"}://${req.headers.host ?? "localhost"}${target}`);
-  }
-  return new URL(target);
-}
-
-function toRequest(req: IncomingMessage, signal: AbortSignal, lazy: boolean): Request {
+function toRequest(
+  req: IncomingMessage,
+  url: URL,
+  signal: AbortSignal,
+  source: BodySource | undefined,
+): Request {
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue;
@@ -184,47 +187,11 @@ function toRequest(req: IncomingMessage, signal: AbortSignal, lazy: boolean): Re
   }
   const method = req.method ?? "GET";
   const init: RequestInit & { duplex?: "half" } = { method, headers, signal };
-  if (method !== "GET" && method !== "HEAD") {
-    init.body = lazy ? lazyBody(req) : (Readable.toWeb(req) as ReadableStream<Uint8Array>);
+  if (source) {
+    init.body = source.stream;
     init.duplex = "half";
   }
-  return new Request(urlOf(req), init);
-}
-
-async function writeResponse(
-  response: Response,
-  res: ServerResponse,
-  head: boolean,
-): Promise<void> {
-  res.statusCode = response.status;
-  if (response.statusText) res.statusMessage = response.statusText;
-  response.headers.forEach((value, name) => {
-    if (name !== "set-cookie") res.setHeader(name, value);
-  });
-  // Each cookie stays its own header; joined, a browser reads one cookie.
-  const cookies = response.headers.getSetCookie();
-  if (cookies.length > 0) res.setHeader("set-cookie", cookies);
-
-  if (response.body === null || head) {
-    await response.body?.cancel();
-    res.end();
-    return;
-  }
-
-  const reader = response.body.getReader();
-  const closed = new Promise<void>((resolve) => res.once("close", resolve));
-  void closed.then(() => {
-    if (!res.writableFinished) reader.cancel().catch(() => undefined);
-  });
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!res.write(value)) {
-      await Promise.race([new Promise((resolve) => res.once("drain", resolve)), closed]);
-    }
-    if (res.destroyed) return;
-  }
-  res.end();
+  return new Request(url, init);
 }
 
 /**
@@ -260,10 +227,12 @@ export function toNodeHandler<TEnv = unknown>(
   const endWith = bodyWriter();
   const answerTo = DIRECT.get(fetch) ?? fetch;
   return (req, res) => {
+    if (isClosing(req)) return;
     let url: URL;
     try {
       url = readUrl(req);
     } catch {
+      settleBody(req, res);
       res.statusCode = 400;
       res.end();
       return;
@@ -271,16 +240,16 @@ export function toNodeHandler<TEnv = unknown>(
     const head = req.method === "HEAD";
     const request = new NodeRequest(req, res, url, adapter);
     const failed = (error: unknown): void =>
-      failUnlessAnswered(request[HANDOVER], error, req, res, environment);
+      failUnlessAnswered(request[HANDOVER], error, request, res, environment);
     const write = (response: Response): Promise<void> | void => {
       const handover = request[HANDOVER];
       if (handover) {
-        return unlessAnswered(handover, () => writeLight(response, res, head, endWith)).catch(
+        return unlessAnswered(handover, () => writeLight(response, req, res, head, endWith)).catch(
           failed,
         );
       }
       try {
-        return writeLight(response, res, head, endWith)?.catch(failed);
+        return writeLight(response, req, res, head, endWith)?.catch(failed);
       } catch (error) {
         return failed(error);
       }
@@ -304,6 +273,7 @@ export function toNodeHandler<TEnv = unknown>(
 /** Write a response, straight from its parts while it is still a light one. */
 function writeLight(
   response: Response,
+  req: IncomingMessage,
   res: ServerResponse,
   head: boolean,
   endWith: BodyWriter,
@@ -318,7 +288,8 @@ function writeLight(
   else if (status === 204) delete headers["content-length"];
   else if (status !== 304 && !(head && "content-length" in headers)) {
     headers["content-length"] = "0";
-  }
+  } else lengthOf(headers["content-length"] as string | undefined);
+  settleBody(req, res);
   res.writeHead(status, headers);
   if (body === null || head) res.end();
   else endWith(res, body, length);
@@ -339,32 +310,44 @@ function unlessAnswered(
 function failUnlessAnswered(
   handover: Promise<Response> | undefined,
   error: unknown,
-  req: IncomingMessage,
+  request: Pick<Request, "method" | "url">,
   res: ServerResponse,
   environment: string | undefined,
 ): void {
-  if (handover) void unlessAnswered(handover, () => fail(error, req, res, environment));
-  else fail(error, req, res, environment);
+  if (handover) void unlessAnswered(handover, () => fail(error, request, res, environment));
+  else fail(error, request, res, environment);
 }
 
 function fail(
   error: unknown,
-  req: IncomingMessage,
+  request: Pick<Request, "method" | "url">,
   res: ServerResponse,
   environment: string | undefined,
 ): void {
-  // The path alone, as the application has it: a query holds tokens.
-  const at = requestFields(req.method ?? "GET", urlOf(req).pathname);
-  log(environment, "error", `Could not answer ${at.method} ${at.path}`, { ...at, error });
+  if (!isClientLeft(error)) {
+    // The path alone, as the application has it: a query holds tokens.
+    const at = requestFields(request.method, new URL(request.url).pathname);
+    log(environment, "error", `Could not answer ${at.method} ${at.path}`, { ...at, error });
+  }
   if (res.headersSent) {
     res.destroy();
   } else {
+    clearHead(res);
+    if (res.req) settleBody(res.req, res);
     res.statusCode = 500;
+    res.setHeader("cache-control", "no-store");
+    res.setHeader("content-length", 0);
     res.end();
   }
 }
 
 const NODE_REQUEST = Symbol("nodeRequest");
+
+/** What every full request carries for the core: its answers then know the length of their text. */
+const HOOKS = {
+  [RESPOND]: textResponse,
+  [EXPLAIN_ERROR]: (error: unknown): unknown => error,
+};
 
 /** A full Fetch `Request` for every request, as before the light objects. */
 function standardHandler<TEnv>(
@@ -373,25 +356,38 @@ function standardHandler<TEnv>(
 ): RequestListener {
   const environment = environmentGiven(fetch);
   const addressOf = addressReader(trustProxy, "toNodeHandler", environment);
+  const readUrl = urlReader();
   function readAddress(this: { [NODE_REQUEST]: IncomingMessage }): string | undefined {
     return addressOf(this[NODE_REQUEST]);
   }
   return (req, res) => {
+    if (isClosing(req)) return;
     const aborted = new AbortController();
     res.once("close", () => {
       if (!res.writableFinished) aborted.abort();
     });
 
     let request: Request;
+    let url: URL;
+    const source = req.method === "GET" || req.method === "HEAD" ? undefined : bodySource(req);
     try {
-      request = toRequest(req, aborted.signal, fallback !== undefined);
+      url = readUrl(req);
+      request = toRequest(req, url, aborted.signal, source);
     } catch {
+      settleBody(req, res);
       res.statusCode = 400;
       res.end();
       return;
     }
 
-    Object.assign(request, { [NODE_REQUEST]: req, [CLIENT_ADDRESS]: readAddress });
+    Object.assign(request, {
+      [NODE_REQUEST]: req,
+      [CLIENT_ADDRESS]: readAddress,
+      [PARSED_URL]: url,
+      [READ_BODY]: (): ReturnType<AdapterRequest[typeof READ_BODY]> =>
+        wholeBody(request, source, req),
+      ...HOOKS,
+    });
     let handover: Promise<Response> | undefined;
     if (fallback) {
       Object.defineProperty(request, UNMATCHED, {
@@ -404,7 +400,7 @@ function standardHandler<TEnv>(
         const write = (): Promise<void> => writeResponse(response, res, request.method === "HEAD");
         return handover ? unlessAnswered(handover, write) : write();
       })
-      .catch((error) => failUnlessAnswered(handover, error, req, res, environment));
+      .catch((error) => failUnlessAnswered(handover, error, request, res, environment));
   };
 }
 
@@ -598,6 +594,7 @@ async function listen<TEnv>(
         try {
           await adopt(promise);
         } catch (error) {
+          if (isClientLeft(error)) return;
           log(environment, "error", "A waitUntil() promise failed", { error });
         }
       };
