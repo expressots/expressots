@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -507,5 +507,106 @@ describe('coverage config + thresholds', () => {
     });
     if (prev === undefined) delete process.env.EXPRESSOTS_STUDIO_COVERAGE_THRESHOLD;
     else process.env.EXPRESSOTS_STUDIO_COVERAGE_THRESHOLD = prev;
+  });
+});
+
+// ───────────────────────────────── Source files ─────────────────────────
+
+describe('CoverageEngine.readSource', () => {
+  let root: string;
+  let project: string;
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cov-source-')));
+    project = path.join(root, 'app');
+    fs.mkdirSync(path.join(project, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'shared'));
+    for (const file of ['app/src/a.ts', 'app/notes.txt', 'shared/b.ts']) {
+      fs.writeFileSync(path.join(root, file), `// ${file}`);
+    }
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  /** An engine in `cwd` whose last report lists these files. */
+  async function engineWith(files: string[], cwd = project): Promise<CoverageEngine> {
+    fs.mkdirSync(path.join(project, 'coverage'), { recursive: true });
+    fs.writeFileSync(
+      path.join(project, 'coverage', 'lcov.info'),
+      files.map((file) => `SF:${file}\nDA:1,0\nend_of_record\n`).join(''),
+    );
+    const engine = new CoverageEngine({ cwd });
+    await engine.refresh();
+    expect(engine.getReport().files).toHaveLength(files.length);
+    return engine;
+  }
+
+  it('reads a file that the report lists', async () => {
+    const engine = await engineWith([path.join(project, 'src/a.ts')]);
+
+    expect(engine.readSource('src/a.ts')).toEqual({
+      relPath: 'src/a.ts',
+      content: '// app/src/a.ts',
+      uncoveredLines: [1],
+      partialBranchLines: [],
+    });
+  });
+
+  it('reads only what the report lists', async () => {
+    const engine = await engineWith([path.join(project, 'src/a.ts')]);
+
+    for (const asked of ['notes.txt', 'missing.txt', './src/a.ts', 'src', '../shared/b.ts']) {
+      expect(engine.readSource(asked)).toMatchObject({
+        content: null,
+        error: `${JSON.stringify(asked)} is not in the coverage report. Only a file that it lists is read.`,
+      });
+    }
+  });
+
+  it('names a listed file that is gone as it was asked for', async () => {
+    const engine = await engineWith([path.join(project, 'src/gone.ts')]);
+
+    expect(engine.readSource('src/gone.ts')).toMatchObject({
+      content: null,
+      error: '"src/gone.ts" cannot be read.',
+    });
+  });
+
+  it('follows a link only to a file inside the project folder', async (ctx) => {
+    try {
+      fs.symlinkSync(path.join(root, 'shared'), path.join(project, 'out'), 'junction');
+      fs.symlinkSync(path.join(project, 'src'), path.join(project, 'in'), 'junction');
+    } catch {
+      return ctx.skip(); // Not everybody may make links on Windows.
+    }
+    const engine = await engineWith([
+      path.join(project, 'in/a.ts'),
+      path.join(project, 'out/b.ts'),
+      path.join(root, 'shared/b.ts'),
+    ]);
+
+    expect(engine.readSource('in/a.ts').content).toBe('// app/src/a.ts');
+    for (const asked of ['out/b.ts', '../shared/b.ts']) {
+      expect(engine.readSource(asked)).toMatchObject({
+        content: null,
+        error: `"${asked}" is outside the project folder. Only a file inside it is read.`,
+      });
+    }
+  });
+
+  it('reads the files of a project folder that is a link itself', async (ctx) => {
+    const link = path.join(root, 'link');
+    try {
+      fs.symlinkSync(project, link, 'junction');
+    } catch {
+      return ctx.skip();
+    }
+    // Some runners write the path through the link, others the real one.
+    const engine = await engineWith(
+      [path.join(link, 'src/a.ts'), path.join(project, 'src/a.ts')],
+      link,
+    );
+
+    for (const { relPath } of engine.getReport().files) {
+      expect(engine.readSource(relPath).content).toBe('// app/src/a.ts');
+    }
   });
 });

@@ -31,6 +31,7 @@ import {
   realHeaders as realRequestHeaders,
   type Method,
 } from "./light-headers.js";
+import { headerOf } from "./raw-headers.js";
 
 /** What the adapter's requests share: made once, when the handler is. */
 export interface Adapter {
@@ -216,7 +217,7 @@ export class NodeRequest implements AdapterRequest {
     if (method === "GET" || method === "HEAD") return null;
     if (this[REAL] || this[BODY] !== "unread") return undefined;
     const req = this[REQ];
-    const length = req.headers["content-length"];
+    const length = headerOf(req, "content-length");
     const read = <T>(
       limit: number,
       tooLarge: (limit: number) => Error,
@@ -232,7 +233,7 @@ export class NodeRequest implements AdapterRequest {
       );
     };
     return {
-      contentType: req.headers["content-type"] ?? "",
+      contentType: (headerOf(req, "content-type") as string | undefined) ?? "",
       contentLength: length === undefined ? Number.NaN : Number(length),
       read: (limit, tooLarge) => read(limit, tooLarge, toBytes),
       text: (limit, tooLarge) => read(limit, tooLarge, toText),

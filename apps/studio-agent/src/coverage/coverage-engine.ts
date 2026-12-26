@@ -45,7 +45,8 @@ import {
 } from './framework-adapters.js';
 import { runCoverageCommand, type CoverageRunInput } from './runner.js';
 import { parseTestResults } from './test-results-parser.js';
-import { guarded } from '../client-messages.js';
+import { projectFile } from '../access/project-file.js';
+import { guarded, UnreadableMessage } from '../client-messages.js';
 import type {
   CoverageRunProgressMessage,
   CoverageRunResultMessage,
@@ -412,51 +413,39 @@ export class CoverageEngine {
   }
 
   /**
-   * Read a single source file for the annotated viewer. Bounded in size
-   * and confined to the project root so the UI can never use this to
-   * read arbitrary files off the agent's host.
+   * Read a source file for the annotated viewer. Only a file that the last
+   * report lists is read, and only when it is inside the project folder after
+   * links are followed. The errors name the path as it was asked for.
    */
   readSource(relPath: string): CoverageSource {
     const file = this.lastReport.files.find((f) => f.relPath === relPath);
-    const uncoveredLines = file?.uncoveredLines ?? [];
-    const partialBranchLines = file?.partialBranchLines ?? [];
-
-    const abs = path.resolve(this.deps.cwd, relPath);
-    const root = path.resolve(this.deps.cwd);
-    if (abs !== root && !abs.startsWith(root + path.sep)) {
+    const source: CoverageSource = {
+      relPath,
+      content: null,
+      uncoveredLines: file?.uncoveredLines ?? [],
+      partialBranchLines: file?.partialBranchLines ?? [],
+    };
+    const named = JSON.stringify(relPath);
+    if (!file) {
       return {
-        relPath,
-        content: null,
-        uncoveredLines,
-        partialBranchLines,
-        error: 'Path is outside the project root.',
+        ...source,
+        error: `${named} is not in the coverage report. Only a file that it lists is read.`,
       };
     }
 
     try {
-      const stat = fs.statSync(abs);
-      if (!stat.isFile() || stat.size > MAX_SOURCE_BYTES) {
-        return {
-          relPath,
-          content: null,
-          uncoveredLines,
-          partialBranchLines,
-          error: stat.isFile() ? 'File too large to display.' : 'Not a file.',
-        };
+      const real = projectFile(relPath, this.deps.cwd);
+      if (fs.statSync(real).size > MAX_SOURCE_BYTES) {
+        return { ...source, error: 'File too large to display.' };
       }
+      return { ...source, content: fs.readFileSync(real, 'utf-8') };
+    } catch (error) {
       return {
-        relPath,
-        content: fs.readFileSync(abs, 'utf-8'),
-        uncoveredLines,
-        partialBranchLines,
-      };
-    } catch (err) {
-      return {
-        relPath,
-        content: null,
-        uncoveredLines,
-        partialBranchLines,
-        error: err instanceof Error ? err.message : 'Could not read file.',
+        ...source,
+        error:
+          error instanceof UnreadableMessage
+            ? error.message
+            : `${named} cannot be read.`,
       };
     }
   }

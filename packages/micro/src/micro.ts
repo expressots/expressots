@@ -593,7 +593,9 @@ export function micro<TEnv = unknown>(options: MicroOptions = {}): MicroApp<TEnv
         exposeUnexpected: !production,
       });
       const response = problemResponse(problem);
-      if (problem.status >= 500) {
+      // Also an error with a 4xx status whose text was withheld, which has
+      // this type: here is where to find it.
+      if (problem.status >= 500 || problem.type === errorTypeUri("internal-server-error")) {
         const at = requestFields(request.method, ctx.url.pathname);
         log(environment, "error", `Unhandled error in ${at.method} ${at.path}`, { ...at, error });
       }

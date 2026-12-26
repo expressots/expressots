@@ -58,17 +58,27 @@ export function compilePath(path: string): CompiledPath {
     }
 
     // Text and parameter names by turns, from text to text.
-    const parts = segment.split(PARAM);
+    const parts = segment
+      .split(PARAM)
+      .map((part, at) =>
+        at % 2 ? (keys.push(part), part) : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      );
     if (parts.at(-1)!.includes(":")) {
       throw new Error(
         `Route "${path}": "${segment}" has a ":" that does not start a parameter name.`,
       );
     }
-    source += "/";
-    parts.forEach((part, at) => {
-      if (at % 2) keys.push(part);
-      source += at % 2 ? "([^/]+?)" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    });
+    // A parameter ends at the first text that stands before the next one, so
+    // it must not hold that text after its first character. A segment then
+    // has one way to be read, and the time to match grows with its length.
+    // The last parameter has the rest of the segment.
+    source +=
+      "/" +
+      parts
+        .map((part, at) =>
+          at % 2 ? (parts[at + 2] ? `([^/](?:(?!${parts[at + 1]})[^/])*)` : "([^/]+?)") : part,
+        )
+        .join("");
   });
 
   return { path, keys, regex: new RegExp(`^${source}/?$`, "i") };
@@ -89,8 +99,10 @@ export function matchPath(
   if (!match) return undefined;
   const params: Record<string, string> = {};
   compiled.keys.forEach((key, index) => {
+    const raw = match[index + 1];
     try {
-      params[key] = decodeURIComponent(match[index + 1]);
+      // Decoding costs more than the match, and most values need none.
+      params[key] = raw.includes("%") ? decodeURIComponent(raw) : raw;
     } catch {
       throw new HttpError(400, `The path parameter "${key}" is not valid percent-encoding.`);
     }
@@ -243,7 +255,8 @@ export class RouteIndex {
   candidates(method: string, pathname: string): Array<number> {
     let node = this.root;
     // Segment by segment, so that a long path ends at the first one no route has.
-    for (let start = 1; start;) {
+    // Below a node with no children nothing is looked up: a parameter's value.
+    for (let start = 1; start && node.children.size;) {
       const next = pathname.indexOf("/", start) + 1;
       const segment = pathname.slice(start, next ? next - 1 : undefined).toLowerCase();
       const child = segment && node.children.get(segment);
