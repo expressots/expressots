@@ -73,7 +73,7 @@ program
     try {
       const studio = new Studio({
         uiPort: parseInt(options.port, 10),
-        agentPort: parseInt(options.agentPort, 10),
+        agentPort: Number(options.agentPort),
         dbPath: options.dbPath,
         srcPath: options.src,
         standalone: options.standalone,
@@ -94,7 +94,7 @@ program
         `  UI      ${chalk.cyan(`http://localhost:${options.port}`)}`,
       );
       console.log(
-        `  Agent   ${agentStatus} ${chalk.gray(`ws://localhost:${options.agentPort}`)}`,
+        `  Agent   ${agentStatus} ${chalk.gray(`ws://localhost:${studio.getConfig().agentPort}`)}`,
       );
       console.log("");
       console.log(chalk.gray("  Press Ctrl+C to stop"));

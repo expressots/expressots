@@ -12,6 +12,11 @@
 
 import { create } from "zustand";
 import type { ViewMode, LogLevel } from "../types";
+import {
+  agentUrlFor,
+  DEFAULT_AGENT_PORT,
+  servedAgentPort,
+} from "../lib/agent-url";
 
 const STORAGE_KEY = "expressots.studio.settings.v1";
 
@@ -53,8 +58,11 @@ export interface SettingsState {
   reset: () => void;
 }
 
+/** Stored with the settings, to tell later whether the port has changed. */
+const AGENT_PORT = servedAgentPort();
+
 const DEFAULTS: Omit<SettingsState, "update" | "reset"> = {
-  agentUrl: "ws://localhost:3334",
+  agentUrl: `ws://localhost:${AGENT_PORT}`,
   editorScheme: "cursor",
   customEditorPrefix: "vscode://file",
   recordOnLaunch: true,
@@ -86,10 +94,15 @@ function loadSettings(): Omit<SettingsState, "update" | "reset"> {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
-    const parsed = JSON.parse(raw) as Partial<typeof DEFAULTS>;
+    // Settings stored by an earlier version do not say the port: it was 3334.
+    const { servedAgentPort: storedWithPort = DEFAULT_AGENT_PORT, ...parsed } =
+      JSON.parse(raw) as Partial<typeof DEFAULTS> & {
+        servedAgentPort?: number;
+      };
     // Defensive merge — discard unknown keys, fall back to defaults for
     // missing ones. Treat anything non-string/number/array as missing.
     const merged = { ...DEFAULTS, ...parsed };
+    merged.agentUrl = agentUrlFor(merged.agentUrl, storedWithPort, AGENT_PORT);
 
     // One-shot: bump the legacy `'requests'` launch default once.
     const alreadyMigrated =
@@ -110,7 +123,10 @@ function loadSettings(): Omit<SettingsState, "update" | "reset"> {
 function persistSettings(state: Omit<SettingsState, "update" | "reset">): void {
   if (typeof window === "undefined" || !window.localStorage) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...state, servedAgentPort: AGENT_PORT }),
+    );
   } catch {
     // localStorage may be full or disabled — silently degrade.
   }
