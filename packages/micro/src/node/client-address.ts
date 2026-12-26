@@ -80,9 +80,9 @@ function addressIn(entry: string): string | undefined {
 type Range = (hex: string) => boolean;
 
 /** Read one trusted address or CIDR range. A range so wide that strangers are in it is refused. */
-function rangeOf(owner: string, item: unknown): Range {
+function rangeOf(owner: string, item: unknown, index: number): Range {
   const refuse = (fix: string, why?: string): Error =>
-    optionError(owner, "trustProxy", item, fix, why);
+    optionError(owner, "trustProxy", item, fix, why, index);
   const [, address, length] = /^([^/%]+)(?:\/(\d{1,3}))?$/.exec(String(item)) ?? [];
   const family = address ? isIP(address) : 0;
   const width = family === 4 ? 32 : 128;
@@ -126,7 +126,7 @@ export function addressReader(
   if (trustProxy === undefined) return warnOnce(socketAddress, environment);
   if (trustProxy === false) return socketAddress;
   if (Array.isArray(trustProxy)) {
-    const ranges = trustProxy.map((item) => rangeOf(owner, item));
+    const ranges = trustProxy.map((item, index) => rangeOf(owner, item, index));
     return (req) =>
       forwarded(req, (address) => {
         if (address === undefined) return false;

@@ -6,6 +6,7 @@
  */
 
 import { adopt } from "@expressots/micro";
+import { fail } from "./option-names.js";
 import type { Class } from "./tokens.js";
 
 /**
@@ -141,6 +142,12 @@ export function requireAuth<T = unknown>(): Guard<T> {
 export function requireRoles<T = unknown>(
   ...roles: ReadonlyArray<string>
 ): Guard<T> {
+  // Also where it stands in a list of guards without being called.
+  if (!roles.length || roles.some((role) => typeof role !== "string"))
+    throw fail("EXP4006", "requireRoles()", "was given no role name", [
+      "nobody has such a role.",
+      'Write requireRoles("admin", "editor"), each name a text of its own.',
+    ]);
   return {
     name: `requireRoles(${roles.join(", ")})`,
     check: (context) =>
@@ -168,8 +175,16 @@ export function defineRoles<const R extends string>(
   const names = Object.freeze([...roles]);
   return Object.freeze({
     names,
-    require: <T = unknown>(...wanted: ReadonlyArray<R>): Guard<T> =>
-      requireRoles<T>(...wanted),
+    require: <T = unknown>(...wanted: ReadonlyArray<R>): Guard<T> => {
+      const guard = requireRoles<T>(...wanted);
+      const unknown = wanted.find((role) => !names.includes(role));
+      if (unknown !== undefined)
+        throw fail("EXP4006", "defineRoles()", `has no role "${unknown}"`, [
+          "nobody would have it.",
+          `Add it to defineRoles([...]), or use one of ${names.join(", ")}.`,
+        ]);
+      return guard;
+    },
   });
 }
 
@@ -203,6 +218,7 @@ async function some<T>(
 export function combineGuards<T = unknown>(
   ...guards: ReadonlyArray<Guard<T>>
 ): Guard<T> {
+  checkGuards("combineGuards()", guards);
   return {
     name: `combineGuards(${guards.map((guard) => guard.name).join(", ")})`,
     check: (context) => guards.length > 0 && every(guards, context),
@@ -216,8 +232,19 @@ export function combineGuards<T = unknown>(
 export function anyGuards<T = unknown>(
   ...guards: ReadonlyArray<Guard<T>>
 ): Guard<T> {
+  // With none, it would let nobody through.
+  checkGuards("anyGuards()", guards.length ? guards : [undefined]);
   return {
     name: `anyGuards(${guards.map((guard) => guard.name).join(", ")})`,
     check: (context) => some(guards, context),
   };
+}
+
+/** Refuse what cannot be asked, when guards are joined. */
+function checkGuards(who: string, guards: ReadonlyArray<unknown>): void {
+  if (guards.some((guard) => typeof (guard as Guard)?.check !== "function"))
+    throw fail("EXP4006", who, "was given what is no guard", [
+      "it asks the check() of each.",
+      `Write ${who.slice(0, -1)}requireAuth(), new OwnGuard()): objects, not a list or a class.`,
+    ]);
 }

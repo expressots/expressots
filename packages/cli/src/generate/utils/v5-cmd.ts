@@ -18,6 +18,7 @@ import {
 import {
 	addEntryToCreateModule,
 	addModuleToCreateApp,
+	listedModules,
 	relativeImport,
 	type WiringResult,
 } from "../../utils/v5-wiring";
@@ -30,6 +31,7 @@ import {
 	readProject,
 	v5Answer,
 } from "./free-name";
+import { placeOf, type NewRoute } from "./route-order";
 import {
 	FileOutput,
 	getFileNameWithoutExtension,
@@ -223,16 +225,22 @@ async function wireIntoApp(
 	moduleName: string,
 	modulePath: string,
 	sourceRoot: string,
+	before?: string,
 ): Promise<void> {
 	const appPath = nodePath.posix.join(sourceRoot, "app.ts");
 	const importLine = `import { ${moduleName} } from "${relativeImport(appPath, modulePath)}";`;
-	const lines = [importLine, `createApp([..., ${moduleName}], ...)`];
+	const lines = [
+		importLine,
+		before
+			? `createApp([${moduleName}, ${before}, ...], ...)`
+			: `createApp([..., ${moduleName}], ...)`,
+	];
 	if (!fs.existsSync(appPath)) {
 		printByHand(appPath, lines);
 		return;
 	}
 	const source = fs.readFileSync(appPath, "utf8");
-	const edit = addModuleToCreateApp(source, moduleName, importLine);
+	const edit = addModuleToCreateApp(source, moduleName, importLine, before);
 	if (edit.result === "added") fs.writeFileSync(appPath, edit.source, "utf8");
 	report(edit.result, moduleName, appPath, lines);
 }
@@ -242,15 +250,18 @@ function wireIntoModule(
 	entryName: string,
 	entryPath: string,
 	modulePath: string,
+	before?: string,
 ): void {
 	const importLine = `import { ${entryName} } from "${relativeImport(modulePath, entryPath)}";`;
 	const source = fs.readFileSync(modulePath, "utf8");
-	const edit = addEntryToCreateModule(source, entryName, importLine);
+	const edit = addEntryToCreateModule(source, entryName, importLine, before);
 	if (edit.result === "added")
 		fs.writeFileSync(modulePath, edit.source, "utf8");
 	report(edit.result, entryName, modulePath, [
 		importLine,
-		`createModule([..., ${entryName}])`,
+		before
+			? `createModule([${entryName}, ${before}, ...])`
+			: `createModule([..., ${entryName}])`,
 	]);
 }
 
@@ -261,6 +272,13 @@ function moduleIn(dir: string): string | undefined {
 	return modules.length === 1
 		? nodePath.posix.join(dir, modules[0])
 		: undefined;
+}
+
+/** The module of a file. One that is not there yet will be created. */
+function moduleAt(file: string): NonNullable<NewRoute["module"]> {
+	const isNew = !fs.existsSync(file);
+	const [first] = isNew ? [] : listedModules(fs.readFileSync(file, "utf8"));
+	return { name: first?.name ?? "", isNew };
 }
 
 async function generateService(
@@ -283,19 +301,14 @@ async function generateService(
 			);
 			const [first] = files;
 			const writes = files.map((one) => one.outputPath);
-			const route = routeOf(first.path, first.file);
+			const route = `/${routeOf(first.path, first.file)}${shape.hasParams ? "/:id" : ""}`;
 			const names = [
 				freeName(project, {
 					out: first,
 					writes,
 					declares: declaredBy("service"),
 				}),
-				v5Answer(
-					project,
-					shape.decorator,
-					`/${route}${shape.hasParams ? "/:id" : ""}`,
-					writes,
-				),
+				v5Answer(project, shape.decorator, route, writes),
 			];
 			// The module: the feature's own, created on first use.
 			// A feature folder that has one module already keeps it.
@@ -318,11 +331,22 @@ async function generateService(
 						declares: declaredBy("module"),
 					}),
 				);
-			return { files, names, modulePath };
+			const place = placeOf(
+				project,
+				{
+					method: shape.decorator,
+					path: route,
+					entry: `${names[0].name}Controller`,
+					writes,
+					module: moduleAt(modulePath),
+				},
+				nodePath.posix.join(config.sourceRoot, "app.ts"),
+			);
+			return { files, names, modulePath, place };
 		},
 		config.sourceRoot,
 	);
-	const { modulePath } = plan;
+	const { modulePath, place } = plan;
 	const [c, u, d] = plan.files;
 	const fileName = getFileNameWithoutExtension(c.file);
 	const className = plan.names[0].name;
@@ -360,7 +384,7 @@ async function generateService(
 	const controllerName = `${className}Controller`;
 
 	if (fs.existsSync(modulePath)) {
-		wireIntoModule(controllerName, c.outputPath, modulePath);
+		wireIntoModule(controllerName, c.outputPath, modulePath, place.before);
 	} else {
 		writeTemplate({
 			outputPath: modulePath,
@@ -375,9 +399,15 @@ async function generateService(
 			},
 		});
 		await printGenerateSuccess("module", modulePath);
-		await wireIntoApp(moduleName, modulePath, config.sourceRoot);
+		await wireIntoApp(
+			moduleName,
+			modulePath,
+			config.sourceRoot,
+			place.before,
+		);
 	}
 
+	if (place.note) printWarning(place.note, "wiring");
 	printWarning(
 		"The route is behind the application's guards: without a caller it answers 401. Add { public: true } to its options to open it.",
 		"guards",
@@ -437,17 +467,27 @@ export async function v5Process(
 				declares: declaredBy(schematic),
 				imports: event ? ["EventHandler", event.name] : [],
 			});
-			const names = [named];
-			if (schematic === "controller")
-				names.push(
-					v5Answer(
-						project,
-						routeShape(method).decorator,
-						`/${routeOf(file.path, file.file)}`,
-						[file.outputPath],
-					),
-				);
-			return { files: [file], names };
+			if (schematic !== "controller")
+				return { files: [file], names: [named] };
+			const route = `/${routeOf(file.path, file.file)}`;
+			const { decorator } = routeShape(method);
+			const writes = [file.outputPath];
+			const module = moduleIn(nodePath.posix.dirname(file.outputPath));
+			return {
+				files: [file],
+				names: [named, v5Answer(project, decorator, route, writes)],
+				place: placeOf(
+					project,
+					{
+						method: decorator,
+						path: route,
+						entry: `${named.name}Controller`,
+						writes,
+						module: module ? moduleAt(module) : undefined,
+					},
+					nodePath.posix.join(config.sourceRoot, "app.ts"),
+				),
+			};
 		},
 		config.sourceRoot,
 	);
@@ -517,8 +557,10 @@ export async function v5Process(
 	if (schematic === "controller" || schematic === "handler") {
 		const entry = `${name}${schematic === "controller" ? "Controller" : "Handler"}`;
 		const module = moduleIn(nodePath.posix.dirname(f.outputPath));
-		if (module) wireIntoModule(entry, f.outputPath, module);
+		if (module)
+			wireIntoModule(entry, f.outputPath, module, plan.place?.before);
 		else printByHand("a module", [`createModule([..., ${entry}])`]);
+		if (plan.place?.note) printWarning(plan.place.note, "wiring");
 	}
 	if (schematic === "module") {
 		printByHand(nodePath.posix.join(config.sourceRoot, "app.ts"), [

@@ -41,9 +41,10 @@ const IDENTIFIER_CHAR = /[\w$]/;
 function findStandaloneCall(
 	source: string,
 	name: string,
+	from = 0,
 ): { open: number; close: number } | null {
 	const needle = `${name}(`;
-	let i = 0;
+	let i = from;
 	while (i < source.length) {
 		const ch = source[i];
 		if (ch === '"' || ch === "'" || ch === "`") {
@@ -105,15 +106,83 @@ function skipTrivia(source: string, i: number): number {
 	}
 }
 
+/** The words of a piece of code, and where each starts: no strings, no comments. */
+function* wordsIn(
+	source: string,
+	from: number,
+	to: number,
+): Generator<{ word: string; at: number }> {
+	let i = from;
+	while (i < to) {
+		const ch = source[i];
+		const after =
+			ch === '"' || ch === "'" || ch === "`"
+				? skipString(source, i)
+				: skipComment(source, i);
+		if (after !== i) {
+			i = after;
+			continue;
+		}
+		const word = /^[A-Za-z_$][\w$]*/.exec(source.slice(i, to))?.[0];
+		if (word) yield { word, at: i };
+		i += word?.length ?? 1;
+	}
+}
+
+/** The names in a call's first argument, in their order. */
+function namesInFirstArgument(source: string, open: number): Array<string> {
+	const start = skipTrivia(source, open + 1);
+	const array = source[start] === "[" && findArrayRange(source, start);
+	const words = array
+		? [...wordsIn(source, array.open + 1, array.close)]
+		: [...wordsIn(source, start, source.length)].slice(0, 1);
+	return words.map(({ word }) => word);
+}
+
+/** The modules `createApp()` lists, in their order. */
+export function namesInCreateApp(source: string): Array<string> {
+	const range = findStandaloneCall(source, "createApp");
+	return range ? namesInFirstArgument(source, range.open) : [];
+}
+
+/** Each `const X = createModule([...])` of a file, and what it lists. */
+export function listedModules(
+	source: string,
+): Array<{ name: string; entries: Array<string> }> {
+	const found: Array<{ name: string; entries: Array<string> }> = [];
+	for (let from = 0; ;) {
+		const range = findStandaloneCall(source, "createModule", from);
+		if (!range) return found;
+		const name = /([\w$]+)\s*=\s*createModule\s*$/.exec(
+			source.slice(0, range.open),
+		)?.[1];
+		if (name)
+			found.push({
+				name,
+				entries: namesInFirstArgument(source, range.open),
+			});
+		from = range.close;
+	}
+}
+
+/** Put `name` in front of `before`, on a line of its own where that has one. */
+function insertBefore(source: string, name: string, at: number): string {
+	const indent = /\n([ \t]*)$/.exec(source.slice(0, at))?.[1];
+	const gap = indent === undefined ? " " : `\n${indent}`;
+	return `${source.slice(0, at)}${name},${gap}${source.slice(at)}`;
+}
+
 /**
  * Add `name` to the array that is the first argument of `call(`, or turn a
- * lone identifier argument into `[identifier, name]`.
+ * lone identifier argument into `[identifier, name]`. With `before`, it goes
+ * in front of that name.
  */
 function addToFirstArgument(
 	source: string,
 	call: string,
 	name: string,
 	arrayOnly: boolean,
+	before?: string,
 ): WiringEdit {
 	const range = findStandaloneCall(source, call);
 	if (!range) return { source, result: "unreadable" };
@@ -124,7 +193,12 @@ function addToFirstArgument(
 		if (!array || array.close > range.close) {
 			return { source, result: "unreadable" };
 		}
-		const next = insertIntoArray(source, array.open, array.close, name);
+		const words = [...wordsIn(source, array.open + 1, array.close)];
+		const at = words.find(({ word }) => word === before)?.at;
+		const next =
+			at === undefined || words.some(({ word }) => word === name)
+				? insertIntoArray(source, array.open, array.close, name)
+				: insertBefore(source, name, at);
 		return next === source
 			? { source, result: "present" }
 			: { source: next, result: "added" };
@@ -139,7 +213,7 @@ function addToFirstArgument(
 	}
 	if (identifier[0] === name) return { source, result: "present" };
 	return {
-		source: `${source.slice(0, start)}[${identifier[0]}, ${name}]${source.slice(end)}`,
+		source: `${source.slice(0, start)}[${(identifier[0] === before ? [name, before] : [identifier[0], name]).join(", ")}]${source.slice(end)}`,
 		result: "added",
 	};
 }
@@ -161,9 +235,10 @@ export function addModuleToCreateApp(
 	source: string,
 	moduleName: string,
 	importLine: string,
+	before?: string,
 ): WiringEdit {
 	return withImport(
-		addToFirstArgument(source, "createApp", moduleName, false),
+		addToFirstArgument(source, "createApp", moduleName, false, before),
 		importLine,
 	);
 }
@@ -173,9 +248,10 @@ export function addEntryToCreateModule(
 	source: string,
 	entryName: string,
 	importLine: string,
+	before?: string,
 ): WiringEdit {
 	return withImport(
-		addToFirstArgument(source, "createModule", entryName, true),
+		addToFirstArgument(source, "createModule", entryName, true, before),
 		importLine,
 	);
 }

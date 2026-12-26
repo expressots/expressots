@@ -5,6 +5,8 @@
  * application still starts, it is stopped at once, and no port is opened.
  */
 
+import { failure } from "../failure.js";
+import { kindOf } from "../middleware/option-error.js";
 import type { Server, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { constants } from "node:os";
@@ -103,9 +105,11 @@ export function within<T>(promise: Promise<T>, ms: number): Promise<T | undefine
 export function checkShutdown(options: false | ShutdownOptions | undefined): void {
   const { timeout = DEFAULT_TIMEOUT } = options || {};
   if (typeof timeout !== "number" || !(timeout >= 0 && timeout < 2 ** 31)) {
-    throw new RangeError(
-      `serve() was given shutdown.timeout ${JSON.stringify(timeout) ?? String(timeout)}. ` +
-        "Give milliseconds, 0 or more, or shutdown: false to handle signals yourself.",
+    throw failure(
+      "serve({ shutdown })",
+      `cannot use ${kindOf(timeout)} as shutdown.timeout`,
+      "it counts milliseconds.",
+      "Give milliseconds, 0 or more, such as 10_000, or shutdown: false to handle signals yourself.",
     );
   }
 }
