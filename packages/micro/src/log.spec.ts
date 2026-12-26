@@ -1,5 +1,6 @@
 import { environmentOf, log, requestFields } from "./log";
 import { micro } from "./micro";
+import { HttpError } from "./problem";
 import { requestLog, secureHeaders } from "./middleware";
 
 type Line = Record<string, unknown> & { error: Record<string, unknown> };
@@ -107,7 +108,7 @@ describe("an unexpected error in production", () => {
   it("answers 500 when the details of an error for the client are not JSON", async () => {
     const details: Record<string, unknown> = {};
     details.self = details;
-    const answer = await get(throwing({ status: 400, message: "bad", details }), "/boom");
+    const answer = await get(throwing(new HttpError(400, "bad", { details })), "/boom");
     expect(answer.status).toBe(500);
     expect(onlyLine().error).toMatchObject({ message: "bad" });
   });
@@ -123,7 +124,7 @@ describe("an unexpected error in production", () => {
   });
 
   it("does not log an error that is the caller's", async () => {
-    expect((await get(throwing({ status: 404, message: "none" }), "/boom")).status).toBe(404);
+    expect((await get(throwing(new HttpError(404, "none")), "/boom")).status).toBe(404);
     expect(printed).toEqual([]);
   });
 

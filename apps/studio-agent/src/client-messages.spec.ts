@@ -4,7 +4,9 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -428,6 +430,37 @@ describe("the messages of a Studio client", () => {
       }),
     ]);
     expect(output()).not.toContain("Error answering");
+  }, 30_000);
+
+  it("gives the API client a redirect as the answer", async () => {
+    const { client } = await startApplication();
+    const visited: string[] = [];
+    const target = http.createServer((req, res) => {
+      visited.push(`${req.method} ${req.url}`);
+      res.writeHead(307, { location: "/next", "x-from": "app" });
+      res.end("moved");
+    });
+    await new Promise<void>((resolve) =>
+      target.listen(0, "127.0.0.1", resolve),
+    );
+    cleanups.push(() => target.close());
+    const { port } = target.address() as AddressInfo;
+
+    const [answer] = await client.ask("api_response", "api_request", {
+      id: "a",
+      method: "POST",
+      url: `http://127.0.0.1:${port}/first`,
+      body: "x",
+    });
+
+    expect(answer.data).toMatchObject({
+      success: true,
+      status: 307,
+      statusText: "Temporary Redirect",
+      headers: { location: "/next", "x-from": "app" },
+      body: "moved",
+    });
+    expect(visited).toEqual(["POST /first"]);
   }, 30_000);
 
   it("compares with a specification inside the project folder only", async () => {

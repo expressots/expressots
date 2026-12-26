@@ -5,7 +5,9 @@
 
 import type { IncomingMessage } from "node:http";
 import { forward } from "./forward.js";
+import { headerOf, unbuiltHeaders } from "./raw-headers.js";
 
+const REQ = Symbol("req");
 const RECORD = Symbol("record");
 const REAL = Symbol("real");
 
@@ -37,10 +39,13 @@ function copy(record: IncomingMessage["headers"]): Headers {
  * reading a plain value by name: from then on everything is the copy's.
  */
 class LightRequestHeaders {
-  declare readonly [RECORD]: IncomingMessage["headers"];
+  declare readonly [REQ]: IncomingMessage;
+  /** Node's object, or `undefined` when it was not there yet. */
+  declare [RECORD]: IncomingMessage["headers"] | undefined;
   declare [REAL]: Headers | undefined;
 
-  constructor(record: IncomingMessage["headers"]) {
+  constructor(req: IncomingMessage, record: IncomingMessage["headers"] | undefined) {
+    this[REQ] = req;
     this[RECORD] = record;
     this[REAL] = undefined;
   }
@@ -48,7 +53,9 @@ class LightRequestHeaders {
   /* eslint-disable prefer-rest-params -- no array per call, and the real method sees how many there were */
   get(name: string): string | null {
     if (!this[REAL] && typeof name === "string" && NAME.test(name)) {
-      const value = this[RECORD][name.toLowerCase()];
+      const record = this[RECORD];
+      const lower = name.toLowerCase();
+      const value = record ? record[lower] : headerOf(this[REQ], lower);
       if (value === undefined) return null;
       // Not a string: several cookies, or "constructor", which every object has.
       if (
@@ -67,7 +74,8 @@ class LightRequestHeaders {
 /** The native `Headers` behind a light one, or the one given. */
 export function realHeaders(headers: object): Headers {
   const light = headers as LightRequestHeaders;
-  return light[RECORD] ? (light[REAL] ??= copy(light[RECORD])) : (headers as Headers);
+  if (!light[REQ]) return headers as Headers;
+  return (light[REAL] ??= copy((light[RECORD] ??= light[REQ].headers)));
 }
 
 Object.setPrototypeOf(LightRequestHeaders.prototype, Headers.prototype);
@@ -80,6 +88,12 @@ forward(LightRequestHeaders.prototype, Headers.prototype, realHeaders);
  * @throws TypeError from `Headers`, for a name or value it refuses.
  */
 export function headersOf(req: IncomingMessage): Headers {
+  const raw = unbuiltHeaders(req);
+  if (raw) {
+    let i = 1;
+    while (i < raw.length && !REFUSED.test(raw[i])) i += 2;
+    if (i > raw.length) return new LightRequestHeaders(req, undefined) as unknown as Headers;
+  }
   const record = req.headers;
   for (const name in record) {
     const value = record[name];
@@ -88,5 +102,5 @@ export function headersOf(req: IncomingMessage): Headers {
       return copy(record);
     }
   }
-  return new LightRequestHeaders(record) as unknown as Headers;
+  return new LightRequestHeaders(req, record) as unknown as Headers;
 }

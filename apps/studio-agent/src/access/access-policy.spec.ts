@@ -2,10 +2,11 @@ import { describe, it, expect } from "vitest";
 import {
   DEFAULT_AGENT_HOST,
   extractHandshakeToken,
+  hostnameOf,
   isLoopbackHost,
   isOriginAllowed,
-  isRequestAllowed,
   isTokenAccepted,
+  refusalOf,
   resolveAccessPolicy,
 } from "./access-policy.js";
 
@@ -117,29 +118,98 @@ describe("isOriginAllowed", () => {
   });
 });
 
-describe("isRequestAllowed", () => {
-  const policy = resolveAccessPolicy({}, NO_ENV);
-
-  it("decides by Origin when one is present", () => {
-    expect(isRequestAllowed({ origin: "http://localhost:3333" }, policy)).toBe(
-      true,
-    );
-    expect(isRequestAllowed({ origin: "https://evil.example" }, policy)).toBe(
-      false,
-    );
+describe("hostnameOf", () => {
+  it.each([
+    ["localhost", "localhost"],
+    ["localhost:3334", "localhost"],
+    ["LocalHost.:3334", "localhost"],
+    ["127.0.0.1.", "127.0.0.1"],
+    ["[::1]", "[::1]"],
+    ["[::1]:3334", "[::1]"],
+    ["[0:0:0:0:0:0:0:1]:80", "[::1]"],
+    ["my_app.test:", "my_app.test"],
+  ])("reads %s", (header, hostname) => {
+    expect(hostnameOf(header)).toBe(hostname);
   });
 
-  it("lets a client without an Origin through to the token gate", () => {
-    expect(isRequestAllowed({}, policy)).toBe(true);
-    expect(isRequestAllowed({ "sec-fetch-site": "same-site" }, policy)).toBe(
-      true,
-    );
+  it.each([
+    undefined,
+    "",
+    ".",
+    ":3334",
+    "::1",
+    "[::1",
+    "[localhost]",
+    "localhost:port",
+    "localhost:99999",
+    "localhost:80:80",
+    "other.example@localhost",
+    "localhost/other.example",
+    "localhost?",
+    "localhost#",
+    "localhost\\",
+    "local host",
+    "%6cocalhost",
+  ])("does not read %j", (header) => {
+    expect(hostnameOf(header)).toBeNull();
+  });
+});
+
+describe("refusalOf", () => {
+  const policy = resolveAccessPolicy(
+    { allowedOrigins: ["https://Studio.example:8443"] },
+    NO_ENV,
+  );
+  const withToken = { ...policy, token: "s3cret" };
+  const host = "localhost:3334";
+
+  it.each(["localhost", "127.8.9.10:1", "[::1]:3334", "studio.example"])(
+    "answers to the name %s",
+    (name) => {
+      expect(refusalOf({ host: name }, policy)).toBeNull();
+    },
+  );
+
+  it.each([
+    "other.example",
+    "localhost.other.example",
+    "studio.example.other.example",
+    "app.studio.example",
+    "0.0.0.0:3334",
+    "10.0.0.5:3334",
+    "localhost, other.example",
+  ])("does not answer to the name %s", (name) => {
+    expect(refusalOf({ host: name }, policy)).not.toBeNull();
+    expect(refusalOf({ host: name }, withToken)).toBeNull();
   });
 
-  it("rejects a cross-site browser request that omits Origin", () => {
-    expect(isRequestAllowed({ "sec-fetch-site": "cross-site" }, policy)).toBe(
-      false,
-    );
+  it("answers to the configured host", () => {
+    const named = { ...policy, host: "Studio-Box" };
+    expect(refusalOf({ host: "studio-box:3334" }, named)).toBeNull();
+  });
+
+  it("decides by the origin when there is one, with a token too", () => {
+    for (const rules of [policy, withToken]) {
+      expect(
+        refusalOf({ host, origin: "http://localhost:3333" }, rules),
+      ).toBeNull();
+      expect(
+        refusalOf({ host, origin: "https://other.example" }, rules),
+      ).toEqual({
+        name: "https://other.example",
+        text: 'The Studio agent does not answer a page from "https://other.example". If you open Studio at this address, add it to EXPRESSOTS_STUDIO_ALLOWED_ORIGINS.',
+      });
+    }
+  });
+
+  it("answers a request without an origin, unless it is from another site", () => {
+    expect(refusalOf({ host }, policy)).toBeNull();
+    expect(
+      refusalOf({ host, "sec-fetch-site": "same-site" }, policy),
+    ).toBeNull();
+    expect(
+      refusalOf({ host, "sec-fetch-site": "cross-site" }, policy),
+    ).not.toBeNull();
   });
 });
 
