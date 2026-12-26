@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 const SCRIPT = "scripts/pack-local.mjs";
-const FILES = [SCRIPT, "scripts/release/exec.mjs"];
+const FILES = [SCRIPT, "scripts/release/exec.mjs", "scripts/release/steps.mjs"];
 
 // The script names every package it would pack that is not built, and stops
 // before it packs or installs anything. That says which ones it chose.

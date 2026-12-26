@@ -1,9 +1,10 @@
 /**
  * node --test scripts/package-managers.test.mjs   (part of `pnpm test`)
  *
- * Reads manifests only. Express is a peer of @expressots/core. When the
- * application and @expressots/adapter-express resolve it to two versions,
- * Yarn 4 makes a copy of core for each, and TypeScript refuses the project.
+ * Reads manifests only. Express is a peer of v4's core, @expressots/compat.
+ * When the application and @expressots/adapter-express resolve it to two
+ * versions, Yarn 4 makes a copy of it for each, and TypeScript refuses the
+ * project.
  * package-managers.mjs installs projects for real: `pnpm test:package-managers`.
  */
 import assert from "node:assert/strict";
@@ -18,10 +19,22 @@ const manifest = (dir) =>
 
 const adapter = manifest("packages/adapter-express");
 
-test("the adapter has core as a dependency, not as a peer", () => {
-  // An application on 4.x may list only the adapter, or an older core.
-  assert.equal(adapter.dependencies["@expressots/core"], "workspace:*");
-  assert.equal(adapter.peerDependencies["@expressots/core"], undefined);
+test("the adapter has core as a peer, not as a dependency", () => {
+  // The application says which package has core's name. As a dependency, a
+  // v4 application would get v5's core below the adapter.
+  assert.equal(adapter.peerDependencies["@expressots/core"], "workspace:^");
+  assert.equal(adapter.dependencies["@expressots/core"], undefined);
+});
+
+test("every v4 template and example has v4's core under core's name", () => {
+  const isV5 = (dir) => /v5-preview|16-oauth-sign-in/.test(dir);
+  for (const top of ["templates", "examples"])
+    for (const name of fs.readdirSync(path.join(ROOT, top))) {
+      const dir = `${top}/${name}`;
+      if (!fs.existsSync(path.join(ROOT, dir, "package.json"))) continue;
+      const core = manifest(dir).dependencies["@expressots/core"];
+      assert.equal(core.startsWith("npm:@expressots/compat@"), !isV5(dir), dir);
+    }
 });
 
 test("a starter with the adapter has core, and the adapter's express", () => {

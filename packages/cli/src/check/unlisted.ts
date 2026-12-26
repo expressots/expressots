@@ -41,7 +41,11 @@ export interface CheckWarning {
 	controllers?: Array<SourceController>;
 }
 
-const PACKAGE = "@expressots/core/next";
+/**
+ * v5's names, from the root or `/next`. In a project with v4's core the root
+ * has neither `controller` nor `defineController`: v4's is in adapter-express.
+ */
+const PACKAGE = /^@expressots\/core(\/next)?$/;
 export const TEST_FILE =
 	/(^|[\\/])(tests?|__tests__|__mocks__)[\\/]|[.-](spec|test)\.[cm]?tsx?$|\.d\.[cm]?ts$/;
 
@@ -52,7 +56,7 @@ function importedNames(ts: TypeScript, file: TS.SourceFile) {
 		if (
 			!ts.isImportDeclaration(statement) ||
 			!ts.isStringLiteral(statement.moduleSpecifier) ||
-			statement.moduleSpecifier.text !== PACKAGE
+			!PACKAGE.test(statement.moduleSpecifier.text)
 		)
 			continue;
 		const bindings = statement.importClause?.namedBindings;
@@ -170,7 +174,7 @@ export function findControllers(
 		// Most files have none: only the others are parsed.
 		.filter(
 			({ text }) =>
-				text.includes(PACKAGE) &&
+				text.includes("@expressots/core") &&
 				/\bcontroller\b|\bdefineController\b/.test(text),
 		);
 	if (texts.length === 0) return [];

@@ -885,7 +885,11 @@ it("pack:local stops before it packs what was not built", () => {
 			fs.writeFileSync(at, content);
 		};
 		const script = "scripts/pack-local.mjs";
-		for (const file of [script, "scripts/release/exec.mjs"]) {
+		for (const file of [
+			script,
+			"scripts/release/exec.mjs",
+			"scripts/release/steps.mjs",
+		]) {
 			write(
 				file,
 				fs.readFileSync(

@@ -1,5 +1,5 @@
 import type { Response } from "express";
-import { FrameworkError } from "../diagnostics/framework-error";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { AppError } from "./app-error";
 import {
   PROBLEM_JSON,

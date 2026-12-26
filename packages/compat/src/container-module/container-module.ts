@@ -3,6 +3,8 @@
 import { Scope, ContainerModule, interfaces } from "../di/inversify.js";
 import { provideSingleton, provideTransient } from "../decorator/index.js";
 import { provide } from "../di/binding-decorator/index.js";
+import { isFromCore4 } from "../di/syntax/binding_to_syntax.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 
 /**
  * Key to be used for storing and retrieving binding type metadata.
@@ -21,6 +23,27 @@ const MODULE_CONTROLLERS = Symbol.for("expressots.module.controllers");
 type ModuleWithControllers = ContainerModule & {
   [MODULE_CONTROLLERS]?: ReadonlyArray<NewableFunction>;
 };
+
+/**
+ * Refuse a container of core 4, which an `@expressots/adapter-express` below
+ * 5 brings along: it does not read this package's decorators, and would lose
+ * event handlers without a word. Asked at the start only.
+ */
+function refusingCore4(bind: interfaces.Bind): interfaces.Bind {
+  return (serviceIdentifier) => {
+    const syntax = bind(serviceIdentifier);
+    if (isFromCore4(syntax))
+      throw new FrameworkError(
+        "@expressots/adapter-express is below 5, beside @expressots/compat 5.",
+        "EXP4018",
+        {
+          why: "It brings a core 4 of its own, which does not read the decorators of this one: an @OnEvent handler would never run.",
+          fix: 'Set "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0" in package.json and install.',
+        },
+      );
+    return syntax as never;
+  };
+}
 
 function recordModuleControllers(
   module: ContainerModule,
@@ -430,15 +453,16 @@ export class BaseModule {
         rebind: interfaces.Rebind,
       ) => {
         // Bind controllers
+        const bindController = refusingCore4(bind);
         for (const [symbol, target] of symbols) {
           if (scope) {
-            BaseModule.bindToScope(symbol, target, scope, bind);
+            BaseModule.bindToScope(symbol, target, scope, bindController);
           } else {
             const bindingType = Reflect.getMetadata(
               BINDING_TYPE_METADATA_KEY,
               target,
             );
-            BaseModule.bindToScope(symbol, target, bindingType, bind);
+            BaseModule.bindToScope(symbol, target, bindingType, bindController);
           }
         }
 

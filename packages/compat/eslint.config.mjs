@@ -61,7 +61,7 @@ export default defineConfig(
     },
   },
   {
-    // The direction between the two packages, until 5.0 turns it round.
+    // In an application that lists the alias, @expressots/core is this package.
     files: ["src/**/*.ts"],
     rules: {
       "no-restricted-imports": [
@@ -69,9 +69,9 @@ export default defineConfig(
         {
           patterns: [
             {
-              regex: "^@expressots/(core|core-v5|compat)(/|$)|/core/src/",
+              regex: "^@expressots/(core|compat)(/|$)|/core/src/",
               message:
-                "@expressots/core depends on this package: importing it here is a cycle.",
+                "v5 is @expressots/core-v5 here: @expressots/core is this package itself in an application that lists the alias.",
             },
           ],
         },

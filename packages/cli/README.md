@@ -81,6 +81,12 @@ and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4010` to `EXP4014` and
 `EXP4017`, about what a v4 application runs without or shares, are always listed.
 In a v4 project this needs `@expressots/core` 4.6 or later.
 
+A v4 project on 5 sets three packages: `"@expressots/core":
+"npm:@expressots/compat@^5.0.0"`, and `@expressots/adapter-express` and
+`@expressots/shared` to `^5.0.0`. An adapter left below 5 brings a second copy of
+v4's core, and no package manager warns: `check` fails with `EXP4018`. Core left
+without `npm:@expressots/compat` is v5: `check` fails with `EXP1012`.
+
 ### Checking a v5 preview project
 
 `expressots check`, `inspect` and `openapi` load `src/app.ts` (or `--app <file>`)

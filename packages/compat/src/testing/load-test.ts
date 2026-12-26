@@ -32,7 +32,7 @@ import {
   ResponseTimeDistribution,
   HttpMethod,
 } from "./testing.interfaces.js";
-import { send } from "./in-process.js";
+import { send } from "@expressots/core-v5/testing";
 
 /**
  * Internal request result.

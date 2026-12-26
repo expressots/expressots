@@ -5,6 +5,22 @@ import { interfaces } from "../interfaces/interfaces.js";
 import { BindingInWhenOnSyntax } from "./binding_in_when_on_syntax.js";
 import { BindingWhenOnSyntax } from "./binding_when_on_syntax.js";
 
+/**
+ * Marks the bindings of this package's containers since 5.0. A registered
+ * symbol, so the ES module and the CommonJS build know each other's.
+ */
+const SINCE_V5 = Symbol.for("expressots.binding.v5");
+
+/** Whether what `bind()` returned is from a container of core 4. */
+export function isFromCore4(syntax: unknown): boolean {
+  return (
+    typeof syntax === "object" &&
+    syntax !== null &&
+    "_binding" in syntax &&
+    !(SINCE_V5 in syntax)
+  );
+}
+
 class BindingToSyntax<T> implements interfaces.BindingToSyntax<T> {
   // TODO: Implement an internal type `_BindingToSyntax<T>` wherein this member
   // can be public. Let `BindingToSyntax<T>` be the presentational type that
@@ -117,5 +133,7 @@ class BindingToSyntax<T> implements interfaces.BindingToSyntax<T> {
     this.toDynamicValue((context) => context.container.get<T>(service));
   }
 }
+
+Object.defineProperty(BindingToSyntax.prototype, SINCE_V5, { value: true });
 
 export { BindingToSyntax };

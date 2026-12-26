@@ -45,7 +45,7 @@ ex new my-app
 
 ## Contributing (developers)
 
-Requirements: Node.js >= 20.19 and [pnpm](https://pnpm.io).
+Requirements: Node.js >= 22 and [pnpm](https://pnpm.io).
 
 ```bash
 git clone https://github.com/expressots/expressots.git

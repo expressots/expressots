@@ -253,7 +253,9 @@ beforeAll(() => {
       recursive: true,
     });
   }
-  for (const name of ["core", "shared", "adapter-express"]) {
+  // As a v4 project has it: compat under core's name.
+  link("@expressots/core", path.join(REPO, "packages/compat"));
+  for (const name of ["shared", "adapter-express"]) {
     link(`@expressots/${name}`, path.join(REPO, "packages", name));
   }
   for (const name of [

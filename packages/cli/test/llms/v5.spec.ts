@@ -16,18 +16,26 @@ const CORE = path.resolve(__dirname, "../../../core");
 const BIN = path.resolve(__dirname, "../../node_modules/.bin");
 const LLMS = fs.readFileSync(path.join(CORE, "llms.txt"), "utf8");
 
+/** As core 4.6 has it: v4's file, with v5's sections in it. */
+const LLMS_4_6 = `${fs.readFileSync(path.join(CORE, "../compat/llms.txt"), "utf8")}
+## v5 preview: logs
+
+One line of JSON per error.
+`;
+
 describe("v5Guidance", () => {
 	it("keeps the v5 sections, and leaves v4's out", () => {
-		const text = v5Guidance(LLMS, "core/llms.txt") as string;
-		for (const heading of LLMS.match(/^## v5 preview.*$/gm) ?? [])
+		const text = v5Guidance(LLMS_4_6, "core/llms.txt") as string;
+		for (const heading of LLMS_4_6.match(/^## v5 preview.*$/gm) ?? [])
 			expect(text).toContain(heading);
 		expect(text).not.toContain("await bootstrap(App)");
 		expect(text).not.toContain("| EXP4002 |");
 		expect(text).toContain("modules still on v4");
-		expect(text.length).toBeLessThan(LLMS.length / 2);
+		expect(text.length).toBeLessThan(LLMS_4_6.length / 2);
 	});
 
 	it("gives nothing for a file with no v5 sections", () => {
+		expect(v5Guidance(LLMS, "x")).toBeUndefined();
 		expect(v5Guidance("# core\n\n## Docs\n", "x")).toBeUndefined();
 	});
 });
@@ -74,10 +82,19 @@ describe("expressots llms", () => {
 		expect(run("llms").stdout).toBe(LLMS);
 	});
 
-	it("opens with v5 in a v5 project, with an example that passes check", () => {
+	it("prints v5's file in a v5 project whose core is @expressots/compat", () => {
+		config(`, preview: "v5"`);
+		const core = path.join(dir, "node_modules/@expressots/core");
+		fs.unlinkSync(core);
+		const COMPAT = path.resolve(CORE, "../compat");
+		fs.symlinkSync(COMPAT, core, "junction");
+		expect(run("llms").stdout).toBe(LLMS);
+	});
+
+	it("has v5 in a v5 project, with an example that passes check", () => {
 		config(`, preview: "v5"`);
 		const { stdout } = run("llms");
-		expect(stdout.split("\n")[0]).toBe("# @expressots/core, v5 preview");
+		expect(stdout.split("\n")[0]).toBe("# @expressots/core");
 
 		const example = /```ts\n([^]*?)```/.exec(stdout)?.[1] ?? "";
 		fs.mkdirSync(path.join(dir, "src"));

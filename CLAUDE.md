@@ -19,7 +19,14 @@ ExpressoTS aims to be the framework developers and AI agents pick first. Every d
 
 Do not port v4 behaviour just because it exists. Review your own design the way a principal architect at a large company would, before you build it.
 
-## v5 (`@expressots/core/next`, shipped as a preview in 4.6.0)
+## `main` is 5.0
+
+- `@expressots/core` is v5: `src/index.ts` re-exports `src/next`, and `./next` is the same module. Its only runtime dependency is `@expressots/micro`.
+- `@expressots/compat` is v4's API. A v4 project installs it as `"@expressots/core": "npm:@expressots/compat@…"`; the v4 templates and examples do. `@expressots/adapter-express` and `@expressots/shared` go to `^5.0.0` with it: an adapter below 5 brings a second core, which compat and `check` refuse with EXP4018. It depends on core under the name `@expressots/core-v5`, and takes `FrameworkError` and the error codes from `@expressots/core-v5/diagnostics`.
+- `pnpm test:one-line` proves that one line with npm, pnpm, Yarn and Bun (after `pnpm build`).
+- 4.6 lives on the branch `4.x`. The plan of 5.0 is `docs/design/expressots-5.md`.
+
+## v5
 
 - Plan: `docs/rfcs/2026-12-05-v5-decorator-first-api.md`, section "What 4.6.0 has to build". Items 1 to 6 and 8 are done. Item 7 (`expressots upgrade`) is being built from `docs/design/expressots-upgrade.md`; its section 7 records the maintainer's decisions.
 - **Names.** Use v4's names with v4's meanings. Never reuse a NestJS identifier (`@UseGuards`, `canActivate`, `ExecutionContext`, …). The API:
@@ -34,12 +41,12 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 - The handler gets one object: `{ body, params, query, headers, cookies, principal, request, env }`.
 - **Boundary.** `src/next` may import only `../diagnostics/{framework-error,error-codes}.js` and `../error/error-type.js`; ESLint enforces this. It must run on workerd without `nodejs_compat`.
 - **Decorators run in two modes.** Core's `test` runs Jest twice: legacy decorators, then standard decorators via `jest.next-standard.config.ts`. Every decorator is tested in both modes.
-- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.79 KiB gzip and 12.92 KiB minified, which leaves 215 and 86 bytes:
+- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.79 KiB gzip and 12.91 KiB minified, which leaves about 215 and 90 bytes:
   - measure every change with `pnpm measure` in `packages/micro/test/workerd`, after building `@expressots/core...`;
   - mark module-level factory calls `/* @__PURE__ */`;
   - if a change does not fit, stop and report it rather than raising the limit.
 - **New error codes:**
-  - add an entry in `packages/compat/src/diagnostics/error-codes.ts` (core re-exports it until 5.0);
+  - add an entry in `packages/core/src/diagnostics/error-codes.ts`;
   - a preview code carries `preview: true`;
   - a stable code also gets a row in `llms.txt` and in the template `AGENTS.md`;
   - build type URIs only through `src/error/error-type.ts`.
@@ -63,7 +70,8 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 pnpm install --frozen-lockfile
 pnpm build                      # turbo; or pnpm --filter "@expressots/core..." build
 pnpm --dir packages/core test   # both decorator modes
-pnpm --dir packages/compat test # v4's core; build core first
+pnpm --dir packages/compat test # v4's API; build core first
+pnpm test:one-line              # a v4 project with the alias; build first
 pnpm --dir packages/core lint   # includes the Node-free tsconfig.next-neutral.json check
 pnpm --dir packages/cli test
 pnpm --dir packages/micro test

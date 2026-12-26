@@ -106,7 +106,7 @@ export {
 } from "./mock-provider.js";
 
 // Fluent HTTP testing
-export { createFluentRequest, request } from "./fluent-request.js";
+export { createFluentRequest, request } from "@expressots/core-v5/testing";
 
 // Snapshot testing
 export { snapshotRequest, toMatchApiSnapshot } from "./snapshot-request.js";

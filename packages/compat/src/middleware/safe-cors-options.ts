@@ -1,4 +1,4 @@
-import { FrameworkError } from "../diagnostics/framework-error.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import type { CorsOptions } from "./interfaces/cors.interface.js";
 
 /** Origins no allow list names: a pattern that matches one matches any. */

@@ -10,7 +10,10 @@
 
 import type { Application, Request, Response } from "express";
 import { AppError, type ProblemDetails } from "./app-error.js";
-import { errorTypeUri, errorTypeUriForStatus } from "./error-type.js";
+import {
+  errorTypeUri,
+  errorTypeUriForStatus,
+} from "@expressots/core-v5/diagnostics";
 
 /**
  * Media type of a problem document.

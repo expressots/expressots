@@ -29,6 +29,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { exec, programFile, quotePath } from "./release/exec.mjs";
+import { addressesFor } from "./release/steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEST = path.join(ROOT, ".local-packs");
@@ -279,7 +280,9 @@ function linkProject(dir) {
     process.exit(1);
   }
 
-  const tarballs = buildTarballMap();
+  const tarballs = new Map(
+    Object.entries(addressesFor(pkg, Object.fromEntries(buildTarballMap()))),
+  );
   const packageManager = detectPackageManager(dir, pkg);
   const linked = [];
 

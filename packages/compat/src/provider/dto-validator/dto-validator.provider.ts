@@ -2,7 +2,7 @@ import "reflect-metadata";
 
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import { StatusCode } from "../../error/status-code.js";
-import { errorTypeUri } from "../../error/error-type.js";
+import { errorTypeUri } from "@expressots/core-v5/diagnostics";
 import {
   ensureJsonType,
   sendRefusal,

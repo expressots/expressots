@@ -18,12 +18,12 @@
     },
     "./next": {
       "import": {
-        "types": "./lib/esm/types/next/index.d.ts",
-        "default": "./lib/esm/next/index.js"
+        "types": "./lib/esm/types/index.d.ts",
+        "default": "./lib/esm/index.mjs"
       },
       "require": {
-        "types": "./lib/cjs/types/next/index.d.ts",
-        "default": "./lib/cjs/next/index.js"
+        "types": "./lib/cjs/types/index.d.ts",
+        "default": "./lib/cjs/index.js"
       }
     },
     "./testing": {
@@ -36,34 +36,14 @@
         "default": "./lib/cjs/testing/index.js"
       }
     },
-    "./di": {
+    "./diagnostics": {
       "import": {
-        "types": "./lib/esm/types/di/inversify.d.ts",
-        "default": "./lib/esm/di/inversify.js"
+        "types": "./lib/esm/types/diagnostics/index.d.ts",
+        "default": "./lib/esm/diagnostics/index.js"
       },
       "require": {
-        "types": "./lib/cjs/types/di/inversify.d.ts",
-        "default": "./lib/cjs/di/inversify.js"
-      }
-    },
-    "./render": {
-      "import": {
-        "types": "./lib/esm/types/render/index.d.ts",
-        "default": "./lib/esm/render/index.js"
-      },
-      "require": {
-        "types": "./lib/cjs/types/render/index.d.ts",
-        "default": "./lib/cjs/render/index.js"
-      }
-    },
-    "./path-resolver": {
-      "import": {
-        "types": "./lib/esm/types/path-resolver/index.d.ts",
-        "default": "./lib/esm/path-resolver/index.js"
-      },
-      "require": {
-        "types": "./lib/cjs/types/path-resolver/index.d.ts",
-        "default": "./lib/cjs/path-resolver/index.js"
+        "types": "./lib/cjs/types/diagnostics/index.d.ts",
+        "default": "./lib/cjs/diagnostics/index.js"
       }
     }
   },
@@ -96,7 +76,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.0.0"
   },
   "keywords": [
     "expressots",
@@ -127,32 +107,7 @@
     "docs:generate": "typedoc --options typedoc.json"
   },
   "dependencies": {
-    "@expressots/compat": "workspace:*",
     "@expressots/micro": "workspace:*"
-  },
-  "peerDependencies": {
-    "class-transformer": ">=0.5.0",
-    "class-validator": ">=0.14.0",
-    "express": ">=5.0.0",
-    "yup": ">=1.0.0",
-    "zod": ">=3.22.0"
-  },
-  "peerDependenciesMeta": {
-    "class-transformer": {
-      "optional": true
-    },
-    "class-validator": {
-      "optional": true
-    },
-    "express": {
-      "optional": true
-    },
-    "yup": {
-      "optional": true
-    },
-    "zod": {
-      "optional": true
-    }
   },
   "overrides": {
     "js-yaml": "4.3.2"
@@ -182,19 +137,13 @@
   "typesVersions": {
     "*": {
       "next": [
-        "./lib/cjs/types/next/index.d.ts"
+        "./lib/cjs/types/index.d.ts"
       ],
       "testing": [
         "./lib/cjs/types/testing/index.d.ts"
       ],
-      "di": [
-        "./lib/cjs/types/di/inversify.d.ts"
-      ],
-      "render": [
-        "./lib/cjs/types/render/index.d.ts"
-      ],
-      "path-resolver": [
-        "./lib/cjs/types/path-resolver/index.d.ts"
+      "diagnostics": [
+        "./lib/cjs/types/diagnostics/index.d.ts"
       ]
     }
   }

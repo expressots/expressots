@@ -6,4 +6,4 @@ compatibility_date = "2026-07-29"
 # bundle/next.ts reads the built v5 API from the monorepo, as the tests do;
 # the fixture does not depend on core.
 [alias]
-"@expressots/core/next" = "../../../core/lib/esm/next/index.js"
+"@expressots/core/next" = "../../../core/lib/esm/index.mjs"

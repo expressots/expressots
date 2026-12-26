@@ -3,7 +3,7 @@ import { join } from "node:path";
 import {
   frameworkErrorCodes,
   type FrameworkErrorCodeInfo,
-} from "./diagnostics/error-codes";
+} from "@expressots/core-v5/diagnostics";
 
 /** The codes v4 projects can meet; the v5 preview's are documented with it. */
 const v4Codes = Object.entries(

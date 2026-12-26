@@ -6,7 +6,7 @@
 // who asked and what to change.
 
 import "reflect-metadata";
-import { FrameworkError } from "../../diagnostics/framework-error";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import {
   Container,
   decorate,

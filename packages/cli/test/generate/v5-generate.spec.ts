@@ -347,6 +347,7 @@ describe("what g writes compiles", () => {
 					types: [],
 					baseUrl: ".",
 					paths: {
+						"@expressots/core": [path.join(CORE, "src/index.ts")],
 						"@expressots/core/next": [
 							path.join(CORE, "src/next/index.ts"),
 						],

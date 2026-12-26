@@ -5,7 +5,7 @@
     "private": true,
     "license": "MIT",
     "engines": {
-        "node": ">=20.19.0"
+        "node": ">=22.0.0"
     },
     "main": "dist/src/main.js",
     "scripts": {
@@ -21,7 +21,7 @@
     },
     "dependencies": {
         "@expressots/adapter-express": "4.6.2",
-        "@expressots/core": "4.6.2",
+        "@expressots/core": "npm:@expressots/compat@4.6.2",
         "@expressots/shared": "4.6.2",
         "express": "^5.1.0"
     },

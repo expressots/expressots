@@ -119,7 +119,11 @@ function classRoutes(source: Array<SourceText>): Array<Route> {
 	);
 
 	return source.flatMap(({ file, text }) => {
-		const isV5 = text.includes("@expressots/core/next");
+		// v4's controller comes from adapter-express, never from core.
+		const isV5 =
+			/\{[^}]*\bcontroller\b[^}]*\}\s*from\s*["']@expressots\/core["']/.test(
+				text,
+			) || text.includes("@expressots/core/next");
 		const { prefix, problem } = isV5 ? v5 : v4;
 		const starts = [...text.matchAll(/@controller\s*\(/g)];
 		return starts.flatMap((start, index) => {

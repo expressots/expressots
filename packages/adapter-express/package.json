@@ -24,6 +24,7 @@
     "lib/**/*"
   ],
   "sideEffects": [
+    "./lib/**/v4-core.js",
     "./lib/**/adapter-express/express-utils/decorators.js",
     "./lib/**/adapter-express/express-utils/validation-decorators.js",
     "./lib/**/adapter-express/express-utils/guard-utils.js",
@@ -50,7 +51,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.0.0"
   },
   "keywords": [
     "expressots",
@@ -81,13 +82,13 @@
     "lint:fix": "eslint \"src/**/*.ts\" --fix --cache --cache-location node_modules/.cache/eslint/"
   },
   "dependencies": {
-    "@expressots/core": "workspace:*",
     "@expressots/shared": "workspace:*",
     "express": "^5.1.0",
     "qs": "^6.17.2",
     "reflect-metadata": "0.2.2"
   },
   "peerDependencies": {
+    "@expressots/core": "workspace:^",
     "@expressots/studio-agent": ">=4.0.0-0"
   },
   "peerDependenciesMeta": {
@@ -96,6 +97,7 @@
     }
   },
   "devDependencies": {
+    "@expressots/core": "workspace:@expressots/compat@*",
     "@commitlint/cli": "19.2.1",
     "@commitlint/config-conventional": "19.2.2",
     "@eslint/js": "10.0.1",

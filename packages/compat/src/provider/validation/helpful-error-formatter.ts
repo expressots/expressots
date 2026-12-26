@@ -7,7 +7,7 @@
  */
 
 import { ValidationFieldError } from "./validation.interface.js";
-import { errorTypeUri } from "../../error/error-type.js";
+import { errorTypeUri } from "@expressots/core-v5/diagnostics";
 
 /**
  * Error format options

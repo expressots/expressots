@@ -13,8 +13,8 @@ import {
   ValidationResult,
 } from "./validation.interface.js";
 import { validatorFault } from "./validator-fault.js";
-import { errorTypeUri } from "../../error/error-type.js";
-import { FrameworkError } from "../../diagnostics/framework-error.js";
+import { errorTypeUri } from "@expressots/core-v5/diagnostics";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 
 /**
  * Central registry for validation adapters

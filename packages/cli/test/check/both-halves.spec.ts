@@ -73,6 +73,10 @@ describe("halfOf", () => {
 				`${CORE}/next/container.js`,
 			),
 		],
+		[
+			"v5",
+			at("/p/node_modules/@expressots/core-v5/lib/cjs/next/container.js"),
+		],
 		["both", at("/p/src/app.ts")],
 		["both", "no error at all"],
 	])("%s", (half, error) => {

@@ -1,4 +1,4 @@
-import { FrameworkError } from "../../diagnostics/framework-error.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { LazyServiceIdentifier } from "../annotation/lazy_service_identifier.js";
 import * as ERROR_MSGS from "../constants/error_msgs.js";
 import { TargetTypeEnum } from "../constants/literal_types.js";

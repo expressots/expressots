@@ -38,16 +38,16 @@ import {
   ServiceIdentifier,
   MockProviderConfig,
 } from "./testing.interfaces.js";
-import { createFluentRequest } from "./fluent-request.js";
+import type { App } from "@expressots/core-v5";
+import { createFluentRequest, isV5App } from "@expressots/core-v5/testing";
 import { useOneClientAddress } from "./one-client-address.js";
-import type { V5App } from "./v5-application.js";
-import { createV5TestApp, isV5App } from "./v5-test-app.js";
+import { createV5TestApp } from "./v5-test-app.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import {
   devWarningsEnabled,
   startupWarning,
 } from "../diagnostics/dev-warning.js";
-import { FrameworkError } from "../diagnostics/framework-error.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 
 /**
  * HTTP Server interface for cleanup.
@@ -364,7 +364,8 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  *   Handlers get no `env` binding: for a Worker's, call `app.handler()`.
  */
 export function createTestApp(
-  app: V5App,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  app: App<any>,
   options?: CreateTestAppOptions,
 ): Promise<TestAppResult>;
 export function createTestApp<T extends IWebServer>(
@@ -372,7 +373,8 @@ export function createTestApp<T extends IWebServer>(
   options?: CreateTestAppOptions,
 ): Promise<TestAppResult>;
 export async function createTestApp<T extends IWebServer>(
-  AppClass: IWebServerConstructor<T> | V5App,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  AppClass: IWebServerConstructor<T> | App<any>,
   options: CreateTestAppOptions = {},
 ): Promise<TestAppResult> {
   warnOfOptionsWithoutEffect(options);

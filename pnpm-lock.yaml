@@ -235,9 +235,6 @@ importers:
 
   packages/adapter-express:
     dependencies:
-      '@expressots/core':
-        specifier: workspace:*
-        version: link:../core
       '@expressots/shared':
         specifier: workspace:*
         version: link:../shared
@@ -260,6 +257,9 @@ importers:
       '@eslint/js':
         specifier: 10.0.1
         version: 10.0.1(eslint@10.17.0(jiti@2.7.0))
+      '@expressots/core':
+        specifier: workspace:@expressots/compat@*
+        version: link:../compat
       '@expressots/studio-agent':
         specifier: workspace:*
         version: link:../../apps/studio-agent
@@ -534,6 +534,9 @@ importers:
 
   packages/compat:
     dependencies:
+      '@expressots/core-v5':
+        specifier: workspace:@expressots/core@*
+        version: link:../core
       '@expressots/shared':
         specifier: workspace:*
         version: link:../shared
@@ -616,24 +619,9 @@ importers:
 
   packages/core:
     dependencies:
-      '@expressots/compat':
-        specifier: workspace:*
-        version: link:../compat
       '@expressots/micro':
         specifier: workspace:*
         version: link:../micro
-      class-transformer:
-        specifier: '>=0.5.0'
-        version: 0.5.1
-      class-validator:
-        specifier: '>=0.14.0'
-        version: 0.15.1
-      express:
-        specifier: '>=5.0.0'
-        version: 5.3.0
-      yup:
-        specifier: '>=1.0.0'
-        version: 1.7.1
     devDependencies:
       '@commitlint/cli':
         specifier: 19.2.1

@@ -57,7 +57,7 @@ export default defineConfig(
     },
   },
   {
-    // The v5 API stays apart from v4 and from Node: it runs on Workers
+    // The v5 API stays apart from Node: it runs on Workers
     // without nodejs_compat (tsconfig.next-neutral.json checks the types).
     files: ["src/next/**/*.ts"],
     rules: {
@@ -79,7 +79,7 @@ export default defineConfig(
               regex:
                 "^\\.\\./(?!diagnostics/(framework-error|error-codes)\\.js$|error/error-type\\.js$)",
               message:
-                "src/next imports nothing from v4 but the error catalogue, FrameworkError and the error type URIs.",
+                "src/next imports nothing outside it but the error catalogue, FrameworkError and the error type URIs.",
             },
           ],
         },

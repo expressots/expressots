@@ -6,7 +6,7 @@
  */
 
 import { devWarning } from "../../../diagnostics/dev-warning.js";
-import { FrameworkError } from "../../../diagnostics/framework-error.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { packageResolver } from "../../dto-validator/package-resolver.js";
 import { nodeRequire } from "../../../utils/node-require.js";
 import { validatorFault } from "../validator-fault.js";

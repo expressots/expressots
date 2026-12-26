@@ -1,5 +1,5 @@
 /**
- * `expressots llms` in a v5 preview project. The package has one llms.txt
+ * `expressots llms` in a v5 preview project on 4.6. That core has one llms.txt
  * for both APIs, and it opens with v4's: an agent that reads it writes v4
  * code. Here the v5 basics come first, then the file's own v5 sections; the
  * v4 ones are left out.
@@ -50,7 +50,7 @@ export const app = createApp([UserModule], { guards: [requireAuth()] });
 
 /**
  * What to print for a v5 project, from core's llms.txt; `undefined` when
- * the file has no v5 sections, as an older core's.
+ * the file has no such sections: since 5.0 core's llms.txt is v5's alone.
  */
 export function v5Guidance(llms: string, file: string): string | undefined {
 	const sections = llms.replace(/\r\n/g, "\n").split(/^(?=## )/m);
