@@ -711,14 +711,42 @@ describe("7. redirects", () => {
   });
 
   it.each([
-    ["params", Promise.resolve({ prompt: "select_account" })],
-    ["params.prompt", { prompt: Promise.resolve("select_account") }],
-  ])("stops at a provider whose %s is a promise", (name, params) => {
-    expect(() => appWith({ providers: [google({ ...client, params: params as never })] })).toThrow(
+    ["params", { params: Promise.resolve({ prompt: "select_account" }) }],
+    ["params.prompt", { params: { prompt: Promise.resolve("select_account") } }],
+    ["scopes", { scopes: Promise.resolve(["openid"]) }],
+    ["scopes.1", { scopes: ["openid", Promise.resolve("email")] }],
+  ])("stops at a provider whose %s is a promise", (name, options) => {
+    expect(() => appWith({ providers: [google({ ...client, ...(options as object) })] })).toThrow(
       expect.objectContaining({
         code: "EXP1011",
         message: expect.stringContaining(`google's ${name} is a promise`),
       }),
+    );
+  });
+
+  it.each([
+    ["a string", "openid email"],
+    ["undefined", undefined],
+    ["a list with undefined", ["openid", undefined]],
+  ])("stops at a provider whose scopes are %s", (_, scopes) => {
+    expect(() => appWith({ providers: [google({ ...client, scopes: scopes as never })] })).toThrow(
+      expect.objectContaining({
+        code: "EXP1011",
+        message: expect.stringContaining("google's scopes are not a list of strings"),
+      }),
+    );
+  });
+
+  it.each([
+    ["secretIn is neither", { endpoints: { ...github(client).endpoints, secretIn: "header" } }],
+    [
+      "secretIn is a promise",
+      { endpoints: { ...github(client).endpoints, secretIn: Promise.resolve("basic") } },
+    ],
+    ["user is a promise", { user: Promise.resolve(github(client).user) }],
+  ])("stops at a provider whose %s", (_, changed) => {
+    expect(() => appWith({ providers: [{ ...github(client), ...(changed as object) }] })).toThrow(
+      expect.objectContaining({ code: "EXP1011", message: expect.stringContaining("github") }),
     );
   });
 

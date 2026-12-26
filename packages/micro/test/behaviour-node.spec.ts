@@ -21,6 +21,7 @@ const servers = new Map<MicroApp, Promise<Server>>();
     server = serve(app, {
       port: 0,
       hostname: "127.0.0.1",
+      studio: false,
       lightweight: process.env.MICRO_STANDARD !== "1",
     });
     servers.set(app, server);

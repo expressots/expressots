@@ -4,8 +4,20 @@
  *
  *   pnpm release                 full flow: report -> version -> publish
  *   pnpm release:report          production-readiness report only
+ *   pnpm release --candidate     the same for a release candidate, X.Y.Z-rc.N
  *   pnpm release --publish-only  finish a release that stopped half way
  *   flags: --report-only --skip-smoke --skip-templates --yes
+ *
+ * The version and npm's `latest` decide where a release goes; the first lines
+ * of the output say it (releaseLine() in steps.mjs):
+ *
+ *   version            npm dist-tag  expressots/templates   GitHub release
+ *   newest             latest        main + tag vX.Y.Z      latest
+ *   older than latest  latest-4      4.x + tag vX.Y.Z       not latest
+ *   candidate          next          tag vX.Y.Z-rc.N only   pre-release
+ *
+ * After candidates, a plain `pnpm release` makes the final version. On a
+ * branch other than main the proposal is a patch, and more has to be typed.
  *
  * Stages 6 to 8 skip what is done already. steps.mjs decides that;
  * steps.test.mjs tests it (first part of `pnpm test`).
@@ -20,7 +32,8 @@
  *                    also re-pins @expressots/* in templates/ and examples/
  *   6. Publish       changeset publish (topological order) + tags, then wait
  *                    until npm serves the file of every package
- *   7. Templates     sync templates/ -> expressots/templates and tag vX.Y.Z
+ *   7. Templates     sync templates/ -> expressots/templates (branch: see above)
+ *                    and tag vX.Y.Z
  *                    (the CLI scaffolds via degit expressots/templates#v<cli version>,
  *                    so a published CLI is broken until its matching tag exists)
  *   8. GitHub        tag vX.Y.Z, push the commit and tags, gh release create
@@ -35,13 +48,24 @@ import { fileURLToPath } from "node:url";
 import { exec, failure, stopTree, stoppedBy } from "./exec.mjs";
 import {
   RESUME,
+  applyChangesets,
+  assertNotBehind,
+  chooseStep,
+  compareVersions,
+  describeLine,
+  distTags,
   hasRelease,
+  isCandidate,
   linkTarballs,
+  nextVersion,
+  pendingChangesets,
+  pendingStep,
   planResume,
   previousVersion as versionBefore,
   pushTags,
   releaseArgs,
   releaseCommand,
+  releaseLine,
   syncTemplates,
   tagByHand,
   templatesByHand,
@@ -52,6 +76,14 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const args = process.argv.slice(2);
+const FLAGS = ["--candidate", "--publish-only", "--report-only", "--skip-smoke", "--skip-templates", "--yes"];
+// A mistyped --candidate would release the final version.
+const unknown = args.filter((arg) => arg !== "--" && !FLAGS.includes(arg));
+if (unknown.length) {
+  console.error(`Unknown: ${unknown.join(" ")}. The flags are ${FLAGS.join(" ")}`);
+  process.exit(1);
+}
+const CANDIDATE = args.includes("--candidate");
 const REPORT_ONLY = args.includes("--report-only");
 const SKIP_SMOKE = args.includes("--skip-smoke");
 const SKIP_TEMPLATES = args.includes("--skip-templates");
@@ -130,7 +162,33 @@ function lockedNames() {
   return publicPackages().map(({ name }) => name).filter((name) => group.has(name));
 }
 
-const pendingChangesets = () => fs.readdirSync(path.join(ROOT, ".changeset")).filter((f) => f.endsWith(".md") && f !== "README.md");
+// ----------------------------------------------------------- release line
+/** npm's dist-tags of the packages with the release version, asked now. */
+const askNpm = (again) => distTags({ names: lockedNames(), registry: sh("npm", ["config", "get", "registry"]), fetch, again });
+
+const describe = (line) => describeLine(line, { skipTemplates: SKIP_TEMPLATES });
+
+/** What the commits and the changesets ask for, for chooseStep(). */
+function stepsAskedFor(currentVersion, tags) {
+  let range = "";
+  try { range = `${sh("git", ["describe", "--tags", "--abbrev=0"])}..HEAD`; }
+  catch { range = "HEAD~50..HEAD"; }
+  const subjects = sh("git", ["log", range, "--pretty=%s"]).split("\n").filter(Boolean);
+  const breaking = subjects.filter((s) => /^\w+(\(.+\))?!:/.test(s)).length
+    + sh("git", ["log", range, "--grep=BREAKING CHANGE", "--pretty=%H"]).split("\n").filter(Boolean).length;
+  const feats = subjects.filter((s) => /^feat(\(.+\))?:/.test(s)).length;
+  const fixes = subjects.filter((s) => /^fix(\(.+\))?:/.test(s)).length;
+  const changesets = pendingChangesets(ROOT).map((file) => ({ file, text: fs.readFileSync(path.join(ROOT, ".changeset", file), "utf8") }));
+
+  return {
+    commits: `Commits since last tag (${c.dim(range)}): ${subjects.length} total — ${breaking} breaking, ${feats} feat, ${fixes} fix`,
+    current: currentVersion,
+    candidate: CANDIDATE,
+    maintenance: sh("git", ["branch", "--show-current"]) !== "main" || compareVersions(currentVersion, tags.latest) < 0,
+    scanned: breaking > 0 ? "major" : feats > 0 ? "minor" : "patch",
+    pending: pendingStep(changesets, fixedGroup()),
+  };
+}
 
 // ---------------------------------------------------------------- stage 1
 function preflight() {
@@ -305,6 +363,8 @@ function writeReport(currentVersion) {
     ``,
     `Generated: ${new Date().toISOString()}`,
     ``,
+    `Release: ${describe(planned)}`,
+    ``,
     `**Verdict: ${ready ? "✅ PRODUCTION READY" : "❌ NOT READY"}** — ${failed.length} failure(s), ${warned.length} warning(s)`,
     ``,
     `| Stage | Check | Status | Detail |`,
@@ -327,11 +387,6 @@ function writeReport(currentVersion) {
 }
 
 // ---------------------------------------------------------------- stage 5
-function bumpVersion(v, type) {
-  const [maj, min, pat] = v.split(".").map(Number);
-  return type === "major" ? `${maj + 1}.0.0` : type === "minor" ? `${maj}.${min + 1}.0` : `${maj}.${min}.${pat + 1}`;
-}
-
 /**
  * templates/ and examples/ are not pnpm workspace members, so changesets
  * never touches them — their exact `@expressots/*` pins are rewritten here
@@ -370,21 +425,15 @@ function syncPinnedVersions(newVersion) {
   return touched;
 }
 
-async function versionStage(currentVersion) {
+async function versionStage(currentVersion, tags, asked) {
   header("Stage 5 · Version bump");
 
-  let range = "";
-  try { range = `${sh("git", ["describe", "--tags", "--abbrev=0"])}..HEAD`; }
-  catch { range = "HEAD~50..HEAD"; }
-  const subjects = sh("git", ["log", range, "--pretty=%s"]).split("\n").filter(Boolean);
-  const breaking = subjects.filter((s) => /^\w+(\(.+\))?!:/.test(s)).length
-    + sh("git", ["log", range, "--grep=BREAKING CHANGE", "--pretty=%H"]).split("\n").filter(Boolean).length;
-  const feats = subjects.filter((s) => /^feat(\(.+\))?:/.test(s)).length;
-  const fixes = subjects.filter((s) => /^fix(\(.+\))?:/.test(s)).length;
-
-  const suggested = breaking > 0 ? "major" : feats > 0 ? "minor" : "patch";
-  console.log(`  Commits since last tag (${c.dim(range)}): ${subjects.length} total — ${breaking} breaking, ${feats} feat, ${fixes} fix`);
-  console.log(`  Suggested bump: ${c.bold(suggested)} (${currentVersion} → ${bumpVersion(currentVersion, suggested)})`);
+  let suggested = "patch";
+  try { suggested = chooseStep(asked); }
+  catch (err) { explain(err); if (YES) return null; }
+  const next = (step) => nextVersion(currentVersion, step, CANDIDATE);
+  console.log(`  ${asked.commits}`);
+  console.log(`  Suggested bump: ${c.bold(suggested)} (${currentVersion} → ${next(suggested)})`);
 
   let type = suggested;
   let summary = "";
@@ -392,41 +441,56 @@ async function versionStage(currentVersion) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const answer = (await rl.question(`  Accept '${suggested}'? [Enter=yes / major / minor / patch / q=abort] `)).trim().toLowerCase();
     if (answer === "q") { rl.close(); return null; }
-    if (["major", "minor", "patch"].includes(answer)) type = answer;
-    summary = (await rl.question(`  One-line release summary [Release v${bumpVersion(currentVersion, type)}]: `)).trim();
+    const typed = ["major", "minor", "patch"].includes(answer) ? answer : undefined;
+    try { type = chooseStep({ ...asked, typed }); }
+    catch (err) { rl.close(); explain(err); return null; }
+    if (typed && type !== typed) record("version", `${type}, not ${typed}`, "warn", `.changeset/${asked.pending.file} asks for it`);
+    // A candidate's summary would not reach the changelog of the final version.
+    if (!CANDIDATE) summary = (await rl.question(`  One-line release summary [Release v${next(type)}]: `)).trim();
     rl.close();
   }
-  const requestedVersion = bumpVersion(currentVersion, type);
+  const requestedVersion = next(type);
   summary ||= `Release v${requestedVersion}`;
 
-  const preexisting = pendingChangesets();
+  const line = releaseLine({ version: requestedVersion, tags });
+  try { assertNotBehind(line); }
+  catch (err) { explain(err); return null; }
+  console.log(`  ${c.bold(describe(line))}`);
+
+  const preexisting = pendingChangesets(ROOT);
   if (preexisting.length) record("version", "pre-existing changesets folded into this release", "warn", preexisting.join(", "));
 
   const publishableNames = new Set(workspacePackages().filter(({ pkg }) => !pkg.private).map(({ pkg }) => pkg.name));
   const frontmatter = fixedGroup().filter((n) => publishableNames.has(n)).map((n) => `"${n}": ${type}`).join("\n");
   fs.writeFileSync(path.join(ROOT, `.changeset/release-${requestedVersion}.md`), `---\n${frontmatter}\n---\n\n${summary}\n`);
 
-  // exec directly: sh() trims the captured output, but with inherited stdio
-  // there is none.
-  exec("pnpm", ["changeset", "version"], { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
+  applyChangesets({
+    root: ROOT,
+    candidate: CANDIDATE,
+    manifest: path.join(ROOT, workspacePackages().find(({ pkg }) => pkg.name === lockedNames()[0]).dir, "package.json"),
+    // exec directly: sh() trims the captured output, but with inherited stdio
+    // there is none.
+    changeset: (...words) => exec("pnpm", ["changeset", ...words], { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] }),
+  });
 
   // Read the version back rather than trusting the bump we asked for.
-  // `changeset version` takes the MAXIMUM bump across every changeset — ours
-  // plus any that were already sitting in .changeset/ — so answering "patch"
-  // with a pending "minor" changeset yields a minor. Using the requested
-  // version from here on pinned templates and examples to a version that was
-  // never published, and tagged the repos with it too. Everything downstream
-  // (pins, commit message, git tag, templates tag, GitHub release) must use
-  // what actually landed on disk.
+  // `changeset version` takes the MAXIMUM bump across every changeset.
+  // chooseStep() has counted those in, so another version is a surprise, and
+  // nobody has agreed to it or to where it would go.
   const newVersion = readPublishedVersion();
-
   if (newVersion !== requestedVersion) {
-    record(
-      "version",
-      `changesets produced v${newVersion}, not the requested v${requestedVersion}`,
-      "warn",
-      "a pending changeset outranked the chosen bump; continuing with the real version",
-    );
+    record("version", `changesets produced v${newVersion}, not v${requestedVersion}`, "fail");
+    console.log(c.red("  Nothing was committed; inspect the tree, then `git stash -u` to undo the bump."));
+    return null;
+  }
+
+  // A new major or a candidate moves the peer ranges between our packages, and
+  // `pnpm install --frozen-lockfile` compares them with the lockfile. npm does
+  // not have this version yet, so they have to be linked to the workspace.
+  const locked = check("version", "lockfile has the new peer ranges", "pnpm", ["install", "--lockfile-only", "--config.link-workspace-packages=true"]);
+  if (!locked) {
+    console.log(c.red("  Nothing was committed; inspect the tree, then `git stash -u` to undo the bump."));
+    return null;
   }
 
   const pinned = syncPinnedVersions(newVersion);
@@ -493,10 +557,18 @@ function readPublishedVersion() {
 
 // ---------------------------------------------------------------- stage 6
 /** `unpublished`: the packages npm does not have. All done when empty. */
-async function publishStage(newVersion, unpublished) {
+async function publishStage(line, unpublished) {
+  const newVersion = line.version;
   header("Stage 6 · Publish to npm");
+  console.log(`  ${c.bold(describe(line))}`);
 
   if (unpublished.length) {
+    try { assertNotBehind(line); }
+    catch (err) {
+      record("publish", `dist-tag ${line.distTag}`, "fail");
+      explain(err);
+      return false;
+    }
     try { sh("npm", ["whoami"]); }
     catch {
       record("publish", "npm authenticated", "fail", `run \`npm login\`, then: ${RESUME}`);
@@ -505,7 +577,7 @@ async function publishStage(newVersion, unpublished) {
   }
 
   if (!YES) {
-    const what = unpublished.length ? `Publish v${newVersion} to npm (${unpublished.length} package(s)), then sync templates, tag and release` : `Sync templates, tag and release v${newVersion}`;
+    const what = unpublished.length ? `Publish v${newVersion} to npm as ${line.distTag} (${unpublished.length} package(s)), then sync templates, tag and release` : `Sync templates, tag and release v${newVersion}`;
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const answer = (await rl.question(`  ${what}? [y/N] `)).trim().toLowerCase();
     rl.close();
@@ -522,8 +594,8 @@ async function publishStage(newVersion, unpublished) {
 
   if (unpublished.length) {
     try {
-      exec("pnpm", ["changeset", "publish"], { cwd: ROOT, stdio: "inherit" });
-      record("publish", `published v${newVersion}`, "pass");
+      exec("pnpm", ["changeset", "publish", "--tag", line.distTag], { cwd: ROOT, stdio: "inherit" });
+      record("publish", `published v${newVersion}`, "pass", `dist-tag ${line.distTag}`);
     } catch {
       record("publish", `published v${newVersion}`, "fail", "see the output of changeset publish above");
       console.log(c.yellow(`  Publish the rest and finish with: ${RESUME}`));
@@ -557,13 +629,14 @@ async function publishStage(newVersion, unpublished) {
  * whole monorepo tree. This stage replaces that repo's content with
  * templates/ and pushes the version tag the freshly published CLI expects.
  */
-function templatesSyncStage(newVersion) {
+function templatesSyncStage(line) {
+  const newVersion = line.version;
   header("Stage 7 · Sync templates -> expressots/templates");
   if (SKIP_TEMPLATES) { record("templates", "sync + tag", "skip", "--skip-templates"); return true; }
 
   const start = Date.now();
   try {
-    const detail = syncTemplates({ version: newVersion, templatesRepo: TEMPLATES_REPO, templatesDir: path.join(ROOT, "templates"), run: sh });
+    const detail = syncTemplates({ line, templatesRepo: TEMPLATES_REPO, templatesDir: path.join(ROOT, "templates"), run: sh });
     record("templates", `synced and tagged v${newVersion}`, "pass", detail, (Date.now() - start) / 1000);
   } catch (err) {
     record("templates", `synced and tagged v${newVersion}`, "fail");
@@ -571,8 +644,9 @@ function templatesSyncStage(newVersion) {
     console.log(c.red(`  'ex new' is broken for v${newVersion} until the tag exists.`));
     if (!err.fix) {
       console.log(c.yellow(`  Resume with: ${RESUME}`));
-      console.log(c.yellow(`  Or by hand: clone ${TEMPLATES_REPO}, replace its content with the monorepo's templates/,`));
-      console.log(c.yellow(`  then: ${templatesByHand(newVersion)}`));
+      const older = line.templatesBranch && line.templatesBranch !== "main";
+      console.log(c.yellow(`  Or by hand: clone ${TEMPLATES_REPO}${older ? ` at its branch ${line.templatesBranch} (main if there is none yet)` : ""}, replace its content with the monorepo's templates/,`));
+      console.log(c.yellow(`  then: ${templatesByHand(line)}`));
     }
     return false;
   }
@@ -582,12 +656,12 @@ function templatesSyncStage(newVersion) {
   try {
     if (hasRelease({ version: newVersion, run: sh, repo: "expressots/templates" })) record("templates", name, "pass", "exists already");
     else {
-      sh("gh", templatesReleaseArgs(newVersion));
+      sh("gh", templatesReleaseArgs(line));
       record("templates", name, "pass");
     }
   } catch (err) {
     record("templates", name, "warn", String(err.message).split("\n")[0]);
-    console.log(c.yellow(`  Create manually: ${templatesReleaseCommand(newVersion)}`));
+    console.log(c.yellow(`  Create manually: ${templatesReleaseCommand(line)}`));
   }
   return true;
 }
@@ -600,16 +674,17 @@ function templatesSyncStage(newVersion) {
  * pushes everything, and publishes a GitHub Release with generated notes so
  * "Latest" always reflects the newest version.
  */
-function githubReleaseStage(newVersion, previousVersion) {
+function githubReleaseStage(line, previousVersion) {
+  const newVersion = line.version;
   header("Stage 8 · GitHub release");
   const start = Date.now();
   let tagged = false;
   try {
-    const pushed = pushTags({ version: newVersion, lockedNames: lockedNames(), run: sh });
+    const pushed = pushTags({ line, lockedNames: lockedNames(), run: sh });
     tagged = true;
     record("github", `tagged v${newVersion}`, "pass", pushed.length ? `pushed ${pushed.join(", ")}` : "the tags exist already", (Date.now() - start) / 1000);
     const exists = hasRelease({ version: newVersion, run: sh });
-    if (!exists) sh("gh", releaseArgs(newVersion, previousVersion));
+    if (!exists) sh("gh", releaseArgs(line, previousVersion));
     record("github", `released v${newVersion}`, "pass", exists ? "exists already" : "");
     return true;
   } catch (err) {
@@ -617,7 +692,7 @@ function githubReleaseStage(newVersion, previousVersion) {
     explain(err);
     if (!err.fix) {
       console.log(c.yellow(`  Resume with: ${RESUME}`));
-      console.log(c.yellow(`  Or by hand: ${tagged ? "" : `${tagByHand(newVersion)} && `}${releaseCommand(newVersion, previousVersion)}`));
+      console.log(c.yellow(`  Or by hand: ${tagged ? "" : `${tagByHand(newVersion)} && `}${releaseCommand(line, previousVersion)}`));
     }
     return false;
   }
@@ -631,7 +706,7 @@ async function resumePlan(version) {
       version,
       packages: publicPackages(),
       lockedNames: lockedNames(),
-      pendingChangesets: pendingChangesets(),
+      pendingChangesets: pendingChangesets(ROOT),
       registry: sh("npm", ["config", "get", "registry"]),
       templatesRepo: SKIP_TEMPLATES ? undefined : TEMPLATES_REPO,
       run: sh,
@@ -648,6 +723,29 @@ async function resumePlan(version) {
 // ---------------------------------------------------------------- main
 const currentVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "packages/core/package.json"), "utf8")).version;
 console.log(c.bold(`ExpressoTS release pipeline — current version v${currentVersion}${REPORT_ONLY ? " (report only)" : ""}`));
+
+let tags;
+let asked;
+let planned;
+try {
+  tags = await askNpm(["pnpm release", ...args].join(" "));
+  asked = PUBLISH_ONLY ? undefined : stepsAskedFor(currentVersion, tags);
+  let version = currentVersion;
+  if (asked) {
+    try { version = nextVersion(currentVersion, chooseStep(asked), CANDIDATE); }
+    catch (err) {
+      explain(err);
+      if (YES && !REPORT_ONLY) process.exit(1);
+      // Without --yes the version stage asks.
+      version = nextVersion(currentVersion, "patch", CANDIDATE);
+    }
+  }
+  planned = releaseLine({ version, tags });
+  console.log(`  ${c.bold(describe(planned))}${asked ? c.dim("  (proposed)") : ""}`);
+} catch (err) {
+  explain(err);
+  process.exit(1);
+}
 
 const okPreflight = preflight();
 // Before the stages that take minutes: they are for nothing when it refuses.
@@ -671,22 +769,27 @@ if (!ready) {
 }
 
 let newVersion;
-let previousVersion = currentVersion;
 
 if (PUBLISH_ONLY) {
   newVersion = currentVersion;
-  previousVersion = versionBefore({ version: newVersion, run: sh });
   header("Stage 5 · Version bump");
   record("version", `skipped — publishing the committed v${newVersion}`, "skip", "--publish-only");
 } else {
-  newVersion = await versionStage(currentVersion);
+  newVersion = await versionStage(currentVersion, tags, asked);
   if (!newVersion) { console.log(c.yellow("Aborted at version stage.")); process.exit(1); }
 }
+// Not the last candidate: the notes of a final version start before them all.
+const previousVersion = PUBLISH_ONLY || isCandidate(currentVersion) ? versionBefore({ version: newVersion, run: sh }) : currentVersion;
+
+// Asked again: another line can have released while the tests ran.
+let line;
+try { line = releaseLine({ version: newVersion, tags: await askNpm(RESUME) }); }
+catch (err) { explain(err); process.exit(1); }
 
 const unpublished = plan?.unpublished ?? publicPackages().map(({ name }) => name);
-if (!(await publishStage(newVersion, unpublished))) process.exit(1);
-const synced = templatesSyncStage(newVersion);
-const released = githubReleaseStage(newVersion, previousVersion);
+if (!(await publishStage(line, unpublished))) process.exit(1);
+const synced = templatesSyncStage(line);
+const released = githubReleaseStage(line, previousVersion);
 if (synced && released) console.log(c.bold(`\n  Done. v${newVersion} is published, pushed, and released.`));
 else console.log(c.red(c.bold(`\n  v${newVersion} is published, but not finished. After the fix above: ${RESUME}`)));
 process.exit(synced && released ? 0 : 1);

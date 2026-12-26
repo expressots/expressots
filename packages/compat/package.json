@@ -182,6 +182,8 @@
     "eslint-config-prettier": "10.2.0",
     "express-rate-limit": "^8.6.1",
     "globals": "17.15.0",
+    "helmet-8": "npm:helmet@^8.3.1",
+    "helmet-9": "npm:helmet@^9.0.0",
     "jest": "30.5.2",
     "prettier": "3.10.3",
     "ts-jest": "29.4.15",

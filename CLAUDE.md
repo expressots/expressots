@@ -34,7 +34,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 - The handler gets one object: `{ body, params, query, headers, cookies, principal, request, env }`.
 - **Boundary.** `src/next` may import only `../diagnostics/{framework-error,error-codes}.js` and `../error/error-type.js`; ESLint enforces this. It must run on workerd without `nodejs_compat`.
 - **Decorators run in two modes.** Core's `test` runs Jest twice: legacy decorators, then standard decorators via `jest.next-standard.config.ts`. Every decorator is tested in both modes.
-- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.85 KiB gzip and 12.95 KiB minified, which leaves 150 and 47 bytes:
+- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.87 KiB gzip and 12.97 KiB minified, which leaves 134 and 28 bytes:
   - measure every change with `pnpm measure` in `packages/micro/test/workerd`, after building `@expressots/core...`;
   - mark module-level factory calls `/* @__PURE__ */`;
   - if a change does not fit, stop and report it rather than raising the limit.

@@ -263,6 +263,9 @@ importers:
       '@expressots/studio-agent':
         specifier: workspace:*
         version: link:../../apps/studio-agent
+      '@types/cors':
+        specifier: ^2.8.19
+        version: 2.8.19
       '@types/express':
         specifier: ^5.0.6
         version: 5.0.6
@@ -281,6 +284,9 @@ importers:
       class-validator:
         specifier: ^0.15.1
         version: 0.15.1
+      cors:
+        specifier: ^2.8.6
+        version: 2.8.6
       eslint:
         specifier: 10.17.0
         version: 10.17.0(jiti@2.7.0)
@@ -290,6 +296,18 @@ importers:
       globals:
         specifier: 17.15.0
         version: 17.15.0
+      helmet-6:
+        specifier: npm:helmet@^6.2.0
+        version: helmet@6.2.0
+      helmet-7:
+        specifier: npm:helmet@^7.2.0
+        version: helmet@7.2.0
+      helmet-8:
+        specifier: npm:helmet@^8.3.1
+        version: helmet@8.3.1
+      helmet-9:
+        specifier: npm:helmet@^9.0.0
+        version: helmet@9.0.0
       husky:
         specifier: 9.1.7
         version: 9.1.7
@@ -426,8 +444,8 @@ importers:
         specifier: ^7.1.0
         version: 7.1.2
       degit:
-        specifier: 2.8.6
-        version: 2.8.6
+        specifier: 3.10.1
+        version: 3.10.1
       glob:
         specifier: 14.0.7
         version: 14.0.7
@@ -462,9 +480,6 @@ importers:
       '@types/cross-spawn':
         specifier: 6.0.6
         version: 6.0.6
-      '@types/degit':
-        specifier: 2.8.3
-        version: 2.8.3
       '@types/inquirer':
         specifier: ^8.2.13
         version: 8.2.13
@@ -568,6 +583,12 @@ importers:
       globals:
         specifier: 17.15.0
         version: 17.15.0
+      helmet-8:
+        specifier: npm:helmet@^8.3.1
+        version: helmet@8.3.1
+      helmet-9:
+        specifier: npm:helmet@^9.0.0
+        version: helmet@9.0.0
       jest:
         specifier: 30.5.2
         version: 30.5.2(@types/node@20.19.43)(ts-node@10.9.2(@types/node@20.19.43)(typescript@5.5.3))
@@ -2573,9 +2594,6 @@ packages:
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
 
-  '@types/degit@2.8.3':
-    resolution: {integrity: sha512-CL7y71j2zaDmtPLD5Xq5S1Gv2dFoHl0/GBZm6s39Mj/ls28L3NzAOqf7H4H0/2TNVMgMjMVf9CAFYSjmXhi3bw==}
-
   '@types/estree@1.0.9':
     resolution: {integrity: sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg==}
 
@@ -3450,9 +3468,9 @@ packages:
     resolution: {integrity: sha512-N+MeXYoqr3pOgn8xfyRPREN7gHakLYjhsHhWGT3fWAiL4IkAt0iDw14QiiEm2bE30c5XX5q0FtAA3CK5f9/BUg==}
     engines: {node: '>=12'}
 
-  degit@2.8.6:
-    resolution: {integrity: sha512-UzjEf67itNZtQF4ZFSNYT+JY78VKtkRJPnksn1tVDAX74Ar0zMqnB5UvsiAjIOBiIHv3BbAPCEJDn/zasbV5rw==}
-    engines: {node: '>=8.0.0'}
+  degit@3.10.1:
+    resolution: {integrity: sha512-uk/EzGpCqFG7EYggYyz2SbLovBSok+dxzuKJywJ7VV77/20k/+P4CxG2qTNLTZOQ6snLsY/0mcipP40OLL2pBg==}
+    engines: {node: '>=20.0.0'}
     hasBin: true
 
   depd@2.0.0:
@@ -3916,6 +3934,22 @@ packages:
   hasown@2.0.4:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
+
+  helmet@6.2.0:
+    resolution: {integrity: sha512-DWlwuXLLqbrIOltR6tFQXShj/+7Cyp0gLi6uAb8qMdFh/YBBFbKSgQ6nbXmScYd8emMctuthmgIa7tUfo9Rtyg==}
+    engines: {node: '>=14.0.0'}
+
+  helmet@7.2.0:
+    resolution: {integrity: sha512-ZRiwvN089JfMXokizgqEPXsl2Guk094yExfoDXR0cBYWxtBbaSww/w+vT4WEJsBW2iTUi1GgZ6swmoug3Oy4Xw==}
+    engines: {node: '>=16.0.0'}
+
+  helmet@8.3.1:
+    resolution: {integrity: sha512-lanF8Fty4Q28Mg8A6FVPhBTgtEb+grzFhwLyc2VzWqHUN7/i1BAeObw7ChDB4aN+hSQJmF+w+53wYpuEV851lg==}
+    engines: {node: '>=18.0.0'}
+
+  helmet@9.0.0:
+    resolution: {integrity: sha512-qUB7OsI+3U0xCSYLJZE10TwIwG+I87WtJYUhSc/A/uEiWMYW8y425Ey8OODnZXm+P8WCr8qdtWEMHnH2D/bgfg==}
+    engines: {node: '>=22.0.0'}
 
   highlight.js@10.7.3:
     resolution: {integrity: sha512-tzcUFauisWKNHaRkN4Wjl/ZA07gENAjFl3J/c480dprkGTg5EQstgaNFqBfUqCq54kZRIEcreTsAgF/m2quD7A==}
@@ -7990,8 +8024,6 @@ snapshots:
 
   '@types/deep-eql@4.0.2': {}
 
-  '@types/degit@2.8.3': {}
-
   '@types/estree@1.0.9': {}
 
   '@types/express-serve-static-core@5.1.2':
@@ -9004,7 +9036,7 @@ snapshots:
 
   define-lazy-prop@3.0.0: {}
 
-  degit@2.8.6: {}
+  degit@3.10.1: {}
 
   depd@2.0.0: {}
 
@@ -9567,6 +9599,14 @@ snapshots:
   hasown@2.0.4:
     dependencies:
       function-bind: 1.1.2
+
+  helmet@6.2.0: {}
+
+  helmet@7.2.0: {}
+
+  helmet@8.3.1: {}
+
+  helmet@9.0.0: {}
 
   highlight.js@10.7.3: {}
 

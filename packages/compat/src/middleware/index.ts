@@ -31,6 +31,10 @@ export {
   RegisteredMiddlewareName,
 } from "./middleware-resolver.js";
 
+// Which package made a middleware (for the adapters)
+export { headerPackageOf, middlewareNameOf } from "./known-middleware.js";
+export type { HeaderPackage } from "./known-middleware.js";
+
 // Middleware profiler
 export {
   MiddlewareProfiler,

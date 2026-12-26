@@ -12,6 +12,7 @@ import { Server } from "http";
 import { MiddlewareConfig } from "../application-express.types.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
 import { mountPath, mountPaths, normalizePrefix } from "../express-utils/path-middleware.js";
+import { withUnreadBodyHeaders } from "../express-utils/unread-body-headers.js";
 import { IIOC, IOC } from "./application-express-micro-container.js";
 import { IRoute, Route } from "./application-express-micro-route.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
@@ -113,7 +114,7 @@ class AppExpressMicro {
 
     for (const entry of pipeline) {
       if (typeof entry === "function") {
-        this.app.use(entry as express.RequestHandler);
+        this.app.use(...withUnreadBodyHeaders(entry as express.RequestHandler));
       } else if ((entry as MiddlewareConfig).middlewares) {
         const config = entry as MiddlewareConfig;
         // As it is written too: that is where all of them ran up to 4.6.0.
