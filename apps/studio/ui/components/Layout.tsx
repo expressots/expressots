@@ -2,12 +2,12 @@
  * Main layout component
  */
 
-import React from 'react';
-import { cn } from '../lib/utils';
-import { useAppStore } from '../stores/app-store';
-import { Sidebar } from './Sidebar';
-import { Header } from './Header';
-import { HealthFooter } from './HealthFooter';
+import React from "react";
+import { cn } from "../lib/utils";
+import { useAppStore } from "../stores/app-store";
+import { Sidebar } from "./Sidebar";
+import { Header } from "./Header";
+import { HealthFooter } from "./HealthFooter";
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -21,8 +21,8 @@ export function Layout({ children }: LayoutProps) {
       <Sidebar />
       <div
         className={cn(
-          'flex flex-col flex-1 transition-all duration-300 ease-spring min-w-0',
-          sidebarOpen ? 'ml-64' : 'ml-16'
+          "flex flex-col flex-1 transition-all duration-300 ease-spring min-w-0",
+          sidebarOpen ? "ml-64" : "ml-16",
         )}
       >
         <Header />

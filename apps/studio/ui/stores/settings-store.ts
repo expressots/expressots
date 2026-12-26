@@ -10,27 +10,22 @@
  * 10 lines. Versioning is supported so we can migrate shapes later.
  */
 
-import { create } from 'zustand';
-import type { ViewMode, LogLevel } from '../types';
+import { create } from "zustand";
+import type { ViewMode, LogLevel } from "../types";
 
-const STORAGE_KEY = 'expressots.studio.settings.v1';
+const STORAGE_KEY = "expressots.studio.settings.v1";
 
 /** Supported editor URL schemes for "Open in editor" buttons. */
 export type EditorScheme =
-  | 'vscode'
-  | 'cursor'
-  | 'webstorm'
-  | 'idea'
-  | 'sublime'
-  | 'custom';
+  "vscode" | "cursor" | "webstorm" | "idea" | "sublime" | "custom";
 
 export const EDITOR_SCHEME_LABELS: Record<EditorScheme, string> = {
-  vscode: 'Visual Studio Code',
-  cursor: 'Cursor',
-  webstorm: 'WebStorm',
-  idea: 'IntelliJ IDEA',
-  sublime: 'Sublime Text',
-  custom: 'Custom…',
+  vscode: "Visual Studio Code",
+  cursor: "Cursor",
+  webstorm: "WebStorm",
+  idea: "IntelliJ IDEA",
+  sublime: "Sublime Text",
+  custom: "Custom…",
 };
 
 export interface SettingsState {
@@ -54,21 +49,21 @@ export interface SettingsState {
   defaultLogLevels: LogLevel[];
 
   // — Actions —
-  update: (patch: Partial<Omit<SettingsState, 'update' | 'reset'>>) => void;
+  update: (patch: Partial<Omit<SettingsState, "update" | "reset">>) => void;
   reset: () => void;
 }
 
-const DEFAULTS: Omit<SettingsState, 'update' | 'reset'> = {
-  agentUrl: 'ws://localhost:3334',
-  editorScheme: 'cursor',
-  customEditorPrefix: 'vscode://file',
+const DEFAULTS: Omit<SettingsState, "update" | "reset"> = {
+  agentUrl: "ws://localhost:3334",
+  editorScheme: "cursor",
+  customEditorPrefix: "vscode://file",
   recordOnLaunch: true,
   maxExchanges: 100,
   maxLogBuffer: 1000,
-  defaultView: 'status',
+  defaultView: "status",
   defaultSidebarOpen: true,
   defaultAutoScroll: true,
-  defaultLogLevels: ['log', 'info', 'warn', 'error', 'debug'],
+  defaultLogLevels: ["log", "info", "warn", "error", "debug"],
 };
 
 /**
@@ -83,11 +78,11 @@ const MIGRATION_KEYS = {
    * users who explicitly chose `'requests'` *after* the migration are
    * left alone (the marker prevents a re-bump).
    */
-  defaultViewStatus: 'expressots.studio.settings.migrated.defaultViewStatus',
+  defaultViewStatus: "expressots.studio.settings.migrated.defaultViewStatus",
 } as const;
 
-function loadSettings(): Omit<SettingsState, 'update' | 'reset'> {
-  if (typeof window === 'undefined' || !window.localStorage) return DEFAULTS;
+function loadSettings(): Omit<SettingsState, "update" | "reset"> {
+  if (typeof window === "undefined" || !window.localStorage) return DEFAULTS;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
@@ -98,12 +93,12 @@ function loadSettings(): Omit<SettingsState, 'update' | 'reset'> {
 
     // One-shot: bump the legacy `'requests'` launch default once.
     const alreadyMigrated =
-      window.localStorage.getItem(MIGRATION_KEYS.defaultViewStatus) === '1';
+      window.localStorage.getItem(MIGRATION_KEYS.defaultViewStatus) === "1";
     if (!alreadyMigrated) {
-      if (merged.defaultView === 'requests') {
-        merged.defaultView = 'status';
+      if (merged.defaultView === "requests") {
+        merged.defaultView = "status";
       }
-      window.localStorage.setItem(MIGRATION_KEYS.defaultViewStatus, '1');
+      window.localStorage.setItem(MIGRATION_KEYS.defaultViewStatus, "1");
     }
 
     return merged;
@@ -112,8 +107,8 @@ function loadSettings(): Omit<SettingsState, 'update' | 'reset'> {
   }
 }
 
-function persistSettings(state: Omit<SettingsState, 'update' | 'reset'>): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+function persistSettings(state: Omit<SettingsState, "update" | "reset">): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
