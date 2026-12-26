@@ -229,8 +229,13 @@ export function loadPathMappingsFromTsConfig(
 
     // Use require() to load JSON - Node handles encoding, BOM, etc. automatically
     // Clear cache first to ensure fresh load
+    // In the ESM build there is no `require`, so this function finds nothing
+    // there. Left so: with one, an application that has it running without
+    // effect would start to resolve its imports in another way.
+    /* eslint-disable no-restricted-globals */
     delete require.cache[configPath];
     const tsconfig = require(configPath);
+    /* eslint-enable no-restricted-globals */
 
     const compilerOptions = tsconfig.compilerOptions;
 

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Logger } from "../../provider/logger/logger.provider.js";
+import { appRequire, isInstalled } from "../../utils/node-require.js";
 
 /**
  * Hot Reload
@@ -155,8 +156,8 @@ export class HotReload {
    */
   private clearRequireCache(filePath: string): void {
     try {
-      const resolved = require.resolve(filePath);
-      delete require.cache[resolved];
+      const { cache, resolve } = appRequire();
+      delete cache[resolve(filePath)];
     } catch {
       // File might not be in cache
     }
@@ -165,17 +166,10 @@ export class HotReload {
   /**
    * Try to resolve chokidar package.
    *
-   * @returns Chokidar module or null
+   * @returns Chokidar module, or null when it is not installed
+   * @throws What chokidar throws while it loads
    */
   private resolveChokidar(): any {
-    try {
-      const chokidarPath = require.resolve("chokidar", {
-        paths: [process.cwd()],
-      });
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      return require(chokidarPath);
-    } catch {
-      return null;
-    }
+    return isInstalled("chokidar") ? appRequire()("chokidar") : null;
   }
 }

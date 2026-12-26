@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Logger } from "../../provider/logger/logger.provider.js";
+import { appRequire, isInstalled } from "../../utils/node-require.js";
 
 /**
  * Package Resolver
@@ -22,16 +23,12 @@ export class PackageResolver {
    * @param packageName - Package name to resolve
    * @param options - Options to pass if package exports a function
    * @returns The resolved package module
-   * @throws Error if package is not installed
+   * @throws PackageNotInstalledError if the package is not installed, and what
+   * the package throws if it fails while it loads
    */
   resolve(packageName: string, ...options: Array<any>): any {
     try {
-      const packagePath = require.resolve(packageName, {
-        paths: [process.cwd()],
-      });
-
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const packageModule = require(packagePath);
+      const packageModule = appRequire()(packageName);
 
       if (typeof packageModule === "function") {
         return packageModule(...options);
@@ -46,6 +43,13 @@ export class PackageResolver {
 
       return packageModule;
     } catch (error) {
+      if (isInstalled(packageName)) {
+        this.logger.warn(
+          `Package [${packageName}] is installed, but could not be loaded: ${error}`,
+          "package-resolver",
+        );
+        throw error;
+      }
       this.logger.warn(
         `Package [${packageName}] not installed. Install it with: npm install ${packageName}`,
         "package-resolver",
@@ -61,12 +65,7 @@ export class PackageResolver {
    * @returns Whether the package is installed
    */
   isInstalled(packageName: string): boolean {
-    try {
-      require.resolve(packageName, { paths: [process.cwd()] });
-      return true;
-    } catch {
-      return false;
-    }
+    return isInstalled(packageName);
   }
 
   /**
@@ -77,11 +76,7 @@ export class PackageResolver {
    */
   getVersion(packageName: string): string | null {
     try {
-      const packagePath = require.resolve(`${packageName}/package.json`, {
-        paths: [process.cwd()],
-      });
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const pkg = require(packagePath);
+      const pkg = appRequire()(`${packageName}/package.json`);
       return pkg.version || null;
     } catch {
       return null;
