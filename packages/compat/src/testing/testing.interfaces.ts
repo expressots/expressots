@@ -40,9 +40,9 @@ export interface CreateTestAppOptions {
   mockProviders?: Array<MockProviderConfig>;
 
   /**
-   * Variables set on `process.env` before the application is made; `cleanup()`
-   * puts back what they replaced. `NODE_ENV` is `"test"` whatever is given
-   * here, and stays so after a v4 application's `cleanup()` unless named here.
+   * Variables set on `process.env` before the application is made. `NODE_ENV`
+   * is `"test"` whatever is given here. `cleanup()` puts back all of
+   * `process.env`, also what the test or the application set after the start.
    */
   env?: Record<string, string>;
 
