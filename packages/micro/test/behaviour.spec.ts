@@ -86,7 +86,7 @@ describe("micro routing", () => {
   });
 
   it("refuses a wildcard with no name, saying how to write one", () => {
-    expect(() => micro().get("/*", () => "x")).toThrow('as in "/*rest"');
+    expect(() => micro().get("/*", () => "x")).toThrow("/*rest, last, for all others");
   });
 
   it("answers HEAD with the GET route's status and headers and no body", async () => {
@@ -527,9 +527,20 @@ describe("micro requests", () => {
 
   it.each([NaN, -1, 1.5, Infinity, "5mb"])("does not start with a maxBodySize of %p", (limit) => {
     expect(() => micro({ maxBodySize: limit as number })).toThrow(
-      `maxBodySize is ${limit}.\n  Requested by: createApp() or micro()\n` +
+      `createApp() or micro() cannot use this ${typeof limit} as maxBodySize.\n  Requested by: createApp() or micro()\n  Why: it counts bytes.\n` +
         "  Fix: Use a whole number of bytes, or 0 for no limit.\n  Code: EXP4006",
     );
+  });
+
+  it("names the kind of a wrong maxBodySize, not its text", () => {
+    let error: unknown;
+    try {
+      micro({ maxBodySize: "text of a setting" as unknown as number });
+    } catch (thrown) {
+      error = thrown;
+    }
+    expect((error as Error).message).toContain("cannot use this string as maxBodySize.");
+    expect(`${(error as Error).stack} ${JSON.stringify(error)}`).not.toContain("text of a setting");
   });
 
   describe("with a streamed body over the limit", () => {
@@ -664,7 +675,7 @@ describe("micro requests", () => {
               expect(response.status).toBe(500);
               const { detail, errorCode } = await response.json();
               expect(errorCode).toBe("EXP4006");
-              expect(detail).toContain(`maxBodySize is ${limit}.`);
+              expect(detail).toContain(`cannot use this ${typeof limit} as maxBodySize.`);
               expect(detail).toContain("Fix: Use a whole number of bytes, or 0 for no limit.");
             }
           }

@@ -136,7 +136,7 @@ describe("a v5 application in production", () => {
     expect(linesOf()).toMatchObject([
       {
         level: "error",
-        message: "The application did not start: bootstrap() failed",
+        message: "The application did not start: Database.bootstrap() failed",
         error: { message: "refused", cause: { message: "ECONNREFUSED" } },
       },
       { message: "GET / 503" },

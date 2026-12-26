@@ -7,24 +7,24 @@ import { FrameworkError } from "@expressots/core-v5/diagnostics";
 // middleware builds the error for a wrong option itself. These tests keep
 // that error equal to core's FrameworkError in all a tool reads.
 describe("a middleware option error, compared with FrameworkError", () => {
-  it.each([[undefined], ["every site could act as the user."]])(
-    "has the same name, message, code and details (why: %s)",
-    (why) => {
-      const fix = "Name the origins.";
-      const requestedBy = "cors({ origin })";
-      const built = optionError("cors", "origin", true, fix, why);
-      const core = new FrameworkError(
-        "cors() cannot use true as origin.",
-        "EXP4006",
-        { requestedBy, ...(why && { why }), fix },
-      );
+  it.each([
+    ["used as it is, it would not do what it says."],
+    ["every site could act as the user."],
+  ])("has the same name, message, code and details (why: %s)", (why) => {
+    const fix = "Name the origins.";
+    const requestedBy = "cors({ origin })";
+    const built = optionError("cors", "origin", true, fix, why);
+    const core = new FrameworkError(
+      "cors({ origin }) cannot use true.",
+      "EXP4006",
+      { requestedBy, why, fix },
+    );
 
-      expect(built).toBeInstanceOf(Error);
-      expect({ ...built, message: built.message }).toEqual({
-        ...core,
-        message: core.message,
-      });
-      expect(frameworkErrorCodes).toHaveProperty(core.code);
-    },
-  );
+    expect(built).toBeInstanceOf(Error);
+    expect({ ...built, message: built.message }).toEqual({
+      ...core,
+      message: core.message,
+    });
+    expect(frameworkErrorCodes).toHaveProperty(core.code);
+  });
 });

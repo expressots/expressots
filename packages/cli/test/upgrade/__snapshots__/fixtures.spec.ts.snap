@@ -114,6 +114,15 @@ loadEnvSync();",
   "findings": [
     {
       "file": "src/file/file.controller.ts",
+      "fix": "Delete FileController.download: it never answered on v4. If it should answer, put both methods in one controller, this one first, and look at its guards: callers reach it for the first time. Then run upgrade again.",
+      "level": "blocked",
+      "line": 9,
+      "message": "GET /api/files/:order (OrderController.order) takes every request for GET /api/files/export (FileController.download): v4 never reaches FileController.download, and createApp() refuses to start with a route nothing can reach (EXP1009).",
+      "module": "FileModule",
+      "rule": "shadowed-route",
+    },
+    {
+      "file": "src/file/file.controller.ts",
       "fix": "Return the value. For a status, use @Http(n) or throw new AppError(message, status). Then run upgrade again.",
       "level": "blocked",
       "line": 10,
@@ -248,8 +257,12 @@ exports[`several modules prints the same facts as text 1`] = `
 
   blocked  UserModule     waits for FileModule
   blocked  OrderModule    waits for FileModule
-  blocked  FileModule     1 finding
+  blocked  FileModule     2 findings
   ready    WelcomeModule  2 files, 1 route
+
+BLOCKED  src/file/file.controller.ts:9  shadowed-route
+  GET /api/files/:order (OrderController.order) takes every request for GET /api/files/export (FileController.download): v4 never reaches FileController.download, and createApp() refuses to start with a route nothing can reach (EXP1009).
+  Fix: Delete FileController.download: it never answered on v4. If it should answer, put both methods in one controller, this one first, and look at its guards: callers reach it for the first time. Then run upgrade again.
 
 BLOCKED  src/file/file.controller.ts:10  express-response
   FileController.download takes @response(). A v5 handler returns its response.

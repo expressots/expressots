@@ -238,8 +238,6 @@ describe("every trap", () => {
 		// Word for word: the lists change, the imports stay.
 		for (const [first, second, module, file] of [
 			["DraftController", "PageController", "PageModule", "pages"],
-			["TwinController", "ExportController", "TwinModule", "twin"],
-			["TypedController", "LatestController", "TypedModule", "typed"],
 		]) {
 			expect(fixes).toContain(
 				`List ${first} before ${second} in ${module}, and leave the imports as they are`,
@@ -250,16 +248,22 @@ describe("every trap", () => {
 				`[${first}, ${second}]`,
 			);
 		}
-		expect(fixes).toContain(
-			"List ReportModule before TurnoverModule in configContainer()",
-		);
-		edit("app.ts", "        TurnoverModule,\n", "");
-		edit(
-			"app.ts",
-			"        ReportModule,\n",
-			"        ReportModule,\n        TurnoverModule,\n",
-		);
 		expect(fixes).toContain("Delete OpenController.open, which v4 never");
+		// v4 never answered these: an upgrade opens none of them.
+		for (const [controller, name, file] of [
+			["TurnoverController", "turnover", "turnover"],
+			["ExportController", "export", "twin"],
+			["LatestController", "latest", "typed"],
+		]) {
+			expect(fixes).toContain(
+				`Delete ${controller}.${name}: it never answered on v4. If it should answer, put both methods in one controller, this one first, and look at its guards`,
+			);
+			edit(
+				`traps/${file}.ts`,
+				`    @Get("/${name}")\n    ${name}() {\n        return { from: "${name}" };\n    }\n`,
+				"",
+			);
+		}
 		edit(
 			"traps/same.ts",
 			`    @Get("/:id")\n    open() {\n        return { from: "open" };\n    }\n`,
@@ -594,6 +598,50 @@ ${cases.map(([code], n) => `	async get${n}(req: any, res: any, next: any) { ${co
 	);
 });
 
+it("blocks a route v4 never reaches, and opens none", () => {
+	const HEAD = `import { controller, Get, param } from "@expressots/adapter-express";\n`;
+	const users = (body: string): string =>
+		`${HEAD}@controller("/users")\nexport class Users { ${body} }\n`;
+	const ANY = `@Get("/:id") one(@param("id") id: string) { return { id }; }`;
+	const ME = `@Get("/me") me() { return { me: true }; }`;
+	const found = (files: Record<string, string>, imports: string) =>
+		run(
+			project({
+				...files,
+				"src/app.ts": appWith("[CreateModule([Me, Users])]", {
+					before: imports,
+				}),
+			}),
+		).findings.filter(({ rule }) => rule === "shadowed-route");
+	const Me = `${HEAD}@controller("/users")\nexport class Me { ${ME} }\n`;
+	const Empty = Me.replace(ME, "");
+	const last = `import { Me } from "./Me";\nimport { Users } from "./Users";`;
+
+	// Listed first, so v5 alone would answer it.
+	expect(
+		found({ "src/Me.ts": Me, "src/Users.ts": users(ANY) }, last),
+	).toMatchObject([
+		{
+			level: "blocked",
+			file: "src/Me.ts",
+			message:
+				"GET /api/users/:id (Users.one) takes every request for GET /api/users/me (Me.me): v4 never reaches Me.me, and createApp() refuses to start with a route nothing can reach (EXP1009).",
+			fix: "Delete Me.me: it never answered on v4. If it should answer, put both methods in one controller, this one first, and look at its guards: callers reach it for the first time. Then run upgrade again.",
+		},
+	]);
+	const both = (body: string) =>
+		found({ "src/Me.ts": Empty, "src/Users.ts": users(body) }, last);
+	expect(both(`${ANY} ${ME}`)).toMatchObject([
+		{
+			level: "blocked",
+			fix: "Delete Users.me: it never answered on v4. If it should answer, write it first, and look at its guards: callers reach it for the first time. Then run upgrade again.",
+		},
+	]);
+	// Both fixes.
+	expect(both(ANY)).toEqual([]);
+	expect(both(`${ME} ${ANY}`)).toEqual([]);
+});
+
 it("goes by the files v4 loads, whatever way they are imported", () => {
 	const of = (
 		name: string,
@@ -601,7 +649,7 @@ it("goes by the files v4 loads, whatever way they are imported", () => {
 	) => `import { controller, Get, param } from "@expressots/adapter-express";
 ${other}
 @controller("/${name.slice(0, -1).toLowerCase()}")
-export class ${name} { @Get("/${name.endsWith("1") ? ":id" : "x"}") a() { return { a: 1 }; } }
+export class ${name} { @Get("/${name.endsWith("1") ? ":id/a" : "x/:part"}") a() { return { a: 1 }; } }
 `;
 	const NAMES = ["Barrel", "Typed", "Deep", "Lazy"];
 	const files = Object.fromEntries(

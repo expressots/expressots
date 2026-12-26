@@ -70,6 +70,7 @@ export function cookie(
   const refuse = (what: string, fix: string): FrameworkError =>
     new FrameworkError(`cookie() cannot use ${what}.`, "EXP4006", {
       requestedBy: "cookie()",
+      why: "browsers drop or misread it.",
       fix,
     });
   // Not shown: "session=<secret>" given as the name holds a value.

@@ -102,18 +102,13 @@ export function defineController<
   const deps = Object.entries(spec.deps ?? {}) as Array<[string, Token]>;
   const routes: Array<RouteRecord> = Object.entries(
     spec.routes(builders as unknown as RouteBuilders<D>),
-  ).map(([routeName, route]) =>
+  ).map(([routeName, { handler, ...route }]) =>
     Object.freeze({
+      ...route,
       name: routeName,
-      method: route.method,
-      path: route.path,
       options: Object.freeze({ ...route.options }),
-      call(instance: unknown, input: Input) {
-        return (route.handler as (input: Input, deps: unknown) => unknown)(
-          input,
-          instance,
-        );
-      },
+      call: (instance: unknown, input: Input) =>
+        (handler as (input: Input, deps: unknown) => unknown)(input, instance),
     }),
   );
 
@@ -122,8 +117,8 @@ export function defineController<
   const record: ControllerRecord = Object.freeze({
     name,
     prefix,
-    guards: Object.freeze([...(spec.guards ?? [])]),
-    interceptors: Object.freeze([...(spec.interceptors ?? [])]),
+    guards: spec.guards,
+    interceptors: spec.interceptors,
     provider: Object.freeze({
       token: token(name),
       useFactory() {

@@ -497,6 +497,10 @@ it.each([
 	["/v:major/x", "/v1/x", true],
 	["/v:major/x", "/w1/x", false],
 	["/", "/", true],
+	["/:id", "/v:major", true],
+	["/v:major", "/:id", false],
+	["/:a:b", "/:id", false],
+	["/:id", "/*rest", false],
 ])("%s catches %s: %s", (path, other, expected) => {
 	expect(covers(path, other)).toBe(expected);
 });

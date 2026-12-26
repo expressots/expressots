@@ -304,7 +304,7 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
       bootstrap() { note("v5 bootstrap"); }
       shutdown() { note("v5 shutdown"); }
     }
-    const app = createApp([createModule([], [V5Database])]);
+    const app = createApp([createModule([V5Database])]);
     async function main() {
       const v4 = new App();
       ${hooks.before ?? ""}
