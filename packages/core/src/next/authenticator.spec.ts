@@ -1,5 +1,6 @@
-// `createApp(modules, { authenticate })` with a plain function: it answers as
-// a class with the same method does, and a class is never called as one.
+// `createApp(modules, { authenticate })`: what a class may give, what the
+// answers say, and that nothing but a class is taken. A plain function, which
+// 4.6.1 took, stops the start and is never called.
 // Runs in both decorator modes.
 
 import ts from "typescript";
@@ -9,7 +10,6 @@ import {
   createApp,
   defineController,
   createModule,
-  inject,
   provideSingleton,
   requireAuth,
   AppError,
@@ -17,6 +17,7 @@ import {
   type Authenticator,
   type CreateAppOptions,
   type Identity,
+  type ModuleRecord,
   type Principal,
 } from "./index";
 
@@ -43,7 +44,7 @@ class Open {
 const start = (authenticate: unknown, options: CreateAppOptions = {}) =>
   createApp([createModule([Me], { name: "Root" })], {
     ...options,
-    authenticate: authenticate as Authenticate,
+    authenticate: authenticate as new () => Authenticator,
   });
 const ask = (app: ReturnType<typeof start>, key?: string, env?: unknown) =>
   app.handler(
@@ -55,10 +56,20 @@ const ask = (app: ReturnType<typeof start>, key?: string, env?: unknown) =>
 const byKey = (request: Request): Identity<Account> | undefined =>
   request.headers.get("x-key") === "ada" ? ADA : undefined;
 
+/** A class whose authenticate() is this. */
+const by = (authenticate: (request: Request, env: unknown) => unknown) =>
+  class ByKey {
+    authenticate = authenticate;
+  };
+
 /** What `start` throws. */
-const refusal = (authenticate: unknown): { code: string; message: string } => {
+const refusal = (
+  authenticate: unknown,
+  root?: ModuleRecord,
+): { code: string; message: string } => {
   try {
-    start(authenticate);
+    if (root) createApp([root], { authenticate: authenticate as never });
+    else start(authenticate);
   } catch (error) {
     return error as { code: string; message: string };
   }
@@ -84,7 +95,7 @@ const compiled = (
   );
 };
 
-describe("authenticate as a plain function", () => {
+describe("what authenticate() gives", () => {
   beforeEach(() => {
     jest.spyOn(console, "error").mockImplementation(() => undefined);
   });
@@ -92,81 +103,11 @@ describe("authenticate as a plain function", () => {
     jest.restoreAllMocks();
   });
 
-  const holder = {
-    method: byKey,
-    shorthand(request: Request) {
-      return byKey(request);
-    },
-    async later(request: Request) {
-      return byKey(request);
-    },
-  };
-  class Keys {
-    static one(request: Request) {
-      return byKey(request);
-    }
-    readonly key = "ada";
-    readonly field = (request: Request) =>
-      request.headers.get("x-key") === this.key ? ADA : undefined;
-  }
-  const forms: Array<[string, Authenticate]> = [
-    ["an arrow function", (request) => byKey(request)],
-    ["an async arrow function", async (request) => byKey(request)],
-    [
-      "a function declaration",
-      function named(request) {
-        return byKey(request);
-      },
-    ],
-    [
-      "an async function",
-      async function named(request) {
-        return byKey(request);
-      },
-    ],
-    ["a method", holder.shorthand],
-    ["an async method", holder.later],
-    ["a static method", Keys.one],
-    ["an arrow function in a field, with this", new Keys().field],
-    [
-      "a function with a then that is no Promise",
-      (request) =>
-        ({
-          then: (give: (found: unknown) => void) => give(byKey(request)),
-        }) as Promise<undefined>,
-    ],
-    [
-      "an arrow function compiled to ES5",
-      compiled("var Auth = (request) => byKey(request);", ts.ScriptTarget.ES5, {
-        byKey,
-      }) as Authenticate,
-    ],
-  ];
-
-  it.each(forms)("takes %s", async (_name, authenticate) => {
-    const app = start(authenticate);
-    const right = await ask(app, "ada");
-    expect(right.status).toBe(200);
-    expect(await right.json()).toEqual({ name: "Ada", admin: true });
-    for (const key of [undefined, "wrong"]) {
-      const refused = await ask(app, key);
-      expect(refused.status).toBe(401);
-      expect(refused.headers.get("www-authenticate")).toBe("Bearer");
-      expect(refused.headers.get("cache-control")).toBe("no-store");
-      expect(await refused.json()).toMatchObject({ errorCode: "EXP2005" });
-    }
-  });
-
   it.each([undefined, null, true, "ada", 1, Promise.resolve(true)])(
-    "takes %p as no caller, as from a class",
+    "takes %p as no caller",
     async (result) => {
-      class Loose {
-        authenticate(): unknown {
-          return result;
-        }
-      }
-      for (const authenticate of [() => result, Loose])
-        expect((await ask(start(authenticate), "ada")).status).toBe(401);
+      const answer = await ask(start(by(() => result)), "ada");
+      expect(answer.status).toBe(401);
     },
   );
 
@@ -213,45 +154,41 @@ describe("authenticate as a plain function", () => {
         library(new AppError("Suspended", 403)),
       ],
     ])("%s is refused with a 500 that logs EXP4016", async (_, result) => {
-      class ByKey {
-        authenticate(): unknown {
-          return result;
-        }
-      }
-      const byKey = () => result;
-      for (const authenticate of [byKey, ByKey]) {
-        logged.length = 0;
-        const app = start(authenticate, { environment: "production" });
-        const answer = await ask(app, "ada");
-        expect(answer.status).toBe(500);
-        expect(await answer.text()).not.toMatch(/details|byKey|Ada|Suspended/i);
-        const line = JSON.parse(String(logged[0])) as {
-          error: { name: string; message: string };
-        };
-        expect(logged).toHaveLength(1);
-        expect(line.error.name).toBe("FrameworkError");
-        expect(line.error.message).toBe(
-          `${authenticate.name} gave an Error or no details.\n` +
-            "  Why: that is no caller.\n" +
-            "  Fix: Return { details, roles }, or undefined for no caller.\n" +
-            `  Code: ${CODE}`,
-        );
-      }
+      const app = start(
+        by(() => result),
+        { environment: "production" },
+      );
+      const answer = await ask(app, "ada");
+      expect(answer.status).toBe(500);
+      expect(await answer.text()).not.toMatch(/details|byKey|Ada|Suspended/i);
+      const line = JSON.parse(String(logged[0])) as {
+        error: { name: string; message: string };
+      };
+      expect(logged).toHaveLength(1);
+      expect(line.error.name).toBe("FrameworkError");
+      expect(line.error.message).toBe(
+        "ByKey gave an Error or no details.\n" +
+          "  Why: that is no caller.\n" +
+          "  Fix: Return { details, roles }, or undefined for no caller.\n" +
+          `  Code: ${CODE}`,
+      );
     });
 
     it("logs nothing else when such details reject later", async () => {
-      const app = start(() => {
-        const details = Promise.reject(new Error("no such account"));
-        details.catch(() => undefined);
-        return { details };
-      });
+      const app = start(
+        by(() => {
+          const details = Promise.reject(new Error("no such account"));
+          details.catch(() => undefined);
+          return { details };
+        }),
+      );
       expect((await ask(app, "ada")).status).toBe(500);
     });
 
     it("runs no guard after it, also not one that asks for no caller", async () => {
       const seen = jest.fn(() => true);
       const app = createApp([createModule([Me])], {
-        authenticate: (() => ({})) as unknown as Authenticate,
+        authenticate: by(() => ({})) as new () => Authenticator,
         guards: [{ name: "open", check: seen }],
       });
       expect((await ask(app, "ada")).status).toBe(500);
@@ -278,7 +215,7 @@ describe("authenticate as a plain function", () => {
         Promise.resolve({ details: undefined }),
       ]) {
         const app = createApp([createModule([Who])], {
-          authenticate: (() => result) as unknown as Authenticate,
+          authenticate: by(() => result) as new () => Authenticator,
         });
         const answer = await ask(app);
         expect(answer.status).toBe(200);
@@ -291,22 +228,16 @@ describe("authenticate as a plain function", () => {
   it.each([
     [new AppError("Suspended", StatusCode.Forbidden), 403],
     [new Error("the user store is down"), 500],
-  ])("answers %s as it does from a class", async (error, status) => {
-    class Failing {
-      authenticate(): undefined {
-        throw error;
-      }
-    }
+  ])("answers %s, thrown or in a promise", async (error, status) => {
     const answers = await Promise.all(
       [
         () => {
           throw error;
         },
         () => Promise.reject(error),
-        Failing,
       ].map(async (authenticate) => {
         const answer = await ask(
-          start(authenticate, { environment: "production" }),
+          start(by(authenticate), { environment: "production" }),
           "ada",
         );
         const { timestamp: _, ...body } = await answer.json();
@@ -315,16 +246,15 @@ describe("authenticate as a plain function", () => {
     );
     expect(answers[0].status).toBe(status);
     expect(answers[1]).toEqual(answers[0]);
-    expect(answers[2]).toEqual(answers[0]);
   });
 
   it("gets the request and the env, once per request and only on guarded routes", async () => {
     const seen: Array<unknown> = [];
     const app = createApp<{ KEY: string }>([createModule([Me, Open])], {
-      authenticate: (request, env) => {
+      authenticate: by((request, env) => {
         seen.push([new URL(request.url).pathname, env]);
         return ADA;
-      },
+      }) as new () => Authenticator,
     });
     expect(seen).toEqual([]);
     const get = (path: string) =>
@@ -335,64 +265,32 @@ describe("authenticate as a plain function", () => {
     expect(seen).toEqual([["/me", { KEY: "k" }]]);
   });
 
-  it("stays named in describe()", () => {
-    const authenticate: Authenticate = (request) => byKey(request);
-    const byApiKey = authenticate;
-    expect(start(byApiKey).describe().authenticator).toBe("authenticate");
-    expect(start(byKey).describe()).toMatchObject({
-      authenticator: "byKey",
+  it("is named in describe(), as a provider of createApp()", () => {
+    expect(start(by(byKey)).describe()).toMatchObject({
+      authenticator: "ByKey",
+      scheme: "Bearer",
       providers: expect.arrayContaining([
         {
-          token: "byKey",
-          kind: "value",
+          token: "ByKey",
+          kind: "class",
           scope: "application",
           module: "createApp",
         },
       ]),
     });
-    const nameless = (
-      () => (request: Request) =>
-        byKey(request)
-    )();
-    expect(nameless.name).toBe("");
-    expect(start(nameless).describe()).toMatchObject({
-      authenticator: "authenticate",
-      scheme: "Bearer",
-    });
   });
 
   it("is named in the warning about roles that are no array, which count as none", async () => {
     const warn = jest.spyOn(console, "warn").mockImplementation();
-    const nameless = (() => () => ({ details: ADA.details, roles: "admin" }))();
-    const app = start(nameless, { environment: "development" });
+    const given = by(() => ({ details: ADA.details, roles: "admin" }));
+    const app = start(given, { environment: "development" });
     const answer = await ask(app, "ada");
     expect(await answer.json()).toEqual({ name: "Ada", admin: false });
     expect(warn.mock.calls).toEqual([
       [
-        "[expressots] authenticate gave roles that are no array.\n  Fix: return an array.",
+        "[expressots] ByKey gave roles that are no array.\n  Fix: return an array.",
       ],
     ]);
-  });
-
-  it("keeps overrides, and is itself replaced by one", async () => {
-    const nobody = { authenticate: () => undefined };
-    const app = start(byKey, {
-      overrides: [{ provide: byKey as never, useValue: nobody }],
-    });
-    expect((await ask(app, "ada")).status).toBe(401);
-  });
-
-  it("answers 500 when it calls inject(), with the text the JSDoc names", async () => {
-    @provideSingleton()
-    class UserRepository {}
-    const app = start(() => ({ details: inject(UserRepository) }), {
-      environment: "development",
-    });
-    const answer = await ask(app, "ada");
-    expect(answer.status).toBe(500);
-    expect(await answer.text()).toContain(
-      "inject(UserRepository) was called outside the application.",
-    );
   });
 });
 
@@ -414,15 +312,15 @@ describe("a 401 that is thrown", () => {
   it.each([
     [
       "at once",
-      () => {
+      by(() => {
         throw expired();
-      },
+      }),
       "Bearer",
     ],
-    ["in a promise", () => Promise.reject(expired()), "Bearer"],
+    ["in a promise", by(() => Promise.reject(expired())), "Bearer"],
     ["by a class with a scheme", Basic, 'Basic realm="app"'],
   ])(
-    "by authenticate %s has the headers of the others",
+    "by authenticate() %s has the headers of the others",
     async (_, authenticate, scheme) => {
       const answer = await ask(start(authenticate));
       expect(told(answer)).toEqual([
@@ -443,16 +341,19 @@ describe("a 401 that is thrown", () => {
       [401, ["Bearer", "no-store"]],
       [403, [null, null]],
     ] as const) {
-      const app = start(() => ADA, {
-        guards: [
-          {
-            name: "throws",
-            check: () => {
-              throw new AppError("No.", status);
+      const app = start(
+        by(() => ADA),
+        {
+          guards: [
+            {
+              name: "throws",
+              check: () => {
+                throw new AppError("No.", status);
+              },
             },
-          },
-        ],
-      });
+          ],
+        },
+      );
       expect(told(await ask(app)).slice(0, 3)).toEqual([status, ...headers]);
     }
   });
@@ -473,9 +374,8 @@ describe("a 401 that is thrown", () => {
   });
 });
 
-describe("authenticate given a class", () => {
+describe("what authenticate is", () => {
   const ES5 = ts.ScriptTarget.ES5;
-  // Each marks a call without `new`: the function path would make one.
   const METHOD = `class Auth {
     authenticate(request) { return byKey(request); }
   }`;
@@ -500,12 +400,14 @@ describe("authenticate given a class", () => {
   const stops = (given: unknown): void => {
     const { code, message } = refusal(given);
     expect(code).toBe("EXP1007");
-    expect(message).toContain(
-      "GET /me has guards, but createApp() has no authenticate it can use.",
-    );
-    expect(message).toContain(
-      "Fix: Pass authenticate: (request) => ..., or a @provideSingleton() class with authenticate(request).",
-    );
+    const { name } = given as { name: string };
+    expect(message.split("\n")).toEqual([
+      `createApp() has an authenticate that is no class with authenticate(request): ${name || "(anonymous)"}.`,
+      "  Fix: Pass a @provideSingleton() class with authenticate(request).",
+      "  Code: EXP1007",
+    ]);
+    // A route without guards makes no difference.
+    expect(refusal(given, createModule([Open])).message).toBe(message);
   };
 
   it("creates one with and without a decorator, whatever has the method", async () => {
@@ -571,31 +473,13 @@ describe("authenticate given a class", () => {
     expect((await ask(app, "ada")).status).toBe(200);
   });
 
-  it("stops the start, naming the fix, where a constructor could be a function", () => {
+  it("stops the start for a class that nothing tells from a function", () => {
     // An ES5 class whose method is a field, with no decorator.
     stops(compiled(FIELD, ES5, { byKey }));
-    stops(
-      compiled(
-        `class Auth {
-          constructor(key = "ada") { this.authenticate = (request) => byKey(request); }
-        }`,
-        ES5,
-        { byKey },
-      ),
-    );
-    // As Babel writes one.
-    stops(
-      new Function(
-        "byKey",
-        `function check(self, Class) { if (!(self instanceof Class)) throw new TypeError("no new"); }
-         return function Auth(key) { check(this, Auth); this.authenticate = byKey; };`,
-      )(byKey),
-    );
-    // One that returns its methods: called, that object would be a caller.
-    stops(function Auth() {
-      return { authenticate: byKey };
-    });
-    stops(function Auth() {});
+    class Auth {
+      authenticate = byKey;
+    }
+    stops(Auth.bind(undefined));
   });
 
   it("stops the start for a class with no authenticate(), in every form", () => {
@@ -604,40 +488,92 @@ describe("authenticate given a class", () => {
         stops(compiled(source, target, { byKey }));
   });
 
-  it("stops the start for a bound class, a generator and a mock function", () => {
-    class Auth {
-      authenticate = byKey;
-    }
-    stops(Auth.bind(undefined));
-    // Its result is an object, which would pass for a caller.
-    stops(function* (request: Request) {
-      yield byKey(request);
-    });
-    stops(async function* (request: Request) {
-      yield byKey(request);
-    });
-    stops(
-      {
-        async *auth(request: Request) {
-          yield byKey(request);
+  describe("a plain function, which 4.6.1 took", () => {
+    let calls = 0;
+    const called = (request?: Request) => {
+      calls++;
+      return request ? byKey(request) : ADA;
+    };
+    const forms: Array<[string, unknown]> = [
+      ["an arrow function", (request: Request) => called(request)],
+      ["an arrow function without parameters", () => called()],
+      ["an async arrow function", async (request: Request) => called(request)],
+      [
+        "an arrow function with no name",
+        (
+          () => () =>
+            called()
+        )(),
+      ],
+      // The source of this one starts as a class does.
+      [
+        "an arrow function of classy",
+        compiled(
+          "var Auth = classy => called(classy)",
+          ts.ScriptTarget.ES2022,
+          { called },
+        ),
+      ],
+      [
+        "a function",
+        function named(request: Request) {
+          return called(request);
         },
-      }.auth,
-    );
-    stops(jest.fn());
-  });
+      ],
+      [
+        "a function that `new` would take for a class",
+        function named() {
+          called();
+          return { authenticate: byKey };
+        },
+      ],
+      [
+        "an async function",
+        async function named(request: Request) {
+          return called(request);
+        },
+      ],
+      [
+        "a generator",
+        function* named(request: Request) {
+          yield called(request);
+        },
+      ],
+      [
+        "a method",
+        { authenticate: (request: Request) => called(request) }.authenticate,
+      ],
+      [
+        "a shorthand method",
+        {
+          authenticate(request: Request) {
+            return called(request);
+          },
+        }.authenticate,
+      ],
+      ["a bound function", called.bind(undefined)],
+      ["a mock function", jest.fn(called)],
+      [
+        "an arrow function compiled to ES5",
+        compiled("var Auth = (request) => called(request);", ES5, { called }),
+      ],
+    ];
 
-  it("runs nothing it is given to find out", () => {
-    let ran = 0;
-    stops(function () {
-      ran++;
+    it.each(forms)("stops the start and is not called: %s", (_name, given) => {
+      calls = 0;
+      stops(given);
+      expect(calls).toBe(0);
     });
-    start((_request: Request) => {
-      ran++;
+
+    it("is not called where a test replaces it either", async () => {
+      calls = 0;
+      const old = (request: Request) => called(request);
+      const app = start(old, {
+        overrides: [{ provide: old as never, useValue: new (by(() => ADA))() }],
+      });
+      expect((await ask(app)).status).toBe(200);
+      expect(calls).toBe(0);
     });
-    start(function (_request: Request) {
-      ran++;
-    });
-    expect(ran).toBe(0);
   });
 
   it("refuses an instance", () => {

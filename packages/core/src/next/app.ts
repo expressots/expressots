@@ -89,33 +89,11 @@ export interface CreateAppOptions {
   /** Providers that replace the modules' own for the same token: for tests. */
   overrides?: ReadonlyArray<ProviderInput>;
   /**
-   * Says who is calling, on routes with guards: a function, or a provider
-   * class the container creates. A guarded route needs one (EXP1007).
-   *
-   * The function is {@link Authenticator.authenticate}: it gives the caller,
-   * or `undefined` for none, at once or as a promise. Write it as an arrow
-   * function: a `function` that has no parameter or says `this` may be a
-   * class compiled to ES5, and stops the start (EXP1007).
-   *
-   * Write a class that implements {@link Authenticator} for either of these:
-   *
-   * - A provider. `inject()` in the function throws during the request, which
-   *   answers 500: "inject(UserRepository) was called outside the
-   *   application." (EXP1005).
-   * - Another scheme than `Bearer` in a 401's `WWW-Authenticate`: the class
-   *   has `scheme`.
-   *
-   * @example
-   * ```typescript
-   * export const app = createApp([UserModule], {
-   *   authenticate: (request) => {
-   *     const user = USERS.get(request.headers.get("x-api-key") ?? "");
-   *     return user && { details: user, roles: user.roles };
-   *   },
-   * });
-   * ```
+   * Says who is calling, on routes with guards: a provider class the
+   * container creates. A guarded route needs one, and anything else given
+   * here, such as a plain function, stops the start (EXP1007).
    */
-  authenticate?: Class<Authenticator> | Authenticator["authenticate"];
+  authenticate?: Class<Authenticator>;
   /**
    * Guards for every route but those marked `public: true`. With
    * `[requireAuth()]`, every route needs a caller unless it says otherwise.
@@ -170,7 +148,7 @@ export interface AppDescription {
   }>;
   edges: Array<{ from: string; to: string }>;
   middleware: Array<string>;
-  /** The class or function named in `authenticate`, if any. A function with no name is `authenticate`. */
+  /** The class named in `authenticate`, if any. */
   authenticator?: string;
   /** What a 401 says in `WWW-Authenticate`: the authenticator's `scheme`. */
   scheme: string;
@@ -478,17 +456,6 @@ export function createApp<Env = unknown>(
   // Guards, interceptors and the authenticator given as classes are
   // provided by createApp itself: no module has to list them.
   // They are made once, at start, so they cannot be made per request.
-  //
-  // `authenticate` may be a plain function. It becomes what a class gives,
-  // here and once: from now on it is an authenticator like any other. Nothing
-  // given is run to tell the two apart. A class is known by its decorator, by
-  // the method on its prototype, or by its source. What is left is a function,
-  // but for two kinds, which get no authenticator, so that a guarded route
-  // stops the start (EXP1007):
-  // - a `function` with no parameter or with `this`: it may be a constructor
-  //   compiled to ES5, or a bound one, whose source is `function () {...}`;
-  // - a generator: its result, an object, would pass for a caller.
-  const authenticate = options.authenticate as Class<Authenticator> | undefined;
   const provideClasses = (
     from: Pick<CreateAppOptions, "authenticate" | "guards" | "interceptors">,
     owner: string,
@@ -516,13 +483,14 @@ export function createApp<Env = unknown>(
           token: cls,
           useClass: cls,
           scope,
-          ...(cls === authenticate &&
+          // 4.6.1 took a plain function here. `new` would call it, or fail
+          // with no code: what no decorator, method or source shows to be a
+          // class is not created, and stops the start below (EXP1007).
+          ...(cls === from.authenticate &&
             !provideScopes.has(cls) &&
             !cls.prototype?.authenticate &&
-            !/^class/.test(cls as unknown as string) && {
-              useValue: !/^[a-z ]*\*|^function([^(]*\(\)|.*\bthis)/s.test(
-                cls as unknown as string,
-              ) && { authenticate },
+            !/^class[\s{]/.test(cls as unknown as string) && {
+              useValue: undefined,
             }),
         },
         owner,
@@ -621,9 +589,16 @@ export function createApp<Env = unknown>(
     typeof input === "function"
       ? container.get(input as Token<T>)
       : (input as T);
+  const { authenticate } = options;
   const authenticator = authenticate && container.get(authenticate);
-  const authenticatorName =
-    authenticate && (authenticate.name || "authenticate");
+  const authenticatorName = authenticate && nameOf(authenticate);
+  const fix = "Pass a @provideSingleton() class with authenticate(request).";
+  if (authenticate && !authenticator?.authenticate)
+    throw new FrameworkError(
+      `createApp() has an authenticate that is no class with authenticate(request): ${authenticatorName}.`,
+      "EXP1007",
+      { fix },
+    );
   const scheme = authenticator?.scheme ?? "Bearer";
 
   // Every route, with its whole path as a caller writes it, and the guards
@@ -682,14 +657,11 @@ export function createApp<Env = unknown>(
     answering.set(key, handler);
 
     // A guarded route needs to know who is calling (EXP1007).
-    if (!authenticator?.authenticate && guards.length > 0)
+    if (!authenticator && guards.length > 0)
       throw new FrameworkError(
-        `${route.method} ${path} has guards, but createApp() has no authenticate it can use.`,
+        `${route.method} ${path} has guards, but createApp() was given no authenticate.`,
         "EXP1007",
-        {
-          requestedBy: handler,
-          fix: "Pass authenticate: (request) => ..., or a @provideSingleton() class with authenticate(request).",
-        },
+        { requestedBy: handler, fix },
       );
   }
 

@@ -485,10 +485,12 @@ describe.each<[string, typeof own]>([
     },
   };
   const caller = { details: { name: "Ada" } };
-  const authenticate = (request: Request) =>
-    request.url.includes("/authenticate")
-      ? as(outcomeOf(request), caller, undefined)
-      : caller;
+  class ByUrl {
+    authenticate = (request: Request) =>
+      request.url.includes("/authenticate")
+        ? as(outcomeOf(request), caller, undefined)
+        : caller;
+  }
   const guard: Guard = {
     name: "asked",
     check: ({ request }) => as(outcomeOf(request), true, "yes"),
@@ -568,7 +570,7 @@ describe.each<[string, typeof own]>([
       listeners === "with listeners"
         ? [createModule([routes]), createModule([listener], { name: "Events" })]
         : createModule([routes]),
-      { authenticate, environment: "production" },
+      { authenticate: ByUrl, environment: "production" },
     );
     let ask = overHandler(app);
     let server: Server | undefined;
@@ -634,7 +636,7 @@ describe.each<[string, typeof own]>([
   it("is kept by waitUntil()", async () => {
     const logged = jest.spyOn(console, "error").mockImplementation(() => {});
     const app = createApp(createModule([routes]), {
-      authenticate,
+      authenticate: ByUrl,
       middleware: [
         (request, ctx) => {
           ctx.waitUntil(as(outcomeOf(request), 1, 1));
@@ -700,10 +702,12 @@ describe.each<[string, Changed]>([
       : change(value, refusal as never);
 
   const caller = { details: { name: "Ada" } };
-  const authenticate = (request: Request) =>
-    request.url.includes("/authenticate")
-      ? as(outcomeOf(request), caller, undefined)
-      : caller;
+  class ByUrl {
+    authenticate = (request: Request) =>
+      request.url.includes("/authenticate")
+        ? as(outcomeOf(request), caller, undefined)
+        : caller;
+  }
   const guard: Guard = {
     name: "boolean",
     check: ({ request }) => as(outcomeOf(request), true, false),
@@ -812,7 +816,7 @@ describe.each<[string, Changed]>([
       listeners === "with listeners"
         ? [createModule([routes]), createModule([listener], { name: "Events" })]
         : createModule([routes]),
-      { authenticate, environment: "production" },
+      { authenticate: ByUrl, environment: "production" },
     );
     let ask = overHandler(app);
     let server: Server | undefined;

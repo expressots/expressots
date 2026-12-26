@@ -98,22 +98,28 @@ export const ENV = token<typeof env>("ENV");
 
 ## Who Is Calling (v5 preview)
 
-`authenticate` says who is calling, on routes with guards. It is a function that gives the caller, or `undefined` for none, at once or as a promise:
+`authenticate` says who is calling, on routes with guards. It is a class whose `authenticate(request, env)` gives the caller, or `undefined` for none, at once or as a promise:
 
 ```typescript
+@provideSingleton()
+export class KeyAuth implements Authenticator<User> {
+  private readonly users = inject(UserRepository);
+
+  authenticate(request: Request): Identity<User> | undefined {
+    const user = this.users.byKey(request.headers.get("x-api-key") ?? "");
+    return user && { details: user, roles: user.roles };
+  }
+}
+
 export const app = createApp([UserModule], {
   guards: [requireAuth()], // every route, unless it is marked `public: true`
-  authenticate: (request, env) => {
-    const user = USERS.get(request.headers.get("x-api-key") ?? "");
-    return user && { details: user, roles: user.roles };
-  },
+  authenticate: KeyAuth,
 });
 ```
 
-- **No caller is a 401** that names the scheme `Bearer`.
+- **No caller is a 401** that names the scheme `Bearer`. For another one, the class has `readonly scheme = "ApiKey"`.
 - **An object without `details` is a 500** (`EXP4016`): return `{ details, roles }`, not the user itself. So are `details` that are a promise: `await` them. So is an error you return: throw it. A thrown `AppError` with status 401 gets the same `WWW-Authenticate` and `Cache-Control: no-store` as a guard's 401.
-- **Write a class instead** to `inject()` a provider or to name another scheme: `@provideSingleton() class KeyAuth implements Authenticator`, with the same `authenticate(request, env)` and, if needed, `readonly scheme = "ApiKey"`; then `authenticate: KeyAuth`. `inject()` in the function is a 500 at the first guarded request (`EXP1005`).
-- **Write an arrow function.** A `function` that has no parameter or says `this` may be a class compiled to ES5, so it stops the start (`EXP1007`) if a route has guards.
+- **A plain function stops the start** (`EXP1007`), as does a class without that method. Release 4.6.1 alone took a function: move its body into the class.
 
 ## The Application as Data (v5 preview)
 

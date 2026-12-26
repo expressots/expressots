@@ -67,7 +67,7 @@ export const NoticeModule = createModule([NoticeController]);
 - Upload: `@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, checked by `body: z.object({ avatar: z.file() })`. Without it a body over 1 MiB is a 413.
 - Set a cookie: `return Response.json(data, { headers: { "set-cookie": cookie("theme", "dark", { maxAge: 86400 }) } })`, `cookie` from `@expressots/core/next`, seconds; two: `headers: [["set-cookie", a], ["set-cookie", b]]`; remove: `cookie("theme", "", { maxAge: 0 })`. Not signed: for a session, send only a random id and keep the rest on the server.
 - **Every route needs a caller** (`guards: [requireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
-- Who is calling: `authenticate` in `src/app.ts` takes a class, or an arrow function `(request, env) => ({ details, roles })` when it needs no `inject()`; `undefined` is a 401.
+- Who is calling: `authenticate` in `src/app.ts` takes a `@provideSingleton()` class whose `authenticate(request, env)` returns `{ details, roles }`; `undefined` is a 401.
 - To read `principal`, the route names a guard, as above; for any caller, `requireAuth<Account>()`. Without one it does not compile.
 - CORS and security headers: `createApp(..., { middleware: [cors({ origin: "https://app.example.com" }), secureHeaders()] })`, both from `@expressots/micro/middleware`. Not on a route: a preflight matches none. Options have the names of the `cors` package and helmet; `origin` is required, HSTS and CSP are off until given a value.
 - Access log: `requestLog()`, same import, first in `middleware`. In production it, errors and the start are one line of JSON each; there is no logger to inject.
@@ -104,7 +104,7 @@ export const NoticeModule = createModule([NoticeController]);
 | EXP1004 | Dependency cycle                                                       | Move what both need into a third class                                                      |
 | EXP1005 | `inject()` outside a field or constructor                              | Call it in a field of a provider or controller                                              |
 | EXP1006 | A token provided twice                                                 | Keep one                                                                                    |
-| EXP1007 | A guarded route, and no `authenticate` that `createApp()` can use      | `createApp(..., { authenticate })`                                                          |
+| EXP1007 | A guarded route, and no class in `authenticate`; a function is none    | `createApp(..., { authenticate: YourAuthenticator })`                                       |
 | EXP1008 | An `@onEvent` handler made per request                                 | Remove `@provide()` from it                                                                 |
 | EXP1009 | Two routes answer the same request                                     | Change one path, or merge the two handlers                                                  |
 | EXP1010 | A controller field requests could change                               | Use a local variable or a singleton provider; `Object.freeze()` a constant                  |

@@ -254,8 +254,10 @@ describe("@expressots/core/next guards and events on workerd", () => {
 
   it("answers a 401 that authenticate throws with the same headers", async () => {
     const app = createApp(createModule([Orders, Shipping]), {
-      authenticate: () => {
-        throw new AppError("The session has expired.", 401);
+      authenticate: class {
+        authenticate(): undefined {
+          throw new AppError("The session has expired.", 401);
+        }
       },
     });
     const answer = await app.handler(new Request("https://worker.test/orders", { method: "POST" }));
@@ -266,7 +268,9 @@ describe("@expressots/core/next guards and events on workerd", () => {
 
   it("takes no details that are a promise for a caller", async () => {
     const app = createApp(createModule([Orders, Shipping]), {
-      authenticate: () => ({ details: Promise.resolve({ name: "ada" }) }),
+      authenticate: class {
+        authenticate = () => ({ details: Promise.resolve({ name: "ada" }) });
+      },
     });
     const answer = await app.handler(new Request("https://worker.test/orders", { method: "POST" }));
     expect(answer.status).toBe(500);

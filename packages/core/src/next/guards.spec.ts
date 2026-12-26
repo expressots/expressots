@@ -108,6 +108,11 @@ const appOf = (extra: Parameters<typeof createApp>[1] = {}) =>
     ...extra,
   });
 
+/** Finds no caller. */
+class Nobody {
+  authenticate(): undefined {}
+}
+
 describe("v5 guards and the principal", () => {
   beforeEach(() => {
     authentications = 0;
@@ -321,7 +326,7 @@ describe("v5 guards and the principal", () => {
         }
       }
       const guarded = createApp(createModule([Notes]), {
-        authenticate: () => undefined,
+        authenticate: Nobody,
         guards: [requireAuth()],
       });
       expect((await call(guarded, "/list")).status).toBe(401);
@@ -331,7 +336,7 @@ describe("v5 guards and the principal", () => {
       });
 
       const warn = jest.spyOn(console, "warn").mockImplementation();
-      createApp(createModule([Notes]), { authenticate: () => undefined });
+      createApp(createModule([Notes]), { authenticate: Nobody });
       expect(warn.mock.calls.join()).toContain("no guard protects them");
       warn.mockRestore();
     },
@@ -349,7 +354,9 @@ describe("v5 guards and the principal", () => {
       }
     }
     const app = createApp(createModule([Notes]), {
-      authenticate: () => ({ details: { id: 1 } }),
+      authenticate: class {
+        authenticate = () => ({ details: { id: 1 } });
+      },
     });
     expect((await call(app, "/list")).status).toBe(403);
     expect(app.describe().routes[0].guards).toEqual([name]);
@@ -472,7 +479,7 @@ describe("v5 guards and the principal", () => {
     expect(error).toBeInstanceOf(FrameworkError);
     expect((error as FrameworkError).code).toBe("EXP1007");
     expect((error as Error).message.split("\n")[0]).toBe(
-      "GET /users/me has guards, but createApp() has no authenticate it can use.",
+      "GET /users/me has guards, but createApp() was given no authenticate.",
     );
   });
 

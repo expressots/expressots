@@ -533,11 +533,16 @@ describe("the providers of a v5 test application", () => {
     await other.request.get("/api/users/0").expectStatus(404).execute();
   });
 
-  it("asks a plain authenticate function, or the mock given for it", async () => {
-    const byKey = (request: Request): Identity | undefined =>
-      request.headers.get("x-key") === "good" ? { details: {} } : undefined;
+  it("asks the authenticate class, or the mock given for it", async () => {
+    class ByKey {
+      authenticate(request: Request): Identity | undefined {
+        return request.headers.get("x-key") === "good"
+          ? { details: {} }
+          : undefined;
+      }
+    }
     const keyed = createApp([createModule([UserController, SentHandler])], {
-      authenticate: byKey,
+      authenticate: ByKey,
       overrides: [{ provide: GREETING, useValue: "overridden" }],
     });
     const test = await createTestApp(keyed);
@@ -554,7 +559,7 @@ describe("the providers of a v5 test application", () => {
     const mocked = await createTestApp(keyed, {
       mockProviders: [
         {
-          provide: byKey as never,
+          provide: ByKey,
           useValue: { authenticate: () => ({ details: {} }) },
         },
       ],
