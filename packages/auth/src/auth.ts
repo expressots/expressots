@@ -105,6 +105,14 @@ const RESERVED = [
   "state",
 ];
 
+/** Where an option is a promise or has one directly in it, e.g. `"params.prompt"`. */
+const promiseIn = (name: string, value: unknown): string | undefined =>
+  isPromise(value)
+    ? name
+    : Object.entries(value ?? {})
+        .filter(([, entry]) => isPromise(entry))
+        .map(([key]) => `${name}.${key}`)[0];
+
 /** Stop on what is wrong in the code itself; `bootstrap()` checks what comes from the environment. */
 function checkOptions({ providers, sessionMaxAge }: AuthOptions<unknown>): void {
   const stop = (summary: string, fix: string): never => {
@@ -113,7 +121,7 @@ function checkOptions({ providers, sessionMaxAge }: AuthOptions<unknown>): void 
   if (providers.length === 0)
     stop("createAuth() has no providers.", "List one, e.g. providers: [google({ ... })].");
   const seen = new Set<string>();
-  for (const { id, params, issuer, endpoints, user } of providers) {
+  for (const { id, scopes, params, issuer, endpoints, user } of providers) {
     if (!/^[a-z][a-z0-9-]*$/.test(id) || id === "logout")
       stop(
         `"${id}" cannot be a provider's id.`,
@@ -125,24 +133,30 @@ function checkOptions({ providers, sessionMaxAge }: AuthOptions<unknown>): void 
         "Give each its own id: accounts are told apart by it.",
       );
     seen.add(id);
-    const pending = isPromise(params)
-      ? "params"
-      : Object.keys(params ?? {})
-          .filter((name) => isPromise(params![name]))
-          .map((name) => `params.${name}`)[0];
+    const pending = promiseIn("scopes", scopes) ?? promiseIn("params", params);
     if (pending)
       stop(`${id}'s ${pending} is a promise.`, `\`await\` it before you call createAuth().`);
+    // A string would be split into letters.
+    if (!Array.isArray(scopes) || !scopes.every((scope) => typeof scope === "string"))
+      stop(
+        `${id}'s scopes are not a list of strings.`,
+        'Write them as a list, e.g. scopes: ["openid", "email"].',
+      );
     const reserved = RESERVED.filter((name) => Object.hasOwn(params ?? {}, name));
     if (reserved.length > 0)
       stop(
         `${id}'s params set ${reserved.join(", ")}, which the sign-in sets itself.`,
         "Remove them from params. For scopes, use the scopes option.",
       );
-    if (issuer === undefined ? !endpoints || !user : endpoints && !endpoints.keys)
+    if (
+      issuer === undefined ? !endpoints || typeof user !== "function" : endpoints && !endpoints.keys
+    )
       stop(
         `${id} does not say how to find out who signed in.`,
         "Give it an issuer (with endpoints, endpoints.keys too), or endpoints and user().",
       );
+    if (![undefined, "basic", "post"].includes(endpoints?.secretIn))
+      stop(`${id}'s endpoints.secretIn is unknown.`, 'Use "basic" or "post".');
   }
   if (sessionMaxAge !== undefined && !(Number.isInteger(sessionMaxAge) && sessionMaxAge > 0))
     stop("sessionMaxAge is not a number of seconds.", "Use a whole number, e.g. 3600.");

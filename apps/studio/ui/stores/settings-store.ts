@@ -10,27 +10,27 @@
  * 10 lines. Versioning is supported so we can migrate shapes later.
  */
 
-import { create } from 'zustand';
-import type { ViewMode, LogLevel } from '../types';
+import { create } from "zustand";
+import type { ViewMode, LogLevel } from "../types";
+import {
+  agentUrlFor,
+  DEFAULT_AGENT_PORT,
+  servedAgentPort,
+} from "../lib/agent-url";
 
-const STORAGE_KEY = 'expressots.studio.settings.v1';
+const STORAGE_KEY = "expressots.studio.settings.v1";
 
 /** Supported editor URL schemes for "Open in editor" buttons. */
 export type EditorScheme =
-  | 'vscode'
-  | 'cursor'
-  | 'webstorm'
-  | 'idea'
-  | 'sublime'
-  | 'custom';
+  "vscode" | "cursor" | "webstorm" | "idea" | "sublime" | "custom";
 
 export const EDITOR_SCHEME_LABELS: Record<EditorScheme, string> = {
-  vscode: 'Visual Studio Code',
-  cursor: 'Cursor',
-  webstorm: 'WebStorm',
-  idea: 'IntelliJ IDEA',
-  sublime: 'Sublime Text',
-  custom: 'Custom…',
+  vscode: "Visual Studio Code",
+  cursor: "Cursor",
+  webstorm: "WebStorm",
+  idea: "IntelliJ IDEA",
+  sublime: "Sublime Text",
+  custom: "Custom…",
 };
 
 export interface SettingsState {
@@ -54,21 +54,24 @@ export interface SettingsState {
   defaultLogLevels: LogLevel[];
 
   // — Actions —
-  update: (patch: Partial<Omit<SettingsState, 'update' | 'reset'>>) => void;
+  update: (patch: Partial<Omit<SettingsState, "update" | "reset">>) => void;
   reset: () => void;
 }
 
-const DEFAULTS: Omit<SettingsState, 'update' | 'reset'> = {
-  agentUrl: 'ws://localhost:3334',
-  editorScheme: 'cursor',
-  customEditorPrefix: 'vscode://file',
+/** Stored with the settings, to tell later whether the port has changed. */
+const AGENT_PORT = servedAgentPort();
+
+const DEFAULTS: Omit<SettingsState, "update" | "reset"> = {
+  agentUrl: `ws://localhost:${AGENT_PORT}`,
+  editorScheme: "cursor",
+  customEditorPrefix: "vscode://file",
   recordOnLaunch: true,
   maxExchanges: 100,
   maxLogBuffer: 1000,
-  defaultView: 'status',
+  defaultView: "status",
   defaultSidebarOpen: true,
   defaultAutoScroll: true,
-  defaultLogLevels: ['log', 'info', 'warn', 'error', 'debug'],
+  defaultLogLevels: ["log", "info", "warn", "error", "debug"],
 };
 
 /**
@@ -83,27 +86,32 @@ const MIGRATION_KEYS = {
    * users who explicitly chose `'requests'` *after* the migration are
    * left alone (the marker prevents a re-bump).
    */
-  defaultViewStatus: 'expressots.studio.settings.migrated.defaultViewStatus',
+  defaultViewStatus: "expressots.studio.settings.migrated.defaultViewStatus",
 } as const;
 
-function loadSettings(): Omit<SettingsState, 'update' | 'reset'> {
-  if (typeof window === 'undefined' || !window.localStorage) return DEFAULTS;
+function loadSettings(): Omit<SettingsState, "update" | "reset"> {
+  if (typeof window === "undefined" || !window.localStorage) return DEFAULTS;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
-    const parsed = JSON.parse(raw) as Partial<typeof DEFAULTS>;
+    // Settings stored by an earlier version do not say the port: it was 3334.
+    const { servedAgentPort: storedWithPort = DEFAULT_AGENT_PORT, ...parsed } =
+      JSON.parse(raw) as Partial<typeof DEFAULTS> & {
+        servedAgentPort?: number;
+      };
     // Defensive merge — discard unknown keys, fall back to defaults for
     // missing ones. Treat anything non-string/number/array as missing.
     const merged = { ...DEFAULTS, ...parsed };
+    merged.agentUrl = agentUrlFor(merged.agentUrl, storedWithPort, AGENT_PORT);
 
     // One-shot: bump the legacy `'requests'` launch default once.
     const alreadyMigrated =
-      window.localStorage.getItem(MIGRATION_KEYS.defaultViewStatus) === '1';
+      window.localStorage.getItem(MIGRATION_KEYS.defaultViewStatus) === "1";
     if (!alreadyMigrated) {
-      if (merged.defaultView === 'requests') {
-        merged.defaultView = 'status';
+      if (merged.defaultView === "requests") {
+        merged.defaultView = "status";
       }
-      window.localStorage.setItem(MIGRATION_KEYS.defaultViewStatus, '1');
+      window.localStorage.setItem(MIGRATION_KEYS.defaultViewStatus, "1");
     }
 
     return merged;
@@ -112,10 +120,13 @@ function loadSettings(): Omit<SettingsState, 'update' | 'reset'> {
   }
 }
 
-function persistSettings(state: Omit<SettingsState, 'update' | 'reset'>): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+function persistSettings(state: Omit<SettingsState, "update" | "reset">): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...state, servedAgentPort: AGENT_PORT }),
+    );
   } catch {
     // localStorage may be full or disabled — silently degrade.
   }

@@ -15,6 +15,8 @@ const here = (path: string): string => fileURLToPath(new URL(path, import.meta.u
 //   workerd can import;
 // - packages/auth/test/flow.spec.ts, the sign-in flow of @expressots/auth,
 //   the file Jest runs on Node, against that built package;
+// - test/sign-in.spec.ts, sign-ins of @expressots/auth at the same time, each a
+//   request of its own to workerd, which Jest on Node cannot make;
 // - test/testing.spec.ts, createTestApp() with a v5 application. The testing
 //   entry imports Node modules, which this pool provides to every test.
 export default defineConfig({

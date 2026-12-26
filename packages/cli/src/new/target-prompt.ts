@@ -3,7 +3,7 @@
  * wizard.
  *
  * These live in their own module rather than in `new/cli.ts` because that
- * module pulls in the whole scaffold pipeline (yargs, degit, inquirer) as a
+ * module pulls in the whole scaffold pipeline (yargs, inquirer) as a
  * side effect of importing `./form`. Keeping the rules import-free lets both
  * `form.ts` and the tests use them without booting the CLI.
  */

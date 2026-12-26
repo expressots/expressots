@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { scanErrorAfter } from "../lib/scan-error";
+import { scanErrorAfter } from "../lib/agent-error";
 import type { WSMessage } from "../types";
 import { Header } from "./Header";
 

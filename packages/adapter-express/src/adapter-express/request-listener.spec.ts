@@ -484,6 +484,7 @@ describe("starting and stopping", () => {
 
 describe("setStudio()", () => {
   // The agent starts before configureServices(): what the comment says.
+  // Ports below 32768: Linux gives higher ones to listen(0), so another test could hold them.
   const studioPort = (hook: string): string | undefined => {
     const run = runApplication({
       files: {
@@ -492,20 +493,20 @@ describe("setStudio()", () => {
           import { CreateModule } from "@expressots/core";
           class App extends AppExpress {
             private readonly modules = this.configContainer([CreateModule([])]);
-            ${hook}() { this.setStudio({ port: 45871 }); }
+            ${hook}() { this.setStudio({ port: 25871 }); }
           }
           new App().listen(0).then(() => process.exit(0));`,
           ts.ModuleKind.CommonJS,
         ),
       },
       command: ["main.cjs"],
-      env: { NODE_ENV: "development", NO_COLOR: "1", EXPRESSOTS_STUDIO_PORT: "45872" },
+      env: { NODE_ENV: "development", NO_COLOR: "1", EXPRESSOTS_STUDIO_PORT: "25872" },
     });
     return /Studio Agent listening on ws:\/\/[^:]+:(\d+)/.exec(run.stdout)?.[1];
   };
 
   it("takes effect in globalConfiguration(), and not in configureServices()", () => {
-    expect(studioPort("globalConfiguration")).toBe("45871");
-    expect(studioPort("configureServices")).toBe("45872");
+    expect(studioPort("globalConfiguration")).toBe("25871");
+    expect(studioPort("configureServices")).toBe("25872");
   }, 90_000);
 });

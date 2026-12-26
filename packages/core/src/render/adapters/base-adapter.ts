@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Logger } from "../../provider/logger/logger.provider.js";
+import { appRequire, isInstalled } from "../../utils/node-require.js";
 import type { EngineAdapter } from "../render-interface.js";
 import type { Application } from "express";
 
@@ -50,27 +51,25 @@ export abstract class BaseEngineAdapter implements EngineAdapter {
    */
   protected resolvePackage(packageName: string, ...options: Array<any>): any {
     try {
-      const hasPackage = require.resolve(packageName, {
-        paths: [process.cwd()],
-      });
+      const packageResolved = appRequire()(packageName);
 
-      if (hasPackage) {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const packageResolved = require(hasPackage);
-
-        if (typeof packageResolved === "function") {
-          return packageResolved(...options);
-        }
-
-        if (
-          packageResolved.default &&
-          typeof packageResolved.default === "function"
-        ) {
-          return packageResolved.default(...options);
-        }
-        return packageResolved;
+      if (typeof packageResolved === "function") {
+        return packageResolved(...options);
       }
+
+      if (
+        packageResolved.default &&
+        typeof packageResolved.default === "function"
+      ) {
+        return packageResolved.default(...options);
+      }
+      return packageResolved;
     } catch (error) {
+      if (isInstalled(packageName)) {
+        const message = `Template engine package '${packageName}' is installed, but could not be loaded: ${error}`;
+        this.logger.warn(message, "render-engine");
+        throw new Error(message);
+      }
       this.logger.warn(
         `Package [${packageName}] not installed. Install it with: npm install ${packageName}`,
         "render-engine",
@@ -89,12 +88,7 @@ export abstract class BaseEngineAdapter implements EngineAdapter {
    * @returns Whether the package is installed
    */
   protected isPackageInstalled(packageName: string): boolean {
-    try {
-      require.resolve(packageName, { paths: [process.cwd()] });
-      return true;
-    } catch {
-      return false;
-    }
+    return isInstalled(packageName);
   }
 
   /**

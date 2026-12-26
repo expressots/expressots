@@ -19,7 +19,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-// Exchanges are recorded with `node:sqlite` (Node >= 22.5).
+// Exchanges are recorded with `node:sqlite` (Node >= 22.13).
 const hasSqlite = await import("node:sqlite").then(
   () => true,
   () => false,
@@ -258,15 +258,16 @@ const agentFile = await within(300_000, compileAgent(compilation))
   });
 
 async function startApplication(
-  mode?: "failing",
+  mode?: "failing" | "paused",
   progress = new Progress(),
+  nodeFlags: Array<string> = [],
 ): Promise<Application> {
   progress.step("starting the application");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "studio-messages-"));
   const fixture = fileURLToPath(
     new URL("./client-messages.fixture.mjs", import.meta.url),
   );
-  const args = [fixture, agentFile, ...(mode ? [mode] : [])];
+  const args = [...nodeFlags, fixture, agentFile, ...(mode ? [mode] : [])];
   const child = spawn(process.execPath, args, {
     cwd: directory,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -527,44 +528,125 @@ describe("the messages of a Studio client", () => {
     30_000,
   );
 
-  it("turns recording on and off for `true` and `false` only", async () => {
-    const { client } = await startApplication();
-    const state = async (): Promise<unknown> => {
-      // A new client is told the state first; after that only its changes.
-      const [answer] = await client.ask("runtime", "get_runtime");
-      return (answer.data as { recordingEnabled: unknown }).recordingEnabled;
-    };
-    const unreadable = {
-      type: "error",
-      data: {
-        event: "set_recording",
-        success: false,
-        error: '"enabled" has to be true or false.',
-      },
-    };
+  // A new client is told the state first; after that only its changes.
+  const isRecording = async (client: Client): Promise<unknown> => {
+    const [answer] = await client.ask("runtime", "get_runtime");
+    return (answer.data as { recordingEnabled: unknown }).recordingEnabled;
+  };
+
+  // On a Node with `node:sqlite`, this flag takes it away.
+  it("refuses to record without node:sqlite, and says what helps", async () => {
+    const { client, port, output } = await startApplication(
+      undefined,
+      undefined,
+      hasSqlite ? ["--no-experimental-sqlite"] : [],
+    );
+    const other = await Client.connect(port);
+    await other.ping();
+    expect(output()).toMatch(/recording is off\..*Node\.js 24 or later/);
 
     for (const enabled of [true, false, true]) {
       const answers = await client.ask("recording_state", "set_recording", {
         enabled,
       });
-      expect(answers[0]).toMatchObject({
-        type: "recording_state",
-        data: { enabled },
-      });
-      const wrong = [
-        [],
-        [null],
-        [{}],
-        ...[0, 1, "", "false", null, []].map((value) => [{ enabled: value }]),
-      ];
-      for (const payload of wrong) {
-        expect(
-          await client.ask("recording_state", "set_recording", ...payload),
-        ).toEqual([expect.objectContaining(unreadable)]);
-      }
-      expect(await state()).toBe(enabled);
+      expect(answers).toEqual([
+        enabled
+          ? expect.objectContaining({
+              type: "error",
+              data: {
+                event: "set_recording",
+                success: false,
+                error: expect.stringMatching(
+                  /\(v\d+\..*start the application with Node\.js 24 or later, or with 22\.13/,
+                ),
+              },
+            })
+          : expect.objectContaining({ data: { enabled: false } }),
+      ]);
+      expect(await isRecording(client)).toBe(false);
+    }
+    // Nobody was told that it is on.
+    await other.ping();
+    for (const { type, data } of other.messages) {
+      if (type === "recording_state") expect(data).toEqual({ enabled: false });
     }
   }, 30_000);
+
+  it.runIf(hasSqlite)(
+    "opens the database when recording starts later, and says when it cannot",
+    async () => {
+      const { client, directory, output } = await startApplication("paused");
+      const database = path.join(directory, "studio.db");
+      expect(fs.existsSync(database)).toBe(false);
+
+      fs.mkdirSync(database);
+      const [refused] = await client.ask("recording_state", "set_recording", {
+        enabled: true,
+      });
+      expect(refused).toMatchObject({
+        type: "error",
+        data: { error: expect.stringContaining("could not open") },
+      });
+      expect(output()).toContain("cannot open the database");
+      expect(await isRecording(client)).toBe(false);
+
+      fs.rmdirSync(database);
+      // Each before the answer to the one before it: the last one counts.
+      await client.sendEach("set_recording", [
+        [{ enabled: true }],
+        [{ enabled: false }],
+      ]);
+      await client.ping();
+      expect(await isRecording(client)).toBe(false);
+
+      await client.sendEach("set_recording", [
+        [{ enabled: true }],
+        [{ enabled: true }],
+      ]);
+      await client.ping();
+      expect(await isRecording(client)).toBe(true);
+      expect(fs.statSync(database).isFile()).toBe(true);
+    },
+    30_000,
+  );
+
+  it.runIf(hasSqlite)(
+    "turns recording on and off for `true` and `false` only",
+    async () => {
+      const { client } = await startApplication();
+      const unreadable = {
+        type: "error",
+        data: {
+          event: "set_recording",
+          success: false,
+          error: '"enabled" has to be true or false.',
+        },
+      };
+
+      for (const enabled of [true, false, true]) {
+        const answers = await client.ask("recording_state", "set_recording", {
+          enabled,
+        });
+        expect(answers[0]).toMatchObject({
+          type: "recording_state",
+          data: { enabled },
+        });
+        const wrong = [
+          [],
+          [null],
+          [{}],
+          ...[0, 1, "", "false", null, []].map((value) => [{ enabled: value }]),
+        ];
+        for (const payload of wrong) {
+          expect(
+            await client.ask("recording_state", "set_recording", ...payload),
+          ).toEqual([expect.objectContaining(unreadable)]);
+        }
+        expect(await isRecording(client)).toBe(enabled);
+      }
+    },
+    30_000,
+  );
 
   it("answers every client that asks for a scan at the same time", async () => {
     const { client, port } = await startApplication();

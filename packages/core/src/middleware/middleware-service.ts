@@ -21,6 +21,7 @@ import { ExceptionHandlerMiddleware } from "../error/exception-handler-middlewar
 import { Logger } from "../provider/logger/logger.provider.js";
 import { multer } from "./interfaces/multer.interface.js";
 import { ServeStaticOptions } from "./interfaces/serve-static.interface.js";
+import { middlewareNameOf } from "./known-middleware.js";
 import {
   middlewareResolver,
   isMiddlewareAvailable,
@@ -569,14 +570,16 @@ export class Middleware implements IMiddleware {
       if (config.path) return config.path;
       const names = config.middlewares
         .map((fn) =>
-          typeof fn === "function" ? fn.name : fn?.constructor?.name,
+          typeof fn === "function"
+            ? middlewareNameOf(fn)
+            : fn?.constructor?.name,
         )
         .filter((n) => n && n !== "anonymous" && n !== "");
       return names.length > 0 ? names.join(", ") : "ConfigMiddleware";
     } else if (middlewareType === MiddlewareType.IExpressoMiddleware) {
       return (m.middleware as IExpressoMiddleware).constructor.name;
     } else {
-      return (m.middleware as ExpressHandler)?.name || "Anonymous";
+      return middlewareNameOf(m.middleware) || "Anonymous";
     }
   }
 
@@ -727,7 +730,7 @@ export class Middleware implements IMiddleware {
    */
   private addExpressHandlerMiddleware(middleware: ExpressHandler): void {
     const middlewareName =
-      middleware?.name || `anonymous_${this.insertionOrder}`;
+      middlewareNameOf(middleware) || `anonymous_${this.insertionOrder}`;
 
     if (this.middlewareExists(middlewareName) && middleware?.name) {
       this._logger.warn(
@@ -1241,7 +1244,7 @@ export class Middleware implements IMiddleware {
       if (middlewareType === MiddlewareType.Config) {
         const middlewareNames = (
           m.middleware as MiddlewareConfig
-        ).middlewares.map((mw) => (mw as ExpressHandler)?.name || "Anonymous");
+        ).middlewares.map((mw) => middlewareNameOf(mw) || "Anonymous");
 
         return {
           order: m.order,
@@ -1258,7 +1261,7 @@ export class Middleware implements IMiddleware {
         return {
           order: m.order,
           path: "Global",
-          middleware: (m.middleware as ExpressHandler)?.name,
+          middleware: middlewareNameOf(m.middleware),
         };
       }
     });
@@ -1585,6 +1588,13 @@ export class Middleware implements IMiddleware {
     return "console";
   }
 
+  /** Why a package gave no logger, for the line that says so. */
+  private whyUnusable(packageName: string): string {
+    return isPackageAvailable(packageName)
+      ? "could not be loaded"
+      : "not installed";
+  }
+
   /**
    * Resolve logger implementation.
    */
@@ -1614,7 +1624,7 @@ export class Middleware implements IMiddleware {
           return pino(options);
         }
         this.bufferStartupLog(
-          "pino-http not installed, falling back to morgan",
+          `pino-http ${this.whyUnusable("pino-http")}, falling back to morgan`,
           "warn",
         );
         return this.resolveLoggerImplementation("morgan", options, skip);
@@ -1628,7 +1638,7 @@ export class Middleware implements IMiddleware {
           return winston.logger(options);
         }
         this.bufferStartupLog(
-          "express-winston not installed, falling back to morgan",
+          `express-winston ${this.whyUnusable("express-winston")}, falling back to morgan`,
           "warn",
         );
         return this.resolveLoggerImplementation("morgan", options, skip);
@@ -2423,6 +2433,7 @@ export class Middleware implements IMiddleware {
     // Check helmet in production
     if (
       !this.middlewareExists("helmet") &&
+      !this.middlewareExists("helmetMiddleware") &&
       process.env.NODE_ENV === "production"
     ) {
       recommendations.push({

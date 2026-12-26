@@ -83,12 +83,11 @@ export const sameAccount: Guard<Account> = {
 - Case: what you call is camelCase; types are PascalCase with no `I` prefix; HTTP methods are `@GET`, `@POST`, `@PUT`, `@PATCH`, `@DELETE`.
 - Layout: a feature folder with `x.controller.ts`, `verb-x.usecase.ts`, `x.dto.ts`, `x.entity.ts`, `x.repository.ts`, `x.module.ts`; infrastructure in `src/providers/x.provider.ts`.
 - A use case, repository or provider is `@provideSingleton()` (one per application) unless it keeps per-request state (`@provide()`). No module lists it. Values use a typed token, `token<string>("NAME")`, listed in a module: `{ provide: NAME, useValue }`.
-- A controller alone needs no module: list it in `createApp([UserModule, HealthController])`.
 - A route's options: `{ params, query, body, headers, status, guards, interceptors, public }`. The handler takes one object, `{ body, params, query, headers, cookies, principal, request, env }`, and returns the response: a value as JSON, a string as plain text (HTML takes a `Response`), or a `Response`. `status` holds for all but a `Response`; without it: 200, or 204 when nothing is returned. With `status: 204` (205, 304) a returned value is dropped.
 - Upload: `@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, checked by `body: z.object({ avatar: z.file() })`. Without it a body over 1 MiB is a 413.
 - Set a cookie: `return Response.json(data, { headers: { "set-cookie": cookie("theme", "dark", { maxAge: 86400 }) } })`, `cookie` from `@expressots/core/next`, seconds; two: `headers: [["set-cookie", a], ["set-cookie", b]]`; remove: `cookie("theme", "", { maxAge: 0 })`. Not signed: for a session, send only a random id and keep the rest on the server.
 - **Every route needs a caller** (`guards: [requireAuth()]` in `src/app.ts`). Mark a route `{ public: true }` to open it.
-- Who is calling: `authenticate` in `src/app.ts` takes a class, or an arrow function `(request, env) => ({ details, roles })` when it needs no `inject()`; `undefined` is a 401.
+- Who is calling: `authenticate` in `src/app.ts` takes a `@provideSingleton()` class whose `authenticate(request, env)` returns `{ details, roles }`; `undefined` is a 401.
 - To read `principal`, the route names a guard, as above; for any caller, `requireAuth<Account>()`. Without one it does not compile.
 - CORS and security headers: `createApp(..., { middleware: [cors({ origin: "https://app.example.com" }), secureHeaders()] })`, both from `@expressots/micro/middleware`. Not on a route: a preflight matches none. Options have the names of the `cors` package and helmet; `origin` is required, HSTS and CSP are off until given a value.
 - Access log: `requestLog()`, same import, first in `middleware`. In production it, errors and the start are one line of JSON each; there is no logger to inject.
@@ -120,7 +119,7 @@ export const sameAccount: Guard<Account> = {
 | ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | EXP1001 | Nothing provides a dependency                                          | Mark the class `@provideSingleton()` (or `@provide()`), or list a token's value in a module |
 | EXP1006 | A token provided twice                                                 | Keep one                                                                                    |
-| EXP1007 | A guarded route, and no `authenticate` that `createApp()` can use      | `createApp(..., { authenticate })`                                                          |
+| EXP1007 | A guarded route, and no class in `authenticate`; a function is none    | `createApp(..., { authenticate: YourAuthenticator })`                                       |
 | EXP1008 | An `@onEvent` handler made per request                                 | Remove `@provide()` from it                                                                 |
 | EXP2005 | 401: no authenticated caller                                           | Send a valid Bearer token, or mark the route public                                         |
 | EXP3003 | 400: a schema refused the request                                      | Read `errors[].in` and `errors[].field`; at most 100 are listed                             |

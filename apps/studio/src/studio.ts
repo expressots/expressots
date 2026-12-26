@@ -13,6 +13,7 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import { StudioAgent } from "@expressots/studio-agent";
+import { isPort, withAgentPort } from "./page.js";
 
 /**
  * Configuration options for the {@link Studio} orchestrator.
@@ -32,7 +33,8 @@ export interface StudioConfig {
   /**
    * Port of the Studio Agent WebSocket server. In UI-only mode the Studio
    * probes this port for an agent running inside the user's app; in
-   * standalone mode the embedded agent binds to it. Default: 3334.
+   * standalone mode the embedded agent binds to it. The page connects to it
+   * too. Default: 3334.
    */
   agentPort: number;
   /**
@@ -83,6 +85,7 @@ export class Studio {
    *
    * @param config - Partial configuration; any omitted field falls back
    *   to its documented default (see `StudioConfig`).
+   * @throws When `agentPort` is not a port number.
    */
   constructor(config: Partial<StudioConfig> = {}) {
     this.config = {
@@ -96,6 +99,11 @@ export class Studio {
       serviceName: config.serviceName ?? "expressots-app",
       standalone: config.standalone ?? false,
     };
+    if (!isPort(this.config.agentPort)) {
+      throw new RangeError(
+        `The agent's port (--agent-port) has to be a whole number from 1 to 65535, not ${this.config.agentPort}.`,
+      );
+    }
   }
 
   /**
@@ -226,25 +234,28 @@ export class Studio {
     const uiDistPath = this.findUIDistPath();
 
     if (uiDistPath && fs.existsSync(uiDistPath)) {
-      // Serve static files from the UI build
-      this.uiApp.use(express.static(uiDistPath));
-
       // SPA fallback. Express 5 / path-to-regexp v8 dropped the implicit
       // `*` wildcard — bare `'*'` now throws `Missing parameter name at
-      // index 1`. Use the v8-compliant named-splat form `/*splat` (the
+      // index 1`. Use the v8-compliant named-splat form `/{*splat}` (the
       // `splat` identifier is conventional; the captured value is unused
-      // because we always serve the same `index.html`).
+      // because we always serve the same `index.html`). Without the
+      // braces it does not match `/` itself.
       //
       // The shell is read once and served from memory: it does not change
       // while Studio runs, and this keeps the fallback, which matches
       // every unknown path, from reading the disk on each request.
-      const indexHtml = fs.readFileSync(
-        path.join(uiDistPath, "index.html"),
-        "utf-8",
+      const indexHtml = withAgentPort(
+        fs.readFileSync(path.join(uiDistPath, "index.html"), "utf-8"),
+        this.config.agentPort,
       );
-      this.uiApp.get("/*splat", (_req: Request, res: Response) => {
-        res.type("html").send(indexHtml);
-      });
+      const sendPage = (_req: Request, res: Response): void => {
+        // Studio may be started with another agent port the next time.
+        res.set("Cache-Control", "no-cache").type("html").send(indexHtml);
+      };
+      // Before the static files, whose index.html does not know the port.
+      this.uiApp.get("/index.html", sendPage);
+      this.uiApp.use(express.static(uiDistPath, { index: false }));
+      this.uiApp.get("/{*splat}", sendPage);
     } else {
       // Development mode - show placeholder. Same v8 wildcard rules apply.
       this.uiApp.get("/*splat", (_req: Request, res: Response) => {
