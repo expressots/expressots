@@ -16,6 +16,9 @@
         "@expressots/adapter-express#build"
       ]
     },
+    "@expressots/compat#test": {
+      "dependsOn": ["^build", "build", "@expressots/core#test"]
+    },
     "lint": {},
     "format": {}
   }

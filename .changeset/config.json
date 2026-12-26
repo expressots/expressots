@@ -5,6 +5,7 @@
   "fixed": [
     [
       "@expressots/core",
+      "@expressots/compat",
       "@expressots/shared",
       "@expressots/adapter-express",
       "@expressots/micro",

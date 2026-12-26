@@ -9,7 +9,7 @@
 
 import { Container } from "../di/inversify.js";
 import { Request, Response } from "express";
-import type { TypedToken } from "../next/tokens.js";
+import type { V5Token } from "./v5-application.js";
 
 // ============================================================================
 // Test App Interfaces
@@ -140,12 +140,12 @@ export interface ITestApp {
   /**
    * Get a service from the container.
    */
-  get<T>(serviceIdentifier: ServiceIdentifier<T> | TypedToken<T>): T;
+  get<T>(serviceIdentifier: ServiceIdentifier<T> | V5Token<T>): T;
 
   /**
    * Check if a service is bound in the container.
    */
-  isBound<T>(serviceIdentifier: ServiceIdentifier<T> | TypedToken<T>): boolean;
+  isBound<T>(serviceIdentifier: ServiceIdentifier<T> | V5Token<T>): boolean;
 
   /**
    * Replace a provider with a mock. A singleton that was already made keeps the
@@ -178,7 +178,7 @@ export interface MockProviderConfig<T = unknown> {
   /**
    * The service identifier to mock. In a v5 application, a class or a `token()`.
    */
-  provide: ServiceIdentifier<T> | TypedToken<T>;
+  provide: ServiceIdentifier<T> | V5Token<T>;
 
   /**
    * The mock implementation.

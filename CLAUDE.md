@@ -1,6 +1,6 @@
 # ExpressoTS: instructions for coding agents
 
-pnpm + Turborepo monorepo. Packages: `packages/{core,micro,auth,cli,shared,adapter-express,boost-ts}`, apps: `apps/{studio,studio-agent,mcp-server}`, starters: `templates/`, RFCs: `docs/rfcs/`.
+pnpm + Turborepo monorepo. Packages: `packages/{core,compat,micro,auth,cli,shared,adapter-express,boost-ts}`, apps: `apps/{studio,studio-agent,mcp-server}`, starters: `templates/`, RFCs: `docs/rfcs/`.
 
 ## The five tests (every change, no exceptions)
 
@@ -34,12 +34,12 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 - The handler gets one object: `{ body, params, query, headers, cookies, principal, request, env }`.
 - **Boundary.** `src/next` may import only `../diagnostics/{framework-error,error-codes}.js` and `../error/error-type.js`; ESLint enforces this. It must run on workerd without `nodejs_compat`.
 - **Decorators run in two modes.** Core's `test` runs Jest twice: legacy decorators, then standard decorators via `jest.next-standard.config.ts`. Every decorator is tested in both modes.
-- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.77 KiB gzip and 12.89 KiB minified, which leaves 233 and 109 bytes:
+- **Bundle gate.** The v5 Worker must stay within 17 KiB gzip and 13 KiB minified. It is now 16.79 KiB gzip and 12.92 KiB minified, which leaves 215 and 86 bytes:
   - measure every change with `pnpm measure` in `packages/micro/test/workerd`, after building `@expressots/core...`;
   - mark module-level factory calls `/* @__PURE__ */`;
   - if a change does not fit, stop and report it rather than raising the limit.
 - **New error codes:**
-  - add an entry in `packages/core/src/diagnostics/error-codes.ts`;
+  - add an entry in `packages/compat/src/diagnostics/error-codes.ts` (core re-exports it until 5.0);
   - a preview code carries `preview: true`;
   - a stable code also gets a row in `llms.txt` and in the template `AGENTS.md`;
   - build type URIs only through `src/error/error-type.ts`.
@@ -63,6 +63,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 pnpm install --frozen-lockfile
 pnpm build                      # turbo; or pnpm --filter "@expressots/core..." build
 pnpm --dir packages/core test   # both decorator modes
+pnpm --dir packages/compat test # v4's core; build core first
 pnpm --dir packages/core lint   # includes the Node-free tsconfig.next-neutral.json check
 pnpm --dir packages/cli test
 pnpm --dir packages/micro test

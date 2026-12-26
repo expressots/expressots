@@ -4,6 +4,7 @@
     "expect": "npm:expect@30.5.2",
     "jest-mock": "npm:jest-mock@30.5.2",
     "vitest": "./vitest.ts",
+    "@expressots/compat/v5-shared": "../../../compat/lib/esm/v5-shared.js",
     "@expressots/core/next": "../../../core/lib/esm/next/index.js",
     "@expressots/micro": "../../src/index.ts",
     "@expressots/micro/middleware": "../../src/middleware/index.ts",

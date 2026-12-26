@@ -1,8 +1,6 @@
 {
   "name": "ExpressoTS Core API",
-  "entryPoints": [
-    "src"
-  ],
+  "entryPoints": ["src"],
   "entryPointStrategy": "expand",
   "out": "docs/api",
   "readme": "README.md",
@@ -34,9 +32,7 @@
     "Provider",
     "*"
   ],
-  "sort": [
-    "source-order"
-  ],
+  "sort": ["source-order"],
   "kindSortOrder": [
     "Project",
     "Module",

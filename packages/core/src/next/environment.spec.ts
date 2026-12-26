@@ -2,7 +2,7 @@
 // what a failed start may say under it.
 
 import { environmentOf } from "@expressots/micro";
-import { isProductionEnvironment } from "../error/environment";
+import { isProductionEnvironment } from "../../../compat/src/error/environment";
 import { createApp, createModule, provideSingleton } from "./index";
 
 const SECRET = "postgres://admin:hunter2@db.internal:5432/orders";

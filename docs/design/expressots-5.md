@@ -76,6 +76,34 @@
 | v5 app                             | 4 packages, 10 MB (core alone 9.1 MB) | 2 packages, about 1.3 MB                                     |
 | v4 app, no preset packages         | 73 packages                           | 74 expected, not installed: compat brings core 5, about 1 MB |
 
+### 1.1 The step before 5.0 (PR 17)
+
+PR 17 moves v4's core to `packages/compat` while `@expressots/core` still has v4's names at its root. In 5.0 compat depends on core. Until PR 18, **core depends on compat**, never both.
+
+| Where                                           | What is there after PR 17                                                                                                                                      |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/compat/src`                           | All of v4's core with its tests, and the three files v5 shares: `framework-error`, `error-codes`, `error-type`                                                 |
+| `@expressots/compat/v5-shared`                  | An internal entry with only those three files. It reaches nothing else of v4, so the v5 Worker still runs without `nodejs_compat`                              |
+| `packages/core/src/next`                        | v5, unchanged. It imports the same three paths, which now re-export `v5-shared`                                                                                |
+| `packages/core/src/{index,testing,di,render,…}` | One line each: `export * from "@expressots/compat/…"`. `application/check-run` stays as a file because CLIs up to 4.6 look for it to tell which core they have |
+| `packages/compat/src/testing/v5-application.ts` | The shape of a v5 application, which `createTestApp()` takes. An import of core's types, even of types alone, would close the cycle                            |
+
+Every name core exports is the same object as compat's, so there is one container, one set of registries and one `FrameworkError`, whichever name a file imports.
+
+**Why moves alone are not enough.** Core's root must still offer v4's names, so it needs the re-exports and the dependency. `src/next` must find its three files, so they need a re-export at the old paths. v4's `testing` took its types from `src/next`, so it needs a file that describes them.
+
+**Rejected:**
+
+| Layout                                                       | Why not                                                                                                                                                 |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The three files in both packages                             | Two `FrameworkError` classes: `instanceof` fails when v4 catches an error of v5                                                                         |
+| A third package for them                                     | One more package to publish and explain for good, for three files that PR 18 brings back to core                                                        |
+| The three files in `micro` or `shared`                       | They would become part of micro's surface, or `shared` a dependency of v5                                                                               |
+| Core compiles compat's source into its own `lib`             | An aliased project gets compat, and with pnpm also core through the adapter: two containers, two sets of registries                                     |
+| A package `@expressots/core-v5` in the workspace for a while | Its direction is already 5.0's, but v5 would move out of `packages/core` now and back in PR 18, and a name would be published that 5.0 uses as an alias |
+
+**What PR 18 does with it:** move the three files back over their re-exports in core; turn the dependency round, so that compat has `@expressots/core-v5` and re-exports them from there; replace `v5-application.ts` by a type import; delete core's re-exports, `v5-shared` and core's copy of `llms.txt`; add compat's `/next`; and teach the CLI to look for `check-run` in compat. compat's tests that import `core/src/next` then import the dependency.
+
 ## 2. What v5 lacks
 
 Rule used: 5.0.0 needs what v4's templates and examples rely on, or what an app cannot safely run without. The rest waits, because `serve(app, { fallback })` can carry any Express middleware meanwhile.
@@ -269,7 +297,7 @@ PRs 17 to 24 go on a `v5` branch, so that `main` can still release 4.x. Each PR 
 
 ## 7. Decisions
 
-The maintainer accepted every recommendation below on 22 December 2026.
+The maintainer accepted every recommendation below on 22 December 2026, and changed number 8 on 25 December.
 
 1. **Is it `@expressots/compat` for v4's core only, with `adapter-express` keeping its name?** Recommended: yes. It is what makes the one-line change possible.
 2. **How long is 4.x supported?** Recommended: security and serious bug fixes for 12 months after 5.0.0, and compat through all of 5.x.
@@ -278,7 +306,7 @@ The maintainer accepted every recommendation below on 22 December 2026.
 5. Withdrawn from this sketch; tracked separately.
 6. **Send returned strings as `text/plain`?** Recommended: yes, before 4.6.0 freezes the behaviour. In bare micro too, or the two differ.
 7. **May `authenticate` take a function, and `createApp()` a bare controller (T3, T4)?** Each is a second way to do something. Recommended: only if the benchmark shows fewer turns. **Answer, 26 December 2026: no.** The benchmark shows no proven gain for either, so both are taken out before 5.0.
-8. **What gates 5.0.0?** Recommended: 4.6.0 public for at least six weeks; every v4 example builds through the alias; the v5 examples pass; a guarded route at or below Hono in the HTTP benchmark; the token result published whatever it is.
+8. **What gates 5.0.0?** Changed by the maintainer on 25 December 2026: no waiting time. 5.0.0 follows the release candidate as soon as our own checks pass, and it is released only when the framework is secure, token efficient, AI aware, and the most performant compared with its competitors. As before: every v4 example builds through the alias; the v5 examples pass; a guarded route at or below Hono in the HTTP benchmark; the token result published whatever it is.
 9. **Which defaults for the rate limit in the template?** v4's preset has 100 requests a minute per client. Recommended: the same number, on sign-in routes only. A global limit surprises people behind one address.
 
 ## Appendix: what was run

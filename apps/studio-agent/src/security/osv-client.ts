@@ -16,11 +16,11 @@
  * array so the engine can still ship a report using only `npm audit`.
  */
 
-import type { DependencyFinding, Severity } from '../types/index.js';
-import { OsvCache, type OsvAdvisory } from './osv-cache.js';
+import type { DependencyFinding, Severity } from "../types/index.js";
+import { OsvCache, type OsvAdvisory } from "./osv-cache.js";
 
-const OSV_BATCH_URL = 'https://api.osv.dev/v1/querybatch';
-const OSV_VULN_URL = 'https://api.osv.dev/v1/vulns';
+const OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch";
+const OSV_VULN_URL = "https://api.osv.dev/v1/vulns";
 const REQUEST_TIMEOUT_MS = 10_000;
 /** OSV's batch endpoint accepts up to 1000 queries per request. */
 const MAX_BATCH_SIZE = 500;
@@ -84,7 +84,7 @@ export class OsvClient {
 
     // Phase 1: serve from cache.
     for (const pkg of packages) {
-      const cached = this.cache.get('npm', pkg.name, pkg.version);
+      const cached = this.cache.get("npm", pkg.name, pkg.version);
       if (cached) {
         findings.push(...advisoriesToFindings(cached, pkg));
       } else {
@@ -124,7 +124,7 @@ export class OsvClient {
         .filter((v): v is OsvVulnFull => Boolean(v))
         .map((v) => fullToCacheAdvisory(v, pkg.name));
 
-      this.cache.put('npm', pkg.name, pkg.version, advisories);
+      this.cache.put("npm", pkg.name, pkg.version, advisories);
       findings.push(...advisoriesToFindings(advisories, pkg));
     }
 
@@ -145,16 +145,20 @@ export class OsvClient {
       const batch = queries.slice(i, i + MAX_BATCH_SIZE);
       const body = {
         queries: batch.map((q) => ({
-          package: { name: q.name, ecosystem: 'npm' },
+          package: { name: q.name, ecosystem: "npm" },
           version: q.version,
         })),
       };
 
-      const resp = await fetchWithTimeout(OSV_BATCH_URL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      }, this.signal);
+      const resp = await fetchWithTimeout(
+        OSV_BATCH_URL,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        this.signal,
+      );
 
       if (!resp.ok) {
         // Treat as empty results for this batch; the caller will simply
@@ -189,20 +193,27 @@ export class OsvClient {
     const CONCURRENCY = 8;
     let cursor = 0;
 
-    const workers = Array.from({ length: Math.min(CONCURRENCY, ids.length) }, async () => {
-      while (cursor < ids.length) {
-        const idx = cursor++;
-        const id = ids[idx];
-        try {
-          const resp = await fetchWithTimeout(`${OSV_VULN_URL}/${encodeURIComponent(id)}`, {}, this.signal);
-          if (!resp.ok) continue;
-          const json = (await resp.json()) as OsvVulnFull;
-          out.set(id, json);
-        } catch {
-          // Skip — partial coverage is fine.
+    const workers = Array.from(
+      { length: Math.min(CONCURRENCY, ids.length) },
+      async () => {
+        while (cursor < ids.length) {
+          const idx = cursor++;
+          const id = ids[idx];
+          try {
+            const resp = await fetchWithTimeout(
+              `${OSV_VULN_URL}/${encodeURIComponent(id)}`,
+              {},
+              this.signal,
+            );
+            if (!resp.ok) continue;
+            const json = (await resp.json()) as OsvVulnFull;
+            out.set(id, json);
+          } catch {
+            // Skip — partial coverage is fine.
+          }
         }
-      }
-    });
+      },
+    );
 
     await Promise.all(workers);
     return out;
@@ -230,20 +241,17 @@ function advisoriesToFindings(
     severity: numericSeverityToLabel(adv.severity),
     cvss: adv.severity,
     title: adv.summary || adv.id,
-    summary: adv.details ?? adv.summary ?? '',
+    summary: adv.details ?? adv.summary ?? "",
     references: adv.references,
     path: [pkg.name],
   }));
 }
 
-function fullToCacheAdvisory(
-  full: OsvVulnFull,
-  pkgName: string,
-): OsvAdvisory {
+function fullToCacheAdvisory(full: OsvVulnFull, pkgName: string): OsvAdvisory {
   return {
     id: full.id,
     aliases: full.aliases ?? [],
-    summary: full.summary ?? '',
+    summary: full.summary ?? "",
     details: full.details,
     severity: extractCvssScore(full),
     references: (full.references ?? []).map((r) => r.url).filter(Boolean),
@@ -254,12 +262,14 @@ function fullToCacheAdvisory(
 /** Pull a CVSS v3.x base score out of an OSV record, if present. */
 function extractCvssScore(full: OsvVulnFull): number | undefined {
   for (const s of full.severity ?? []) {
-    if (s.type === 'CVSS_V3' || s.type === 'CVSS_V4') {
+    if (s.type === "CVSS_V3" || s.type === "CVSS_V4") {
       // OSV stores the vector string; the base score is the first
       // numeric value after the vector header. We don't ship a full
       // CVSS parser — just look for a familiar "/AV:..." vector and
       // pull the base score from `database_specific` when present.
-      const numeric = Number((full.database_specific?.severity ?? '').match(/(\d+\.\d+)/)?.[1]);
+      const numeric = Number(
+        (full.database_specific?.severity ?? "").match(/(\d+\.\d+)/)?.[1],
+      );
       if (Number.isFinite(numeric)) return numeric;
     }
   }
@@ -271,7 +281,10 @@ function extractCvssScore(full: OsvVulnFull): number | undefined {
  * `affected` ranges. OSV records list every event (introduced / fixed)
  * in order; we use the first `fixed` that follows an `introduced`.
  */
-function extractFixedVersion(full: OsvVulnFull, pkgName: string): string | undefined {
+function extractFixedVersion(
+  full: OsvVulnFull,
+  pkgName: string,
+): string | undefined {
   for (const aff of full.affected ?? []) {
     if (aff.package?.name !== pkgName) continue;
     for (const range of aff.ranges ?? []) {
@@ -289,12 +302,12 @@ function extractFixedVersion(full: OsvVulnFull, pkgName: string): string | undef
  * findings don't all collapse into `INFO`.
  */
 function numericSeverityToLabel(score: number | undefined): Severity {
-  if (typeof score !== 'number' || !Number.isFinite(score)) return 'MEDIUM';
-  if (score >= 9.0) return 'CRITICAL';
-  if (score >= 7.0) return 'HIGH';
-  if (score >= 4.0) return 'MEDIUM';
-  if (score > 0) return 'LOW';
-  return 'INFO';
+  if (typeof score !== "number" || !Number.isFinite(score)) return "MEDIUM";
+  if (score >= 9.0) return "CRITICAL";
+  if (score >= 7.0) return "HIGH";
+  if (score >= 4.0) return "MEDIUM";
+  if (score > 0) return "LOW";
+  return "INFO";
 }
 
 /**
@@ -309,7 +322,9 @@ async function fetchWithTimeout(
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  const signal = stop ? AbortSignal.any([controller.signal, stop]) : controller.signal;
+  const signal = stop
+    ? AbortSignal.any([controller.signal, stop])
+    : controller.signal;
   try {
     return await fetch(url, { ...init, signal });
   } finally {

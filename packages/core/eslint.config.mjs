@@ -51,11 +51,7 @@ export default defineConfig(
       "no-restricted-globals": [
         "error",
         ...["require", "module", "exports", "__dirname", "__filename"].map(
-          (name) => ({
-            name,
-            message:
-              "Not defined in the ESM build. Load a package with utils/node-require.ts.",
-          }),
+          (name) => ({ name, message: "Not defined in the ESM build." }),
         ),
       ],
     },

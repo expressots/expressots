@@ -40,7 +40,7 @@ import {
 } from "./testing.interfaces.js";
 import { createFluentRequest } from "./fluent-request.js";
 import { useOneClientAddress } from "./one-client-address.js";
-import type { App } from "../next/app.js";
+import type { V5App } from "./v5-application.js";
 import { createV5TestApp, isV5App } from "./v5-test-app.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import {
@@ -364,7 +364,7 @@ const activeTestApps: Array<Pick<ITestApp, "close">> = [];
  *   Handlers get no `env` binding: for a Worker's, call `app.handler()`.
  */
 export function createTestApp(
-  app: App<never>,
+  app: V5App,
   options?: CreateTestAppOptions,
 ): Promise<TestAppResult>;
 export function createTestApp<T extends IWebServer>(
@@ -372,7 +372,7 @@ export function createTestApp<T extends IWebServer>(
   options?: CreateTestAppOptions,
 ): Promise<TestAppResult>;
 export async function createTestApp<T extends IWebServer>(
-  AppClass: IWebServerConstructor<T> | App<never>,
+  AppClass: IWebServerConstructor<T> | V5App,
   options: CreateTestAppOptions = {},
 ): Promise<TestAppResult> {
   warnOfOptionsWithoutEffect(options);

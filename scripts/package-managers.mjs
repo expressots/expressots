@@ -170,6 +170,7 @@ export async function tryStarter(starter, spec, packed, dest) {
   }
   return {
     core: copiesOf("@expressots/core", dir),
+    compat: copiesOf("@expressots/compat", dir),
     micro: copiesOf("@expressots/micro", dir),
   };
 }
@@ -184,10 +185,12 @@ async function main(specs) {
       for (const starter of Object.keys(STARTERS)) {
         let result;
         try {
-          const { core, micro } = await tryStarter(starter, spec, packed, dest);
-          const one = core.length === 1 && micro.length === 1;
+          const copies = Object.entries(
+            await tryStarter(starter, spec, packed, dest),
+          );
+          const one = copies.every(([, dirs]) => dirs.length === 1);
           if (!one) process.exitCode = 1;
-          result = `${one ? "ok" : "FAILED"}, copies of core: ${core.length}, of micro: ${micro.length}`;
+          result = `${one ? "ok" : "FAILED"}, copies: ${copies.map(([name, dirs]) => `${dirs.length} of ${name}`).join(", ")}`;
         } catch (error) {
           process.exitCode = 1;
           result = `FAILED: ${error.message}`;

@@ -72,6 +72,8 @@ const source = (file: string): Array<string> => [
 const SOURCES = {
 	"@expressots/micro/node": source("micro/src/node/index.ts"),
 	"@expressots/micro/middleware": source("micro/src/middleware/index.ts"),
+	"@expressots/compat": source("compat/src/index.ts"),
+	"@expressots/compat/v5-shared": source("compat/src/v5-shared.ts"),
 	"@expressots/core": source("core/src/index.ts"),
 	"@expressots/core/next": source("core/src/next/index.ts"),
 	"@expressots/adapter-express": source("adapter-express/src/index.ts"),
