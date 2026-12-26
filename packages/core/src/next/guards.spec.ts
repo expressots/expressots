@@ -305,6 +305,56 @@ describe("v5 guards and the principal", () => {
     });
   });
 
+  it.each(["false", "true", 1, {}])(
+    "opens a route only for public: true, not for %j, and describes what runs",
+    async (value) => {
+      const open = value as true;
+      @controller("/")
+      class Notes {
+        @GET("/list", { public: open })
+        list(): string {
+          return "in";
+        }
+        @POST("/add", { public: open })
+        add(): string {
+          return "in";
+        }
+      }
+      const guarded = createApp(createModule([Notes]), {
+        authenticate: () => undefined,
+        guards: [requireAuth()],
+      });
+      expect((await call(guarded, "/list")).status).toBe(401);
+      expect(guarded.describe().routes[0]).toMatchObject({
+        guards: ["requireAuth"],
+        public: false,
+      });
+
+      const warn = jest.spyOn(console, "warn").mockImplementation();
+      createApp(createModule([Notes]), { authenticate: () => undefined });
+      expect(warn.mock.calls.join()).toContain("no guard protects them");
+      warn.mockRestore();
+    },
+  );
+
+  it.each([
+    ["combineGuards()", combineGuards()],
+    ["anyGuards()", anyGuards()],
+  ])("refuses everybody with %s, which has no guards", async (name, guard) => {
+    @controller("/")
+    class Notes {
+      @GET("/list", { guards: [guard] })
+      list(): string {
+        return "in";
+      }
+    }
+    const app = createApp(createModule([Notes]), {
+      authenticate: () => ({ details: { id: 1 } }),
+    });
+    expect((await call(app, "/list")).status).toBe(403);
+    expect(app.describe().routes[0].guards).toEqual([name]);
+  });
+
   it("runs a guard that comes twice once, as when a route repeats the application's requireAuth", async () => {
     let checks = 0;
     const counted: Guard = { name: "Counted", check: () => (checks++, true) };
