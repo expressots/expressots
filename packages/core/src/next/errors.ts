@@ -11,7 +11,8 @@ export { StatusCode } from "./status-code.js";
 /**
  * An error answered with its status, as in v4: `new AppError(message, status)`.
  * Its message is meant for the caller and is sent. Anything else thrown is
- * a failure nobody planned: answered 500, with no detail in production.
+ * a failure nobody planned: logged, and answered with 500, or a 4xx status
+ * of its own, and no detail in production, unless it has `expose: true`.
  *
  * @example
  * ```typescript
