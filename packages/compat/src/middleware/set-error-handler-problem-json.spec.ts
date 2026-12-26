@@ -31,7 +31,9 @@ async function answer(
   url = "/users/42",
 ): Promise<Answer> {
   const result: Answer = { next: [] };
+  const req = { method: "GET", originalUrl: url, url, path: url.split("?")[0] };
   const res = {
+    req,
     headersSent: false,
     status(code: number) {
       result.status = code;
@@ -50,7 +52,6 @@ async function answer(
       return res;
     },
   };
-  const req = { method: "GET", originalUrl: url, url, path: url.split("?")[0] };
   await handler(
     error,
     req as unknown as Request,
@@ -106,6 +107,26 @@ describe("without the option", () => {
       next: [],
     });
     expect(middleware.isProblemJsonEnabled()).toBe(false);
+  });
+
+  it("logs what it answers with a 5xx, whatever status the error has", async () => {
+    const { handler } = handlerFor({});
+    const upstream = Object.assign(new Error("secret"), { status: 404 });
+
+    expect((await answer(handler, upstream, "/orders?page=2")).status).toBe(
+      500,
+    );
+    await answer(handler, new AppError("Closed", 503));
+    await answer(handler, new AppError("User 42 not found", 404));
+
+    expect(logged.mock.calls).toEqual([
+      ["Unhandled error in GET /orders", "error-handler", upstream],
+      [
+        "Unhandled error in GET /users/42",
+        "error-handler",
+        expect.objectContaining({ message: "Closed" }),
+      ],
+    ]);
   });
 });
 

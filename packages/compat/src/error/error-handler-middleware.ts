@@ -13,9 +13,21 @@ import {
 import { StatusCode } from "./status-code.js";
 import { beautifyStackTrace } from "./utils.js";
 
+/** A response written by hand for a unit test may have no request. */
+function logUnhandled(error: unknown, req: Request | undefined): void {
+  const path = problemInstance(req?.originalUrl || req?.url);
+  new Logger().error(
+    ["Unhandled error in", req?.method, path].filter(Boolean).join(" "),
+    "error-handler",
+    error,
+  );
+}
+
 /**
  * errorHandler is a custom Express error-handling middleware function.
- * It logs the error, sets the status code, and sends a JSON response containing the status code and error message.
+ * It sets the status code, and sends a JSON response containing the status code and error message.
+ * An error that is no `AppError` is answered with a 500 without its message, whatever status it carries.
+ * What is answered with a 5xx is logged.
  * @param error - An instance of IAppError containing error details.
  * @param res - The Express response object.
  * @param next - The Express next function for passing control to the next middleware function.
@@ -40,6 +52,10 @@ function defaultErrorHandler(
         code: StatusCode.InternalServerError,
         error: "An unexpected error occurred.",
       });
+    }
+
+    if (!(error instanceof AppError) || error.statusCode >= 500) {
+      logUnhandled(error, res.req);
     }
 
     if (showStackTrace && error.stack) {
@@ -105,11 +121,7 @@ export function problemErrorHandler(
     // The reporter logs a 5xx. A 4xx sent without its text would leave no
     // trace of what it was.
     if (problem.status < 500 && isWithheld(error)) {
-      new Logger().error(
-        `Unhandled error in ${req.method} ${problem.instance ?? ""}`,
-        "error-handler",
-        error,
-      );
+      logUnhandled(error, req);
     }
     report?.(error, problem.status, req);
   } catch (failure) {
