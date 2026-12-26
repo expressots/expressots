@@ -9,7 +9,8 @@ ExpressoTS v4 application (opinionated layout). TypeScript, Express 5 under the 
 - `src/app.ts`: `class App extends AppExpress` (from `@expressots/adapter-express`).
   Registers modules via `CreateModule([...])` from `@expressots/core`.
   Lifecycle hooks: `globalConfiguration`, `configureServices`,
-  `postServerInitialization`, `serverShutdown`.
+  `postServerInitialization`, `serverShutdown`. Providers' `bootstrap()` runs
+  before the port opens, `postServerInitialization` after.
 - Controllers: `@controller`, `@Get`, `@Post`, etc. from `@expressots/adapter-express`.
 - Injectable classes: `@provide()` from `@expressots/core`.
 - `expressots.config.ts`: CLI config, typed by `@expressots/shared`.
@@ -24,7 +25,8 @@ ExpressoTS v4 application (opinionated layout). TypeScript, Express 5 under the 
   providers, `@inject` or modules. `--json` prints the result as one object.
 - `npx expressots inspect --json`: routes, providers, middleware, modules and
   who depends on whom, read from source.
-- `EXPRESSOTS_LOG=json npm run dev`: one JSON object per log line.
+- `EXPRESSOTS_LOG=json npm run dev`: one JSON object per log line, as in
+  production. `EXPRESSOTS_LOG=text` gives text there.
 - `npx expressots g <schematic> <name>`: generate code
   (service, controller, usecase, dto, module, provider, entity,
   middleware, interceptor, event, handler, guard, config).
@@ -76,13 +78,12 @@ a `Fix:` line above it.
 | EXP4006 | A value that cannot be used, e.g. in `setTrustProxy()` (proxies)       | Do what the message's `Fix:` says                                        |
 | EXP4008 | A required environment variable or its `.env` file is missing          | Set the variables it names, in the file or the platform, as `Fix:` says  |
 | EXP4009 | Two decorators register one class, e.g. `@provide` and `@controller`   | Remove the one it names: `@controller()` alone is enough                 |
-| EXP4010 | `security` in `applyPreset()` overrides drops the preset's rate limit  | Add `rateLimit: { windowMs: 60_000, max: 100 }`, or `false` if meant     |
 | EXP4011 | `helmet`, `cors` or `express-rate-limit` is asked for, not installed   | Install it, or write `headers`, `cors` or `rateLimit: false` if meant    |
 | EXP4012 | `csrf` in `security()` does nothing                                    | Add a CSRF package, or `SameSite` cookies and an `Origin` check          |
 | EXP4013 | A custom scope has one instance, shared by all requests and users      | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
 | EXP4014 | The path in `this.Middleware.add({ path, middlewares })` has no route  | Write a route's path as `Fix:` shows, without the global prefix          |
 | EXP4015 | An option of `createTestApp()` cannot be applied, or does nothing      | Update the adapter to core's version, or use `mockProviders`             |
-| EXP4017 | A setting of an interceptor has no effect                              | Follow `Fix:`: often `priority = 1;` as a field of the class             |
+| EXP4017 | A route names an interceptor that cannot run                           | Follow `Fix:`: give a class or an object with `intercept()`              |
 | EXP4018 | The adapter is below 5, beside `@expressots/compat` 5                  | Set the adapter and `@expressots/shared` to `^5.0.0`, and install        |
 
 Three mistakes to avoid:
