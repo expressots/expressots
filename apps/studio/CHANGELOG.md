@@ -1,5 +1,29 @@
 # @expressots/studio
 
+## 4.6.2
+
+### Patch Changes
+
+- Release v4.6.2
+- a8eca9f: The Studio agent answers only when it is called by a name of this machine, the API client shows a redirect as the answer, and the coverage view reads only files of the coverage report.
+
+  - **Names.** Without a token, the agent answers to `localhost`, `127.0.0.1` and `[::1]`, on any port. If you call it by another name, such as one from your hosts file, add an origin with that name to `EXPRESSOTS_STUDIO_ALLOWED_ORIGINS` (`http://studio.test:3333`), or set `EXPRESSOTS_STUDIO_TOKEN`: then every name is answered. The name and the origin are looked at for every request. A refused one gets a `403` that says what to add, and the application logs that once for each name.
+  - **API client.** A redirect is shown with its status, headers and `Location`, and is not followed, as in a replay. To see where it leads, send a request to that address.
+  - **Coverage.** A source file is shown when the last coverage report lists it and it is inside the project folder, also after links are followed. Otherwise the view says which of the two is missing.
+  - The agent no longer serves the files of the Socket.IO client under `/socket.io/`. Studio brings its own.
+
+- b985432: `expressots-studio clean` removes only the files Studio wrote, wherever `--db-path` points. Before, it removed the whole folder of `--db-path`: with `--db-path x.db` that was the project itself. It now lists what it removed, and what it left and why. The folder `.studio` goes only when it is empty afterwards. `coverage.json`, which you write yourself, stays, and so do symbolic links and files that are not Studio's. When `--db-path` names a folder, or a file cannot be removed, the command says what to do and exits with code 1.
+- 5fc64c4: Error texts in Studio are red and success texts in a comparison green again: the theme now has the shades `error-300`, `error-400` and `success-400`, and the 12% tint behind two icons.
+- 2a76b13: Studio says next to the refresh button when a scan that it asked for failed, until a scan works again.
+- Updated dependencies
+- Updated dependencies [45406b2]
+- Updated dependencies [a8eca9f]
+- Updated dependencies [b985432]
+- Updated dependencies [2a76b13]
+- Updated dependencies [2a76b13]
+- Updated dependencies [5fc64c4]
+  - @expressots/studio-agent@4.6.2
+
 ## 4.6.1
 
 ### Patch Changes

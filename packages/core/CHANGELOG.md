@@ -1,5 +1,70 @@
 # @expressots/core
 
+## 4.6.2
+
+### Patch Changes
+
+- cfc279c: The README, `llms.txt` and the doc comments of `createTestApp()` show a v4 test with `shutdown: true`, so a pool or a timer that a provider opened does not keep Jest open after the tests.
+- 3afb0c1: Error answers are always sent as JSON, whatever content type the handler or a middleware had set for the answer that was not sent.
+
+  - **Error handlers.** `{ code, error }` is `application/json`, and a problem document of a built-in exception filter is `application/problem+json`. A JSON type that is already set stays, `application/vnd.api+json` for example. Without exception filters, `problemJson: true` always sends `application/problem+json`.
+  - **`sendErrorResponse()` of an exception filter.** A JSON type the filter sets itself stays. Any other type becomes `application/json`. Without a type it is `application/problem+json`, as before.
+  - **Other answers of the framework.** A JSON type is also sent for a failed validation, a refused upload, `406`, the health check, the view debugger, a lazy module that is not ready, `404` of `micro()`, the errors of `createProxy()` and the `500` of `vercelAdapter()`.
+
+  Status and body are the same as before, and so is everything a handler sends itself.
+
+- 7ee2528: A v4 application with `"type": "module"` loads its optional packages. An ES module application whose `this.Middleware.security()` or preset had no effect now sends helmet's headers, applies its CORS settings and applies its rate limit. `parse()` with cookies, `compress()`, `session()`, `logger()`, `@FileUpload` and `render()` work there too. Before, each package was reported as not installed, and an upload was answered with 500.
+
+  Check after the update of an ES module application:
+
+  - The Content-Security-Policy that helmet sends, on pages with inline scripts or with scripts, styles or images from other origins.
+  - The allowed CORS origins. Before, the application sent no CORS headers, so browsers let no other origin read its answers. Without a `cors` setting of your own, `security()` and its presets allow every origin, except `"strict"`, which allows none. Set `cors: { origin: [...] }` to name yours.
+  - The rate limit. Requests over it are answered with 429.
+
+  CommonJS applications find the same packages in the same folders as before. In both kinds, `EXP4011` and "not installed" now appear only when a package is missing. A package that is installed but fails while it loads is named with its error.
+
+- 090b7b8: v5 (`@expressots/core/next`) and micro: where a promise with its own `then` is taken, a rejection of the promise itself that its `then` does not hand on is no longer left unhandled.
+- 8e9abd6: v5 (`@expressots/core/next`): a promise with its own `then` is awaited everywhere an application may return one: from `authenticate`, a guard, `combineGuards()`, `anyGuards()`, an async schema and an interceptor, as from a handler. What counts is what its `then` gives. And a `headers` schema that gives `null` or `undefined` now decides what the handler and the interceptors get, as with any other value.
+- Release v4.6.2
+- c32d45c: The v5 core (`@expressots/core/next`) does the same with less code: the start fills one container instead of listing the providers twice, and repeated code is written once. With everything else in this release, the Worker of the bundle gate goes from 16.90 to 16.89 KiB gzip, and from 12.90 to 12.95 KiB when minified first.
+- 8ad617e: The requests to a v4 application of `createTestApp()` come from one client address, so a rate limit in a test counts them together on every machine.
+
+  `localhost` is `::1` and `127.0.0.1`, and Node chooses for each connection: on a busy machine a test could get 200, 200, 200 in place of 200, 200, 429. Every request to `baseUrl` now has the address of the first one, in `req.ip` and `req.socket.remoteAddress`, whichever client sends it, a WebSocket too. The base URL, `req.hostname` and the `Host` header stay `localhost`. A request whose URL names `127.0.0.1` or `[::1]` keeps that address.
+
+- 0b8f9e9: A v4 start that fails early no longer ends without a word. When a field initializer, the constructor or `globalConfiguration()` of the application threw, and the caller of `bootstrap()` caught the rejection and ended the process, it ended with status 1 and no output at all, not even what the caller printed: output is held back during a start, so that the banner comes first, and a start that failed that early never let it go. `bootstrap()` now prints what was held back, in order, and then the error, whatever the caller does with it. The console works normally again afterwards, also for an application that catches the error and goes on.
+
+  The same holds without `bootstrap()`, for `new App()` with `listen()` or `getRequestListener()`, and when the application itself calls `process.exit()` during its start: what was held back is printed at the latest when the process ends. A callback given to `process.stdout.write()` or `process.stderr.write()` is now called during a start too.
+
+  A start that works prints the same as before.
+
+- 8f25dc5: `PerformanceInterceptor` records in the application's own `PerformanceInterceptorService`, also when that is bound after `setupInterceptorsForExpress()`: with `bind()` or `rebind()`, up to the first request that runs the interceptor. The metrics of the new service stayed empty after `rebind()`, and `bind()` made it ambiguous (EXP1013). A subclass of `PerformanceInterceptor` that the setup creates keeps the service it was created with, as before.
+
+  The warning EXP4017 about interceptors no longer comes after a start that failed or was stopped. A process that ends because nothing is left to do, while `postServerInitialization()` still waits, now gives it before it ends.
+
+  When `listen()` cannot open its port, for example because another process took it a moment before, the start now ends there: `postServerInitialization()` and the providers' `bootstrap()` no longer run, no banner is printed and no signal handlers are added. `listen()` rejects as before.
+
+- 2352c8f: v5's `cookies` reads each cookie's name exactly as the browser sent it. Only the `;` and the spaces after it separate two cookies, as RFC 6265 writes them; any other space is part of the name.
+- b2a06e1: Five corrections in the v5 preview (`@expressots/core/next`) and in `@expressots/micro`. The first two can change what your application answers:
+
+  - **In production, only a message meant for the client is sent.** That is the message of an `HttpError`, an `AppError`, or an error with a status and `expose: true`, as `http-errors` sets it. Another error with a 4xx `status` or `statusCode`, such as one from an HTTP client, keeps its status, but its message, `details`, `errorCode` and `validationErrors` are no longer sent. It is now logged, as a 500 is. To send a message, throw an `HttpError` or an `AppError`.
+  - **Every guard a route lists runs.** Only the same object or the same class, listed again, runs once. `describe()` lists them all. `requireAuth()` always gives the same guard, so repeating it still runs it once. An equal `requireRoles("admin")` on the application and on a route now runs twice.
+  - **Several parameters in one path segment** are matched faster. What each parameter gets is the same as before.
+  - **A deferred listener is handed to `waitUntil` with its own request**, and no longer again with every request after it. Listeners deferred by a handler that then throws, or by another deferred listener, are waited for too, and `app.stop()` waits for one deferred outside a request before it calls `shutdown()`. `EventEmitter.pending` is now a `Map`.
+  - **A validation answer lists at most 100 errors**, for all parts of the request together. With more, `detail` says "More than 100 validation errors".
+
+- 062509a: Something in v5's `createApp([...])` that is no module, such as a controller or a provider, stops the start with `EXP4006`, which names it and its fix: list it in a `createModule([...])`. It was a `TypeError` without a code. `describe()` names the module that a list makes `createApp`, not `combineModules(UserModule, ...)`.
+- Updated dependencies [392c524]
+- Updated dependencies [fecc76a]
+- Updated dependencies [090b7b8]
+- Updated dependencies [090b7b8]
+- Updated dependencies [8e9abd6]
+- Updated dependencies
+- Updated dependencies [e67c224]
+- Updated dependencies [c32d45c]
+- Updated dependencies [b2a06e1]
+  - @expressots/micro@4.6.2
+  - @expressots/shared@4.6.2
+
 ## 4.6.1
 
 ### Patch Changes

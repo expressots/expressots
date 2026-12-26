@@ -1,5 +1,38 @@
 # @expressots/micro
 
+## 4.6.2
+
+### Patch Changes
+
+- 392c524: Five corrections in how `serve()` and `toNodeHandler()` read requests and write answers on Node, with light requests and with full ones. The first two can change what your application answers:
+
+  - **Routes and a `fallback` go by the same path.** A request whose `Host` is not a plain host with an optional port, or whose target is neither a path nor `http(s)://` with such a host, is a 400. A target that names its host (`GET http://host/orders`) reaches the fallback as `/orders`. A request without `Host`, as HTTP/1.0 allows, is still served.
+  - **An answer has as many bytes as its `Content-Length` says.** One with more or fewer, or whose length is no number, is a 500 and logged; where part of it was sent already, the connection is closed. The length of a value's JSON or text is set for you, whatever middleware set. `return fetch(url)` leaves out `Content-Encoding` and `Content-Length` where `fetch()` has unpacked the body, and the headers of the other connection.
+  - When the client leaves before the answer is there, its body is cancelled, so a file it is read from is closed.
+  - The 500 for an answer that cannot be sent has `Cache-Control: no-store`, and none of the first answer's headers.
+  - A body that comes in many small pieces takes little more memory than its bytes, where it took about 200 for each piece.
+
+  With `lightweight: false` a request costs less server CPU: a value's text is written, and `ctx.body()` reads, without a stream between.
+
+- fecc76a: Less server CPU per request on Node, with the same bytes sent:
+
+  - `serve()` and `toNodeHandler()` give the socket a small answer's head and body in one piece instead of two: with the two changes below 6 to 8% less on Node 22. Newer versions of Node, 24.24 among them, do so themselves. A response whose `end` or `writeHead` was replaced, as compressing middleware does, still gets the body through `end(body)`.
+  - One request header is read without building the object of all of them, on the versions of Node that leave it unbuilt (24.24 and 26 do).
+  - A path parameter is decoded only when it holds a `%`, and the search for a route ends where no further literal segment is known. With the change above, a route with a parameter costs about 3% less on Node 24.24 and 5% less on Node 26.
+
+- 090b7b8: v5 (`@expressots/core/next`) and micro: where a promise with its own `then` is taken, a rejection of the promise itself that its `then` does not hand on is no longer left unhandled.
+- 090b7b8: A middleware and the handler set with `setErrorHandler()` may return a promise with its own `then`, as a route handler may: what counts is what that `then` gives. The same holds for `ctx.waitUntil()` on every runtime, and under `serve()` for `start()`, `stop()` and an async `fallback`. A synchronous middleware no longer waits for a promise.
+- 8e9abd6: A handler may return a promise with its own `then`: the answer is what that `then` gives. And under `serve()`, `ctx.waitUntil()` takes such a promise, and waits for it before the application stops.
+- Release v4.6.2
+- c32d45c: Repeated code is written once, with the same answers.
+- b2a06e1: Five corrections in the v5 preview (`@expressots/core/next`) and in `@expressots/micro`. The first two can change what your application answers:
+
+  - **In production, only a message meant for the client is sent.** That is the message of an `HttpError`, an `AppError`, or an error with a status and `expose: true`, as `http-errors` sets it. Another error with a 4xx `status` or `statusCode`, such as one from an HTTP client, keeps its status, but its message, `details`, `errorCode` and `validationErrors` are no longer sent. It is now logged, as a 500 is. To send a message, throw an `HttpError` or an `AppError`.
+  - **Every guard a route lists runs.** Only the same object or the same class, listed again, runs once. `describe()` lists them all. `requireAuth()` always gives the same guard, so repeating it still runs it once. An equal `requireRoles("admin")` on the application and on a route now runs twice.
+  - **Several parameters in one path segment** are matched faster. What each parameter gets is the same as before.
+  - **A deferred listener is handed to `waitUntil` with its own request**, and no longer again with every request after it. Listeners deferred by a handler that then throws, or by another deferred listener, are waited for too, and `app.stop()` waits for one deferred outside a request before it calls `shutdown()`. `EventEmitter.pending` is now a `Map`.
+  - **A validation answer lists at most 100 errors**, for all parts of the request together. With more, `detail` says "More than 100 validation errors".
+
 ## 4.6.1
 
 ### Patch Changes
