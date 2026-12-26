@@ -1585,6 +1585,13 @@ export class Middleware implements IMiddleware {
     return "console";
   }
 
+  /** Why a package gave no logger, for the line that says so. */
+  private whyUnusable(packageName: string): string {
+    return isPackageAvailable(packageName)
+      ? "could not be loaded"
+      : "not installed";
+  }
+
   /**
    * Resolve logger implementation.
    */
@@ -1614,7 +1621,7 @@ export class Middleware implements IMiddleware {
           return pino(options);
         }
         this.bufferStartupLog(
-          "pino-http not installed, falling back to morgan",
+          `pino-http ${this.whyUnusable("pino-http")}, falling back to morgan`,
           "warn",
         );
         return this.resolveLoggerImplementation("morgan", options, skip);
@@ -1628,7 +1635,7 @@ export class Middleware implements IMiddleware {
           return winston.logger(options);
         }
         this.bufferStartupLog(
-          "express-winston not installed, falling back to morgan",
+          `express-winston ${this.whyUnusable("express-winston")}, falling back to morgan`,
           "warn",
         );
         return this.resolveLoggerImplementation("morgan", options, skip);
