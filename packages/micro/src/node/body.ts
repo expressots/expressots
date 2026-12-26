@@ -11,7 +11,7 @@ import type { DirectBody } from "../adapter-hooks.js";
 const KEPT = 8;
 /** A smaller piece is then copied behind the one before it: a `Buffer` of its own costs about 200 bytes. */
 const SMALL = 4 * 1024;
-/** What small pieces are copied into is as large as the body so far, up to this. */
+/** What small pieces are copied into starts at `SMALL` and doubles each time, up to this. */
 const LARGEST_BLOCK = 64 * 1024;
 
 /** Collect a Node request's body, refused past `limit` bytes (0 for none). */
@@ -25,6 +25,7 @@ export function collect(
     const chunks: Array<Buffer> = [];
     let total = 0;
     let block: Buffer | undefined;
+    let size = SMALL;
     // What of the block is in use, and from where on it is not in `chunks`.
     let used = 0;
     let from = 0;
@@ -51,7 +52,8 @@ export function collect(
       }
       if (!block || block.byteLength - used < chunk.byteLength) {
         flush();
-        block = Buffer.allocUnsafeSlow(Math.min(LARGEST_BLOCK, Math.max(SMALL, total)));
+        block = Buffer.allocUnsafeSlow(size);
+        size = Math.min(LARGEST_BLOCK, size * 2);
         used = from = 0;
       }
       used += chunk.copy(block, used);

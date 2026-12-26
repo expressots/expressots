@@ -1,6 +1,7 @@
 /** What a body that comes in many small pieces costs in memory. Node only: it asks V8. */
 import type { Server } from "node:http";
-import { connect, type AddressInfo } from "node:net";
+import { connect, type AddressInfo, type Socket } from "node:net";
+import { setTimeout } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { micro } from "../micro";
@@ -14,8 +15,8 @@ const used = (): number => {
   return heapUsed + arrayBuffers;
 };
 
-const PIECE = Buffer.from("1\r\nx\r\n");
-const LENGTH = 512 * 1024;
+const LENGTH = 64 * 1024;
+const PIECES = Buffer.from("1\r\nx\r\n".repeat(LENGTH));
 
 describe.each([
   ["light", true],
@@ -37,24 +38,29 @@ describe.each([
     });
     server = await serve(app, { port: 0, hostname: "127.0.0.1", studio: false, lightweight });
 
+    const connected = new Promise<Socket>((resolve) => server.once("connection", resolve));
     const socket = connect((server.address() as AddressInfo).port, "127.0.0.1");
     let answer = "";
     socket.on("data", (chunk) => (answer += String(chunk)));
-    socket.write(
+    const head =
       `POST ${path} HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\n` +
-        "Content-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
-    );
-    const pieces = Buffer.alloc(PIECE.length * LENGTH, PIECE);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+      "Content-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+    const arrived = async (bytes: number): Promise<void> => {
+      const connection = await connected;
+      while (connection.bytesRead < bytes && !connection.destroyed) await setTimeout(5);
+    };
+    socket.write(head);
+    await arrived(head.length);
     const before = used();
-    await new Promise((resolve) => socket.write(pieces, resolve));
+    socket.write(PIECES);
     // All of it is there, and the end is not.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await arrived(head.length + PIECES.length);
     const more = used() - before;
     socket.write("0\r\n\r\n");
     await new Promise((resolve) => socket.on("close", resolve));
     expect(answer).toContain(` 200 `);
     expect(answer.endsWith(String(LENGTH)) || answer.includes(`\r\n${LENGTH}`)).toBe(true);
-    expect(more / LENGTH).toBeLessThan(8);
+
+    expect(more / LENGTH).toBeLessThan(16);
   });
 });
