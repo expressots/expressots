@@ -33,6 +33,7 @@ import {
   AppError,
   Logger,
   Report,
+  isWithheld,
   sendRefusal,
   StatusCode,
   wantsProblemJson,
@@ -720,8 +721,8 @@ interface UploadState {
   parser?: Writable;
   /** What the parser complained about without closing itself. */
   complaint?: unknown;
-  /** What the application's `fileFilter` passed on. */
-  refusal?: unknown;
+  /** What the application's `fileFilter` called back with. */
+  refusal?: { error: unknown; part: UploadPart; field: string };
   /** What the storage failed with, or a `fileFilter` that gave no answer. */
   failure?: { error: unknown; part: UploadPart; field: string };
   /** The field whose file the storage took last. */
@@ -797,7 +798,10 @@ function watchFileFilter(fileFilter: FileFilter): FileFilter {
       file,
       (settle) =>
         fileFilter(req, file, (error, acceptFile) => {
-          if (error) (req as UploadRequest)[UPLOAD]!.refusal ??= error;
+          if (error) {
+            const { fieldname: field } = file;
+            (req as UploadRequest)[UPLOAD]!.refusal ??= { error, part: "fileFilter", field };
+          }
           settle(error, acceptFile);
         }),
       (error, acceptFile) => callback(error, acceptFile as boolean),
@@ -874,14 +878,19 @@ function watchStorage(storage: StorageEngine): StorageEngine {
  */
 function isForCaller(error: unknown, req: Request, multer: { MulterError?: unknown }): boolean {
   const { parser, complaint, refusal, failure, storing } = (req as UploadRequest)[UPLOAD]!;
+  if (
+    error instanceof AppError ||
+    (typeof multer.MulterError === "function" && error instanceof multer.MulterError)
+  ) {
+    return true;
+  }
+  // A `fileFilter` also passes on what a library or a database told it.
+  if (error === refusal?.error) return !isWithheld(error);
   return (
-    error === refusal ||
     error === complaint ||
     error === parser?.errored ||
     // The connection broke: nobody reads the answer, and nothing is wrong here.
     error === req.errored ||
-    error instanceof AppError ||
-    (typeof multer.MulterError === "function" && error instanceof multer.MulterError) ||
     // No part of the application was at work, so only the form can be at fault.
     (storing === undefined && error !== failure?.error)
   );
@@ -894,9 +903,11 @@ function isForCaller(error: unknown, req: Request, multer: { MulterError?: unkno
  * An upload that fails is answered with 400 and `{ error }`, or with a problem
  * document whose `detail` is the same text when the application called
  * `setErrorHandler({ problemJson: true })`; it has `error` too in 4.x. The caller reads
- * what multer or the form's parser says, and the error your `fileFilter` calls
- * back with. When the storage fails, or the `fileFilter` throws, the caller reads
- * a fixed sentence and the error is logged. An `AppError` always keeps its message.
+ * what multer or the form's parser says, and the `AppError` your `fileFilter`
+ * calls back with: `callback(new AppError("Only images", 400))`. Another error it
+ * calls back with keeps its text in production only with `expose: true` and a
+ * status. When the storage fails, or the `fileFilter` throws, the caller reads a
+ * fixed sentence. An error whose text the caller does not read is logged.
  *
  * The `limits` given to `Middleware.upload()` in app.ts count here too. A limit
  * given here wins over the global one of the same name. Nothing else is taken
@@ -1044,8 +1055,8 @@ export function FileUpload(
           if (err) {
             const forCaller = isForCaller(err, req, multer);
             if (!forCaller) {
-              const { failure, storing } = state;
-              const known = failure?.error === err ? failure : undefined;
+              const { failure, refusal, storing } = state;
+              const known = [failure, refusal].find((one) => one?.error === err);
               logUploadFailure(
                 req,
                 failedFor(known?.part ?? "storage", known?.field ?? storing),
