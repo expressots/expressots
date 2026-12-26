@@ -45,8 +45,9 @@ export const app = createApp([UserModule], { guards: [requireAuth()] });
 ## A v4 project
 
 A v4 name such as `bootstrap` or `AppContainer` does not compile here, and throws
-EXP1012. To keep the project on v4, change one line of its `package.json`:
-`"@expressots/core": "npm:@expressots/compat@^5.0.0"`. There v5 is `@expressots/core/next`.
+EXP1012. To keep the project on v4, set in its `package.json`
+`"@expressots/core": "npm:@expressots/compat@^5.0.0"`, and `@expressots/adapter-express`
+and `@expressots/shared` to `^5.0.0`. There v5 is `@expressots/core/next`.
 
 ## CORS and security headers
 

@@ -22,7 +22,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 ## `main` is 5.0
 
 - `@expressots/core` is v5: `src/index.ts` re-exports `src/next`, and `./next` is the same module. Its only runtime dependency is `@expressots/micro`.
-- `@expressots/compat` is v4's API. A v4 project installs it as `"@expressots/core": "npm:@expressots/compat@…"`; the v4 templates and examples do. It depends on core under the name `@expressots/core-v5`, and takes `FrameworkError` and the error codes from `@expressots/core-v5/diagnostics`.
+- `@expressots/compat` is v4's API. A v4 project installs it as `"@expressots/core": "npm:@expressots/compat@…"`; the v4 templates and examples do. `@expressots/adapter-express` and `@expressots/shared` go to `^5.0.0` with it: an adapter below 5 brings a second core, which compat and `check` refuse with EXP4018. It depends on core under the name `@expressots/core-v5`, and takes `FrameworkError` and the error codes from `@expressots/core-v5/diagnostics`.
 - `pnpm test:one-line` proves that one line with npm, pnpm, Yarn and Bun (after `pnpm build`).
 - 4.6 lives on the branch `4.x`. The plan of 5.0 is `docs/design/expressots-5.md`.
 

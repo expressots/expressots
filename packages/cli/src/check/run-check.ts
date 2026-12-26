@@ -149,20 +149,68 @@ export function supportsCheckRuns(cwd: string): boolean {
 	});
 }
 
+/** What a v4 project on 5 sets beside core. */
+const THE_OTHERS =
+	'"@expressots/adapter-express" and "@expressots/shared" to "^5.0.0"';
+const ALL_OF_V4 = `Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, ${THE_OTHERS}, and install.`;
+
+/** Why a project cannot be started as a check run, in a failure's words. */
+type Refusal = Required<Pick<CheckFailure, "summary" | "fix">> &
+	Pick<CheckFailure, "code" | "why">;
+
 /** What a project without check runs should install, and why. */
-export function noCheckRuns(cwd: string): { summary: string; fix: string } {
+export function noCheckRuns(cwd: string): Refusal {
 	const core = findInstalled(cwd, "core");
 	return core !== undefined && existsSync(join(core, "lib/cjs/next/app.js"))
 		? {
 				summary:
 					"This project is written for v4, and its @expressots/core is v5.",
-				fix: 'Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json and install.',
+				fix: ALL_OF_V4,
+				code: "EXP1012",
 			}
 		: {
 				summary:
 					"This project's @expressots/core does not support check runs.",
 				fix: "Upgrade @expressots/core and @expressots/adapter-express to 4.4.0 or later.",
 			};
+}
+
+/** The name and major version of an installed package. */
+function installed(
+	cwd: string,
+	name: string,
+): { name?: string; version?: string; major: number } | undefined {
+	const found = findInstalled(cwd, name);
+	if (!found) return undefined;
+	const { name: real, version } = JSON.parse(
+		readFileSync(join(found, "package.json"), "utf8"),
+	) as { name?: string; version?: string };
+	return { name: real, version, major: Number.parseInt(version ?? "", 10) };
+}
+
+/**
+ * What to say where core is on 5 and the Express adapter is not. No package
+ * manager warns: the adapter depends on its own core 4, so there are two
+ * copies of v4, and each reads only its own decorators.
+ *
+ * @param cwd - Project folder.
+ */
+export function mixedVersions(cwd: string): Required<Refusal> | undefined {
+	const adapter = installed(cwd, "adapter-express");
+	if (!adapter || !(adapter.major < 5)) return undefined;
+	const core = ["core", "compat"]
+		.map((name) => installed(cwd, name))
+		.find((one) => one !== undefined && one.major >= 5);
+	if (!core) return undefined;
+	return {
+		summary: `@expressots/adapter-express is ${adapter.version}, beside ${core.name} ${core.version}.`,
+		why: "That adapter brings a core 4 of its own, which does not read the decorators of the other: an @OnEvent handler would never run.",
+		fix:
+			core.name === "@expressots/compat"
+				? `Set ${THE_OTHERS} in package.json and install.`
+				: ALL_OF_V4,
+		code: "EXP4018",
+	};
 }
 
 /**

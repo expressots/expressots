@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildCheckCommand, describeFailure } from "../../src/check/cli";
 import {
+	mixedVersions,
 	noCheckRuns,
 	runCheck,
 	supportsCheckRuns,
@@ -330,13 +331,80 @@ describe("supportsCheckRuns", () => {
 		);
 		mkdirSync(next);
 		writeFileSync(path.join(next, "app.js"), "");
-		expect(noCheckRuns(root).fix).toContain(
-			'"@expressots/core": "npm:@expressots/compat@^5.0.0"',
-		);
+		expect(noCheckRuns(root)).toMatchObject({
+			code: "EXP1012",
+			fix: 'Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0", and install.',
+		});
 	});
 
 	it("is false when the framework is not installed", () => {
 		expect(supportsCheckRuns(path.join(dir, "empty"))).toBe(false);
+	});
+});
+
+describe("mixedVersions", () => {
+	/** A project folder with these packages: folder, then name and version. */
+	function project(packages: Record<string, [string, string]>): string {
+		const root = mkdtempSync(path.join(dir, "mix-"));
+		for (const [folder, [name, version]] of Object.entries(packages)) {
+			const at = path.join(root, "node_modules/@expressots", folder);
+			mkdirSync(at, { recursive: true });
+			writeFileSync(
+				path.join(at, "package.json"),
+				JSON.stringify({ name: `@expressots/${name}`, version }),
+			);
+		}
+		return root;
+	}
+
+	it("names the adapter that brings a core 4 beside compat 5", () => {
+		const root = project({
+			core: ["compat", "5.0.0"],
+			"adapter-express": ["adapter-express", "4.6.2"],
+		});
+		expect(mixedVersions(root)).toEqual({
+			summary:
+				"@expressots/adapter-express is 4.6.2, beside @expressots/compat 5.0.0.",
+			why: expect.stringContaining("@OnEvent"),
+			fix: 'Set "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0" in package.json and install.',
+			code: "EXP4018",
+		});
+	});
+
+	it("names all three where core is v5 itself", () => {
+		const root = project({
+			core: ["core", "5.0.0-rc.1"],
+			"adapter-express": ["adapter-express", "4.6.2"],
+		});
+		expect(mixedVersions(root)?.fix).toBe(
+			'Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0", and install.',
+		);
+	});
+
+	it("finds compat beside v5, under its own name", () => {
+		const root = project({
+			core: ["core", "4.6.2"],
+			compat: ["compat", "5.1.0"],
+			"adapter-express": ["adapter-express", "4.6.2"],
+		});
+		expect(mixedVersions(root)?.code).toBe("EXP4018");
+	});
+
+	it.each([
+		["all on 5", ["compat", "5.0.0"], "5.0.0"],
+		["all on 4", ["core", "4.6.2"], "4.6.2"],
+	] as const)("says nothing with %s", (_, [name, version], adapter) => {
+		const root = project({
+			core: [name, version],
+			"adapter-express": ["adapter-express", adapter],
+		});
+		expect(mixedVersions(root)).toBeUndefined();
+	});
+
+	it("says nothing where the adapter is not installed", () => {
+		expect(
+			mixedVersions(project({ core: ["core", "5.0.0"] })),
+		).toBeUndefined();
 	});
 });
 

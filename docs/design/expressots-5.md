@@ -57,7 +57,11 @@
 +  "@expressots/core": "npm:@expressots/compat@5.0.0",
 ```
 
-`adapter-express` and `shared` move to 5.0.0 like any version bump. Tested with trial packages on `examples/01-starter-api`, npm and pnpm: it type-checks and starts, there is one copy of v4's core, and one file imports v4 and `@expressots/core/next` together **[ran]**. Since PR 18 `pnpm test:one-line` proves it from a local registry with npm, pnpm, Yarn 4 and Bun, with a real alias.
+`adapter-express` and `shared` move to 5.0.0 like any version bump, and every text that shows the line says so. Tested with trial packages on `examples/01-starter-api`, npm and pnpm: it type-checks and starts, there is one copy of v4's core, and one file imports v4 and `@expressots/core/next` together **[ran]**. Since PR 18 `pnpm test:one-line` proves it from a local registry with npm, pnpm, Yarn 4 and Bun, with a real alias.
+
+**Only the line, and the adapter stays at 4.6.2.** That adapter depends on core 4.6.2 exactly, so npm, pnpm, Yarn 4 and Bun each install two copies of v4's core, exit with 0 and warn of nothing **[ran]**. An `@OnEvent` handler is then lost without a word: the request answers 201, and `setupEventSystemForExpress()` finds 0 handlers instead of 2 **[ran]**. So compat refuses to put its controllers into the container of a core 4, once at the start, and `check` compares the installed versions before it starts anything: both say `EXP4018`. `micro()` of an old adapter has no container module, so there only `check` says it.
+
+**A forgotten alias at run time.** Adapter 5 stopped on the first name core 5 lacks: a `TypeError` in CommonJS, a `SyntaxError` in ES modules. Its first import now asks core for `EXP1012_core_is_not_v4`, which only compat exports. CommonJS throws `EXP1012`; as an ES module no code runs, and Node prints that name with the import line, whose comment holds the fix **[ran]**.
 
 **What the peer costs.** Tried apart from the one line, with a trial 4.6 adapter that has `@expressots/core` as a peer: an application that lists only the adapter does not start with Yarn 1 or Yarn 4 ("Cannot find module '@expressots/core'"), and with npm an update of the adapter alone stops (`ERESOLVE`) or, as `npm update`, changes nothing without a word **[ran]**. So the guide has to say: list `@expressots/core`, and update both together.
 
@@ -178,6 +182,7 @@ D1 and default headers together do not fit. That is why headers are a line in th
 | Change                                                                                     | What handles it                                                                       |
 | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
 | `@expressots/core` is v5                                                                   | Tombstones (EXP1012) name the alias line; Upgrade writes it                           |
+| `adapter-express` left below 5: two copies of v4's core, and no warning                    | EXP4018, at the start and in `check`                                                  |
 | `adapter-express` needs core as a peer                                                     | Every template already lists core                                                     |
 | An error with no handler answers a problem document in production, not Express's HTML page | Announced in the 4.x changelog. EXP2002 says it today. `setErrorHandler()` still wins |
 | The banner is JSON in production                                                           | An environment variable restores text; log parsers gain                               |

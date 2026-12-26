@@ -11,7 +11,8 @@
  *   1. examples/01-starter-api with npm, pnpm, Yarn 4 and Bun: it installs,
  *      type-checks (also with v5 beside v4, and its declarations), builds,
  *      starts and answers, with one copy of v4's core and one of v5.
- *   2. The same example without the line: the compiler prints the line.
+ *   2. The same example without the line: the compiler prints the line, and
+ *      so does Node where types are not checked, in both module systems.
  *   3. The templates type-check, and with --examples the other examples too.
  *
  *   pnpm build && pnpm test:one-line
@@ -191,6 +192,24 @@ async function forgotten(dest, registry) {
   );
   if (!output.includes("npm:@expressots/compat@^5.0.0"))
     throw new Error(`The compiler does not name the line.\n${output}`);
+
+  // With types unchecked, as in `expressots dev`, the adapter loads first.
+  const adapter = JSON.stringify("@expressots/adapter-express");
+  for (const [file, load] of [
+    ["forgotten.cjs", `require(${adapter});`],
+    ["forgotten.mjs", `import ${adapter};`],
+  ]) {
+    fs.writeFileSync(path.join(dir, file), load);
+    const run = await step(file, [process.execPath, file], dir, dest).then(
+      () => "",
+      (error) => error.message,
+    );
+    if (
+      !run.includes("EXP1012") ||
+      !run.includes("npm:@expressots/compat@^5.0.0")
+    )
+      throw new Error(`${file} does not name the line.\n${run}`);
+  }
 }
 
 async function typeChecks(from, dest, registry) {

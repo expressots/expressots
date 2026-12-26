@@ -30,7 +30,7 @@
 npm i @expressots/core @expressots/micro
 ```
 
-**On ExpressoTS v4?** Its API is in [`@expressots/compat`](https://www.npmjs.com/package/@expressots/compat). Change one line in `package.json` and no import, `"@expressots/core": "npm:@expressots/compat@^5.0.0"`. Without that line, the compiler names it where `bootstrap`, `AppContainer`, `CreateModule` or `loadEnvSync` is used, and a call throws `EXP1012`.
+**On ExpressoTS v4?** Its API is in [`@expressots/compat`](https://www.npmjs.com/package/@expressots/compat). In `package.json`, set `"@expressots/core": "npm:@expressots/compat@^5.0.0"`, and `@expressots/adapter-express` and `@expressots/shared` to `^5.0.0`. No import changes. Without the first, the compiler names all three where `bootstrap`, `AppContainer`, `CreateModule` or `loadEnvSync` is used, and a call throws `EXP1012`.
 
 ## What This Package Does
 

@@ -24,6 +24,7 @@
     "lib/**/*"
   ],
   "sideEffects": [
+    "./lib/**/v4-core.js",
     "./lib/**/adapter-express/express-utils/decorators.js",
     "./lib/**/adapter-express/express-utils/validation-decorators.js",
     "./lib/**/adapter-express/express-utils/guard-utils.js",

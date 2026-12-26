@@ -242,6 +242,11 @@ export const frameworkErrorCodes = {
     summary:
       "A setting of an interceptor has no effect: defaultTimeout of setupInterceptorsForExpress(), the priority in @Interceptor(), or what the constructor of a class outside the container asks for. Or none runs: creating what runs them failed.",
   },
+  EXP4018: {
+    title: "Two versions of v4 in one application",
+    summary:
+      "@expressots/compat 5 is installed beside an @expressots/adapter-express below 5, which brings a core 4 of its own. Each reads only its own decorators, so an @OnEvent handler would be lost without a word.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**
