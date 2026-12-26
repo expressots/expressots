@@ -270,6 +270,11 @@ describe.each(GENERATORS)("%s", (generator) => {
 });
 
 describe("the file with the token", () => {
+	// Windows keeps no such mode. The steps themselves run on Linux.
+	const mode =
+		process.platform === "win32"
+			? /^-.* \.npmrc\n$/
+			: /^-rw------- .* \.npmrc\n$/;
 	const text = "//npm.example.test/:_authToken=word";
 
 	async function install(platform: Platform): Promise<string> {
@@ -286,7 +291,7 @@ describe("the file with the token", () => {
 		});
 		expect(done).toEqual({
 			status: 0,
-			text: expect.stringMatching(/^-rw------- .*\.npmrc\n$/),
+			text: expect.stringMatching(mode),
 		});
 		expect(fs.readFileSync("seen", "utf-8")).toBe(`${text}\n`);
 		expect(fs.existsSync(".npmrc")).toBe(false);
