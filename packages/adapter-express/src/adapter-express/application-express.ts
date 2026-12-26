@@ -946,7 +946,11 @@ export class AppExpress implements Server.IWebServer {
     }
     AppExpress.startedWithoutPort.add(this);
     return Object.assign(this.app, {
-      [STOP]: (signal?: NodeJS.Signals): Promise<void> => this.stop(signal),
+      [STOP]: async (signal?: NodeJS.Signals, time?: number): Promise<void> => {
+        await this.stopWithin(signal, time);
+        // The log names it. For `serve()` this was no clean stop.
+        if (this.cutOff) throw new Error("The v4 application had to be cut off.");
+      },
     });
   }
 

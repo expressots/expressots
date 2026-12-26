@@ -501,6 +501,27 @@ describe("a signal during the start of getRequestListener()", () => {
   }, 90_000);
 });
 
+describe("a provider whose shutdown() never ends, behind serve()", () => {
+  it("leaves serverShutdown() its turn within serve()'s shutdown.timeout, and ends with 1", () => {
+    const { ran, status, stdout } = run({
+      bootstrap: "",
+      before: `Database.prototype.shutdown = () => new Promise(() => undefined);`,
+      start: `const listener = await v4.getRequestListener();
+        await serve(app, { port: 0, fallback: listener, shutdown: { timeout: 1000 } });
+        signal()`,
+    });
+    expect(stdout).toContain("shutdown() of Database had not ended after");
+    expect(ran).toEqual([
+      "configureServices",
+      "v5 bootstrap",
+      "started",
+      "v5 shutdown",
+      "serverShutdown SIGTERM",
+    ]);
+    expect(status).toBe(1);
+  }, 90_000);
+});
+
 describe("the signal listeners of getRequestListener()", () => {
   const count = (): Array<number> =>
     ["SIGTERM", "SIGINT", "SIGHUP"].map((name) => process.listenerCount(name));
