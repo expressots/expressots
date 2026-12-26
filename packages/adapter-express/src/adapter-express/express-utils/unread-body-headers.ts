@@ -4,11 +4,8 @@
 // broken JSON had neither. Presets register the parsers first, and a rate
 // limit or a middleware behind them may read `req.body`: the order stays.
 
+import { headerPackageOf } from "@expressots/core";
 import type { ErrorRequestHandler, RequestHandler } from "express";
-
-/** What `helmet()` and `cors()` return, by name. */
-const HELMET = "helmetMiddleware";
-const CORS = "corsMiddleware";
 
 /**
  * Whether Express's parsers (body-parser) gave this error. It has a 4xx status
@@ -33,14 +30,17 @@ function isUnreadBody(error: unknown): boolean {
 export function withUnreadBodyHeaders(
   handler: RequestHandler | ErrorRequestHandler,
 ): Array<RequestHandler | ErrorRequestHandler> {
-  // What is no function is left to Express to refuse.
-  const name = handler?.name;
-  if (name !== HELMET && name !== CORS) return [handler];
+  const madeBy = headerPackageOf(handler);
+  if (!madeBy) return [handler];
   const setHeaders = handler as RequestHandler;
 
   const onError: ErrorRequestHandler = (error, req, res, next) => {
     // cors answers OPTIONS itself, with 204: the error stays the answer.
-    if (!isUnreadBody(error) || res.headersSent || (name === CORS && req.method === "OPTIONS")) {
+    if (
+      !isUnreadBody(error) ||
+      res.headersSent ||
+      (madeBy === "cors" && req.method === "OPTIONS")
+    ) {
       next(error);
       return;
     }

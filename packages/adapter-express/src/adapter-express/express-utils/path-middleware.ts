@@ -4,6 +4,7 @@
 import {
   startupWarning,
   FrameworkError,
+  middlewareNameOf,
   type ExpressoMiddleware,
   type FrameworkErrorDetails,
 } from "@expressots/core";
@@ -178,7 +179,9 @@ export function mountPath(
 /** `this.Middleware.add({ … })` as the application wrote it, for a message. */
 function added(path: string, middlewares: ReadonlyArray<unknown>): string {
   const names = middlewares.map((one) =>
-    typeof one === "function" ? one.name || "a function" : (one?.constructor?.name ?? "unknown"),
+    typeof one === "function"
+      ? middlewareNameOf(one) || "a function"
+      : (one?.constructor?.name ?? "unknown"),
   );
   return `this.Middleware.add({ path: "${path}", middlewares: [${names.join(", ")}] })`;
 }

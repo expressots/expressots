@@ -38,6 +38,7 @@ import {
   FrameworkError,
   describeCheckFailure,
   isCheckRun,
+  middlewareNameOf,
   reportCheckResult,
   warnOfCustomScopes,
 } from "@expressots/core";
@@ -1977,8 +1978,7 @@ export class AppExpress implements Server.IWebServer {
           return desc && desc.length > 0 ? desc : null;
         }
         if (typeof value === "function") {
-          const fnName = (value as { name?: string }).name;
-          return typeof fnName === "string" && fnName.length > 0 ? fnName : null;
+          return middlewareNameOf(value) || null;
         }
         if (typeof value === "object") {
           const candidate = (value as { name?: unknown }).name;
