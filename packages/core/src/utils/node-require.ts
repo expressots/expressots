@@ -44,6 +44,23 @@ export function appRequire(): NodeRequire {
 }
 
 /**
+ * This package's own `require` in the CJS build, `null` in the ESM build.
+ *
+ * `typeof require` is the only way to test for `require` without a
+ * ReferenceError when it is absent. The bare identifier is hidden inside
+ * `eval` so this file also compiles in ESM scope.
+ */
+function cjsRequire(): NodeRequire | null {
+  try {
+    return eval(
+      "typeof require !== 'undefined' ? require : null",
+    ) as NodeRequire | null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The `require` anchored at this package, or `undefined` when there is
  * none (ESM build, with this package not resolvable from the working
  * directory). Only a found one is remembered, so a later call can still
@@ -52,19 +69,10 @@ export function appRequire(): NodeRequire {
 function resolveModuleRequire(): NodeRequire | undefined {
   if (moduleRequire) return moduleRequire;
 
-  // CJS build: `typeof require` is the only way to test for `require`
-  // without a ReferenceError when it is absent. The bare identifier is
-  // hidden inside `eval` so this file also compiles in ESM scope.
-  try {
-    const cjs = eval(
-      "typeof require !== 'undefined' ? require : null",
-    ) as NodeRequire | null;
-    if (cjs) {
-      moduleRequire = cjs;
-      return moduleRequire;
-    }
-  } catch {
-    // Fall through to the ESM path.
+  const cjs = cjsRequire();
+  if (cjs) {
+    moduleRequire = cjs;
+    return moduleRequire;
   }
 
   // ESM build: anchor a require at this package's own location.
@@ -78,6 +86,33 @@ function resolveModuleRequire(): NodeRequire | undefined {
 
 function isModuleNotFound(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === "MODULE_NOT_FOUND";
+}
+
+/**
+ * Whether the application has a package, seen from its working directory.
+ * Also true for a package that is there and cannot be loaded, such as one
+ * that exports nothing to `require`: loading it says what is wrong.
+ *
+ * @internal
+ */
+export function isInstalled(packageName: string): boolean {
+  try {
+    appRequire().resolve(packageName);
+    return true;
+  } catch (error) {
+    return !isModuleNotFound(error);
+  }
+}
+
+/**
+ * Load a package that {@link isInstalled} found. The CJS build looks from
+ * this package, as it always did; the ESM build from the working directory.
+ *
+ * @throws Whatever the package throws while it loads.
+ * @internal
+ */
+export function requireInstalled(packageName: string): unknown {
+  return (cjsRequire() ?? appRequire())(packageName);
 }
 
 /**

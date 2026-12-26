@@ -4,6 +4,7 @@ import * as fs from "fs";
 import { Readable, Writable } from "stream";
 import type { Application } from "express";
 import express from "express";
+import { appRequire } from "../../utils/node-require.js";
 import { BaseEngineAdapter } from "./base-adapter.js";
 import type { ReactConfig, SSRConfig } from "../render-config.js";
 
@@ -80,10 +81,13 @@ export class ReactAdapter extends BaseEngineAdapter {
       this.reactDom = this.resolvePackage("react-dom");
       this.reactDomServer = this.resolvePackage("react-dom/server");
     } catch (error) {
-      this.logger.error(
-        "React packages not found. Install: npm install react react-dom",
-        "render-engine",
-      );
+      if (
+        !["react", "react-dom"].every((name) => this.isPackageInstalled(name))
+      )
+        this.logger.error(
+          "React packages not found. Install: npm install react react-dom",
+          "render-engine",
+        );
       throw error;
     }
 
@@ -218,7 +222,8 @@ export class ReactAdapter extends BaseEngineAdapter {
 
     // Clear require cache in development for hot reload
     if (process.env.NODE_ENV !== "production") {
-      delete require.cache[require.resolve(componentPath)];
+      const { cache, resolve } = appRequire();
+      delete cache[resolve(componentPath)];
     }
 
     try {
@@ -235,8 +240,7 @@ export class ReactAdapter extends BaseEngineAdapter {
     } catch (error: any) {
       // Try require for CJS
       try {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const module = require(componentPath);
+        const module = appRequire()(componentPath);
         const Component = module.default || module;
 
         if (process.env.NODE_ENV === "production") {
@@ -265,8 +269,7 @@ export class ReactAdapter extends BaseEngineAdapter {
       return this.componentCache.get(componentPath);
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const module = require(componentPath);
+    const module = appRequire()(componentPath);
     const Component = module.default || module;
 
     if (process.env.NODE_ENV === "production") {

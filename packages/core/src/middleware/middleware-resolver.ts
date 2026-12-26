@@ -6,6 +6,7 @@ import {
   warnOfMissingPackages,
 } from "./security-warnings.js";
 import { Logger } from "../provider/logger/logger.provider.js";
+import { isInstalled, requireInstalled } from "../utils/node-require.js";
 import type { ExpressHandler } from "./middleware-service.js";
 
 /**
@@ -116,14 +117,9 @@ function isPackageInstalled(packageName: string): boolean {
     return cached;
   }
 
-  try {
-    require.resolve(packageName, { paths: [process.cwd()] });
-    installStatusCache.set(packageName, true);
-    return true;
-  } catch {
-    installStatusCache.set(packageName, false);
-    return false;
-  }
+  const installed = isInstalled(packageName);
+  installStatusCache.set(packageName, installed);
+  return installed;
 }
 
 /**
@@ -144,8 +140,7 @@ function resolveModule<T = unknown>(packageName: string): T | null {
   }
 
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require(packageName);
+    const mod = requireInstalled(packageName) as any;
 
     // Handle various module export patterns:
     // 1. CommonJS: module.exports = fn → mod is the function
