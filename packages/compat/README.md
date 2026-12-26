@@ -12,31 +12,34 @@
 
 ## Do I need it?
 
-- **With `@expressots/core` 4.x: no.** Core depends on this package and offers all of it under its own name. Keep `@expressots/core` in your `package.json` and in your imports.
-- **For a new project: no.** Use `@expressots/core`; its v5 API is at `@expressots/core/next` today and becomes its root in 5.0.
-- **For a v4 application, once `@expressots/core` 5.0 is out: yes.** Change one line in `package.json`, and no import:
+- **For a v4 application that moves to 5.x: yes.** Change one line in `package.json`, and no import:
 
 ```json
 {
   "dependencies": {
-    "@expressots/core": "npm:@expressots/compat@^5.0.0"
+    "@expressots/core": "npm:@expressots/compat@^5.0.0",
+    "@expressots/adapter-express": "^5.0.0"
   }
 }
 ```
 
-`@expressots/adapter-express` keeps its name.
+- **For a new project: no.** Use `@expressots/core`, which is v5.
+- **With `@expressots/core` 4.x: no.** It has all of this under its own name.
+
+It needs Node.js 22 or newer. Update `@expressots/core`, `@expressots/adapter-express` and `@expressots/shared` together: the adapter takes core as a peer, so that there is one container and one set of registries.
 
 ## Entries
 
-| Entry                              | Holds                                           |
-| ---------------------------------- | ----------------------------------------------- |
-| `@expressots/compat`               | What `@expressots/core` 4.x exports at its root |
-| `@expressots/compat/testing`       | `createTestApp()`, mocks, assertions            |
-| `@expressots/compat/di`            | The container and its decorators                |
-| `@expressots/compat/render`        | View engines                                    |
-| `@expressots/compat/path-resolver` | Path aliases at run time                        |
+With the line above, `@expressots/core/…` is the name to import.
 
-`@expressots/compat/v5-shared` is not public: core 4.x takes `FrameworkError` from it, and 5.0 removes it.
+| Entry                              | Holds                                                                                   |
+| ---------------------------------- | --------------------------------------------------------------------------------------- |
+| `@expressots/compat`               | What `@expressots/core` 4.x exports at its root                                         |
+| `@expressots/compat/testing`       | `createTestApp()` for v4 and v5 applications, mocks, assertions                         |
+| `@expressots/compat/di`            | The container and its decorators                                                        |
+| `@expressots/compat/render`        | View engines                                                                            |
+| `@expressots/compat/path-resolver` | Path aliases at run time                                                                |
+| `@expressots/compat/next`          | v5, for a project that moves one module at a time. It is the root of `@expressots/core` |
 
 `llms.txt` in this package describes the API for coding agents.
 

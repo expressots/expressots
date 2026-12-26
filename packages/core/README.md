@@ -27,59 +27,62 @@
 ## Install
 
 ```bash
-npm i @expressots/core
+npm i @expressots/core @expressots/micro
 ```
+
+**On ExpressoTS v4?** Its API is in [`@expressots/compat`](https://www.npmjs.com/package/@expressots/compat). Change one line in `package.json` and no import, `"@expressots/core": "npm:@expressots/compat@^5.0.0"`. Without that line, the compiler names it where `bootstrap`, `AppContainer`, `CreateModule` or `loadEnvSync` is used, and a call throws `EXP1012`.
 
 ## What This Package Does
 
-ExpressoTS Core is the foundation of the framework. It provides dependency injection, routing, middleware orchestration, lifecycle hooks, interceptors, guards, error handling, and the application bootstrap. Everything needed to structure and run a server-side TypeScript application with minimal boilerplate.
+ExpressoTS Core is the foundation of the framework: controllers and routes, dependency injection, modules, guards, authentication, interceptors, events and errors, for Node.js, Bun, Deno, Cloudflare Workers and AWS Lambda. It has one dependency, `@expressots/micro`.
 
 ## Quick Look
 
 ```typescript
-import { bootstrap } from "@expressots/core";
-import { App } from "./app";
+import { controller, createApp, createModule, GET } from "@expressots/core";
+import { serve } from "@expressots/micro/node";
 
-void bootstrap(App);
+@controller("/hello")
+class HelloController {
+  @GET("/:name")
+  hello({ params }: { params: { name: string } }) {
+    return { hello: params.name };
+  }
+}
+
+const app = createApp([createModule([HelloController])]);
+serve(app, { port: 3000 });
 ```
-
-Without a `.env` file, as in a container, `bootstrap(App, { envFileConfig: { required: ["DATABASE_URL"], validateFile: false } })` starts when the environment has a value for every `required` variable; without `validateFile: false`, a missing `.env.{environment}` stops the start.
 
 ## Requirements and Packaging
 
-- Node.js 20.19.0 or newer.
+- Node.js 22 or newer.
 - Ships dual builds: ESM (`import`) and CommonJS (`require`), selected automatically via conditional exports.
-- Subpath entry points: `@expressots/core/testing`, `@expressots/core/di`, `@expressots/core/render`, `@expressots/core/path-resolver`.
-- The v4 API comes from `@expressots/compat`, which is installed with this package. Keep importing it from `@expressots/core`.
-- Validation is bring-your-own: `zod`, `yup`, and `class-validator` are optional peer dependencies. Install only the one you use; the matching adapter is detected at runtime.
+- Entry points: `@expressots/core` and `@expressots/core/testing`. `@expressots/core/next`, the name of the 4.x preview, is the same module as the root.
+- Validation is bring-your-own: any Standard Schema, such as zod, valibot or arktype.
+- `llms.txt` in this package describes the API for coding agents.
 
 ## Testing Utilities
 
 ```typescript
-import { createTestApp, type TestAppResult } from "@expressots/core/testing";
-
-let test: TestAppResult;
-beforeAll(async () => {
-  test = await createTestApp(App, { autoCleanup: false, shutdown: true });
-});
-afterAll(() => test.cleanup());
+import { createTestApp } from "@expressots/core/testing";
+import { app } from "./app";
 
 it("is healthy", async () => {
+  const test = await createTestApp(app);
   await test.request.get("/health").expectStatus(200).execute();
 });
 ```
 
-`cleanup()` closes the server. With `shutdown: true` it also runs the providers' `shutdown()` and `serverShutdown()`, so a database pool or a timer does not keep Jest open; 5.0 does this by default.
+`app` is what `createApp()` returned. Requests are answered in process with no port, from the client address 127.0.0.1. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A `@POST` answers 200 unless its route names a `status`, and every error is a problem document.
 
-It takes a v5 application too, `createTestApp(app)` with the `app` from `createApp()` in `@expressots/core/next` and neither option: the same requests and assertions, answered in process with no port, from the client address 127.0.0.1. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A v5 `@POST` answers 200 unless its route names a `status`, where v4 answers 201, and every error is a problem document.
-
-## Environment Variables (v5 preview)
+## Environment Variables
 
 `defineEnv()` checks the variables an application needs when it loads, and types them. The schema is any synchronous Standard Schema of an object: zod, valibot, arktype.
 
 ```typescript
 // src/env.ts
-import { defineEnv, token } from "@expressots/core/next";
+import { defineEnv, token } from "@expressots/core";
 import { z } from "zod";
 
 export const env = defineEnv(
@@ -97,7 +100,7 @@ export const ENV = token<typeof env>("ENV");
 - **In a class,** list `{ provide: ENV, useValue: env }` in a module and write `inject(ENV)`. A test replaces it: `createTestApp(app, { mockProviders: [{ provide: ENV, useValue }] })`.
 - **On Workers,** pass the bindings: `import { env as bindings } from "cloudflare:workers"`, then `defineEnv(schema, bindings)`.
 
-## Who Is Calling (v5 preview)
+## Who Is Calling
 
 `authenticate` says who is calling, on routes with guards. It is a class whose `authenticate(request, env)` gives the caller, or `undefined` for none, at once or as a promise:
 
@@ -122,11 +125,11 @@ export const app = createApp([UserModule], {
 - **An object without `details` is a 500** (`EXP4016`): return `{ details, roles }`, not the user itself. So are `details` that are a promise: `await` them. So is an error you return: throw it. A thrown `AppError` with status 401 gets the same `WWW-Authenticate` and `Cache-Control: no-store` as a guard's 401.
 - **A plain function stops the start** (`EXP1007`), as does a class without that method. Releases 4.6.1 and 4.6.2 took a function: move its body into the class.
 
-## The Application as Data (v5 preview)
+## The Application as Data
 
-`app.describe()` gives a v5 application as data: its routes and providers, its `prefix`, `maxBodySize` and `authenticator`, and the `scheme` a 401 names. `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from `@expressots/core/next`, adds the JSON Schema of each route's `body`, `params`, `query` and `headers`: what the route accepts, from the schema's own Standard JSON Schema support (zod 4.6 has it). `"x-incomplete"` marks what JSON Schema cannot say. A bundle carries the converter only if it imports it. It holds the values written in the schemas, defaults included, so do not serve it if one of them is a secret. `expressots openapi` writes an OpenAPI 3.1 document from it.
+`app.describe()` gives a v5 application as data: its routes and providers, its `prefix`, `maxBodySize` and `authenticator`, and the `scheme` a 401 names. `app.describe({ schemas: jsonSchemaOf })`, with `jsonSchemaOf` from `@expressots/core`, adds the JSON Schema of each route's `body`, `params`, `query` and `headers`: what the route accepts, from the schema's own Standard JSON Schema support (zod 4.6 has it). `"x-incomplete"` marks what JSON Schema cannot say. A bundle carries the converter only if it imports it. It holds the values written in the schemas, defaults included, so do not serve it if one of them is a secret. `expressots openapi` writes an OpenAPI 3.1 document from it.
 
-## Uploads and Cookies (v5 preview)
+## Uploads and Cookies
 
 A route reads a body of up to 1 MiB, or `createApp()`'s `maxBodySize`. `maxBodySize` on a route replaces that limit, larger or smaller, in whole bytes above 0. `0` is for the application alone, and means no limit; any other value that is not a whole number, such as `NaN` from an unset variable, stops the start (`EXP4006`):
 
@@ -149,7 +152,7 @@ A request that a schema refuses is answered with 400 (`EXP3003`), and `errors` n
 `cookie(name, value, options?)` returns the text of one `Set-Cookie` header, `HttpOnly`, `Secure`, `SameSite=Lax` and `Path=/` unless told otherwise. The handler's `cookies` reads the value back as it was written:
 
 ```typescript
-import { cookie } from "@expressots/core/next";
+import { cookie } from "@expressots/core";
 
 // One, kept for a day (maxAge is in seconds)
 return Response.json(user, {

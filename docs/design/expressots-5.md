@@ -57,7 +57,7 @@
 +  "@expressots/core": "npm:@expressots/compat@5.0.0",
 ```
 
-`adapter-express` and `shared` move to 5.0.0 like any version bump. Tested with trial packages on `examples/01-starter-api`, npm and pnpm: it type-checks and starts, there is one copy of v4's core, and one file imports v4 and `@expressots/core/next` together **[ran]**. The one line is not tested with Bun, with Yarn or with a real registry alias.
+`adapter-express` and `shared` move to 5.0.0 like any version bump. Tested with trial packages on `examples/01-starter-api`, npm and pnpm: it type-checks and starts, there is one copy of v4's core, and one file imports v4 and `@expressots/core/next` together **[ran]**. Since PR 18 `pnpm test:one-line` proves it from a local registry with npm, pnpm, Yarn 4 and Bun, with a real alias.
 
 **What the peer costs.** Tried apart from the one line, with a trial 4.6 adapter that has `@expressots/core` as a peer: an application that lists only the adapter does not start with Yarn 1 or Yarn 4 ("Cannot find module '@expressots/core'"), and with npm an update of the adapter alone stops (`ERESOLVE`) or, as `npm update`, changes nothing without a word **[ran]**. So the guide has to say: list `@expressots/core`, and update both together.
 
@@ -69,14 +69,14 @@
 | No change at all                    | Also supported: stay on 4.x ([Q2](#7-decisions))      |                                                                                                    |
 | ESM only                            | Not in 5.0                                            | Halves the install, but the Jest setup in the templates is CommonJS                                |
 
-**Forgotten alias.** Core 5 exports compile-time tombstones, as `AppFactory` is today, for the names every v4 app imports: `bootstrap`, `AppContainer`, `CreateModule`, `loadEnvSync`. The compiler then prints the alias line and `expressots upgrade`; a call throws the same text with a new code, EXP1010. They are pure, so an unused one should cost a Worker nothing; the gate checks it.
+**Forgotten alias.** Core 5 exports compile-time tombstones, as `AppFactory` is today, for the names every v4 app imports: `bootstrap`, `AppContainer`, `CreateModule`, `loadEnvSync`. The compiler then prints the alias line and `expressots upgrade`; a call throws the same text with a new code, EXP1012. They are pure, so an unused one should cost a Worker nothing; the gate checks it.
 
 | Install, production only **[ran]** | Today                                 | 5.0.0                                                        |
 | ---------------------------------- | ------------------------------------- | ------------------------------------------------------------ |
 | v5 app                             | 4 packages, 10 MB (core alone 9.1 MB) | 2 packages, about 1.3 MB                                     |
 | v4 app, no preset packages         | 73 packages                           | 74 expected, not installed: compat brings core 5, about 1 MB |
 
-### 1.1 The step before 5.0 (PR 17)
+### 1.1 The step before 5.0 (PRs 17 and 18)
 
 PR 17 moves v4's core to `packages/compat` while `@expressots/core` still has v4's names at its root. In 5.0 compat depends on core. Until PR 18, **core depends on compat**, never both.
 
@@ -102,7 +102,17 @@ Every name core exports is the same object as compat's, so there is one containe
 | Core compiles compat's source into its own `lib`             | An aliased project gets compat, and with pnpm also core through the adapter: two containers, two sets of registries                                     |
 | A package `@expressots/core-v5` in the workspace for a while | Its direction is already 5.0's, but v5 would move out of `packages/core` now and back in PR 18, and a name would be published that 5.0 uses as an alias |
 
-**What PR 18 does with it:** move the three files back over their re-exports in core; turn the dependency round, so that compat has `@expressots/core-v5` and re-exports them from there; replace `v5-application.ts` by a type import; delete core's re-exports, `v5-shared` and core's copy of `llms.txt`; add compat's `/next`; and teach the CLI to look for `check-run` in compat. compat's tests that import `core/src/next` then import the dependency.
+**What PR 18 did with it.** The three files are back in core, the dependency is turned round, and `v5-shared` and core's re-exports are gone. It decided:
+
+| Point                                    | Decision                                                                                                                                                                    |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where compat takes `FrameworkError` from | `@expressots/core-v5/diagnostics`, an internal entry with the three files. From core's root, every v4 application would load all of v5 at its start, about 22 ms            |
+| `testing`                                | v5's is in core and has nothing of v4. compat's wraps it, so that `createTestApp()` still takes an application of either kind and both use one table of in-process handlers |
+| Optional packages (`node-require.ts`)    | Found from the application's `@expressots/core/di`, or `@expressots/compat/di`: an entry only v4's API has                                                                  |
+| Tombstones                               | `bootstrap`, `AppContainer`, `CreateModule`, `loadEnvSync`, and `setupExpressoTSMatchers` in `/testing`. The names below cannot have one                                    |
+| `adapter-express` in the workspace       | Core is a peer and, for its own build and tests, a development dependency under the alias                                                                                   |
+
+**A forgotten alias with a name both versions have.** `inject`, `provide`, `provideSingleton`, `provideTransient`, `AppError`, `StatusCode`, `FrameworkError`, `EventEmitter`, `combineGuards`, `combineModules`, `createModule`, and the types `Principal`, `Guard`, `GuardContext`, `Interceptor`, `EventClass`, `OnEventOptions` and `Scope`. A file with only these gets the compiler's own error: `@inject(TOKEN)` is TS2345 ("not assignable to `Token`"), a class that implements `Principal` TS2416 (`isInRole`), `createTestApp(App)` TS2345 (and EXP1012 at run time). Every v4 application also has one of the four tombstones, in the file that starts it, so the line is always shown once.
 
 ## 2. What v5 lacks
 
@@ -153,7 +163,7 @@ D1 and default headers together do not fit. That is why headers are a line in th
 
 | Change                                                                                     | What handles it                                                                       |
 | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `@expressots/core` is v5                                                                   | Tombstones (EXP1010) name the alias line; Upgrade writes it                           |
+| `@expressots/core` is v5                                                                   | Tombstones (EXP1012) name the alias line; Upgrade writes it                           |
 | `adapter-express` needs core as a peer                                                     | Every template already lists core                                                     |
 | An error with no handler answers a problem document in production, not Express's HTML page | Announced in the 4.x changelog. EXP2002 says it today. `setErrorHandler()` still wins |
 | The banner is JSON in production                                                           | An environment variable restores text; log parsers gain                               |
@@ -293,7 +303,7 @@ One row is one PR. PRs 1 to 5 and 7 can go into 4.6.0, since the preview is not 
 | 26    | Docs site: v5 as current, 4.x as a version, a migration page with section 3's tables                                                                                              | 21                   |                     |
 | –     | **5.0.0-rc**, benchmark run, then **5.0.0**                                                                                                                                       | all                  | Q8                  |
 
-PRs 17 to 24 go on a `v5` branch, so that `main` can still release 4.x. Each PR carries its changeset, tests and docs, and reports µs, KiB and tokens where it touches them.
+PRs 17 to 24 go to `main`, which is 5.0 from PR 17 on. 4.6 lives on the branch `4.x` and is released from there. Each PR carries its changeset, tests and docs, and reports µs, KiB and tokens where it touches them.
 
 ## 7. Decisions
 
