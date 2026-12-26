@@ -135,7 +135,7 @@ That is development. In production it is [a line of JSON](#logs) with `method`, 
 
 - The query string, headers, cookies and bodies are never logged: they carry tokens and personal data. The path is, so do not put a secret in one.
 - **The client's address is personal data** in many countries. `requestLog({ clientAddress: false })` leaves it out.
-- A request Node cannot read as HTTP, or whose URL is not valid, is answered with 400 before any middleware and is not logged.
+- A request Node cannot read as HTTP, or whose URL is not valid, is answered with 400 before any middleware and is not logged. So is one whose `Host` is more than a host with an optional port, or whose target is neither a path nor `http(s)://` and a host, such as `OPTIONS *`.
 
 ### Rate limit
 
@@ -282,6 +282,7 @@ await serve(app, { port: 3000, fallback: legacy });
 - This application's middleware runs first, for every request. It may answer, and it must not read the body of a request it lets through: that is a 500 whose message says so. What `next()` returns for a request the fallback answered carries the status only; changes to it are not sent.
 - OPTIONS on a path that has a route here is answered here, with this application's methods. For CORS, answer preflights in this application's middleware, for both; each application sets the CORS headers of its own responses.
 - A path Express could read as another one (`/users/..`, `/users\7`, a raw `#`, two slashes at the end) gets the 404, so it cannot reach an old copy of a route that has moved.
+- The listener gets the path this application went by: a target that names its host (`GET http://host/orders`) reaches it as `/orders`.
 - If the fallback throws, or returns a promise that rejects, before it has answered, the request is answered with 500 as for a handler.
 - Studio records the requests this application's routes answer, and those a v4 application given as below answers. What any other listener answers is not in Studio, since it may have an agent of its own; for an Express application of yours, [add the agent's middleware](https://www.npmjs.com/package/@expressots/studio-agent) to it.
 
@@ -290,6 +291,13 @@ A v4 application is given as `fallback: await v4.getRequestListener()` ([`@expre
 `toNodeHandler(app, { fallback })` takes it too, as it does `trustProxy`, and stops nothing. WebSocket upgrades are not requests: attach them to the server `serve()` returns.
 
 Handlers on Node get a light request, which builds a full Fetch `Request` only when code needs one, and a value a handler returns is written without building a `Response`. Its headers are read from what Node parsed, and `ctx.url` from the request's target when the URL parser would give that back as it is; anything but `headers.get()`, or but reading the URL's `href`, `pathname` and `search`, builds the real object. Middleware can read and change that response's headers with `get`, `has`, `set`, `append`, `delete` and `getSetCookie` and it still is not built; iterating over them, `clone()` or reading the body builds it. That makes a request two to three times cheaper than building both. `instanceof Request` holds, and so that `new Request(request)` works, the adapter replaces `globalThis.Request` once with a subclass that accepts the light request, as Hono's Node server does. One difference remains: Node's `fetch()` does not take the light request as it is. Pass `request.clone()`, or `new Request(url, request)` to send it to another URL; in development the error says so. `serve(app, { lightweight: false })` builds a full `Request` for every request and changes no global.
+
+A `Response` you return is sent as it is, its body as it streams, and `serve()` looks after what belongs to the connection:
+
+- `return fetch(url)` passes the answer on. Where `fetch()` has unpacked the body, `Content-Encoding` and `Content-Length` are left out, as are the headers of the other connection (`Connection` and what it names, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, `Proxy-Authenticate` and the like). A copy, which `cors()` and `secureHeaders()` make, is handled the same.
+- A `Content-Length` you set must be the body's. An answer that has more or fewer bytes, or whose length is no number, is a 500 and logged; where part of it was sent already, the connection is closed. The length of a value's JSON or text is always set for you.
+- When the client leaves, the body is cancelled, so a file it was read from is closed.
+- An answer that cannot be sent becomes a 500 with `Cache-Control: no-store` and nothing of the first one's headers.
 
 **ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, as adapter-express does. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
 
