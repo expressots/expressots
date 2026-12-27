@@ -12,12 +12,11 @@ import { AppError, StatusCode } from "./index.js";
 import { GlobalExceptionFilter } from "./filters/global-exception.filter.js";
 import {
   ensureJsonType,
-  isUndecodablePath,
+  isRefusedRequest,
   isWithheld,
   messageOf,
   setRefusalHeaders,
   stackWithoutText,
-  statusOfError,
   textOf,
 } from "./problem.js";
 import { EXCEPTION_FILTER_METADATA_KEY } from "./exception-filter-constants.js";
@@ -50,20 +49,6 @@ type FilterConstructor = new (...args: Array<unknown>) => IExceptionFilter;
 interface FoundFilter {
   filter: IExceptionFilter;
   type?: unknown;
-}
-
-/**
- * Whether middleware refused the request with a message for the client, as
- * the body parser does with broken JSON: a 4xx error marked `expose`, or the
- * router with a path it cannot decode. The status alone is not enough: the
- * error of an HTTP client carries the one another server answered with.
- */
-function isRefusedRequest(error: unknown): boolean {
-  return (
-    isUndecodablePath(error) ||
-    ((error as { expose?: unknown } | null | undefined)?.expose === true &&
-      statusOfError(error) < 500)
-  );
 }
 
 /**

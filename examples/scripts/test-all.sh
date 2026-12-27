@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run npm test in every v4 example directory.
+# Run npm test in every example directory.
 set -uo pipefail
 
 export SKIP_DB=1

@@ -113,6 +113,8 @@ export interface ProblemOptions {
 interface ErrorLike {
   name?: unknown;
   type?: unknown;
+  body?: unknown;
+  errno?: unknown;
   message?: unknown;
   stack?: unknown;
   status?: unknown;
@@ -163,19 +165,34 @@ function isAppError(error: unknown): error is AppError {
 }
 
 /**
+ * Whether the body parser passed the error on from the application's `verify`
+ * or from the parsing. It marks each `expose: true`, whoever wrote the text,
+ * and adds the body, as bytes or as text, and a `type` when there is none.
+ */
+function isThrownInParser(like: ErrorLike): boolean {
+  return (
+    like.expose === true &&
+    like.type !== undefined &&
+    (typeof like.body === "string" || ArrayBuffer.isView(like.body))
+  );
+}
+
+/**
  * Whether the error was raised on purpose, with a message meant for the
  * client: it has an error status, and is an `AppError` or marked
  * `expose: true`, as `http-errors` and the body parser mark theirs. A class
- * that is only named `AppError` and has no status says nothing. A 4xx status alone does not say so: the
- * error of an HTTP client has the status another server answered with, and a
- * text about that server. It is the rule of `@expressots/micro`.
+ * that is only named `AppError` and has no status says nothing. A 4xx status
+ * alone does not say so: the error of an HTTP client has the status another
+ * server answered with, and a text about that server. It is the rule of
+ * `@expressots/micro`. The body parser marks whatever is thrown in it, so
+ * there only an `AppError` counts.
  * @internal
  */
 export function isMeantForClient(error: unknown): boolean {
   const like = (error ?? {}) as ErrorLike;
   return (
     (isErrorStatus(like.status) || isErrorStatus(like.statusCode)) &&
-    (like.expose === true || isAppError(error))
+    (isAppError(error) || (like.expose === true && !isThrownInParser(like)))
   );
 }
 
@@ -202,14 +219,40 @@ export function textOf(value: unknown): string {
   }
 }
 
+/** What the client is told when the application's check refused the body. */
+const REFUSED_BODY =
+  "The request body did not pass the application's check. If it is signed, send exactly the bytes that were signed, with their signature.";
+
 /**
- * What the client is told when the body parser cannot read a body, by the
- * `type` of its error. The parser's own messages quote what was sent.
+ * What the client is told when the body does not have its format.
+ * @internal
  */
-const UNREADABLE_BODY = new Map<unknown, string>([
+export const BROKEN_BODY =
+  "The request body could not be parsed. Send a body that is valid for its Content-Type, such as a JSON object or array for application/json.";
+
+/** What the client is told when the body does not have its compression. */
+const BROKEN_COMPRESSION =
+  "The request body could not be decompressed. Send a complete body that is compressed as its Content-Encoding says, or send it without compression.";
+
+/**
+ * What the client is told when the body parser refuses a body, by the `type`
+ * of its error. The parser's own message can quote what was sent, or be the
+ * one of an error thrown in the application's `verify`.
+ */
+const REFUSED_BY_PARSER = new Map<unknown, string>([
+  ["entity.parse.failed", BROKEN_BODY],
+  ["entity.verify.failed", REFUSED_BODY],
   [
-    "entity.parse.failed",
-    "The request body could not be parsed. Send a body that is valid for its Content-Type, such as a JSON object or array for application/json.",
+    "entity.too.large",
+    "The request body is too large. Send a smaller body, or split it over several requests.",
+  ],
+  [
+    "parameters.too.many",
+    "The request body has too many parameters. Send fewer of them, or split them over several requests.",
+  ],
+  [
+    "querystring.parse.rangeError",
+    "The parameters of the request body are nested too deeply. Send them with fewer levels, or send the body as JSON.",
   ],
   [
     "charset.unsupported",
@@ -219,7 +262,40 @@ const UNREADABLE_BODY = new Map<unknown, string>([
     "encoding.unsupported",
     "The Content-Encoding is not supported. Send the body without compression.",
   ],
+  [
+    "request.size.invalid",
+    "The size of the request body is not the one in its Content-Length. Send the length of the body in bytes.",
+  ],
+  [
+    "request.aborted",
+    "The request ended before its body was complete. Send it again.",
+  ],
 ]);
+
+/** Codes of Node's errors for a body that is not gzip, deflate, br or zstd. */
+const DECOMPRESSION_CODE = /^(Z_|ERR__ERROR_|ERR_BROTLI_|ZSTD_)/;
+
+/**
+ * What the client is told when the body parser refused the body, `undefined`
+ * for any other error. That includes whatever `verify` throws, but an
+ * `AppError`: a thrown text looks like an error made with `http-errors`.
+ */
+function refusedByParser(error: unknown): string | undefined {
+  const like = (error ?? {}) as ErrorLike;
+  const text = REFUSED_BY_PARSER.get(like.type);
+  const ownType =
+    text !== undefined && text !== BROKEN_BODY && text !== REFUSED_BODY;
+  if (isThrownInParser(like) && !ownType) {
+    return typeof like.body === "string" ? BROKEN_BODY : REFUSED_BODY;
+  }
+  if (text) return text;
+  const isDecompression =
+    like.expose === true &&
+    typeof like.errno === "number" &&
+    typeof like.code === "string" &&
+    DECOMPRESSION_CODE.test(like.code);
+  return isDecompression ? BROKEN_COMPRESSION : undefined;
+}
 
 /**
  * Whether this is the router's error for a path parameter that cannot be
@@ -236,16 +312,33 @@ export function isUndecodablePath(error: unknown): boolean {
 }
 
 /**
- * What the client is told about a request that could not be read, when the
- * error's own message quotes a piece of it. `undefined` for any other error.
+ * What the client is told about a request that could not be read: a fixed text
+ * for each reason, and nothing else of the error, whose message can quote what
+ * was sent. `undefined` for any other error. Who answers with it logs the error.
  * @internal
  */
 export function unreadableRequest(error: unknown): string | undefined {
   if (isUndecodablePath(error)) {
     return "The path could not be decoded. Percent-encode its parameters as UTF-8, a % as %25.";
   }
-  if (error instanceof AppError || statusOfError(error) >= 500) return;
-  return UNREADABLE_BODY.get((error as ErrorLike).type);
+  if (isAppError(error) || statusOfError(error) >= 500) return;
+  return refusedByParser(error);
+}
+
+/**
+ * Whether middleware refused the request with a message for the client, as
+ * the body parser does with a body that is broken or too large: a 4xx error
+ * marked `expose`, or a request that could not be read. The status alone is
+ * not enough: the error of an HTTP client carries the one another server
+ * answered with.
+ * @internal
+ */
+export function isRefusedRequest(error: unknown): boolean {
+  return (
+    unreadableRequest(error) !== undefined ||
+    ((error as ErrorLike | null | undefined)?.expose === true &&
+      statusOfError(error) < 500)
+  );
 }
 
 /**
@@ -273,8 +366,8 @@ export function isWithheld(
  *   `AppError`, or an error with `expose: true`. For any other error, also
  *   one that carries a 4xx status, it is a fixed sentence, unless
  *   {@link ProblemOptions.exposeUnexpected} is set. A body or a path that
- *   could not be read has a fixed sentence too, and no stack trace: the
- *   parser's message quotes what was sent.
+ *   could not be read has a fixed sentence too, and nothing else of the
+ *   error: the parser's can quote what was sent, or be one of `verify`.
  * - `errorCode` is the error's own code when it has one, and `EXP2002`
  *   for an unexpected error.
  *
@@ -323,17 +416,19 @@ export function problemFromError(
   const instance = appError?.instance ?? options.instance;
   if (instance) problem.instance = instance;
 
-  const ownCode =
-    meantForClient && typeof like.errorCode === "string"
-      ? like.errorCode
-      : frameworkCodeOf(error);
-  if (ownCode) {
-    problem.errorCode = ownCode;
-  } else if (!meantForClient) {
-    problem.errorCode = "EXP2002";
+  if (unreadable === undefined) {
+    const ownCode =
+      meantForClient && typeof like.errorCode === "string"
+        ? like.errorCode
+        : frameworkCodeOf(error);
+    if (ownCode) {
+      problem.errorCode = ownCode;
+    } else if (!meantForClient) {
+      problem.errorCode = "EXP2002";
+    }
   }
 
-  if (meantForClient) {
+  if (meantForClient && unreadable === undefined) {
     if (like.details && typeof like.details === "object") {
       problem.details = like.details;
     }

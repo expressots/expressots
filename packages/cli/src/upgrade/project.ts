@@ -201,10 +201,31 @@ export class Project {
 
 	/** Whether a package is installed, as v4 asks before it applies middleware. */
 	hasPackage(name: string): boolean {
-		for (let dir = this.root; ; dir = dirname(dir)) {
-			if (existsSync(join(dir, "node_modules", name))) return true;
-			if (dirname(dir) === dir) return false;
-		}
+		// pnpm and Bun keep what no package.json names in a directory of their
+		// own, where v4 finds it from where it is installed itself.
+		const places = [".", ".pnpm/node_modules", ".bun/node_modules"];
+		return upwards(this.root).some((dir) =>
+			places.some((place) =>
+				existsSync(join(dir, "node_modules", place, name)),
+			),
+		);
+	}
+
+	/**
+	 * Whether a package is installed, or a package.json from here up names it:
+	 * then an installation elsewhere may have it.
+	 */
+	mayHavePackage(name: string): boolean {
+		return (
+			this.hasPackage(name) ||
+			upwards(this.root).some((dir) =>
+				dependsOn(dir, name, [
+					"dependencies",
+					"devDependencies",
+					"optionalDependencies",
+				]),
+			)
+		);
 	}
 
 	private readZod(): boolean {
@@ -544,14 +565,28 @@ export class Project {
 	}
 }
 
-/** Whether a project's package.json has a package among its `dependencies`. */
-function dependsOn(root: string, name: string): boolean {
+/** A directory and those above it. */
+function upwards(dir: string): Array<string> {
+	const above = dirname(dir);
+	return above === dir ? [dir] : [dir, ...upwards(above)];
+}
+
+/** Whether a directory's package.json has a package among these. */
+function dependsOn(
+	root: string,
+	name: string,
+	kinds: ReadonlyArray<string> = ["dependencies"],
+): boolean {
 	const file = join(root, "package.json");
 	if (!existsSync(file)) return false;
-	const { dependencies } = JSON.parse(readFileSync(file, "utf8")) as {
-		dependencies?: Record<string, string>;
-	};
-	return dependencies?.[name] !== undefined;
+	let named: Record<string, Record<string, string> | undefined>;
+	try {
+		named = JSON.parse(readFileSync(file, "utf8"));
+	} catch {
+		// One above the project may be anybody's. No package manager reads it.
+		return false;
+	}
+	return kinds.some((kind) => named?.[kind]?.[name] !== undefined);
 }
 
 /** `expressots.config.ts:3`, and what TypeScript says of that place. */

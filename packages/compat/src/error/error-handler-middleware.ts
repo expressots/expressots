@@ -2,13 +2,16 @@ import { NextFunction, Request, Response } from "express";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { AppError } from "./app-error.js";
 import { isProductionEnvironment } from "./environment.js";
+import { logRefusedRequest } from "./log-refused.js";
 import {
   ensureJsonType,
+  isRefusedRequest,
   isWithheld,
   problemInstance,
   problemFromError,
   sendProblem,
   setRefusalHeaders,
+  unreadableRequest,
 } from "./problem.js";
 import { StatusCode } from "./status-code.js";
 import { beautifyStackTrace } from "./utils.js";
@@ -26,8 +29,9 @@ function logUnhandled(error: unknown, req: Request | undefined): void {
 /**
  * errorHandler is a custom Express error-handling middleware function.
  * It sets the status code, and sends a JSON response containing the status code and error message.
- * An error that is no `AppError` is answered with a 500 without its message, whatever status it carries.
- * What is answered with a 5xx is logged.
+ * A request that middleware refused, as the body parser does with a broken or a too large body, is answered with its 4xx status.
+ * Any other error that is no `AppError` is answered with a 500 without its message, whatever status it carries.
+ * What is answered with a 5xx is logged, and so is what the body parser refused, whose answer has a fixed text.
  * @param error - An instance of IAppError containing error details.
  * @param res - The Express response object.
  * @param next - The Express next function for passing control to the next middleware function.
@@ -40,6 +44,7 @@ function defaultErrorHandler(
   showStackTrace: boolean = false,
 ): void {
   try {
+    const refused = !(error instanceof AppError) && isRefusedRequest(error);
     ensureJsonType(res, "application/json");
     if (error instanceof AppError) {
       setRefusalHeaders(res, error.statusCode);
@@ -47,6 +52,11 @@ function defaultErrorHandler(
         code: error.statusCode,
         error: error.message,
       });
+    } else if (refused) {
+      // The text of a problem document: a fixed one for what the parser refused.
+      const { status, detail } = problemFromError(error);
+      setRefusalHeaders(res, status);
+      res.status(status).json({ code: status, error: detail });
     } else {
       res.status(StatusCode.InternalServerError).json({
         code: StatusCode.InternalServerError,
@@ -54,11 +64,17 @@ function defaultErrorHandler(
       });
     }
 
-    if (!(error instanceof AppError) || error.statusCode >= 500) {
+    if (error instanceof AppError ? error.statusCode >= 500 : !refused) {
       logUnhandled(error, res.req);
+    } else if (refused) {
+      logRefusedRequest(error, res.req);
     }
 
-    if (showStackTrace && error.stack) {
+    if (
+      showStackTrace &&
+      error.stack &&
+      unreadableRequest(error) === undefined
+    ) {
       beautifyStackTrace(error.stack);
     }
   } catch (error) {
@@ -122,6 +138,8 @@ export function problemErrorHandler(
     // trace of what it was.
     if (problem.status < 500 && isWithheld(error)) {
       logUnhandled(error, req);
+    } else {
+      logRefusedRequest(error, req);
     }
     report?.(error, problem.status, req);
   } catch (failure) {

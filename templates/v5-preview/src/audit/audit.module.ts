@@ -1,4 +1,4 @@
-import { createModule } from "@expressots/core/next";
+import { createModule } from "@expressots/core";
 import { AdminController } from "./admin.controller";
 import { UserCreatedHandler } from "./user-created.handler";
 

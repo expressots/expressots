@@ -506,9 +506,9 @@ describe("a body that is not JSON, with exception filters and problem documents"
     expect(answer.text).not.toContain(SECRET);
   });
 
-  it("stays a 500 without problemJson, as in 4.6.0", async () => {
+  it("is a 400 without problemJson too", async () => {
     const baseUrl = await start({ errors: filtersOn });
-    expect((await send(baseUrl, "/values/zod", json("{"))).status).toBe(500);
+    expect((await send(baseUrl, "/values/zod", json("{"))).status).toBe(400);
   });
 });
 

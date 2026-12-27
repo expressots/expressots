@@ -1,46 +1,20 @@
-import {
-    AppExpress,
-    setupAuthorizationForExpress,
-} from "@expressots/adapter-express";
-import { AppContainer, CreateModule } from "@expressots/core";
-import { JwtAuthProvider } from "./auth/jwt-auth.provider";
-import { JWT_SECRET, readJwtSecret } from "./auth/jwt-secret";
+import { createApp, createModule, requireAuth } from "@expressots/core";
+import { secureHeaders } from "@expressots/micro/middleware";
 import { AuthController } from "./auth/auth.controller";
+import { JwtAuthenticator } from "./auth/jwt.authenticator";
+import { ENV, env } from "./env";
 import { UserController } from "./users/user.controller";
-import { UserRepository } from "./users/user.repository";
 
-export class App extends AppExpress {
-    private readonly container: AppContainer = this.configContainer([
-        CreateModule([
-            AuthController,
-            UserController,
-            UserRepository,
-            JwtAuthProvider,
-        ]),
-    ]);
+const AppModule = createModule([
+    AuthController,
+    UserController,
+    { provide: ENV, useValue: env },
+]);
 
-    globalConfiguration(): void {
-        this.setGlobalRoutePrefix("/api");
-    }
-
-    async configureServices(): Promise<void> {
-        this.container.Container.bind(JWT_SECRET).toConstantValue(
-            readJwtSecret(),
-        );
-        this.Middleware.applyPreset("api");
-
-        setupAuthorizationForExpress(
-            this.container.Container,
-            {},
-            this.Middleware,
-            JwtAuthProvider,
-        );
-
-        // A refusal is answered as application/problem+json (RFC 9457).
-        this.Middleware.setErrorHandler({ problemJson: true });
-    }
-
-    async postServerInitialization(): Promise<void> {}
-
-    async serverShutdown(): Promise<void> {}
-}
+export const app = createApp([AppModule], {
+    prefix: "/api",
+    middleware: [secureHeaders()],
+    authenticate: JwtAuthenticator,
+    // Deny by default: every route needs a caller unless it is marked public.
+    guards: [requireAuth()],
+});

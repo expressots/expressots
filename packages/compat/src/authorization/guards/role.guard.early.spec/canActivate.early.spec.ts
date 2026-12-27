@@ -13,7 +13,7 @@ describe("RoleGuard.canActivate() canActivate method", () => {
   beforeEach(() => {
     mockPrincipal = {
       details: { id: "user123" },
-      isAuthenticated: jest.fn(),
+      isAuthenticated: jest.fn().mockResolvedValue(true),
       isInRole: jest.fn(),
       isResourceOwner: jest.fn(),
     } as unknown as Principal;
@@ -83,6 +83,18 @@ describe("RoleGuard.canActivate() canActivate method", () => {
       expect(result.error).toBeInstanceOf(AppError);
       expect(result.error?.statusCode).toBe(StatusCode.Forbidden);
       expect(result.error?.message).toBe("Access denied");
+    });
+
+    it("should ask a caller that is not authenticated to authenticate", async () => {
+      guard = new RoleGuard(["admin", "moderator"]);
+      (mockPrincipal.isInRole as jest.Mock).mockResolvedValue(false);
+      (mockPrincipal.isAuthenticated as jest.Mock).mockResolvedValue(false);
+
+      const result = await guard.canActivate(mockContext);
+
+      expect(result.allowed).toBe(false);
+      expect(result.error?.statusCode).toBe(StatusCode.Unauthorized);
+      expect(result.error?.message).toBe("Authentication required");
     });
   });
 });

@@ -262,7 +262,7 @@ export class AdminController {
   - the guard reads the principal where an anonymous caller gets to, since there is none in v5;
   - the guard lets anonymous callers in and `getUser()` can return `null`, for which v4 refuses.
 - A custom guard class is rewritten if it reads only `principal` and `route.params`: `canActivate` becomes `check`, `GuardResult.allow()` becomes `true`, and it gains a `name`. The same holds for an interceptor that returns what one `next.handle()` gives, below.
-- Finding `guard-status`: an anonymous caller at a role guard got 403 and gets 401. v4 runs stacked decorators from the lowest up, so this holds also under a `@RequireAuthentication()` written above the role guard. It also names the guard classes v4 ran before the one that asks for a caller: v5 asks first, so they no longer see an anonymous one.
+- Finding `guard-status`: an anonymous caller refused at a role guard got 403 from 4.x, or from a guard of the project's own also with `@expressots/compat` 5, and gets 401. v4 runs stacked decorators from the lowest up, so this holds also under a `@RequireAuthentication()` written above the role guard. It also names the guard classes v4 ran before the one that asks for a caller: v5 asks first, so they no longer see an anonymous one.
 
 Found while building it. They were checked by sending the same requests to both versions:
 
@@ -368,7 +368,8 @@ Each message is preceded by its place, and each fix ends with "Then run upgrade 
 
 - Middleware that is not a statement of its own (behind an `if`, in a loop, by a function that is handed `this`) is `express-middleware` too, never `app-hook`: `bootstrap()` of a provider has no `this.Middleware`, so the check would be lost.
 - The middleware of a package counts as possible authentication, unless the package is in `OPEN_PACKAGES` (`names.ts`), which ask nobody who they are: its code is not read, and a neutral name says nothing. So no route behind it is written `public: true`, and without an `Authenticator` they stay on v4.
-- An `app-hook`, an `express-middleware` or a `trust-proxy` in `App` blocks every module, since it applies to every route. The rest block their own slice.
+- v4 skips the rate limit, `session()` and `headers: "lusca"` where their package is missing. Neither installed nor named in a `package.json` from the project up, it is `changed`: nothing is lost. Named and not installed, it blocks, since an installation elsewhere may have it.
+- An `app-hook`, a blocked `express-middleware` or a `trust-proxy` in `App` blocks every module, since it applies to every route. The rest block their own slice.
 - `controller-state` is rewritten rather than only reported: `scope: "request"` is v4's lifetime. It applies to any field that is not `inject()` or a `readonly` primitive, **because freezing does not cover arrays and maps**: they would pass one caller's data to the next without an error.
 
 ### Reported: found while designing

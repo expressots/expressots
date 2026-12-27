@@ -27,13 +27,19 @@ test("the adapter has core as a peer, not as a dependency", () => {
 });
 
 test("every v4 template and example has v4's core under core's name", () => {
-  const isV5 = (dir) => /v5-preview|16-oauth-sign-in/.test(dir);
+  // A v5 project has no adapter. The only v4 project without one is a library.
+  const isV4 = (dir, dependencies) =>
+    dir === "templates/provider" ||
+    dependencies["@expressots/adapter-express"] !== undefined;
   for (const top of ["templates", "examples"])
     for (const name of fs.readdirSync(path.join(ROOT, top))) {
       const dir = `${top}/${name}`;
       if (!fs.existsSync(path.join(ROOT, dir, "package.json"))) continue;
-      const core = manifest(dir).dependencies["@expressots/core"];
-      assert.equal(core.startsWith("npm:@expressots/compat@"), !isV5(dir), dir);
+      const { dependencies } = manifest(dir);
+      const line = dependencies["@expressots/core"].startsWith(
+        "npm:@expressots/compat@",
+      );
+      assert.equal(line, isV4(dir, dependencies), dir);
     }
 });
 
@@ -54,7 +60,6 @@ test("an example that names express has the adapter's range", () => {
     .map((name) => `examples/${name}`)
     .filter((dir) => fs.existsSync(path.join(ROOT, dir, "package.json")))
     .filter((dir) => manifest(dir).dependencies?.express);
-  assert.ok(examples.length > 0);
   for (const dir of examples) {
     const { dependencies } = manifest(dir);
     assert.equal(dependencies.express, adapter.dependencies.express, dir);

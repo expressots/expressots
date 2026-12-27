@@ -16,6 +16,15 @@ Release notes live here. Run `pnpm changeset` to record a change; see https://gi
 
 The 4 is the major version. A dist-tag `v4` is not possible: npm refuses tags that read as a version range.
 
+The order, after the checks and your yes:
+
+1. The tag `vX.Y.Z` in `expressots/templates`. `expressots new` downloads the tag of its own version, so it has to be there before the CLI is.
+2. The packages on npm, and a wait until npm serves them.
+3. The branch of `expressots/templates`, which people see at once, and its GitHub release.
+4. The tags and the GitHub release here.
+
+A run that stops after step 1 leaves a templates tag that nobody uses yet. The next run goes on when the tag has the content of `templates/` here, and stops when it has not. The script never moves or deletes a pushed tag.
+
 - **See the plan and the checks, change nothing:** `pnpm release:report`, for a candidate `pnpm release --candidate --report-only`.
 - **Candidate:** `pnpm release --candidate` on `main`. For the first one of a new major, answer `major` to the question about the size; for the next ones press Enter.
 - **Final version:** `pnpm release` on `main`. After `5.0.0-rc.2` it proposes `5.0.0`.

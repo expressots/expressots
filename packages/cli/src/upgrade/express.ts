@@ -60,7 +60,8 @@ export function looksLikeAuth(name: string): boolean {
 const RATE_LIMIT = "rate-limit";
 /** What works as the middleware of one route. */
 const ON_A_ROUTE = new Set([RATE_LIMIT, "request-log"]);
-const BEHIND_PROXY = "behind a proxy it needs trustProxy, an option of serve()";
+export const BEHIND_PROXY =
+	"behind a proxy it needs trustProxy, an option of serve()";
 
 /** The functions in the argument of `add()` or of a route, by their names. */
 export function handlersIn(
