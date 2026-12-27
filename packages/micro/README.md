@@ -91,7 +91,7 @@ The path in `app.use("/admin", …)` is a plain prefix: it covers `/admin` and e
 
 ### CORS and security headers
 
-`@expressots/micro/middleware` has `cors()` and `secureHeaders()`. They work in `micro()` and in `createApp()` from `@expressots/core/next`, and an application that does not import them carries none of their code.
+`@expressots/micro/middleware` has `cors()` and `secureHeaders()`. They work in `micro()` and in `createApp()` from `@expressots/core`, and an application that does not import them carries none of their code.
 
 ```ts
 import { cors, secureHeaders } from "@expressots/micro/middleware";
