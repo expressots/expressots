@@ -9,13 +9,63 @@ import { isAbsolute } from "node:path";
 import type TS from "typescript";
 import type { FileEdits } from "./edits";
 import { join, relative } from "./paths";
-import { installed, type Project, readTsconfig } from "./project";
+import { installed, majorOf, type Project, readTsconfig } from "./project";
 import type { TypeScript } from "./typescript";
 
 export const ADAPTER = "@expressots/adapter-express";
+export const CORE = "@expressots/core";
+/** v5's names where the name `@expressots/core` is v4's API, and where it is v5's. */
+export const V5_BESIDE_V4 = `${CORE}/next`;
+export const V5_ALONE = CORE;
+const COMPAT = "@expressots/compat";
+/** The packages that have one version with core. */
+const WITH_CORE =
+	/^@expressots\/(core|adapter-express|shared|micro|auth|cli|studio|studio-agent)$/;
+const RANGE_5 = "^5.0.0";
+/** What core 5 has under `/testing`; the rest of 4.6's is only in compat. */
+export const TESTING_5 = new Set([
+	"createTestApp",
+	"isV5App",
+	"startTestApp",
+	"createFluentRequest",
+	"request",
+	"CreateTestAppOptions",
+	"FluentRequest",
+	"FluentRequestBuilder",
+	"FluentResponse",
+	"HttpMethod",
+	"MockProviderConfig",
+	"TestAppResult",
+	"TimeAssertion",
+]);
+/** Whether a test reads what only compat's `createTestApp()` returns, as its container and port. */
+export function readsCompatResult(p: Project, file: TS.SourceFile): boolean {
+	const { ts, checker } = p;
+	let found = false;
+	p.walk(file, (node) => {
+		if (found) return false;
+		const [from, name] = ts.isPropertyAccessExpression(node)
+			? [node.expression, node.name.text]
+			: ts.isBindingElement(node)
+				? [node.parent, (node.propertyName ?? node.name).getText()]
+				: [];
+		if (!from || !name) return;
+		const type = checker.getTypeAtLocation(from).symbol?.name;
+		found =
+			(type === "TestAppResult" &&
+				!/^(request|app|baseUrl|cleanup)$/.test(name)) ||
+			(type === "ITestApp" && !/^(get|isBound|close)$/.test(name));
+	});
+	return found;
+}
+/** What `@expressots/core` has under the same name and meaning in compat and in 5. */
+const IN_BOTH = new Set(["AppError", "StatusCode"]);
+/** Options of `createTestApp()` that only compat's takes. */
+const TESTING_4 = /^(skipModules|enableLogging|autoCleanup|shutdown|port)$/;
 /** What v4 needed, and the package whose import says that the project still does. */
 const V4_PACKAGES: Readonly<Record<string, string>> = {
 	[ADAPTER]: ADAPTER,
+	"@expressots/shared": "@expressots/shared",
 	express: "express",
 	"@types/express": "express",
 };
@@ -40,8 +90,20 @@ export interface Kept {
 	list?: string;
 }
 
+/**
+ * A range that allows 5: the same where it does already or is a tag. None for
+ * what is no range, as `file:`, `workspace:` or `$name`.
+ */
+function range5(text: string): string | undefined {
+	const range = text.replace(/^npm:@expressots\/(?:compat|core)@/, "");
+	if (/^[$]|:|\//.test(range) || !range) return undefined;
+	return majorOf(range) < 5 ? RANGE_5 : range;
+}
+
 export class ProjectFiles {
 	private readonly ts: TypeScript;
+	/** Whether nothing of v4 is left, as {@link manifest} last found it. */
+	isPure = false;
 
 	constructor(private readonly p: Project) {
 		this.ts = p.ts;
@@ -68,9 +130,10 @@ export class ProjectFiles {
 		const edits = p.edit(file);
 		const all = this.dependencies(file);
 		const used = this.stillUsed(texts);
+		this.isPure = !v4Stays && !used.has(ADAPTER) && !used.has(CORE);
 		const isGone = ({ name }: { name: string }): boolean =>
 			!v4Stays && name in V4_PACKAGES && !used.has(name);
-		const core = all.find(({ name }) => name === "@expressots/core");
+		const core = all.find(({ name }) => name === CORE);
 		const adds =
 			core && !all.some(({ name }) => name === "@expressots/micro")
 				? core
@@ -91,6 +154,23 @@ export class ProjectFiles {
 				isLast,
 			);
 		}
+		const root = this.root(file)!;
+		const pins = PINS.map((path) => ({
+			path,
+			list: this.pinned(root, path),
+		}));
+		for (const one of [
+			...all.filter((one) => !isGone(one)),
+			...pins.flatMap(({ list }) =>
+				list
+					? this.properties(list).map((property) => ({
+							name: this.key(property),
+							property,
+						}))
+					: [],
+			),
+		])
+			this.toVersion5(edits, one.name, one.property);
 		for (const list of new Set(all.map((one) => one.list)))
 			this.remove(
 				edits,
@@ -102,21 +182,13 @@ export class ProjectFiles {
 			);
 		if (!edits.isEmpty) edited.set(file, edits);
 		if (v4Stays) return [];
-		const root = this.root(file)!;
 		return [
 			...all.flatMap(({ name }) => {
 				const uses = used.get(name);
 				return uses ? [{ name, uses }] : [];
 			}),
-			...PINS.flatMap((path) => {
-				let list: TS.Expression | undefined = root;
-				for (const key of path)
-					list =
-						list && this.ts.isObjectLiteralExpression(list)
-							? this.value(list, key)
-							: undefined;
-				if (!list || !this.ts.isObjectLiteralExpression(list))
-					return [];
+			...pins.flatMap(({ path, list }) => {
+				if (!list) return [];
 				return this.properties(list)
 					.map((one) => this.key(one))
 					.filter((name) => name in V4_PACKAGES && !used.has(name))
@@ -129,6 +201,78 @@ export class ProjectFiles {
 		];
 	}
 
+	private pinned(
+		root: TS.ObjectLiteralExpression,
+		path: ReadonlyArray<string>,
+	): TS.ObjectLiteralExpression | undefined {
+		let list: TS.Expression | undefined = root;
+		for (const key of path)
+			list =
+				list && this.ts.isObjectLiteralExpression(list)
+					? this.value(list, key)
+					: undefined;
+		return list && this.ts.isObjectLiteralExpression(list)
+			? list
+			: undefined;
+	}
+
+	/**
+	 * A package of ExpressoTS at 5. Core is compat under core's name while
+	 * something of v4 is left, and itself once nothing is.
+	 */
+	private toVersion5(
+		edits: FileEdits,
+		name: string,
+		{ initializer }: TS.PropertyAssignment,
+	): void {
+		if (!WITH_CORE.test(name) || !this.ts.isStringLiteral(initializer))
+			return;
+		const { text } = initializer;
+		const range = range5(text);
+		let next = range ?? text;
+		if (name === CORE) {
+			const wanted = this.isPure ? "core" : "compat";
+			if (range === undefined) next = this.tarball(text, wanted) ?? text;
+			else if (!this.isPure) next = `npm:${COMPAT}@${range}`;
+		}
+		if (next !== text)
+			edits.replace(
+				initializer.getStart(edits.file),
+				initializer.end,
+				JSON.stringify(next),
+			);
+	}
+
+	/** The tarball of another package beside core's, as `file:` names it. */
+	private tarball(version: string, name: string): string | undefined {
+		const [, protocol, path] =
+			/^(file|link|portal):(.*)$/.exec(version) ?? [];
+		if (!protocol) return undefined;
+		const at = path.search(/[^/\\]*[/\\]?$/);
+		const folder = path.slice(0, at);
+		const last = path.slice(at);
+		if (/^(core|compat)[/\\]?$/.test(last))
+			return `${protocol}:${folder}${last.replace(/^(core|compat)/, name)}`;
+		// The name of a tarball has a hash of its own.
+		const [, start, isLinked] =
+			/^(.*)(?:core|compat)-.*?(-linked-\w+)?\.(?:tgz|tar\.gz)$/.exec(
+				last,
+			) ?? [];
+		if (start === undefined) return undefined;
+		const from = isAbsolute(folder) ? folder : join(this.p.root, folder);
+		const beside = (existsSync(from) ? readdirSync(from) : [])
+			.filter(
+				(one) =>
+					one.startsWith(`${start}${name}-`) &&
+					/\.(tgz|tar\.gz)$/.test(one) &&
+					one.includes("-linked-") === Boolean(isLinked),
+			)
+			.sort();
+		return beside.length > 0
+			? `${protocol}:${folder}${beside[beside.length - 1]}`
+			: undefined;
+	}
+
 	/** The version of `@expressots/micro` that goes with core's, as package.json says that. */
 	private microVersion(
 		file: TS.JsonSourceFile,
@@ -137,9 +281,9 @@ export class ProjectFiles {
 		const { ts, p } = this;
 		const { initializer } = core;
 		const version = ts.isStringLiteral(initializer) ? initializer.text : "";
-		const [, protocol, path] =
-			/^(file|link|portal):(.*)$/.exec(version) ?? [];
-		if (!protocol) return version;
+		const range = range5(version);
+		if (range !== undefined) return range;
+		if (!/^(file|link|portal):/.test(version)) return version;
 		// npm refuses a version that is not the one its overrides name.
 		const root = this.root(file)!;
 		for (const key of ["overrides", "resolutions"]) {
@@ -150,27 +294,9 @@ export class ProjectFiles {
 				this.value(pins, "@expressots/micro");
 			if (pin && ts.isStringLiteral(pin)) return pin.text;
 		}
-		// Beside core: a folder, or a tarball, whose name has a hash of its own.
-		const at = path.search(/[^/\\]*[/\\]?$/);
-		const folder = path.slice(0, at);
-		const name = path.slice(at);
-		if (/^core[/\\]?$/.test(name))
-			return `${protocol}:${folder}${name.replace("core", "micro")}`;
-		const [, start, isLinked] =
-			/^(.*)core-.*?(-linked-\w+)?\.(?:tgz|tar\.gz)$/.exec(name) ?? [];
-		if (start !== undefined) {
-			const from = isAbsolute(folder) ? folder : join(p.root, folder);
-			const beside = (existsSync(from) ? readdirSync(from) : [])
-				.filter(
-					(one) =>
-						one.startsWith(`${start}micro-`) &&
-						/\.(tgz|tar\.gz)$/.test(one) &&
-						one.includes("-linked-") === Boolean(isLinked),
-				)
-				.sort();
-			if (beside.length > 0)
-				return `${protocol}:${folder}${beside[beside.length - 1]}`;
-		}
+		// Beside core: a folder, or a tarball.
+		const beside = this.tarball(version, "micro");
+		if (beside) return beside;
 		return installed(p.root, "@expressots/core")?.version ?? "latest";
 	}
 
@@ -372,19 +498,146 @@ export class ProjectFiles {
 						add(name, position);
 			const type = text.search(EXPRESS_TYPE);
 			if (type >= 0) add("@types/express", type);
+			for (const [module, position] of named)
+				if (
+					!this.p.isCore5 &&
+					((module === CORE && this.takesV4(file, text)) ||
+						/^@expressots\/core\/(di|render|path-resolver)$/.test(
+							module,
+						) ||
+						(module === `${CORE}/testing` &&
+							this.onlyInCompat(file, text)))
+				)
+					add(CORE, position);
 		};
+		for (const file of this.codeFiles())
+			read(file, texts.get(file) ?? readFileSync(file, "utf8"));
+		return used;
+	}
+
+	/**
+	 * Whether a file takes more from `@expressots/core` than what core 5 has
+	 * there too: a module moved while others stayed keeps that import.
+	 */
+	private takesV4(file: string, text: string): boolean {
+		const { ts } = this;
+		const { statements } = ts.createSourceFile(
+			file,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+		);
+		const imports = statements.filter(
+			(one): one is TS.ImportDeclaration =>
+				ts.isImportDeclaration(one) &&
+				ts.isStringLiteral(one.moduleSpecifier) &&
+				one.moduleSpecifier.text === CORE,
+		);
+		const named = text.split(new RegExp(`["'\`]${CORE}["'\`]`)).length - 1;
+		return (
+			// A require(), a mock or a re-export is not looked into.
+			imports.length !== named ||
+			imports.some(({ importClause }) => {
+				const names = importClause?.namedBindings;
+				return !(
+					names &&
+					!importClause.name &&
+					ts.isNamedImports(names) &&
+					names.elements.every(({ name, propertyName }) =>
+						IN_BOTH.has((propertyName ?? name).text),
+					)
+				);
+			})
+		);
+	}
+
+	/** Whether a file takes something from `/testing` that core 5 does not have there. */
+	private onlyInCompat(file: string, text: string): boolean {
+		const { ts } = this;
+		const { statements } = ts.createSourceFile(
+			file,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+		);
+		const givesOption = (node: TS.Node): boolean =>
+			(ts.isCallExpression(node) &&
+				ts.isIdentifier(node.expression) &&
+				node.expression.text === "createTestApp" &&
+				node.arguments.some(
+					(options) =>
+						ts.isObjectLiteralExpression(options) &&
+						options.properties.some(
+							({ name }) =>
+								name !== undefined &&
+								ts.isIdentifier(name) &&
+								TESTING_4.test(name.text),
+						),
+				)) ||
+			(ts.forEachChild(node, givesOption) ?? false);
+		if (statements.some(givesOption)) return true;
+		const source = this.p.files.find(
+			(one) => this.p.path(one) === relative(this.p.root, file),
+		);
+		if (source && readsCompatResult(this.p, source)) return true;
+		return statements.some((one) => {
+			if (
+				!ts.isImportDeclaration(one) ||
+				!ts.isStringLiteral(one.moduleSpecifier) ||
+				one.moduleSpecifier.text !== `${CORE}/testing`
+			)
+				return false;
+			const names = one.importClause?.namedBindings;
+			return !(
+				names &&
+				ts.isNamedImports(names) &&
+				names.elements.every(({ name, propertyName }) =>
+					TESTING_5.has((propertyName ?? name).text),
+				)
+			);
+		});
+	}
+
+	/** Every code file of the project, tests and tools' own configuration included. */
+	private codeFiles(): Array<string> {
+		const found: Array<string> = [];
 		const visit = (folder: string): void => {
 			for (const entry of readdirSync(folder, { withFileTypes: true })) {
 				if (entry.name.startsWith(".") || SKIPPED.has(entry.name))
 					continue;
 				const file = join(folder, entry.name);
 				if (entry.isDirectory()) visit(file);
-				else if (/\.[cm]?[jt]sx?$/.test(entry.name))
-					read(file, texts.get(file) ?? readFileSync(file, "utf8"));
+				else if (/\.[cm]?[jt]sx?$/.test(entry.name)) found.push(file);
 			}
 		};
 		visit(this.p.root);
-		return used;
+		return found;
+	}
+
+	/**
+	 * The edits of each file once more, with v5's names from
+	 * `@expressots/core`: for a project with nothing of v4 left, once the
+	 * packages this run writes are installed.
+	 */
+	alone(edited: ReadonlyMap<TS.SourceFile, FileEdits>): Edited {
+		const { p, ts } = this;
+		const result: Edited = new Map();
+		const known = new Map(
+			[...p.files, ...edited.keys()].map((file) => [file.fileName, file]),
+		);
+		for (const name of this.codeFiles()) {
+			const file = known.get(name);
+			const own = file && edited.get(file);
+			const text = own?.apply() ?? readFileSync(name, "utf8");
+			if (!text.includes(V5_BESIDE_V4)) continue;
+			const source =
+				file ??
+				ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+			const edits = own?.copy() ?? p.edit(source);
+			edits.rename(V5_BESIDE_V4, V5_ALONE);
+			if (!edits.isEmpty) result.set(source, edits);
+		}
+		return result;
 	}
 
 	private dependencies(file = this.json("package.json")): Array<{

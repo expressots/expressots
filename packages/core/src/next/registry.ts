@@ -99,6 +99,11 @@ export function createModule(
   const providers: Array<ProviderRecord> = [];
   const listeners: Array<ListenerRecord> = [];
   const name = options.name ?? moduleNameOf(source);
+  if (Array.isArray(options))
+    throw fail("EXP4006", name, "has a second list", [
+      "it would do nothing.",
+      "List all in one: createModule([UserController, UserService]).",
+    ]);
   checkNames(options, ["name"], `createModule() of ${name}`);
   entries.forEach((listed, index) => {
     // A decorated controller is the record its decorator made. Plain

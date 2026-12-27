@@ -180,7 +180,7 @@ describe("the env files of bootstrap()", () => {
 		main("my é.env");
 		write("my é.env", "A=1\n");
 		await containerize({ target: "compose", environment: "production" });
-		expect(read(".dockerignore")).toContain("\n!my é.env\n");
+		expect(read(".dockerignore")).toContain("\nmy é.env\n");
 		expect(read("docker-compose.yml")).toContain('- "my é.env"\n');
 	});
 
@@ -196,7 +196,11 @@ describe("the env files of bootstrap()", () => {
 		write("my .env", "A=1\n");
 		await containerize({ target: "compose", environment: "development" });
 		expect(read("Dockerfile.development")).toContain(
-			'COPY ["my .env", "./my .env"]\n',
+			'COPY --chown=node:node ["my .env", "./my .env"]\n',
+		);
+		expect(read(".dockerignore")).toContain("\nmy .env\n");
+		expect(read("Dockerfile.development.dockerignore")).toMatch(
+			/\nmy \.env\n[^]*\n!my \.env\n$/,
 		);
 		expect(read("docker-compose.development.yml")).toContain(
 			'- "./my .env:/app/my .env:ro"',

@@ -328,6 +328,9 @@ export const FilesModule = createModule([Files]);
 			expect.stringContaining(
 				"keeps @expressots/adapter-express, for src/auth.ts:1, src/health.ts:1 and src/orders.ts:1.",
 			),
+			expect.stringContaining(
+				"package.json keeps v4's API, @expressots/compat under the name @expressots/core, for src/auth.ts:2, src/health.ts:2, src/orders.ts:2.",
+			),
 		]);
 		for (const name of ["auth", "health", "orders"])
 			edit(`src/${name}.ts`, (text) =>
@@ -340,8 +343,15 @@ export const FilesModule = createModule([Files]);
 		const clean = cli(root, "--write").json;
 		expect(clean.error).toBeUndefined();
 
-		expect(clean.written).toEqual(["package.json", "tsconfig.json"]);
+		expect(clean.written).toEqual(
+			expect.arrayContaining([
+				"package.json",
+				"src/app.ts",
+				"tsconfig.json",
+			]),
+		);
 		expect(clean.notes).toEqual([
+			expect.stringContaining("Install before anything else"),
 			"package.json still names @expressots/adapter-express under overrides, and nothing here uses it any more. Take that entry out before you install.",
 		]);
 		expect(
@@ -550,6 +560,18 @@ export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 		expect(finding.fix).toContain(
 			'Write at the top of jest.config.ts, below its imports: process.env.KEY = "abc"; process.env.URL = "x"; The tests keep their env.',
 		);
+	});
+
+	it("say what to do with a value the test makes itself", () => {
+		const [finding] = env(
+			project(
+				files(
+					"export const one = createTestApp(App, { env: { KEY: String(Math.random()) } });",
+				),
+			),
+		);
+		expect(finding.fix).toContain('{ KEY: "…" }');
+		expect(finding.fix).toContain("let the test read it from process.env.");
 	});
 
 	const setup = (list: string, more: Record<string, string> = {}) =>
@@ -773,7 +795,11 @@ export const app = createApp([HomeModule]);
 			"tools/old.js": `const adapter = 1;\nrequire("@expressots/adapter-express");\n`,
 		});
 		const { changes, notes } = run(root);
-		expect(changes).toEqual([]);
+		// An adapter of v4 needs v4's API under core's name.
+		expect(changes.map(({ file }) => file)).toEqual(["package.json"]);
+		expect(JSON.stringify(changes)).toContain(
+			"npm:@expressots/compat@^5.0.0",
+		);
 		expect(notes).toEqual([
 			"package.json keeps @expressots/adapter-express, for tools/old.js:2. Once nothing there needs it, run expressots upgrade --write again to take it out.",
 		]);

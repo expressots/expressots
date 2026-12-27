@@ -16,6 +16,7 @@ import { AroundRoutes } from "./guards";
 import { PLAIN } from "./names";
 import { specifier } from "./paths";
 import type { Project } from "./project";
+import { V5_BESIDE_V4 } from "./project-files";
 import { Routes } from "./routes";
 
 /** A module that moves. */
@@ -52,7 +53,7 @@ export interface Around {
 	staying: ReadonlyArray<TS.Node>;
 }
 
-const V5 = "@expressots/core/next";
+const V5 = V5_BESIDE_V4;
 
 /** v4's names that keep their place in the code and change their import. */
 const RENAMED: Readonly<Record<string, string>> = {

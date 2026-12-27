@@ -44,7 +44,7 @@ it("needs a core with the v5 API", () => {
 	expect(failure(root)).toEqual({
 		message:
 			"@expressots/core 4.5.2 does not have the v5 API; it comes with 4.6.",
-		fix: "Update @expressots/core and @expressots/adapter-express to 4.6 or later.",
+		fix: 'Set "@expressots/core": "npm:@expressots/compat@^5.0.0" in package.json, "@expressots/adapter-express" and "@expressots/shared" to "^5.0.0", and install.',
 	});
 	fs.rmSync(path.join(root, "node_modules/@expressots/core"), {
 		recursive: true,

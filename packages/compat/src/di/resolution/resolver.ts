@@ -6,8 +6,8 @@ import { saveToScope, tryGetFromScope } from "../scope/scope.js";
 import { isPromise } from "../utils/async.js";
 import { getFactoryDetails, ensureFullyBound } from "../utils/binding_utils.js";
 import { tryAndThrowErrorIfStackOverflow } from "../utils/exceptions.js";
-import { startEach } from "../utils/late_error.js";
-import { LATE_CREATION, resolveInstance } from "./instantiation.js";
+import { LATE_CREATION, startEach } from "../utils/late_error.js";
+import { resolveInstance } from "./instantiation.js";
 
 const _resolveRequest =
   <T>(requestScope: interfaces.RequestScope) =>

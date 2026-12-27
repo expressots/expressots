@@ -1,7 +1,7 @@
 {
-    "name": "expressots-v5-preview",
+    "name": "expressots-starter",
     "version": "1.0.0",
-    "description": "ExpressoTS v5 preview: the v5 API from @expressots/core/next, with guards, events and Studio",
+    "description": "An application on ExpressoTS 5, with guards, events, tests and Studio",
     "license": "MIT",
     "private": true,
     "engines": {

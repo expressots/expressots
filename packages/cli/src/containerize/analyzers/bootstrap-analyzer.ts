@@ -142,7 +142,7 @@ function parseBootstrapConfig(content: string, result: BootstrapConfig): void {
 		const filesContent = filesMatch[1];
 		// Match key-value pairs like: development: ".env.dev"
 		const envMappings = filesContent.matchAll(
-			/(\w+)\s*:\s*["'`]([^"'`]+)["'`]/g,
+			/(\w+)["']?\s*:\s*["'`]([^"'`]+)["'`]/g,
 		);
 		for (const match of envMappings) {
 			result.envFiles[match[1]] = match[2];
