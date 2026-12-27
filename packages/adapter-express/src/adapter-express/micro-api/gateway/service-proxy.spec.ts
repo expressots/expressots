@@ -225,7 +225,7 @@ describe("ServiceProxy requests", () => {
     "/users/%ff",
     "//other.example/users",
     "/\\other.example/users",
-  ])("400: %s does not reach the service", async (path) => {
+  ])("answers 400 to a segment that is not plain, number %#", async (path) => {
     const { answers } = await send([path]);
 
     expect(answers[0].status).toBe(400);
@@ -247,7 +247,7 @@ describe("ServiceProxy requests", () => {
     "/.well-known/a..b/...",
     "/users;v=1/a%3Bb;c/;..",
     "/users/1?next=../a&part=%2e%2e",
-  ])("%s arrives unchanged", async (path) => {
+  ])("passes on a plain path as it is, number %#", async (path) => {
     const { answers } = await send([path]);
 
     expect(answers[0].status).toBe(200);
