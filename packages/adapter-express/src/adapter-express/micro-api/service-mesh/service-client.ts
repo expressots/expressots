@@ -1,4 +1,6 @@
+import { fetchFollowing, type LeaveOrigin } from "../follow-redirects.js";
 import { CircuitBreaker, CircuitBreakerConfig } from "../gateway/circuit-breaker.js";
+import { isServiceFailure } from "../gateway/service-failure.js";
 
 /**
  * Configuration for ServiceClient
@@ -34,6 +36,31 @@ export interface ServiceCallOptions {
   timeout?: number;
 }
 
+const DEFAULT_HEADERS = { "Content-Type": "application/json", Accept: "application/json" };
+
+/** Headers that `fetch` sends to no other origin, also not from http to https. */
+const CREDENTIAL_HEADERS = ["authorization", "cookie", "host", "proxy-authorization"];
+
+/** Whether a redirect only changes http to https: the same host, both with the default port. */
+function isUpgrade(from: URL, to: URL): boolean {
+  return (
+    from.protocol === "http:" &&
+    to.protocol === "https:" &&
+    from.hostname === to.hostname &&
+    !from.port &&
+    !to.port
+  );
+}
+
+/**
+ * What came back without the service being ill: the value for the caller, or
+ * the error it gets, after the retries when `retry` is set.
+ */
+type Answer<T> = { value: T } | { error: unknown; retry?: boolean };
+
+/** Request Timeout and Too Many Requests: the service asks for another try. */
+const ASKS_AGAIN: ReadonlySet<number> = new Set([408, 429]);
+
 /**
  * ServiceClient - HTTP client for service-to-service communication.
  *
@@ -43,6 +70,18 @@ export interface ServiceCallOptions {
  * - Request timeout
  * - JSON request/response handling
  * - Trace context propagation
+ *
+ * No connection, no answer in time and a 5xx are retried and count for the
+ * circuit breaker. A 408 and a 429 are retried and do not count, and neither
+ * does a failure after a redirect to another origin. Any other answer that is
+ * no result, such as a 404, and a request that cannot be sent are thrown at once
+ * and do not count.
+ *
+ * A path stays on the origin of `baseUrl`; one that leads to another origin is
+ * refused. Put a value into a path with `encodeURIComponent()`. A redirect is
+ * followed; one to another origin without the headers of the configuration and
+ * of the call. From http to https on the same host, with the default ports,
+ * they are sent, without those `fetch` removes, such as `Authorization`.
  *
  * @example
  * ```typescript
@@ -55,7 +94,7 @@ export interface ServiceCallOptions {
  * });
  *
  * // GET request
- * const user = await userService.call<User>("/users/123");
+ * const user = await userService.call<User>(`/users/${encodeURIComponent(id)}`);
  *
  * // POST request
  * const newUser = await userService.call<User>("/users", {
@@ -104,19 +143,23 @@ export class ServiceClient {
   async call<T>(path: string, options: ServiceCallOptions = {}): Promise<T> {
     this.stats.totalRequests++;
 
-    const execute = async (): Promise<T> => {
-      return await this.executeWithRetry(path, options);
-    };
-
     try {
-      let result: T;
+      const { url, init } = this.buildRequest(path, options);
+      const execute = async (): Promise<Answer<T>> => {
+        return await this.executeWithRetry<T>(path, options, url, init);
+      };
+
+      let answer: Answer<T>;
       if (this.config.circuitBreaker) {
-        result = await this.config.circuitBreaker.execute(execute);
+        answer = await this.config.circuitBreaker.execute(execute, (error) =>
+          isServiceFailure(error, url, init),
+        );
       } else {
-        result = await execute();
+        answer = await execute();
       }
+      if ("error" in answer) throw answer.error;
       this.stats.successfulRequests++;
-      return result;
+      return answer.value;
     } catch (error) {
       this.stats.failedRequests++;
       throw error;
@@ -195,26 +238,39 @@ export class ServiceClient {
   private async executeWithRetry<T>(
     path: string,
     options: ServiceCallOptions,
+    url: string,
+    init: RequestInit,
     attempt: number = 1,
-  ): Promise<T> {
+  ): Promise<Answer<T>> {
+    const isLast = attempt >= this.config.retries;
     try {
-      return await this.executeRequest<T>(path, options);
+      const answer = await this.executeRequest<T>(path, options, url, init);
+      if (isLast || !("error" in answer && answer.retry)) return answer;
     } catch (error) {
-      if (attempt < this.config.retries) {
-        // Exponential backoff
-        await this.delay(Math.pow(2, attempt) * 100);
-        return await this.executeWithRetry(path, options, attempt + 1);
-      }
-      throw error;
+      if (isLast || !isServiceFailure(error, url, init)) throw error;
     }
+    // Exponential backoff
+    await this.delay(Math.pow(2, attempt) * 100);
+    return await this.executeWithRetry(path, options, url, init, attempt + 1);
   }
 
   /**
-   * Execute a single request
+   * The request to the service, the same one for each attempt
    */
-  private async executeRequest<T>(path: string, options: ServiceCallOptions): Promise<T> {
+  private buildRequest(
+    path: string,
+    options: ServiceCallOptions,
+  ): { url: string; init: RequestInit } {
     // Build URL
+    const { origin } = new URL(this.config.baseUrl);
     const url = new URL(path, this.config.baseUrl);
+    if (url.origin !== origin) {
+      throw new Error(
+        `The path leads to ${url.origin}, and the ServiceClient "${this.config.name}" calls only ${origin}. ` +
+          "Put each value into the path with encodeURIComponent(): `/users/${encodeURIComponent(id)}`. " +
+          "For another service, create a ServiceClient with its baseUrl.",
+      );
+    }
 
     // Add query parameters
     if (options.params) {
@@ -225,40 +281,73 @@ export class ServiceClient {
 
     // Build headers
     const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "application/json",
+      ...DEFAULT_HEADERS,
       ...this.config.headers,
       ...options.headers,
     };
 
+    return {
+      url: url.toString(),
+      init: {
+        method: options.method || "GET",
+        headers,
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      },
+    };
+  }
+
+  /**
+   * Execute a single request
+   */
+  private async executeRequest<T>(
+    path: string,
+    options: ServiceCallOptions,
+    url: string,
+    init: RequestInit,
+  ): Promise<Answer<T>> {
     // Setup timeout
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), options.timeout ?? this.config.timeout);
 
+    // Another origin gets no header of the configuration or of the call, and
+    // its failures are not the service's. The same host with https is no other
+    // service, and gets the headers `fetch` would send.
+    let isElsewhere = false;
+    const leaveOrigin: LeaveOrigin = (request, from, to) => {
+      if (isUpgrade(from, to)) {
+        const headers = new Headers(request.headers);
+        for (const name of CREDENTIAL_HEADERS) headers.delete(name);
+        return { ...request, headers };
+      }
+      isElsewhere = true;
+      return { ...request, headers: DEFAULT_HEADERS };
+    };
+
     try {
-      const response = await fetch(url.toString(), {
-        method: options.method || "GET",
-        headers,
-        body: options.body ? JSON.stringify(options.body) : undefined,
-        signal: controller.signal,
-      });
+      const response = await fetchFollowing(url, init, controller.signal, leaveOrigin);
 
       clearTimeout(timeoutId);
 
       if (!response.ok) {
         const errorBody = await response.text();
-        throw new Error(`HTTP ${response.status}: ${response.statusText}. ${errorBody}`);
+        const error = new Error(`HTTP ${response.status}: ${response.statusText}. ${errorBody}`);
+        if (response.status < 500) return { error, retry: ASKS_AGAIN.has(response.status) };
+        throw error;
       }
 
-      return await response.json();
+      return { value: await response.json() };
     } catch (error: unknown) {
       clearTimeout(timeoutId);
 
-      if (error instanceof Error && error.name === "AbortError") {
-        throw new Error(`Request timeout: ${this.config.name} ${path}`);
-      }
+      // An answer that is not JSON is an answer all the same.
+      if ((error as Partial<Error> | undefined)?.name === "SyntaxError") return { error };
 
-      throw error;
+      const failure =
+        error instanceof Error && error.name === "AbortError"
+          ? new Error(`Request timeout: ${this.config.name} ${path}`)
+          : error;
+      if (isElsewhere && isServiceFailure(error, url, init)) return { error: failure, retry: true };
+      throw failure;
     }
   }
 
