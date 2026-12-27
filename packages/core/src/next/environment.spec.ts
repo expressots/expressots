@@ -1,9 +1,14 @@
-// One environment rule for micro, createApp() and v4's error handler, and
-// what a failed start may say under it.
+// One environment rule for micro and createApp(), on every runtime, and what
+// an application says under it.
 
 import { environmentOf } from "@expressots/micro";
-import { isProductionEnvironment } from "../../../compat/src/error/environment";
-import { createApp, createModule, provideSingleton } from "./index";
+import {
+  POST,
+  controller,
+  createApp,
+  createModule,
+  provideSingleton,
+} from "./index";
 
 const SECRET = "postgres://admin:hunter2@db.internal:5432/orders";
 
@@ -41,21 +46,89 @@ afterEach(() => {
   else delete (globalThis as { navigator?: unknown }).navigator;
 });
 
+/** NODE_ENV, and what the environment then is. */
+const VALUES: Array<[string | undefined, string]> = [
+  [undefined, "production"],
+  ["", "production"],
+  ["production", "production"],
+  ["development", "development"],
+  ["test", "test"],
+  ["staging", "staging"],
+];
+
 describe("the environment", () => {
-  it.each<[Runtime, string | undefined, string]>([
-    ["node", undefined, "development"],
-    ["node", "", "development"],
-    ["node", "staging", "staging"],
-    ["lambda", undefined, "production"],
-    ["lambda", "development", "development"],
-    ["worker", undefined, "production"],
-    ["worker", "development", "development"],
-  ])("on %s with NODE_ENV %p is %s, for v4 too", (runtime, value, expected) => {
+  it.each(
+    (["node", "lambda", "worker"] as const).flatMap((runtime) =>
+      VALUES.map(([value, expected]) => [runtime, value, expected] as const),
+    ),
+  )("on %s with NODE_ENV %p is %s", (runtime, value, expected) => {
     runOn(runtime, value);
     expect(environmentOf()).toBe(expected);
     expect(environmentOf("test")).toBe("test");
-    expect(isProductionEnvironment()).toBe(expected === "production");
   });
+});
+
+@controller("/orders")
+class OrderController {
+  @POST("/")
+  create(): void {
+    throw new Error(SECRET);
+  }
+}
+
+@provideSingleton()
+class Nobody {
+  authenticate(): undefined {
+    return undefined;
+  }
+}
+
+describe("createApp()", () => {
+  /** What an application tells: the caller, the log, and whoever starts it. */
+  async function tells(environment?: string) {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const app = createApp(createModule([OrderController]), {
+        environment,
+        authenticate: Nobody,
+      });
+      const response = await app.handler(
+        new Request("https://api.test/orders", { method: "POST" }),
+      );
+      expect(response.status).toBe(500);
+      return {
+        text: (await response.text()).includes(SECRET),
+        json: String(error.mock.calls[0]?.[0]).startsWith("{"),
+        warning: warn.mock.calls.length > 0,
+      };
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  }
+
+  const under = (name: string) => ({
+    text: name === "development" || name === "test",
+    json: name === "production",
+    warning: name !== "production",
+  });
+
+  it.each(VALUES)(
+    "with NODE_ENV %p tells what %s does, unless `environment` names another",
+    async (value, expected) => {
+      runOn("node", value);
+      const told = await tells();
+      expect(told).toMatchObject({
+        text: under(expected).text,
+        warning: under(expected).warning,
+      });
+      // An error whose text was sent is not logged.
+      if (!told.text) expect(told.json).toBe(under(expected).json);
+      for (const name of ["production", "development", "test", "staging"])
+        expect((await tells(name)).text).toBe(under(name).text);
+    },
+  );
 });
 
 describe("an application that did not start", () => {

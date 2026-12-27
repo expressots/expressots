@@ -132,7 +132,7 @@ setupExpressoTSMatchers();
 let testApp: TestAppResult;
 
 beforeAll(async () => {
-    testApp = await createTestApp(App, { autoCleanup: false, shutdown: true });
+    testApp = await createTestApp(App, { autoCleanup: false });
 });
 
 afterAll(() => testApp.cleanup());
@@ -145,7 +145,7 @@ it("is healthy", () =>
         .execute());
 ```
 
-With `shutdown: true`, `cleanup()` stops the application as a signal does: it also runs your providers' `shutdown()` and `serverShutdown()`. A pool or timer they close does not keep Jest open, so `forceExit` is not needed.
+`cleanup()` stops the application as a signal does: it also runs your providers' `shutdown()` and `serverShutdown()`. A pool or timer they close does not keep Jest open, so `forceExit` is not needed.
 
 See [Testing](https://doc.expresso-ts.com/docs/features/testing) for `mockProvider`, `loadTest`, `createTestDatabase`, `snapshotRequest`, and matchers.
 

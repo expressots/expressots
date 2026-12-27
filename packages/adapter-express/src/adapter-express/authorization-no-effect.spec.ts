@@ -1,5 +1,5 @@
-// The options of setupAuthorizationForExpress() that have no effect, over
-// HTTP: whatever they say, the same callers get in and the same guards run in
+// The options that setupAuthorizationForExpress() no longer has, over HTTP:
+// an application in JavaScript can still set them. Whatever they say, the same callers get in and the same guards run in
 // the same order. What the warning tells people to do instead does work.
 
 import "reflect-metadata";
@@ -9,9 +9,9 @@ import {
   Guard,
   injectable,
   Logger,
+  PermissionGuard,
   RequirePermissions,
   UseGuards,
-  type AuthorizationConfig,
   type GuardContext,
   type GuardScope,
   type IGuard,
@@ -65,11 +65,25 @@ class CacheableGuard implements IGuard {
   }
 }
 
+/** Made by the container: until 5.0 it was refused whatever the principal said. */
+@injectable()
+class CanRead extends PermissionGuard {
+  constructor() {
+    super("documents:read");
+  }
+}
+
 @controller("/options")
 class OptionsController {
   @Get("/permission")
   @RequirePermissions("documents:read")
   permission() {
+    return { ok: true };
+  }
+
+  @Get("/bound")
+  @UseGuards(CanRead)
+  bound() {
     return { ok: true };
   }
 
@@ -88,12 +102,13 @@ class OwnScopeExtractor implements IScopeExtractor {
 }
 
 /** What an application with these options answers, and which guards ran. */
-async function behaviour(config: AuthorizationConfig, extractor?: new () => IScopeExtractor) {
+async function behaviour(config: object, extractor?: new () => IScopeExtractor) {
   class OptionsApp extends AppExpress {
     private readonly modules = this.configContainer([CreateModule([OptionsController])]);
     globalConfiguration(): void {}
     async configureServices(): Promise<void> {
       const container = this.modules.Container;
+      container.bind(CanRead).toSelf();
       if (extractor) container.bind("IScopeExtractor").to(extractor).inSingletonScope();
       setupAuthorizationForExpress(container, config, this.Middleware, HeaderAuthProvider);
     }
@@ -112,6 +127,8 @@ async function behaviour(config: AuthorizationConfig, extractor?: new () => ISco
     return {
       granted: await status("/permission", { "x-permissions": "documents:read" }),
       refused: await status("/permission"),
+      boundGranted: await status("/bound", { "x-permissions": "documents:read" }),
+      boundRefused: await status("/bound"),
       guarded: await status("/guards", { "x-tenant-id": "header" }),
       ran,
     };
@@ -131,6 +148,8 @@ afterAll(() => {
 const WITHOUT_OPTIONS = {
   granted: 200,
   refused: 403,
+  boundGranted: 200,
+  boundRefused: 403,
   guarded: 200,
   // The second CacheableGuard has its answer from the cache.
   ran: ["sixty header undefined", "plain header undefined", "cacheable header undefined"],
@@ -138,7 +157,7 @@ const WITHOUT_OPTIONS = {
 
 const extractors = { tenant: jest.fn(() => "option"), session: jest.fn(() => "option") };
 
-it.each<[string, AuthorizationConfig]>([
+it.each<[string, object]>([
   ["no option", {}],
   ["enablePreloading: true", { enablePreloading: true }],
   ["enablePreloading: false", { enablePreloading: false }],

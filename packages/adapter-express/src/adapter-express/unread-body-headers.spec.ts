@@ -124,8 +124,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  process.env.NODE_ENV = environment;
   await Promise.all(running.splice(0).map((testApp) => testApp.cleanup()));
+  // After cleanup(), which puts back what the test had set before the start.
+  process.env.NODE_ENV = environment;
   jest.restoreAllMocks();
   clearMiddlewareCache();
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true });

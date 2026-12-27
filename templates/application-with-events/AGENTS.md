@@ -44,7 +44,7 @@ ExpressoTS v4 application (opinionated layout) with the type-safe Event Bus wire
   `tsconfig.json` and mirrored in `jest.config.ts`.
 - New controllers/handlers must be registered in a module passed to
   `configContainer` in `src/app.ts` (or generated modules).
-- Tests in `test/`, using `createTestApp` (`shutdown: true`) + `setupExpressoTSMatchers`
+- Tests in `test/`, using `createTestApp` + `setupExpressoTSMatchers`
   from `@expressots/core/testing`.
 - Request bodies are validated with a zod schema named in the decorator:
   `@validatedBody(EchoSchema)` in `src/app.controller.ts` is the pattern.
@@ -65,12 +65,13 @@ a `Fix:` line above it.
 | EXP1001 | A class asked the container for a dependency nothing provides          | Put `@provide(X)` on the class, or bind it in a module                   |
 | EXP1002 | No `@inject(X)`: none or another's argument; class or base undecorated | Add `@inject(X)` or `@injectable()`, as the `Fix:` line says             |
 | EXP1013 | Two or more bindings match one dependency                              | Remove one, or name each and ask with `@named("<name>")`                 |
+| EXP1014 | `createTestApp()` found no container in the application                | Put `configContainer([...])` in a field of the class                     |
 | EXP2001 | `@body()` is `undefined` although the request carried a body           | Call `this.Middleware.parse()` in `configureServices()`                  |
 | EXP2002 | A handler threw an error that nothing caught                           | Fix the error named in the response's `detail`                           |
 | EXP2003 | No route matches the request's method and path                         | Check the path, the method and the global prefix                         |
 | EXP2004 | The request's `Content-Type` is not one the route accepts              | Send a type named in the response's `detail`                             |
 | EXP3001 | A value is not checked: `@validatedBody()` or `@body()` has no schema  | Use `@validatedBody(Dto)`                                                |
-| EXP3002 | Validation is on, but class-validator or class-transformer is missing  | Install both packages                                                    |
+| EXP3002 | class-validator or class-transformer is missing: no start              | Install both packages                                                    |
 | EXP3003 | A value in the request broke a rule of its schema                      | Read `errors` in the response                                            |
 | EXP3004 | No registered adapter can apply the schema in `@validatedBody(schema)` | Use a class-validator class, a zod or yup schema, or register an adapter |
 | EXP4001 | Another process is listening on the application's port                 | Stop it, or change `PORT` in `.env`, or in the shell if no `.env` has it |
@@ -83,11 +84,12 @@ a `Fix:` line above it.
 | EXP4010 | Only in 4.x: `security` overrides replaced those of `applyPreset()`    | Update to 5.0, which merges the two                                      |
 | EXP4011 | `helmet`, `cors` or `express-rate-limit` is asked for, not installed   | Install it, or write `headers`, `cors` or `rateLimit: false` if meant    |
 | EXP4012 | `csrf` in `security()` does nothing                                    | Add a CSRF package, or `SameSite` cookies and an `Origin` check          |
-| EXP4013 | A custom scope has one instance, shared by all requests and users      | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
+| EXP4013 | A class has a custom scope, so the start is refused                    | Use `@provideSingleton()` and pass the user's or tenant's id in calls    |
 | EXP4014 | The path in `this.Middleware.add({ path, middlewares })` has no route  | Write a route's path as `Fix:` shows, without the global prefix          |
-| EXP4015 | An option of `createTestApp()` cannot be applied, or does nothing      | Update the adapter to core's version, or use `mockProviders`             |
+| EXP4015 | `createTestApp()` cannot carry out a mock, a hook or an option         | Do what `Fix:` says, e.g. give the mock a `useValue()`                   |
 | EXP4017 | A route names an interceptor that cannot run                           | Follow `Fix:`: give a class or an object with `intercept()`              |
 | EXP4018 | The adapter is below 5, beside `@expressots/compat` 5                  | Set the adapter and `@expressots/shared` to `^5.0.0`, and install        |
+| EXP4019 | A class extends `GuardCache` and overrides a method                    | Implement `IGuardCache`; do not extend `GuardCache`                      |
 | EXP4021 | No `cors.origin`, or its variable is not set: other websites refused   | `cors: { origin: ["https://app.example.com"] }` in `security`            |
 
 Three mistakes to avoid:

@@ -227,7 +227,7 @@ const module = createModule((bind) => {
 });
 ```
 
-One instance for the application, as with `inSingletonScope()`: the name gives none for each tenant or user. The start warns about it (EXP4013), as it does about `@provideInScope(X, "reports")`.
+One instance for the application, as with `inSingletonScope()`: the name gives none for each tenant or user. An application does not start with one (EXP4013), nor with `@provideInScope(X, "reports")`.
 
 ---
 

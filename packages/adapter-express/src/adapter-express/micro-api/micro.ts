@@ -12,6 +12,7 @@ import {
   formatSuggestions,
   isCheckRun,
   isProductionEnvironment,
+  isWithheld,
 } from "@expressots/core";
 import { IConsoleMessage } from "@expressots/shared";
 import express from "express";
@@ -60,6 +61,15 @@ export interface MicroConfig {
 }
 
 /**
+ * The request a route handler of `micro()` gets. It is `express.Request` under
+ * a name of this package: the declarations of an application that exports its
+ * `micro()` name it, and need no package below `@types/express` (TS2742).
+ * @public API
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- the name is the point
+export interface MicroRequest extends express.Request {}
+
+/**
  * Route handler that can return a value or use res directly
  */
 type RouteHandler<TRequest extends express.Request = express.Request> = (
@@ -96,7 +106,7 @@ export interface MicroErrorHandlerOptions {
  * without casts.
  * @public API
  */
-export interface MicroApp<TRequest extends express.Request = express.Request> {
+export interface MicroApp<TRequest extends express.Request = MicroRequest> {
   /** Register a GET route */
   get(path: string, ...handlers: [...Array<Middleware>, RouteHandler<TRequest>]): this;
 
@@ -152,7 +162,7 @@ export interface MicroApp<TRequest extends express.Request = express.Request> {
  * @returns MicroApp instance
  * @public API
  */
-export function micro<TRequest extends express.Request = express.Request>(
+export function micro<TRequest extends express.Request = MicroRequest>(
   config?: MicroConfig,
 ): MicroApp<TRequest> {
   // Disable the banner-first log buffering; micro() has no banner system.
@@ -361,9 +371,10 @@ export function micro<TRequest extends express.Request = express.Request>(
    */
   /**
    * Answer an error as a problem document, in every environment. An error
-   * meant for the client (an `AppError`, or one that carries a 4xx status)
-   * keeps its status and message. Anything else is a 500, is logged, and
-   * has its message sent outside production only.
+   * meant for the client (an `AppError`, or one with a status and
+   * `expose: true`) keeps its status and message. Any other keeps a 4xx
+   * status it carries, or is a 500, and has its message sent outside
+   * production only. A 500, and an error whose message is not sent, is logged.
    */
   const answerWithProblem: express.ErrorRequestHandler = (err, req, res, next) => {
     if (res.headersSent) {
@@ -375,7 +386,7 @@ export function micro<TRequest extends express.Request = express.Request>(
       exposeUnexpected: !isProductionEnvironment(),
     });
     sendProblem(res, problem);
-    if (problem.status >= 500) {
+    if (problem.status >= 500 || isWithheld(err)) {
       logger.error(`Unhandled error in ${req.method} ${path ?? ""}`, "micro", err);
     }
   };

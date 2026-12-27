@@ -46,10 +46,10 @@ await bootstrap(App); // App extends AppExpress
   ran out. A second signal ends the process at once.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
-- Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false, shutdown: true })`,
+- Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false })`,
   then `await request.get("/path").expectStatus(200).execute()`, and `cleanup()`
-  in `afterAll`. With `shutdown: true` `cleanup()` also runs the providers'
-  `shutdown()` and `serverShutdown()` (default in 5.0). A v5 `app` from
+  in `afterAll`. `cleanup()` also runs the providers' `shutdown()` and
+  `serverShutdown()`, and puts back `process.env`. A v5 `app` from
   `createApp()` works the same, with no port and neither option.
 
 ## Check your work (4.4+)
@@ -83,20 +83,21 @@ await bootstrap(App); // App extends AppExpress
 
 A framework error or development warning ends with a `Code: EXPnnnn` line, with
 a `Fix:` line above it. Development warnings are off in production and with
-`EXPRESSOTS_DEV_WARNINGS=off`. EXP4011 to EXP4014 and EXP4017 are logged at every
-start, in every environment, until fixed or marked as meant.
+`EXPRESSOTS_DEV_WARNINGS=off`. EXP4011, EXP4012, EXP4014 and EXP4017 are logged at
+every start, in every environment, until fixed or marked as meant.
 
 | Code | What happened | Fix |
 | --- | --- | --- |
 | EXP1001 | A class asked the container for a dependency nothing provides | Put `@provide(X)` on the class, or bind it in a module, and make sure its file is imported before the application starts |
-| EXP1002 | The container cannot tell what to inject into a constructor parameter, a class or its base class has no decorator, or a class takes fewer arguments than its base class. As a warning: a parameter without `@inject()` is `undefined` or gets another one's argument, and 5.0 will refuse it | Add `@inject(X)` to the parameter. For a class, follow the `Fix:` line: `@injectable()` on your own, a field instead of `extends` for one from a library. In a base class, `@unmanaged()` on each parameter that `super()` fills |
+| EXP1002 | The container cannot tell what to inject into a constructor parameter, a class or its base class has no decorator, or a class takes fewer arguments than its base class. Or a parameter would be `undefined` or get another one's argument, as with `@unmanaged()` before a parameter the container fills: the start is refused | Add `@inject(X)` to the parameter. For a class, follow the `Fix:` line: `@injectable()` on your own, a field instead of `extends` for one from a library. In a base class, `@unmanaged()` on each parameter that `super()` fills, behind the others |
 | EXP1013 | A class asked for one dependency, and two or more bindings match. `Why:` lists them | Remove all but one: a class with `@provide()` needs no `bind()` too. Or give each a name, `bind(X).to(A).whenTargetNamed("a")`, and ask with `@inject(X) @named("a")` |
+| EXP1014 | `createTestApp()` found no container in the application, so it could not register the mocks | Let the class extend `AppExpress` and leave its container in place |
 | EXP2001 | `@body()` is `undefined` although the request carried a body | Call `this.Middleware.parse()` in `configureServices()`, or add a parser for the content type |
-| EXP2002 | A handler threw an error nothing caught. With no error handler registered, the response is a problem document outside production and Express's HTML page in production | Fix the error named in the response's `detail`, and call `this.Middleware.setErrorHandler({ problemJson: true })` so every environment answers the same way |
+| EXP2002 | A handler threw an error nothing caught. With no error handler registered, the response is a problem document, in production without the `stack` and the text of an unexpected error | Fix the error named in the response's `detail`, and call `this.Middleware.setErrorHandler({ problemJson: true })` so refused requests (validation, guards) get this format too |
 | EXP2003 | No route matches the request's method and path | Check the path, the method and the global prefix. Outside production the response lists close matches in `suggestions` |
 | EXP2004 | The request's `Content-Type` is not one the route accepts with `@Consumes()` | Send one of the types named in the response's `detail` |
 | EXP3001 | A value is accepted unchecked: `@validatedBody()`, or another validated decorator, names no schema and its type gives no rules, or validation is on and the class of `@body()` is unknown at runtime | Name the schema in the decorator: `@validatedBody(Dto)` |
-| EXP3002 | Validation is on, but class-validator or class-transformer could not be loaded. A request for a class that declares rules is answered with 500, because the rules cannot be applied | Install both packages |
+| EXP3002 | A route is validated by a class with rules, or `ValidateDTO()` is called, and class-validator or class-transformer is not installed. The start is refused | Install both packages |
 | EXP3003 | A value in the request broke a rule of its schema | Read `errors` in the response: each entry names the field and the rule, never the value |
 | EXP3004 | A decorator such as `@validatedBody(schema)` names a schema that no registered adapter can apply. class-validator classes, zod schemas and yup schemas work out of the box | Register an adapter for the library: `this.Middleware.addValidation({ adapters: [YourAdapter] })` |
 | EXP4001 | Another process is listening on the application's port. In development the framework stops it and takes the port; anywhere else, and always with `serve()` (v5), the start fails | Stop the process named in the message, or start on another port: change `PORT` in `.env`, or set it in the shell when no `.env` file has it |
@@ -109,11 +110,12 @@ start, in every environment, until fixed or marked as meant.
 | EXP4010 | Only in 4.x: `security` in the overrides of `applyPreset()` replaced the preset's | Update to 5.0, which merges the two |
 | EXP4011 | Warning: `security()` or a preset asks for `helmet`, `cors` or `express-rate-limit`, and the package is not installed, so that middleware is not applied | Run the `npm install` of the message, or write `headers: false`, `cors: false` or `rateLimit: false` if you mean it |
 | EXP4012 | Warning: the `csrf` option of `security()` does nothing | Add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header. Then remove `csrf` |
-| EXP4013 | Warning: a class has a custom scope, as in `@provideInScope(X, "tenant")`. It has one instance for the application, shared by all requests and all users | Keep no user's or customer's data in it: pass the id in each call. `@provideSingleton()` is the same without the warning |
+| EXP4013 | A class has a custom scope, as in `@provideInScope(X, "tenant")`. It would have one instance for the application, shared by all requests and all users, so the start is refused, or the load of a lazy module | Use `@provideSingleton()`, keep no user's or customer's data in the class, and pass the id in each call |
 | EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself is fine: `express.Router().use(middleware)` ends the message, for an object `.use(object.use.bind(object))` |
-| EXP4015 | `createTestApp()` was given `shutdown: true` and the application has no `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Update `@expressots/adapter-express` to the version of `@expressots/core`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
+| EXP4015 | `createTestApp()` or `mockProvider()` got a mock without a value, or `shutdown: true` for an application without `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Write `{ provide, useValue }`; let the class extend `AppExpress`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
 | EXP4017 | A route names an interceptor that cannot run (no `intercept()`, `undefined`, or what runs interceptors could not be created), so the start is refused. As a warning: a class outside the container asks for something in its constructor and gets `undefined` | Follow the `Fix:` line: give the class or an object with `intercept()`, or list the class in `customInterceptors: [X]` of `setupInterceptorsForExpress()` |
 | EXP4018 | `@expressots/adapter-express` is below 5, beside this package. It brings a core 4 of its own, which does not read these decorators: an `@OnEvent` handler would never run, so the start is refused | Set `@expressots/adapter-express` and `@expressots/shared` to `^5.0.0` in `package.json` and install |
+| EXP4019 | A class extends `GuardCache` and overrides `get()`, `set()` or `clearScope()`, which nothing would call, so the start is refused | Implement `IGuardCache`; do not extend `GuardCache` |
 | EXP4021 | Warning: `security()` or a preset was given no `cors.origin`, or one that is `undefined`, `null` or empty (an environment variable that is not set), so browsers refuse other websites the answers. Up to 4.x, leaving it out accepted every origin. The presets `relaxed` and `development` still accept every one | Name them: `this.Middleware.security({ cors: { origin: ["https://app.example.com"] } })`, or `this.Middleware.applyPreset("api", { security: { cors: { origin: ["https://app.example.com"] } } })`. Or set the variable. No other website: `cors: false` |
 
 ## Error responses (4.4+)
@@ -125,8 +127,9 @@ start, in every environment, until fixed or marked as meant.
   throws, a missing route (404), an unsupported media type (415) and a failed
   validation (400, with `errors`).
 - Throw `new AppError(message, status)` for a failure you expect: its message
-  is sent as `detail`. Any other error is answered with 500 and logged; its
-  message is sent only outside production.
+  is sent as `detail`. Any other error is answered with its own 4xx `status`, or
+  500. Its message is sent only outside production, unless it has `expose: true`,
+  and is logged when it is not sent.
 - `setErrorHandler({ enableExceptionFilters: true })` asks filter classes, in
   this order (4.6+): `@UseFilters(F)` of the method, of the controller, the
   application's `@Catch(ErrorClass)` classes, then the framework's. `@Catch()`
@@ -140,9 +143,8 @@ start, in every environment, until fixed or marked as meant.
   role or permission was missing. A text your own guard gives is sent.
 - A body or a path that cannot be read has a fixed `detail`; the parser's
   message is not sent.
-- With no error handler registered, the same document is sent outside
-  production only. Production then answers with Express's HTML page, and a
-  function deployed without `NODE_ENV` with the document, without a `stack`.
+- With no error handler registered, an error gets the same document. Refused
+  requests do not, nor does a missing route in production.
 - An application built with `micro()` has no decorators. There it is
   `app.setErrorHandler({ problemJson: true })`, and a body is validated by
   middleware in front of the handler:

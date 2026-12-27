@@ -32,6 +32,7 @@
 Most of the `di/` folder contains InversifyJS code. For complete InversifyJS documentation, see the [official InversifyJS documentation](https://github.com/inversify/InversifyJS).
 
 This documentation focuses on:
+
 - ExpressoTS-specific extensions
 - How to use InversifyJS in ExpressoTS
 - Integration patterns
@@ -47,4 +48,3 @@ This documentation focuses on:
 ---
 
 **Last Updated**: 2024-12-27
-

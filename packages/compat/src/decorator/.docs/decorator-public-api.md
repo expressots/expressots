@@ -124,7 +124,7 @@ export class PrototypeService {}
 
 ### `provideInScope(identifier, scopeName, source?)`
 
-**Deprecated.** One instance for the whole application, shared by all requests and all users. The start names each class registered this way (EXP4013). Use `@provideSingleton()`, which is the same without the warning.
+**Deprecated.** An application with a class registered this way does not start (EXP4013): it would have one instance for the whole application, shared by all requests and all users. Use `@provideSingleton()`, which has the same one instance, and pass the tenant's or user's id in each call.
 
 **Parameters:**
 
@@ -219,7 +219,7 @@ export class ReportService {}
 
 - One instance for each scope name, so one for the application, as with Singleton
 - The same instance for every tenant, user and transaction
-- Deprecated: use Singleton, and pass the id in each call
+- Refused at the start (EXP4013): use Singleton, and pass the id in each call
 
 ---
 

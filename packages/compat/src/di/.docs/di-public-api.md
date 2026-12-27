@@ -160,7 +160,7 @@ container.bind<IService>("IService").to(Service).inRequestScope();
 container.bind<IService>("IService").to(Service).inScope("reports");
 ```
 
-One instance for the application, as with `inSingletonScope()`. The start warns about it (EXP4013), because the name gives no instance for each tenant or user.
+One instance for the application, as with `inSingletonScope()`. An application does not start with one (EXP4013), because the name gives no instance for each tenant or user.
 
 ---
 

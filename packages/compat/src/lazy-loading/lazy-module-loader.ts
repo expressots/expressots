@@ -14,7 +14,8 @@ import {
   ModuleLoadStatus,
   PreloadHint,
 } from "./lazy.interfaces.js";
-import { isLazyModule } from "./lazy-module.js";
+import { refuseCustomScopes } from "../application/custom-scopes.js";
+import { LazyModule, isLazyModule } from "./lazy-module.js";
 
 // ============================================================================
 // Lazy Module Loader
@@ -127,6 +128,9 @@ export class LazyModuleLoader implements ILazyModuleLoader {
    * @param moduleName - Name of the module to load
    * @returns The loaded ContainerModule
    * @throws Error if module not found or loading fails
+   * @throws FrameworkError for what the start refuses in a module that is
+   * loaded there: a custom scope (EXP4013), or a constructor that would get
+   * wrong arguments (EXP1002).
    *
    * @example
    * ```typescript
@@ -162,6 +166,15 @@ export class LazyModuleLoader implements ILazyModuleLoader {
         if (!message.includes("already been declared")) {
           throw error;
         }
+      }
+      try {
+        refuseCustomScopes(this.container, moduleName);
+      } catch (error) {
+        // As after any failure to load: nothing of it is bound, and the next
+        // request for it is refused again.
+        this.container.unload(containerModule);
+        if (lazyModule instanceof LazyModule) lazyModule.fail(error as Error);
+        throw error;
       }
     }
 

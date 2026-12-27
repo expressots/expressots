@@ -4,6 +4,7 @@ import defaultErrorHandler from "../error-handler-middleware";
 import { StatusCode } from "../status-code";
 import { beautifyStackTrace } from "../utils";
 import { AppError } from "../app-error";
+import { Logger } from "../../provider/logger/logger.provider";
 
 // Mocking the beautifyStackTrace function
 jest.mock("../utils", () => {
@@ -31,6 +32,7 @@ const mockNextFunction = jest.fn() as jest.MockedFunction<NextFunction>;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
 });
 
 describe("defaultErrorHandler() function", () => {

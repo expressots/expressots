@@ -1,8 +1,7 @@
-import type { devWarning } from "../../diagnostics/dev-warning.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import * as ERROR_MSGS from "../constants/error_msgs.js";
 import * as METADATA_KEY from "../constants/metadata_keys.js";
 import { interfaces } from "../interfaces/interfaces.js";
-import { id } from "../utils/id.js";
 import {
   getBaseClass,
   getClassName,
@@ -17,19 +16,9 @@ import { describeRequester } from "./describe_request.js";
  * so each argument after it arrives one place too far to the left, and the
  * last parameters are `undefined`.
  *
- * An application can rely on that without knowing, so 4.x goes on passing it
- * and only names the parameter in development. 5.0 will refuse it.
+ * A class's own @unmanaged() in front of a parameter that the container fills
+ * does the same. Both are refused, as such a class works with wrong values.
  */
-
-/**
- * `devWarning()`, given by its own module: it uses the Logger, which is a
- * provider, so the container cannot import it.
- */
-let warn: typeof devWarning | undefined;
-
-export function setDevWarning(devWarningFunction: typeof devWarning): void {
-  warn = devWarningFunction;
-}
 
 /** The classes that were looked at, so that container.get() does no more. */
 const examined = new WeakSet<NewableFunction>();
@@ -38,26 +27,32 @@ function isUnmanaged(marks: Array<interfaces.Metadata> | undefined): boolean {
   return marks?.some((m) => m.key === METADATA_KEY.UNMANAGED_TAG) ?? false;
 }
 
+/** The errors made here, so that {@link isParameterRefusal} knows them. */
+const refusals = new WeakSet<object>();
+
+/** Whether an error is about a parameter that would get a wrong argument. */
+export function isParameterRefusal(error: unknown): boolean {
+  return typeof error === "object" && error !== null && refusals.has(error);
+}
+
 /**
- * Name each parameter that is `undefined`, or gets the argument of another
- * one, only because a class that `func` extends has `@unmanaged()`.
+ * Refuse a class with a parameter that is `undefined` only because a class it
+ * extends has `@unmanaged()`, or that gets the argument of another one.
  *
  * @param marks - The parameter decorators read for `func`, its own or not.
  * @param passed - The arguments that the container passes, in their order.
  *   The index of each is the place it was meant for.
  * @param request - The request that `func` is built for.
+ * @throws `EXP1002`, for the first such parameter.
  */
-export function warnUndecoratedParameters(
+export function refuseWrongArguments(
   metadataReader: interfaces.MetadataReader,
   func: NewableFunction,
   marks: interfaces.MetadataMap,
   passed: ReadonlyArray<interfaces.Target>,
   request: interfaces.Request,
 ): void {
-  if (warn === undefined || examined.has(func)) {
-    return;
-  }
-  examined.add(func);
+  if (examined.has(func)) return;
 
   // The class that wrote them: up to it, each class reads the same object.
   let marked = func;
@@ -70,37 +65,41 @@ export function warnUndecoratedParameters(
     marked = base;
   }
   const owner = getConstructorOwner(func, marked);
-  if (owner === marked || (owner !== func && examined.has(owner))) {
-    return;
+  if (!examined.has(owner)) {
+    const types = getOwnTypes(owner);
+    const construction = { owner, marked, marks, types, passed };
+    const wrong =
+      owner === marked
+        ? passed.findIndex((argument, index) => argument.index !== index)
+        : findWrong(construction);
+    if (wrong !== -1) {
+      const error =
+        owner === marked
+          ? shiftedArgumentError(construction, wrong, request)
+          : undecoratedParameterError(construction, wrong, request);
+      refusals.add(error);
+      throw error;
+    }
   }
-  examined.add(owner);
+  examined.add(func).add(owner);
+}
 
-  const types = getOwnTypes(owner);
+/** The first parameter without a decorator that gets a wrong argument. */
+function findWrong({ owner, marks, types, passed }: Construction): number {
   let isLeftOut = false;
-  let isNamed = false;
   // `length` ends before the first parameter with a default value, which can
   // still get the argument of another one.
   const count = Math.max(owner.length, passed.length);
   for (let index = 0; index < count; index++) {
-    const isUnmanagedHere = isUnmanaged(marks[index]);
-    isLeftOut ||= isUnmanagedHere;
+    isLeftOut ||= isUnmanaged(marks[index]);
     const argument = passed[index];
     const isWrong =
       argument === undefined
         ? isLeftOut
         : isMeantForAnother(argument, index, types);
-    // The first decorator of its own ends what the class inherits, so the fix
-    // of a parameter that was left out corrects the arguments after it too.
-    if (isWrong && (isUnmanagedHere || !isNamed)) {
-      isNamed ||= isUnmanagedHere;
-      warnUndecoratedParameter(
-        warn,
-        { owner, marked, marks, types, passed },
-        index,
-        request,
-      );
-    }
+    if (isWrong) return index;
   }
+  return -1;
 }
 
 /** The types that the compiler emitted for the constructor of `owner`. */
@@ -144,7 +143,7 @@ function isSameOrExtends(
   return type === base || type.prototype instanceof base;
 }
 
-/** A class whose parameters are named, and what the container passes to it. */
+/** A class that is built, and what the container passes to it. */
 interface Construction {
   /** The class whose constructor runs. */
   owner: NewableFunction;
@@ -155,39 +154,67 @@ interface Construction {
   passed: ReadonlyArray<interfaces.Target>;
 }
 
-function warnUndecoratedParameter(
-  warnOnce: typeof devWarning,
+/** The error for a class's own `@unmanaged()` before another parameter. */
+function shiftedArgumentError(
   construction: Construction,
   index: number,
   request: interfaces.Request,
-): void {
+): FrameworkError {
+  const { owner, marks, passed } = construction;
+  const name = getClassName(owner);
+  const left = Object.keys(marks).filter(
+    (place) =>
+      isUnmanaged(marks[place]) &&
+      Number(place) < Number(passed[passed.length - 1].index),
+  );
+  return new FrameworkError(
+    `The @unmanaged() on argument ${left.join(", ")} of the ${name} constructor moves the arguments after it to the left: argument ${index} would receive ${describeArgument(passed[index])}, which is meant for argument ${passed[index].index}.`,
+    "EXP1002",
+    {
+      requestedBy: describeRequester(request.parentRequest, request.target),
+      why: "the container leaves an @unmanaged() parameter out, and passes the others in their order.",
+      fix: `move the @unmanaged() parameters of the ${name} constructor behind those the container fills, or let the container give the value with @inject(<token>).`,
+    },
+  );
+}
+
+/** The error for a parameter that only a base class's marks are read for. */
+function undecoratedParameterError(
+  construction: Construction,
+  index: number,
+  request: interfaces.Request,
+): FrameworkError {
   const { owner, marked, marks, types, passed } = construction;
   const name = getClassName(owner);
   const isUndefined = index >= passed.length;
-  warnOnce(
+  return new FrameworkError(
+    `${ERROR_MSGS.MISSING_INJECT_ANNOTATION} argument ${index} in class ${name}. ${
+      isUndefined
+        ? "It would be undefined"
+        : describeArrival(construction, index)
+    }.`,
     "EXP1002",
-    () => ({
-      summary: `${ERROR_MSGS.MISSING_INJECT_ANNOTATION} argument ${index} in class ${name}. ${
-        isUndefined ? "It is undefined" : describeArrival(construction, index)
-      }, and ExpressoTS 5.0 will refuse it.`,
-      details: {
-        requestedBy: describeRequester(request.parentRequest, request.target),
-        why: `the parameter has no decorator${describeType(types[index], request.parentContext.container)}. The @unmanaged() in the constructor of ${getClassName(marked)} is meant for that constructor only.${
-          isUndefined && isUnmanaged(marks[index])
-            ? ""
-            : " The container reads it for this one too: it leaves a parameter out, and the arguments after it move to the left."
-        }`,
-        // Not before another parameter, which would take its place.
-        fix: `add @inject(<Type or token>) to argument ${index} of the ${name} constructor${
-          index === owner.length - 1
-            ? `, or @unmanaged() if it ${isUndefined ? "has to stay" : "should be"} undefined`
-            : ""
-        }.`,
-      },
-    }),
-    // Two classes can have one name, and each is looked at once.
-    `${name}:${index}:${id()}`,
+    {
+      requestedBy: describeRequester(request.parentRequest, request.target),
+      why: `the parameter has no decorator${describeType(types[index], request.parentContext.container)}. The @unmanaged() in the constructor of ${getClassName(marked)} is meant for that constructor only.${
+        isUndefined && isUnmanaged(marks[index])
+          ? ""
+          : " The container reads it for this one too: it leaves a parameter out, and the arguments after it move to the left."
+      }`,
+      // Not before another parameter, which would take its place.
+      fix: `add @inject(<Type or token>) to argument ${index} of the ${name} constructor${
+        index === owner.length - 1
+          ? `, or @unmanaged() if it ${isUndefined ? "has to stay" : "should be"} undefined`
+          : ""
+      }.`,
+    },
   );
+}
+
+function describeArgument({ serviceIdentifier }: interfaces.Target): string {
+  return typeof serviceIdentifier === "function"
+    ? getClassName(serviceIdentifier)
+    : String(serviceIdentifier);
 }
 
 /** Which argument arrives at `index`, and what that leaves undefined. */
@@ -196,19 +223,15 @@ function describeArrival(
   index: number,
 ): string {
   const { index: place, serviceIdentifier } = passed[index];
-  const wanted =
-    typeof serviceIdentifier === "function"
-      ? getClassName(serviceIdentifier)
-      : String(serviceIdentifier);
   const isOwn = types[place as number] === serviceIdentifier;
   const last = owner.length - 1;
   const missing =
     passed.length > last
       ? ""
       : passed.length === last
-        ? `, argument ${last} is undefined`
-        : `, arguments ${passed.length} to ${last} are undefined`;
-  return `It receives ${wanted}, which is meant for argument ${place}${
+        ? `, and argument ${last} would be undefined`
+        : `, and arguments ${passed.length} to ${last} would be undefined`;
+  return `It would receive ${describeArgument(passed[index])}, which is meant for argument ${place}${
     isOwn ? "" : ` of ${getClassName(marked)}`
   }${missing}`;
 }
@@ -216,7 +239,7 @@ function describeArrival(
 // What the compiler emits for an interface, a union or a function type.
 const SAY_NOTHING: ReadonlyArray<unknown> = [Object, Function];
 
-/** What the type of the parameter says, for the reason of the warning. */
+/** What the type of the parameter says, for the reason of the refusal. */
 function describeType(type: unknown, container: interfaces.Container): string {
   if (typeof type !== "function" || SAY_NOTHING.includes(type)) {
     return ", and its type does not say what to inject";

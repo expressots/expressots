@@ -27,10 +27,16 @@ export const UserModule = createModule([UserController]);
 export const app = createApp([UserModule], { guards: [requireAuth()] });
 ```
 
-- `src/app.ts` exports `app`; `src/main.ts` calls `serve(app, { port })` from `@expressots/micro/node`.
+- `src/app.ts` exports `app`; `src/main.ts` calls `serve(app, { port, hostname, shutdown })` from
+  `@expressots/micro/node`. `toNodeHandler(app, { env, lightweight, fallback, trustProxy })` only
+  makes a handler, and refuses the options of `serve()`.
 - A handler takes one object: `{ body, params, query, headers, cookies, principal, request, env }`.
   What it returns is the response. A failure you expect: `throw new AppError(message, StatusCode.NotFound)`.
 - A module lists controllers and `@onEvent` handlers. A `@provideSingleton()` class needs none.
+- List `/users/me` before `/users/:id`: a route that nothing can reach is refused (EXP1009). For the
+  same route twice, delete one or change its path.
+- A `guards`, `interceptors`, `middleware` or schema option that is written but `undefined` is
+  refused (EXP4006). Usually two files import each other: move what both need into a third.
 - With `requireAuth()` in `createApp()`, a route needs a caller unless it is `public: true`.
 - `npx expressots g s order-create post` writes a route with its use case, DTO and module.
 - After a change, `npm test` checks the wiring first; if it does not, `npx expressots check`.
@@ -66,6 +72,8 @@ EXP4008, naming each one that is missing or wrong and showing no value. An empty
 variable counts as missing. The schema must be synchronous. On Workers pass the
 bindings second: `defineEnv(schema, env)`, with `env` from `cloudflare:workers`.
 To inject it: `token<typeof env>("ENV")` and `{ provide: ENV, useValue: env }`.
+Without `NODE_ENV` the application runs as production: set
+`NODE_ENV=development` to see error details.
 
 ## Who is calling
 

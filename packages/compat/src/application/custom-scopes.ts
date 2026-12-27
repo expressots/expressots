@@ -1,20 +1,32 @@
-import { startupWarning } from "../diagnostics/dev-warning.js";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { Scope } from "../di/constants/literal_types.js";
 import type { Container } from "../di/inversify.js";
+import { refuseWrongConstructors } from "../di/planning/check_constructors.js";
 import { listNames } from "../utils/list-names.js";
 import { CONTROLLER_KEY } from "./check-run.js";
 
 /**
- * Warn, in every environment, that what the application registered with a
- * custom scope has one instance for the whole application (EXP4013).
+ * Refuse the start, in every environment, when the application registered a
+ * class with a custom scope: it has one instance for the whole application,
+ * and its name suggests one for each tenant or user (EXP4013).
+ *
+ * It also refuses a class whose constructor would get wrong arguments
+ * (EXP1002), which the container otherwise finds when it builds the class.
  *
  * It reads the container's bindings, so it covers every way to register:
  * `@provideInScope()`, `@Provider({ scope })`, a module, `ProviderManager` and
  * `inScope()`. Call it once the application has registered everything.
  *
+ * @param container - The application's container.
+ * @param requestedBy - The application's class.
+ * @throws FrameworkError EXP4013, which names every such class and its scope.
  * @internal
  */
-export function warnOfCustomScopes(container: Container): void {
+export function refuseCustomScopes(
+  container: Container,
+  requestedBy?: string,
+): void {
+  refuseWrongConstructors(container);
   const byScope = new Map<string, Set<string>>();
   const builtIn: Array<string> = Object.values(Scope);
   // Optional: a test may stand in for the container.
@@ -44,16 +56,14 @@ export function warnOfCustomScopes(container: Container): void {
   );
   const one = byScope.size === 1 && [...byScope.values()][0].size === 1;
 
-  startupWarning(
+  throw new FrameworkError(
+    `${classes} ${one ? "has one instance" : "have one instance each"}, shared by all requests and all users.`,
     "EXP4013",
-    () => ({
-      summary: `${classes} ${one ? "has one instance" : "have one instance each"}, shared by all requests and all users.`,
-      details: {
-        why: "a custom scope has one instance for its name, not one for each value such as each tenant.",
-        fix: `do not keep a user's or customer's data in ${one ? "it" : "them"}: pass the id in each call. Use @provideSingleton() if one instance for the whole application is meant: that is the same without this warning.`,
-      },
-    }),
-    classes,
+    {
+      requestedBy,
+      why: "a custom scope has one instance for its name, not one for each value such as each tenant.",
+      fix: `register ${one ? "it" : "each"} with @provideSingleton(), or bind(X).to(X).inSingletonScope(), and pass the tenant's or user's id in each call. Keep no user's or customer's data in a field.`,
+    },
   );
 }
 

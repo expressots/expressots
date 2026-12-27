@@ -92,6 +92,11 @@ export const frameworkErrorCodes = {
     summary:
       "A class asked the container for one dependency, and two or more bindings can provide it.",
   },
+  EXP1014: {
+    title: "The application has no container",
+    summary:
+      "createTestApp() found no container in the application, so it could not register the mocks and overrides it was given.",
+  },
   EXP2001: {
     title: "Request body was not parsed",
     summary:
@@ -142,7 +147,7 @@ export const frameworkErrorCodes = {
   EXP3002: {
     title: "Validation package is not available",
     summary:
-      "Validation is on, but a package it needs could not be loaded: a request for a class that declares rules is refused, because the rules cannot be applied.",
+      "A route is validated by a class, but class-validator or class-transformer could not be loaded, so its rules cannot be applied. The start is refused.",
   },
   EXP3003: {
     title: "Request failed validation",
@@ -217,9 +222,9 @@ export const frameworkErrorCodes = {
       "security() was given csrf, which the framework does not implement, so requests are not checked for CSRF.",
   },
   EXP4013: {
-    title: "Custom scope is shared by the application",
+    title: "Custom scopes are refused",
     summary:
-      'A class is registered with a custom scope, such as @provideInScope(X, "tenant"). It has one instance for the whole application, shared by all requests and all users.',
+      'A class is registered with a custom scope, such as @provideInScope(X, "tenant"). It would have one instance for the whole application, shared by all requests and all users.',
   },
   EXP4014: {
     title: "Middleware path fits no route",
@@ -229,7 +234,7 @@ export const frameworkErrorCodes = {
   EXP4015: {
     title: "createTestApp() cannot do what an option asks",
     summary:
-      "shutdown: true was given for an application without stop(). As a warning: skipModules or enableLogging was given, which do nothing.",
+      "A mock, a hook or shutdown: true was given that createTestApp() cannot carry out. As a warning: skipModules or enableLogging was given, which do nothing.",
   },
   EXP4016: {
     title: "Authenticator gave an error or an object without details",
@@ -246,6 +251,11 @@ export const frameworkErrorCodes = {
     title: "Two versions of v4 in one application",
     summary:
       "@expressots/compat 5 is installed beside an @expressots/adapter-express below 5, which brings a core 4 of its own. Each reads only its own decorators, so an @OnEvent handler would be lost without a word.",
+  },
+  EXP4019: {
+    title: "A class extends GuardCache",
+    summary:
+      "A class that extends GuardCache overrides get(), set() or clearScope(). It is taken for the built-in cache, whose results are kept with each request, so the method would never be called.",
   },
   EXP4021: {
     title: "No CORS origin is named",

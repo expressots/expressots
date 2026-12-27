@@ -23,16 +23,8 @@ import {
   HttpMethod,
   TimeAssertion,
 } from "./testing.interfaces.js";
+import { FrameworkError } from "../diagnostics/framework-error.js";
 import { send } from "./in-process.js";
-
-/**
- * HTTP client implementation using fetch.
- * Supports Node.js 18+ native fetch or polyfill.
- */
-interface FileAttachment {
-  field: string;
-  filePath: string;
-}
 
 interface RequestConfig {
   method: HttpMethod;
@@ -44,7 +36,6 @@ interface RequestConfig {
   assertions: Array<(response: FluentResponse<unknown>) => void>;
   expectedStatus?: number;
   expectedTime?: TimeAssertion;
-  attachments?: Array<FileAttachment>;
 }
 
 /**
@@ -109,16 +100,18 @@ class FluentRequestImpl implements FluentRequest {
   }
 
   /**
-   * Attach file for upload.
-   * Note: Basic implementation. For full multipart support, use form-data package.
+   * Throws: a request made here carries no file.
    */
-  attach(field: string, filePath: string): FluentRequest {
-    // Store for later processing during execute
-    if (!this.config.attachments) {
-      this.config.attachments = [];
-    }
-    this.config.attachments.push({ field, filePath });
-    return this;
+  attach(field: string, filePath: string): never {
+    throw new FrameworkError(
+      `attach(${JSON.stringify(field)}, ${JSON.stringify(filePath)}) cannot send the file.`,
+      "EXP4006",
+      {
+        requestedBy: `the test request ${this.config.method} ${this.config.path}`,
+        why: "the request builder sends JSON and text only.",
+        fix: 'test the upload with fetch(baseUrl + path, { method: "POST", body: form }), where form is a FormData with the file. A v5 application takes such a Request in app.handler().',
+      },
+    );
   }
 
   /**

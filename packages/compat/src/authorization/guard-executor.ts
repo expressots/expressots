@@ -5,7 +5,7 @@ import type { IGuard, GuardClass, GuardContext } from "./guard.interface.js";
 import { GuardResult } from "./guard.interface.js";
 import { toGuardResult } from "./to-guard-result.js";
 import { GuardRegistry } from "./guard-registry.js";
-import { GuardCache } from "./services/guard-cache.js";
+import { GuardCache, refuseOverrides } from "./services/guard-cache.js";
 import type { IGuardCache } from "./services/guard-cache.interface.js";
 
 /** The part of a scope that no other process has. */
@@ -38,7 +38,11 @@ export class GuardExecutor {
     @inject(GuardRegistry) private registry: GuardRegistry,
     @inject("IGuardCache") private cache: IGuardCache,
     @inject(Logger) private logger: Logger,
-  ) {}
+  ) {
+    // setupAuthorization() sees neither a factory's cache nor a method
+    // written as a field, nor a cache that is bound after it.
+    refuseOverrides(cache);
+  }
 
   /**
    * Execute guards in priority order with caching support
