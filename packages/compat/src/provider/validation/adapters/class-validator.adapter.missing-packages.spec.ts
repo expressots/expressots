@@ -3,6 +3,7 @@
 // and a development warning says the packages are missing. A class that
 // declares rules is refused: nothing can apply them.
 
+import * as nodeRequire from "../../../utils/node-require";
 import { resetDevWarnings } from "../../../diagnostics/dev-warning";
 import { packageResolver } from "../../dto-validator/package-resolver";
 import { Logger } from "../../logger/logger.provider";
@@ -135,11 +136,33 @@ describe("ClassValidatorAdapter without its packages", () => {
         code: "EXP3002",
         message: [
           "RatedDto declares validation rules, but class-transformer could not be loaded, so the rules cannot be applied.",
-          "  Why: accepting the value unchecked would let through what the rules forbid, so the request is refused.",
+          "  Why: accepting the value unchecked would let through what the rules forbid.",
           "  Fix: install class-validator and class-transformer in the application.",
           "  Code: EXP3002",
         ].join("\n"),
       });
+    });
+
+    it("refuses the class when its route is registered", () => {
+      const isInstalled = jest
+        .spyOn(nodeRequire, "isInstalled")
+        .mockImplementation((name) => name === "class-validator");
+      const adapter = new ClassValidatorAdapter();
+
+      expect(() =>
+        adapter.refuseUnappliedRules(RatedDto, "RatingController.create"),
+      ).toThrow(
+        expect.objectContaining({
+          code: "EXP3002",
+          details: expect.objectContaining({
+            requestedBy: "RatingController.create",
+          }),
+        }),
+      );
+      // No rules, or both packages there: nothing to refuse.
+      adapter.refuseUnappliedRules(CreateUserDto, "UserController.create");
+      isInstalled.mockReturnValue(true);
+      adapter.refuseUnappliedRules(RatedDto, "RatingController.create");
     });
 
     it("refuses it in production too", async () => {

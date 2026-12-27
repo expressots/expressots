@@ -42,7 +42,7 @@ export async function createV5TestApp(
   const test = await startTestApp(
     original,
     options as V5Options,
-    options.shutdown === true,
+    options.shutdown !== false,
   );
   const get = test.app.get as <T>(id: Id<T>) => T;
   const isBound = test.app.isBound as (id: Id) => boolean;

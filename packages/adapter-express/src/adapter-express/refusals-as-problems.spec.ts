@@ -259,7 +259,6 @@ describe.each([
       status: 400,
       detail: "File too large",
       instance: "/large",
-      error: "File too large",
     });
     expect(logged).not.toHaveBeenCalled();
   });
@@ -271,7 +270,6 @@ describe.each([
       status: 400,
       detail: "The upload could not be processed.",
       instance: "/broken-storage",
-      error: "The upload could not be processed.",
     });
     expect(logged).toHaveBeenCalledTimes(1);
     expect(logged.mock.calls[0][2].message).toBe(SECRET);
@@ -302,8 +300,6 @@ describe.each([
       title: "Not Acceptable",
       status: 406,
       detail: FORMAT_REFUSED,
-      error: "Not Acceptable",
-      message: FORMAT_REFUSED,
     };
     expect(await problem(app, "/users", asImage)).toEqual({
       ...refused,
@@ -324,8 +320,6 @@ describe.each([
     expect(document).toEqual({
       ...(await problem(app, "/validated", invalid)),
       instance: "/users",
-      errorMessage: "Bad Request",
-      DTO: expect.any(Array),
     });
     expect(document).toMatchObject({
       type: VALIDATION,
@@ -345,16 +339,14 @@ describe("with problemJson", () => {
     ...refusals,
     ["an upload whose storage failed", "/broken-storage", upload],
     ["a list ValidateDTO refuses", "/users", json([{}])],
-  ])("keeps every old member of the answer to %s", async (_name, path, init) => {
+  ])("sends none of 4.x's own members in the answer to %s", async (_name, path, init) => {
     const { body } = await send(await start(), path, init);
     const { errorCode, ...old } = JSON.parse(body) as Record<string, unknown>;
     const document = await problem(await start({ problemJson: true }), path, init);
 
     expect(Object.keys(old)).not.toHaveLength(0);
-    for (const [member, value] of Object.entries(old)) {
-      expect([member, document[member]]).toEqual([member, value]);
-    }
-    // The one name that means something else now.
+    for (const member of Object.keys(old)) expect(document).not.toHaveProperty(member);
+    // The one name that both have means something else.
     expect(document.errorCode).toBe(errorCode === undefined ? undefined : "EXP3003");
   });
 

@@ -13,6 +13,7 @@ import {
   problemInstance,
   sendProblem,
   setRefusalHeaders,
+  isWithheld,
   statusOfError,
   type Logger,
 } from "@expressots/core";
@@ -47,8 +48,8 @@ function isAnsweredNext(app: Request["app"] | undefined): boolean {
  * `setErrorHandler({ problemJson: true })`: an unexpected error has a fixed
  * `detail` in production. Outside production the answer says what failed and
  * where: the error's message as `detail` and its stack trace as `stack`. An
- * error with a 5xx status is logged through the framework's logger, so it
- * reaches the log in the log's own format.
+ * error with a 5xx status, or whose text is kept out of the answer, is logged
+ * through the framework's logger, so it reaches the log in the log's own format.
  *
  * @param logger - Where an unexpected error is logged.
  * @param options - What differs between the two kinds of application:
@@ -81,7 +82,7 @@ export function createDefaultErrorHandler(
       });
       sendProblem(res, problem);
 
-      if (problem.status >= 500) {
+      if (problem.status >= 500 || isWithheld(error, production)) {
         logger.error(`Unhandled error in ${req.method} ${path ?? ""}`, context, error);
       }
     } catch (failure) {

@@ -13,7 +13,10 @@ import { GlobalExceptionFilter } from "./filters/global-exception.filter.js";
 import {
   ensureJsonType,
   isUndecodablePath,
+  isWithheld,
+  messageOf,
   setRefusalHeaders,
+  stackWithoutText,
   statusOfError,
   textOf,
 } from "./problem.js";
@@ -702,7 +705,9 @@ export class ExceptionHandlerMiddleware {
 
       // Include stack trace if showStackTrace is enabled
       if (this.showStackTrace && exception?.stack) {
-        responseBody.stack = exception.stack;
+        responseBody.stack = isWithheld(exception)
+          ? stackWithoutText(exception.stack, messageOf(exception)).join("\n")
+          : exception.stack;
       }
 
       context.response

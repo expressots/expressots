@@ -25,7 +25,7 @@ describe("setupAuthorization() setupAuthorization function", () => {
 
       // Assert
       expect(container.isBound("IGuardCache")).toBe(true);
-      expect(container.isBound("ISecurityContext")).toBe(true);
+      expect(container.isBound("ISecurityContext")).toBe(false);
       expect(container.isBound(GuardRegistry)).toBe(true);
       expect(container.isBound(GuardExecutor)).toBe(true);
     });
@@ -46,21 +46,6 @@ describe("setupAuthorization() setupAuthorization function", () => {
       // Assert
       const registry = container.get<GuardRegistry>(GuardRegistry);
       expect(registry.isInitialized()).toBe(true);
-    });
-
-    it("should use custom config", () => {
-      // Arrange
-      const config: AuthorizationConfig = {
-        enablePreloading: false,
-        enableCaching: false,
-        defaultGuardPriority: 50,
-      };
-
-      // Act
-      setupAuthorization(container, config);
-
-      // Assert
-      expect(container.isBound("IGuardCache")).toBe(true);
     });
 
     it("should configure permission hierarchy if provided", () => {

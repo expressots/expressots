@@ -174,6 +174,12 @@ class SnapshotRequestImpl implements SnapshotRequest {
             `💡 To update the snapshot, run with { update: true } or use updateSnapshot()`,
         );
       }
+    } else if (runsInCi() && !options.update) {
+      throw new Error(
+        `The snapshot ${snapshotPath} is missing.\n\n` +
+          "In CI (the variable CI is set) it is not written, as the test would then compare nothing.\n\n" +
+          "💡 Run the test once without CI, and commit the file it writes",
+      );
     } else {
       // Create new snapshot
       this.writeSnapshot(snapshotPath, serializedBody);
@@ -215,13 +221,7 @@ class SnapshotRequestImpl implements SnapshotRequest {
     const directory = options.directory || "__snapshots__";
     const name = options.name || this.generateSnapshotName();
 
-    // Ensure directory exists
-    const snapshotDir = path.resolve(process.cwd(), directory);
-    if (!fs.existsSync(snapshotDir)) {
-      fs.mkdirSync(snapshotDir, { recursive: true });
-    }
-
-    return path.join(snapshotDir, `${name}.snap`);
+    return path.resolve(process.cwd(), directory, `${name}.snap`);
   }
 
   /**
@@ -261,8 +261,14 @@ class SnapshotRequestImpl implements SnapshotRequest {
    * Write snapshot to file.
    */
   private writeSnapshot(snapshotPath: string, content: string): void {
+    fs.mkdirSync(path.dirname(snapshotPath), { recursive: true });
     fs.writeFileSync(snapshotPath, content, "utf-8");
   }
+}
+
+/** Whether `CI` is set, as CI services do; `CI=false` and `CI=0` turn it off. */
+function runsInCi(): boolean {
+  return !["", "0", "false"].includes(process.env.CI ?? "");
 }
 
 /**

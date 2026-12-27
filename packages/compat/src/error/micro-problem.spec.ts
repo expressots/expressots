@@ -16,6 +16,14 @@ import {
   statusTitle,
 } from "../../../micro/src/problem";
 
+/** An error class of the application, with the name of another one. */
+const named = (name: string): new (message: string) => Error =>
+  ({
+    [name]: class extends Error {
+      public readonly details = { host: "secret" };
+    },
+  })[name];
+
 // @expressots/micro cannot import core, so it carries its own copy of the
 // problem document rules. These tests keep that copy equal to core's. They
 // live here, not in micro, so micro does not depend on core: core depends
@@ -52,6 +60,26 @@ describe("problem documents, compared with @expressots/core", () => {
       }),
     ],
     [
+      "another error with a 4xx status",
+      Object.assign(new Error("secret"), {
+        status: 404,
+        details: { host: "secret" },
+      }),
+    ],
+    [
+      "an exposed error with its members",
+      Object.assign(new Error("Taken"), {
+        status: 409,
+        expose: true,
+        errorCode: "TAKEN",
+        details: { field: "email" },
+      }),
+    ],
+    [
+      "an exposed 503",
+      Object.assign(new Error("Closed"), { status: 503, expose: true }),
+    ],
+    [
       "a withheld 400",
       Object.assign(new Error("secret"), { status: 400, expose: false }),
     ],
@@ -63,6 +91,15 @@ describe("problem documents, compared with @expressots/core", () => {
         expose: true,
       }),
     ],
+    [
+      "a class that is only named AppError, without a status",
+      new (named("AppError"))("secret"),
+    ],
+    [
+      "a class that is only named AppError, with a status",
+      Object.assign(new (named("AppError"))("Taken"), { statusCode: 409 }),
+    ],
+    ["an AppError with a status that is no error", new AppError("secret", 200)],
   ])("builds the same document as core for %s", (_, error) => {
     for (const exposeUnexpected of [false, true]) {
       const options = { instance: "/users/42", exposeUnexpected };
@@ -70,22 +107,6 @@ describe("problem documents, compared with @expressots/core", () => {
         coreProblemFromError(error, options),
       );
     }
-  });
-
-  // They differ here on purpose. For core a 4xx status is enough to send an
-  // error's text. micro asks for `HttpError`, `AppError` or `expose: true`:
-  // the error of an HTTP client has a 4xx status too, and its text is not
-  // for the caller.
-  it("keeps the text of another error with a 4xx status, where core sends it", () => {
-    const error = Object.assign(new Error("Unexpected token"), { status: 400 });
-    expect(problemFromError(error)).toEqual({
-      type: "https://doc.expresso-ts.com/docs/errors/internal-server-error",
-      title: "Bad Request",
-      status: 400,
-      detail: "An unexpected error occurred.",
-      errorCode: "EXP2002",
-    });
-    expect(coreProblemFromError(error).detail).toBe("Unexpected token");
   });
 
   // Another difference from core: core sends a thrown string as `detail`

@@ -21,7 +21,6 @@ export { GuardMiddleware } from "./guard-middleware.js";
 export { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
 export { ScopeExtractor } from "./scope-extractor.js";
 export type { IScopeExtractor } from "./scope-extractor.interface.js";
-export { PermissionPreloaderMiddleware } from "./permission-preloader.middleware.js";
 export { TYPE, PARAMETER_TYPE } from "./constants.js";
 export type { AuthProvider, Principal } from "./interfaces.js";
 export { setupAuthorizationForExpress } from "./setup-authorization.js";

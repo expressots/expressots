@@ -2,9 +2,9 @@
 //
 // class-validator is installed and class-transformer is not: the
 // application's classes carry their rules, and the framework cannot apply
-// them. A request for a class with rules is refused in every environment,
-// because accepting it would let through what the rules forbid. A class
-// with no rules has nothing to apply, and its requests are served.
+// them. An application with a route for such a class does not start, in
+// any environment, because serving it would let through what the rules
+// forbid. A class with no rules has nothing to apply: it is served.
 //
 // Real applications are started in their own process, through
 // bootstrap().
@@ -16,9 +16,18 @@ import {
   type ApplicationResult,
 } from "../../test/support/run-application";
 
-const application = `
+/** How a route of the application has its body checked by CreateUserDto. */
+const usersRoutes = {
+  named: `@Post("/users") create(@validatedBody(CreateUserDto) dto: CreateUserDto) {`,
+  typed: `@Post("/users") create(@body() dto: CreateUserDto) {`,
+  middleware: `@Post("/users", ValidateDTO(CreateUserDto)) create(@body() dto: CreateUserDto) {`,
+  none: `@Post("/users") create(@body() dto: { nickname: string }) {`,
+};
+type Variant = keyof typeof usersRoutes;
+
+const application = (variant: Variant) => `
 import { AppExpress, body, controller, Post, validatedBody } from "@expressots/adapter-express";
-import { bootstrap, CreateModule } from "@expressots/core";
+import { bootstrap, CreateModule, ValidateDTO } from "@expressots/core";
 import { IsString, MinLength } from "class-validator";
 
 class CreateUserDto {
@@ -33,7 +42,7 @@ class NoteDto {
 
 @controller("/api")
 class ApiController {
-  @Post("/users") create(@validatedBody(CreateUserDto) dto: CreateUserDto) {
+  ${usersRoutes[variant]}
     return { saved: dto.nickname };
   }
   @Post("/notes") note(@body() dto: NoteDto) {
@@ -77,8 +86,8 @@ export async function run() {
 }
 `;
 
-const files = {
-  "app.cjs": compileApplication(application, ts.ModuleKind.CommonJS),
+const files = (variant: Variant) => ({
+  "app.cjs": compileApplication(application(variant), ts.ModuleKind.CommonJS),
   "main.cjs": `const fs = require("node:fs");
 require("./app.cjs").run().then(
   (results) => {
@@ -104,7 +113,7 @@ Module._resolveFilename = function (request, ...rest) {
   }
   return resolveFilename.call(this, request, ...rest);
 };`,
-};
+});
 
 interface Answer {
   status: number;
@@ -114,9 +123,9 @@ interface Answer {
 
 type Answers = Record<"invalidUser" | "validUser" | "note", Answer>;
 
-function start(environment: string, installed: boolean): ApplicationResult {
+function start(environment: string, installed: boolean, variant: Variant): ApplicationResult {
   return runApplication({
-    files,
+    files: files(variant),
     command: installed
       ? ["main.cjs"]
       : ["--require", "./without-class-transformer.cjs", "main.cjs"],
@@ -124,11 +133,11 @@ function start(environment: string, installed: boolean): ApplicationResult {
   });
 }
 
-describe("with both packages installed", () => {
+describe.each(["named", "middleware"] as const)("with both packages installed, %s", (variant) => {
   let answers: Answers;
 
   beforeAll(() => {
-    answers = start("production", true).results as Answers;
+    answers = start("production", true, variant).results as Answers;
   }, 90_000);
 
   it("rejects what the rules forbid and serves the rest", () => {
@@ -141,52 +150,39 @@ describe("with both packages installed", () => {
 describe.each(["development", "production"])(
   "with class-transformer missing, in %s",
   (environment) => {
-    let run: ApplicationResult;
-    let answers: Answers;
-
-    beforeAll(() => {
-      run = start(environment, false);
-      answers = run.results as Answers;
-    }, 90_000);
-
-    it("refuses a request whose class declares rules, valid or not", () => {
-      expect(answers.invalidUser.status).toBe(500);
-      expect(answers.validUser.status).toBe(500);
-    });
-
-    it("says why in the log, with the code and the fix", () => {
-      const output = run.stdout + run.stderr;
-
-      expect(output).toContain(
+    it.each([
+      [
+        "named",
         "CreateUserDto declares validation rules, but class-transformer could not be loaded",
-      );
-      expect(output).toContain("install class-validator and class-transformer");
-      expect(output).toContain("EXP3002");
-    });
+      ],
+      [
+        "typed",
+        "CreateUserDto declares validation rules, but class-transformer could not be loaded",
+      ],
+      ["middleware", "ValidateDTO(CreateUserDto) needs class-transformer"],
+    ] as const)(
+      "refuses the start of an application whose class declares rules: %s",
+      (variant, summary) => {
+        const run = start(environment, false, variant);
+        const output = run.stdout + run.stderr;
 
-    it("serves a request whose class declares no rules", () => {
-      expect(answers.note.status).toBe(201);
-      expect(JSON.parse(answers.note.text)).toEqual({ saved: "hello" });
-    });
+        expect(run.results).toBeUndefined();
+        expect(run.status).toBe(1);
+        expect(output).toContain(summary);
+        expect(output).toContain(
+          variant === "middleware" ? "ValidateDTO(CreateUserDto)" : "ApiController.create",
+        );
+        expect(output).toContain("install class-validator and class-transformer");
+        expect(output).toContain("EXP3002");
+      },
+      90_000,
+    );
+
+    it("serves an application whose classes declare none", () => {
+      const { note } = start(environment, false, "none").results as Answers;
+
+      expect(note.status).toBe(201);
+      expect(JSON.parse(note.text)).toEqual({ saved: "hello" });
+    }, 90_000);
   },
 );
-
-describe("with class-transformer missing, what the client is told", () => {
-  it("is the reason and the code in development", () => {
-    const { invalidUser } = start("development", false).results as Answers;
-
-    expect(invalidUser.type).toBe("application/problem+json");
-    expect(JSON.parse(invalidUser.text)).toMatchObject({
-      status: 500,
-      errorCode: "EXP3002",
-      detail: expect.stringContaining("class-transformer could not be loaded"),
-    });
-  }, 90_000);
-
-  it("is nothing about the application in production", () => {
-    const { invalidUser } = start("production", false).results as Answers;
-
-    expect(invalidUser.text).not.toContain("class-transformer");
-    expect(invalidUser.text).not.toContain("CreateUserDto");
-  }, 90_000);
-});

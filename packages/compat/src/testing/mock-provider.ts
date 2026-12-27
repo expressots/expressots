@@ -21,6 +21,7 @@
  * ```
  */
 
+import { valueOfMock } from "./mock-value.js";
 import { Container, Scope } from "../di/inversify.js";
 import {
   MockProviderOptions,
@@ -294,18 +295,9 @@ export function mockProvider<T, D extends Array<any> = Array<any>>(
 
   // Apply additional bindings
   for (const binding of additionalBindings) {
-    let value: unknown;
-    if (binding.useValue !== undefined) {
-      value = binding.useValue;
-    } else if (binding.useFactory) {
-      value = binding.useFactory();
-    } else if (binding.useClass) {
-      value = new binding.useClass();
-    }
-
-    if (value !== undefined) {
-      container.bind(binding.provide as symbol | string).toConstantValue(value);
-    }
+    container
+      .bind(binding.provide as symbol | string)
+      .toConstantValue(valueOfMock(binding, "mockProvider()"));
   }
 
   // Bind and resolve the service

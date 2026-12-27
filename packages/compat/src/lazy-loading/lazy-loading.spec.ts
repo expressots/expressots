@@ -5,7 +5,14 @@
  */
 
 import "reflect-metadata";
-import { Container, ContainerModule } from "../di/inversify";
+import {
+  Container,
+  ContainerModule,
+  inject,
+  injectable,
+  type interfaces,
+  unmanaged,
+} from "../di/inversify";
 import {
   LazyModule,
   CreateLazyModule,
@@ -338,6 +345,78 @@ describe("LazyModuleLoader", () => {
       await loader.load("Main");
 
       expect(loadOrder).toEqual(["Dependency", "Main"]);
+    });
+  });
+
+  describe("load() of what the start would refuse", () => {
+    @injectable()
+    class Settings {}
+    @injectable()
+    class Report {
+      constructor(
+        @unmanaged() public readonly limit: number,
+        @inject(Settings) public readonly settings: Settings,
+      ) {}
+    }
+
+    it.each<[string, (bind: interfaces.Bind) => void, string, string]>([
+      [
+        "a custom scope",
+        (bind) => bind("ISettings").to(Settings).inScope("tenant"),
+        "EXP4013",
+        'Settings (scope "tenant") has one instance',
+      ],
+      [
+        "a constructor that would get wrong arguments",
+        (bind) => {
+          bind(Settings).toSelf();
+          bind(Report).toSelf();
+        },
+        "EXP1002",
+        "argument 0 would receive Settings",
+      ],
+    ])("refuses %s, each time", async (_, register, code, message) => {
+      const lazyModule = createLazyModule(
+        () => new ContainerModule((bind) => register(bind)),
+        { name: "Tenants" },
+      );
+      loader.register(lazyModule);
+
+      for (let i = 0; i < 2; i++) {
+        await expect(loader.load("Tenants")).rejects.toMatchObject({
+          code,
+          message: expect.stringContaining(message),
+        });
+        expect(loader.isLoaded("Tenants")).toBe(false);
+        expect(loader.getStatus("Tenants")).toBe("failed");
+        expect(container.isBound("ISettings")).toBe(false);
+        expect(container.isBound(Settings)).toBe(false);
+      }
+
+      // What is loaded after it is not refused with it.
+      loader.register(
+        createLazyModule(
+          () => new ContainerModule((bind) => void bind("other").to(Settings)),
+          { name: "Other" },
+        ),
+      );
+      await loader.load("Other");
+      expect(container.get("other")).toBeInstanceOf(Settings);
+    });
+
+    it("names the module", async () => {
+      loader.register(
+        createLazyModule(
+          () =>
+            new ContainerModule(
+              (bind) => void bind(Settings).toSelf().inScope("tenant"),
+            ),
+          { name: "Tenants" },
+        ),
+      );
+      await expect(loader.load("Tenants")).rejects.toThrow(
+        "Requested by: Tenants",
+      );
     });
   });
 

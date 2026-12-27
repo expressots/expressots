@@ -270,6 +270,12 @@ class UploadController {
     return { saved: true };
   }
   @Post("/images") @FileUpload(AVATAR, refuses(new Error("Only images"))) images() {}
+  @Post("/exposed")
+  @FileUpload(
+    AVATAR,
+    refuses(Object.assign(new Error("Only photos"), { status: 415, expose: true })),
+  )
+  exposed() {}
   @Post("/plan")
   @FileUpload(AVATAR, refuses(new AppError("Your plan has no uploads", 402)))
   plan() {}
@@ -378,6 +384,41 @@ describe("an upload that fails", () => {
       body: { error },
     });
     expect(logged).not.toHaveBeenCalled();
+  });
+
+  describe("in production", () => {
+    const environment = process.env.NODE_ENV;
+    beforeEach(() => (process.env.NODE_ENV = "production"));
+    afterEach(() => (process.env.NODE_ENV = environment));
+
+    // In memory no storage of the application was at work before the filter.
+    it.each([
+      ["upload/images", "bytes"],
+      ["filter/refuses-the-rest", "1|2|3"],
+    ])("withholds and logs an Error of the fileFilter: %s", async (path, body) => {
+      count = 0;
+      expect(await upload(path, {}, body)).toEqual({ status: 400, body: { error: FIXED } });
+      expect(logged.mock.calls).toEqual([
+        [
+          `POST /${path}: the fileFilter failed for the file in field "avatar"`,
+          "file-upload",
+          expect.objectContaining({ message: expect.stringMatching(/^Only images$|^Refused 2$/) }),
+        ],
+      ]);
+    });
+
+    it.each([
+      ["an AppError of the fileFilter", "plan", {}, "Your plan has no uploads"],
+      ["an Error with expose: true", "exposed", {}, "Only photos"],
+      ["multer's own error", "disk", { "x-field": "other" }, "Unexpected file field"],
+      ["a form cut off", "disk", { "x-form": "cut off" }, "Unexpected end of form"],
+    ])("tells the caller %s", async (_case, path, headers, error) => {
+      expect(await upload(path, headers as Record<string, string>)).toEqual({
+        status: 400,
+        body: { error },
+      });
+      expect(logged).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

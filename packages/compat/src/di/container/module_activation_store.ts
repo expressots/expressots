@@ -52,8 +52,7 @@ export class ModuleActivationStore implements interfaces.ModuleActivationStore {
     moduleId: number,
   ): interfaces.ModuleActivationHandlers {
     let moduleActivationHandlers:
-      | interfaces.ModuleActivationHandlers
-      | undefined = this._map.get(moduleId);
+      interfaces.ModuleActivationHandlers | undefined = this._map.get(moduleId);
 
     if (moduleActivationHandlers === undefined) {
       moduleActivationHandlers = this._getEmptyHandlersStore();

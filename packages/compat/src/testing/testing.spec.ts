@@ -1546,11 +1546,15 @@ describe("Fluent Request Extended", () => {
       expect(req).toBeDefined();
     });
 
-    it("should support attach method", () => {
-      const builder = createFluentRequest("http://localhost:3000");
-      const req = builder.post("/upload").attach("file", "/path/to/file.txt");
+    it("should refuse attach(), which cannot send the file", () => {
+      const request = createFluentRequest("http://localhost:3000").post("/up");
 
-      expect(req).toBeDefined();
+      expect(() => request.attach("file", "/file.txt")).toThrow(
+        expect.objectContaining({
+          code: "EXP4006",
+          message: expect.stringContaining("the test request POST /up"),
+        }),
+      );
     });
 
     it("should support end method as alias for execute", () => {
@@ -1621,11 +1625,12 @@ describe("Snapshot Request Extended", () => {
       expect(req).toBeDefined();
     });
 
-    it("should create request with attach", () => {
-      const builder = snapshotRequest("http://localhost:3000");
-      const req = builder.post("/upload").attach("file", "/path/to/file");
+    it("should refuse attach(), which cannot send the file", () => {
+      const request = snapshotRequest("http://localhost:3000").post("/upload");
 
-      expect(req).toBeDefined();
+      expect(() => request.attach("file", "/path/to/file")).toThrow(
+        expect.objectContaining({ code: "EXP4006" }),
+      );
     });
 
     it("should create request with type", () => {

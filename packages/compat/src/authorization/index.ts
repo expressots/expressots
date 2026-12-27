@@ -12,9 +12,7 @@ export * from "./guard-executor.js";
 
 // Services
 export * from "./services/guard-cache.interface.js";
-export * from "./services/guard-cache.js";
-export * from "./services/security-context.interface.js";
-export * from "./services/security-context.js";
+export { GuardCache } from "./services/guard-cache.js";
 export * from "./services/permission-service.interface.js";
 export * from "./services/permission-service.js";
 export * from "./services/permission-hierarchy.interface.js";

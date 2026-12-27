@@ -24,6 +24,7 @@
  * ```
  */
 
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import {
   CreateTestDatabaseOptions,
   DatabaseFixture,
@@ -113,7 +114,7 @@ class InMemoryDatabase implements ITestDatabase {
 
   /**
    * Execute raw query (simulated for in-memory).
-   * Supports basic SELECT, INSERT, UPDATE, DELETE.
+   * Supports basic SELECT, INSERT and DELETE. An UPDATE throws (EXP4006).
    */
   async query<T>(sql: string, params: Array<unknown> = []): Promise<Array<T>> {
     // Basic SQL parser for in-memory database
@@ -128,7 +129,15 @@ class InMemoryDatabase implements ITestDatabase {
     }
 
     if (sqlLower.startsWith("update")) {
-      return this.executeUpdate<T>(sql, params);
+      throw new FrameworkError(
+        `The in-memory test database cannot carry out: ${sql.trim()}`,
+        "EXP4006",
+        {
+          requestedBy: "createTestDatabase()",
+          why: "it has no SQL UPDATE, and would leave every record as it is.",
+          fix: 'write db.update("users", { id }, { name }): the table, which records, and what to set.',
+        },
+      );
     }
 
     if (sqlLower.startsWith("delete")) {
@@ -196,23 +205,6 @@ class InMemoryDatabase implements ITestDatabase {
 
     this.insertInternal(table, data);
     return [data as T];
-  }
-
-  /**
-   * Basic UPDATE implementation.
-   */
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  private executeUpdate<T>(sql: string, _params: Array<unknown>): Array<T> {
-    const match = sql.match(/update\s+(\w+)/i);
-    if (!match) {
-      throw new Error(`Cannot parse table name from: ${sql}`);
-    }
-
-    const table = match[1];
-    const records = this.store[table] || [];
-
-    // Very basic implementation - just returns count
-    return [{ count: records.length }] as Array<T>;
   }
 
   /**
