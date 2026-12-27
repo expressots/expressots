@@ -37,13 +37,13 @@ await bootstrap(App); // App extends AppExpress
 - Behind a proxy call `this.setTrustProxy(1)` in `configureServices()`: the number of
   proxies, or all their addresses as a list. Without it `req.ip` is the proxy's, and a
   rate limit counts all clients as one.
-- Start order: the port opens, then `postServerInitialization()`, then the providers'
-  `bootstrap()`, so requests can arrive before a provider is ready. To be ready first,
-  `await this.getRequestListener()` in an override of `listen()`, before `super.listen()`;
-  `getHttpServer()` then throws in `postServerInitialization()`, Studio's agent does not
-  start, and under `createTestApp()` `isDevelopment()` is false. A `bootstrap()` that
-  never settles, with nothing else open, then ends the process without naming the
-  provider: with status 0 and no message, or 13 under a top-level `await`.
+- Start order: `globalConfiguration()`, `configureServices()`, the providers' `bootstrap()`,
+  then the port opens, then `postServerInitialization()`. A provider cannot call the
+  application's own address in `bootstrap()`: do that in `postServerInitialization()`.
+- On SIGTERM or SIGINT the port closes, running requests finish, then the providers'
+  `shutdown()` and `serverShutdown()` run: 10 seconds together, or
+  `bootstrap(App, { port, shutdown: { timeout: 30_000 } })`. Status 0, or 1 when time
+  ran out. A second signal ends the process at once.
 - Validation: optional peers zod, yup, class-validator; register adapters on
   `validationRegistry` (e.g. `validationRegistry.register(createZodValidator())`).
 - Testing: `const { request, cleanup } = await createTestApp(App, { autoCleanup: false, shutdown: true })`,
@@ -76,14 +76,14 @@ await bootstrap(App); // App extends AppExpress
   `npx expressots upgrade --write` moves the ready ones; the rest stay on v4, served
   on the same port. Then run `npm install` and the tests, fix a finding, run it
   again. Status 2: it could not run; `fix` says why.
-- `EXPRESSOTS_LOG=json`: one JSON object per log line in any environment, with
-  the framework code as a `code` field.
+- Log lines, banner included, are JSON in production and text elsewhere. `EXPRESSOTS_LOG=json`
+  or `EXPRESSOTS_LOG=text` decides for any environment. The framework code is the `code` field.
 
 ## Error codes
 
 A framework error or development warning ends with a `Code: EXPnnnn` line, with
 a `Fix:` line above it. Development warnings are off in production and with
-`EXPRESSOTS_DEV_WARNINGS=off`. EXP4010 to EXP4014 and EXP4017 are logged at every
+`EXPRESSOTS_DEV_WARNINGS=off`. EXP4011 to EXP4014 and EXP4017 are logged at every
 start, in every environment, until fixed or marked as meant.
 
 | Code | What happened | Fix |
@@ -106,13 +106,13 @@ start, in every environment, until fixed or marked as meant.
 | EXP4006 | An option or a value that cannot be used, such as `setTrustProxy(true)` in v4 or an unknown option in v5. The message names it | Do what the message's `Fix` says |
 | EXP4008 | A variable in `required` of `envFileConfig` has no value, or the `.env.{environment}` file is missing, so `bootstrap()` refuses the start. In v5: `defineEnv()` refuses a variable | Set the variables the message names, in the file it names or where the application is started. No file on purpose: `validateFile: false` in `envFileConfig` |
 | EXP4009 | Two decorators register one class: `@provide(X)` or `@provideSingleton(X)` beside `@controller()`, or two of the `@provide` family. The application stops when the file loads | Remove the one named in the message: `@controller()` alone registers a controller |
-| EXP4010 | Warning: `security` in the overrides of `applyPreset()` replaces the preset's and leaves out settings it has, such as the rate limit, so they do not apply | Repeat what you keep, as in `security: { cors: {...}, rateLimit: { windowMs: 60_000, max: 100 } }`, or write `rateLimit: false` if you mean it |
+| EXP4010 | Only in 4.x: `security` in the overrides of `applyPreset()` replaced the preset's | Update to 5.0, which merges the two |
 | EXP4011 | Warning: `security()` or a preset asks for `helmet`, `cors` or `express-rate-limit`, and the package is not installed, so that middleware is not applied | Run the `npm install` of the message, or write `headers: false`, `cors: false` or `rateLimit: false` if you mean it |
 | EXP4012 | Warning: the `csrf` option of `security()` does nothing | Add a CSRF package with `this.Middleware.add()`, or set cookies with `SameSite` and check the `Origin` header. Then remove `csrf` |
 | EXP4013 | Warning: a class has a custom scope, as in `@provideInScope(X, "tenant")`. It has one instance for the application, shared by all requests and all users | Keep no user's or customer's data in it: pass the id in each call. `@provideSingleton()` is the same without the warning |
 | EXP4014 | Warning: the path of `this.Middleware.add({ path, middlewares })` fits no route, so the middleware runs for none. A path Express cannot read refuses the start | Write the path of a route without the global prefix, as the message shows. A middleware that answers its path itself is fine: `express.Router().use(middleware)` ends the message, for an object `.use(object.use.bind(object))` |
 | EXP4015 | `createTestApp()` was given `shutdown: true` and the application has no `stop()`. As a warning: `skipModules` or `enableLogging`, which do nothing | Update `@expressots/adapter-express` to the version of `@expressots/core`. For the warning, remove the option and use `mockProviders`, or `this.Middleware.logger({ disableInTest: false })` |
-| EXP4017 | Warning: a setting of an interceptor has no effect: `defaultTimeout`, the number in `@Interceptor({ priority })`, or what a class outside the container asks for in its constructor | Follow the `Fix:` line: `@UseInterceptors(new TimeoutInterceptor({ timeout: 5000 }))` on the route, a field `priority = 1;` in the class, or `customInterceptors: [X]` in `setupInterceptorsForExpress()` |
+| EXP4017 | A route names an interceptor that cannot run (no `intercept()`, `undefined`, or what runs interceptors could not be created), so the start is refused. As a warning: a class outside the container asks for something in its constructor and gets `undefined` | Follow the `Fix:` line: give the class or an object with `intercept()`, or list the class in `customInterceptors: [X]` of `setupInterceptorsForExpress()` |
 | EXP4018 | `@expressots/adapter-express` is below 5, beside this package. It brings a core 4 of its own, which does not read these decorators: an `@OnEvent` handler would never run, so the start is refused | Set `@expressots/adapter-express` and `@expressots/shared` to `^5.0.0` in `package.json` and install |
 
 ## Error responses (4.4+)

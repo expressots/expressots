@@ -76,20 +76,18 @@ The registry discovers providers by scanning `@provide()` decorator metadata:
 
 ```typescript
 // 1. Get all @provide() metadata
-const provideMetadata = Reflect.getMetadata(
-  METADATA_KEY.provide,
-  Reflect
-) || [];
+const provideMetadata =
+  Reflect.getMetadata(METADATA_KEY.provide, Reflect) || [];
 
 // 2. Check each provider
 for (const metadata of provideMetadata) {
   const target = metadata.implementationType;
-  
+
   // 3. Check prototype for lifecycle methods
   if (typeof target.prototype.bootstrap === "function") {
     this.bootstrapProviders.add(target);
   }
-  
+
   if (typeof target.prototype.shutdown === "function") {
     this.shutdownProviders.add(target);
   }
@@ -163,16 +161,17 @@ LifecycleRegistry.executeShutdown(signal)
 ### Execution Code
 
 **Bootstrap Execution**
+
 ```typescript
 public async executeBootstrap(): Promise<void> {
   const promises: Array<Promise<void>> = [];
 
   for (const Provider of this.bootstrapProviders) {
     const instance = this.container.get<IBootstrap>(Provider);
-    
+
     if (isBootstrap(instance)) {
       const result = instance.bootstrap();
-      
+
       if (result instanceof Promise) {
         promises.push(
           result.catch((error) => {
@@ -189,16 +188,17 @@ public async executeBootstrap(): Promise<void> {
 ```
 
 **Shutdown Execution**
+
 ```typescript
 public async executeShutdown(signal?: NodeJS.Signals): Promise<void> {
   const promises: Array<Promise<void>> = [];
 
   for (const Provider of this.shutdownProviders) {
     const instance = this.container.get<IShutdown>(Provider);
-    
+
     if (isShutdown(instance)) {
       const result = instance.shutdown(signal);
-      
+
       if (result instanceof Promise) {
         promises.push(
           result.catch((error) => {
@@ -228,13 +228,11 @@ const registry = new LifecycleRegistry(container);
 // Discover lifecycle hooks
 registry.discover();
 
-// After server is ready
-await postServerInitialization();
-
 // Execute bootstrap hooks
 await registry.executeBootstrap();
 
-// Server ready to accept requests
+// Open the port, then
+await postServerInitialization();
 ```
 
 ### Shutdown Integration
@@ -245,10 +243,10 @@ Shutdown hooks are called during graceful shutdown:
 // In server shutdown handler
 async function gracefulShutdown(signal: NodeJS.Signals) {
   const registry = container.get(LifecycleRegistry);
-  
+
   // Execute shutdown hooks
   await registry.executeShutdown(signal);
-  
+
   // Close server
   server.close();
 }
@@ -261,12 +259,14 @@ async function gracefulShutdown(signal: NodeJS.Signals) {
 **Decision:** Use auto-discovery instead of manual registration.
 
 **Rationale:**
+
 - Reduces boilerplate
 - No need to manually register hooks
 - Consistent with other auto-discovery patterns (filters, guards)
 - Less error-prone
 
 **Alternatives Considered:**
+
 - Manual registration (too verbose)
 - Decorator-based registration (redundant with interface)
 
@@ -275,11 +275,13 @@ async function gracefulShutdown(signal: NodeJS.Signals) {
 **Decision:** Execute lifecycle hooks in parallel.
 
 **Rationale:**
+
 - Faster startup/shutdown
 - Independent services don't block each other
 - Better resource utilization
 
 **Trade-offs:**
+
 - No guaranteed execution order
 - Services must be independent
 
@@ -288,11 +290,13 @@ async function gracefulShutdown(signal: NodeJS.Signals) {
 **Decision:** Require singleton scope for lifecycle hooks.
 
 **Rationale:**
+
 - Ensures same instance receives lifecycle hooks
 - Prevents creating new instances just for hooks
 - Consistent with application lifecycle
 
 **Example:**
+
 ```typescript
 // ✅ Correct
 @provideSingleton(MyService)
@@ -308,17 +312,19 @@ export class MyService implements IBootstrap {}
 **Decision:** Bootstrap hooks fail-fast (throw on error).
 
 **Rationale:**
+
 - Critical initialization failures should prevent server startup
 - Better to fail early than start in broken state
 - Easier to debug
 
 **Implementation:**
+
 ```typescript
 promises.push(
   result.catch((error) => {
     this.logger.error(`Bootstrap failed: ${error.message}`);
     throw error; // Fail-fast
-  })
+  }),
 );
 ```
 
@@ -327,17 +333,19 @@ promises.push(
 **Decision:** Shutdown hooks are error-tolerant (log but don't throw).
 
 **Rationale:**
+
 - All cleanup operations should have a chance to run
 - One failing cleanup shouldn't prevent others
 - Better to attempt all cleanup than fail early
 
 **Implementation:**
+
 ```typescript
 promises.push(
   result.catch((error) => {
     // Log but don't throw - error-tolerant
     this.logger.error(`Shutdown failed: ${error.message}`);
-  })
+  }),
 );
 ```
 
@@ -346,12 +354,14 @@ promises.push(
 **Decision:** Use TypeScript interfaces for lifecycle hooks.
 
 **Rationale:**
+
 - Type-safe
 - Clear contract
 - IDE autocomplete support
 - Compile-time checking
 
 **Alternatives Considered:**
+
 - Decorator-based (`@Bootstrap()`, `@Shutdown()`)
 - Method naming convention (`onBootstrap()`, `onShutdown()`)
 
@@ -368,8 +378,9 @@ export interface IPreBootstrap {
 
 // Extend registry to support custom hooks
 class ExtendedLifecycleRegistry extends LifecycleRegistry {
-  private preBootstrapProviders: Set<interfaces.Newable<IPreBootstrap>> = new Set();
-  
+  private preBootstrapProviders: Set<interfaces.Newable<IPreBootstrap>> =
+    new Set();
+
   discover(): void {
     super.discover();
     // Discover custom hooks
@@ -389,7 +400,7 @@ interface IBootstrap {
 
 // Sort by order before execution
 const sorted = Array.from(this.bootstrapProviders).sort(
-  (a, b) => a.prototype.bootstrapOrder - b.prototype.bootstrapOrder
+  (a, b) => a.prototype.bootstrapOrder - b.prototype.bootstrapOrder,
 );
 ```
 
@@ -432,4 +443,3 @@ interface IBootstrap {
 - [Lifecycle Interfaces](../lifecycle.interface.ts) - Interface definitions
 - [Bootstrap](../application/bootstrap.ts) - Bootstrap integration
 - [DI Container](../di/) - Dependency injection
-

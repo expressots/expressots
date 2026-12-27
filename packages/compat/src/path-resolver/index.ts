@@ -20,6 +20,7 @@
 import Module from "node:module";
 import * as path from "path";
 import * as fs from "fs";
+import { Logger } from "../provider/logger/logger.provider.js";
 
 /**
  * Path mapping configuration interface.
@@ -186,6 +187,18 @@ export function registerPathMappings(config: PathResolverConfig): void {
   }
 }
 
+let isSaid = false;
+
+/** Say once that an ES module application gets nothing from this module. */
+function sayNoEffect(): void {
+  if (isSaid) return;
+  isSaid = true;
+  new Logger().warn(
+    'initializePathResolution() has no effect in an ES module application: Node resolves its imports without asking it. Fix: remove the call, add "imports": { "#*": "./dist/*" } to package.json, with your outDir for ./dist, and import from "#services/user.service.js" where the alias stands now.',
+    "path-resolver",
+  );
+}
+
 /**
  * Load a tsconfig and extract its `paths` mapping.
  *
@@ -227,11 +240,15 @@ export function loadPathMappingsFromTsConfig(
       return null;
     }
 
+    // Only the CommonJS build has it, and only its imports ask the resolver.
+    // eslint-disable-next-line no-restricted-globals
+    if (typeof require === "undefined") {
+      sayNoEffect();
+      return null;
+    }
+
     // Use require() to load JSON - Node handles encoding, BOM, etc. automatically
     // Clear cache first to ensure fresh load
-    // In the ESM build there is no `require`, so this function finds nothing
-    // there. Left so: with one, an application that has it running without
-    // effect would start to resolve its imports in another way.
     /* eslint-disable no-restricted-globals */
     delete require.cache[configPath];
     const tsconfig = require(configPath);

@@ -42,7 +42,8 @@ const FIXTURES: Record<string, Array<Request>> = {
 		{ path: "/api/pages/env" },
 		{ path: "/api/pages/any/known" },
 		{ path: "/api/pages/any/other", differs: "empty-get" },
-		{ path: "/api/pages/missing", differs: "error-shape" },
+		// In production 5.0 answers an error of a handler as v5 does.
+		{ path: "/api/pages/missing", v5: 404 },
 		{ path: "/api/nowhere", differs: "error-shape" },
 		{ path: "/api/pages/name", method: "PUT", v5: 204 },
 		{ path: "/api/pages/quiet", method: "PUT" },
@@ -63,7 +64,7 @@ const FIXTURES: Record<string, Array<Request>> = {
 		{ path: "/api/cart" },
 		{ path: "/api/cart" },
 		{ path: "/api/fail/not" },
-		{ path: "/api/fail", differs: "error-shape", v5: 409 },
+		{ path: "/api/fail", v5: 409 },
 		{ path: "/api/fail/count", differs: "express-interceptor", v5: 200 },
 		{ path: "/api/audit" },
 		{ path: "/api/audit" },

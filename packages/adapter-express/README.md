@@ -52,42 +52,31 @@ export class App extends AppExpress {
 void bootstrap(App); // starts on process.env.PORT or 3000
 ```
 
-`bootstrap()` builds the container, runs `globalConfiguration()` and `configureServices()`, opens the port, runs `postServerInitialization()` and then the providers' `bootstrap()`, and wires graceful shutdown on SIGINT / SIGTERM.
+`bootstrap()` builds the container, runs `globalConfiguration()` and `configureServices()`, then the providers' `bootstrap()`, opens the port, and runs `postServerInitialization()`. It handles SIGINT and SIGTERM from the beginning.
 
 ### When the start fails
 
-`bootstrap()` logs `Bootstrap failed: <reason>` and rejects with the error. An error about the environment (a missing `.env` file or variable, EXP4008) comes before the application is built and is only rejected, not logged, so print what you catch. Output is held back during a start so that the banner comes first; when the start fails, or the process ends before the banner, it is printed then, in order. So this always shows the reason:
+`bootstrap()` logs `Bootstrap failed: <reason>` and rejects with the error. An error about the environment (a missing `.env` file or variable, EXP4008) is logged the same way. Output is held back during a start so that the banner comes first; when the start fails, or the process ends before the banner, it is printed then, in order. A start that fails after the port opened, in `postServerInitialization()`, closes the port again. End the process with a status other than 0:
 
 ```ts
-bootstrap(App).catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+bootstrap(App).catch(() => process.exit(1));
 ```
-
-Prefer `process.exit(1)` to `process.exitCode = 1`: when `postServerInitialization()` or a provider's `bootstrap()` fails, the port is already open and keeps the process running.
 
 ## Ready before the port opens
 
-The port is open before `postServerInitialization()` and the providers' `bootstrap()` run, so a request can arrive before a provider is ready. A `bootstrap()` that still runs after 10 seconds is named in the log, once, and the start goes on waiting for it.
+A request never arrives before a provider is ready: the port opens when every provider's `bootstrap()` has ended. One that still runs after 10 seconds is named in the log, once, and the start goes on waiting for it.
 
-If your providers must be ready first, start without a port in `App`:
+A provider therefore cannot call the application's own address in `bootstrap()`. Move that call to `postServerInitialization()`, which runs when the port is open.
+
+## Stopping
+
+On SIGTERM or SIGINT the application takes no new connection and finishes the requests in progress. Then it runs the providers' `shutdown()` and `serverShutdown()`. All of it together has 10 seconds: requests are cut off after 8, a provider that hangs is left behind after 9, and `serverShutdown()` has what is left. The exit status is then 1 instead of 0. A slow client may read its answer to the end within that time. A second signal ends the process at once.
 
 ```typescript
-async listen(...args: Parameters<AppExpress["listen"]>) {
-  await this.getRequestListener(); // runs the hooks; a failing one stops the start here
-  return super.listen(...args); // opens the port
-}
+bootstrap(App, { port: 3000, shutdown: { timeout: 30_000 } }); // milliseconds, as in v5's serve()
 ```
 
-Connections are then refused until every hook has ended. A `bootstrap()` that waits for a promise that never settles, with nothing else open, ends the process with status 0 and no message, because no port keeps it running (under a top-level `await`, Node warns and the status is 13).
-
-What else differs from `listen()` alone:
-
-- `getHttpServer()` throws in `postServerInitialization()`, so attach WebSockets after `listen()`.
-- The Studio agent does not start.
-- With `NODE_ENV=test` and no `bootstrap(App)`, so under `createTestApp()` too, the environment is `test` and not `development`: `isDevelopment()` is false.
-- The banner comes when the port opens, as before, but its startup time counts only that.
+Give the platform longer than that: `docker stop` kills after 10 seconds by default, Kubernetes after 30. A stream that never ends, such as server-sent events, takes the whole time unless your `shutdown()` hooks or the client end it.
 
 ## Behind a proxy
 
@@ -121,17 +110,23 @@ void main();
 ```
 
 - It runs all that `bootstrap(App)` runs except reading `.env` files (`loadEnvSync()` does that), and rejects with the same errors, before `serve()` opens a port. `postServerInitialization()` runs before the server exists: `getHttpServer()` throws there, so attach WebSockets to the server `serve()` returns.
+- A provider's `bootstrap()` that never settles, with nothing else open, ends the process with status 1 and a message that names the provider.
 - `serve()` handles the signals and stops both halves, v5 first, then v4's `shutdown()` and `serverShutdown()`: on a signal, when its server is closed, and when it fails to start. After a signal the exit status is 1 if either half failed to stop; a v4 provider whose `shutdown()` fails is only logged, as with `bootstrap()`. To try again after a `serve()` that failed, make a `new App()`.
-- A SIGTERM or SIGINT while v4 still starts waits for that start, 5 seconds at most, runs v4's shutdown hooks and ends the process: with 0, or with 1 when the start or a hook failed. A second signal ends it at once. If your own code listens for the signal, it alone decides: the start goes on, and nothing is stopped.
+- A SIGTERM or SIGINT while v4 still starts waits for that start, 8 seconds at most, runs v4's shutdown hooks and ends the process: with 0, or with 1 when the start or a hook failed. A second signal ends it at once. If your own code listens for the signal, it alone decides: the start goes on, and nothing is stopped.
 - `v4.stop()` runs every hook and closes the server also when a hook fails. A provider's error is logged; one from `serverShutdown()` rejects `stop()`. It does not wait for a start that still runs.
-- `serve()`'s `shutdown.timeout` covers both halves together. Within it, v4 still gives its providers, then `serverShutdown()`, 5 seconds each, and goes on without a word when that is over.
+- `serve()`'s `shutdown.timeout` covers both halves together. v4 is given what v5's `stop()` left of it. A provider whose `shutdown()` hangs is named in the log, `serverShutdown()` still runs, and the exit status is 1. A second signal after the start is ignored there.
 - Give `serve()` the listener itself: it cannot stop what is behind a function around it. With `toNodeHandler()` or your own server, call `v4.stop()` yourself. Calling it as well does no harm: the hooks run once.
 - Studio is `serve()`'s too, so `setStudio()` has no effect here.
 - The application starts once: a second call returns the same listener, and a later `listen()` opens a port for the application that is already started.
 
 ## Environment
 
-`bootstrap()` sets it. An application started with `listen()` alone takes it from `NODE_ENV`, or is in `development` when that is not set. In 4.x it is in `development` with `NODE_ENV=test` too; 5.0 will follow `test`, as `getRequestListener()` does already.
+`bootstrap()` sets it. An application started with `listen()` alone takes it from `NODE_ENV`, or is in `development` when that is not set. `NODE_ENV=test` counts too. In 4.x the application was then in `development`.
+
+## Answers and logs in production
+
+- An error nobody handled answers a problem document (`application/problem+json`) without the error's message. `setErrorHandler()` still wins.
+- The banner and every log line are JSON. `EXPRESSOTS_LOG=text` gives text.
 
 ## Requirements
 

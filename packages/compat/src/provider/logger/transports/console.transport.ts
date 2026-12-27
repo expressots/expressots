@@ -71,14 +71,16 @@ export class ConsoleTransport implements ILogTransport {
   }) {
     this.level = options?.level ?? LogLevel.DEBUG;
     this.enabled = options?.enabled ?? true;
-    // `EXPRESSOTS_LOG=json` wins over the options, `forDevelopment()`
-    // included: it is how a run asks for JSON without touching the code.
-    const json = logFormatFromEnv() === "json";
-    this.structured =
-      json || (options?.structured ?? process.env.NODE_ENV === "production");
+    // `EXPRESSOTS_LOG` wins over the options, `forDevelopment()` included: it
+    // is how a run asks for a format without touching the code.
+    const asked = logFormatFromEnv();
+    const json = asked === "json";
+    this.structured = asked
+      ? json
+      : (options?.structured ?? process.env.NODE_ENV === "production");
     this.colors = json ? false : (options?.colors ?? detectColorsDefault());
-    this.pretty = json
-      ? false
+    this.pretty = asked
+      ? !json
       : (options?.pretty ?? process.env.NODE_ENV !== "production");
     // Enable redaction by default in production
     this.redact = options?.redact ?? process.env.NODE_ENV === "production";

@@ -12,12 +12,7 @@ flowchart TD
     CheckShutdown -->|No| NextProvider{More<br/>Providers?}
     AddShutdown --> NextProvider
     NextProvider -->|Yes| ScanMetadata
-    NextProvider -->|No| ServerStart[Start Server]
-    
-    ServerStart --> ServerReady{Server<br/>Ready?}
-    ServerReady -->|No| ServerStart
-    ServerReady -->|Yes| PostInit[postServerInitialization]
-    PostInit --> ExecuteBootstrap[registry.executeBootstrap]
+    NextProvider -->|No| ExecuteBootstrap[registry.executeBootstrap]
     
     ExecuteBootstrap --> GetBootstrapInstance[Get Instance from Container]
     GetBootstrapInstance --> ValidateBootstrap{isBootstrap?}
@@ -31,13 +26,16 @@ flowchart TD
     NextBootstrap -->|No| WaitBootstrap[Promise.all Promises]
     WaitBootstrap --> CheckBootstrapError{Any<br/>Errors?}
     CheckBootstrapError -->|Yes| FailStartup[Fail Startup]
-    CheckBootstrapError -->|No| Ready[Application Ready]
+    CheckBootstrapError -->|No| ServerStart[Open the Port]
+    ServerStart --> PostInit[postServerInitialization]
+    PostInit --> Ready[Application Ready]
     
     Ready --> Running([Application Running])
     
     Running --> ShutdownSignal{Shutdown<br/>Signal?}
     ShutdownSignal -->|No| Running
-    ShutdownSignal -->|Yes| ExecuteShutdown[registry.executeShutdown]
+    ShutdownSignal -->|Yes| CloseServer[Close the Port, Finish Requests]
+    CloseServer --> ExecuteShutdown[registry.executeShutdown]
     
     ExecuteShutdown --> GetShutdownInstance[Get Instance from Container]
     GetShutdownInstance --> ValidateShutdown{isShutdown?}
@@ -50,8 +48,7 @@ flowchart TD
     NextShutdown -->|Yes| GetShutdownInstance
     NextShutdown -->|No| WaitShutdown[Promise.all Promises]
     WaitShutdown --> LogShutdownErrors[Log Errors if Any]
-    LogShutdownErrors --> CloseServer[Close Server]
-    CloseServer --> End([Application Shutdown])
+    LogShutdownErrors --> End([Application Shutdown])
     
     style Start fill:#e1f5ff
     style End fill:#e1f5ff

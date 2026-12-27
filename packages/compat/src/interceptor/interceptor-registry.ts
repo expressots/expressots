@@ -22,8 +22,6 @@ import {
 /** What the container had for a class when `initialize()` created it. */
 interface Discovered {
   bindings: ReadonlyArray<interfaces.Binding<unknown>>;
-  /** The number in its `@Interceptor()`. */
-  priority?: number;
 }
 
 /** What is private in PerformanceInterceptor. */
@@ -50,6 +48,27 @@ function matches(
     // A when() of the application's that expects a parent, for example.
     return false;
   }
+}
+
+/** The number in the `@Interceptor()` of a class itself, not of its base. */
+const writtenPriority = (type: NewableFunction): number | undefined =>
+  (
+    Reflect.getOwnMetadata(INTERCEPTOR_METADATA_KEY.interceptor, type) as
+      InterceptorMetadata | undefined
+  )?.priority;
+
+/**
+ * Gives an interceptor that has no `priority` the number in `@Interceptor()`,
+ * or the default. It is written on the instance, so a request that finds it
+ * there looks nothing up.
+ */
+function prioritized(instance: IInterceptor, written?: number): IInterceptor {
+  if (instance && instance.priority === undefined) {
+    const own = instance.constructor && writtenPriority(instance.constructor);
+    // Not an assignment, which throws for a frozen instance.
+    Reflect.set(instance, "priority", written ?? own ?? 100);
+  }
+  return instance;
 }
 
 /**
@@ -113,14 +132,10 @@ export class InterceptorRegistry {
           metadata.interceptor as unknown as interfaces.ServiceIdentifier<IInterceptor>;
         if (this.container.isBound(serviceId)) {
           const instance = this.container.get<IInterceptor>(serviceId);
-          // Set priority from metadata if not defined on instance
-          if (instance.priority === undefined) {
-            instance.priority = metadata.priority;
-          }
+          prioritized(instance, metadata.priority);
           this.interceptors.set(metadata.interceptor, instance);
           this.discovered.set(metadata.interceptor, {
             bindings: this.bindingsOf(serviceId),
-            priority: metadata.priority,
           });
           this.logger.debug(
             `Registered interceptor: ${metadata.interceptor.name} (priority: ${instance.priority})`,
@@ -209,23 +224,14 @@ export class InterceptorRegistry {
   }
 
   /**
-   * The number in `@Interceptor()` that `initialize()` read for the class.
-   * @internal
-   */
-  numberOf(interceptor: InterceptorClass): number | undefined {
-    return this.discovered.get(interceptor)?.priority;
-  }
-
-  /**
    * Get an interceptor instance from registry or container. The first call for
    * a class decides which instance that is: a binding made later has no effect.
    * @param interceptor - Interceptor class or instance
    * @returns Resolved interceptor instance
    */
   get(interceptor: InterceptorClass | IInterceptor): IInterceptor {
-    // If already an instance, return it
     if (typeof interceptor !== "function") {
-      return interceptor;
+      return prioritized(interceptor);
     }
 
     // One lookup: the executor asks for each interceptor of each request.
@@ -238,6 +244,7 @@ export class InterceptorRegistry {
       : this.isReplaced(interceptor)
         ? (this.replacement(interceptor) ?? held)
         : this.withLaterMetrics(interceptor, held);
+    prioritized(instance, writtenPriority(interceptor));
     this.register(interceptor, instance);
     return instance;
   }
@@ -245,14 +252,9 @@ export class InterceptorRegistry {
   /** From the application's later binding, or undefined when it gives none. */
   private replacement(interceptor: InterceptorClass): IInterceptor | undefined {
     try {
-      const instance = this.container.get<IInterceptor>(
+      return this.container.get<IInterceptor>(
         interceptor as unknown as interfaces.ServiceIdentifier<IInterceptor>,
       );
-      // As in initialize(): the class keeps its place on the route.
-      if (instance.priority === undefined) {
-        instance.priority = this.numberOf(interceptor);
-      }
-      return instance;
     } catch (error) {
       this.logger.warn(
         `The later binding of ${interceptor.name} gives no interceptor, so the earlier one runs: ${String(error).split("\n")[0]}`,

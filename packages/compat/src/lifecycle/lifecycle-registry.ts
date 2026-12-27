@@ -121,6 +121,8 @@ export class LifecycleRegistry {
   private bootstrapProviders: Set<interfaces.Newable<IBootstrap>> = new Set();
   private shutdownProviders: Set<interfaces.Newable<IShutdown>> = new Set();
   private discovered: boolean = false;
+  /** Those whose hook was called last and has not ended. */
+  private running: Set<interfaces.Newable<object>> = new Set();
 
   /**
    * Creates a new LifecycleRegistry instance.
@@ -199,8 +201,9 @@ export class LifecycleRegistry {
    * @concept lifecycle-bootstrap-execution
    * @difficulty beginner
    *
-   * Called after `postServerInitialization()`: `listen()` has opened the port by
-   * then, `getRequestListener()` opens none.
+   * Called before the port opens, so that every provider is ready for the first
+   * request. A call to the application's own address fails here: make it in
+   * `postServerInitialization()`, which runs once the port is open.
    * All bootstrap hooks are executed in parallel for performance.
    *
    * **Execution Behavior**
@@ -232,7 +235,7 @@ export class LifecycleRegistry {
 
     const promises: Array<Promise<void>> = [];
     /** Those whose `bootstrap()` has not ended. */
-    const running = new Set<interfaces.Newable<IBootstrap>>();
+    const running = (this.running = new Set<interfaces.Newable<IBootstrap>>());
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     try {
@@ -319,6 +322,7 @@ export class LifecycleRegistry {
     }
 
     const promises: Array<Promise<void>> = [];
+    const running = (this.running = new Set<interfaces.Newable<IShutdown>>());
 
     for (const Provider of this.shutdownProviders) {
       try {
@@ -329,14 +333,17 @@ export class LifecycleRegistry {
           const result = instance.shutdown(signal);
 
           if (isPromise(result)) {
+            running.add(Provider);
             promises.push(
-              Promise.resolve(result).catch((error) => {
-                // Log error but don't throw - we want all shutdown hooks to run
-                this.logger.error(
-                  `Shutdown failed for ${Provider.name}: ${describeThrown(error)}`,
-                  "lifecycle-registry",
-                );
-              }),
+              Promise.resolve(result)
+                .catch((error) => {
+                  // Log error but don't throw - we want all shutdown hooks to run
+                  this.logger.error(
+                    `Shutdown failed for ${Provider.name}: ${describeThrown(error)}`,
+                    "lifecycle-registry",
+                  );
+                })
+                .then(() => void running.delete(Provider)),
             );
           }
         }
@@ -351,6 +358,16 @@ export class LifecycleRegistry {
 
     // Wait for all shutdown hooks to complete
     await Promise.all(promises);
+  }
+
+  /**
+   * The names of the providers whose `bootstrap()`, or whose `shutdown()` once
+   * that was called, has not ended: what a start or a stop is waiting for.
+   *
+   * @internal
+   */
+  public unfinished(): Array<string> {
+    return [...this.running].map((Provider) => Provider.name);
   }
 
   /**

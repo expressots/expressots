@@ -304,7 +304,7 @@ await serve(app, { port: 3000, fallback: legacy });
 - If the fallback throws, or returns a promise that rejects, before it has answered, the request is answered with 500 as for a handler.
 - Studio records the requests this application's routes answer, and those a v4 application given as below answers. What any other listener answers is not in Studio, since it may have an agent of its own; for an Express application of yours, [add the agent's middleware](https://www.npmjs.com/package/@expressots/studio-agent) to it.
 
-A v4 application is given as `fallback: await v4.getRequestListener()` ([`@expressots/adapter-express`](https://www.npmjs.com/package/@expressots/adapter-express)). `serve()` stops it after this application, within the same `shutdown.timeout` (during the start, beside it once half of that time is up), on a signal, when the server closes, or when it cannot start. Any other listener is yours to stop.
+A v4 application is given as `fallback: await v4.getRequestListener()` ([`@expressots/adapter-express`](https://www.npmjs.com/package/@expressots/adapter-express)). `serve()` stops it after this application, within the same `shutdown.timeout` (during the start, beside it once half of that time is up), on a signal, when the server closes, or when it cannot start. The v4 application is told how much of that time is left, so its `serverShutdown()` runs also when one of its providers hangs. Any other listener is yours to stop.
 
 `toNodeHandler(app, { fallback })` takes it too, as it does `trustProxy`, and stops nothing. WebSocket upgrades are not requests: attach them to the server `serve()` returns.
 

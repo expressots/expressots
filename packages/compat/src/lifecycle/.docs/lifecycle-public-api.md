@@ -43,7 +43,7 @@ export class MyService implements IBootstrap, IShutdown {
 
 ### IBootstrap Interface
 
-Implement `IBootstrap` to run initialization code after the application is fully ready.
+Implement `IBootstrap` to make a provider ready before the application takes requests.
 
 ```typescript
 interface IBootstrap {
@@ -52,9 +52,9 @@ interface IBootstrap {
 ```
 
 **When is `bootstrap()` called?**
-- After the server is fully ready and listening
-- After `postServerInitialization()` completes
-- Before accepting requests
+
+- After `configureServices()`
+- Before the port opens, so before any request and before `postServerInitialization()`
 - All bootstrap hooks execute in parallel
 
 **Important**: Use `@provideSingleton()` for providers implementing `IBootstrap`.
@@ -62,6 +62,7 @@ interface IBootstrap {
 ### Examples
 
 **Database Connection**
+
 ```typescript
 import { IBootstrap, provideSingleton } from "@expressots/core";
 
@@ -71,7 +72,7 @@ export class DatabaseService implements IBootstrap {
 
   async bootstrap(): Promise<void> {
     this.connection = await this.connect();
-    console.log('Database connected');
+    console.log("Database connected");
   }
 
   private async connect(): Promise<Connection> {
@@ -81,12 +82,13 @@ export class DatabaseService implements IBootstrap {
 ```
 
 **Cache Warming**
+
 ```typescript
 @provideSingleton(CacheService)
 export class CacheService implements IBootstrap {
   async bootstrap(): Promise<void> {
     await this.warmCache();
-    console.log('Cache warmed');
+    console.log("Cache warmed");
   }
 
   private async warmCache(): Promise<void> {
@@ -96,6 +98,7 @@ export class CacheService implements IBootstrap {
 ```
 
 **Multiple Initializations**
+
 ```typescript
 @provideSingleton(MessageQueueService)
 export class MessageQueueService implements IBootstrap {
@@ -104,7 +107,7 @@ export class MessageQueueService implements IBootstrap {
     await Promise.all([
       this.connect(),
       this.subscribe(),
-      this.loadConfiguration()
+      this.loadConfiguration(),
     ]);
   }
 }
@@ -112,10 +115,10 @@ export class MessageQueueService implements IBootstrap {
 
 ### Bootstrap Execution Order
 
-1. Server starts and becomes ready
-2. `postServerInitialization()` completes
-3. All `bootstrap()` hooks execute in parallel
-4. Application ready to accept requests
+1. `configureServices()` completes
+2. All `bootstrap()` hooks execute in parallel
+3. The port opens
+4. `postServerInitialization()` runs
 
 ## Shutdown Hooks
 
@@ -130,6 +133,7 @@ interface IShutdown {
 ```
 
 **When is `shutdown()` called?**
+
 - During application shutdown (SIGTERM, SIGINT, etc.)
 - Called with the signal that triggered shutdown
 - All shutdown hooks execute in parallel
@@ -140,6 +144,7 @@ interface IShutdown {
 ### Examples
 
 **Basic Cleanup**
+
 ```typescript
 import { IShutdown, provideSingleton } from "@expressots/core";
 
@@ -147,17 +152,18 @@ import { IShutdown, provideSingleton } from "@expressots/core";
 export class DatabaseService implements IShutdown {
   async shutdown(signal?: NodeJS.Signals): Promise<void> {
     await this.closeConnections();
-    console.log('Database disconnected');
+    console.log("Database disconnected");
   }
 }
 ```
 
 **Signal-Based Cleanup**
+
 ```typescript
 @provideSingleton(CacheService)
 export class CacheService implements IShutdown {
   async shutdown(signal?: NodeJS.Signals): Promise<void> {
-    if (signal === 'SIGTERM') {
+    if (signal === "SIGTERM") {
       // Graceful shutdown - finish current operations
       await this.finishPendingOperations();
       await this.flushCache();
@@ -170,6 +176,7 @@ export class CacheService implements IShutdown {
 ```
 
 **Resource Cleanup**
+
 ```typescript
 @provideSingleton(FileService)
 export class FileService implements IShutdown {
@@ -177,9 +184,7 @@ export class FileService implements IShutdown {
 
   async shutdown(signal?: NodeJS.Signals): Promise<void> {
     // Close all file handles
-    await Promise.all(
-      this.fileHandles.map(handle => handle.close())
-    );
+    await Promise.all(this.fileHandles.map((handle) => handle.close()));
     this.fileHandles = [];
   }
 }
@@ -216,12 +221,13 @@ registry.discover();
 await registry.executeBootstrap();
 
 // Later, execute shutdown hooks
-await registry.executeShutdown('SIGTERM');
+await registry.executeShutdown("SIGTERM");
 ```
 
 ### Manual Usage
 
 **Discovery**
+
 ```typescript
 const registry = new LifecycleRegistry(container);
 registry.discover();
@@ -232,37 +238,43 @@ console.log(`Shutdown providers: ${registry.getShutdownCount()}`);
 ```
 
 **Execution**
+
 ```typescript
 // Execute bootstrap (called automatically by framework)
 await registry.executeBootstrap();
 
 // Execute shutdown (called automatically by framework)
-await registry.executeShutdown('SIGTERM');
+await registry.executeShutdown("SIGTERM");
 ```
 
 ### Registry Methods
 
 **discover()**
+
 - Scans all `@provide()` decorated classes
 - Checks for `IBootstrap` and `IShutdown` implementations
 - Stores providers for execution
 - Idempotent (safe to call multiple times)
 
 **executeBootstrap()**
+
 - Executes all `bootstrap()` hooks in parallel
 - Throws error if any hook fails (fail-fast)
 - Waits for all hooks to complete
 
 **executeShutdown(signal?)**
+
 - Executes all `shutdown()` hooks in parallel
 - Passes shutdown signal to each hook
 - Errors are logged but don't stop execution
 - Waits for all hooks to complete
 
 **getBootstrapCount()**
+
 - Returns number of discovered bootstrap providers
 
 **getShutdownCount()**
+
 - Returns number of discovered shutdown providers
 
 ## Best Practices
@@ -277,13 +289,14 @@ Always use `@provideSingleton()` for lifecycle hooks:
 export class MyService implements IBootstrap {}
 
 // ❌ Incorrect
-@provideTransient(MyService)  // Won't work correctly
+@provideTransient(MyService) // Won't work correctly
 export class MyService implements IBootstrap {}
 ```
 
 ### 2. Handle Errors Gracefully
 
 **Bootstrap**: Fail fast if initialization is critical
+
 ```typescript
 async bootstrap(): Promise<void> {
   try {
@@ -297,6 +310,7 @@ async bootstrap(): Promise<void> {
 ```
 
 **Shutdown**: Log errors but don't throw
+
 ```typescript
 async shutdown(signal?: NodeJS.Signals): Promise<void> {
   try {
@@ -350,7 +364,7 @@ async shutdown(signal?: NodeJS.Signals): Promise<void> {
     // Graceful shutdown
     await this.finishPendingWork();
   }
-  
+
   // Always cleanup
   await this.cleanup();
 }
@@ -387,7 +401,7 @@ Initialize based on environment or configuration:
 @provideSingleton(FeatureService)
 export class FeatureService implements IBootstrap {
   async bootstrap(): Promise<void> {
-    if (process.env.ENABLE_FEATURE === 'true') {
+    if (process.env.ENABLE_FEATURE === "true") {
       await this.enableFeature();
     }
   }
@@ -403,12 +417,12 @@ Use injected dependencies in lifecycle hooks:
 export class MyService implements IBootstrap {
   constructor(
     @inject(Logger) private logger: Logger,
-    @inject(Config) private config: Config
+    @inject(Config) private config: Config,
   ) {}
 
   async bootstrap(): Promise<void> {
-    this.logger.info('Initializing service', 'MyService');
-    await this.initialize(this.config.get('service.url'));
+    this.logger.info("Initializing service", "MyService");
+    await this.initialize(this.config.get("service.url"));
   }
 }
 ```
@@ -435,6 +449,7 @@ async bootstrap(): Promise<void> {
 **Problem:** `bootstrap()` method is not being called.
 
 **Solutions:**
+
 1. Ensure provider uses `@provideSingleton()`
 2. Verify provider implements `IBootstrap` interface
 3. Check that `LifecycleRegistry.discover()` is called
@@ -445,6 +460,7 @@ async bootstrap(): Promise<void> {
 **Problem:** `shutdown()` method is not being called.
 
 **Solutions:**
+
 1. Ensure provider uses `@provideSingleton()`
 2. Verify provider implements `IShutdown` interface
 3. Check that `LifecycleRegistry.discover()` is called
@@ -537,7 +553,7 @@ export class CacheService implements IBootstrap, IShutdown {
   }
 
   async shutdown(signal?: NodeJS.Signals): Promise<void> {
-    if (signal === 'SIGTERM') {
+    if (signal === "SIGTERM") {
       await this.flushCache();
     }
     await this.client.quit();
@@ -565,4 +581,3 @@ export class MessageQueueService implements IBootstrap, IShutdown {
   }
 }
 ```
-

@@ -2,12 +2,6 @@
 
 import { AppExpress } from "../application-express";
 
-jest.mock("../render/engine", () => ({
-  setEngineHandlebars: jest.fn(),
-  setEngineEjs: jest.fn(),
-  setEnginePug: jest.fn(),
-}));
-
 jest.mock("express", () => ({
   default: jest.fn(() => ({
     use: jest.fn(),

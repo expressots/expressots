@@ -119,18 +119,22 @@ describe("in production, an application that registers no error handler", () => 
     answers = run.results as Answers;
   }, 90_000);
 
-  it("answers an unexpected error with Express's page, as before 4.4", () => {
+  it("answers an unexpected error with a problem document that does not say what it was", () => {
     expect(answers.unexpected.status).toBe(500);
-    expect(answers.unexpected.type).toBe("text/html");
-    expect(answers.unexpected.text).toContain("<pre>Internal Server Error</pre>");
-    expect(answers.unexpected.text).not.toContain("hunter2");
+    expect(answers.unexpected.type).toBe("application/problem+json");
+    expect(JSON.parse(answers.unexpected.text)).toMatchObject({
+      detail: "An unexpected error occurred.",
+      errorCode: "EXP2002",
+    });
+    expect(answers.unexpected.text).not.toMatch(/hunter2|stack/);
+    // The log has it.
+    expect(run.stdout + run.stderr).toContain("hunter2");
   });
 
-  it("answers an AppError with Express's page under the error's status, as before 4.4", () => {
+  it("answers an AppError with a problem document under the error's status", () => {
     expect(answers.appError.status).toBe(404);
-    expect(answers.appError.type).toBe("text/html");
-    expect(answers.appError.text).toContain("<pre>Not Found</pre>");
-    expect(answers.appError.text).not.toContain("User 42");
+    expect(answers.appError.type).toBe("application/problem+json");
+    expect(JSON.parse(answers.appError.text)).toMatchObject({ detail: "User 42 not found" });
   });
 
   it("answers a missing route with Express's page, as before 4.4", () => {

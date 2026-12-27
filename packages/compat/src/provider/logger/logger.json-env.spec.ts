@@ -274,8 +274,30 @@ describe("the startup banner", () => {
     }
   });
 
-  it("writes none in production, where output goes to a log collector", () => {
+  it("is one JSON line in production, where output goes to a log collector", () => {
     process.env.NODE_ENV = "production";
+    const stdout = captureStdout();
+
+    new BannerGenerator({ style: "full" }).display(
+      3000,
+      "production",
+      appInfo,
+      metrics,
+    );
+
+    const line = JSON.parse(stdout.text());
+    expect(line.data).toMatchObject({ environment: "production", port: 3000 });
+  });
+
+  it("is text in production with EXPRESSOTS_LOG=text, without colour, as the log is", () => {
+    process.env.NODE_ENV = "production";
+    process.env.EXPRESSOTS_LOG = "text";
+    expect(getDefaultLoggerConfig()).toMatchObject({
+      structured: false,
+      pretty: true,
+      colors: false,
+      redaction: { enabled: true },
+    });
     const stdout = captureStdout();
 
     new BannerGenerator({ style: "compact" }).display(

@@ -1,8 +1,8 @@
-// What the texts say about the start: listen() opens the port before the
-// providers are ready, getRequestListener() before it makes them ready first,
-// and a provider the start waits for is named.
+// The order of a start: the providers' bootstrap(), then the port, then
+// postServerInitialization(). A provider the start waits for is named.
 
 import "reflect-metadata";
+import * as net from "node:net";
 import { CreateModule, Logger, provideSingleton } from "@expressots/core";
 import { createTestApp } from "@expressots/core/testing";
 import { AppExpress } from "./application-express";
@@ -38,7 +38,7 @@ class App extends AppExpress {
     seen.push(server?.listening ? "server" : "no server");
   }
 }
-/** As the README writes it. */
+/** What applications did before 5.0 to have their providers ready first. */
 class ReadyFirst extends App {
   async listen(...args: Parameters<AppExpress["listen"]>) {
     await this.getRequestListener();
@@ -58,14 +58,61 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
-it("listen() answers requests while a provider still starts", async () => {
+it("listen() opens the port once every provider is ready", async () => {
   connect = async () => {
-    const answer = await fetch(`http://127.0.0.1:${await app.getPort()}/`);
-    seen.push(`answered ${answer.status}`);
+    await expect(app.getHttpServer()).rejects.toThrow();
   };
   app = new App();
   await app.listen(0);
-  expect(seen).toEqual(["server", "bootstrap", "answered 200", "ready"]);
+  expect(seen).toEqual(["bootstrap", "ready", "server"]);
+});
+
+it("names the place for a call to the application itself, which bootstrap() is not", async () => {
+  const errors = (Logger.prototype.error as jest.Mock).mock.calls;
+  const free = net.createServer();
+  await new Promise<void>((resolve) => free.listen(0, resolve));
+  const { port } = free.address() as net.AddressInfo;
+  await new Promise((resolve) => free.close(resolve));
+  connect = async () => void (await fetch(`http://127.0.0.1:${port}/`));
+  app = new App();
+  await expect(app.listen(port)).rejects.toThrow("fetch failed");
+  expect(errors.flat().join()).toMatch(
+    new RegExp(`called port ${port}, this application's own.*postServerInitialization\\(\\)`),
+  );
+  expect(seen).toEqual(["bootstrap"]);
+});
+
+it("closes the port when postServerInitialization() fails", async () => {
+  connect = async () => undefined;
+  let port = 0;
+  class FailsLate extends App {
+    protected async postServerInitialization(): Promise<void> {
+      port = await this.getPort();
+      throw new Error("no queue");
+    }
+  }
+  app = new FailsLate();
+  const signals = process.listenerCount("SIGTERM");
+  await expect(app.listen(0)).rejects.toThrow("no queue");
+  await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow("fetch failed");
+  expect(process.listenerCount("SIGTERM")).toBe(signals);
+});
+
+it.each([
+  ["listen", "a taken port", "Port"],
+  ["listen", "a failing provider", "no database"],
+])("%s() runs no later step after %s", async (_how, what, message) => {
+  const holder = net.createServer();
+  await new Promise<void>((resolve) => holder.listen(0, resolve));
+  const taken = what === "a taken port";
+  connect = async () => {
+    throw new Error("no database");
+  };
+  app = new App();
+  const port = taken ? (holder.address() as net.AddressInfo).port : 0;
+  await expect(app.listen(port)).rejects.toThrow(message);
+  expect(seen).toEqual(taken ? [] : ["bootstrap"]);
+  await new Promise((resolve) => holder.close(resolve));
 });
 
 it("getRequestListener() before it has every provider ready when the port opens", async () => {
@@ -73,10 +120,10 @@ it("getRequestListener() before it has every provider ready when the port opens"
   app = new ReadyFirst();
   const server = await (await app.listen(0)).getHttpServer();
   expect(server.listening).toBe(true);
-  expect(seen).toEqual(["no server", "bootstrap", "ready", "open the port"]);
+  expect(seen).toEqual(["bootstrap", "ready", "no server", "open the port"]);
 });
 
-it("follows NODE_ENV=test with getRequestListener() first, and not with listen() alone", async () => {
+it("follows NODE_ENV=test, however it is started", async () => {
   connect = async () => undefined;
   const development: Array<boolean> = [];
   for (const Class of [App, ReadyFirst]) {
@@ -94,7 +141,7 @@ it("follows NODE_ENV=test with getRequestListener() first, and not with listen()
     await app.stop();
   }
   expect(process.env.NODE_ENV).toBe("test");
-  expect(development).toEqual([true, true, true, false, false, false]);
+  expect(development).toEqual([false, false, false, false, false, false]);
 });
 
 it.each(["listen", "getRequestListener"] as const)(

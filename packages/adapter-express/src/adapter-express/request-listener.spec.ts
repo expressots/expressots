@@ -227,8 +227,8 @@ describe.each<[string, string, ts.ModuleKind, Array<Half>]>([
   it("ran the whole v4 start before v5's, once", () => {
     expect(results.started).toEqual([
       "configureServices",
-      "postServerInitialization",
       "v4 bootstrap",
+      "postServerInitialization",
       "v5 bootstrap",
     ]);
   });

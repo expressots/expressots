@@ -117,9 +117,8 @@ export class SecondInterceptor {} // Runs second
 export class LastInterceptor {} // Runs last (default, innermost)
 ```
 
-The number in `@Interceptor()` counts for a class the container has when `setupInterceptorsForExpress()` runs, with
-`@provide()` or in `customInterceptors`. A field always counts: `readonly priority = 1;`. Where a number is not read
-and the order differs, the start says so (EXP4017).
+The number in `@Interceptor()` always counts. A `priority` that the instance has itself, such as
+`readonly priority = 1;`, comes before it.
 
 ### Replacing an Interceptor
 
@@ -221,7 +220,7 @@ export class UserController {}
 
 ### Performance Interceptor
 
-For routes without a guard. On a route with one it records about 0 ms.
+It records the time of the guards and the handler.
 
 ```typescript
 import { PerformanceInterceptor } from "@expressots/core";
@@ -245,7 +244,7 @@ the route's pattern: each different key is kept until `clearMetrics()`.
 
 ### Timeout Interceptor
 
-For routes without a guard. On a route with one it has no effect. It answers 408; the handler is not stopped.
+It answers 408 when the guards and the handler take longer. The handler is not stopped.
 
 ```typescript
 import { TimeoutInterceptor } from "@expressots/core";
@@ -415,10 +414,6 @@ The same as `pipeInterceptors()`.
 
 1. **Check every path**: Each one calls `next.handle()`, throws, or sends an answer
 
-### A Time Is Always About 0 ms
-
-1. **Check for a guard**: On a guarded route `next.handle()` does not wait for the handler. Use the response's `finish` event
-
 ### Wrong Execution Order
 
 1. **Check priorities**: Lower priority = earlier execution
@@ -436,7 +431,7 @@ The same as `pipeInterceptors()`.
 4. **Leave Answers and Errors**: Shape answers in the handler, and handle errors in exception filters
 5. **Document Interceptors**: Document what each interceptor does
 6. **Test Interceptors**: Write tests for interceptors
-7. **Reuse Built-ins**: Use the built-in interceptors on routes without a guard
+7. **Reuse Built-ins**: Use the built-in interceptors
 
 ---
 

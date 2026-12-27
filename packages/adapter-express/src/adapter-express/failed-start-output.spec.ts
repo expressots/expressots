@@ -30,8 +30,6 @@ interface Step {
   says?: string;
   /** The step comes before the application prints anything. */
   early?: true;
-  /** The port is open by then. It stays open, and keeps the process running. */
-  open?: true;
 }
 
 const REASON = "the database is not there";
@@ -64,8 +62,8 @@ const steps: Record<string, Step> = {
     says: "EXP1001",
   },
   "a taken port": { options: `{ port: Number(process.env.TAKEN) }`, says: "EXP4001" },
-  "postServerInitialization()": { app: `async postServerInitialization() { stop(); }`, open: true },
-  "a provider's bootstrap()": { provider: `stop();`, open: true },
+  "postServerInitialization()": { app: `async postServerInitialization() { stop(); }` },
+  "a provider's bootstrap()": { provider: `stop();` },
 };
 
 const head = `
@@ -106,7 +104,7 @@ const boot = (step: Step): string => `bootstrap(App, ${step.options ?? "{ port: 
 /** What a caller does with the error. */
 const callers: Record<string, string> = {
   "process.exit(1)": `.catch((e) => { console.error("caller:", e.message); process.exit(1); })`,
-  // Where a port is open nothing else ends the process.
+  // No port is left open, so the process ends by itself.
   "process.exitCode = 1": `.catch((e) => {
     console.error("caller:", e.message);
     process.exitCode = 1;
@@ -208,11 +206,8 @@ describe("a start that fails", () => {
       const result = runs.get(`${name}, ${caller}`)!;
       expectReason(result, step);
       expect(times(result.stderr, "caller:")).toBe(1);
-      expect(times(result.all, "Bootstrap failed")).toBe(step.early ? 0 : 1);
-      // The process ends by itself, unless the port was open already.
-      expect(result.stdout.includes("still running")).toBe(
-        caller === "process.exitCode = 1" && step.open === true,
-      );
+      expect(times(result.all, "Bootstrap failed")).toBe(1);
+      expect(result.stdout).not.toContain("still running");
     });
   });
 
@@ -265,21 +260,21 @@ describe("output held back when the process ends", () => {
     expectReason(result, { says: "No container provided for application configuration" });
   });
 
-  it("is dropped by disableBuffering(), as createTestApp() and micro() ask for", async () => {
+  it("is printed by disableBuffering(), as createTestApp() and micro() ask for", async () => {
     const result = await run(
       application(noStep, `new App(); AppExpress.disableBuffering(); console.log("after");`),
     );
-    expect(result).toMatchObject({ all: "after\n", status: 0 });
+    expect(result).toMatchObject({ all: "held one\nheld two\nheld three\nafter\n", status: 0 });
   });
 
-  it("is dropped by disableBuffering() after globalConfiguration() failed too", async () => {
+  it("is printed by disableBuffering() after globalConfiguration() failed too", async () => {
     const result = await run(
       application(
         steps["globalConfiguration()"],
         `try { new App(); } catch { AppExpress.disableBuffering(); } console.log("after");`,
       ),
     );
-    expect(result).toMatchObject({ all: "after\n", status: 0 });
+    expect(result).toMatchObject({ all: "held one\nheld two\nheld three\nafter\n", status: 0 });
   });
 });
 
