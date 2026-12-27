@@ -232,6 +232,18 @@ class ValuesController {
   ): unknown {
     return dto;
   }
+  @Post("/zod-library") zodLibrary(
+    @validatedBody(
+      z.object({
+        data: z.string().refine(async () => {
+          throw Object.assign(new Error("list_7 is closed"), { code: "L1" });
+        }),
+      }),
+    )
+    dto: unknown,
+  ): unknown {
+    return dto;
+  }
   @Post("/smart") smart(@validatedBody(z.looseObject({})) dto: unknown): unknown {
     return dto;
   }
@@ -632,6 +644,25 @@ describe("the answer to a value that did not pass", () => {
     const baseUrl = await start();
     const { body } = await send(baseUrl, `/values/${path}`, json('{"data":"s3cret"}'));
     expect(body.errors).toEqual([expect.objectContaining({ message })]);
+  });
+
+  it.each([
+    ["production", "Validation failed unexpectedly"],
+    ["development", "list_7 is closed"],
+  ])("says in %s of a library's error: %s", async (env, message) => {
+    const baseUrl = await start();
+    const before = process.env.NODE_ENV;
+    const logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    try {
+      process.env.NODE_ENV = env;
+      const { status, body } = await send(baseUrl, "/values/zod-library", json('{"data":"a"}'));
+      expect(status).toBe(400);
+      expect(body.errors).toEqual([expect.objectContaining({ message, code: "validation_error" })]);
+      expect(logged).toHaveBeenCalledTimes(env === "production" ? 1 : 0);
+    } finally {
+      process.env.NODE_ENV = before;
+      logged.mockRestore();
+    }
   });
 
   it("does not hold a value refused for the name of its field", async () => {

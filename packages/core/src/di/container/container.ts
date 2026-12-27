@@ -13,6 +13,14 @@ import { resolve } from "../resolution/resolver.js";
 import { BindingToSyntax } from "../syntax/binding_to_syntax.js";
 import { isPromise, isPromiseOrContainsPromise } from "../utils/async.js";
 import { id } from "../utils/id.js";
+import {
+  LATE_REMOVAL,
+  LATE_SYNC_CREATION,
+  LATE_SYNC_REMOVAL,
+  logLateErrors,
+  startEach,
+  waitForEach,
+} from "../utils/late_error.js";
 import { getServiceIdentifierAsString } from "../utils/serialization.js";
 import { ContainerSnapshot } from "./container_snapshot.js";
 import { Lookup } from "./lookup.js";
@@ -253,7 +261,7 @@ class Container implements interfaces.Container {
       promises.push(this._deactivateSingletonsAsync(value));
     });
 
-    await Promise.all(promises);
+    await waitForEach(promises, LATE_REMOVAL);
 
     this._bindingDictionary = new Lookup<Binding<unknown>>();
   }
@@ -745,6 +753,7 @@ class Container implements interfaces.Container {
     const result = this._get<T>(getArgs);
 
     if (isPromiseOrContainsPromise<T>(result)) {
+      logLateErrors([result], LATE_SYNC_CREATION);
       throw new Error(ERROR_MSGS.LAZY_IN_SYNC(getArgs.serviceIdentifier));
     }
 
@@ -834,6 +843,7 @@ class Container implements interfaces.Container {
       const result = this._deactivateIfSingleton(binding, () => {});
 
       if (isPromise(result)) {
+        logLateErrors([result], LATE_SYNC_REMOVAL);
         throw new Error(ERROR_MSGS.ASYNC_UNBIND_REQUIRED);
       }
     }
@@ -843,8 +853,12 @@ class Container implements interfaces.Container {
     bindings: Array<Binding<unknown>>,
   ): Promise<void> {
     // Deactivation is synchronous for some bindings and asynchronous for others.
-    // eslint-disable-next-line @typescript-eslint/await-thenable
-    await Promise.all(bindings.map((b) => this._deactivateIfSingleton(b)));
+    const running = startEach(
+      bindings,
+      (b) => this._deactivateIfSingleton(b),
+      LATE_REMOVAL,
+    );
+    await waitForEach(running, LATE_REMOVAL);
   }
 
   private _propagateContainerDeactivationThenBindingAndPreDestroy<T>(

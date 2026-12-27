@@ -6,6 +6,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import type { DirectBody } from "../adapter-hooks.js";
+import { clientLeft } from "./client-left.js";
 
 /** The first pieces are kept as they come, so a body in one or two is never copied here. */
 const KEPT = 8;
@@ -22,6 +23,8 @@ export function collect(
   tooLarge: (limit: number) => Error,
 ): Promise<Array<Buffer>> {
   return new Promise((resolve, reject) => {
+    // It has no event left to give.
+    if (req.destroyed) return void reject(clientLeft());
     const chunks: Array<Buffer> = [];
     let total = 0;
     let block: Buffer | undefined;
@@ -128,8 +131,11 @@ export interface BodySource {
  */
 export function bodySource(req: IncomingMessage): BodySource {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  const open = (): ReadableStreamDefaultReader<Uint8Array> =>
-    (reader ??= (Readable.toWeb(req) as ReadableStream<Uint8Array>).getReader());
+  const open = (): ReadableStreamDefaultReader<Uint8Array> => {
+    // `toWeb()` would give an empty body. Destroyed after its end is no client that left.
+    if (!reader && req.readableAborted) throw clientLeft();
+    return (reader ??= (Readable.toWeb(req) as ReadableStream<Uint8Array>).getReader());
+  };
   const source: BodySource = {
     stream: new ReadableStream<Uint8Array>(
       {
