@@ -8,12 +8,12 @@
  * This proves it with the packages of this build, from a registry on
  * localhost, so that the alias is a real one:
  *
- *   1. examples/01-starter-api with npm, pnpm, Yarn 4 and Bun: it installs,
+ *   1. templates/application with npm, pnpm, Yarn 4 and Bun: it installs,
  *      type-checks (also with v5 beside v4, and its declarations), builds,
  *      starts and answers, with one copy of v4's core and one of v5.
- *   2. The same example without the line: the compiler prints the line, and
+ *   2. The same project without the line: the compiler prints the line, and
  *      so does Node where types are not checked, in both module systems.
- *   3. The templates type-check, and with --examples the other examples too.
+ *   3. The templates type-check, and with --examples the examples of v4 too.
  *
  *   pnpm build && pnpm test:one-line
  *   pnpm test:one-line npm bun
@@ -35,7 +35,7 @@ import { failure } from "./release/exec.mjs";
 import { pinned } from "./release/steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const EXAMPLE = "examples/01-starter-api";
+const PROJECT = "templates/application";
 const VERSION = readJson(path.join(ROOT, "packages/core/package.json")).version;
 const LINE = `npm:@expressots/compat@${VERSION}`;
 const MANAGERS = {
@@ -132,7 +132,7 @@ const freePort = () =>
     });
   });
 
-/** Start the built example and ask it for its health. */
+/** Start the built project and ask it for its health. */
 async function answers(dir) {
   const port = await freePort();
   const app = spawn(process.execPath, ["dist/src/main.js"], {
@@ -157,9 +157,9 @@ async function answers(dir) {
   }
 }
 
-/** The example with the line, and one package manager. */
+/** The project with the line, and one package manager. */
 async function aliased(manager, dest, registry) {
-  const dir = copy(EXAMPLE, `v4-${manager}`, dest, registry, LINE);
+  const dir = copy(PROJECT, `v4-${manager}`, dest, registry, LINE);
   const does = (what, command) => step(what, command, dir, dest);
   await does("install", [...MANAGERS[manager], "install"]);
   await does("type check", tsc("--noEmit"));
@@ -182,9 +182,9 @@ async function aliased(manager, dest, registry) {
       throw new Error(`${at.length} copies of ${name}: ${at.join(", ")}`);
 }
 
-/** The example with core's version raised, as any other, and no line. */
+/** The project with core's version raised, as any other, and no line. */
 async function forgotten(dest, registry) {
-  const dir = copy(EXAMPLE, "forgotten", dest, registry, VERSION);
+  const dir = copy(PROJECT, "forgotten", dest, registry, VERSION);
   await step("install", [...MANAGERS.npm, "install"], dir, dest);
   const output = await step("type check", tsc("--noEmit"), dir, dest).then(
     () => "",
@@ -229,6 +229,12 @@ const projectsIn = (top) =>
     .map((name) => `${top}/${name}`)
     .filter((dir) => fs.existsSync(path.join(ROOT, dir, "package.json")));
 
+/** Whether it has the line: a project of v5 has core itself. */
+const hasLine = (dir) =>
+  readJson(path.join(ROOT, dir, "package.json")).dependencies?.[
+    "@expressots/core"
+  ]?.startsWith("npm:@expressots/compat@");
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -243,22 +249,21 @@ async function main() {
 
   const dest = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-line-"));
   console.log(`Projects and tarballs: ${dest}`);
-  // What only the monorepo has: example 16 names it as `workspace:*`.
-  await packWorkspace(dest, ["@expressots/auth"]);
+  await packWorkspace(dest);
   const registry = await serveTarballs(dest);
 
   const queue = [
     ...managers.map((name) => [
-      `${EXAMPLE} with the line, ${name}`,
+      `${PROJECT} with the line, ${name}`,
       () => aliased(name, dest, registry.url),
     ]),
     [
-      `${EXAMPLE} without it: the compiler names it`,
+      `${PROJECT} without it: the compiler names it`,
       () => forgotten(dest, registry.url),
     ],
     ...[
       ...projectsIn("templates"),
-      ...(values.examples ? projectsIn("examples") : []),
+      ...(values.examples ? projectsIn("examples").filter(hasLine) : []),
     ].map((dir) => [
       `${dir} type-checks`,
       () => typeChecks(dir, dest, registry.url),
