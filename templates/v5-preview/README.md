@@ -135,6 +135,8 @@ To deploy, set both tokens with `npx wrangler secret put ADMIN_TOKEN` and `npx w
 
 The v5 preview section of the docs: https://doc.expresso-ts.com/docs/category/v5-preview
 
+For coding agents, `AGENTS.md` has what every change needs. [`docs/agents.md`](docs/agents.md) has what only some need: uploads, cookies, CORS, rate limits, events, OpenAPI, the error codes and more.
+
 ## Generating code
 
 `expressots.config.ts` sets `preview: "v5"`, so the CLI's generators write v5 code:
