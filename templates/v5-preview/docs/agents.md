@@ -30,6 +30,11 @@ export const sameAccount: Guard<Account> = {
 - `status` holds for all but a `Response`; without it: 200, or 204 when nothing is returned. With `status: 204` (205, 304) a returned value is dropped. HTML takes a `Response`.
 - `StatusCode` has HTTP's names: `Conflict`, `PayloadTooLarge` (413), `UnprocessableEntity` (422), `TooManyRequests`, ….
 
+## Bodies
+
+- `z.strictObject({ … })` refuses a field it does not list; `z.object({ … })` drops it.
+- A body with at least one of its fields and no other: `z.strictObject({ … }).partial().refine((b) => Object.keys(b).length > 0, "Give a field")`.
+
 ## Uploads
 
 `@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, checked by `body: z.object({ avatar: z.file() })`. Without `maxBodySize` a body over 1 MiB is a 413.
@@ -74,7 +79,7 @@ A class, published with `inject(EventEmitter).emit(new Event(...))`; handled by 
 
 ## Cloudflare Workers
 
-`worker.ts` and `wrangler.toml` as in `README.md`. What `src/app.ts` loads must not import `@expressots/micro/node` or a Node module.
+`worker.ts` and `wrangler.toml` as in the template's [README](https://github.com/expressots/expressots/blob/main/templates/v5-preview/README.md#on-cloudflare-workers). What `src/app.ts` loads must not import `@expressots/micro/node` or a Node module.
 
 ## OpenAPI
 

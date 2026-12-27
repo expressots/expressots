@@ -217,7 +217,7 @@ ${controller.trimEnd().replace(
 
 	it("shows a body that needs one of its fields and takes no other", () => {
 		const schema = /^- A body with .*: `(z\..*)`\.$/m
-			.exec(read("AGENTS.md"))?.[1]
+			.exec(read("docs/agents.md"))?.[1]
 			.replace("{ … }", "{ a: z.string(), b: z.number() }");
 		const { stdout, stderr } = run(
 			"-e",

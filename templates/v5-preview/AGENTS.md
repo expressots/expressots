@@ -111,14 +111,13 @@ it("lets an admin add a notice, and everyone read it", async () => {
 
 - **Every route needs a caller**, except with `public: true`. `principal` is typed only where the route names a guard: `requireAuth<Account>()` for any caller.
 - Route options: `{ params, query, body, headers, status, guards, interceptors, middleware, maxBodySize, public }`. The handler gets one object: `{ body, params, query, headers, cookies, principal, request, env }`. It returns a value (JSON), a string (plain text) or a `Response`; nothing is a 204.
-- A body with at least one of its fields and no other: `z.strictObject({ … }).partial().refine((b) => Object.keys(b).length > 0, "Give a field")`.
 - Use cases, repositories and providers are `@provideSingleton()`, or `@provide()` for one per request; no module lists them. A module lists controllers, event handlers and values: `{ provide: NAME, useValue }` with `NAME = token<string>("NAME")`.
 - A controller keeps no state: a mutable field stops the start (EXP1010).
-- A guard of your own: `const x: Guard<Account> = { name: "x", check: ({ request, params, query, env, principal }) => … }`. Only `true` lets the request through; else 401 without a caller, 403 with one. `public: true` drops the application's guards, not the route's own. Compare a secret in constant time.
+- A guard of your own: `const x: Guard<Account> = { name: "x", check: ({ request, params, query, env, principal }) => … }`. Only `true` lets the request through; else 401 without a caller, 403 with one. `public: true` drops the application's guards, not the route's own.
 - Environment variables: in the schema of `src/env.ts`, in `.env` and `.env.example`; one with no default also at the top of `jest.config.ts` (`process.env.X ??= "test-value"`). Read them with `inject(ENV)`, never `process.env`. A secret gets no default.
 - Larger features split into `x.dto.ts`, `x.entity.ts` and `verb-x.usecase.ts`.
 
-`docs/agents.md` has the rest: guards and authenticators, uploads, cookies, CORS and security headers, access log, rate limit, `bootstrap()` and `shutdown()`, mocks and variables in tests, events, OpenAPI, Workers, type files, generators, error codes.
+`docs/agents.md` has the rest: guards and authenticators, answers, bodies, uploads, cookies, CORS and security headers, access log, rate limit, `bootstrap()` and `shutdown()`, mocks and variables in tests, events, OpenAPI, Workers, type files, generators, error codes.
 
 ## Commands
 
