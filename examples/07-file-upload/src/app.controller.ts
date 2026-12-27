@@ -1,9 +1,9 @@
-import { controller, Get } from "@expressots/adapter-express";
+import { GET, controller } from "@expressots/core";
 
 @controller("/")
 export class AppController {
-    @Get("/health")
-    health() {
-        return { status: "ok", uptime: process.uptime() };
-    }
+  @GET("/health")
+  health(): { status: string; uptime: number } {
+    return { status: "ok", uptime: process.uptime() };
+  }
 }
