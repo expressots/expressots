@@ -100,7 +100,7 @@ export function rateLimit(options: RateLimitOptions = {}): Middleware {
         (ctx as { [ENVIRONMENT]?: string })[ENVIRONMENT],
         "warn",
         "rateLimit() cannot tell clients apart: this request has no client address, so all such requests share one limit.\n" +
-          "  Fix: serve the application with serve() or toNodeHandler() from @expressots/micro/node; behind a proxy on a Unix socket, with { trustProxy: 1 }. In a test this is expected.",
+          "  Fix: serve the application with serve() or toNodeHandler() from @expressots/micro/node, on Bun and Deno with serve() instead of an exported handler; behind a proxy on a Unix socket, with { trustProxy: 1 }. On Workers, use the platform's own rate limiting. In a test this is expected.",
       );
     }
     const key = keyOf(address);

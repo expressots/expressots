@@ -12,6 +12,7 @@ import * as nodePath from "node:path";
 import {
 	printError,
 	printGenerateSuccess,
+	printInfo,
 	printSuccess,
 	printWarning,
 } from "../../utils/cli-ui";
@@ -98,7 +99,6 @@ export function routeOf(path: string, file: string): string {
 const DECLARES: Record<string, Array<string>> = {
 	service: [
 		"Controller",
-		"UseCase",
 		"ParamsSchema",
 		"RequestSchema",
 		"RequestDTO",
@@ -140,7 +140,6 @@ export function routeShape(method: string | undefined) {
 		decorator,
 		...(isPost ? ["StatusCode"] : []),
 		"controller",
-		"inject",
 	];
 	return {
 		decorator,
@@ -295,7 +294,7 @@ async function generateService(
 		[method],
 		async (path) => {
 			const files = await Promise.all(
-				["service", "usecase", "dto"].map((part) =>
+				["service", "dto"].map((part) =>
 					prepare(part, path, method, config),
 				),
 			);
@@ -347,7 +346,7 @@ async function generateService(
 		config.sourceRoot,
 	);
 	const { modulePath, place } = plan;
-	const [c, u, d] = plan.files;
+	const [c, d] = plan.files;
 	const fileName = getFileNameWithoutExtension(c.file);
 	const className = plan.names[0].name;
 	const data = {
@@ -356,9 +355,7 @@ async function generateService(
 		method: shape.decorator,
 		className,
 		fileName,
-		useCase: anyCaseToCamelCase(className),
 		route: routeOf(c.path, c.file),
-		dtoImports: shape.hasSchema || shape.hasResponse,
 	};
 
 	writeTemplate({
@@ -366,18 +363,10 @@ async function generateService(
 		template: { path: `${TEMPLATES}/controller-service.tpl`, data },
 	});
 	writeTemplate({
-		outputPath: u.outputPath,
-		template: {
-			path: `${TEMPLATES}/usecase-service.tpl`,
-			data: { ...data, dtoImports: shape.hasBody || shape.hasResponse },
-		},
-	});
-	writeTemplate({
 		outputPath: d.outputPath,
 		template: { path: `${TEMPLATES}/dto-service.tpl`, data },
 	});
 	await printGenerateSuccess("controller", c.outputPath);
-	await printGenerateSuccess("usecase", u.outputPath);
 	await printGenerateSuccess("dto", d.outputPath);
 
 	const moduleName = `${anyCaseToPascalCase(c.moduleName)}Module`;
@@ -411,6 +400,10 @@ async function generateService(
 	printWarning(
 		"The route is behind the application's guards: without a caller it answers 401. Add { public: true } to its options to open it.",
 		"guards",
+	);
+	printInfo(
+		`When the route does more than one thing, write a use case: expressots g usecase ${target}`,
+		"usecase",
 	);
 }
 

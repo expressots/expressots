@@ -229,10 +229,25 @@ export class FileEdits {
 		return sorted;
 	}
 
+	/** Write another text for one, wherever it stands: in what is new, and in what stays. */
+	rename(from: string, to: string): void {
+		const places = new RegExp(`${from}(?![\\w/-])`, "g");
+		for (const edit of this.edits)
+			edit.text = edit.text.replace(places, to);
+		for (const { index = 0 } of this.file.text.matchAll(places))
+			if (!this.covers(index))
+				this.edits.push({
+					start: index,
+					end: index + from.length,
+					text: to,
+					from: index,
+				});
+	}
+
 	/** A copy, to add to without changing this one. */
 	copy(): FileEdits {
 		const copy = new FileEdits(this.ts, this.file);
-		copy.edits.push(...this.edits);
+		copy.edits.push(...this.edits.map((edit) => ({ ...edit })));
 		return copy;
 	}
 

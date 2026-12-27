@@ -627,7 +627,7 @@ export class One {
 		expect(ok).toBe(true);
 		const { edits } = changes.find(({ file }) => file === "src/one.ts")!;
 		expect(edits.map((edit) => edit.new).join("\n")).toBe(
-			`import { controller, GET } from "@expressots/core/next";
+			`import { controller, GET } from "@expressots/core";
     @GET("/:id")
     get({
         params: { id },
