@@ -38,6 +38,8 @@ const TESTING_5 = new Set([
 	"TestAppResult",
 	"TimeAssertion",
 ]);
+/** What `@expressots/core` has under the same name and meaning in compat and in 5. */
+const IN_BOTH = new Set(["AppError", "StatusCode"]);
 /** Options of `createTestApp()` that only compat's takes. */
 const TESTING_4 = /^(skipModules|enableLogging|autoCleanup|shutdown|port)$/;
 /** What v4 needed, and the package whose import says that the project still does. */
@@ -479,7 +481,7 @@ export class ProjectFiles {
 			for (const [module, position] of named)
 				if (
 					!this.p.isCore5 &&
-					(module === CORE ||
+					((module === CORE && this.takesV4(file, text)) ||
 						/^@expressots\/core\/(di|render|path-resolver)$/.test(
 							module,
 						) ||
@@ -491,6 +493,42 @@ export class ProjectFiles {
 		for (const file of this.codeFiles())
 			read(file, texts.get(file) ?? readFileSync(file, "utf8"));
 		return used;
+	}
+
+	/**
+	 * Whether a file takes more from `@expressots/core` than what core 5 has
+	 * there too: a module moved while others stayed keeps that import.
+	 */
+	private takesV4(file: string, text: string): boolean {
+		const { ts } = this;
+		const { statements } = ts.createSourceFile(
+			file,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+		);
+		const imports = statements.filter(
+			(one): one is TS.ImportDeclaration =>
+				ts.isImportDeclaration(one) &&
+				ts.isStringLiteral(one.moduleSpecifier) &&
+				one.moduleSpecifier.text === CORE,
+		);
+		const named = text.split(new RegExp(`["'\`]${CORE}["'\`]`)).length - 1;
+		return (
+			// A require(), a mock or a re-export is not looked into.
+			imports.length !== named ||
+			imports.some(({ importClause }) => {
+				const names = importClause?.namedBindings;
+				return !(
+					names &&
+					!importClause.name &&
+					ts.isNamedImports(names) &&
+					names.elements.every(({ name, propertyName }) =>
+						IN_BOTH.has((propertyName ?? name).text),
+					)
+				);
+			})
+		);
 	}
 
 	/** Whether a file takes something from `/testing` that core 5 does not have there. */
