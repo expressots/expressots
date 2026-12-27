@@ -54,13 +54,16 @@ class RefusedPathError extends Error {}
 /**
  * Whether a path names one place in the service: it starts with a single
  * slash, every percent sign in it can be decoded, and once decoded it has no
- * `.` or `..` segment, with `\` separating segments as `/` does. A query that
- * `pathRewrite` put behind the path is not looked at.
+ * `.` or `..` segment, with `\` separating segments as `/` does, and a segment
+ * read up to its first `;`. A query that `pathRewrite` put behind the path is
+ * not looked at.
  */
 function isPlainPath(path: string): boolean {
   if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) return false;
   try {
-    const segments = decodeURIComponent(path.split(/[?#]/, 1)[0]).split(/[\\/]/);
+    const segments = decodeURIComponent(path.split(/[?#]/, 1)[0])
+      .split(/[\\/]/)
+      .map((segment) => segment.split(";", 1)[0]);
     return !segments.includes(".") && !segments.includes("..");
   } catch {
     return false;
@@ -82,8 +85,9 @@ function isPlainPath(path: string): boolean {
  * sentence. Its address and the cause are in the log.
  *
  * The path that `pathRewrite` returns starts with a single `/`, can be decoded
- * and has no `.` or `..` segment, encoded or not. Any other path is answered
- * with 400, and the service is not asked.
+ * and has no `.` or `..` segment, encoded or not, also not before a `;`. Any
+ * other path is answered with 400, and the service is not asked. An empty path
+ * is `/`.
  *
  * No connection and no answer in time are retried and count for the circuit
  * breaker. Whatever the service answers, a 5xx too, goes to the caller. A
@@ -220,11 +224,12 @@ export class ServiceProxy {
    * The path that is asked of the service, or a {@link RefusedPathError}.
    */
   private servicePath(req: Request): string {
-    // `new URL()` drops spaces and control characters in some places. Encoded,
-    // they stay, and the path that is checked is the path that is sent.
-    const path = this.config
-      .pathRewrite(req.path)
-      .replace(/[^!-\uffff]/g, (character) => encodeURIComponent(character));
+    const rewritten = this.config.pathRewrite(req.path);
+    // Encoded, so that the path that is checked is the path that is sent.
+    const path =
+      rewritten === ""
+        ? "/"
+        : rewritten.replace(/[^!-\uffff]/g, (character) => encodeURIComponent(character));
 
     if (!isPlainPath(path)) {
       throw new RefusedPathError(

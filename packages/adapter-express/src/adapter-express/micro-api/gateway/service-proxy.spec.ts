@@ -215,6 +215,11 @@ describe("ServiceProxy requests", () => {
     "/users/x%2F..%2F..%2Fadmin",
     "/users/..%5Cadmin",
     "/users/..\\admin",
+    "/users/..;/admin",
+    "/users/..;v=1/admin",
+    "/users/.;/1",
+    "/users/%2e%2e%3Bv=1/admin",
+    "/users/..%3b",
     "/users/%",
     "/users/%zz",
     "/users/%ff",
@@ -240,6 +245,7 @@ describe("ServiceProxy requests", () => {
     "/users/50%25",
     "/users/%252e%252e/1",
     "/.well-known/a..b/...",
+    "/users;v=1/a%3Bb;c/;..",
     "/users/1?next=../a&part=%2e%2e",
   ])("%s arrives unchanged", async (path) => {
     const { answers } = await send([path]);
@@ -257,6 +263,15 @@ describe("ServiceProxy requests", () => {
     expect(answers.map(({ status }) => status)).toEqual([200, 400, 400]);
     expect(received).toEqual(["/users/1"]);
     expect(warned.mock.calls[0][0]).toContain("the path that pathRewrite returned has");
+  });
+
+  it("an empty path of pathRewrite is /", async () => {
+    const { answers } = await send(["/api/users", "/api/users/1", "/api/users?page=2"], {
+      pathRewrite: (path) => path.replace("/api/users", ""),
+    });
+
+    expect(answers.map(({ status }) => status)).toEqual([200, 200, 200]);
+    expect(received).toEqual(["/", "/1", "/?page=2"]);
   });
 
   it("looks at a path that pathRewrite decoded, and keeps the query it added", async () => {
