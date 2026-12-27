@@ -195,7 +195,9 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
 | `multi-arch`   | ARM64 and x86_64, with the `docker buildx` command it prints; the GitHub pipeline builds both                          |
 
 - The images and the pipelines use Node 24, or the version that `engines.node` in
-  `package.json` keeps to, such as 20 for `20.x`. `cicd --node-version` sets another one.
+  `package.json` keeps to, such as 20 for `20.x`. `cicd --node-version` sets another one:
+  numbers alone, such as `22` or `22.11.0`. `cicd` stops before it writes when that value,
+  `--branch` or `--docker-registry` cannot be one, and says what to give.
 - An image for production starts with `node`: npm, Yarn and Corepack are not in it, so
   `docker run <image> npm run …` finds no npm.
 - With `--env development` it writes the development files alone. The production
@@ -211,6 +213,15 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   in their names. For a name that a Dockerfile cannot have, such as one with a quote, a
   line break or a `$`, the command stops before it writes, and says which file has it
   and what to change. An env file with such a name is left out, with a warning.
+- No image for production or staging has an env file: `.dockerignore` keeps them all out.
+  The development image has those that `bootstrap()` reads in development, of the ones that
+  exist: `.env`, `.env.local`, and its own file with that file's `.local`. For it, Docker
+  reads `Dockerfile.development.dockerignore`, a copy of `.dockerignore` that lets these in:
+  a line that you add to one belongs in the other too.
+- The development image runs as `node`, or as `bun` with Bun, and that user owns the
+  dependencies and `dist`. On Linux it needs your user id to write to the mounted `src`:
+  unless `id -u` prints 1000, run `export USER_ID=$(id -u)` before `docker compose up --build`.
+  With rootless Docker, use `USER_ID=0`: there that is your own user.
 - Each install has the settings of the registry: `.npmrc` (npm, pnpm, Yarn 1, Bun),
   `.yarnrc` (Yarn 1), `.yarnrc.yml` (Yarn 2 and later) or `bunfig.toml` (Bun). When they
   hold a token, the build gets it as a secret, so no layer and no history has it. The
@@ -234,8 +245,7 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
     Run `containerize --force` and `cicd --force` again when a project gets its first token.
 
 - The Deployment for Kubernetes runs the app as the user of the generated image, by its
-  number 1001, without capabilities, and with the seccomp profile `RuntimeDefault`. The
-  image of `dev` runs as root, so there the user is left out. For a Dockerfile that is not
+  number 1001, without capabilities, and with the seccomp profile `RuntimeDefault`. For a Dockerfile that is not
   from the CLI there is a comment in place of the `securityContext`. `expressots migrate`
   from Docker Compose to Kubernetes does the same for the app.
 - A project with local packages (`file:`) gets `docker:setup` in its `package.json`,
@@ -272,7 +282,9 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
 - In the GitHub pipelines, `cicd`'s too, every action that is not GitHub's own
   `actions/*` is named by the commit of a released version. In those of the other
   platforms, Trivy and kubectl are images at a version and its digest; the official
-  images, such as `node`, are at a major version. `cicd validate` checks
+  images, such as `node`, are at a major version. The Railway and Codecov tools from npm
+  are at an exact version. The token of a GitHub workflow reads the repository, and a job
+  that needs more, such as the one that pushes an image, names it. `cicd validate` checks
   the files that both commands write, in `--output-dir` when it is given.
 
 ### What a pipeline runs

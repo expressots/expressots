@@ -2,6 +2,7 @@ import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { image } from "../images";
 import { gitlabImageScan } from "../image-scan";
+import { npmTool } from "../npm-tools";
 import { otherImage } from "../other-image";
 import { ciAudit, ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
@@ -81,7 +82,7 @@ lint:
     - ${installCmd}
     - ${checks.lint}
   only:
-    - ${branch}
+    - '${branch}'
     - merge_requests
 
 `
@@ -103,7 +104,7 @@ test:
 			: ""
   }
   only:
-    - ${branch}
+    - '${branch}'
     - merge_requests
 
 `;
@@ -127,7 +128,7 @@ security:
       container_scanning: trivy-report.json
     expire_in: 1 week
   only:
-    - ${branch}
+    - '${branch}'
 
 `;
 
@@ -140,7 +141,7 @@ security:
   # ${INFORMATIVE}
   allow_failure: true
   only:
-    - ${branch}
+    - '${branch}'
 
 `;
 		}
@@ -179,7 +180,7 @@ ${
 }  script:
     - ${script.join("\n    - ")}
   only:
-    - ${branch}
+    - '${branch}'
 
 `;
 	}
@@ -196,7 +197,7 @@ build:
       - dist/
     expire_in: 1 week
   only:
-    - ${branch}
+    - '${branch}'
 
 # Docker Build Stage
 docker:
@@ -213,7 +214,7 @@ docker:
     - docker push $DOCKER_IMAGE:$CI_COMMIT_SHA
     - docker push $DOCKER_IMAGE:latest
   only:
-    - ${branch}
+    - '${branch}'
 
 `;
 
@@ -258,7 +259,7 @@ deploy:
     name: production
     url: https://your-app.com
   only:
-    - ${branch}
+    - '${branch}'
   when: manual
 
 `;
@@ -269,12 +270,12 @@ deploy:
   stage: deploy
   image: node:${nodeVersion}-alpine
   script:
-    - npm install -g @railway/cli
+    - npm install -g ${npmTool("@railway/cli")}
 ${otherImage("railway", "    ")}    - railway up
   environment:
     name: production
   only:
-    - ${branch}
+    - '${branch}'
   when: manual
 
 `;
@@ -288,7 +289,7 @@ deploy:
   environment:
     name: production
   only:
-    - ${branch}
+    - '${branch}'
   when: manual
 
 `;
