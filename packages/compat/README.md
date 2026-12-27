@@ -47,6 +47,7 @@ With the lines above, `@expressots/core/…` is the name to import.
 ## Behaviour to know
 
 - **Middleware.** Everything given to `this.Middleware.add()` runs, in that order, also two functions of one name, two instances of one class or two entries for one path; the second is listed as `name (2)`. The very same function or instance runs once for a path. `parse()`, `security()` and the other built-in ones are added once: a second call has no effect and a warning names the fix.
+- **XML answers.** Each character that an XML name cannot have becomes `_`, and a name that cannot begin that way gets `_` in front: `unit price` is `<unit_price>`, `2nd` is `<_2nd>`.
 
 ## Documentation
 

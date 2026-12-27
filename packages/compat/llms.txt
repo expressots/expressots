@@ -162,6 +162,9 @@ every start, in every environment, until fixed or marked as meant.
   their middleware once. A second call with other options has no effect, and a
   warning says so. Give all options in one call, or in the overrides:
   `this.Middleware.applyPreset("api", { security: { ... } })`.
+- `addContentNegotiation()` answers as XML with valid names: each character an
+  XML name cannot have becomes `_` (`unit price` is `<unit_price>`), and a name
+  that begins with a digit, `-` or `.` gets `_` in front (`2nd` is `<_2nd>`).
 
 ## Three mistakes to avoid
 
