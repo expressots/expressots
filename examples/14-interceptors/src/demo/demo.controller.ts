@@ -1,17 +1,15 @@
-import { controller, Get } from "@expressots/adapter-express";
-import { UseInterceptors } from "@expressots/core";
-import { LoggingInterceptor } from "../interceptors/logging.interceptor";
-import { TimingInterceptor } from "../interceptors/timing.interceptor";
+import { GET, controller } from "@expressots/core";
 
-@controller("/")
-@UseInterceptors(LoggingInterceptor, TimingInterceptor)
+@controller("/demo")
 export class DemoController {
-    @Get("/demo")
-    demo() {
+    @GET("/")
+    demo(): Record<string, string> {
+        // What only the handler knows, it logs itself.
+        console.info("The demo payload is on its way");
         return {
             message: "Interceptor demo",
             example: "14-interceptors",
-            docs: "https://doc.expresso-ts.com/docs/features/interceptors",
+            docs: "https://doc.expresso-ts.com/docs/v5-preview/interceptors-events",
         };
     }
 }
