@@ -3,7 +3,7 @@
 
 import { Logger } from "@expressots/core";
 import express from "express";
-import { createServer, request, type Server } from "node:http";
+import { createServer, request, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createProxy, type ServiceProxyConfig } from "./service-proxy";
 
@@ -135,15 +135,20 @@ describe("ServiceProxy requests", () => {
   let service: Server;
   let target: string;
   let received: Array<string>;
+  let requests: Array<Pick<IncomingMessage, "method" | "headers"> & { text: string }>;
   let logged: jest.SpyInstance;
   let warned: jest.SpyInstance;
 
   beforeAll(async () => {
-    service = createServer((req, res) => {
+    service = createServer(async (req, res) => {
       received.push(req.url!);
+      let text = "";
+      for await (const chunk of req) text += chunk;
+      requests.push({ method: req.method, headers: req.headers, text });
       if (req.url === "/slow") return;
       const to = new URL(req.url!, target).searchParams.get("to");
       if (to) res.setHeader("location", to);
+      if (req.url === "/status/302/loop") res.setHeader("location", req.url);
       res.statusCode = Number(/^\/status\/(\d+)/.exec(req.url!)?.[1] ?? 200);
       res.end("the service's own answer");
     });
@@ -151,6 +156,7 @@ describe("ServiceProxy requests", () => {
   });
   beforeEach(() => {
     received = [];
+    requests = [];
     logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => {});
     warned = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
   });
@@ -165,24 +171,30 @@ describe("ServiceProxy requests", () => {
     paths: Array<string>,
     config?: Partial<ServiceProxyConfig>,
     method = "GET",
+    body?: object,
   ) => {
     const proxy = createProxy({ target, ...config });
     const app = express();
+    app.use(express.json());
     app.use(proxy.handler());
     const gateway = createServer(app);
     const port = await listen(gateway);
+    const headers = body ? { "content-type": "application/json" } : {};
     const answers: Array<{ status?: number; location?: string; text: string }> = [];
     try {
       for (const path of paths) {
         answers.push(
           await new Promise((done, failed) => {
-            request({ host: "127.0.0.1", port, method, path, agent: false }, async (res) => {
-              let text = "";
-              for await (const chunk of res) text += chunk;
-              done({ status: res.statusCode, location: res.headers.location, text });
-            })
+            request(
+              { host: "127.0.0.1", port, method, path, headers, agent: false },
+              async (res) => {
+                let text = "";
+                for await (const chunk of res) text += chunk;
+                done({ status: res.statusCode, location: res.headers.location, text });
+              },
+            )
               .on("error", failed)
-              .end();
+              .end(body && JSON.stringify(body));
           }),
         );
       }
@@ -309,27 +321,70 @@ describe("ServiceProxy requests", () => {
     expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "OPEN", failures: 1 });
   });
 
-  it.each([301, 302, 303, 307, 308])("%i goes to the caller with its Location", async (status) => {
-    const other: Array<string> = [];
-    const elsewhere = createServer((req, res) => {
-      other.push(req.url!);
-      res.end();
-    });
-    const address = `http://127.0.0.1:${await listen(elsewhere)}/users`;
-    try {
-      const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
-      const paths = [`/status/${status}?to=${address}`, `/status/${status}?to=/users`];
-      const { answers, proxy } = await send(paths, config);
+  it.each([
+    [301, "GET", undefined],
+    [302, "GET", undefined],
+    [303, "GET", undefined],
+    [307, "POST", { a: 1 }],
+    [308, "POST", { a: 1 }],
+  ])("%i inside the service is followed, a POST as %s", async (status, method, body) => {
+    const place = `${target}/docs/`;
+    const { answers } = await send(
+      [`/status/${status}?to=/docs/`, `/status/${status}?to=${place}`],
+      { headers: { "x-api-key": "key" } },
+      "POST",
+      { a: 1 },
+    );
 
-      expect(answers).toMatchObject([
-        { status, location: address },
-        { status, location: "/users" },
-      ]);
-      expect(received).toHaveLength(2);
-      expect(other).toEqual([]);
-      expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
-    } finally {
-      await close(elsewhere);
+    const answer = { status: 200, location: undefined, text: "the service's own answer" };
+    expect(answers).toEqual([answer, answer]);
+    expect(received).toHaveLength(4);
+    for (const at of [1, 3]) {
+      expect(received[at]).toBe("/docs/");
+      expect(requests[at]).toMatchObject({
+        method,
+        text: body ? JSON.stringify(body) : "",
+        headers: { "x-api-key": "key" },
+      });
+      expect(requests[at].headers["content-type"]).toBe(body && "application/json");
     }
+  });
+
+  it.each([301, 302, 303, 307, 308])(
+    "%i to another origin goes to the caller with its Location",
+    async (status) => {
+      const other: Array<string> = [];
+      const elsewhere = createServer((req, res) => {
+        other.push(req.url!);
+        res.end();
+      });
+      const address = `http://127.0.0.1:${await listen(elsewhere)}/users`;
+      try {
+        const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
+        const again = encodeURIComponent(`/status/${status}?to=${address}`);
+        const paths = [`/status/${status}?to=${address}`, `/status/307?to=${again}`];
+        const { answers, proxy } = await send(paths, config);
+
+        expect(answers).toMatchObject([
+          { status, location: address },
+          { status, location: address },
+        ]);
+        expect(received).toHaveLength(3);
+        expect(other).toEqual([]);
+        expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
+      } finally {
+        await close(elsewhere);
+      }
+    },
+  );
+
+  it("502: more redirects than fetch follows, which is no failure of the service", async () => {
+    const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
+    const { answers, proxy } = await send(["/status/302/loop"], config);
+
+    expect(answers[0].status).toBe(502);
+    expect(received).toHaveLength(21);
+    expect(logged.mock.calls[0][0]).toContain("The service redirects more than 20 times.");
+    expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
   });
 });

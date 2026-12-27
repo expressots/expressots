@@ -1,3 +1,4 @@
+import { fetchFollowing, type LeaveOrigin } from "../follow-redirects.js";
 import { CircuitBreaker, CircuitBreakerConfig } from "../gateway/circuit-breaker.js";
 import { isServiceFailure } from "../gateway/service-failure.js";
 
@@ -40,34 +41,8 @@ const DEFAULT_HEADERS = { "Content-Type": "application/json", Accept: "applicati
 /** What the service answered: the value for the caller, or the error it gets. */
 type Answer<T> = { value: T } | { error: unknown };
 
-/** As many redirects as `fetch` follows. */
-const MAX_REDIRECTS = 20;
-
-/** Where the answer sends the client, or `undefined` when it is no redirect to follow. */
-function redirectTarget(response: Response, from: string): URL | undefined {
-  if (![301, 302, 303, 307, 308].includes(response.status)) return undefined;
-  const location = response.headers.get("location");
-  if (location === null) return undefined;
-  try {
-    // A header is read as Latin-1; a URL in it is UTF-8.
-    const to = new URL(Buffer.from(location, "latin1").toString("utf8"), from);
-    return /^https?:$/.test(to.protocol) && !to.username && !to.password ? to : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The request that follows a redirect, with the method and body `fetch` would use. */
-function redirectedInit(init: RequestInit, status: number, sameOrigin: boolean): RequestInit {
-  const headers = sameOrigin ? new Headers(init.headers) : new Headers(DEFAULT_HEADERS);
-  const toGet =
-    status === 303
-      ? init.method !== "GET" && init.method !== "HEAD"
-      : status < 303 && init.method === "POST";
-  if (!toGet) return { ...init, headers };
-  headers.delete("content-type");
-  return { ...init, headers, method: "GET", body: undefined };
-}
+/** A redirect to another origin is followed without the headers of the configuration and of the call. */
+const withoutHeaders: LeaveOrigin = (init) => ({ ...init, headers: DEFAULT_HEADERS });
 
 /**
  * ServiceClient - HTTP client for service-to-service communication.
@@ -315,7 +290,7 @@ export class ServiceClient {
     const timeoutId = setTimeout(() => controller.abort(), options.timeout ?? this.config.timeout);
 
     try {
-      const response = await this.fetchFollowing(url, init, controller.signal);
+      const response = await fetchFollowing(url, init, controller.signal, withoutHeaders);
 
       clearTimeout(timeoutId);
 
@@ -338,26 +313,6 @@ export class ServiceClient {
       }
 
       throw error;
-    }
-  }
-
-  /**
-   * Send the request and follow redirects. The headers of the configuration and
-   * of the call go only to the origin of `baseUrl`.
-   */
-  private async fetchFollowing(
-    url: string,
-    init: RequestInit,
-    signal: AbortSignal,
-  ): Promise<Response> {
-    for (let redirects = 0; ; redirects++) {
-      const response = await fetch(url, { ...init, redirect: "manual", signal });
-      const target = redirectTarget(response, url);
-      if (!target || redirects === MAX_REDIRECTS) return response;
-
-      await response.body?.cancel();
-      init = redirectedInit(init, response.status, target.origin === new URL(url).origin);
-      url = target.href;
     }
   }
 

@@ -2,6 +2,7 @@ import { Logger } from "@expressots/core";
 import { Request, Response, NextFunction } from "express";
 import { settleContentType } from "../../express-utils/content-type.js";
 import { CircuitBreaker, CircuitBreakerConfig } from "./circuit-breaker.js";
+import { fetchFollowing } from "../follow-redirects.js";
 import { isServiceFailure } from "./service-failure.js";
 
 /**
@@ -86,7 +87,8 @@ function isPlainPath(path: string): boolean {
  *
  * No connection and no answer in time are retried and count for the circuit
  * breaker. Whatever the service answers, a 5xx too, goes to the caller. A
- * redirect goes to the caller with its `Location`; the proxy does not follow it.
+ * redirect inside the service is followed; one that leads to another origin goes
+ * to the caller with its `Location`.
  * A request that cannot be sent, such as one with the method TRACE, is answered
  * with 502 and neither retried nor counted.
  *
@@ -298,12 +300,8 @@ export class ServiceProxy {
     const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
 
     try {
-      const response = await fetch(url, {
-        ...init,
-        // A redirect is the caller's to follow.
-        redirect: "manual",
-        signal: controller.signal,
-      });
+      // A redirect to another origin is the caller's to follow.
+      const response = await fetchFollowing(url, init, controller.signal, () => undefined);
       clearTimeout(timeoutId);
       // Cast to ProxyResponse to avoid conflict with Express Response type
       return response as unknown as ProxyResponse;

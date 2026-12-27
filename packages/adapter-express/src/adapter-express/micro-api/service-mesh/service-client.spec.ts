@@ -237,13 +237,27 @@ describe("ServiceClient", () => {
     });
 
     it.each([
-      ["without a Location", "/status/302", 1],
-      ["to no http address", "/status/302?to=ftp://127.0.0.1/", 1],
-      ["without an end", "/status/302/loop", 21],
-    ])("a redirect %s is the answer the caller gets", async (_name, path, requests) => {
+      ["without a Location", "/status/302"],
+      ["to no http address", "/status/302?to=ftp://127.0.0.1/"],
+    ])("a redirect %s is the answer the caller gets", async (_name, path) => {
       const users = client();
 
       await expect(users.get(path)).rejects.toThrow("HTTP 302: Found.");
+      expect(service.received).toHaveLength(1);
+      expect(users.getStats().circuitBreaker).toMatchObject({ state: "CLOSED", failures: 0 });
+    });
+
+    it.each([
+      ["more than 20 times", () => "/status/302/loop", 21],
+      [
+        "to an address with a user name or password",
+        () => `/status/302?to=${service.baseUrl.replace("//", "//user:password@")}/users`,
+        1,
+      ],
+    ])("a service that redirects %s", async (what, path, requests) => {
+      const users = client();
+
+      await expect(users.get(path())).rejects.toThrow(`The service redirects ${what}.`);
       expect(service.received).toHaveLength(requests);
       expect(users.getStats().circuitBreaker).toMatchObject({ state: "CLOSED", failures: 0 });
     });
