@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { withAgentPort } from '../../src/page';
+// The first load reads zustand and React from the disk, which took a slow
+// Windows machine longer than a test may take. Here it is in no test's time,
+// and each page below runs only the settings' own module again.
+import '../stores/settings-store';
 import { agentUrlFor, servedAgentPort } from './agent-url';
 
 /** A page whose tag for the port has this content. */

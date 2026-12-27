@@ -122,6 +122,21 @@ another application. Test files and controllers still on v4 are left out. Routes
 that change data and have no guard, in an application with `authenticate`, are
 under `warnings` too, without a code.
 
+`check` also names the wiring mistakes that `createApp()` lets pass, each with its
+class or token, the file, the reason and the fix. It fails for:
+
+- a listed class with routes and no `@controller()`, and a provider without
+  `useClass`, `useValue` or `useFactory`, or with one misspelt (`EXP1016`);
+- a constructor that asks for something: v5 gives it `undefined`, and
+  dependencies come from `inject()` (`EXP1002`);
+- a route's `status` that is not from 200 to 599 (`EXP4006`);
+- `@expressots/compat` installed in the place of `@expressots/core`, as an install
+  can leave it after an upgrade (`EXP4022`).
+
+It passes with a warning (`EXP1016`) for a controller without a route, a factory
+that gives a promise, and a key no provider has. An error thrown in a constructor
+or a factory is reported with the class or the token it belongs to.
+
 ### Checking a project on v4 and v5
 
 After `expressots upgrade --write` has moved some modules, v4's application answers
