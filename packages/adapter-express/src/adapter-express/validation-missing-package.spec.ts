@@ -20,13 +20,14 @@ import {
 const usersRoutes = {
   named: `@Post("/users") create(@validatedBody(CreateUserDto) dto: CreateUserDto) {`,
   typed: `@Post("/users") create(@body() dto: CreateUserDto) {`,
+  beside: `@Post("/users") create(@validatedQuery(NoteDto) note: NoteDto, @body() dto: CreateUserDto) {`,
   middleware: `@Post("/users", ValidateDTO(CreateUserDto)) create(@body() dto: CreateUserDto) {`,
   none: `@Post("/users") create(@body() dto: { nickname: string }) {`,
 };
 type Variant = keyof typeof usersRoutes;
 
 const application = (variant: Variant) => `
-import { AppExpress, body, controller, Post, validatedBody } from "@expressots/adapter-express";
+import { AppExpress, body, controller, Post, validatedBody, validatedQuery } from "@expressots/adapter-express";
 import { bootstrap, CreateModule, ValidateDTO } from "@expressots/core";
 import { IsString, MinLength } from "class-validator";
 
@@ -157,6 +158,10 @@ describe.each(["development", "production"])(
       ],
       [
         "typed",
+        "CreateUserDto declares validation rules, but class-transformer could not be loaded",
+      ],
+      [
+        "beside",
         "CreateUserDto declares validation rules, but class-transformer could not be loaded",
       ],
       ["middleware", "ValidateDTO(CreateUserDto) needs class-transformer"],

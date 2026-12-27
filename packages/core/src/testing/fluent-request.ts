@@ -12,7 +12,8 @@
  *   .get("/users/123")
  *   .expectStatus(200)
  *   .expectBody<User>({ id: 123, name: "John" })
- *   .expectTime({ lessThan: 100 });
+ *   .expectTime({ lessThan: 100 })
+ *   .execute();
  * ```
  */
 
@@ -38,15 +39,30 @@ interface RequestConfig {
   expectedTime?: TimeAssertion;
 }
 
+/** The requests of a test application that have expectations and were not sent. */
+export type Unsent = Set<FluentRequestImpl>;
+
 /**
  * Internal fluent request implementation.
  */
 class FluentRequestImpl implements FluentRequest {
   private config: RequestConfig;
   private baseUrl: string;
+  private unsent?: Unsent;
+  /** Where the test made the request. Its `stack` is formatted when read. */
+  private made?: Error;
 
-  constructor(baseUrl: string, method: HttpMethod, path: string) {
+  constructor(
+    baseUrl: string,
+    method: HttpMethod,
+    path: string,
+    unsent?: Unsent,
+  ) {
     this.baseUrl = baseUrl;
+    if (unsent) {
+      this.unsent = unsent;
+      this.made = new Error();
+    }
     this.config = {
       method,
       path,
@@ -55,6 +71,23 @@ class FluentRequestImpl implements FluentRequest {
       timeout: 30000,
       assertions: [],
     };
+  }
+
+  /** `GET /users (/app/test/users.spec.ts:12:6)`, the place where the runtime tells it. */
+  describe(): string {
+    const { method, path } = this.config;
+    // The line after "Error", this constructor and the builder's method.
+    const place = this.made?.stack
+      ?.split("\n")[3]
+      ?.replace(/^\s*at (?:.*? \()?|\)$/g, "");
+    return `${method} ${path}${place ? ` (${place})` : ""}`;
+  }
+
+  /** Every expectation comes through here: until it is sent, it checks nothing. */
+  private check(assertion: RequestConfig["assertions"][number]): this {
+    this.config.assertions.push(assertion);
+    this.unsent?.add(this);
+    return this;
   }
 
   /**
@@ -143,7 +176,7 @@ class FluentRequestImpl implements FluentRequest {
    */
   expectStatus(status: number): FluentRequest {
     this.config.expectedStatus = status;
-    this.config.assertions.push((response) => {
+    this.check((response) => {
       if (response.status !== status) {
         throw new Error(
           `Expected status ${status}, but got ${response.status}\n` +
@@ -160,7 +193,7 @@ class FluentRequestImpl implements FluentRequest {
   expectBody<T>(
     expected: T | Partial<T> | ((body: T) => boolean),
   ): FluentRequest {
-    this.config.assertions.push((response) => {
+    this.check((response) => {
       const body = response.body as T;
 
       if (typeof expected === "function") {
@@ -197,7 +230,7 @@ class FluentRequestImpl implements FluentRequest {
    * Assert response body with JSON path.
    */
   expectBodyPath(path: string, expected: unknown): FluentRequest {
-    this.config.assertions.push((response) => {
+    this.check((response) => {
       const value = getValueByPath(response.body, path);
       if (!deepEqual(value, expected)) {
         throw new Error(
@@ -213,7 +246,7 @@ class FluentRequestImpl implements FluentRequest {
    * Assert response headers.
    */
   expectHeaders(headers: Record<string, string | RegExp>): FluentRequest {
-    this.config.assertions.push((response) => {
+    this.check((response) => {
       for (const [key, expected] of Object.entries(headers)) {
         const actual = response.headers[key.toLowerCase()];
         if (expected instanceof RegExp) {
@@ -244,7 +277,7 @@ class FluentRequestImpl implements FluentRequest {
    */
   expectTime(options: TimeAssertion): FluentRequest {
     this.config.expectedTime = options;
-    this.config.assertions.push((response) => {
+    this.check((response) => {
       const time = response.time;
 
       if (options.lessThan !== undefined && time >= options.lessThan) {
@@ -275,7 +308,7 @@ class FluentRequestImpl implements FluentRequest {
    * Assert content type.
    */
   expectContentType(type: string | RegExp): FluentRequest {
-    this.config.assertions.push((response) => {
+    this.check((response) => {
       const contentType = response.contentType;
       if (type instanceof RegExp) {
         if (!type.test(contentType)) {
@@ -296,9 +329,7 @@ class FluentRequestImpl implements FluentRequest {
    * Custom assertion.
    */
   expect<T>(assertion: (response: FluentResponse<T>) => void): FluentRequest {
-    this.config.assertions.push(
-      assertion as (response: FluentResponse<unknown>) => void,
-    );
+    this.check(assertion as (response: FluentResponse<unknown>) => void);
     return this;
   }
 
@@ -312,6 +343,7 @@ class FluentRequestImpl implements FluentRequest {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async execute<T = any>(): Promise<FluentResponse<T>> {
+    this.unsent?.delete(this);
     const startTime = Date.now();
 
     // Build URL with query parameters
@@ -415,39 +447,44 @@ class FluentRequestImpl implements FluentRequest {
 
 /**
  * Create a fluent request builder for a base URL.
+ *
+ * @param unsent - Keeps the requests with expectations until they are sent.
  */
-export function createFluentRequest(baseUrl: string): FluentRequestBuilder {
+export function createFluentRequest(
+  baseUrl: string,
+  unsent?: Unsent,
+): FluentRequestBuilder {
   return {
     get(path: string): FluentRequest {
-      return new FluentRequestImpl(baseUrl, "GET", path);
+      return new FluentRequestImpl(baseUrl, "GET", path, unsent);
     },
 
     post(path: string): FluentRequest {
-      return new FluentRequestImpl(baseUrl, "POST", path);
+      return new FluentRequestImpl(baseUrl, "POST", path, unsent);
     },
 
     put(path: string): FluentRequest {
-      return new FluentRequestImpl(baseUrl, "PUT", path);
+      return new FluentRequestImpl(baseUrl, "PUT", path, unsent);
     },
 
     patch(path: string): FluentRequest {
-      return new FluentRequestImpl(baseUrl, "PATCH", path);
+      return new FluentRequestImpl(baseUrl, "PATCH", path, unsent);
     },
 
     delete(path: string): FluentRequest {
-      return new FluentRequestImpl(baseUrl, "DELETE", path);
+      return new FluentRequestImpl(baseUrl, "DELETE", path, unsent);
     },
 
     head(path: string): FluentRequest {
-      return new FluentRequestImpl(baseUrl, "HEAD", path);
+      return new FluentRequestImpl(baseUrl, "HEAD", path, unsent);
     },
 
     options(path: string): FluentRequest {
-      return new FluentRequestImpl(baseUrl, "OPTIONS", path);
+      return new FluentRequestImpl(baseUrl, "OPTIONS", path, unsent);
     },
 
     request(method: HttpMethod, path: string): FluentRequest {
-      return new FluentRequestImpl(baseUrl, method, path);
+      return new FluentRequestImpl(baseUrl, method, path, unsent);
     },
   };
 }

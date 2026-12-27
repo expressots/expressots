@@ -8,11 +8,7 @@ import * as METADATA_KEY from "../constants/metadata_keys.js";
 import { interfaces } from "../interfaces/interfaces.js";
 import { Metadata } from "../planning/metadata.js";
 import { isPromise, isPromiseOrContainsPromise } from "../utils/async.js";
-import { logLateErrors } from "../utils/late_error.js";
-
-/** For the log: the caller got the error of another dependency before. */
-export const LATE_CREATION =
-  "A dependency failed after another one had failed already";
+import { LATE_CREATION, logLateErrors } from "../utils/late_error.js";
 
 interface InstanceCreationInstruction {
   constructorInjections: Array<unknown>;
@@ -105,16 +101,26 @@ function createInstanceWithInjections<T>(
 async function createInstanceWithInjectionsAsync<T>(
   args: CreateInstanceWithInjectionArg<T>,
 ): Promise<T> {
-  // Together: a property that fails while the constructor's arguments are
-  // awaited would be a rejection that nothing handles yet.
-  const [constructorInjections, propertyInjections] = await Promise.all([
-    possiblyWaitInjections(args.constructorInjections),
-    possiblyWaitInjections(args.propertyInjections),
-  ]);
+  let injections: [Array<unknown>, Array<unknown>];
+  try {
+    // Together: a property that fails while the constructor's arguments are
+    // awaited would be a rejection that nothing handles yet.
+    injections = await Promise.all([
+      possiblyWaitInjections(args.constructorInjections),
+      possiblyWaitInjections(args.propertyInjections),
+    ]);
+  } catch (first) {
+    logLateErrors(
+      [...args.constructorInjections, ...args.propertyInjections],
+      LATE_CREATION,
+      first,
+    );
+    throw first;
+  }
   return createInstanceWithInjections<T>({
     ...args,
-    constructorInjections,
-    propertyInjections,
+    constructorInjections: injections[0],
+    propertyInjections: injections[1],
   });
 }
 

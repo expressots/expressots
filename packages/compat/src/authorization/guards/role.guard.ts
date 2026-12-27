@@ -6,7 +6,8 @@ import { refuse } from "../refuse.js";
 
 /**
  * Guard that requires specific roles
- * Checks if principal has any of the required roles
+ * Checks if principal has any of the required roles. A caller without one gets
+ * 403, and 401 when it is not authenticated. The log names the roles.
  *
  * @example
  * ```typescript

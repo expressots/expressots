@@ -79,7 +79,9 @@ it.each<[string, Record<string, string>, string, Array<string>]>([
 		).toEqual(named);
 		expect(read("src/main.ts")).toMatch(/^import "\.\/env";.*\n\nimport /);
 		expect(read("src/main.ts").match(/\.\/env"/g)).toHaveLength(1);
-		expect(read("src/env.ts")).toContain("loadEnvSync();");
+		// v5 has no loadEnvSync(): Node reads the same files.
+		expect(read("src/env.ts")).toContain("parseEnv(");
+		expect(read("src/env.ts")).not.toContain("@expressots/core");
 		expect(fs.existsSync(path.join(root, "src/load-env.ts"))).toBe(false);
 		expect(await ask()).toEqual({
 			onLoad: "from-dotenv",

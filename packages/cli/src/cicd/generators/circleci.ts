@@ -2,6 +2,7 @@ import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { circleCiNodeImage, image } from "../images";
 import { circleCiImageScan } from "../image-scan";
+import { npmTool } from "../npm-tools";
 import { otherImage } from "../other-image";
 import { ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
@@ -108,7 +109,7 @@ ${testSteps.circleci(checks.tests)}`;
           name: Upload coverage
           command: |
             if [ -n "$CODECOV_TOKEN" ]; then
-              npx codecov || echo "The upload failed. It does not stop the pipeline."
+              npx ${npmTool("codecov")} || echo "The upload failed. It does not stop the pipeline."
             fi
 
 `;
@@ -202,7 +203,7 @@ ${testSteps.circleci(checks.tests)}`;
 	const filters = `          filters:
             branches:
               only:
-                - ${branch}
+                - '${branch}'
                 - /^feature/.*/
 `;
 	// The first jobs have the filter; one that waits for them needs none.
@@ -250,7 +251,7 @@ ${afterLint}`;
             - build
           filters:
             branches:
-              only: ${branch}
+              only: '${branch}'
 `;
 
 	if (includeSecurity) {
@@ -259,7 +260,7 @@ ${afterLint}`;
             - docker-build
           filters:
             branches:
-              only: ${branch}
+              only: '${branch}'
 `;
 	}
 
@@ -269,7 +270,7 @@ ${afterLint}`;
             - ${includeSecurity ? "scan-image" : "docker-build"}
           filters:
             branches:
-              only: ${branch}
+              only: '${branch}'
 `;
 	}
 
@@ -307,7 +308,7 @@ function generateCircleCIDeployJob(target: string): string {
       - checkout
       - run:
           name: Install Railway CLI
-          command: sudo npm install -g @railway/cli
+          command: sudo npm install -g ${npmTool("@railway/cli")}
 ${otherImage("railway", "      ")}      - run:
           name: Deploy to Railway
           command: railway up

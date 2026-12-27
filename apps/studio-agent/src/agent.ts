@@ -1389,7 +1389,13 @@ export class StudioAgent {
       nodeVersion: process.version,
       platform: process.platform,
       arch: process.arch,
-      env: process.env.NODE_ENV || "development",
+      // v5 and micro, which hand over their routes, take an unset NODE_ENV
+      // for production. v4 takes it for development.
+      env:
+        process.env.NODE_ENV ||
+        (this.config.appDescription || this.config.appRoutes
+          ? "production"
+          : "development"),
       agentPort: this.config.port,
       appPort,
       appUrl,

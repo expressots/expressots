@@ -13,7 +13,7 @@ describe("ResourceOwnerGuard.canActivate() canActivate method", () => {
   beforeEach(() => {
     mockPrincipal = {
       details: { id: "user123" },
-      isAuthenticated: jest.fn(),
+      isAuthenticated: jest.fn().mockResolvedValue(true),
       isInRole: jest.fn(),
       isResourceOwner: jest.fn(),
     } as unknown as Principal;
@@ -66,6 +66,26 @@ describe("ResourceOwnerGuard.canActivate() canActivate method", () => {
       expect(result.error).toBeInstanceOf(AppError);
       expect(result.error?.statusCode).toBe(StatusCode.Forbidden);
       expect(result.error?.message).toBe("Access denied");
+    });
+
+    it("should ask a caller that is not authenticated to authenticate", async () => {
+      guard = new ResourceOwnerGuard("id");
+      (mockPrincipal.isResourceOwner as jest.Mock).mockResolvedValue(false);
+      (mockPrincipal.isAuthenticated as jest.Mock).mockResolvedValue(false);
+
+      const result = await guard.canActivate(mockContext);
+
+      expect(result.allowed).toBe(false);
+      expect(result.error?.statusCode).toBe(StatusCode.Unauthorized);
+      expect(result.error?.message).toBe("Authentication required");
+    });
+
+    it("should allow a caller that is not authenticated and passes the check", async () => {
+      guard = new ResourceOwnerGuard("id");
+      (mockPrincipal.isResourceOwner as jest.Mock).mockResolvedValue(true);
+      (mockPrincipal.isAuthenticated as jest.Mock).mockResolvedValue(false);
+
+      expect((await guard.canActivate(mockContext)).allowed).toBe(true);
     });
 
     it("should use custom param name", async () => {

@@ -22,6 +22,7 @@ import {
 	whyAuth,
 	withoutNames,
 	ANY_CASE,
+	BEHIND_PROXY,
 	REFUSE_FIRST,
 } from "./express";
 import { join } from "./paths";
@@ -102,6 +103,8 @@ interface Loss {
 	v5?: string;
 	/** What the finding adds. */
 	note?: string;
+	/** v4's code names no origin: v5 answers no other website until one is named. */
+	isUnnamed?: boolean;
 	/** What it is in `V5_BY_HAND`, if v5 has it. */
 	byHand?: string;
 	/** It looks like authentication: without it, routes are open. */
@@ -114,6 +117,49 @@ interface Loss {
 	path?: string;
 	/** A function, added by hand: only its code says what it does. */
 	isAdded?: boolean;
+	/** What v4 applies it with: without these it goes on, and applies nothing. */
+	packages?: ReadonlyArray<string>;
+	/** How v5 has it, for a project that never had it: the fix of its finding. */
+	instead?: string;
+}
+
+/** What v4's `session()` loads for each `type`. */
+const SESSION_PACKAGES: Readonly<Record<string, ReadonlyArray<string>>> = {
+	cookie: ["cookie-session"],
+	store: ["express-session"],
+};
+
+function sessionLoss(value: unknown): Loss {
+	const type = isObject(value) ? value.type : undefined;
+	return {
+		name: "session",
+		shown: "session",
+		isAuth: looksLikeAuth("session"),
+		packages:
+			(typeof type === "string" ? SESSION_PACKAGES[type] : undefined) ??
+			Object.values(SESSION_PACKAGES).flat(),
+		instead:
+			"v5 has no sessions of its own. To have them, write (request, ctx, next) middleware for createApp(..., { middleware }).",
+	};
+}
+
+/** `rateLimit()` of v5 with the numbers v4's options have, or their names. */
+function rateLimitCall(value: unknown): string {
+	const options: Record<string, unknown> =
+		value === true
+			? { windowMs: 60000, max: 100 }
+			: isObject(value)
+				? value
+				: {};
+	// `limit` is what express-rate-limit 7 calls `max`.
+	const max = options.max ?? options.limit;
+	const written = [
+		["windowMs", options.windowMs],
+		["max", max],
+	].map(([name, one]) =>
+		typeof one === "number" ? `${name}: ${one}` : name,
+	);
+	return `rateLimit({ ${written.join(", ")} })`;
 }
 
 const REQUEST_LOG: Loss = {
@@ -728,7 +774,7 @@ export class AppRules {
 						"event-options",
 						node,
 						`setupEventSystemForExpress() sets ${keys.join(", ")}. v5's events have no such options.`,
-						"Take the options away: setupEventSystemForExpress(this.container.Container).",
+						`Take the options away: setupEventSystemForExpress(this.container.Container).${/record/i.test(keys.join()) ? " v5 has no EventRecorder either: a test that takes it from the container checks what the handlers did instead." : ""}`,
 					);
 				return true;
 			}
@@ -837,13 +883,9 @@ export class AppRules {
 							this.property(second, "security"),
 						)
 					: [];
-				for (const key of ["session", "static"])
-					if (config[key])
-						losses.push({
-							name: key,
-							shown: key,
-							isAuth: looksLikeAuth(key),
-						});
+				if (config.session) losses.push(sessionLoss(config.session));
+				if (config.static)
+					losses.push({ name: "static", shown: "static" });
 				this.lose(
 					node,
 					`${hook}() applies the preset "${value}"`,
@@ -899,7 +941,9 @@ export class AppRules {
 		const name = LOST_MIDDLEWARE[method];
 		if (!name) return false;
 		this.lose(node, `${hook}() calls ${method}()`, [
-			{ name, shown: name, isAuth: looksLikeAuth(name) },
+			method === "session"
+				? sessionLoss(value)
+				: { name, shown: name, isAuth: looksLikeAuth(name) },
 		]);
 		return true;
 	}
@@ -968,7 +1012,13 @@ export class AppRules {
 		}
 		const losses: Array<Loss> = [];
 		if (config.headers === "lusca")
-			losses.push({ name: "lusca", shown: "lusca" });
+			// v4 applies helmet for it.
+			losses.push({
+				name: "lusca",
+				shown: "lusca",
+				packages: ["helmet"],
+				instead: `To have security headers in v5, add ${named(["helmet"])} to createApp(..., { middleware }).`,
+			});
 		else if (config.headers !== false) {
 			const options = this.property(written, "headers");
 			losses.push({
@@ -1001,6 +1051,8 @@ export class AppRules {
 				name: "rate-limit",
 				shown: `rate limit${limit}`,
 				byHand: "rate-limit",
+				packages: ["express-rate-limit"],
+				instead: `To have a limit in v5, once upgraded, add ${rateLimitCall(config.rateLimit)} of @expressots/micro/node to createApp(..., { middleware }) (${BEHIND_PROXY}).`,
 			});
 		}
 		if (config.csrf) losses.push({ name: "csrf", shown: "CSRF" });
@@ -1030,7 +1082,7 @@ export class AppRules {
 			? value
 			: value === UNKNOWN
 				? { unknown: value }
-				: { origin: true };
+				: {};
 		const unknown = Object.keys(options).filter(
 			(key) => !CORS_OPTIONS.includes(key),
 		);
@@ -1044,8 +1096,18 @@ export class AppRules {
 					: `CORS is given ${unknown.join(", ")}, which cors() of v5 does not have.`,
 				`Write the options out, from these: ${CORS_OPTIONS.join(", ")}.`,
 			);
-		const { origin = true } = options;
+		const { origin } = options;
 		if (origin === false) return undefined;
+		// v4 4.6 let every website read the answers here. Nobody asked for that.
+		if (origin === undefined && unknown.length === 0)
+			return {
+				name: "cors",
+				shown: "CORS",
+				byHand: "cors",
+				isUnnamed: true,
+				v5: "",
+				note: 'v4\'s code names no origin for CORS, so upgrade writes no cors(): no page of another site can read the answers. If one calls this application, name it: middleware: [cors({ origin: "https://app.example.com" })] in createApp(), with cors() of @expressots/micro/middleware. Add credentials: true if it sends cookies.',
+			};
 		const isAny = origin === true || origin === "*";
 		const entries = [`origin: ${isAny ? '"*"' : ""}`];
 		for (const key of CORS_OPTIONS) {
@@ -1102,9 +1164,10 @@ export class AppRules {
 	private lose(
 		node: TS.CallExpression,
 		what: string,
-		losses: ReadonlyArray<Loss>,
+		all: ReadonlyArray<Loss>,
 	): void {
-		for (const { name } of losses) this.names.add(slug(name));
+		for (const { name } of all) this.names.add(slug(name));
+		const losses = all.filter((loss) => !this.neverRan(node, what, loss));
 		const accepted = losses.filter(({ name }) =>
 			this.without.has(slug(name)),
 		);
@@ -1137,8 +1200,11 @@ export class AppRules {
 				),
 		);
 		const left = losses.filter((loss) => !accepted.includes(loss));
-		const replaced = left.filter(({ v5 }) => v5);
-		const open = left.filter(({ v5, isAuth }) => !v5 && isAuth);
+		// v5 refuses other websites by itself, where v4 named none.
+		const isDone = ({ v5, isUnnamed }: Loss): boolean =>
+			isUnnamed === true || Boolean(v5);
+		const replaced = left.filter(isDone);
+		const open = left.filter((loss) => !isDone(loss) && loss.isAuth);
 		if (open.length > 0)
 			this.report(
 				"blocked",
@@ -1148,7 +1214,7 @@ export class AppRules {
 				`${left.some(({ unread }) => unread) ? "If it refuses nobody, as one that only sets a header, take this call away in v4 and run upgrade again. Else, before they move" : "Before they move"}, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.${open.some(({ isGate }) => isGate) ? ` What it refuses besides callers nobody knows, refuse before you deploy ${REFUSE_FIRST}. ${ANY_CASE}` : ""}`,
 			);
 		const missing = left.filter(
-			({ v5, isAuth, name }) => !v5 && !isAuth && !ERRORS.has(name),
+			(loss) => !isDone(loss) && !loss.isAuth && !ERRORS.has(loss.name),
 		);
 		for (const { name, shown } of left) {
 			const fix = ERRORS.get(name);
@@ -1165,12 +1231,15 @@ export class AppRules {
 			const adding = byHand(missing);
 			const rest = missing.filter((one) => !one.byHand);
 			const it = missing.length > 1 ? "them" : "it";
+			const uninstalled = missing.flatMap(({ packages = [] }) =>
+				packages.some((one) => this.p.hasPackage(one)) ? [] : packages,
+			);
 			const again = `upgrade again with --without ${withoutNames(missing)}.`;
 			this.report(
 				"blocked",
 				"express-middleware",
 				node,
-				`${what}: ${list(missing)}. ${adding ? `upgrade does not replace ${it}` : "v5 has none"}, so upgraded routes would answer without ${it}.`,
+				`${what}: ${list(missing)}. ${adding ? `upgrade does not replace ${it}` : "v5 has none"}, so upgraded routes would answer without ${it}.${uninstalled.length > 0 ? ` package.json names ${uninstalled.join(" and ")}, which is not installed here: upgrade cannot know whether v4 applies it where the application runs.` : ""}`,
 				[
 					rest.length > 0
 						? `${adding ? `For ${list(rest)}: do` : "Do"} it in your proxy, or write (request, ctx, next) middleware for createApp(..., { middleware }). Then run ${again}`
@@ -1187,12 +1256,22 @@ export class AppRules {
 			({ name }) => name === "cors" && !this.p.hasPackage("cors"),
 		);
 		const used = replaced.filter(
-			({ name }) => !(isClosed && name === "cors"),
+			({ name, isUnnamed }) =>
+				!isUnnamed && !(isClosed && name === "cors"),
 		);
 		const notes = used.flatMap(({ name, note }) => [DIFFERS[name], note]);
-		if (isClosed)
+		const unnamed = replaced.find(({ isUnnamed }) => isUnnamed);
+		if (unnamed) notes.push(unnamed.note);
+		else if (isClosed)
 			notes.push(
 				"The cors package is not installed, so v4 sends no CORS header, and cors() is left out. To let pages of other origins read the answers, add cors({ origin }).",
+			);
+		if (
+			used.some(({ name }) => name === "helmet") &&
+			!this.p.hasPackage("helmet")
+		)
+			notes.push(
+				"helmet is not installed here, and without it v4 sends none of its headers: they are new then.",
 			);
 		for (const { name, v5 } of used) this.reading.middleware.set(name, v5!);
 		if (replaced.length > 0)
@@ -1210,6 +1289,29 @@ export class AppRules {
 					.join(" "),
 				"Compare the response headers before and after, above all if you pass options.",
 			);
+	}
+
+	/**
+	 * Whether v4 applies nothing here, for want of a package: no upgrade loses
+	 * that, so it is told and does not block. A package that package.json names
+	 * may be there where the application runs, so that one blocks.
+	 */
+	private neverRan(
+		node: TS.CallExpression,
+		what: string,
+		{ shown, packages, instead }: Loss,
+	): boolean {
+		if (!packages || packages.some((name) => this.p.mayHavePackage(name)))
+			return false;
+		const one = packages.length === 1;
+		this.report(
+			"changed",
+			"express-middleware",
+			node,
+			`${what}: ${shown}. v4 goes without it here, because ${packages.join(" and ")} ${one ? "is" : "are"} missing: neither installed nor named in package.json. So nothing is lost, and v5 goes without it too.`,
+			instead!,
+		);
+		return true;
 	}
 
 	private errorHandler(value: unknown, node: TS.CallExpression): void {
