@@ -129,23 +129,29 @@ function run(source: string, env: Record<string, string> = {}): Promise<Run> {
   const file = `main-${files++}.cjs`;
   fs.writeFileSync(path.join(dir, file), compileApplication(source, ts.ModuleKind.CommonJS));
   const taken = String((holder.address() as AddressInfo).port);
-  return new Promise((resolve) => {
-    execFile(
+  return new Promise((resolve, reject) => {
+    const child = execFile(
       process.execPath,
       [file],
       {
         cwd: dir,
         timeout: 30_000,
+        killSignal: "SIGKILL",
         // Neither development, which takes over a port, nor a test run.
         env: applicationEnvironment({ NODE_ENV: "staging", NO_COLOR: "1", TAKEN: taken, ...env }),
       },
-      (error, stdout, stderr) =>
+      (error, stdout, stderr) => {
+        if (child.killed) {
+          reject(new Error(`Still running after 30 s, and killed: ${file}\n${stdout}${stderr}`));
+          return;
+        }
         resolve({
           stdout,
           stderr,
           all: stdout + stderr,
           status: error ? (error.code as unknown as number) : 0,
-        }),
+        });
+      },
     );
   });
 }

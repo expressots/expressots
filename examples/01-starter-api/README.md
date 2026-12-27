@@ -1,12 +1,10 @@
 # 01-starter-api
 
-Minimal ExpressoTS v4 REST API: modules, middleware preset, health check, and integration tests.
+The smallest useful ExpressoTS v5 application: one controller, a health check, a server and tests.
 
-## Documentation
+## Run
 
-- [First steps](https://doc.expresso-ts.com/docs/core/first-steps)
-
-## Quick start
+Node.js 22.9.0 or newer.
 
 ```bash
 npm install
@@ -14,7 +12,21 @@ cp .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:3000/api/` and `http://localhost:3000/api/health`.
+## Try it
+
+```bash
+curl -i http://localhost:3000/api/        # 200, a welcome
+curl -i http://localhost:3000/api/health  # 200, {"status":"ok","uptime":…}
+```
+
+## Files
+
+| File                    | What it does                                               |
+| ----------------------- | ---------------------------------------------------------- |
+| `src/app.controller.ts` | The two routes. `public: true` opens a route to everyone   |
+| `src/app.ts`            | `createApp()`: the modules, the prefix, the secure headers |
+| `src/main.ts`           | Starts the server                                          |
+| `test/app.spec.ts`      | Sends requests to the application, without a server        |
 
 ## Tests
 
@@ -22,9 +34,8 @@ Open `http://localhost:3000/api/` and `http://localhost:3000/api/health`.
 npm test
 ```
 
-## Related examples
+## Next
 
-| Example | Topic |
-| --- | --- |
-| [02-jwt-authentication](../02-jwt-authentication/) | JWT auth |
-| [11-testing](../11-testing/) | Testing patterns |
+- Documentation: [overview of v5](https://doc.expresso-ts.com/docs/v5-preview/overview), [routes](https://doc.expresso-ts.com/docs/v5-preview/routes), [testing](https://doc.expresso-ts.com/docs/v5-preview/testing)
+- [02-jwt-authentication](../02-jwt-authentication/): who is calling
+- [03-authorization-rbac](../03-authorization-rbac/): what a caller may do

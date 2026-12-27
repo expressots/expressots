@@ -8,7 +8,7 @@
  * The framework's own side is tested in @expressots/adapter-express.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import {
 	mkdirSync,
 	mkdtempSync,

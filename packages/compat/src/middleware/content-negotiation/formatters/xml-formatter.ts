@@ -47,7 +47,14 @@ export class XmlFormatter implements IContentFormatter {
     );
   }
 
-  format<T>(data: T): string {
+  /**
+   * @param data - The data to format.
+   * @param options - Options of this one answer, before those of the constructor.
+   */
+  format<T>(data: T, options?: XmlFormatOptions): string {
+    if (options) {
+      return new XmlFormatter({ ...this.options, ...options }).format(data);
+    }
     const xml = this.serialize(data, this.options.rootElement || "root");
     if (this.options.xmlDeclaration) {
       return '<?xml version="1.0" encoding="UTF-8"?>\n' + xml;
@@ -70,7 +77,7 @@ export class XmlFormatter implements IContentFormatter {
   /**
    * Serializes data to XML string.
    */
-  private serialize(data: unknown, name: string): string {
+  private serialize(data: unknown, name: string, depth = 0): string {
     const rootElement = xmlName(name);
     if (data === null || data === undefined) {
       return `<${rootElement}></${rootElement}>`;
@@ -78,9 +85,9 @@ export class XmlFormatter implements IContentFormatter {
 
     if (Array.isArray(data)) {
       const items = data.map((item) =>
-        this.serialize(item, this.options.itemElement || "item"),
+        this.serialize(item, this.options.itemElement || "item", depth + 1),
       );
-      return `<${rootElement}>${this.formatXml(items.join(""))}</${rootElement}>`;
+      return `<${rootElement}>${this.joinChildren(items, depth)}</${rootElement}>`;
     }
 
     if (typeof data === "object") {
@@ -92,17 +99,12 @@ export class XmlFormatter implements IContentFormatter {
         if (this.options.attributes?.includes(key)) {
           attributes.push(`${xmlName(key)}="${this.escapeXml(String(value))}"`);
         } else {
-          children.push(this.serialize(value, key));
+          children.push(this.serialize(value, key, depth + 1));
         }
       }
 
       const attrs = attributes.length > 0 ? " " + attributes.join(" ") : "";
-      const content = children.join("");
-
-      if (content) {
-        return `<${rootElement}${attrs}>${this.formatXml(content)}</${rootElement}>`;
-      }
-      return `<${rootElement}${attrs}></${rootElement}>`;
+      return `<${rootElement}${attrs}>${this.joinChildren(children, depth)}</${rootElement}>`;
     }
 
     // Primitive value
@@ -110,44 +112,15 @@ export class XmlFormatter implements IContentFormatter {
   }
 
   /**
-   * Formats XML with indentation if pretty print is enabled.
+   * The children of an element. With `prettyPrint` each has a line of its
+   * own. The text of an element stays as it is: white space there is data.
    */
-  private formatXml(xml: string): string {
-    if (!this.options.prettyPrint) {
-      return xml;
+  private joinChildren(children: Array<string>, depth: number): string {
+    if (!this.options.prettyPrint || children.length === 0) {
+      return children.join("");
     }
-
-    // Simple pretty printing (can be enhanced)
-    let formatted = "";
-    let indent = 0;
-    const indentStr = "  ";
-
-    for (let i = 0; i < xml.length; i++) {
-      const char = xml[i];
-      const nextChar = xml[i + 1];
-
-      if (char === "<" && nextChar === "/") {
-        indent--;
-        formatted += "\n" + indentStr.repeat(Math.max(0, indent)) + char;
-      } else if (char === "<") {
-        if (i > 0 && xml[i - 1] !== ">") {
-          formatted += "\n" + indentStr.repeat(indent);
-        }
-        formatted += char;
-        if (nextChar !== "/" && nextChar !== "?") {
-          indent++;
-        }
-      } else if (char === ">") {
-        formatted += char;
-        if (nextChar && nextChar !== "<") {
-          formatted += "\n" + indentStr.repeat(indent);
-        }
-      } else {
-        formatted += char;
-      }
-    }
-
-    return formatted;
+    const line = `\n${"  ".repeat(depth)}`;
+    return `${children.map((child) => `${line}  ${child}`).join("")}${line}`;
   }
 
   /**

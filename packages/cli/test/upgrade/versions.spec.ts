@@ -4,6 +4,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { within } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { formatReport } from "../../src/upgrade/report";
@@ -270,8 +271,16 @@ it("puts a whole move back when a signal arrives before the last write", async (
 	const child = spawn(process.execPath, [CLI, "upgrade", "--write"], {
 		cwd: root,
 	});
-	const ended = new Promise((resolve) => child.on("exit", resolve));
-	while (reader(root)("package.json") === PACKAGE && child.exitCode === null)
+	const ended = within(
+		child,
+		90_000,
+		new Promise((resolve) => child.on("exit", resolve)),
+	);
+	while (
+		reader(root)("package.json") === PACKAGE &&
+		child.exitCode === null &&
+		child.signalCode === null
+	)
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	child.kill("SIGTERM");
 	const status = await ended;

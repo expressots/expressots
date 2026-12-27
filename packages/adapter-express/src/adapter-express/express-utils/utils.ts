@@ -1,5 +1,5 @@
 import { FrameworkError, Logger } from "@expressots/core";
-import { interfaces } from "@expressots/core";
+import { interfaces, type ContentNegotiationOptions } from "@expressots/core";
 import { METADATA_KEY, NO_CONTROLLERS_FOUND, TYPE } from "./constants.js";
 import type {
   BaseController,
@@ -166,18 +166,17 @@ export function getContentNegotiationMetadata(
   accept?: Array<string>;
   consumes?: Array<string>;
   produces?: Array<string>;
-  csvOptions?: import("@expressots/core").CsvFormatOptions;
-  xmlOptions?: import("@expressots/core").XmlFormatOptions;
-  yamlOptions?: import("@expressots/core").YamlFormatOptions;
+  formatOptions?: ContentNegotiationOptions["formatDefaults"];
   streamResponse?: boolean;
 } {
+  const csv = Reflect.getMetadata(METADATA_KEY.csvOptions, target, propertyKey);
+  const xml = Reflect.getMetadata(METADATA_KEY.xmlOptions, target, propertyKey);
+  const yaml = Reflect.getMetadata(METADATA_KEY.yamlOptions, target, propertyKey);
   return {
     accept: Reflect.getMetadata(METADATA_KEY.accept, target, propertyKey),
     consumes: Reflect.getMetadata(METADATA_KEY.consumes, target, propertyKey),
     produces: Reflect.getMetadata(METADATA_KEY.produces, target, propertyKey),
-    csvOptions: Reflect.getMetadata(METADATA_KEY.csvOptions, target, propertyKey),
-    xmlOptions: Reflect.getMetadata(METADATA_KEY.xmlOptions, target, propertyKey),
-    yamlOptions: Reflect.getMetadata(METADATA_KEY.yamlOptions, target, propertyKey),
+    formatOptions: csv || xml || yaml ? { csv, xml, yaml } : undefined,
     streamResponse: Reflect.getMetadata(METADATA_KEY.streamResponse, target, propertyKey),
   };
 }
