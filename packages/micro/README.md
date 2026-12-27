@@ -87,6 +87,8 @@ app.use("/admin", (request) => {
 
 Middleware answers by returning a value, as a handler does, or lets the request go on by returning `next()` or nothing. `next()` resolves with the response to an error thrown further in, as with any other response, and never rejects: what middleware does to a response, it does to a problem document too. To answer an error differently, use `setErrorHandler()`. Middleware runs in the order it was added among the routes, as in Express. Middleware for one route goes before its handler: `app.get("/orders/:id", loadOrder, showOrder)`.
 
+The path in `app.use("/admin", …)` is a plain prefix: it covers `/admin` and everything below it. It takes no pattern: `"/admin/*"`, `"*"` or `"/api/:id"` stops the start with `EXP4006` and the line to write instead. Leave the path out to cover every request.
+
 ### CORS and security headers
 
 `@expressots/micro/middleware` has `cors()` and `secureHeaders()`. They work in `micro()` and in `createApp()` from `@expressots/core/next`, and an application that does not import them carries none of their code.
@@ -298,6 +300,7 @@ await serve(app, { port: 3000, fallback: legacy });
 ```
 
 - This application's middleware runs first, for every request. It may answer, and it must not read the body of a request it lets through: that is a 500 whose message says so. What `next()` returns for a request the fallback answered carries the status only; changes to it are not sent.
+- Middleware on a path, `app.use("/admin", …)`, sees the path as it was sent. Another spelling of it (`//admin`, `/%61dmin`) is not that path here, though the old application may read it as `/admin`: protect the files and routes it serves there.
 - OPTIONS on a path that has a route here is answered here, with this application's methods. For CORS, answer preflights in this application's middleware, for both; each application sets the CORS headers of its own responses.
 - A path Express could read as another one (`/users/..`, `/users\7`, a raw `#`, two slashes at the end) gets the 404, so it cannot reach an old copy of a route that has moved.
 - The listener gets the path this application went by: a target that names its host (`GET http://host/orders`) reaches it as `/orders`.
