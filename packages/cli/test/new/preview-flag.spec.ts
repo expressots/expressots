@@ -97,7 +97,9 @@ describe("expressots new --preview", () => {
 		expect(fs.readFileSync(path.join(app, "src/app.ts"), "utf8")).toContain(
 			`from "@expressots/core/next"`,
 		);
-		expect(fs.existsSync(path.join(app, "AGENTS.md"))).toBe(true);
+		// AGENTS.md names the second: it has to arrive too.
+		for (const name of ["AGENTS.md", "docs/agents.md"])
+			expect(fs.existsSync(path.join(app, name))).toBe(true);
 		const pkg = JSON.parse(
 			fs.readFileSync(path.join(app, "package.json"), "utf8"),
 		);
