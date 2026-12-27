@@ -165,13 +165,13 @@ describe("serve() in production", () => {
     [
       "the fallback takes too long",
       "v4 = hang; options.shutdown = { timeout: 500 };",
-      ["v5", "Stopping the fallback took longer than 500 ms."],
+      ["v5", "Stopping the fallback took longer", "The server stopped"],
       1,
     ],
     [
       "the application takes all the time",
       "v5 = hang; options.shutdown = { timeout: 500 };",
-      ["The fallback was not stopped: the application's stop() took longer than 500 ms."],
+      ["The application's stop() took longer", "v4", "The server stopped"],
       1,
     ],
     ["start() fails", "start = fail;", ["v4", "The server did not start"], 1],
@@ -202,7 +202,10 @@ describe("serve() in production", () => {
       { NODE_ENV: "development" },
     ).ended;
     expect(err).toBe("");
-    const messages = linesOf(out).map(({ message }) => String(message));
+    // How much longer is what the steps before it have left: another number each time.
+    const messages = linesOf(out).map(({ message }) =>
+      String(message).replace(/(took longer) than \d+ ms\..*/, "$1"),
+    );
     const started = !expected.includes("The server did not start");
     if (started) expect(messages.shift()).toMatch(/^Listening on /);
     expect(messages).toEqual(expected);
