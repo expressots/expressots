@@ -132,7 +132,7 @@ Each parameter of a handler is validated on its own: by the schema its decorator
 create(@validatedQuery(PageDto) page: PageDto, @body() dto: CreateUserDto) {} // validates both
 ```
 
-A type is read when a validator knows its class, such as one with class-validator rules. Primitive types and classes without rules are passed on as they are, and `autoDetection: false` reads no types at all.
+A type is read when a validator knows its class, such as one with class-validator rules. Primitive types and classes without rules are passed on as they are, and `autoDetection: false` reads no types at all. Beside a parameter that names a schema, a type brings the rules of its class and no smart detection. Class-validator rules need `class-transformer` too: without it the start is refused with `EXP3002`.
 
 ## Answers and logs in production
 
@@ -155,17 +155,22 @@ The `micro-api` module (gateway, service-mesh, serverless, queue) is preview qua
 
 `ServiceProxy` (gateway):
 
-- The path that `pathRewrite` returns goes to the service as it is, with encoded characters such as `%20` and `%2F`. It has to start with a single `/`, be decodable and have no `.` or `..` segment, encoded or not. Any other path is answered with 400.
-- A redirect of the service goes to the caller with its `Location`; the proxy does not follow it.
+- The path that `pathRewrite` returns goes to the service as it is, with encoded characters such as `%20` and `%2F`. It has to start with a single `/`, be decodable and have no `.` or `..` segment, encoded or not, also not before a `;`. Any other path is answered with 400. An empty path is `/`.
+- A redirect inside the service is followed, as `fetch` does it. One that leads to another origin goes to the caller with its `Location`.
 - No connection and no answer in time are retried and count for the circuit breaker. Every answer of the service goes to the caller, a 5xx too.
 
 `ServiceClient` (service-mesh):
 
 - A path stays on the origin of `baseUrl`; one that leads elsewhere is refused with an error. Put each value into a path with `encodeURIComponent()`: ``client.get(`/users/${encodeURIComponent(id)}`)``.
-- Redirects are followed. One to another origin is sent without the headers of the configuration and of the call.
-- No connection, no answer in time and a 5xx are retried and count for the circuit breaker. A 4xx is thrown at once and does not count.
+  For an absolute URL of another service, create a `ServiceClient` with its `baseUrl`.
+- Redirects are followed. One to another origin is sent without the headers of the configuration and of the call; a 307 or 308 sends the body there, as `fetch` does. From `http` to `https` on the same host, with the default ports, the headers are sent, without those `fetch` removes, such as `Authorization`.
+- No connection, no answer in time and a 5xx are retried and count for the circuit breaker. A 408, a 429 and a failure after a redirect to another origin are retried and do not count. Any other 4xx is thrown at once and does not count.
 
 With a `CircuitBreaker` of your own, `execute(fn, isFailure)` counts only the errors for which `isFailure` returns `true`; without `isFailure` every error counts.
+
+### Middleware of `createMicroAPI()`
+
+`Middleware.add()` takes a function, `{ path, middlewares }` or an `ExpressoMiddleware`, and runs them in the order they were added. The start logs a warning with the name of an entry that has no `use` or `handler` method.
 
 ### Cloudflare binding providers
 
