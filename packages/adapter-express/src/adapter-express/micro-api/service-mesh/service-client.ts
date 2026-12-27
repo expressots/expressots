@@ -38,6 +38,20 @@ export interface ServiceCallOptions {
 
 const DEFAULT_HEADERS = { "Content-Type": "application/json", Accept: "application/json" };
 
+/** Headers that `fetch` sends to no other origin, also not from http to https. */
+const CREDENTIAL_HEADERS = ["authorization", "cookie", "host", "proxy-authorization"];
+
+/** Whether a redirect only changes http to https: the same host, both with the default port. */
+function isUpgrade(from: URL, to: URL): boolean {
+  return (
+    from.protocol === "http:" &&
+    to.protocol === "https:" &&
+    from.hostname === to.hostname &&
+    !from.port &&
+    !to.port
+  );
+}
+
 /**
  * What came back without the service being ill: the value for the caller, or
  * the error it gets, after the retries when `retry` is set.
@@ -66,7 +80,8 @@ const ASKS_AGAIN: ReadonlySet<number> = new Set([408, 429]);
  * A path stays on the origin of `baseUrl`; one that leads to another origin is
  * refused. Put a value into a path with `encodeURIComponent()`. A redirect is
  * followed; one to another origin without the headers of the configuration and
- * of the call.
+ * of the call. From http to https on the same host, with the default ports,
+ * they are sent, without those `fetch` removes, such as `Authorization`.
  *
  * @example
  * ```typescript
@@ -295,9 +310,15 @@ export class ServiceClient {
     const timeoutId = setTimeout(() => controller.abort(), options.timeout ?? this.config.timeout);
 
     // Another origin gets no header of the configuration or of the call, and
-    // its failures are not the service's.
+    // its failures are not the service's. The same host with https is no other
+    // service, and gets the headers `fetch` would send.
     let isElsewhere = false;
-    const leaveOrigin: LeaveOrigin = (request) => {
+    const leaveOrigin: LeaveOrigin = (request, from, to) => {
+      if (isUpgrade(from, to)) {
+        const headers = new Headers(request.headers);
+        for (const name of CREDENTIAL_HEADERS) headers.delete(name);
+        return { ...request, headers };
+      }
       isElsewhere = true;
       return { ...request, headers: DEFAULT_HEADERS };
     };

@@ -252,6 +252,41 @@ describe("ServiceClient", () => {
       }
     });
 
+    // The default ports are not for a test to open, so `fetch` answers here.
+    it.each([
+      ["http://users.example", "https://users.example/v2", true],
+      ["http://users.example", "https://USERS.example:443/v2", true],
+      ["http://users.example", "https://users.example:8443/v2", false],
+      ["http://users.example:3001", "https://users.example/v2", false],
+      ["http://users.example", "https://other.example/v2", false],
+      ["https://users.example", "http://users.example/v2", false],
+    ])("from %s to %s the headers of the client are sent: %s", async (baseUrl, location, sent) => {
+      const asked: Array<[string, Headers]> = [];
+      const fetching = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        asked.push([String(url), new Headers(init!.headers)]);
+        return asked.length === 1
+          ? new Response(null, { status: 307, headers: { location } })
+          : new Response('{"id":4}');
+      });
+      try {
+        const users = new ServiceClient({
+          name: "users",
+          baseUrl,
+          headers: { "x-api-key": "key", authorization: "Bearer key", cookie: "a=b" },
+        });
+        await expect(users.post("/users", { a: 1 }, call)).resolves.toEqual({ id: 4 });
+      } finally {
+        fetching.mockRestore();
+      }
+
+      const [url, headers] = asked[1];
+      expect(url).toBe(new URL(location).href);
+      expect(headers.get("x-api-key")).toBe(sent ? "key" : null);
+      expect(headers.get("x-tenant")).toBe(sent ? "a" : null);
+      expect(headers.get("content-type")).toBe("application/json");
+      expect(headers.has("authorization") || headers.has("cookie")).toBe(false);
+    });
+
     it("the headers stay off when the other origin sends the client back", async () => {
       const back = encodeURIComponent(`${other.baseUrl}/?to=${service.baseUrl}/users`);
 
