@@ -3,6 +3,7 @@ import { app } from "./app";
 
 const port = Number(process.env.PORT ?? 3000);
 
-serve(app, { port }).then(() =>
-    console.log(`Open http://localhost:${port}/api`),
-);
+serve(app, { port }).then(() => {
+    if ((process.env.NODE_ENV || "production") !== "production")
+        console.log(`Open http://localhost:${port}/api`);
+});
