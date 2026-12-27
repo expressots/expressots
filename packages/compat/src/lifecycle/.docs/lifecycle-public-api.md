@@ -16,7 +16,7 @@ Complete guide to lifecycle hooks in ExpressoTS applications.
 
 ExpressoTS provides lifecycle hooks for initialization and cleanup:
 
-- **IBootstrap**: Initialize services after the server is ready
+- **IBootstrap**: Initialize services before the port opens
 - **IShutdown**: Clean up resources during application shutdown
 - **Auto-Discovery**: Hooks are automatically discovered and executed
 
@@ -28,7 +28,7 @@ import { IBootstrap, IShutdown, provideSingleton } from "@expressots/core";
 @provideSingleton(MyService)
 export class MyService implements IBootstrap, IShutdown {
   async bootstrap(): Promise<void> {
-    // Initialize after server is ready
+    // Runs before the port opens
     await this.initialize();
   }
 
@@ -453,7 +453,7 @@ async bootstrap(): Promise<void> {
 1. Ensure provider uses `@provideSingleton()`
 2. Verify provider implements `IBootstrap` interface
 3. Check that `LifecycleRegistry.discover()` is called
-4. Verify `executeBootstrap()` is called after server ready
+4. Verify `executeBootstrap()` is called before the port opens
 
 ### Shutdown Hook Not Executing
 
