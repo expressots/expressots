@@ -392,7 +392,7 @@ async function readBytes(body: ReadableStream<Uint8Array>, limit: number): Promi
       await reader.cancel();
       throw tooLarge(limit);
     }
-    chunks.push(value);
+    chunks.push(new Uint8Array(value));
   }
   const bytes = new Uint8Array(total);
   // From the last one back, so that `total` counts down to where each begins.

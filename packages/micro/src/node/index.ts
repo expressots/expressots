@@ -30,6 +30,7 @@ import {
 import { environmentOf, log, requestFields } from "../log.js";
 import { adopt, type FetchHandler } from "../micro.js";
 import { bodySource, wholeBody, type BodySource } from "./body.js";
+import { isClientLeft } from "./client-left.js";
 import { isCheckRun, logCheckRun } from "./check-run.js";
 import { addressReader, type TrustProxy } from "./client-address.js";
 import { handOver, isV4, stopperOf, type Fallback, type StopFallback } from "./fallback.js";
@@ -318,9 +319,11 @@ function fail(
   res: ServerResponse,
   environment: string | undefined,
 ): void {
-  // The path alone, as the application has it: a query holds tokens.
-  const at = requestFields(request.method, new URL(request.url).pathname);
-  log(environment, "error", `Could not answer ${at.method} ${at.path}`, { ...at, error });
+  if (!isClientLeft(error)) {
+    // The path alone, as the application has it: a query holds tokens.
+    const at = requestFields(request.method, new URL(request.url).pathname);
+    log(environment, "error", `Could not answer ${at.method} ${at.path}`, { ...at, error });
+  }
   if (res.headersSent) {
     res.destroy();
   } else {
@@ -583,6 +586,7 @@ async function listen<TEnv>(
         try {
           await adopt(promise);
         } catch (error) {
+          if (isClientLeft(error)) return;
           log(environment, "error", "A waitUntil() promise failed", { error });
         }
       };
