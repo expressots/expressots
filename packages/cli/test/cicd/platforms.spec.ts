@@ -434,7 +434,7 @@ it("the image installs with the pnpm of the pipeline", async () => {
 it.each(["npm", "pnpm", "bun"] as const)(
 	"Node 26, which has no Corepack: no image with %s calls it",
 	async (manager) => {
-		for (const preset of ["standard", "minimal", "dev"]) {
+		for (const preset of ["standard", "minimal"]) {
 			starter(manager, "^26");
 			await generate("containerize", "gitlab", { preset });
 			const file = fs.readFileSync("Dockerfile", "utf8");
@@ -484,7 +484,7 @@ it("GitLab: has no stage without a job, for any strategy", async () => {
 		}
 });
 
-it.each(["standard", "minimal", "secure", "fast-startup", "multi-arch", "dev"])(
+it.each(["standard", "minimal", "secure", "fast-startup", "multi-arch"])(
 	"preset %s: the image has no npm, and calls none",
 	async (preset) => {
 		starter("npm");

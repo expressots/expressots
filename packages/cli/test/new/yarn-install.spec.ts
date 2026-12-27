@@ -44,7 +44,7 @@ ${install}
 const expressotsNew = () =>
 	spawnSync(
 		process.execPath,
-		[CLI, "new", "my-api", "-p", "yarn", "-t", "micro"],
+		[CLI, "new", "my-api", "-p", "yarn", "--compat", "-t", "micro"],
 		{
 			cwd,
 			encoding: "utf8",

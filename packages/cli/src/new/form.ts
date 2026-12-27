@@ -3,21 +3,17 @@ import { Presets, SingleBar } from "cli-progress";
 import inquirer from "inquirer";
 import fs from "node:fs";
 import path from "node:path";
-import { BUNDLE_VERSION } from "../cli";
 import { centerText } from "../utils/center-text";
 import { changePackageName } from "../utils/change-package-info";
 import { printError } from "../utils/cli-ui";
-import { cloneTemplate } from "../utils/clone-template";
+import { fetchTemplate } from "../utils/fetch-template";
 import { isValidPackageManager } from "../utils/input-validation";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { applyCloudflareTarget } from "./cloudflare-target";
 import { packageNameOf } from "./package-name";
 import { writePreviewEnv } from "./preview-env";
 import { writePnpmAllowBuildsConfig } from "./pnpm-allow-builds";
-import {
-	resolveTargetFromChoice,
-	templateSupportsTargetPrompt,
-} from "./target-prompt";
+import { V5_STARTER } from "./v5-starter";
 import { quarantineFix, writeYarnrc } from "./yarnrc";
 
 /**
@@ -217,22 +213,15 @@ function copyDirectorySync(src: string, dest: string): void {
 	}
 }
 
-/**
- * Template definitions for v4.0
- */
-enum Template {
-	application = "Application :: Full-featured ExpressoTS application. (Recommended)",
-	applicationWithEvents = "Application with Events :: Application template pre-wired with the type-safe Event Bus example.",
-	micro = "Micro :: A minimalistic template for building micro APIs and serverless functions.",
-	preview = "Application (v5 preview) :: The v5 API from @expressots/core/next, with guards, events and Studio.",
-}
+/** What `new` can write, and the folder of each in `templates/`. */
+const STARTERS = {
+	v5: V5_STARTER,
+	application: "application",
+	applicationWithEvents: "application-with-events",
+	micro: "micro",
+} as const;
 
-const enum PackageManager {
-	npm = "npm",
-	yarn = "yarn",
-	pnpm = "pnpm",
-	bun = "bun",
-}
+export type Starter = keyof typeof STARTERS;
 
 /**
  * Middleware presets for Application template
@@ -245,25 +234,17 @@ enum MiddlewarePreset {
 	minimal = "Minimal :: Just request parsing, customize everything yourself.",
 }
 
-type TemplateKeys = keyof typeof Template;
 type MiddlewarePresetKeys = keyof typeof MiddlewarePreset;
-type ProjectFormArgs = [
-	PackageManager,
-	TemplateKeys,
-	string,
-	MiddlewarePresetKeys,
-	boolean | undefined,
-	"cloudflare" | undefined,
-];
-
-/**
- * Template folder mapping
- */
-const TEMPLATE_FOLDERS: Record<string, string> = {
-	Application: "application",
-	"Application with Events": "application-with-events",
-	Micro: "micro",
-	"Application (v5 preview)": "v5-preview",
+export type ProjectFormArgs = {
+	/** Without one, the questions are asked. */
+	packageManager?: string;
+	/** v4's API, `@expressots/compat`. */
+	compat?: boolean;
+	template?: string;
+	directory?: string;
+	preset?: string;
+	events?: boolean;
+	target?: string;
 };
 
 /**
@@ -521,194 +502,78 @@ const SKIP_INSTALL_FOR_TESTING =
  */
 const LOCAL_TEMPLATES_PATH = path.resolve(__dirname, "../../../../templates");
 
-/**
- * Optional override for the templates ref/tag.
- *
- * Useful during the preview window before the matching `vX.Y.Z` tag exists
- * on `expressots/templates`. Setting `EXPRESSOTS_TEMPLATE_REF=feature/v4.0`
- * makes `expressots new` clone from that branch instead of the version tag.
- *
- * This is intentionally NOT gated by `EXPRESSOTS_DEV`: even an installed
- * CLI consumer can opt into a custom ref to test pre-release scaffolds.
- */
-const TEMPLATE_REF_OVERRIDE = process.env.EXPRESSOTS_TEMPLATE_REF?.trim() || "";
+type Answers = {
+	name: string;
+	packageManager: string;
+	template: Starter;
+	preset?: string;
+	events?: boolean;
+	target?: string;
+};
 
-/**
- * Resolve the degit ref to use when fetching a template.
- *
- * Priority:
- *  1. Explicit override via `EXPRESSOTS_TEMPLATE_REF`
- *  2. The version-pinned tag matching this CLI build (`v${BUNDLE_VERSION}`)
- */
-function resolveTemplateRef(): string {
-	if (TEMPLATE_REF_OVERRIDE) return TEMPLATE_REF_OVERRIDE;
-	return `v${BUNDLE_VERSION}`;
-}
-
-/**
- * Build the full degit URL for a given template folder.
- */
-function buildTemplateRepo(templateFolder: string, ref: string): string {
-	return `expressots/templates/${templateFolder}#${ref}`;
-}
-
-/**
- * Detect whether the running CLI is a preview build (e.g.
- * `4.0.0-preview.3`). During the preview window the matching templates tag
- * may not yet exist on GitHub, so we allow a soft fallback to the active
- * release branch.
- */
-function isPreviewBuild(): boolean {
-	return /-(?:preview|alpha|beta|rc)\b/i.test(BUNDLE_VERSION);
-}
-
-/**
- * Fallback ref used when the primary ref is missing AND we are running a
- * preview build. Matches the framework's working branch.
- */
-const PREVIEW_FALLBACK_REF = "feature/v4.0";
-
-/**
- * Clone a template from the public `expressots/templates` repo via degit.
- *
- * On `MISSING_REF` we attempt one graceful retry against the preview
- * fallback branch — this keeps `npx @expressots/cli@next new` usable during
- * the window between a CLI publish and the matching templates-tag push.
- * For non-preview builds we let the error propagate so the user gets a
- * loud, accurate diagnostic.
- */
-async function cloneFromGitHub({
-	templateFolder,
-	targetDir,
-	progressBar,
-}: {
-	templateFolder: string;
-	targetDir: string;
-	progressBar: SingleBar;
-}): Promise<void> {
-	const primaryRef = resolveTemplateRef();
-	const primaryRepo = buildTemplateRepo(templateFolder, primaryRef);
-
-	try {
-		await cloneTemplate(primaryRepo, targetDir);
-		progressBar.update(30, { doing: "Template ready" });
-		return;
-	} catch (err: any) {
-		const isMissingRef = err?.code === "MISSING_REF";
-		const canFallback =
-			isMissingRef && !TEMPLATE_REF_OVERRIDE && isPreviewBuild();
-
-		if (!canFallback) throw err;
-
-		// Tag for this preview hasn't been pushed yet; transparently retry
-		// against the working branch and surface a one-line warning so the
-		// user knows what they actually got. Written to stdout while the bar
-		// renders on stderr, so the streams do not interfere.
-		console.log(
-			chalk.yellow(
-				`\n⚠  Templates tag "${primaryRef}" not found on GitHub yet — falling back to "${PREVIEW_FALLBACK_REF}". ` +
-					`Set EXPRESSOTS_TEMPLATE_REF=<branch-or-tag> to override.`,
-			),
-		);
-
-		const fallbackRepo = buildTemplateRepo(
-			templateFolder,
-			PREVIEW_FALLBACK_REF,
-		);
-		await cloneTemplate(fallbackRepo, targetDir);
-		progressBar.update(30, { doing: "Template ready (fallback ref)" });
-	}
-}
-
-/**
- * Main project creation form
- */
-const projectForm = async (
+/** Ask for what the flags did not say. v5 has nothing more to choose. */
+async function askQuestions(
 	projectName: string,
-	args: ProjectFormArgs,
-): Promise<void> => {
-	let answer: {
-		name: string;
-		packageManager: string;
-		template: Template;
-		preset?: MiddlewarePreset;
-		events?: boolean;
-		target?: string;
-		confirm: boolean;
-	};
-
-	const [packageManager, template, directory, preset, events, target] = args;
-
-	if (packageManager && template) {
-		const resolvedPreset =
-			preset ??
-			(template === "application"
-				? ("api" as MiddlewarePresetKeys)
-				: undefined);
-
-		answer = {
-			name: projectName,
-			packageManager: packageManager,
-			template: Template[template],
-			preset: resolvedPreset
-				? MiddlewarePreset[resolvedPreset]
-				: undefined,
-			events: events,
-			target: target,
-			confirm: true,
-		};
-	} else {
-		const baseAnswers = await inquirer.prompt([
-			{
-				type: "input",
-				name: "name",
-				message: "Project name",
-				default: projectName,
-				transformer: (input: string) => {
-					return chalk.yellow(chalk.bold(input));
+	{ compat, directory }: ProjectFormArgs,
+): Promise<Answers> {
+	const answers: Answers = await inquirer.prompt([
+		{
+			type: "input",
+			name: "name",
+			message: "Project name",
+			default: projectName,
+			transformer: (input: string) => {
+				return chalk.yellow(chalk.bold(input));
+			},
+			validate: (input: string) => {
+				try {
+					return packageNameOf(input, directory) !== "";
+				} catch (error) {
+					return (error as Error).message;
+				}
+			},
+		},
+		{
+			type: "list",
+			name: "packageManager",
+			message: "Package manager",
+			choices: [
+				"npm",
+				"yarn",
+				"pnpm",
+				...(process.platform !== "win32" ? ["bun"] : []),
+			],
+		},
+		{
+			type: "list",
+			name: "template",
+			message: "Select a template",
+			choices: [
+				...(compat
+					? []
+					: [
+							{
+								name: `Application :: Guards, events, tests and Studio. (${chalk.yellow(
+									"Recommended",
+								)})`,
+								value: "v5",
+							},
+						]),
+				{
+					name: "Application (v4) :: v4's API, @expressots/compat, on Express.",
+					value: "application",
 				},
-				validate: (input: string) => {
-					try {
-						return packageNameOf(input, directory) !== "";
-					} catch (error) {
-						return (error as Error).message;
-					}
+				{
+					name: "Micro (v4) :: A small API or serverless function, on Node.js or Cloudflare.",
+					value: "micro",
 				},
-			},
-			{
-				type: "list",
-				name: "packageManager",
-				message: "Package manager",
-				choices: [
-					"npm",
-					"yarn",
-					"pnpm",
-					...(process.platform !== "win32" ? ["bun"] : []),
-				],
-			},
-			{
-				type: "list",
-				name: "template",
-				message: "Select a template",
-				choices: [
-					`Application :: Full-featured ExpressoTS application. (${chalk.yellow(
-						"Recommended",
-					)})`,
-					"Micro :: A minimalistic template for building micro APIs and serverless functions.",
-					Template.preview,
-				],
-			},
-		]);
-
-		// Only show preset selection for Application template
-		let presetAnswer: { preset?: MiddlewarePreset } = {};
-		let eventsAnswer: { events?: boolean } = {};
-		// The v5 preview takes no preset and has events built in.
-		if (
-			baseAnswers.template.startsWith("Application") &&
-			baseAnswers.template !== Template.preview
-		) {
-			presetAnswer = await inquirer.prompt([
+			],
+		},
+	]);
+	if (answers.template === "application") {
+		return {
+			...answers,
+			...(await inquirer.prompt([
 				{
 					type: "list",
 					name: "preset",
@@ -717,20 +582,12 @@ const projectForm = async (
 						`API :: REST API with security, compression, and auto-logging. (${chalk.yellow(
 							"Recommended",
 						)})`,
-						"Web :: Full web app with cookies and session support.",
-						"GraphQL :: Optimized for GraphQL APIs.",
-						"Microservice :: Minimal setup for microservices.",
-						"Minimal :: Just request parsing, customize everything yourself.",
+						MiddlewarePreset.web,
+						MiddlewarePreset.graphql,
+						MiddlewarePreset.microservice,
+						MiddlewarePreset.minimal,
 					],
 				},
-			]);
-
-			// Opt-in to the type-safe Event Bus example. Defaults to No
-			// so the API/Web/GraphQL/etc. presets stay focused on what
-			// the user actually asked for. Picking Yes swaps the
-			// scaffold to `application-with-events` (extra event class
-			// + handler + `setupEventSystemForExpress` wiring).
-			eventsAnswer = await inquirer.prompt([
 				{
 					type: "confirm",
 					name: "events",
@@ -738,49 +595,65 @@ const projectForm = async (
 						"Include the type-safe Event Bus example? (adds a sample event + handler)",
 					default: false,
 				},
-			]);
-		}
-
-		// Deployment target. Only the micro template has a non-Node target
-		// today, so the prompt stays hidden for `application` instead of
-		// offering a list with a single selectable entry.
-		let targetAnswer: { target?: string } = {};
-		if (templateSupportsTargetPrompt(baseAnswers.template)) {
-			const { deploymentTarget } = await inquirer.prompt([
+			])),
+		};
+	}
+	if (answers.template === "micro") {
+		return {
+			...answers,
+			...(await inquirer.prompt([
 				{
 					type: "list",
-					name: "deploymentTarget",
+					name: "target",
 					message: "Select a deployment target",
 					choices: [
-						`Node.js :: Standard Node.js server. (${chalk.yellow(
-							"Recommended",
-						)})`,
-						"Cloudflare Workers :: Deploy to the edge with Wrangler.",
+						{
+							name: `Node.js :: Standard Node.js server. (${chalk.yellow(
+								"Recommended",
+							)})`,
+							value: undefined,
+						},
+						{
+							name: "Cloudflare Workers :: Deploy to the edge with Wrangler.",
+							value: "cloudflare",
+						},
 					],
 				},
-			]);
-
-			targetAnswer = {
-				target: resolveTargetFromChoice(deploymentTarget),
-			};
-		}
-
-		const confirmAnswer = await inquirer.prompt([
-			{
-				type: "confirm",
-				name: "confirm",
-				message: "Do you want to create this project?",
-				default: true,
-			},
-		]);
-
-		answer = {
-			...baseAnswers,
-			...presetAnswer,
-			...eventsAnswer,
-			...targetAnswer,
-			...confirmAnswer,
+			])),
 		};
+	}
+	return answers;
+}
+
+/**
+ * Create a project: v5, or v4 with `compat`.
+ */
+const projectForm = async (
+	projectName: string,
+	args: ProjectFormArgs,
+): Promise<void> => {
+	const { packageManager, compat, directory, events, target } = args;
+	let answer: Answers;
+
+	if (packageManager) {
+		const template: Starter = compat
+			? ((args.template ?? "application") as Starter)
+			: "v5";
+		answer = {
+			name: projectName,
+			packageManager,
+			template,
+			preset:
+				template === "application"
+					? MiddlewarePreset[
+							(args.preset ?? "api") as MiddlewarePresetKeys
+						]
+					: undefined,
+			events,
+			target,
+		};
+	} else {
+		answer = await askQuestions(projectName, args);
 	}
 
 	// Before anything is created, and from the name as it was typed.
@@ -801,262 +674,224 @@ const projectForm = async (
 		}
 	}
 
-	if (answer.confirm) {
-		// Check if package manager is bun and OS is Windows
-		if (answer.packageManager === "bun" && process.platform === "win32") {
-			printError(
-				"bun is not supported on Windows. Please use",
-				"npm, yarn or pnpm",
-			);
-			process.exit(1);
-		}
-
-		await checkIfPackageManagerExists(answer.packageManager);
-
-		process.stdout.write(
-			`\n  ${chalk.dim("Creating")} ${chalk.bold.green(answer.name)}${
-				path
-					.resolve(answer.name)
-					.replace(/\\/g, "/")
-					.endsWith(`/${packageName}`)
-					? ""
-					: chalk.dim(` (package ${packageName})`)
-			}\n\n`,
+	// Check if package manager is bun and OS is Windows
+	if (answer.packageManager === "bun" && process.platform === "win32") {
+		printError(
+			"bun is not supported on Windows. Please use",
+			"npm, yarn or pnpm",
 		);
-
-		const termCols =
-			typeof process.stdout.columns === "number" &&
-			process.stdout.columns > 0
-				? process.stdout.columns
-				: 80;
-		const barsize = Math.max(20, Math.min(40, termCols - 22));
-
-		const progressBar = new SingleBar(
-			{
-				format:
-					"  {bar}  " +
-					chalk.bold("{percentage}") +
-					chalk.dim("%") +
-					"  " +
-					chalk.dim("{doing}"),
-				barCompleteChar: "\u2588",
-				barIncompleteChar: "\u2591",
-				formatBar: (progress, options) => {
-					const completeSize = Math.round(
-						progress * (options.barsize ?? barsize),
-					);
-					const incompleteSize =
-						(options.barsize ?? barsize) - completeSize;
-					return (
-						chalk.green("\u2588".repeat(completeSize)) +
-						chalk.dim("\u2591".repeat(incompleteSize))
-					);
-				},
-				barsize,
-				hideCursor: true,
-				clearOnComplete: false,
-				linewrap: false,
-			},
-			Presets.legacy,
-		);
-
-		progressBar.start(100, 0, {
-			doing: "Fetching template",
-		});
-
-		// Extract template name from selection
-		const templateMatch = answer.template.match(/(.*) ::/);
-		if (!templateMatch || !templateMatch[1]) {
-			progressBar.stop();
-			printError(
-				`Could not parse selected template: ${answer.template}`,
-				"new",
-			);
-			process.exit(1);
-		}
-		const templateName = templateMatch[1];
-		// The "Application with Events" template is no longer a top-level
-		// choice. When the user opts into events on the Application track
-		// (or passes `--events`), swap the folder so we still pull from
-		// `application-with-events`. The folder split is preserved on disk
-		// for now so we keep two minimal sources of truth.
-		let templateFolder = TEMPLATE_FOLDERS[templateName];
-		if (templateName === "Application" && answer.events) {
-			templateFolder = TEMPLATE_FOLDERS["Application with Events"];
-		}
-
-		if (!templateFolder) {
-			progressBar.stop();
-			printError(`Unknown template: ${templateName}`, "new");
-			process.exit(1);
-		}
-
-		try {
-			if (USE_LOCAL_TEMPLATES) {
-				// LOCAL TEMPLATE MODE (for testing)
-				const localTemplatePath = path.join(
-					LOCAL_TEMPLATES_PATH,
-					templateFolder,
-				);
-
-				if (!fs.existsSync(localTemplatePath)) {
-					progressBar.stop();
-					printError(
-						`Local template not found at: ${localTemplatePath}`,
-						"Please check your templates folder",
-					);
-					process.exit(1);
-				}
-
-				// Create target directory
-				fs.mkdirSync(answer.name, { recursive: true });
-
-				// Copy template files
-				copyDirectorySync(localTemplatePath, answer.name);
-
-				progressBar.update(30, { doing: "Template ready" });
-			} else {
-				// GITHUB MODE (production)
-				// Pinned to the templates tag matching this CLI's published
-				// version (e.g. CLI 4.0.0-preview.3 -> templates/v4.0.0-preview.3).
-				// BUNDLE_VERSION reads from this package's package.json, so a
-				// CLI release and its templates tag move together.
-				await cloneFromGitHub({
-					templateFolder,
-					targetDir: answer.name,
-					progressBar,
-				});
-			}
-		} catch (err: any) {
-			console.log("\n");
-			// Surface the real failure cause so users can self-diagnose
-			// instead of guessing at "folder not empty" every time.
-			const msg = err?.message ? String(err.message) : String(err);
-			const code = err?.code ? ` [${err.code}]` : "";
-			if (
-				err?.code === "DEST_NOT_EMPTY" ||
-				/already exists|not empty/i.test(msg)
-			) {
-				printError(
-					`Target folder "${answer.name}" already exists or is not empty`,
-					answer.name,
-				);
-			} else {
-				printError(
-					`Failed to scaffold project${code}: ${msg}`,
-					answer.name,
-				);
-			}
-			process.exit(1);
-		}
-
-		if (answer.target === "cloudflare") {
-			applyCloudflareTarget({
-				targetDir: answer.name,
-				projectName: packageName,
-				packageManager: answer.packageManager,
-			});
-		}
-
-		// Apply preset files + placeholder substitution BEFORE install so
-		// that a failed/skipped install still leaves the user with a
-		// runnable scaffold (the middleware preset placeholder must not
-		// leak into src/app.ts as a literal comment).
-		if (
-			answer.preset &&
-			(templateFolder === "application" ||
-				templateFolder === "application-with-events")
-		) {
-			injectPresetDependencies(answer.name, answer.preset);
-			createPresetFiles(answer.name, answer.preset);
-			applyMiddlewarePreset(answer.name, answer.preset);
-		}
-
-		if (templateFolder === "v5-preview") {
-			writePreviewEnv(answer.name);
-		}
-
-		if (answer.packageManager === "pnpm") {
-			writePnpmAllowBuildsConfig(answer.name);
-		}
-		if (answer.packageManager === "yarn") {
-			writeYarnrc(answer.name);
-		}
-
-		// Before the install: a lockfile names the project, and a failed
-		// install must not leave the template's name.
-		changePackageName({
-			directory: answer.name,
-			name: packageName,
-		});
-
-		if (SKIP_INSTALL_FOR_TESTING) {
-			progressBar.update(90, {
-				doing: "Skipping install (testing mode)",
-			});
-		} else {
-			progressBar.update(50, {
-				doing: "Installing dependencies",
-			});
-
-			await packageManagerInstall({
-				packageManager: answer.packageManager,
-				directory: answer.name,
-				progressBar,
-			});
-		}
-
-		// Progress should already be at 90% from packageManagerInstall
-		// Only update if we skipped installation
-		if (!SKIP_INSTALL_FOR_TESTING) {
-			progressBar.update(90, { doing: "Finalizing" });
-		}
-
-		progressBar.update(100);
-		progressBar.stop();
-
-		console.log("\n");
-		console.log(
-			"🐎 Project",
-			chalk.green(answer.name),
-			"created successfully!",
-		);
-		console.log("🤙 Run the following commands to start the project:\n");
-
-		console.log(chalk.bold.gray(`$ cd ${answer.name}`));
-		switch (answer.packageManager) {
-			case "npm":
-				console.log(chalk.bold.gray("$ npm run dev"));
-				break;
-			case "yarn":
-				console.log(chalk.bold.gray("$ yarn dev"));
-				break;
-			case "pnpm":
-				console.log(chalk.bold.gray("$ pnpm run dev"));
-				break;
-			case "bun":
-				console.log(chalk.bold.gray("$ bun dev"));
-				break;
-		}
-
-		console.log("\n");
-		console.log(chalk.bold.green(centerText("Happy coding!")));
-		console.log(
-			chalk.bold.gray(
-				centerText(
-					"Please consider donating to support the project.\n",
-				),
-			),
-		);
-		console.log(
-			chalk.bold.white(
-				centerText(
-					"💖 Sponsor: https://github.com/sponsors/expressots",
-				),
-			),
-		);
-		console.log("\n");
+		process.exit(1);
 	}
+
+	await checkIfPackageManagerExists(answer.packageManager);
+
+	process.stdout.write(
+		`\n  ${chalk.dim("Creating")} ${chalk.bold.green(answer.name)}${
+			path
+				.resolve(answer.name)
+				.replace(/\\/g, "/")
+				.endsWith(`/${packageName}`)
+				? ""
+				: chalk.dim(` (package ${packageName})`)
+		}\n\n`,
+	);
+
+	const termCols =
+		typeof process.stdout.columns === "number" && process.stdout.columns > 0
+			? process.stdout.columns
+			: 80;
+	const barsize = Math.max(20, Math.min(40, termCols - 22));
+
+	const progressBar = new SingleBar(
+		{
+			format:
+				"  {bar}  " +
+				chalk.bold("{percentage}") +
+				chalk.dim("%") +
+				"  " +
+				chalk.dim("{doing}"),
+			barCompleteChar: "\u2588",
+			barIncompleteChar: "\u2591",
+			formatBar: (progress, options) => {
+				const completeSize = Math.round(
+					progress * (options.barsize ?? barsize),
+				);
+				const incompleteSize =
+					(options.barsize ?? barsize) - completeSize;
+				return (
+					chalk.green("\u2588".repeat(completeSize)) +
+					chalk.dim("\u2591".repeat(incompleteSize))
+				);
+			},
+			barsize,
+			hideCursor: true,
+			clearOnComplete: false,
+			linewrap: false,
+		},
+		Presets.legacy,
+	);
+
+	progressBar.start(100, 0, {
+		doing: "Fetching template",
+	});
+
+	const templateFolder =
+		STARTERS[
+			answer.template === "application" && answer.events
+				? "applicationWithEvents"
+				: answer.template
+		];
+
+	try {
+		if (USE_LOCAL_TEMPLATES) {
+			// LOCAL TEMPLATE MODE (for testing)
+			const localTemplatePath = path.join(
+				LOCAL_TEMPLATES_PATH,
+				templateFolder,
+			);
+
+			if (!fs.existsSync(localTemplatePath)) {
+				progressBar.stop();
+				printError(
+					`Local template not found at: ${localTemplatePath}`,
+					"Please check your templates folder",
+				);
+				process.exit(1);
+			}
+
+			// Create target directory
+			fs.mkdirSync(answer.name, { recursive: true });
+
+			// Copy template files
+			copyDirectorySync(localTemplatePath, answer.name);
+
+			progressBar.update(30, { doing: "Template ready" });
+		} else {
+			// GITHUB MODE (production)
+			await fetchTemplate(templateFolder, answer.name);
+			progressBar.update(30, { doing: "Template ready" });
+		}
+	} catch (err: any) {
+		console.log("\n");
+		// Surface the real failure cause so users can self-diagnose
+		// instead of guessing at "folder not empty" every time.
+		const msg = err?.message ? String(err.message) : String(err);
+		const code = err?.code ? ` [${err.code}]` : "";
+		if (
+			err?.code === "DEST_NOT_EMPTY" ||
+			/already exists|not empty/i.test(msg)
+		) {
+			printError(
+				`Target folder "${answer.name}" already exists or is not empty`,
+				answer.name,
+			);
+		} else {
+			printError(
+				`Failed to scaffold project${code}: ${msg}`,
+				answer.name,
+			);
+		}
+		process.exit(1);
+	}
+
+	if (answer.target === "cloudflare") {
+		applyCloudflareTarget({
+			targetDir: answer.name,
+			projectName: packageName,
+			packageManager: answer.packageManager,
+		});
+	}
+
+	// Apply preset files + placeholder substitution BEFORE install so
+	// that a failed/skipped install still leaves the user with a
+	// runnable scaffold (the middleware preset placeholder must not
+	// leak into src/app.ts as a literal comment).
+	if (answer.preset) {
+		injectPresetDependencies(answer.name, answer.preset);
+		createPresetFiles(answer.name, answer.preset);
+		applyMiddlewarePreset(answer.name, answer.preset);
+	}
+
+	if (answer.template === "v5") {
+		writePreviewEnv(answer.name);
+	}
+
+	if (answer.packageManager === "pnpm") {
+		writePnpmAllowBuildsConfig(answer.name);
+	}
+	if (answer.packageManager === "yarn") {
+		writeYarnrc(answer.name);
+	}
+
+	// Before the install: a lockfile names the project, and a failed
+	// install must not leave the template's name.
+	changePackageName({
+		directory: answer.name,
+		name: packageName,
+	});
+
+	if (SKIP_INSTALL_FOR_TESTING) {
+		progressBar.update(90, {
+			doing: "Skipping install (testing mode)",
+		});
+	} else {
+		progressBar.update(50, {
+			doing: "Installing dependencies",
+		});
+
+		await packageManagerInstall({
+			packageManager: answer.packageManager,
+			directory: answer.name,
+			progressBar,
+		});
+	}
+
+	// Progress should already be at 90% from packageManagerInstall
+	// Only update if we skipped installation
+	if (!SKIP_INSTALL_FOR_TESTING) {
+		progressBar.update(90, { doing: "Finalizing" });
+	}
+
+	progressBar.update(100);
+	progressBar.stop();
+
+	console.log("\n");
+	console.log(
+		"🐎 Project",
+		chalk.green(answer.name),
+		"created successfully!",
+	);
+	console.log("🤙 Run the following commands to start the project:\n");
+
+	console.log(chalk.bold.gray(`$ cd ${answer.name}`));
+	switch (answer.packageManager) {
+		case "npm":
+			console.log(chalk.bold.gray("$ npm run dev"));
+			break;
+		case "yarn":
+			console.log(chalk.bold.gray("$ yarn dev"));
+			break;
+		case "pnpm":
+			console.log(chalk.bold.gray("$ pnpm run dev"));
+			break;
+		case "bun":
+			console.log(chalk.bold.gray("$ bun dev"));
+			break;
+	}
+
+	console.log("\n");
+	console.log(chalk.bold.green(centerText("Happy coding!")));
+	console.log(
+		chalk.bold.gray(
+			centerText("Please consider donating to support the project.\n"),
+		),
+	);
+	console.log(
+		chalk.bold.white(
+			centerText("💖 Sponsor: https://github.com/sponsors/expressots"),
+		),
+	);
+	console.log("\n");
 };
 
-export { projectForm, buildTemplateRepo, resolveTemplateRef };
+export { projectForm };

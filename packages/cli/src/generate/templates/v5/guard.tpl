@@ -1,4 +1,4 @@
-import type { Guard } from "@expressots/core/next";
+import type { Guard } from "{{{core}}}";
 
 /**
  * List it in a route's `guards`, or in createApp()'s. `false` refuses the

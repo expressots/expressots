@@ -253,8 +253,10 @@ export interface SecurityConfig {
 
   /**
    * CORS configuration.
-   * Set to true for permissive defaults, false to disable, or provide options.
-   * @default true
+   * Without an `origin`, or with one that has no value, such as an environment
+   * variable that is not set, no other origin is allowed and the start
+   * says so (EXP4021). Name them: `{ origin: ["https://app.example.com"] }`.
+   * `true` accepts every origin, `false` leaves CORS out.
    */
   cors?: boolean | CorsOptions;
 

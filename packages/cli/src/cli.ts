@@ -17,7 +17,6 @@ import { migrateCommand } from "./migrate";
 import { profileCommand } from "./profile";
 import { devContainerCommand } from "./dev";
 import { costsCommand } from "./costs";
-import { templatesCommand } from "./templates";
 import { generateProject } from "./generate";
 import { helpCommand } from "./help/cli";
 import { infoProject } from "./info";
@@ -80,6 +79,23 @@ if (isTopLevelHelp) {
 	process.exit(0);
 }
 
+// Commands that are gone, and what to use instead. Before the help, so that
+// `templates --help` gets the answer too.
+const TEMPLATES_REMOVED = `The "templates" command has been removed. Use "containerize", "cicd" or "migrate": each writes its files without templates.`;
+const REMOVED = new Map([
+	[
+		"run",
+		`The "run" command has been removed. Use "dev", "prod" or "build" instead.`,
+	],
+	["templates", TEMPLATES_REMOVED],
+	["tpl", TEMPLATES_REMOVED],
+]);
+const removed = REMOVED.get(cliArgs[0]);
+if (removed) {
+	printError(removed, "expressots help");
+	process.exit(1);
+}
+
 // Intercept per-command help (e.g. `costs --help`) for commands that have a
 // registered spec, rendering the same refined, grouped screen as the rest of
 // the CLI. Commands without a spec fall through to yargs' default help.
@@ -112,7 +128,6 @@ yargs(hideBin(process.argv))
 	.command(profileCommand())
 	.command(devContainerCommand())
 	.command(costsCommand())
-	.command(templatesCommand())
 	.command(scriptsCommand())
 	.command(studioCommand())
 	.command(openApiCommand())
@@ -127,17 +142,10 @@ yargs(hideBin(process.argv))
 			if (msg.includes("Unknown argument")) {
 				const command = process.argv[2];
 
-				if (command === "run") {
-					printError(
-						`The "run" command has been removed. Use "dev", "prod" or "build" instead.`,
-						"expressots help",
-					);
-				} else {
-					printError(
-						`Unknown command [${command}]. For help type`,
-						"expressots help",
-					);
-				}
+				printError(
+					`Unknown command [${command}]. For help type`,
+					"expressots help",
+				);
 			} else {
 				printError(msg, "expressots help");
 			}

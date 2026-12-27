@@ -1,6 +1,6 @@
 # @expressots/mcp-server
 
-MCP (Model Context Protocol) server for ExpressoTS v4 projects. It gives a coding agent generators and checks that follow the framework: what they write compiles under `strict` in a project from the application template of 4.6.
+MCP (Model Context Protocol) server for ExpressoTS v4 projects. It gives a coding agent generators and checks that follow the framework: what they write compiles under `strict` in a project from `expressots new <name> --compat`.
 
 > **Not published yet.** `npm install @expressots/mcp-server` finds nothing. Build it from this repository, as below.
 
