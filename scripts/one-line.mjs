@@ -263,9 +263,11 @@ async function passes(from, dest, registry) {
 const dependenciesOf = (dir) =>
   readJson(path.join(ROOT, dir, "package.json")).dependencies;
 
-/** Whether it has the line: a project of v5 has core itself. */
+/** Whether it has the line: a project of v5 has core itself, or micro alone. */
 const hasLine = (dir) =>
-  dependenciesOf(dir)["@expressots/core"].startsWith("npm:@expressots/compat@");
+  !!dependenciesOf(dir)["@expressots/core"]?.startsWith(
+    "npm:@expressots/compat@",
+  );
 
 const isWorkspace = (dir) =>
   Object.values(dependenciesOf(dir)).some((spec) =>
