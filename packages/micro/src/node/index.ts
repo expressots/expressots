@@ -230,10 +230,14 @@ export function toNodeHandler<TEnv = unknown>(
   const answerTo = DIRECT.get(fetch) ?? fetch;
   return (req, res) => {
     if (isClosing(req)) return;
-    let url: URL;
+    let url: URL | undefined;
     try {
-      url = readUrl(req);
+      // `Request` refuses TRACE, so a full one could not be made when code needs it.
+      if (req.method !== "TRACE") url = readUrl(req);
     } catch {
+      // No URL: answered below.
+    }
+    if (!url) {
       settleBody(req, res);
       res.statusCode = 400;
       res.end();
@@ -373,6 +377,8 @@ function standardHandler<TEnv>(
     let url: URL;
     const source = req.method === "GET" || req.method === "HEAD" ? undefined : bodySource(req);
     try {
+      // Node's `Request` refuses it below, Bun's does not.
+      if (req.method === "TRACE") throw new TypeError("TRACE is refused.");
       url = readUrl(req);
       request = toRequest(req, url, aborted.signal, source);
     } catch {

@@ -197,6 +197,58 @@ describe("micro paths with characters a URL encodes", () => {
     expect(ran).toBe(1);
   });
 
+  it.each([
+    ["/admin/*", "/admin"],
+    ["/admin/*rest", "/admin"],
+    ["/admin//*", "/admin"],
+    ["api/v1/:id", "/api/v1"],
+    ["/api/:id/admin/*", "/api"],
+    ["/api/v:version", "/api"],
+    ["/api/users?", "/api"],
+    ["/api/a#b", "/api"],
+    ["/api\\admin", ""],
+    ["/admin*", ""],
+    ["/*", ""],
+    ["*", ""],
+    ["/:id", ""],
+  ])("refuses use(%j), which is no prefix, and names the line to write", (path, prefix) => {
+    const app = micro();
+    let error: unknown;
+    try {
+      app.use(path, () => undefined);
+    } catch (thrown) {
+      error = thrown;
+    }
+    const below = prefix && `use("${prefix}", ...) for ${prefix} and all below it, or `;
+    expect(error).toMatchObject({
+      name: "FrameworkError",
+      code: "EXP4006",
+      details: {
+        requestedBy: `use("${path}")`,
+        why: "the path is a prefix, which covers itself and all below it; it takes no pattern.",
+        fix: `Write ${below}use(...) without a path for every request.`,
+      },
+    });
+  });
+
+  it("takes any plain path in use(), for itself and all below it, and none for all", async () => {
+    for (const [path, below] of [
+      ["/admin", "/admin/users"],
+      ["/admin/", "/admin"],
+      ["/caf\u00e9", "/caf%C3%A9/a"],
+      ["/at/10:30", "/at/10:30/a"],
+      ["/a.b+(c)", "/a.b+(c)"],
+      ["/", "/any"],
+      ["", "/any"],
+    ]) {
+      const app = micro().use(path, () => "ran");
+      expect([path, await (await call(app, below)).text()]).toEqual([path, "ran"]);
+    }
+    const app = micro();
+    expect(app.use(() => "ran")).toBe(app);
+    expect(await (await call(app, "/any")).text()).toBe("ran");
+  });
+
   it("takes a % as it stands, and é as one character or two as two paths", async () => {
     const app = micro()
       .get("/100%", () => "ok")

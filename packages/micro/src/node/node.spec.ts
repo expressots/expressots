@@ -1,4 +1,4 @@
-import { request as httpRequest, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import { connect, createServer as createNetServer, type AddressInfo } from "node:net";
 import { micro } from "../micro";
 import { serve, toNodeHandler } from "./index";
@@ -315,6 +315,33 @@ describe("the Node adapter", () => {
       res as never,
     );
     expect(status).toBe(400);
+  });
+
+  // `Request` refuses the method, so no copy of the request could be made.
+  describe.each([true, false])("with lightweight: %p", (lightweight) => {
+    it("answers TRACE with 400, and runs no middleware, route or fallback", async () => {
+      let ran = 0;
+      const app = micro().use((request, ctx, next) => {
+        ran++;
+        new Request(request);
+        return next();
+      });
+      app.get("/", () => "ok");
+      const fallback = (_req: unknown, res: ServerResponse): void => {
+        ran++;
+        res.end();
+      };
+      for (const options of [{ lightweight }, { lightweight, fallback }]) {
+        server = createServer(toNodeHandler(app, options));
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const answer = await exchange(server, { method: "TRACE", path: "/" });
+        expect([answer.status, answer.body.toString(), ran]).toEqual([400, "", 0]);
+        expect((await exchange(server, { path: "/" })).body.toString()).toBe("ok");
+        expect(ran).toBe(1);
+        ran = 0;
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
   });
 });
 
