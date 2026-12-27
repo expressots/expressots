@@ -1,4 +1,4 @@
-import { createModule } from "@expressots/core/next";
+import { createModule } from "@expressots/core";
 import { ENV, env } from "./env";
 import { HealthController } from "./health.controller";
 
