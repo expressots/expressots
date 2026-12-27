@@ -1,5 +1,17 @@
 # @expressots/adapter-express
 
+## 4.6.3
+
+### Patch Changes
+
+- Release v4.6.3
+- Updated dependencies [0daa456]
+- Updated dependencies
+- Updated dependencies [9b953ba]
+- Updated dependencies [d9a6ccf]
+  - @expressots/core@4.6.3
+  - @expressots/shared@4.6.3
+
 ## 4.6.2
 
 ### Patch Changes
