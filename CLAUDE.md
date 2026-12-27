@@ -48,7 +48,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
 - **New error codes:**
   - add an entry in `packages/core/src/diagnostics/error-codes.ts`;
   - a preview code carries `preview: true`;
-  - a stable code also gets a row in `llms.txt` and in the template `AGENTS.md`;
+  - a stable code also gets a row in `llms.txt` and in the template's `docs/agents.md`;
   - build type URIs only through `src/error/error-type.ts`.
 - A v5 project has `preview: "v5"` in `expressots.config.ts`. CLI v5 code lives in `packages/cli/src/generate/utils/v5-cmd.ts`, `src/utils/v5-wiring.ts` and `src/check/v5-loader.ts`.
 
@@ -60,7 +60,7 @@ Do not port v4 behaviour just because it exists. Review your own design the way 
   - the docs site (repo expressots/expresso-site-doc; pages go in both `docs/` and `versioned_docs/version-4.0.0/`);
   - package READMEs;
   - `llms.txt`;
-  - the template `AGENTS.md`.
+  - the template `AGENTS.md` (what every change needs, at most 6,000 characters) or its `docs/agents.md` (the rest).
 
   If you can't reach the docs repo, write the docs change into your report.
 
