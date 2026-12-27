@@ -1,44 +1,41 @@
 import {
+    AppError,
+    GET,
+    POST,
+    StatusCode,
     controller,
-    Get,
-    param,
-    Post,
-    validatedBody,
-} from "@expressots/adapter-express";
-import { inject } from "@expressots/core";
-import { z } from "zod";
-import { UserRepository } from "./user.repository";
-
-/**
- * What POST /api/users accepts. The schema is applied before the handler
- * runs: a body that breaks it is answered with 400 and never reaches the
- * repository. Properties the schema does not list are removed.
- */
-export const CreateUserSchema = z.object({
-    email: z.email().max(255),
-    name: z.string().min(1).max(120),
-});
-
-export type CreateUserDto = z.infer<typeof CreateUserSchema>;
+    inject,
+} from "@expressots/core";
+import {
+    UserBodySchema,
+    UserParamsSchema,
+    type UserBodyDTO,
+    type UserParamsDTO,
+} from "./user.dto";
+import { UserRepository, type User } from "./user.repository";
 
 @controller("/users")
 export class UserController {
-    constructor(
-        @inject(UserRepository) private readonly users: UserRepository,
-    ) {}
+    private readonly users = inject(UserRepository);
 
-    @Get("/")
-    list() {
+    @GET("/")
+    list(): Promise<User[]> {
         return this.users.list();
     }
 
-    @Post("/")
-    create(@validatedBody(CreateUserSchema) dto: CreateUserDto) {
-        return this.users.create(dto);
+    @GET("/:id", { params: UserParamsSchema })
+    async get({ params }: { params: UserParamsDTO }): Promise<User> {
+        const user = await this.users.find(params.id);
+        if (!user)
+            throw new AppError(
+                `No user has id ${params.id}`,
+                StatusCode.NotFound,
+            );
+        return user;
     }
 
-    @Get("/:id")
-    findById(@param("id") id: string) {
-        return this.users.findById(id);
+    @POST("/", { body: UserBodySchema, status: StatusCode.Created })
+    create({ body }: { body: UserBodyDTO }): Promise<User> {
+        return this.users.create(body);
     }
 }

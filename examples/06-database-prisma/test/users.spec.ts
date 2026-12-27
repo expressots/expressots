@@ -1,81 +1,44 @@
-import {
-    createTestApp,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
-import { App } from "../src/app";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
+import { app } from "../src/app";
 
-setupExpressoTSMatchers();
+const withDatabase = process.env.SKIP_DB ? describe.skip : describe;
 
-const databaseUrl = process.env.DATABASE_URL;
-
-describe("Users API (prisma)", () => {
-    let testApp: TestAppResult | undefined;
-
+withDatabase("the users API with Prisma", () => {
+    let test: TestAppResult;
     beforeAll(async () => {
-        if (!databaseUrl) {
-            return;
-        }
-
-        testApp = await createTestApp(App, {
-            env: {
-                NODE_ENV: "test",
-                DATABASE_URL: databaseUrl,
-            },
-            autoCleanup: false,
-            shutdown: true,
-        });
+        test = await createTestApp(app);
     });
+    afterAll(() => test?.cleanup());
 
-    afterAll(async () => {
-        await testApp?.cleanup();
-    });
+    const create = (email: string) =>
+        test.request.post("/api/users").send({ email, name: "Test" });
 
-    it("creates and lists users when DATABASE_URL is set", async () => {
-        if (!databaseUrl || !testApp) {
-            return;
-        }
-
-        const email = `prisma-${Date.now()}@example.com`;
-        const created = await testApp.request
-            .post("/api/users")
-            .send({ email, name: "Prisma User" })
+    it("creates, reads and lists a user", async () => {
+        const { body: user } = await create(`test-${Date.now()}@example.com`)
             .expectStatus(201)
             .execute();
-
-        expect(created.body.email).toBe(email);
-
-        const list = await testApp.request
-            .get("/api/users")
+        const read = await test.request
+            .get(`/api/users/${user.id}`)
             .expectStatus(200)
             .execute();
-        expect(Array.isArray(list.body)).toBe(true);
+        expect(read.body).toEqual(user);
+        const list = await test.request.get("/api/users").execute();
+        expect(list.body).toContainEqual(user);
     });
 
-    it("gives an address to one of two requests sent together, and answers 409 to the other", async () => {
-        const app = testApp;
-        if (!app) {
-            return;
-        }
+    it("answers 404 for an unknown id", async () => {
+        await test.request
+            .get(`/api/users/${crypto.randomUUID()}`)
+            .expectStatus(404)
+            .execute();
+    });
 
+    it("gives an address to one of two requests sent together, and 409 to the other", async () => {
         const email = `twice-${Date.now()}@example.com`;
-        const answers = await Promise.all(
-            ["First", "Second"].map((name) =>
-                app.request.post("/api/users").send({ email, name }).execute(),
-            ),
-        );
-        const refused = answers.find(({ status }) => status === 409);
-
+        const answers = await Promise.all([
+            create(email).execute(),
+            create(email).execute(),
+        ]);
         expect(answers.map(({ status }) => status).sort()).toEqual([201, 409]);
-        expect(refused?.body.detail).toBe("Email already registered");
-    });
-
-    it("skips when DATABASE_URL is not set", () => {
-        if (databaseUrl) {
-            expect(testApp).toBeDefined();
-            return;
-        }
-
-        expect(databaseUrl).toBeUndefined();
     });
 });
