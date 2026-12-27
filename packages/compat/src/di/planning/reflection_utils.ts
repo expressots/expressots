@@ -13,7 +13,7 @@ import {
 import { describeRequester } from "./describe_request.js";
 import { Metadata } from "./metadata.js";
 import { Target } from "./target.js";
-import { warnUndecoratedParameters } from "./undecorated_parameter.js";
+import { refuseWrongArguments } from "./undecorated_parameter.js";
 
 // `request` is the request that `func` is built for. Only an error reads it.
 function getDependencies(
@@ -121,7 +121,7 @@ function getTargets(
     !isBaseClass &&
     (constructorTargets.length < iterations || hasUserDeclaredUnknownInjections)
   ) {
-    warnUndecoratedParameters(
+    refuseWrongArguments(
       metadataReader,
       func,
       constructorArgsMetadata,

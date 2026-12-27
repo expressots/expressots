@@ -83,7 +83,7 @@ import { getControllerGuards, getMethodGuards } from "./guard-utils.js";
 import { GuardMiddleware } from "./guard-middleware.js";
 
 import { ValidationService } from "./validation-service.js";
-import { warnIfBodyNotParsed, warnIfNotValidated } from "./dev-warnings.js";
+import { refuseUnappliedRules, warnIfBodyNotParsed, warnIfNotValidated } from "./dev-warnings.js";
 import { InterceptorMiddleware, createInterceptorMiddleware } from "./interceptor-middleware.js";
 import { getHttpContext, setHttpContext } from "./http-context-store.js";
 import { recordedError, thrownError } from "./thrown-error.js";
@@ -530,11 +530,9 @@ export class InversifyExpressServer {
           if (parameterMetadata) {
             paramList = parameterMetadata[metadata.key] || [];
           }
-          warnIfNotValidated(
-            controller.constructor as NewableFunction,
-            metadata.key,
-            this._validationService,
-          );
+          const controllerClass = controller.constructor as NewableFunction;
+          refuseUnappliedRules(controllerClass, metadata.key, this._validationService);
+          warnIfNotValidated(controllerClass, metadata.key, this._validationService);
 
           // Create base handler
           let handler: express.RequestHandler = this.handlerFactory(
@@ -571,7 +569,6 @@ export class InversifyExpressServer {
           const fullPath = joinRoutePaths(this._routingConfig.rootPath, routePath);
           this.routes.push(fullPath);
 
-          const controllerClass = controller.constructor as NewableFunction;
           const route = `${metadata.method.toUpperCase()} ${fullPath} (${controllerClass.name}.${metadata.key})`;
           if (
             getControllerGuards(controllerClass).length > 0 ||
@@ -637,13 +634,15 @@ export class InversifyExpressServer {
    * Stop the start when routes declare guards that could not run.
    *
    * @param guardedRoutes - Every route that declares a guard.
-   * @throws FrameworkError EXP4004 when the guard system is not set up.
+   * @throws FrameworkError EXP4004 when the guard system is not set up, and
+   * EXP4019 when it refuses the application's guard cache.
    * @private
    */
   private refuseUnguardedRoutes(guardedRoutes: Array<string>): void {
     if (guardedRoutes.length === 0) return;
 
-    const { problem, isSetUp } = this.resolveGuardMiddleware();
+    const { problem, isSetUp, refusal } = this.resolveGuardMiddleware();
+    if (refusal) throw refusal;
     if (!problem) return;
 
     throw new FrameworkError(
@@ -669,6 +668,8 @@ export class InversifyExpressServer {
     problem?: string;
     /** Everything is bound, and creating it failed. */
     isSetUp?: boolean;
+    /** Why it refuses the application's guard cache. It names the fix. */
+    refusal?: FrameworkError;
   } {
     const missing = [GuardExecutor, GuardContextFactory, GuardMiddleware].filter(
       (service) => !this._container.isBound(service),
@@ -687,6 +688,7 @@ export class InversifyExpressServer {
       return {
         problem: `the guard system could not be created (${message.split("\n")[0]})`,
         isSetUp: true,
+        refusal: error instanceof FrameworkError && error.code === "EXP4019" ? error : undefined,
       };
     }
   }

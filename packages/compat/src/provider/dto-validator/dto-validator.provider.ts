@@ -2,13 +2,14 @@ import "reflect-metadata";
 
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import { StatusCode } from "../../error/status-code.js";
-import { errorTypeUri } from "@expressots/core-v5/diagnostics";
+import { errorTypeUri, FrameworkError } from "@expressots/core-v5/diagnostics";
 import {
   ensureJsonType,
   sendRefusal,
   wantsProblemJson,
 } from "../../error/problem.js";
 import { packageResolver } from "./package-resolver.js";
+import { isInstalled } from "../../utils/node-require.js";
 import { Logger } from "../logger/logger.provider.js";
 import { ClassValidatorAdapter } from "../validation/adapters/class-validator.adapter.js";
 import { HelpfulErrorFormatter } from "../validation/helpful-error-formatter.js";
@@ -20,7 +21,6 @@ function sendValidationProblem(
   req: Request,
   res: Response,
   errors: FieldErrors,
-  oldMembers: Record<string, unknown>,
 ): void {
   // An error about the whole body, such as a list, names no property.
   const named = errors.map((error) => ({
@@ -40,13 +40,23 @@ function sendValidationProblem(
     errorCode: "EXP3003",
     errors: fields,
   };
-  sendRefusal(
-    req,
-    res,
-    StatusCode.BadRequest,
-    detail ?? "",
-    members,
-    oldMembers,
+  sendRefusal(req, res, StatusCode.BadRequest, detail ?? "", members);
+}
+
+/** What a DTO is refused with whose rules nothing can apply. */
+function cannotValidate(
+  type: new () => object,
+  missing: Array<string>,
+): FrameworkError {
+  const call = `ValidateDTO(${type.name || "…"})`;
+  return new FrameworkError(
+    `${call} needs ${missing.join(" and ")}, which could not be loaded.`,
+    "EXP3002",
+    {
+      requestedBy: call,
+      why: "without it no rule of the class can be applied, and every body would be accepted unchecked.",
+      fix: "install class-validator and class-transformer in the application.",
+    },
   );
 }
 
@@ -58,12 +68,18 @@ function sendValidationProblem(
  * of `@validatedBody()`, whose `errors` name each field.
  * @param type - The type of the DTO to validate.
  * @returns A RequestHandler function.
- * @throws An exception if the DTO is invalid.
+ * @throws `EXP3002`, where it is called, when class-validator or
+ * class-transformer is not installed.
  * @public API
  */
 export function ValidateDTO<T extends object>(
   type: new () => T,
 ): RequestHandler {
+  const missing = ["class-validator", "class-transformer"].filter(
+    (name) => !isInstalled(name),
+  );
+  if (missing.length > 0) throw cannotValidate(type, missing);
+
   return async (req: Request, res: Response, next: NextFunction) => {
     const logger: Logger = new Logger();
 
@@ -71,7 +87,12 @@ export function ValidateDTO<T extends object>(
     const classTransformer = await packageResolver("class-transformer");
 
     if (!classValidator || !classTransformer) {
-      return next();
+      // Installed, or the call above had thrown, but it does not load.
+      const broken = [
+        classValidator ? "" : "class-validator",
+        classTransformer ? "" : "class-transformer",
+      ].filter(Boolean);
+      return next(cannotValidate(type, broken));
     }
 
     try {
@@ -80,6 +101,11 @@ export function ValidateDTO<T extends object>(
       );
 
       if (errors.length > 0) {
+        if (wantsProblemJson(req)) {
+          sendValidationProblem(req, res, errors);
+          return;
+        }
+
         type DTOError = { property: string; messages: Array<string> };
         const DTO = errors.reduce(
           (
@@ -103,11 +129,6 @@ export function ValidateDTO<T extends object>(
         );
 
         const errorMessage = "Bad Request";
-        if (wantsProblemJson(req)) {
-          sendValidationProblem(req, res, errors, { errorMessage, DTO });
-          return;
-        }
-
         ensureJsonType(res, "application/json");
         res.status(StatusCode.BadRequest).json({
           errorCode: StatusCode.BadRequest,

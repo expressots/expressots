@@ -5,6 +5,7 @@ import "reflect-metadata";
 import { StatusCode } from "../../../error/status-code";
 import { ValidateDTO } from "../dto-validator.provider";
 import { packageResolver } from "../package-resolver";
+import * as nodeRequire from "../../../utils/node-require";
 
 // Mocking the packageResolver function
 jest.mock("../package-resolver", () => {
@@ -105,23 +106,44 @@ describe("ValidateDTO() ValidateDTO method", () => {
       expect(next).not.toHaveBeenCalled();
     });
 
-    it("should call next() if class-validator or class-transformer is not resolved", async () => {
-      // Arrange
+    it.each([["class-validator"], ["class-transformer"]])(
+      "throws EXP3002 where it is called when %s is not installed",
+      (missing) => {
+        class CreateUserDto {}
+        jest
+          .spyOn(nodeRequire, "isInstalled")
+          .mockImplementation((name) => name !== missing);
+
+        try {
+          expect(() => ValidateDTO(CreateUserDto)).toThrow(
+            expect.objectContaining({
+              code: "EXP3002",
+              message: expect.stringContaining(
+                `ValidateDTO(CreateUserDto) needs ${missing}, which`,
+              ),
+            }),
+          );
+        } finally {
+          jest.restoreAllMocks();
+        }
+      },
+    );
+
+    it("refuses the request when an installed package does not load", async () => {
       const req = mockRequest();
       const res = mockResponse();
-      const next = mockNextFunction;
+      const next = jest.fn();
 
-      (packageResolver as jest.Mock).mockResolvedValueOnce(null);
+      (packageResolver as jest.Mock).mockResolvedValueOnce({});
+      (packageResolver as jest.Mock).mockResolvedValueOnce(undefined);
 
-      const middleware = ValidateDTO(class {});
+      await ValidateDTO(class CreateUserDto {})(req, res, next);
 
-      // Act
-      await middleware(req, res, next);
-
-      // Assert
-      expect(next).toHaveBeenCalled();
-      expect(res.status).not.toHaveBeenCalled();
-      expect(res.json).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(next.mock.calls[0][0]).toMatchObject({
+        code: "EXP3002",
+        message: expect.stringContaining("needs class-transformer, which"),
+      });
     });
 
     it("should handle exceptions and call next with error", async () => {

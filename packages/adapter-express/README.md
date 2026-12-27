@@ -125,7 +125,7 @@ void main();
 
 ## Answers and logs in production
 
-- An error nobody handled answers a problem document (`application/problem+json`) without the error's message. `setErrorHandler()` still wins.
+- An error nobody handled answers a problem document (`application/problem+json`). It has an `AppError`'s message, not that of an unexpected error, which is logged. `setErrorHandler()` still wins.
 - The banner and every log line are JSON. `EXPRESSOTS_LOG=text` gives text.
 
 ## Requirements

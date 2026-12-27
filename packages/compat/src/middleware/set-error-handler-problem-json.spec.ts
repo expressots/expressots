@@ -31,7 +31,9 @@ async function answer(
   url = "/users/42",
 ): Promise<Answer> {
   const result: Answer = { next: [] };
+  const req = { method: "GET", originalUrl: url, url, path: url.split("?")[0] };
   const res = {
+    req,
     headersSent: false,
     status(code: number) {
       result.status = code;
@@ -50,7 +52,6 @@ async function answer(
       return res;
     },
   };
-  const req = { method: "GET", originalUrl: url, url, path: url.split("?")[0] };
   await handler(
     error,
     req as unknown as Request,
@@ -106,6 +107,26 @@ describe("without the option", () => {
       next: [],
     });
     expect(middleware.isProblemJsonEnabled()).toBe(false);
+  });
+
+  it("logs what it answers with a 5xx, whatever status the error has", async () => {
+    const { handler } = handlerFor({});
+    const upstream = Object.assign(new Error("secret"), { status: 404 });
+
+    expect((await answer(handler, upstream, "/orders?page=2")).status).toBe(
+      500,
+    );
+    await answer(handler, new AppError("Closed", 503));
+    await answer(handler, new AppError("User 42 not found", 404));
+
+    expect(logged.mock.calls).toEqual([
+      ["Unhandled error in GET /orders", "error-handler", upstream],
+      [
+        "Unhandled error in GET /users/42",
+        "error-handler",
+        expect.objectContaining({ message: "Closed" }),
+      ],
+    ]);
   });
 });
 
@@ -215,6 +236,28 @@ describe("with problemJson", () => {
     );
   });
 
+  it("in production keeps a 4xx status, withholds the text and logs it", async () => {
+    process.env.NODE_ENV = "production";
+    const { handler } = handlerFor({ problemJson: true });
+    const upstream = Object.assign(new Error("billing.internal said no"), {
+      status: 404,
+    });
+
+    const { status, body } = await answer(handler, upstream, "/orders?page=2");
+
+    expect(status).toBe(404);
+    expect(body).toMatchObject({
+      detail: "An unexpected error occurred.",
+      error: "An unexpected error occurred.",
+    });
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(logged).toHaveBeenCalledWith(
+      "Unhandled error in GET /orders",
+      "error-handler",
+      upstream,
+    );
+  });
+
   it("puts the stack trace in the document only with showStackTrace", async () => {
     const stdout = jest
       .spyOn(process.stdout, "write")
@@ -301,6 +344,25 @@ describe("an error no exception filter handles", () => {
 
     expect(result.type).toBe("application/json");
     expect(result.body).toEqual({ code: 404, error: "User 42 not found" });
+  });
+
+  it("shows its message in the stack trace outside production only", async () => {
+    const middleware = new ExceptionHandlerMiddleware(
+      undefined,
+      noFilters,
+      true,
+    );
+    const stackOf = async (error: Error): Promise<unknown> =>
+      (await answer(middleware.handle as ErrorHandler, error)).body?.stack;
+    const error = new Error("password hunter2 rejected");
+
+    expect(await stackOf(error)).toBe(error.stack);
+    process.env.NODE_ENV = "production";
+    expect(await stackOf(error)).toMatch(
+      /^An unexpected error occurred\.\n\s+at /,
+    );
+    expect(await stackOf(error)).not.toContain("hunter2");
+    expect(await stackOf(new AppError("No user", 404))).toContain("No user");
   });
 
   it("is handed to the fallback when there is one", async () => {

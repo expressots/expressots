@@ -5,7 +5,7 @@
 // reads what comes back over HTTP: status, content type and body.
 
 import "reflect-metadata";
-import { AppError } from "@expressots/core";
+import { AppError, Logger } from "@expressots/core";
 import { IsString, MinLength } from "class-validator";
 import type { AddressInfo } from "node:net";
 import * as yup from "yup";
@@ -83,6 +83,9 @@ function failingRoutes(app: MicroApp): void {
   app.get("/unexpected", () => {
     throw new Error("database password is hunter2");
   });
+  app.get("/upstream", () => {
+    throw Object.assign(new Error("GET http://billing.internal answered 404"), { status: 404 });
+  });
   app.get("/private", () => {
     throw AppError.unauthorized();
   });
@@ -132,6 +135,32 @@ describe("micro() with setErrorHandler({ problemJson: true })", () => {
     expect(answer.contentType).toBe(PROBLEM);
     expect(answer.body.detail).toBe("An unexpected error occurred.");
     expect(answer.text).not.toContain("hunter2");
+  });
+
+  it("logs a 4xx whose text it withholds in production", async () => {
+    const logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    try {
+      const shown = await send("GET", "/upstream");
+      expect(shown.body.detail).toBe("GET http://billing.internal answered 404");
+      expect(logged).not.toHaveBeenCalled();
+
+      const answer = await inProduction(() => send("GET", "/upstream?token=1"));
+      expect(answer.status).toBe(404);
+      expect(answer.text).not.toContain("billing");
+      expect(logged.mock.calls).toEqual([
+        [
+          "Unhandled error in GET /upstream",
+          "micro",
+          expect.objectContaining({ message: "GET http://billing.internal answered 404" }),
+        ],
+      ]);
+
+      logged.mockClear();
+      await inProduction(() => send("GET", "/users/42"));
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("answers an AppError with its own status, type and message, in production too", async () => {

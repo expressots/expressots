@@ -8,7 +8,7 @@
 import { devWarning } from "../../../diagnostics/dev-warning.js";
 import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { packageResolver } from "../../dto-validator/package-resolver.js";
-import { nodeRequire } from "../../../utils/node-require.js";
+import { isInstalled, nodeRequire } from "../../../utils/node-require.js";
 import { validatorFault } from "../validator-fault.js";
 import {
   IValidationAdapter,
@@ -16,6 +16,23 @@ import {
   ValidationOptions,
   ValidationResult,
 } from "../validation.interface.js";
+
+/** What a class with rules is refused with when nothing can apply them. */
+function cannotApplyRules(
+  schema: NewableFunction,
+  missing: string,
+  requestedBy?: string,
+): FrameworkError {
+  return new FrameworkError(
+    `${schema.name || "A class"} declares validation rules, but ${missing} could not be loaded, so the rules cannot be applied.`,
+    "EXP3002",
+    {
+      requestedBy,
+      why: "accepting the value unchecked would let through what the rules forbid.",
+      fix: "install class-validator and class-transformer in the application.",
+    },
+  );
+}
 
 /**
  * Validation adapter for class-validator library
@@ -82,6 +99,28 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
   }
 
   /**
+   * Refuse a class whose rules nothing can apply, because class-validator
+   * or class-transformer is not installed. The adapter calls it when a
+   * route is registered, so that the application does not start.
+   *
+   * @param schema - The class a value is validated against.
+   * @param requestedBy - The handler that takes the value.
+   * @internal
+   */
+  refuseUnappliedRules(schema: unknown, requestedBy: string): void {
+    const missing = ["class-validator", "class-transformer"].filter(
+      (name) => !isInstalled(name),
+    );
+    if (missing.length === 0 || typeof schema !== "function") return;
+    if (!this.declaresRules(schema as NewableFunction)) return;
+    throw cannotApplyRules(
+      schema as NewableFunction,
+      missing.join(" and "),
+      requestedBy,
+    );
+  }
+
+  /**
    * Validate data against a class-validator decorated class
    */
   async validate(
@@ -104,14 +143,7 @@ export class ClassValidatorAdapter implements IValidationAdapter<NewableFunction
       // value through would accept exactly what the rules forbid, so the
       // request is refused, in every environment.
       if (this.declaresRules(schema)) {
-        throw new FrameworkError(
-          `${schema.name || "A class"} declares validation rules, but ${missing} could not be loaded, so the rules cannot be applied.`,
-          "EXP3002",
-          {
-            why: "accepting the value unchecked would let through what the rules forbid, so the request is refused.",
-            fix: "install class-validator and class-transformer in the application.",
-          },
-        );
+        throw cannotApplyRules(schema, missing);
       }
 
       // A class with no rules has nothing to apply: the value passes, as

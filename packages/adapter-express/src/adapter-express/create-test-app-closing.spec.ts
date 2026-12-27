@@ -1,5 +1,5 @@
-// What createTestApp() leaves open: when a start fails, and after `cleanup()`
-// with `shutdown: true`. An application runs in a process of its own that
+// What createTestApp() leaves open: when a start fails, and after `cleanup()`,
+// which shuts the application down unless `shutdown: false` is set. An application runs in a process of its own that
 // nobody ends: it has to end by itself, or its status is null.
 
 import * as ts from "typescript";
@@ -70,7 +70,7 @@ describe("a start that fails", () => {
     throw boom;
   }`;
 
-  it("closes the server, passes on the error, and lets the process end", () => {
+  it("shuts down, passes on the error, and lets the process end", () => {
     const { status, results } = run({
       provider,
       app,
@@ -80,7 +80,7 @@ describe("a start that fails", () => {
   save({ same: error === boom, listening: server!.listening, events, kept: process.env.KEPT });`,
     });
 
-    expect(results).toEqual({ same: true, listening: false, events: [], kept: "before" });
+    expect(results).toEqual({ same: true, listening: false, events: ["shutdown"], kept: "before" });
     expect(status).toBe(0);
   }, 90_000);
 
@@ -160,12 +160,12 @@ describe("cleanup()", () => {
     expect(status).toBe(0);
   }, 90_000);
 
-  it("closes the server alone without the option", () => {
+  it("closes the server alone with `shutdown: false`", () => {
     const { status, results } = run({
       provider,
       app: `async serverShutdown() { events.push("serverShutdown"); }`,
       test: `
-  const { cleanup, container } = await createTestApp(App);
+  const { cleanup, container } = await createTestApp(App, { shutdown: false });
   await cleanup();
   save({ events: [...events], listening: server!.listening });
   await container.get(Database).shutdown();`,
@@ -233,7 +233,7 @@ describe("cleanup()", () => {
     });
 
     expect(results).toEqual({
-      message: expect.stringContaining("Fix: update @expressots/adapter-express to 4.6.0 or later"),
+      message: expect.stringContaining("or let its class extend AppExpress, which has stop()"),
       started: false,
     });
     expect(status).toBe(0);

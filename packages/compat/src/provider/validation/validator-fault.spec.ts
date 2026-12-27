@@ -1,6 +1,9 @@
 // What a client is told when a validator throws: the application's own
-// message, and never one of the engine's, which quote the input.
+// message outside production, in production only one meant for the client,
+// and never one of the engine's, which quote the input.
 
+import { AppError } from "../../error/app-error";
+import { Logger } from "../logger/logger.provider";
 import { validatorFault } from "./validator-fault";
 
 const thrownBy = (run: () => unknown): unknown => {
@@ -13,6 +16,17 @@ const thrownBy = (run: () => unknown): unknown => {
 };
 
 describe("validatorFault()", () => {
+  const environment = process.env.NODE_ENV;
+  let logged: jest.SpyInstance;
+
+  beforeEach(() => {
+    logged = jest.spyOn(Logger.prototype, "error").mockImplementation();
+  });
+  afterEach(() => {
+    logged.mockRestore();
+    process.env.NODE_ENV = environment;
+  });
+
   it.each([
     ["JSON.parse", () => JSON.parse("s3cret")],
     ["BigInt", () => BigInt("s3cret")],
@@ -27,9 +41,41 @@ describe("validatorFault()", () => {
     });
   });
 
-  it("keeps the message of an Error the application throws", () => {
+  it("keeps the message of an Error outside production", () => {
     expect(validatorFault(new Error("The list is closed")).message).toBe(
       "The list is closed",
     );
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  describe("in production", () => {
+    beforeEach(() => {
+      process.env.NODE_ENV = "production";
+    });
+
+    it("withholds the message of a plain Error, and logs the error", () => {
+      const error = new Error("connect ECONNREFUSED 10.0.0.7");
+      expect(validatorFault(error).message).toBe(
+        "Validation failed unexpectedly",
+      );
+      expect(logged).toHaveBeenCalledWith(
+        "A validator threw an error",
+        "validation",
+        error,
+      );
+    });
+
+    it.each([
+      ["an AppError", new AppError("The list is closed", 409)],
+      [
+        "an error marked expose",
+        Object.assign(new Error("The list is closed"), {
+          status: 400,
+          expose: true,
+        }),
+      ],
+    ])("sends the message of %s", (_name, error) => {
+      expect(validatorFault(error).message).toBe("The list is closed");
+    });
   });
 });

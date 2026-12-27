@@ -70,9 +70,7 @@ describe("shutdown: true for an application without stop()", () => {
     expect(error.details).toEqual({
       requestedBy: "OldApp",
       why: expect.stringContaining("stop()"),
-      fix: expect.stringMatching(
-        /^update @expressots\/adapter-express to 4\.6\.0 or later/,
-      ),
+      fix: expect.stringContaining("extend AppExpress"),
     });
     expect(started).toBe(0);
     // Or the test runner could not print the error.

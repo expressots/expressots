@@ -40,9 +40,9 @@ export interface CreateTestAppOptions {
   mockProviders?: Array<MockProviderConfig>;
 
   /**
-   * Variables set on `process.env` before the application is made; `cleanup()`
-   * puts back what they replaced. `NODE_ENV` is `"test"` whatever is given
-   * here, and stays so after a v4 application's `cleanup()` unless named here.
+   * Variables set on `process.env` before the application is made. `NODE_ENV`
+   * is `"test"` whatever is given here. `cleanup()` puts back all of
+   * `process.env`, also what the test or the application set after the start.
    */
   env?: Record<string, string>;
 
@@ -74,11 +74,13 @@ export interface CreateTestAppOptions {
   autoCleanup?: boolean;
 
   /**
-   * Have `cleanup()` run the providers' `shutdown()` and the application's
-   * `serverShutdown()` too, and remove its signal handlers. So does a start
-   * that fails. The application needs a `stop()`, which `AppExpress` has since
-   * 4.6.0 (EXP4015). A v5 application's `cleanup()` always does.
-   * @default false, and true from 5.0
+   * `cleanup()` and `close()` run the providers' `shutdown()` and the
+   * application's `serverShutdown()`, and remove its signal handlers. So does
+   * a start that fails. With `false` they only close the server; a v5
+   * application is always stopped.
+   *
+   * `true` is refused for an application without `stop()` (EXP4015).
+   * @default true
    */
   shutdown?: boolean;
 
@@ -121,8 +123,8 @@ export interface TestAppResult {
   baseUrl: string;
 
   /**
-   * Cleanup function to close the server, and with the `shutdown` option all
-   * that the application opened.
+   * Stop the application, close the server and put back `process.env` as it
+   * was before `createTestApp()`.
    */
   cleanup: () => Promise<void>;
 }
@@ -227,8 +229,9 @@ export interface MockProviderOptions<T> {
   autoMock?: boolean;
 
   /**
-   * Has no effect: `jest.fn()` or `vi.fn()` is used where there is one, and a
-   * mock function of this package elsewhere.
+   * Has no effect.
+   * @deprecated Remove it: `jest.fn()` or `vi.fn()` is used where there is
+   * one, and a mock function of this package elsewhere.
    */
   mockFramework?: "jest" | "vitest";
 }
@@ -265,8 +268,9 @@ export interface MockProviderResult<T, D extends Array<any> = Array<any>> {
   clearAllMocks: () => void;
 
   /**
-   * Log a warning for each mocked method that was never called. It never
-   * throws, so it fails no test: use `expect(mock).toHaveBeenCalled()`.
+   * Log a warning for each mocked method that was never called.
+   * @deprecated It never throws, so it fails no test. Write
+   * `expect(mocks.Name.method).toHaveBeenCalled()`.
    */
   verifyAllMocks: () => void;
 }
@@ -420,6 +424,11 @@ export interface SnapshotRequest {
   send(body: unknown): SnapshotRequest;
   query(params: Record<string, string | number | boolean>): SnapshotRequest;
   auth(token: string, type?: "Bearer" | "Basic"): SnapshotRequest;
+  /**
+   * Throws (EXP4006): the file would not be sent.
+   * @deprecated To test an upload, call `fetch()` with a `FormData` body on
+   * the `baseUrl` of a v4 application, or on `app.handler()` of a v5 one.
+   */
   attach(field: string, filePath: string): SnapshotRequest;
   type(contentType: string): SnapshotRequest;
   accept(contentType: string): SnapshotRequest;
@@ -752,6 +761,8 @@ export interface CreateTestDatabaseOptions {
 
   /**
    * Has no effect: there is no connection to a database.
+   * @deprecated Remove it. To test with a database, connect to it in the test
+   * and pass the client in `mockProviders`.
    */
   connectionString?: string;
 
@@ -761,12 +772,14 @@ export interface CreateTestDatabaseOptions {
   fixtures?: Array<DatabaseFixture>;
 
   /**
-   * Has no effect: the in-memory store has no schema.
+   * Has no effect.
+   * @deprecated Remove it: the in-memory store has no schema.
    */
   autoMigrate?: boolean;
 
   /**
-   * Has no effect: call `reset()` or `clear()` in `beforeEach`.
+   * Has no effect.
+   * @deprecated Remove it, and call `reset()` or `clear()` in `beforeEach`.
    */
   cleanBetweenTests?: boolean;
 }
