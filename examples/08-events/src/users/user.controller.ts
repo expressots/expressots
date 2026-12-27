@@ -8,10 +8,10 @@ type CreateUserDTO = z.infer<typeof CreateUserSchema>;
 
 @controller("/users")
 export class UserController {
-  private readonly users = inject(UserService);
+    private readonly users = inject(UserService);
 
-  @POST("/", { body: CreateUserSchema, status: StatusCode.Created })
-  create({ body }: { body: CreateUserDTO }): Promise<User> {
-    return this.users.create(body.email);
-  }
+    @POST("/", { body: CreateUserSchema, status: StatusCode.Created })
+    create({ body }: { body: CreateUserDTO }): Promise<User> {
+        return this.users.create(body.email);
+    }
 }
