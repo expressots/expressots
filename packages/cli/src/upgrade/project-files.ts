@@ -25,7 +25,6 @@ const RANGE_5 = "^5.0.0";
 /** What core 5 has under `/testing`; the rest of 4.6's is only in compat. */
 const TESTING_5 = new Set([
 	"createTestApp",
-	"setupExpressoTSMatchers",
 	"isV5App",
 	"startTestApp",
 	"createFluentRequest",
@@ -39,6 +38,8 @@ const TESTING_5 = new Set([
 	"TestAppResult",
 	"TimeAssertion",
 ]);
+/** Options of `createTestApp()` that only compat's takes. */
+const TESTING_4 = /^(skipModules|enableLogging|autoCleanup|shutdown|port)$/;
 /** What v4 needed, and the package whose import says that the project still does. */
 const V4_PACKAGES: Readonly<Record<string, string>> = {
 	[ADAPTER]: ADAPTER,
@@ -501,6 +502,22 @@ export class ProjectFiles {
 			ts.ScriptTarget.Latest,
 			true,
 		);
+		const givesOption = (node: TS.Node): boolean =>
+			(ts.isCallExpression(node) &&
+				ts.isIdentifier(node.expression) &&
+				node.expression.text === "createTestApp" &&
+				node.arguments.some(
+					(options) =>
+						ts.isObjectLiteralExpression(options) &&
+						options.properties.some(
+							({ name }) =>
+								name !== undefined &&
+								ts.isIdentifier(name) &&
+								TESTING_4.test(name.text),
+						),
+				)) ||
+			(ts.forEachChild(node, givesOption) ?? false);
+		if (statements.some(givesOption)) return true;
 		return statements.some((one) => {
 			if (
 				!ts.isImportDeclaration(one) ||

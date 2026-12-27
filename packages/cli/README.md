@@ -457,7 +457,7 @@ The build of `render.yaml` installs the development dependencies too, which
 Alone, it shows what each module becomes, as a diff, and what blocks the rest: it
 writes no file and runs none of the project's code. With `--write` it moves the
 modules that are ready; the others stay on v4. The installed `@expressots/core` has
-to be 4.6 or later. Run `npm install` after each `--write`.
+to be 4.6 or later. After each `--write`, install with the command it prints.
 
 | In the project                                             | `@expressots/core` in `package.json` | v5's names come from    |
 | ---------------------------------------------------------- | ------------------------------------ | ----------------------- |
@@ -465,8 +465,9 @@ to be 4.6 or later. Run `npm install` after each `--write`.
 | Nothing of v4 is left, or it began with the preview of 4.6 | `^5.0.0`                             | `@expressots/core`      |
 
 The run that moves the last v4 code goes to the second row by itself, and takes out
-v4's packages that nothing uses. Its files compile only after `npm install`, because
-the installed core has v5's names in another place. A project made with the 4.6
+v4's packages that nothing uses. Its files compile only after the install it prints,
+`npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares versions only and
+keeps compat 5 in core's place. A project made with the 4.6
 preview (`preview: "v5"`) gets there with `expressots upgrade --write`.
 
 ```bash

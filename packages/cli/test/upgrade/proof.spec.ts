@@ -207,9 +207,11 @@ it("checks with the project's own settings", () => {
 		},
 		include: ["src/**/*.ts"],
 	};
-	expect(
-		run(project({ ...files, "tsconfig.json": JSON.stringify(loose) })).ok,
-	).toBe(true);
+	const { ok, findings } = run(
+		project({ ...files, "tsconfig.json": JSON.stringify(loose) }),
+	);
+	expect(findings.filter(({ level }) => level === "blocked")).toEqual([]);
+	expect(ok).toBe(true);
 });
 
 it("refuses what it cannot write whole", () => {
@@ -283,7 +285,7 @@ export const MODULES = [combineModules(...PAIR), ThreeModule];
 		{
 			line: 1,
 			old: `import { combineModules, type ContainerModule } from "@expressots/core";`,
-			new: `import { combineModules, type ModuleRecord } from "@expressots/core/next";`,
+			new: `import { combineModules, type ModuleRecord } from "@expressots/core";`,
 		},
 		{
 			line: 5,
@@ -330,11 +332,7 @@ export class One {
 	});
 	const { changes } = run(root);
 	expect(changes.find(({ file }) => file === "src/one.ts")?.edits).toEqual([
-		{
-			line: 1,
-			old: "import { inject, provideSingleton } from '@expressots/core'",
-			new: "import { inject, provideSingleton } from '@expressots/core/next'",
-		},
+		// The import already names v5's core.
 		{
 			line: 4,
 			old: "@provideSingleton(One)",

@@ -867,8 +867,17 @@ class Upgrade {
 				if (this.appBlocked || moving.some(stays)) continue;
 				if (!isWhole && !this.canAuthenticate(moving)) return;
 				created = new Map(rewrite.created);
-				if (isWhole) this.ownEnv(created, edits);
-				errors = this.proveProject(edits, created, isWhole);
+				const owned = new Map(edits);
+				const made = new Map(created);
+				if (isWhole) this.ownEnv(made, owned);
+				errors = this.proveProject(owned, made, isWhole);
+				if (errors.length === 0) {
+					edits = owned;
+					created = made;
+				} else if (isWhole) {
+					// The import of `loadEnvSync` may be what brings Node's types.
+					errors = this.proveProject(edits, created, isWhole);
+				}
 			} catch (error) {
 				if (!(error instanceof OverlapError)) throw error;
 				this.fileEdits.clear();

@@ -509,7 +509,7 @@ Since 5.0, `@expressots/core` is v5, and v4's API is `@expressots/compat`, insta
 | Nothing of v4 left | `"@expressots/core": "^5.0.0"`; `adapter-express`, `shared` and Express go, each only if nothing uses it | `@expressots/core`      |
 
 - **From the first to the second in one run.** `upgrade` writes with `/next` and proves that: the type check and `check` run on the packages that are installed, and those (core 4.6 or compat) have v5's names only there. After the proof it writes the root path as the last texts. If that write fails, or a signal arrives before it, every file is as it was before the run.
-- **Then install.** The files import from core 5 while an older one is installed, so nothing compiles before `npm install`. The output says so first.
+- **Then install.** The files import from core 5 while an older one is installed, so nothing compiles before the install. The output says so first. Its command names the package, `npm install "@expressots/core@^5.0.0"`: npm compares versions only, and a plain `npm install` keeps compat 5 in core's place (seen on `templates/application`).
 - **A project of the 4.6 preview** has only the last step to do. `check` accepts both paths.
 - **`src/env.ts`.** v5 has no `loadEnvSync()`. Where the call is the only thing v4 is needed for, and has no option but `files`, `upgrade` writes the same reading of the files with Node's `parseEnv`. Any other call stays, and v4 with it; `notes` names the line.
 - **Custom scopes** block (`no-v5-form`): 5.0 refuses them with EXP4013. The finding has that error's fix. Only files that the entry point loads count, since a finding here holds back the project. `check/custom-scopes.ts` reads them for `check` and `upgrade` alike.

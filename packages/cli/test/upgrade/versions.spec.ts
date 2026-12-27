@@ -71,7 +71,10 @@ it("goes to compat with the first module, and to plain core with the last", asyn
 	git(root, "add", "-A");
 	git(root, "commit", "-qm", "a");
 	const last = cli(root, "--write").json;
-	expect(last).toMatchObject({ ok: true, next: ["npm install"] });
+	expect(last).toMatchObject({
+		ok: true,
+		next: ['npm install "@expressots/core@^5.0.0"'],
+	});
 	expect(last.notes?.[0]).toMatch(/^Install before anything else/);
 	const left = dependencies(root);
 	expect(left["@expressots/core"]).toBe("^5.0.0");
@@ -96,6 +99,30 @@ it("goes to compat with the first module, and to plain core with the last", asyn
 		),
 	).toEqual([{ A: "one shop" }, { B: "one shop" }]);
 });
+
+it.each([
+	["a matcher", "createTestApp, setupExpressoTSMatchers", "{}"],
+	["an option", "createTestApp", "{ autoCleanup: false }"],
+])(
+	"keeps compat for a test that uses %s core 5 does not have",
+	(_name, names, options) => {
+		const root = project(
+			files({
+				"test/a.check.ts": `import { ${names} } from "@expressots/core/testing";
+import { App } from "../src/app";
+export const made = () => createTestApp(App, ${options});
+`,
+			}),
+		);
+		const { json, plan } = upgrade({ cwd: root, modules: [], without: [] });
+		expect(json.ok).toBe(true);
+		expect(json.notes?.join()).toContain("for test/a.check.ts:1.");
+		const manifest = plan!.files.find(
+			(one) => one.path === "package.json",
+		)!;
+		expect(manifest.last ?? manifest.after).toContain(ALIAS);
+	},
+);
 
 it("moves a project of the 4.6 preview to plain core, once", () => {
 	const root = project({

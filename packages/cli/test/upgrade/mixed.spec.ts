@@ -484,7 +484,9 @@ export const v5App = () => createTestApp(app);
 				.replace(/import type .*/, "type Account = { id: string };"),
 		);
 		git(root, "commit", "-qam", "no v4 authenticator");
-		expect(cli(root, "--write").status).toBe(0);
+		const clean = cli(root, "--write");
+		expect(clean.json.notes ?? []).toEqual([]);
+		expect(clean.status).toBe(0);
 		expect(read(root, "package.json")).not.toMatch(/express"|adapter/);
 		expect(read(root, "tsconfig.json")).not.toMatch(/Decorator/);
 		git(root, "commit", "-qam", "clean");
