@@ -507,6 +507,11 @@ export interface IMiddleware {
    * this.Middleware.add(new AuthMiddleware());
    * ```
    *
+   * Everything that is added runs, in the order it was added: functions of one
+   * name, instances of one class and several entries for one path too. Only the
+   * very same function or instance, added again for the same path or again
+   * without one, runs once.
+   *
    * With a `path`, the middleware runs for that path and all below it. The
    * global prefix is put before the path; a path that already begins with the
    * prefix is taken as it is written too. A path that fits no route is named
@@ -760,7 +765,8 @@ export interface IMiddleware {
   getByName(name: string): MiddlewareEntry | undefined;
 
   /**
-   * Remove a middleware from the pipeline by name.
+   * Remove a middleware from the pipeline by name. Of several with one name,
+   * the second is `name (2)`, the third `name (3)`.
    *
    * @param name - The middleware name to remove
    * @returns True if removed, false if not found

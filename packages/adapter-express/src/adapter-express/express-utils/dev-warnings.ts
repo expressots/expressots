@@ -6,10 +6,11 @@
 // production, through `devWarning` in `@expressots/core`.
 
 import type { Request } from "express";
-import { detectSchemaType, devWarning, devWarningsEnabled } from "@expressots/core";
+import { detectSchemaType, devWarning, devWarningsEnabled, startupWarning } from "@expressots/core";
 import { PARAMETER_TYPE } from "./constants.js";
 import type { NewableFunction, ParameterMetadata } from "./interfaces.js";
 import { getControllerParameterMetadata } from "./utils.js";
+import { loadRulePackages } from "./type-rules.js";
 import {
   getSchemalessParameters,
   getValidationMetadata,
@@ -97,8 +98,8 @@ export function warnIfBodyNotParsed(
  * then accepted without the checks its class declares, while the same
  * source built with `tsc` rejects it.
  *
- * Call it when no validation could be inferred for the handler. Each
- * handler is looked at once.
+ * Call it when nothing validates the body of the handler. Each handler is
+ * looked at once.
  *
  * @param controller - The controller class.
  * @param methodName - The handler's method name.
@@ -157,9 +158,9 @@ function decoratorCall(parameter: SchemalessParameter, schema?: string): string 
  * it looks at anything.
  *
  * The conditions are those of `ValidationService.validateParameters()`:
- * a parameter's type is read only when the service reads types and no
- * parameter of the handler names a schema, and its rules are applied to
- * what the parameter reads, for `@validatedBody("name")` the whole body.
+ * a parameter's type is read when the service reads types and the parameter
+ * names no schema, and its rules are applied to what the parameter reads, for
+ * `@validatedBody("name")` the whole body.
  *
  * @param controller - The controller class.
  * @param methodName - The handler's method name.
@@ -188,8 +189,6 @@ export function warnIfNotValidated(
       if (!service?.readsTypes()) {
         why =
           "nothing reads the type of the parameter: this.Middleware.addValidation() is not on, or it has autoDetection: false.";
-      } else if (named.length > 0) {
-        why = "another parameter of the handler names a schema, and then no type is read.";
       } else if (!types) {
         why =
           "this build emitted no decorator metadata (design:paramtypes), so the parameter's type is unknown. tsx and esbuild never emit it.";
@@ -252,6 +251,40 @@ export function warnIfNotValidated(
         },
       };
     },
+    handler,
+  );
+}
+
+/**
+ * Warn when a parameter beside one that names a schema has a type with
+ * class-validator rules, and a package that applies them cannot be loaded: its
+ * values reach the handler unchecked. It is logged in every environment.
+ *
+ * @param controller - The controller class.
+ * @param methodName - The handler's method name.
+ * @param service - The application's validation service.
+ */
+export function warnIfRulesNotApplied(
+  controller: NewableFunction,
+  methodName: string,
+  service: ValidationService | undefined,
+): void {
+  const types = service?.typesBesideNamed(controller, methodName) ?? [];
+  if (types.length === 0) return;
+  const rules = loadRulePackages();
+  if (!("missing" in rules)) return;
+
+  const handler = `${controller.name}.${methodName}`;
+  const names = [...new Set(types.map(({ name }) => name))].join(" and ");
+  startupWarning(
+    "EXP3002",
+    () => ({
+      summary: `${handler} does not check the rules of ${names}: ${rules.missing.join(" and ")} could not be loaded.`,
+      details: {
+        why: "another parameter of the handler names a schema, so its requests are served, and this value reaches it unchecked.",
+        fix: "install class-validator and class-transformer in the application.",
+      },
+    }),
     handler,
   );
 }

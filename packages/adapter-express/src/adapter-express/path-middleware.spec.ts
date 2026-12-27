@@ -374,7 +374,8 @@ describe("the start warning EXP4014", () => {
   });
 
   it.each([
-    [undefined, "/orders", 'write path: "/v1/orders" in'],
+    // "/orders/": middleware-added-twice.spec.ts has "/orders", and a path is named once per process.
+    [undefined, "/orders/", 'write path: "/v1/orders" in'],
     ["/api", "/api/amdin", 'write path: "/admin" in'],
     [undefined, "/api/users/list", "The nearest is /users"],
     [undefined, "/users/1/posts", 'write path: "/users/:id" in'],
