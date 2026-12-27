@@ -215,7 +215,7 @@ describe("an application with guarded routes and no authorization set up", () =>
     expect(output(run)).toContain("IScopeExtractor), so the guards could not run");
     expect(output(run)).toContain("bind your own before you call setupAuthorizationForExpress()");
     expect(output(run)).not.toContain("YourAuthProvider");
-    expect(start("own-before").results).toMatchObject({ anonymous: { "/orders/admin": 403 } });
+    expect(start("own-before").results).toMatchObject({ anonymous: { "/orders/admin": 401 } });
   });
 
   it("starts when no route declares a guard", () => {
@@ -244,13 +244,13 @@ describe("an application with authorization set up", () => {
 
   it("refuses the others, and never runs the handler for them", () => {
     expect(results.anonymous).toEqual({
-      "/orders/admin": 403,
+      "/orders/admin": 401,
       "/account": 401,
       "/more/throws": 403,
-      "/more/intercepted": 403,
+      "/more/intercepted": 401,
       // The admin's request before it carried the same request ID.
       "/more/cached": 401,
-      "/more/sub-app": 403,
+      "/more/sub-app": 401,
     });
     expect(results.handledForAnonymous).toBe(0);
   });

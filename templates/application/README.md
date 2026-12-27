@@ -15,7 +15,7 @@ What ships in the scaffold:
 
 Optional v4 features such as typed configuration (`defineConfig` + `Env.*`), interceptors, and the type-safe Event Bus are not pre-wired in this scaffold. Generate them with the CLI (`npx expressots g config`, `npx expressots g interceptor`, `npx expressots g event`) or see the docs linked below.
 
-> Want the type-safe Event Bus example wired in from the start? Answer **Yes** to the "Include the type-safe Event Bus example?" prompt during `expressots new`, or pass `--events` (`-e`) on the command line to get the **application-with-events** variant.
+> Want the type-safe Event Bus example wired in from the start? Answer **Yes** to the "Include the type-safe Event Bus example?" prompt during `expressots new my-app --compat`, or run `expressots new my-app -p npm --compat --events` to get the **application-with-events** variant.
 
 ## Quick start
 

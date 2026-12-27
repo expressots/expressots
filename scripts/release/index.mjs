@@ -29,13 +29,16 @@
  *   4. Smoke test    install packed tarballs into the starter example, boot it,
  *                    hit /api/health — tests what users actually download
  *   5. Version       conventional-commit scan -> suggested bump -> changeset;
- *                    also re-pins @expressots/* in templates/ and examples/
- *   6. Publish       changeset publish (topological order) + tags, then wait
+ *                    also re-pins @expressots/* in templates/ and examples/,
+ *                    and builds every package at the new version
+ *   6. Publish       nothing is built here: stop if a package is not built, then
+ *                    push templates/ as tag vX.Y.Z to expressots/templates (the
+ *                    CLI scaffolds via degit expressots/templates#v<cli version>,
+ *                    so the tag has to be there before the CLI is), then
+ *                    changeset publish (topological order) + tags, then wait
  *                    until npm serves the file of every package
- *   7. Templates     sync templates/ -> expressots/templates (branch: see above)
- *                    and tag vX.Y.Z
- *                    (the CLI scaffolds via degit expressots/templates#v<cli version>,
- *                    so a published CLI is broken until its matching tag exists)
+ *   7. Templates     move the branch of expressots/templates (see above) to that
+ *                    tag, gh release create there
  *   8. GitHub        tag vX.Y.Z, push the commit and tags, gh release create
  *                    with generated notes (changesets only tags per-package)
  */
@@ -50,7 +53,9 @@ import { exec, failure, stopTree, stoppedBy } from "./exec.mjs";
 import {
   RESUME,
   applyChangesets,
+  assertBuilt,
   assertNotBehind,
+  assertTemplatesPushable,
   chooseStep,
   compareVersions,
   describeLine,
@@ -58,6 +63,7 @@ import {
   hasRelease,
   isCandidate,
   linkTarballs,
+  moveTemplatesBranch,
   nextVersion,
   pendingChangesets,
   pendingStep,
@@ -68,11 +74,12 @@ import {
   releaseArgs,
   releaseCommand,
   releaseLine,
-  syncTemplates,
   tagByHand,
-  templatesByHand,
+  tagTemplates,
+  templatesBranchByHand,
   templatesReleaseArgs,
   templatesReleaseCommand,
+  templatesTagByHand,
   waitForTarballs,
 } from "./steps.mjs";
 
@@ -227,11 +234,12 @@ function preflight() {
   catch { record("preflight", "npm authenticated", "warn", "run `npm login` before publishing"); }
 
   try {
-    sh("git", ["ls-remote", "--heads", TEMPLATES_REPO, "main"]);
-    record("preflight", "templates repo reachable", "pass");
-  } catch {
+    assertTemplatesPushable({ templatesRepo: TEMPLATES_REPO, run: sh });
+    record("preflight", "templates repo can be pushed to", "pass");
+  } catch (err) {
     const needed = !REPORT_ONLY && !SKIP_TEMPLATES;
-    record("preflight", "templates repo reachable", needed ? "fail" : "warn", `cannot reach ${TEMPLATES_REPO}`);
+    record("preflight", "templates repo can be pushed to", needed ? "fail" : "warn");
+    explain(err);
     if (needed) ok = false;
   }
 
@@ -297,13 +305,19 @@ function packChecks(packDir) {
 
 // ---------------------------------------------------------------- stage 4
 async function smokeTest(tarballs) {
-  header("Stage 4 · Smoke test (starter example against packed tarballs)");
-  if (SKIP_SMOKE) { record("smoke", "starter example boot", "skip", "--skip-smoke"); return true; }
+  header("Stage 4 · Smoke test (a v5 and a v4 project against packed tarballs)");
+  if (SKIP_SMOKE) { record("smoke", "v5 and v4 project boot", "skip", "--skip-smoke"); return true; }
+  const v5 = await boots("v5", "examples/01-starter-api", "dist/main.js", 3123, tarballs);
+  // v4 has compat under core's name. A port of its own: the first may still stop.
+  const v4 = await boots("v4", "templates/application", "dist/src/main.js", 3124, tarballs);
+  return v5 && v4;
+}
 
+async function boots(label, project, main, PORT, tarballs) {
   const start = Date.now();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-smoke-"));
-  const app = path.join(tmp, "starter-api");
-  fs.cpSync(path.join(ROOT, "examples/01-starter-api"), app, {
+  const app = path.join(tmp, "app");
+  fs.cpSync(path.join(ROOT, project), app, {
     recursive: true,
     filter: (src) => !src.includes("node_modules") && !src.includes(`${path.sep}dist`),
   });
@@ -315,16 +329,15 @@ async function smokeTest(tarballs) {
 
   try {
     sh("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: app });
-    record("smoke", "npm install from tarballs", "pass", "", (Date.now() - start) / 1000);
+    record("smoke", `${label}: npm install from tarballs`, "pass", "", (Date.now() - start) / 1000);
   } catch (err) {
-    record("smoke", "npm install from tarballs", "fail", stoppedBy(err) ?? `${err.stderr || err.message}`.split("\n")[0]);
+    record("smoke", `${label}: npm install from tarballs`, "fail", stoppedBy(err) ?? `${err.stderr || err.message}`.split("\n")[0]);
     return false;
   }
 
-  if (!check("smoke", "expressots build (via packed CLI)", "npm", ["run", "build"], { cwd: app })) return false;
+  if (!check("smoke", `${label}: npm run build`, "npm", ["run", "build"], { cwd: app })) return false;
 
-  const PORT = 3123;
-  const server = spawn("node", ["dist/src/main.js"], { cwd: app, env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const server = spawn("node", [main], { cwd: app, env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let bootLog = "";
   server.stdout.on("data", (d) => (bootLog += d));
   server.stderr.on("data", (d) => (bootLog += d));
@@ -342,11 +355,11 @@ async function smokeTest(tarballs) {
     if (server.exitCode !== null) break;
   }
   const running = stopTree(server);
-  if (running) record("smoke", "server stopped", "warn", `process ${server.pid} may still use port ${PORT}, end it with: taskkill /pid ${server.pid} /T /F (${running})`);
+  if (running) record("smoke", `${label}: server stopped`, "warn", `process ${server.pid} may still use port ${PORT}, end it with: taskkill /pid ${server.pid} /T /F (${running})`);
 
-  if (healthy) record("smoke", "server boots and responds", "pass", body, (Date.now() - start) / 1000);
+  if (healthy) record("smoke", `${label}: server boots and responds`, "pass", body, (Date.now() - start) / 1000);
   else {
-    record("smoke", "server boots and responds", "fail", server.exitCode !== null ? `process exited ${server.exitCode}` : "no HTTP response in 20s");
+    record("smoke", `${label}: server boots and responds`, "fail", server.exitCode !== null ? `process exited ${server.exitCode}` : "no HTTP response in 20s");
     console.log(c.dim(bootLog.split("\n").slice(-10).join("\n").replace(/^/gm, "      ")));
   }
   return healthy;
@@ -504,18 +517,14 @@ async function versionStage(currentVersion, tags, asked) {
   const synced = syncPinnedVersions(newVersion);
   if (synced.length) record("version", `templates/examples pinned to v${newVersion}`, "pass", `${synced.length} package.json file(s)`);
 
-  // Stage 2 built compat while package.json still held v${currentVersion}, and
-  // stage 6 publishes straight from dist/ without rebuilding, so the
-  // FRAMEWORK_VERSION baked into the tarball would be one release behind.
-  // Compat's build regenerates src/framework-version.ts from package.json
-  // before compiling; running it here after the bump fixes the published
-  // banner and lands the regenerated source in this release commit instead
-  // of leaving it as a stray diff in the next contributor's build.
-  // (--publish-only skips this stage: there stage 2 already built the bumped
-  // version.)
-  const rebuilt = check("version", `compat rebuilt at v${newVersion} (framework-version.ts re-synced)`, "pnpm", ["--filter", "@expressots/compat", "build"]);
+  // Stage 2 built v${currentVersion}, and stage 6 publishes what is built
+  // without building again. The version is in the built files: most packages
+  // copy package.json and CHANGELOG.md into lib/, and compat's build writes it
+  // to src/framework-version.ts, which belongs in this release commit.
+  // (--publish-only skips this stage: there stage 2 built the bumped version.)
+  const rebuilt = check("version", `every package built at v${newVersion}`, "pnpm", ["build"]);
   if (!rebuilt) {
-    console.log(c.red("  Compat failed to build after the version bump. Nothing was committed; inspect the tree, then `git checkout .` to undo the bump."));
+    console.log(c.red("  The build failed after the version bump. Nothing was committed; inspect the tree, then `git checkout .` to undo the bump."));
     return null;
   }
 
@@ -567,7 +576,7 @@ function readPublishedVersion() {
 /** `unpublished`: the packages npm does not have. All done when empty. */
 async function publishStage(line, unpublished) {
   const newVersion = line.version;
-  header("Stage 6 · Publish to npm");
+  header("Stage 6 · Templates tag, then npm");
   console.log(`  ${c.bold(describe(line))}`);
 
   if (unpublished.length) {
@@ -585,7 +594,8 @@ async function publishStage(line, unpublished) {
   }
 
   if (!YES) {
-    const what = unpublished.length ? `Publish v${newVersion} to npm as ${line.distTag} (${unpublished.length} package(s)), then sync templates, tag and release` : `Sync templates, tag and release v${newVersion}`;
+    const tag = SKIP_TEMPLATES ? "" : `Push the templates tag v${newVersion}, then `;
+    const what = unpublished.length ? `${tag}publish v${newVersion} to npm as ${line.distTag} (${unpublished.length} package(s)), then tag and release` : `${tag}tag and release v${newVersion}`;
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     const answer = (await rl.question(`  ${what}? [y/N] `)).trim().toLowerCase();
     rl.close();
@@ -600,6 +610,21 @@ async function publishStage(line, unpublished) {
     }
   }
 
+  // After the question, which can wait for hours.
+  try {
+    const ready = workspacePackages().filter(({ pkg }) => unpublished.includes(pkg.name));
+    assertBuilt(ready.map(({ dir, pkg }) => ({ dir: path.join(ROOT, dir), pkg })));
+  } catch (err) {
+    record("publish", "every package is built", "fail");
+    explain(err);
+    return false;
+  }
+
+  if (!templatesTagStep(line)) {
+    if (unpublished.length) console.log(c.yellow("  This run published nothing to npm."));
+    return false;
+  }
+
   if (unpublished.length) {
     try {
       exec("pnpm", ["changeset", "publish", "--tag", line.distTag], { cwd: ROOT, stdio: "inherit" });
@@ -611,7 +636,7 @@ async function publishStage(line, unpublished) {
     }
   } else record("publish", "every package is on npm already", "skip");
 
-  // Nobody can use the templates tag before npm serves the packages.
+  // The templates' branch names these versions, and people see it at once.
   const start = Date.now();
   try {
     await waitForTarballs({
@@ -629,37 +654,53 @@ async function publishStage(line, unpublished) {
   }
 }
 
-// ---------------------------------------------------------------- stage 7
 /**
  * The monorepo's templates/ directory is the source of truth, but installed
  * CLIs scaffold with `degit expressots/templates/<folder>#v<cli version>` —
  * a small standalone repo, so `ex new` downloads ~360 KB instead of the
- * whole monorepo tree. This stage replaces that repo's content with
- * templates/ and pushes the version tag the freshly published CLI expects.
+ * whole monorepo tree. This pushes templates/ there as the version tag that
+ * the CLI expects, before npm has that CLI. A second run finds the tag.
  */
-function templatesSyncStage(line) {
-  const newVersion = line.version;
-  header("Stage 7 · Sync templates -> expressots/templates");
-  if (SKIP_TEMPLATES) { record("templates", "sync + tag", "skip", "--skip-templates"); return true; }
+function templatesTagStep(line) {
+  const name = `templates tag v${line.version}`;
+  if (SKIP_TEMPLATES) { record("templates", name, "skip", "--skip-templates"); return true; }
 
   const start = Date.now();
   try {
-    const detail = syncTemplates({ line, templatesRepo: TEMPLATES_REPO, templatesDir: path.join(ROOT, "templates"), run: sh });
-    record("templates", `synced and tagged v${newVersion}`, "pass", detail, (Date.now() - start) / 1000);
+    record("templates", name, "pass", tagTemplates({ line, templatesRepo: TEMPLATES_REPO, run: sh }), (Date.now() - start) / 1000);
+    return true;
   } catch (err) {
-    record("templates", `synced and tagged v${newVersion}`, "fail");
+    record("templates", name, "fail");
     explain(err);
-    console.log(c.red(`  'ex new' is broken for v${newVersion} until the tag exists.`));
     if (!err.fix) {
       console.log(c.yellow(`  Resume with: ${RESUME}`));
       const older = line.templatesBranch && line.templatesBranch !== "main";
-      console.log(c.yellow(`  Or by hand: clone ${TEMPLATES_REPO}${older ? ` at its branch ${line.templatesBranch} (main if there is none yet)` : ""}, replace its content with the monorepo's templates/,`));
-      console.log(c.yellow(`  then: ${templatesByHand(line)}`));
+      console.log(c.yellow(`  Or first by hand: clone ${TEMPLATES_REPO}${older ? ` at its branch ${line.templatesBranch} (main if there is none yet)` : ""}, replace its content with the monorepo's templates/,`));
+      console.log(c.yellow(`  then: ${templatesTagByHand(line)}`));
     }
     return false;
   }
+}
 
-  // Warn-only: the tag above is what the CLI needs; the Release is cosmetic.
+// ---------------------------------------------------------------- stage 7
+/** What people see of the templates: the branch and the GitHub release. */
+function templatesStage(line) {
+  const newVersion = line.version;
+  header("Stage 7 · Branch and release of expressots/templates");
+  if (SKIP_TEMPLATES) { record("templates", "branch + release", "skip", "--skip-templates"); return true; }
+
+  const start = Date.now();
+  try {
+    record("templates", "templates branch", "pass", moveTemplatesBranch({ line, templatesRepo: TEMPLATES_REPO, run: sh }), (Date.now() - start) / 1000);
+  } catch (err) {
+    record("templates", `templates branch ${line.templatesBranch}`, "fail");
+    explain(err);
+    console.log(c.yellow(`  'ex new' works: the tag v${newVersion} is online. Resume with: ${RESUME}`));
+    console.log(c.yellow(`  Or by hand, in a new clone of ${TEMPLATES_REPO}: ${templatesBranchByHand(line)}`));
+    return false;
+  }
+
+  // Warn-only: the tag is what the CLI needs; the Release is cosmetic.
   const name = `GitHub release ExpressoTS Templates ${newVersion}`;
   try {
     if (hasRelease({ version: newVersion, run: sh, repo: "expressots/templates" })) record("templates", name, "pass", "exists already");
@@ -717,6 +758,7 @@ async function resumePlan(version) {
       pendingChangesets: pendingChangesets(ROOT),
       registry: sh("npm", ["config", "get", "registry"]),
       templatesRepo: SKIP_TEMPLATES ? undefined : TEMPLATES_REPO,
+      templatesBranch: planned.templatesBranch,
       run: sh,
       fetch,
     });
@@ -801,7 +843,7 @@ catch (err) { explain(err); process.exit(1); }
 
 const unpublished = plan?.unpublished ?? publicPackages().map(({ name }) => name);
 if (!(await publishStage(line, unpublished))) process.exit(1);
-const synced = templatesSyncStage(line);
+const synced = templatesStage(line);
 const released = githubReleaseStage(line, previousVersion);
 if (synced && released) console.log(c.bold(`\n  Done. v${newVersion} is published, pushed, and released.`));
 else console.log(c.red(c.bold(`\n  v${newVersion} is published, but not finished. After the fix above: ${RESUME}`)));

@@ -53,8 +53,15 @@ describe("validatorFault()", () => {
       process.env.NODE_ENV = "production";
     });
 
-    it("withholds the message of a plain Error, and logs the error", () => {
-      const error = new Error("connect ECONNREFUSED 10.0.0.7");
+    it.each([
+      ["a plain Error", {}],
+      ["an Error with a code", { code: "ECONNREFUSED" }],
+      ["an Error with a code and a status", { code: "23505", status: 409 }],
+    ])("withholds the message of %s, and logs the error", (_name, members) => {
+      const error = Object.assign(
+        new Error("connect ECONNREFUSED 10.0.0.7"),
+        members,
+      );
       expect(validatorFault(error).message).toBe(
         "Validation failed unexpectedly",
       );
@@ -72,6 +79,14 @@ describe("validatorFault()", () => {
         Object.assign(new Error("The list is closed"), {
           status: 400,
           expose: true,
+        }),
+      ],
+      [
+        "an error marked expose that has a code",
+        Object.assign(new Error("The list is closed"), {
+          status: 400,
+          expose: true,
+          code: "LIST_CLOSED",
         }),
       ],
     ])("sends the message of %s", (_name, error) => {

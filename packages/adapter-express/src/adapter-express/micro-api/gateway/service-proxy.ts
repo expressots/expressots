@@ -2,6 +2,8 @@ import { Logger } from "@expressots/core";
 import { Request, Response, NextFunction } from "express";
 import { settleContentType } from "../../express-utils/content-type.js";
 import { CircuitBreaker, CircuitBreakerConfig } from "./circuit-breaker.js";
+import { fetchFollowing } from "../follow-redirects.js";
+import { isServiceFailure } from "./service-failure.js";
 
 /**
  * Configuration for ServiceProxy
@@ -11,7 +13,7 @@ export interface ServiceProxyConfig {
   target: string;
   /** Request timeout in ms (default: 30000) */
   timeout?: number;
-  /** Number of retries on failure (default: 0) */
+  /** Number of retries when the service cannot be reached or does not answer in time (default: 0) */
   retries?: number;
   /** Additional headers to add to proxied requests */
   headers?: Record<string, string>;
@@ -46,6 +48,45 @@ function describeError(error: unknown): string {
   return texts.join(": ");
 }
 
+/** A path that is not passed on to the service. The caller gets a 400. */
+class RefusedPathError extends Error {}
+
+/**
+ * Whether a path names one place in the service: it starts with a single
+ * slash, every percent sign in it can be decoded, and once decoded it has no
+ * `.` or `..` segment, with `\` separating segments as `/` does, and a segment
+ * read up to its first `;`. A query that `pathRewrite` put behind the path is
+ * not looked at.
+ */
+function isPlainPath(path: string): boolean {
+  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) return false;
+  try {
+    const segments = decodeURIComponent(path.split(/[?#]/, 1)[0])
+      .split(/[\\/]/)
+      .map((segment) => segment.split(";", 1)[0]);
+    return !segments.includes(".") && !segments.includes("..");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the target of a redirect has a plain path, both resolved and as the
+ * service sent it. A `.` or `..` that is written out is an ordinary relative
+ * address, which `new URL()` resolves.
+ */
+function isPlainRedirect(to: URL, location: string): boolean {
+  const sent = location
+    .replace(/[\t\r\n]/g, "") // as `new URL()` reads it
+    .replace(/^(?:https?:)?(?:[\\/]{2}[^\\/?#]*)?/i, "")
+    .split(/[?#]/, 1)[0]
+    .split("/")
+    .filter((segment) => segment !== "." && segment !== "..")
+    .join("/");
+  // Behind a segment of its own, because a relative address has no first slash.
+  return isPlainPath(to.pathname) && isPlainPath(`/-/${sent}`);
+}
+
 /**
  * ServiceProxy - Proxy requests to other microservices.
  *
@@ -59,6 +100,19 @@ function describeError(error: unknown): string {
  *
  * A service that cannot be reached is answered with 502, 503 or 504 and a fixed
  * sentence. Its address and the cause are in the log.
+ *
+ * The path that `pathRewrite` returns starts with a single `/`, can be decoded
+ * and has no `.` or `..` segment, encoded or not, also not before a `;`. Any
+ * other path is answered with 400, and the service is not asked. An empty path
+ * is `/`.
+ *
+ * No connection and no answer in time are retried and count for the circuit
+ * breaker. Whatever the service answers, a 5xx too, goes to the caller. A
+ * redirect inside the service is followed; one that leads to another origin, or
+ * to a path that would be answered with 400, goes to the caller with its
+ * `Location`.
+ * A request that cannot be sent, such as one with the method TRACE, is answered
+ * with 502 and neither retried nor counted.
  *
  * @example
  * ```typescript
@@ -125,7 +179,13 @@ export class ServiceProxy {
         const { name, message } = Object(error) as Partial<Error>;
         const failed = `${req.method} ${req.baseUrl}${req.path}: the proxy to ${this.serviceOrigin()}`;
 
-        if (message === "Circuit breaker is OPEN") {
+        if (error instanceof RefusedPathError) {
+          this.logger.warn(`${failed} answered 400: ${message}`, "service-proxy");
+          res.status(400).type("json").json({
+            error: "Bad request",
+            message: "The path of the request cannot be passed on to the service.",
+          });
+        } else if (message === "Circuit breaker is OPEN") {
           // The failures that opened the circuit are logged with their cause.
           this.logger.warn(`${failed} answered 503: circuit breaker is open`, "service-proxy");
           res.status(503).type("json").json({ error: "Service temporarily unavailable" });
@@ -163,47 +223,64 @@ export class ServiceProxy {
    * Proxy a request to the target service
    */
   private async proxyRequest(req: Request): Promise<ProxyResponse> {
+    const { url, init } = this.buildRequest(req, this.servicePath(req));
+
     const execute = async (): Promise<ProxyResponse> => {
-      return await this.executeWithRetry(req);
+      return await this.executeWithRetry(url, init);
     };
 
     if (this.config.circuitBreaker) {
-      return await this.config.circuitBreaker.execute(execute);
+      return await this.config.circuitBreaker.execute(execute, (error) =>
+        isServiceFailure(error, url, init),
+      );
     }
 
     return await execute();
   }
 
   /**
+   * The path that is asked of the service, or a {@link RefusedPathError}.
+   */
+  private servicePath(req: Request): string {
+    const rewritten = this.config.pathRewrite(req.path);
+    // Encoded, so that the path that is checked is the path that is sent.
+    const path =
+      rewritten === ""
+        ? "/"
+        : rewritten.replace(/[^!-\uffff]/g, (character) => encodeURIComponent(character));
+
+    if (!isPlainPath(path)) {
+      throw new RefusedPathError(
+        `the path${path === req.path ? "" : " that pathRewrite returned"} has to start with a single "/", without a "." or ".." segment and without a "%" that cannot be decoded`,
+      );
+    }
+    return path;
+  }
+
+  /**
    * Execute request with retry logic
    */
-  private async executeWithRetry(req: Request, attempt: number = 0): Promise<ProxyResponse> {
+  private async executeWithRetry(
+    url: string,
+    init: RequestInit,
+    attempt: number = 0,
+  ): Promise<ProxyResponse> {
     try {
-      return await this.executeRequest(req);
+      return await this.executeRequest(url, init);
     } catch (error) {
-      if (attempt < this.config.retries) {
+      if (attempt < this.config.retries && isServiceFailure(error, url, init)) {
         // Exponential backoff
         await this.delay(Math.pow(2, attempt) * 100);
-        return await this.executeWithRetry(req, attempt + 1);
+        return await this.executeWithRetry(url, init, attempt + 1);
       }
       throw error;
     }
   }
 
   /**
-   * Execute a single request
+   * The request to the service, the same one for each attempt
    */
-  private async executeRequest(req: Request): Promise<ProxyResponse> {
-    // Rewrite path if configured
-    const path = this.config.pathRewrite(req.path);
-
-    // SSRF guard: only plain same-origin paths may be proxied. A crafted
-    // path such as '//evil.com/x', '/\\evil.com' or 'http://evil.com'
-    // would escape the configured target, so reject anything that is not
-    // a single-slash local path.
-    if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) {
-      throw new Error(`Proxy request blocked: path '${req.path}' is not a same-origin path`);
-    }
+  private buildRequest(req: Request, path: string): { url: string; init: RequestInit } {
     // Append the validated path to the trusted origin so user input can
     // never control the scheme or host. Matches the previous
     // `new URL(path, target)` semantics, where an absolute path replaces
@@ -223,19 +300,11 @@ export class ServiceProxy {
       ...this.config.headers,
     };
 
-    // Build request options
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
-
-    const requestInit: RequestInit = {
-      method: req.method,
-      headers,
-      signal: controller.signal,
-    };
+    const init: RequestInit = { method: req.method, headers };
 
     // Add body for non-GET requests
     if (req.method !== "GET" && req.method !== "HEAD" && req.body) {
-      requestInit.body = JSON.stringify(req.body);
+      init.body = JSON.stringify(req.body);
       headers["content-type"] = "application/json";
     }
 
@@ -243,8 +312,25 @@ export class ServiceProxy {
       console.log(`[Proxy] ${req.method} ${url.toString()}`);
     }
 
+    return { url: url.toString(), init };
+  }
+
+  /**
+   * Execute a single request
+   */
+  private async executeRequest(url: string, init: RequestInit): Promise<ProxyResponse> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
+
     try {
-      const response = await fetch(url.toString(), requestInit);
+      // A redirect to another origin is the caller's to follow.
+      const response = await fetchFollowing(
+        url,
+        init,
+        controller.signal,
+        () => undefined,
+        isPlainRedirect,
+      );
       clearTimeout(timeoutId);
       // Cast to ProxyResponse to avoid conflict with Express Response type
       return response as unknown as ProxyResponse;

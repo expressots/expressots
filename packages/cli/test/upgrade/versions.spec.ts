@@ -101,16 +101,34 @@ it("goes to compat with the first module, and to plain core with the last", asyn
 });
 
 it.each([
-	["a matcher", "createTestApp, setupExpressoTSMatchers", "{}"],
-	["an option", "createTestApp", "{ autoCleanup: false }"],
+	[
+		"a matcher",
+		"createTestApp, setupExpressoTSMatchers",
+		"{}",
+		"expect(1).toHaveStatus(200);",
+	],
+	["an option", "createTestApp", "{ autoCleanup: true }", ""],
+	[
+		"another application",
+		"createTestApp",
+		"{ autoCleanup: false }",
+		"import { AppExpress } from '@expressots/adapter-express';\nclass Own extends AppExpress {}\nexport const own = () => createTestApp(Own, { autoCleanup: false });",
+	],
+	[
+		"a member of the result",
+		"createTestApp",
+		"{}",
+		"void made().then((one) => one.port);",
+	],
 ])(
 	"keeps compat for a test that uses %s core 5 does not have",
-	(_name, names, options) => {
+	(_name, names, options, more) => {
 		const root = project(
 			files({
 				"test/a.check.ts": `import { ${names} } from "@expressots/core/testing";
 import { App } from "../src/app";
 export const made = () => createTestApp(App, ${options});
+${more}
 `,
 			}),
 		);
@@ -121,6 +139,46 @@ export const made = () => createTestApp(App, ${options});
 			(one) => one.path === "package.json",
 		)!;
 		expect(manifest.last ?? manifest.after).toContain(ALIAS);
+	},
+);
+
+it.each(["@expressots/core/testing", "@expressots/core"])(
+	"writes a test from %s for core 5 when it uses nothing else of v4",
+	(from) => {
+		const root = project(
+			files({
+				"test/a.check.ts": `import {
+    createTestApp,
+    setupExpressoTSMatchers,
+    TestAppResult,
+} from "${from}";
+import { App } from "../src/app";
+
+setupExpressoTSMatchers();
+
+export const one = (): Promise<TestAppResult> =>
+    createTestApp(App, { autoCleanup: false, env: { A: "1" }, shutdown: true });
+export const two = () => createTestApp(App, { autoCleanup: false, shutdown: true });
+`,
+			}),
+		);
+		const { json, plan } = upgrade({ cwd: root, modules: [], without: [] });
+		expect(json.ok).toBe(true);
+		const last = (path: string) => {
+			const file = plan!.files.find((one) => one.path === path)!;
+			return file.last ?? file.after;
+		};
+		expect(last("package.json")).not.toContain(ALIAS);
+		expect(last("test/a.check.ts")).toBe(`import {
+    createTestApp,
+    TestAppResult,
+} from "@expressots/core/testing";
+import { app } from "../src/app";
+
+export const one = (): Promise<TestAppResult> =>
+    createTestApp(app, { env: { A: "1" } });
+export const two = () => createTestApp(app);
+`);
 	},
 );
 

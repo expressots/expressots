@@ -1,6 +1,6 @@
 # Agent instructions
 
-ExpressoTS **v5 preview**: import from `@expressots/core/next`. It has v4's names, but not v4's `AppExpress`, `CreateModule`, `@body()` or `@param()`, nor NestJS's `@Injectable`, `@Module`, `@UseGuards`, `canActivate`, `ExecutionContext`.
+**ExpressoTS 5**: import from `@expressots/core`. It has v4's names, but not v4's `AppExpress`, `CreateModule`, `@body()` or `@param()`, nor NestJS's `@Injectable`, `@Module`, `@UseGuards`, `canActivate`, `ExecutionContext`.
 
 `cat src/app.ts src/env.ts src/auth/*.ts src/<feature>/*.ts test/*.ts` shows all that a change to a feature touches. The example below is a whole feature with its test: code and test fit in one step, and `npm test` checks the wiring and the types of both.
 
@@ -8,7 +8,7 @@ ExpressoTS **v5 preview**: import from `@expressots/core/next`. It has v4's name
 
 ```ts
 // src/notices/notice.repository.ts
-import { provideSingleton } from "@expressots/core/next";
+import { provideSingleton } from "@expressots/core";
 
 export type Notice = { text: string; from: string };
 
@@ -35,7 +35,7 @@ import {
     controller,
     inject,
     type Principal,
-} from "@expressots/core/next";
+} from "@expressots/core";
 import { z } from "zod";
 import { Roles } from "../auth/roles";
 import type { Account } from "../auth/token.authenticator";
@@ -75,7 +75,7 @@ export class NoticeController {
 }
 
 // src/notices/notice.module.ts
-import { createModule } from "@expressots/core/next";
+import { createModule } from "@expressots/core";
 import { NoticeController } from "./notice.controller";
 
 export const NoticeModule = createModule([NoticeController]);

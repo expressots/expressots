@@ -18,8 +18,8 @@ ExpressoTS v4 micro API: single-file, functional style. No DI container by defau
 - Keep the single-file style. Add routes to `src/api.ts`; do not create
   controllers, modules, or usecases here.
 - Need DI, `@provide` classes, `CreateModule`, or `AppExpress`? That is the
-  `application` template; see `examples/full-di-api.example.ts` for the
-  graduation path (or `createMicroAPI()` for a middle ground).
+  `application` template, or a v5 project (`expressots new`). Do not use
+  `createMicroAPI()`: it is deprecated and goes in v6.
 - `expressots.config.ts`: CLI config, typed by `@expressots/shared`.
 - `examples/`: runnable extras (circuit breaker, service discovery,
   service client, serverless lambda). Run with `npm run example:<name>`.

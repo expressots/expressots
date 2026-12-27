@@ -53,6 +53,7 @@ void bootstrap(App);
 `,
 };
 
+const PASSES = "module.exports = () => (req, res, next) => next();\n";
 const MIDDLEWARE: Record<string, string> = {
 	cors: `module.exports = ({ origin }) => (req, res, next) => {
 	res.setHeader("access-control-allow-origin", origin === true ? req.headers.origin ?? "*" : origin);
@@ -65,6 +66,9 @@ const MIDDLEWARE: Record<string, string> = {
 	next();
 };
 `,
+	"express-rate-limit": PASSES,
+	"express-session": PASSES,
+	"cookie-session": PASSES,
 };
 
 const source = (file: string): Array<string> => [

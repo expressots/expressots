@@ -2,6 +2,7 @@ import path from "path";
 import { checkVariables, endToEndScript } from "../end-to-end";
 import { image } from "../images";
 import { bitbucketImageScan } from "../image-scan";
+import { npmTool } from "../npm-tools";
 import { otherImage } from "../other-image";
 import { ciAudit, ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
@@ -175,7 +176,7 @@ ${checks.lint ? "    - step: *lint\n" : ""}    - step: *test
 	content += `    - step: *build
 
   branches:
-    ${branch}:
+    '${branch}':
 ${checks.lint ? "      - step: *lint\n" : ""}      - step: *test
 `;
 
@@ -234,7 +235,7 @@ function generateBitbucketDeployStep(target: string): string {
         name: Deploy to Railway
         deployment: production
         script:
-          - npm install -g @railway/cli
+          - npm install -g ${npmTool("@railway/cli")}
 ${otherImage("railway", "          ")}          - railway up
 
 `;
