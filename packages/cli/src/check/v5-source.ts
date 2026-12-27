@@ -47,7 +47,8 @@ const ROUTES = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 export class ProjectSource {
 	private readonly texts = new Map<string, string>();
 	private readonly parsed = new Map<string, TS.SourceFile>();
-	private loaded: TypeScript | undefined;
+	/** `null` where the project's cannot be used, as TypeScript 7. */
+	private loaded: TypeScript | null | undefined;
 
 	constructor(
 		private readonly folder: string,
@@ -64,23 +65,31 @@ export class ProjectSource {
 				);
 	}
 
+	/** Only after `parse()`, which gives nothing without it. */
 	private get ts(): TypeScript {
-		return (this.loaded ??= loadTypeScript(this.folder));
+		return this.loaded!;
 	}
 
 	private parse(file: string): TS.SourceFile | undefined {
 		let source = this.parsed.get(file);
 		if (source) return source;
+		if (this.loaded === undefined)
+			try {
+				this.loaded = loadTypeScript(this.folder);
+			} catch {
+				this.loaded = null;
+			}
+		if (!this.loaded) return undefined;
 		let text = this.texts.get(file);
 		try {
 			text ??= readFileSync(file, "utf8");
 		} catch {
 			return undefined;
 		}
-		source = this.ts.createSourceFile(
+		source = this.loaded.createSourceFile(
 			file,
 			text,
-			this.ts.ScriptTarget.Latest,
+			this.loaded.ScriptTarget.Latest,
 			true,
 		);
 		this.parsed.set(file, source);

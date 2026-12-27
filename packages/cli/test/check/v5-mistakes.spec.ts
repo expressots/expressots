@@ -515,6 +515,30 @@ describe("compat in the place of core", () => {
 		expect(stderr).toContain("Code: EXP4022");
 	});
 
+	it("is not said of an error of an application that did get v5", () => {
+		const dir = withCore("@expressots/compat", "^5.0.0");
+		const explain = (message: string) =>
+			explainFailure(
+				new Error(message),
+				path.join(dir, "src/app.ts"),
+				() => undefined,
+				dir,
+			);
+		for (const message of [
+			"HealthController needs Clock, and no module lists it",
+			"Expected ';' but found 'is'",
+			"no licence key",
+		])
+			expect(explain(message)).toBeUndefined();
+		for (const message of [
+			"(0 , import_core.createApp) is not a function",
+			"The requested module '@expressots/core' does not provide an export named 'createApp'",
+			`Package subpath './next' is not defined by "exports" in node_modules/@expressots/core/package.json`,
+			"Cannot find module '@expressots/core/next'",
+		])
+			expect(explain(message)).toMatchObject({ code: "EXP4022" });
+	});
+
 	it("is meant where package.json says so, and core itself is right", () => {
 		for (const [name, declared] of [
 			["@expressots/compat", "npm:@expressots/compat@^5.0.0"],

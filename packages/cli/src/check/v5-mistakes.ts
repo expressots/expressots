@@ -295,7 +295,7 @@ function providerMistakes(
 					cls,
 					(one) => one.hasRoutes && !one.hasController,
 					// Other files are not parsed.
-					/@expressots\/core[^]*@[\w$.]+\(/,
+					/@expressots\/core[^]*\b(GET|POST|PUT|PATCH|DELETE)\b/,
 				);
 			if (written?.hasRoutes && !written.hasController)
 				found.push({

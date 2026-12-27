@@ -296,7 +296,7 @@ async function describeSchemas(
 
 /**
  * The source files beside the application, read once and when they are first
- * needed; `undefined` where they cannot be, as without TypeScript.
+ * needed; `undefined` where they cannot be.
  */
 function sourceBeside(file: string): () => ProjectSource | undefined {
 	let read: { source?: ProjectSource } | undefined;
@@ -305,12 +305,9 @@ function sourceBeside(file: string): () => ProjectSource | undefined {
 			read = {};
 			try {
 				/* eslint-disable @typescript-eslint/no-require-imports */
-				const { loadTypeScript } =
-					require("../upgrade/typescript") as typeof import("../upgrade/typescript");
 				const { ProjectSource: Source } =
 					require("./v5-source") as typeof import("./v5-source");
 				/* eslint-enable @typescript-eslint/no-require-imports */
-				loadTypeScript(process.cwd());
 				read.source = new Source(dirname(resolve(file)), process.cwd());
 			} catch {
 				// The check says what it can without them.

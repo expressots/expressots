@@ -61,6 +61,13 @@ function readJson(file: string): Record<string, unknown> | undefined {
 }
 
 /**
+ * What an import of v5's API from another package throws. Any other error
+ * comes from an application that did get v5, as in a project on both versions.
+ */
+const LACKS_AN_EXPORT =
+	/is not a (?:function|constructor)|does not provide an export|not defined by "exports"|Cannot find (?:module|package) '@expressots\/core|Class extends value undefined/;
+
+/**
  * EXP4022: v4's API is installed under the name of core. A project that
  * writes `npm:@expressots/compat` itself wants that, and has v5 under another
  * name.
@@ -163,9 +170,11 @@ export function explainFailure(
 	source: () => ProjectSource | undefined,
 	root = process.cwd(),
 ): Mistake | undefined {
-	const compat = compatInPlaceOfCore(appFile, root);
-	if (compat) return compat;
 	if (!(error instanceof Error)) return undefined;
+	const compat =
+		LACKS_AN_EXPORT.test(error.message) &&
+		compatInPlaceOfCore(appFile, root);
+	if (compat) return compat;
 
 	const frames = framesOf(error.stack ?? "");
 	const at = ({ file, line }: Frame): string =>
