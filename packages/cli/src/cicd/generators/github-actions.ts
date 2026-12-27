@@ -3,6 +3,7 @@ import { PIPELINE_FILES } from "../pipeline-files";
 import { action } from "../actions";
 import { checkVariables, endToEndScript, type EndToEnd } from "../end-to-end";
 import { githubImageScan } from "../image-scan";
+import { npmTool } from "../npm-tools";
 import { otherImage } from "../other-image";
 import { githubSetup } from "../package-manager";
 import { INFORMATIVE, type ProjectChecks } from "../project-checks";
@@ -80,13 +81,18 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [${branch}]
+    branches: ['${branch}']
   pull_request:
-    branches: [${branch}]
+    branches: ['${branch}']
+
+# What a job may do with GITHUB_TOKEN. One that needs more says so itself, and
+# then has what it names alone.
+permissions:
+  contents: read
 
 env:
   NODE_VERSION: '${nodeVersion}'
-  REGISTRY: ${registry}
+  REGISTRY: '${registry}'
   IMAGE_NAME: \${{ github.repository }}${githubYarnVariables(packageManager)}
 
 jobs:
@@ -153,6 +159,8 @@ ${testSteps.github(checks.tests)}`;
     permissions:
       contents: read
       security-events: write
+      # For the upload of a private repository
+      actions: read
     steps:
       - uses: actions/checkout@v4
       
@@ -378,7 +386,7 @@ function generateDeployJob(target: string, options: GeneratorOptions): string {
       - uses: actions/checkout@v4
       
       - name: Install Railway CLI
-        run: npm install -g @railway/cli
+        run: npm install -g ${npmTool("@railway/cli")}
       
 ${otherImage("railway", "      ")}      - name: Deploy to Railway
         run: railway up

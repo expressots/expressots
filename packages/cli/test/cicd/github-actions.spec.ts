@@ -60,12 +60,7 @@ describe("cicd › generateGitHubActions", () => {
 		// containerize CD generator's filename.
 		expect(
 			fs.existsSync(
-				path.join(
-					tmpDir,
-					".github",
-					"workflows",
-					"cd-docker.yml",
-				),
+				path.join(tmpDir, ".github", "workflows", "cd-docker.yml"),
 			),
 		).toBe(false);
 	});
@@ -120,7 +115,7 @@ describe("cicd › generateGitHubActions", () => {
 			path.join(tmpDir, ".github", "workflows", "ci.yml"),
 			"utf-8",
 		);
-		expect(yml).toContain("branches: [trunk]");
+		expect(yml).toContain("branches: ['trunk']");
 	});
 
 	test("security-focused strategy adds Trivy scanning", async () => {
@@ -160,9 +155,8 @@ describe("cicd › generateGitHubActions", () => {
 
 describe("cicd › package-manager command helpers", () => {
 	test("getCiInstallCommand maps each pm to its strict-lockfile install", async () => {
-		const { getCiInstallCommand } = await import(
-			"../../src/utils/package-manager-commands"
-		);
+		const { getCiInstallCommand } =
+			await import("../../src/utils/package-manager-commands");
 		expect(getCiInstallCommand("npm")).toBe("npm ci");
 		expect(getCiInstallCommand("pnpm")).toBe(
 			"pnpm install --frozen-lockfile",
@@ -177,9 +171,8 @@ describe("cicd › package-manager command helpers", () => {
 	});
 
 	test("getRunScriptCommand prepends the right runner per pm", async () => {
-		const { getRunScriptCommand } = await import(
-			"../../src/utils/package-manager-commands"
-		);
+		const { getRunScriptCommand } =
+			await import("../../src/utils/package-manager-commands");
 		expect(getRunScriptCommand("npm", "test")).toBe("npm run test");
 		expect(getRunScriptCommand("pnpm", "test")).toBe("pnpm run test");
 		expect(getRunScriptCommand("yarn", "test")).toBe("yarn test");

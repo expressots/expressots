@@ -58,7 +58,7 @@ function generateAzureContent(options: GeneratorOptions): string {
 trigger:
   branches:
     include:
-      - ${branch}
+      - '${branch}'
   paths:
     exclude:
       - '*.md'
@@ -67,7 +67,7 @@ trigger:
 pr:
   branches:
     include:
-      - ${branch}
+      - '${branch}'
 
 variables:
   nodeVersion: '${nodeVersion}'

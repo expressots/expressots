@@ -67,14 +67,21 @@ The first route that matches answers, so list literal paths before parameters. `
 ## Testing Utilities
 
 ```typescript
-import { createTestApp } from "@expressots/core/testing";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 import { app } from "./app";
 
+let test: TestAppResult;
+beforeAll(async () => {
+  test = await createTestApp(app);
+});
+afterAll(() => test.cleanup());
+
 it("is healthy", async () => {
-  const test = await createTestApp(app);
   await test.request.get("/health").expectStatus(200).execute();
 });
 ```
+
+`.execute()` sends the request; `await` alone does not. `cleanup()` throws `EXP1015` when a request has expectations and was never sent, and names it with its line, so a forgotten `.execute()` fails the test file. It puts `process.env` back first, and test applications can close in any order.
 
 `app` is what `createApp()` returned. Requests are answered in process with no port, from the client address 127.0.0.1. Each call makes a fresh application, so replace providers with `createTestApp(app, { mockProviders: [{ provide, useValue }] })`. A `@POST` answers 200 unless its route names a `status`, and every error is a problem document.
 

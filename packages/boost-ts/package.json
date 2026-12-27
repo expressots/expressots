@@ -36,7 +36,7 @@
     "copy": "node scripts/copy.js package.json README.md CHANGELOG.md lib",
     "build": "npm run clean && npm run build:cjs && npm run copy",
     "build:cjs": "tsc -p tsconfig.cjs.json",
-    "prepublish": "npm run build && npm pack",
+    "prepublishOnly": "node ../core/scripts/release/guard-no-file-deps.mjs",
     "test": "jest",
     "test:watch": "jest --watch",
     "coverage": "jest --coverage",

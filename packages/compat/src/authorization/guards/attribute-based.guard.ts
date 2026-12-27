@@ -102,12 +102,9 @@ export class AttributeBasedGuard implements IGuard {
       },
     };
 
+    let allowed: boolean;
     try {
-      const allowed = await this.policy(attributes);
-
-      return allowed
-        ? GuardResult.allow()
-        : refuse(context, "AttributeBasedGuard", "the policy did not allow it");
+      allowed = await this.policy(attributes);
     } catch (error) {
       return refuse(
         context,
@@ -116,6 +113,10 @@ export class AttributeBasedGuard implements IGuard {
         "error",
       );
     }
+
+    return allowed
+      ? GuardResult.allow()
+      : refuse(context, "AttributeBasedGuard", "the policy did not allow it");
   }
 
   private async getUserRoles(context: GuardContext): Promise<Array<string>> {

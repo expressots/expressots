@@ -35,13 +35,7 @@ const LOCKFILES: Record<Manager, string> = {
 	berry: "yarn.lock",
 	bun: "bun.lock",
 };
-const PRESETS = [
-	"standard",
-	"minimal",
-	"secure",
-	"fast-startup",
-	"multi-arch",
-];
+const PRESETS = ["standard", "minimal", "secure", "fast-startup", "multi-arch"];
 const INSTALL =
 	/\b(npm (ci|install(?! -g))|pnpm install|yarn (install|workspaces)|bun install)\b/;
 
@@ -360,7 +354,12 @@ describe("an optional variable", () => {
 					? "Dockerfile"
 					: `Dockerfile.${environment}`;
 			for (const line of installs(name)) {
-				expect(line).toContain("--mount=type=secret,id=NPM_TOKEN ");
+				// The user of the development image reads it too.
+				expect(line).toContain(
+					environment === "production"
+						? "--mount=type=secret,id=NPM_TOKEN "
+						: "--mount=type=secret,mode=0444,id=NPM_TOKEN ",
+				);
 				expect(line).toContain(
 					'if [ -s /run/secrets/NPM_TOKEN ]; then export NPM_TOKEN="$(cat /run/secrets/NPM_TOKEN)"; fi; ',
 				);

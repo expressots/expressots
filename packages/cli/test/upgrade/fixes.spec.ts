@@ -562,6 +562,18 @@ export const two = createTestApp(App, { env: { KEY: "def", URL: "x" } });`;
 		);
 	});
 
+	it("say what to do with a value the test makes itself", () => {
+		const [finding] = env(
+			project(
+				files(
+					"export const one = createTestApp(App, { env: { KEY: String(Math.random()) } });",
+				),
+			),
+		);
+		expect(finding.fix).toContain('{ KEY: "…" }');
+		expect(finding.fix).toContain("let the test read it from process.env.");
+	});
+
 	const setup = (list: string, more: Record<string, string> = {}) =>
 		env(
 			project(
