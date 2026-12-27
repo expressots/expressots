@@ -54,6 +54,8 @@ const app = createApp([createModule([HelloController])]);
 serve(app, { port: 3000 });
 ```
 
+The first route that matches answers, so list literal paths before parameters. `createApp()` stops with `EXP1009` when an earlier route takes every request of a later one. `expressots generate` puts a new route in the right place.
+
 ## Requirements and Packaging
 
 - Node.js 22 or newer.
@@ -98,6 +100,7 @@ export const ENV = token<typeof env>("ENV");
 - **An empty variable counts as missing**, as `PORT=` in a `.env` file: the default applies, or the start is refused. To accept an empty one, write `.default("")`.
 - **Files are read by Node:** `node --env-file-if-exists=.env`.
 - **In a class,** list `{ provide: ENV, useValue: env }` in a module and write `inject(ENV)`. A test replaces it: `createTestApp(app, { mockProviders: [{ provide: ENV, useValue }] })`.
+- **Without `NODE_ENV` an application runs as production,** on every runtime: general error texts, JSON logs, no Studio. Set `NODE_ENV=development` to see details.
 - **On Workers,** pass the bindings: `import { env as bindings } from "cloudflare:workers"`, then `defineEnv(schema, bindings)`.
 
 ## Who Is Calling

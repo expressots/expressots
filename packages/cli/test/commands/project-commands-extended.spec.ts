@@ -11,8 +11,8 @@ const spawnMock = jest.fn();
 
 jest.mock("cross-spawn", () => {
 	const fn = (...args: unknown[]) => spawnMock(...args);
-	(fn as unknown as { sync: jest.Mock }).sync = jest.fn((...args: unknown[]) =>
-		spawnMock(...args),
+	(fn as unknown as { sync: jest.Mock }).sync = jest.fn(
+		(...args: unknown[]) => spawnMock(...args),
 	);
 	return fn;
 });
@@ -128,7 +128,9 @@ describe("runCommand extended", () => {
 		);
 		expect(compiled).not.toContain("@util/");
 		expect(compiled).toContain("require(");
-		expect(fs.existsSync(path.join(tmpDir, "dist", "package.json"))).toBe(true);
+		expect(fs.existsSync(path.join(tmpDir, "dist", "package.json"))).toBe(
+			true,
+		);
 	});
 
 	it("uses custom sourceRoot for prod entrypoint", async () => {
@@ -139,7 +141,9 @@ describe("runCommand extended", () => {
 		const nodeCall = spawnMock.mock.calls.find(([cmd]) => cmd === "node");
 		expect(nodeCall).toBeDefined();
 		const [, nodeArgs] = nodeCall as [string, string[]];
-		expect(nodeArgs.some((a) => a.includes("./dist/api/main.js"))).toBe(true);
+		expect(nodeArgs.some((a) => a.includes("./dist/api/main.js"))).toBe(
+			true,
+		);
 	});
 
 	it("ignores unknown commands after printing an error", async () => {
@@ -179,7 +183,10 @@ describe("devCommand container mode", () => {
 			path.join(tmpDir, "docker-compose.development.yml"),
 			"services:\n  app:\n    image: node\n",
 		);
-		fs.writeFileSync(path.join(tmpDir, "Dockerfile.development"), "FROM node:20\n");
+		fs.writeFileSync(
+			path.join(tmpDir, "Dockerfile.development"),
+			"FROM node:20\n",
+		);
 
 		spawnMock.mockImplementation((cmd: string, args?: string[]) => {
 			if (cmd === "docker" && args?.[0] === "info") {
@@ -223,4 +230,40 @@ describe("devCommand container mode", () => {
 		expect(cmd).toBe("tsx");
 		expect(args[0]).toBe("watch");
 	});
+
+	it.each([
+		["v5", undefined, "development"],
+		["v5", "", "development"],
+		["v5", "staging", "staging"],
+		[undefined, undefined, undefined],
+	])(
+		"with preview %p and NODE_ENV %p, starts the app with %p",
+		async (preview, given, expected) => {
+			fs.writeFileSync(
+				path.join(tmpDir, "tsconfig.build.json"),
+				JSON.stringify({ compilerOptions: { outDir: "./dist" } }),
+			);
+			loadConfigMock.mockResolvedValue({
+				opinionated: true,
+				entryPoint: "main",
+				sourceRoot: "src",
+				preview,
+			});
+			const saved = process.env.NODE_ENV;
+			if (given === undefined) delete process.env.NODE_ENV;
+			else process.env.NODE_ENV = given;
+			let seen: string | undefined;
+			spawnMock.mockImplementation((_cmd, _args, options) => {
+				seen = (options?.env ?? process.env).NODE_ENV;
+				return makeFakeChildProcess(0);
+			});
+			try {
+				await devCommand.handler?.({ _: [], $0: "expressots" });
+			} finally {
+				process.env.NODE_ENV = saved;
+			}
+			expect(spawnMock).toHaveBeenCalledTimes(1);
+			expect(seen).toBe(expected);
+		},
+	);
 });

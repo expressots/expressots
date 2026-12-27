@@ -87,6 +87,8 @@ app.use("/admin", (request) => {
 
 Middleware answers by returning a value, as a handler does, or lets the request go on by returning `next()` or nothing. `next()` resolves with the response to an error thrown further in, as with any other response, and never rejects: what middleware does to a response, it does to a problem document too. To answer an error differently, use `setErrorHandler()`. Middleware runs in the order it was added among the routes, as in Express. Middleware for one route goes before its handler: `app.get("/orders/:id", loadOrder, showOrder)`.
 
+The path in `app.use("/admin", …)` is a plain prefix: it covers `/admin` and everything below it. It takes no pattern: `"/admin/*"`, `"*"` or `"/api/:id"` stops the start with `EXP4006` and the line to write instead. Leave the path out to cover every request.
+
 ### CORS and security headers
 
 `@expressots/micro/middleware` has `cors()` and `secureHeaders()`. They work in `micro()` and in `createApp()` from `@expressots/core/next`, and an application that does not import them carries none of their code.
@@ -195,7 +197,7 @@ if (error.status === 404) throw new HttpError(404, "No such order");
 
 In `development` and `test` the message of any error is sent, to help you find the cause. In every other environment, such as `production`, `prod` or `staging`, it is only in the log.
 
-The environment is `NODE_ENV`. When it is not set, it is `"development"` on Node, Bun and Deno, as in the rest of ExpressoTS, and `"production"` on Cloudflare Workers and AWS Lambda, which have no `NODE_ENV`. `micro({ environment })` sets it explicitly. `createApp()` in `@expressots/core/next` follows the same rule, and says why it did not start (503, `EXP4003`) only when `environment` or `NODE_ENV` is `"development"`.
+The environment is `NODE_ENV`. When it is not set, it is `"production"` on every runtime, so set `NODE_ENV=development` to see details. `node --test` and `deno test` do not set it; Jest, Vitest and `bun test` set `test`. `micro({ environment })` decides over `NODE_ENV`. `createApp()` in `@expressots/core` follows the same rule, and says why it did not start (503, `EXP4003`) only when `environment` or `NODE_ENV` is `"development"`.
 
 `app.setErrorHandler((error, request, ctx) => ...)` answers errors your way. When it returns nothing, the problem document is sent.
 
@@ -298,6 +300,7 @@ await serve(app, { port: 3000, fallback: legacy });
 ```
 
 - This application's middleware runs first, for every request. It may answer, and it must not read the body of a request it lets through: that is a 500 whose message says so. What `next()` returns for a request the fallback answered carries the status only; changes to it are not sent.
+- Middleware on a path, `app.use("/admin", …)`, sees the path as it was sent. Another spelling of it (`//admin`, `/%61dmin`) is not that path here, though the old application may read it as `/admin`: protect the files and routes it serves there.
 - OPTIONS on a path that has a route here is answered here, with this application's methods. For CORS, answer preflights in this application's middleware, for both; each application sets the CORS headers of its own responses.
 - A path Express could read as another one (`/users/..`, `/users\7`, a raw `#`, two slashes at the end) gets the 404, so it cannot reach an old copy of a route that has moved.
 - The listener gets the path this application went by: a target that names its host (`GET http://host/orders`) reaches it as `/orders`.
@@ -318,7 +321,7 @@ A `Response` you return is sent as it is, its body as it streams, and `serve()` 
 - When the client leaves, the body is cancelled, so a file it was read from is closed.
 - An answer that cannot be sent becomes a 500 with `Cache-Control: no-store` and nothing of the first one's headers.
 
-**ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, that is where [the environment](#errors) is `"development"`, given or found. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
+**ExpressoTS Studio:** with `@expressots/studio-agent` installed, `serve()` starts the Studio agent in development, that is where [the environment](#errors) is `"development"`; it does not where `NODE_ENV` is not set. Studio then lists the routes from `app.routes()` and records each request and response, with secrets redacted. `serve(app, { studio: true })` starts it in any environment, and `{ studio: false }` or `EXPRESSOTS_STUDIO=false` turns it off. `expressots inspect` reads the routes of a micro application from its source.
 
 ## License
 

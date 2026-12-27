@@ -435,6 +435,16 @@ export const app`,
 			"Fix: add guards, or mark the route { public: true }.",
 		);
 
+		// v5 takes an unset NODE_ENV for production; the check does not.
+		const unset = { env: { NODE_ENV: undefined } };
+		const quiet = runIn(unset, "check");
+		expect(
+			(quiet.stdout + quiet.stderr).split(warnings[0].summary),
+		).toHaveLength(2);
+		expect(
+			JSON.parse(runIn(unset, "check", "--json").stdout).warnings,
+		).toEqual(warnings);
+
 		for (const env of [
 			{ EXPRESSOTS_DEV_WARNINGS: "off" },
 			{ NODE_ENV: "production" },
