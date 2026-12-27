@@ -3,10 +3,12 @@ import { injectable } from "../../di/inversify.js";
 import type { IGuard, GuardContext } from "../guard.interface.js";
 import { GuardResult } from "../guard.interface.js";
 import { refuse } from "../refuse.js";
+import { AppError } from "../../error/app-error.js";
 
 /**
  * Guard that requires specific roles
- * Checks if principal has any of the required roles
+ * Checks if principal has any of the required roles. A caller without one gets
+ * 403, and 401 when it is not authenticated. The log names the roles.
  *
  * @example
  * ```typescript
@@ -37,11 +39,14 @@ export class RoleGuard implements IGuard {
     const hasRole = roleChecks.some(Boolean);
 
     if (!hasRole) {
-      return refuse(
+      const refusal = refuse(
         context,
         "RoleGuard",
         `requires one of: ${this.roles.join(", ")}`,
       );
+      return (await context.principal.isAuthenticated())
+        ? refusal
+        : GuardResult.deny(AppError.unauthorized("Authentication required"));
     }
 
     return GuardResult.allow();

@@ -825,7 +825,7 @@ class NewController { @GET("/") list() { return { half: "v5" }; } }
     const complete = (status: number) => expect.objectContaining({ end: "complete", status });
     expect(run.results).toEqual({
       "/old/half": { end: "cut off", status: 200, text: "half" },
-      "/old/role": complete(403),
+      "/old/role": complete(401),
       "/old/users/%zz": complete(400),
       "/old/undefined": complete(500),
       "/new": complete(200),

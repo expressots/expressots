@@ -49,6 +49,7 @@ With the lines above, `@expressots/core/…` is the name to import.
 - **Middleware.** Everything given to `this.Middleware.add()` runs, in that order, also two functions of one name, two instances of one class or two entries for one path; the second is listed as `name (2)`. The very same function or instance runs once for a path. `parse()`, `security()` and the other built-in ones are added once: a second call has no effect and a warning names the fix.
 - **XML answers.** Each character that an XML name cannot have becomes `_`, and a name that cannot begin that way gets `_` in front: `unit price` is `<unit_price>`, `2nd` is `<_2nd>`.
 - **Bodies that are refused.** With `setErrorHandler()`, a body that is broken gets 400 and one that is too large 413, with and without `problemJson`. In 4.x it was 500 without it.
+- **Roles.** `@RequireRoles()` answers a caller that is not authenticated with 401 and `WWW-Authenticate`, and one that is known and lacks the role with 403. In 4.x both got 403.
 
 ## Documentation
 
