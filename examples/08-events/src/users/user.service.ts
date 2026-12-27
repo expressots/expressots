@@ -1,28 +1,26 @@
-import { provideSingleton, inject, EventEmitter } from "@expressots/core";
+import { EventEmitter, inject, provideSingleton } from "@expressots/core";
 import { randomUUID } from "node:crypto";
-import { UserCreatedEvent } from "@events/user-created.event";
+import { UserCreatedEvent } from "../events/user-created.event";
 
-export interface UserRecord {
-    id: string;
-    email: string;
+export interface User {
+  id: string;
+  email: string;
 }
 
-@provideSingleton(UserService)
+@provideSingleton()
 export class UserService {
-    private readonly users = new Map<string, UserRecord>();
+  private readonly users = new Map<string, User>();
+  private readonly events = inject(EventEmitter);
 
-    constructor(
-        @inject(EventEmitter) private readonly eventEmitter: EventEmitter,
-    ) {}
+  async create(email: string): Promise<User> {
+    const user = { id: randomUUID(), email };
+    this.users.set(user.id, user);
+    // Resolves when every handler has run, also when one of them failed.
+    await this.events.emit(new UserCreatedEvent(user.id, user.email));
+    return user;
+  }
 
-    async create(email: string): Promise<UserRecord> {
-        const user: UserRecord = { id: randomUUID(), email };
-        this.users.set(user.id, user);
-        await this.eventEmitter.emit(new UserCreatedEvent(user.id, user.email));
-        return user;
-    }
-
-    findById(id: string): UserRecord | undefined {
-        return this.users.get(id);
-    }
+  findById(id: string): User | undefined {
+    return this.users.get(id);
+  }
 }

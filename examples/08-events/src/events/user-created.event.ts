@@ -1,12 +1,8 @@
-/**
- * Domain event emitted when a new user is created.
- *
- * See https://doc.expresso-ts.com/docs/features/events
- */
+/** Published when a user is created. */
 export class UserCreatedEvent {
-    constructor(
-        public readonly userId: string,
-        public readonly email: string,
-        public readonly createdAt: Date = new Date(),
-    ) {}
+  constructor(
+    readonly userId: string,
+    readonly email: string,
+    readonly createdAt: Date = new Date(),
+  ) {}
 }
