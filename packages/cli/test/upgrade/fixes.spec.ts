@@ -340,8 +340,15 @@ export const FilesModule = createModule([Files]);
 		const clean = cli(root, "--write").json;
 		expect(clean.error).toBeUndefined();
 
-		expect(clean.written).toEqual(["package.json", "tsconfig.json"]);
+		expect(clean.written).toEqual(
+			expect.arrayContaining([
+				"package.json",
+				"src/app.ts",
+				"tsconfig.json",
+			]),
+		);
 		expect(clean.notes).toEqual([
+			expect.stringContaining("Install before anything else"),
 			"package.json still names @expressots/adapter-express under overrides, and nothing here uses it any more. Take that entry out before you install.",
 		]);
 		expect(
@@ -773,7 +780,11 @@ export const app = createApp([HomeModule]);
 			"tools/old.js": `const adapter = 1;\nrequire("@expressots/adapter-express");\n`,
 		});
 		const { changes, notes } = run(root);
-		expect(changes).toEqual([]);
+		// An adapter of v4 needs v4's API under core's name.
+		expect(changes.map(({ file }) => file)).toEqual(["package.json"]);
+		expect(JSON.stringify(changes)).toContain(
+			"npm:@expressots/compat@^5.0.0",
+		);
 		expect(notes).toEqual([
 			"package.json keeps @expressots/adapter-express, for tools/old.js:2. Once nothing there needs it, run expressots upgrade --write again to take it out.",
 		]);

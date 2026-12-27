@@ -105,6 +105,30 @@ export class App extends AppExpress {
 `;
 }
 
+/**
+ * The workspace's packages installed as the 5.0 they will be published as,
+ * which they say themselves only once it is released. `core` is what the
+ * project has under core's name.
+ */
+export function installAt5(root: string, core: "core" | "compat"): void {
+	for (const name of ["core", "micro", "adapter-express", "shared"]) {
+		const at = path.join(root, "node_modules/@expressots", name);
+		const target = path.join(PACKAGES, name === "core" ? core : name);
+		fs.rmSync(at, { recursive: true, force: true });
+		fs.mkdirSync(at, { recursive: true });
+		for (const entry of fs.readdirSync(target))
+			if (entry !== "package.json" && entry !== "node_modules")
+				fs.symlinkSync(path.join(target, entry), path.join(at, entry));
+		const manifest = JSON.parse(
+			fs.readFileSync(path.join(target, "package.json"), "utf8"),
+		);
+		fs.writeFileSync(
+			path.join(at, "package.json"),
+			JSON.stringify({ ...manifest, version: "5.0.0" }),
+		);
+	}
+}
+
 /** Write a project. `from` is copied first, then the files are written over it. */
 export function project(
 	files: Record<string, string>,
@@ -143,6 +167,12 @@ export function project(
 	link("@expressots/core", COMPAT);
 	for (const name of ["adapter-express", "micro", "shared"])
 		link(`@expressots/${name}`, path.join(PACKAGES, name));
+	const manifest = path.join(root, "package.json");
+	if (
+		fs.existsSync(manifest) &&
+		fs.readFileSync(manifest, "utf8").includes("npm:@expressots/compat@^5")
+	)
+		installAt5(root, "compat");
 	for (const name of ["zod", "typescript", "class-validator", "@types/node"])
 		link(name, path.join(COMPAT, "node_modules", name));
 	link("tsx", path.resolve(__dirname, "../../node_modules/tsx"));

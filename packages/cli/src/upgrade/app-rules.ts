@@ -1149,8 +1149,11 @@ export class AppRules {
 				),
 		);
 		const left = losses.filter((loss) => !accepted.includes(loss));
-		const replaced = left.filter(({ v5 }) => v5);
-		const open = left.filter(({ v5, isAuth }) => !v5 && isAuth);
+		// v5 refuses other websites by itself, where v4 named none.
+		const isDone = ({ v5, isUnnamed }: Loss): boolean =>
+			isUnnamed === true || Boolean(v5);
+		const replaced = left.filter(isDone);
+		const open = left.filter((loss) => !isDone(loss) && loss.isAuth);
 		if (open.length > 0)
 			this.report(
 				"blocked",
@@ -1160,7 +1163,7 @@ export class AppRules {
 				`${left.some(({ unread }) => unread) ? "If it refuses nobody, as one that only sets a header, take this call away in v4 and run upgrade again. Else, before they move" : "Before they move"}, write a class that implements Authenticator, marked @provideSingleton(), both of "@expressots/core/next": authenticate(request) returns { details, roles }, or undefined for an anonymous caller. createApp() needs it as authenticate, with guards: [requireAuth()]: upgrade writes both where it writes createApp(), and does not mark the routes behind this middleware public; add them yourself to a createApp() that is there. Only then run upgrade again with --without ${withoutNames(open)}.${open.some(({ isGate }) => isGate) ? ` What it refuses besides callers nobody knows, refuse before you deploy ${REFUSE_FIRST}. ${ANY_CASE}` : ""}`,
 			);
 		const missing = left.filter(
-			({ v5, isAuth, name }) => !v5 && !isAuth && !ERRORS.has(name),
+			(loss) => !isDone(loss) && !loss.isAuth && !ERRORS.has(loss.name),
 		);
 		for (const { name, shown } of left) {
 			const fix = ERRORS.get(name);

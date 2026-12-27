@@ -371,7 +371,7 @@ async function checkV4(
 	const scopes =
 		outcome.error?.code === "EXP4013"
 			? undefined
-			: customScopeWarning(root, sourceRoot);
+			: customScopeWarning(root, sourceRoot, entryPoint);
 	return scopes
 		? { ...outcome, warnings: [...(outcome.warnings ?? []), scopes] }
 		: outcome;

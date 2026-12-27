@@ -114,8 +114,13 @@ export async function write(plan: WritePlan): Promise<void> {
 			try {
 				last.write();
 			} catch (error) {
-				undo();
-				throw error;
+				const kept = undo();
+				if (kept.length === 0) throw error;
+				const { message, fix } = restored(kept);
+				throw new UpgradeError(
+					`${error instanceof Error ? error.message : String(error)} ${message}`,
+					fix ?? "git restore puts them back.",
+				);
 			}
 			return;
 		}

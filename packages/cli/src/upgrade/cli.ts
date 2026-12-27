@@ -71,6 +71,11 @@ export const upgradeCommand = (): CommandModule<
 				await write(plan);
 				json.changes = [];
 				json.written = plan.files.map(({ path }) => path);
+				if (plan.files.some(({ last }) => last !== undefined))
+					json.notes = [
+						"Install before anything else: the files import from @expressots/core 5 now, and nothing compiles or starts with the version still installed.",
+						...(json.notes ?? []),
+					];
 				for (const module of json.modules)
 					if (module.status === "ready") module.status = "written";
 				json.next = [

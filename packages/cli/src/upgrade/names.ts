@@ -141,10 +141,8 @@ export const NO_V5_FORM: Readonly<Record<string, string>> = {
 		"Rename the method to bootstrap(), and implement IBootstrap on a @provideSingleton() class",
 	preDestroy:
 		"Rename the method to shutdown(), and implement IShutdown on a @provideSingleton() class",
-	provideInScope:
-		OWN_SCOPE,
-	Provider:
-		OWN_SCOPE,
+	provideInScope: OWN_SCOPE,
+	Provider: OWN_SCOPE,
 	scope: OWN_SCOPE,
 	CreateLazyModule: NO_LAZY,
 	createLazyModule: NO_LAZY,

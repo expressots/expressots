@@ -37,7 +37,8 @@ import {
 	V5_BESIDE_V4,
 } from "./project-files";
 import { oldMicro, Project, V4_MODULE } from "./project";
-import { type NewError, newErrors } from "./proof";
+import { type NewError, compiles, newErrors } from "./proof";
+import { ownEnv, ownEnvEdits } from "./own-env";
 import { Rewrite } from "./rewrite";
 import {
 	authRules,
@@ -49,7 +50,13 @@ import { UpgradeError } from "./upgrade-error";
 import type { Listed } from "./mixed";
 import type { WritePlan } from "./write";
 import { ALL_OF_V4 } from "../check/run-check";
-import { customScopesIn, SCOPE_FIX, SCOPE_WHY } from "../check/custom-scopes";
+import {
+	controllersIn,
+	customScopesIn,
+	loadedFrom,
+	SCOPE_FIX,
+	SCOPE_WHY,
+} from "../check/custom-scopes";
 import { covers } from "../utils/route-covers";
 
 export { covers };
@@ -854,11 +861,14 @@ class Upgrade {
 			);
 			let edits: Map<TS.SourceFile, FileEdits>;
 			let errors: Array<NewError>;
+			let created: Map<string, string>;
 			try {
 				edits = rewrite.run();
 				if (this.appBlocked || moving.some(stays)) continue;
 				if (!isWhole && !this.canAuthenticate(moving)) return;
-				errors = this.proveProject(edits, rewrite.created, isWhole);
+				created = new Map(rewrite.created);
+				if (isWhole) this.ownEnv(created, edits);
+				errors = this.proveProject(edits, created, isWhole);
 			} catch (error) {
 				if (!(error instanceof OverlapError)) throw error;
 				this.fileEdits.clear();
@@ -869,7 +879,7 @@ class Upgrade {
 				if (this.appBlocked) continue;
 				this.edits = edits;
 				this.unfinished = rewrite.unfinished;
-				this.created = rewrite.created;
+				this.created = created;
 				this.isWhole = isWhole;
 				return;
 			}
@@ -1030,11 +1040,43 @@ class Upgrade {
 		return [];
 	}
 
+	/**
+	 * `loadEnvSync()` is v4's, and all that would keep its packages. Where the
+	 * new text does not compile, as without Node's types, the call stays.
+	 */
+	private ownEnv(
+		created: Map<string, string>,
+		edited: Map<TS.SourceFile, FileEdits>,
+	): void {
+		const { p } = this;
+		for (const [name, text] of created) {
+			const own = ownEnv(p.ts, name, text);
+			if (own !== text && compiles(p, name, own)) created.set(name, own);
+		}
+		for (const file of p.files) {
+			if (!p.isSource(file) || edited.has(file)) continue;
+			const edits = p.edit(file);
+			for (const { start, end, text } of ownEnvEdits(p.ts, file))
+				edits.replace(start, end, text);
+			if (!edits.isEmpty && compiles(p, file.fileName, edits.apply()))
+				edited.set(file, edits);
+		}
+	}
+
 	/** The class on v5 is done; what v4 needed may have gone since. */
 	private moveFiles(): void {
 		const { p, ownFiles } = this;
 		const before = new Map<TS.SourceFile, FileEdits>();
-		const kept = ownFiles.manifest(new Map(), before);
+		this.ownEnv(new Map(), before);
+		const kept = ownFiles.manifest(
+			new Map(
+				[...before].map(([file, edits]) => [
+					file.fileName,
+					edits.apply(),
+				]),
+			),
+			before,
+		);
 		this.keeps = this.kept(kept);
 		if (!ownFiles.isPure) {
 			// v4's packages at 5, with v5's names beside them.
@@ -2313,10 +2355,24 @@ class Upgrade {
 
 	/** What no rule of a class or a module has named: ProviderManager and inScope(). */
 	private customScopes(): void {
-		for (const file of this.p.files) {
-			if (!this.p.isSource(file)) continue;
-			const path = this.p.path(file);
-			for (const one of customScopesIn(this.p.ts, path, file.text)) {
+		const { p } = this;
+		const loaded = loadedFrom(
+			p.ts,
+			join(p.root, p.sourceRoot, `${p.entryPoint}.ts`),
+			p.options,
+		);
+		const controllers = controllersIn(p.files.map(({ text }) => text));
+		for (const file of p.files) {
+			// v4 does not know a class whose file nothing imports.
+			if (!p.isSource(file) || loaded?.has(file.fileName) === false)
+				continue;
+			const path = p.path(file);
+			for (const one of customScopesIn(
+				p.ts,
+				path,
+				file.text,
+				controllers,
+			)) {
 				const isNamed = this.findings.some(
 					({ level, file: at, line }) =>
 						level === "blocked" &&
@@ -2327,7 +2383,7 @@ class Upgrade {
 				if (isNamed) continue;
 				this.reporter("*")(
 					"blocked",
-					"v4-name",
+					"no-v5-form",
 					{ file: path, line: one.line },
 					`${one.name} has the custom scope ${JSON.stringify(one.scope)}, and 5.0 refuses to start with one (EXP4013): ${SCOPE_WHY}`,
 					`Register it ${SCOPE_FIX}`,
