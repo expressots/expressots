@@ -19,6 +19,7 @@ type Manifest = {
 	dependencies?: Record<string, string>;
 	devDependencies?: Record<string, string>;
 	peerDependencies?: Record<string, string>;
+	exports?: Record<string, unknown>;
 };
 
 function readManifest(file: string): Manifest | undefined {
@@ -54,6 +55,18 @@ export function hasV4Adapter(cwd: string = process.cwd()): boolean {
 	return listed(cwd)?.[ADAPTER] !== undefined;
 }
 
+/**
+ * Whether an installed core has v5 at its root. The entry points decide where
+ * the version does not: a build of the 5.0 sources has 4.6's number until the
+ * release. v4's core has `/di`, and v5's has `/next` without it.
+ */
+function isV5Core({ version, exports: entries }: Manifest): boolean {
+	return (
+		Number.parseInt(version ?? "", 10) >= 5 ||
+		(entries?.["./next"] !== undefined && entries["./di"] === undefined)
+	);
+}
+
 /** The package behind the name `@expressots/core`, and its major version. */
 function coreOf(
 	cwd: string,
@@ -66,7 +79,9 @@ function coreOf(
 		if (installed)
 			return {
 				compat: installed.name === "@expressots/compat",
-				major: Number.parseInt(installed.version ?? "", 10),
+				major: isV5Core(installed)
+					? 5
+					: Number.parseInt(installed.version ?? "", 10),
 			};
 	}
 	// Not installed yet: "^5.0.0", "npm:@expressots/compat@^5.0.0", "latest".

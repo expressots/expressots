@@ -941,7 +941,8 @@ export const runCommand = async ({
 	readsEnvFile = false,
 }: RunCommandOptions): Promise<void> => {
 	const { opinionated, entryPoint, sourceRoot } = await Compiler.loadConfig();
-	const outDir = getOutDir();
+	// `dev` runs the source: it needs no folder for a build, and makes none.
+	const outDir = command === "dev" ? undefined : getOutDir();
 
 	try {
 		switch (command) {

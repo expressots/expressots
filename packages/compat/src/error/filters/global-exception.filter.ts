@@ -3,11 +3,11 @@ import { BaseExceptionFilter } from "../base-exception-filter.js";
 import type { ExceptionContext } from "../exception-filter.interface.js";
 import {
   ensureJsonType,
-  isUndecodablePath,
+  isRefusedRequest,
   messageOf,
   PROBLEM_JSON,
   problemFromError,
-  unreadableRequest,
+  setRefusalHeaders,
 } from "../problem.js";
 import { BuiltInFilter, Catch } from "../exception-filter-decorators.js";
 import { errorTypeUri } from "@expressots/core-v5/diagnostics";
@@ -27,9 +27,12 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
     this.logError(exception, context);
     ensureJsonType(context.response, PROBLEM_JSON);
 
-    if (isUndecodablePath(exception)) {
+    // Middleware refused the request, as the body parser does with a body
+    // that is broken or too large: the answer has that status.
+    if (isRefusedRequest(exception)) {
       const { path } = context.request;
       const problem = problemFromError(exception, { instance: path });
+      setRefusalHeaders(context.response, problem.status);
       this.sendErrorResponse(context, problem.status, problem);
       return;
     }
@@ -38,15 +41,10 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
     const isDevelopment =
       process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
 
-    // The parser's message, and the stack that holds it, quote the body.
-    const unreadable = unreadableRequest(exception);
-
     const response: Record<string, unknown> = {
       type: errorTypeUri("internal-server-error"),
       title: isDevelopment
-        ? (unreadable ??
-          exception?.message ??
-          (messageOf(exception) || UNEXPECTED_ERROR))
+        ? (exception?.message ?? (messageOf(exception) || UNEXPECTED_ERROR))
         : UNEXPECTED_ERROR,
       status: StatusCode.InternalServerError,
       instance: context.request.path,
@@ -54,7 +52,7 @@ export class GlobalExceptionFilter extends BaseExceptionFilter {
     };
 
     // Include stack trace in development mode
-    if (isDevelopment && !unreadable && exception?.stack) {
+    if (isDevelopment && exception?.stack) {
       response.stack = exception.stack;
     }
 

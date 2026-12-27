@@ -15,6 +15,7 @@ import { MIDDLEWARE_ENTRY } from "./names";
 import { type Listed, ModuleLists } from "./mixed";
 import { dirname, join } from "./paths";
 import type { Project } from "./project";
+import { CORE, readsCompatResult, TESTING_5 } from "./project-files";
 import type { FilePlan, Rewrite } from "./rewrite";
 
 /** What the application becomes besides its modules. */
@@ -36,6 +37,10 @@ const LINE_WIDTH = 80;
 const MIB = 1024 * 1024;
 const DEFAULT_PORT = "Number(process.env.PORT ?? 3000)";
 const SERVE_ENTRY = "@expressots/micro/node";
+const SETUP = "setupExpressoTSMatchers";
+/** The Jest matchers setupExpressoTSMatchers() adds, as they are called. */
+const MATCHER =
+	/\.(toHave(Status|Body|BodyProperty|BodyArray|Header|ContentType)|toBe(Successful|Redirect|ClientError|ServerError|JSON)|toRespondWithin|toMatchSchema)\b/;
 
 export class ApplicationRewrite {
 	/** Files the edits need that are not there yet, by name. */
@@ -63,6 +68,8 @@ export class ApplicationRewrite {
 		if (stays) return;
 		this.sweep();
 		for (const file of this.p.files) this.rename(file);
+		if (!this.p.files.some(({ text }) => MATCHER.test(text)))
+			for (const file of this.p.files) this.testing(file);
 	}
 
 	// ── app.ts ─────────────────────────────────────────────────────────
@@ -857,6 +864,133 @@ export class ApplicationRewrite {
 			);
 		});
 		if (!plan && !edits.isEmpty) this.renamed.set(file, edits);
+	}
+
+	/**
+	 * A test of v4 as core 5 takes it: without setupExpressoTSMatchers(), when
+	 * nothing uses a matcher, and without the options that say what 5 does
+	 * anyway. All of a file, or none: it needs compat for the rest too.
+	 */
+	private testing(file: TS.SourceFile): void {
+		const { p, app, rewrite } = this;
+		const { ts } = p;
+		if (!file.text.includes("createTestApp") && !file.text.includes(SETUP))
+			return;
+		const imports = file.statements.filter(
+			(one): one is TS.ImportDeclaration =>
+				ts.isImportDeclaration(one) &&
+				ts.isStringLiteral(one.moduleSpecifier) &&
+				/^@expressots\/core(\/testing)?$/.test(
+					one.moduleSpecifier.text,
+				),
+		);
+		const taken: Array<TS.ImportDeclaration> = [];
+		let setup: TS.ImportSpecifier | undefined;
+		for (const one of imports) {
+			const names = one.importClause?.namedBindings;
+			if (!names || !ts.isNamedImports(names)) continue;
+			const own = names.elements.filter(({ name, propertyName }) =>
+				[...TESTING_5, SETUP].includes((propertyName ?? name).text),
+			);
+			if (own.length === 0) continue;
+			// Another name there is v4's, or needs an import of its own.
+			if (own.length < names.elements.length) return;
+			taken.push(one);
+			setup ??= own.find(({ name }) => name.text === SETUP);
+		}
+		if (taken.length === 0) return;
+		const calls: Array<TS.ExpressionStatement> = [];
+		const options: Array<TS.ObjectLiteralExpression> = [];
+		let isPlain = !readsCompatResult(p, file);
+		p.walk(file, (node) => {
+			if (ts.isIdentifier(node) && node.text === SETUP) {
+				const call = node.parent;
+				if (call === setup) return;
+				if (
+					ts.isCallExpression(call) &&
+					call.arguments.length === 0 &&
+					ts.isExpressionStatement(call.parent) &&
+					call.parent.parent === file
+				)
+					calls.push(call.parent);
+				else isPlain = false;
+			}
+			if (p.v4Call(node) === "createTestApp") {
+				const [tested, given] = (node as TS.CallExpression).arguments;
+				// Another class of v4, as one the test writes itself.
+				const made = tested && p.classOf(tested);
+				if (made && made !== app) isPlain = false;
+				if (given && ts.isObjectLiteralExpression(given))
+					options.push(given);
+				else if (given) isPlain = false;
+			}
+		});
+		const isSaid = (one: TS.ObjectLiteralElementLike): boolean =>
+			ts.isPropertyAssignment(one) &&
+			ts.isIdentifier(one.name) &&
+			one.initializer.kind ===
+				(
+					{
+						autoCleanup: ts.SyntaxKind.FalseKeyword,
+						shutdown: ts.SyntaxKind.TrueKeyword,
+					} as Record<string, TS.SyntaxKind>
+				)[one.name.text];
+		if (
+			!isPlain ||
+			options.some(({ properties }) =>
+				properties.some(
+					(one) =>
+						!isSaid(one) &&
+						!/^(env|mockProviders)$/.test(
+							one.name?.getText() ?? "",
+						),
+				),
+			)
+		)
+			return;
+		const edits =
+			rewrite.planned(file)?.edits ??
+			this.renamed.get(file) ??
+			p.edit(file);
+		for (const { moduleSpecifier } of taken)
+			if ((moduleSpecifier as TS.StringLiteral).text === CORE)
+				edits.replace(
+					moduleSpecifier.getStart(),
+					moduleSpecifier.end,
+					`${edits.quote}${CORE}/testing${edits.quote}`,
+				);
+		if (setup) this.withoutImport(setup, edits);
+		for (const call of calls) {
+			const [start, end] = edits.linesOf(call.getStart(), call.end);
+			const blank = /^\r?\n/.exec(file.text.slice(end))?.[0].length ?? 0;
+			edits.replace(start, end + blank, "");
+		}
+		for (const given of options) {
+			const { properties } = given;
+			const last = properties.reduce(
+				(found, one, index) => (isSaid(one) ? found : index),
+				-1,
+			);
+			properties.forEach((one, index) => {
+				if (index < last && isSaid(one))
+					edits.replace(
+						one.getStart(),
+						properties[index + 1].getStart(),
+						"",
+					);
+			});
+			const tested = (given.parent as TS.CallExpression).arguments[0];
+			if (properties.length === 0) continue;
+			if (last < 0) edits.replace(tested.end, given.end, "");
+			else if (last < properties.length - 1)
+				edits.replace(
+					properties[last].end,
+					properties[properties.length - 1].end,
+					"",
+				);
+		}
+		if (!edits.isEmpty && !rewrite.planned(file))
+			this.renamed.set(file, edits);
 	}
 
 	private withoutImport(name: TS.ImportSpecifier, edits: FileEdits): void {

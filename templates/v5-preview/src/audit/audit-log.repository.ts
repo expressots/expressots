@@ -1,4 +1,4 @@
-import { provideSingleton } from "@expressots/core/next";
+import { provideSingleton } from "@expressots/core";
 
 export interface AuditEntry {
     event: string;

@@ -1,7 +1,13 @@
 import { inject, injectable } from "../di/inversify.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { Report } from "./report.js";
-import { ensureJsonType, messageOf, PROBLEM_JSON } from "./problem.js";
+import { logRefusedRequest } from "./log-refused.js";
+import {
+  ensureJsonType,
+  messageOf,
+  PROBLEM_JSON,
+  unreadableRequest,
+} from "./problem.js";
 import type {
   IExceptionFilter,
   ExceptionContext,
@@ -111,6 +117,11 @@ export abstract class BaseExceptionFilter implements IExceptionFilter {
    * @param context - The exception context
    */
   protected logError(exception: Error, context: ExceptionContext): void {
+    // The application did not fail: one line, as without filters.
+    if (unreadableRequest(exception) !== undefined) {
+      logRefusedRequest(exception, context.request, "exception-filter");
+      return;
+    }
     const controllerName = context.controller?.name || "unknown";
     const handlerName = context.handler || "unknown";
     const service = context.controller?.name || "exception-filter";

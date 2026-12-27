@@ -1,6 +1,6 @@
 # What only some changes need
 
-`AGENTS.md` has the rules for every change. Everything here is from `@expressots/core/next` unless it says otherwise.
+`AGENTS.md` has the rules for every change. Everything here is from `@expressots/core` unless it says otherwise.
 
 ## Guards and authenticators
 
@@ -8,7 +8,7 @@ The account a client names must be the one signed in:
 
 ```ts
 // src/auth/same-account.guard.ts
-import type { Guard } from "@expressots/core/next";
+import type { Guard } from "@expressots/core";
 import type { Account } from "./token.authenticator";
 
 export const sameAccount: Guard<Account> = {
@@ -54,7 +54,7 @@ export const sameAccount: Guard<Account> = {
 
 ## Rate limit
 
-On sign-in routes only: `@POST("/sign-in", { public: true, middleware: [rateLimit()] })`, from `@expressots/micro/node`: 100 requests a minute per client, then 429. Behind a proxy, `serve(app, { port, trustProxy: 1 })` (how many proxies), or all clients share one limit. `clientAddress(request)`, same import, is the caller's IP.
+On sign-in routes only: `@POST("/sign-in", { public: true, middleware: [rateLimit()] })`, from `@expressots/micro/node`: 100 requests a minute per client, then 429. Behind a proxy, `serve(app, { port, trustProxy: 1 })` (how many proxies), or all clients share one limit. `clientAddress(request)`, same import, is the caller's IP. `rateLimit()` needs the client's address: on Bun and Deno start with `serve()`, not an exported handler; on Workers use the platform's own limit.
 
 ## State, start and stop
 
@@ -95,9 +95,9 @@ What you call is camelCase; types are PascalCase with no `I` prefix; HTTP method
 
 ## Commands and generators
 
-- `npm run dev` sets `NODE_ENV=development`: errors show details; unset is production from 5.0. With Bun `bun run test`, not `bun test`.
+- `npm run dev` sets `NODE_ENV=development`: errors show details; unset is production. With Bun `bun run test`, not `bun test`.
 - `npm run check` loads `src/app.ts` with `.env`, without starting it, and reports a wiring mistake with its EXP code and the `Fix:` to follow. `npm run inspect -- --json` prints `describe()`.
-- `expressots.config.ts` has `preview: "v5"`, so `expressots g` writes v5 code. `expressots g s <feature-name> <get|post|put|patch|delete>`: a route in `src/<feature>/<name>/` (controller, DTO), listed in the feature's module, the module in `createApp([...])`. For a route that does more than one thing, `expressots g usecase <feature-name>` adds a use case.
+- `expressots g s <feature-name> <get|post|put|patch|delete>`: a route in `src/<feature>/<name>/` (controller, DTO), listed in the feature's module, the module in `createApp([...])`. For a route that does more than one thing, `expressots g usecase <feature-name>` adds a use case.
 - `g c`, `g u`, `g d`, `g p`, `g e`, `g mo`, `g i`, `g ev`, `g h --event <Event>`, `g gu`: one file each. `g mi` and `g cfg` are refused.
 
 ## Error codes

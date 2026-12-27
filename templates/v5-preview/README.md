@@ -1,14 +1,12 @@
-# ExpressoTS v5 preview
+# ExpressoTS 5 starter
 
-An application written with the v5 API, which ExpressoTS 4.6 ships as a preview in `@expressots/core/next`. It keeps v4's shape and names (controllers, use cases, providers, DTOs, `createModule`, `@provide`, `@onEvent`, `AppError`) and shows what v5 adds:
+An application on ExpressoTS 5, from `@expressots/core`. It keeps v4's shape and names (controllers, use cases, providers, DTOs, `createModule`, `@provide`, `@onEvent`, `AppError`) and shows what 5 adds:
 
 - one object for the handler, typed by the route's schemas;
 - deny-by-default guards with a typed principal;
 - standard decorators, with no `reflect-metadata`;
 - the same code on Node and on [Cloudflare Workers](#on-cloudflare-workers);
 - ExpressoTS Studio, drawn from the application's own data.
-
-> **Preview.** Until 5.0 the v5 API can change between minor releases. The versions here are pinned exactly.
 
 ## Run it
 
@@ -36,7 +34,7 @@ The application refuses to start while a token is missing or shorter than 32 byt
 ## Try it
 
 ```sh
-. ./.env             # ADMIN_TOKEN and MEMBER_TOKEN, for the calls below
+set -a; . ./.env; set +a   # exports ADMIN_TOKEN and MEMBER_TOKEN, for the calls below
 curl localhost:3000/api/health                                    # 200: public
 curl -i localhost:3000/api/users                                  # 401 + WWW-Authenticate: deny by default
 curl -X POST localhost:3000/api/users -H "authorization: Bearer $MEMBER_TOKEN" \
@@ -94,7 +92,9 @@ With Bun, use `bun run test`: `bun test` skips the script, and with it the check
 
 `npm run dev` sets `NODE_ENV=development`, unless your shell or `.env` sets another value. In development, errors say what failed and the Studio agent records request bodies.
 
-Started another way, such as `node dist/main.js`, an application without `NODE_ENV` runs as in production from ExpressoTS 5.0 on, but as in development with 4.6. Set `NODE_ENV=production` on every server, and never copy a `NODE_ENV=development` there.
+Started another way, such as `node dist/main.js`, an application without `NODE_ENV` runs as in production. Never copy a `NODE_ENV=development` to a server.
+
+`npm run prod` reads `.env`; `expressots prod` does not on Node, while Bun reads it by itself.
 
 ## On Cloudflare Workers
 
@@ -129,17 +129,17 @@ npx wrangler dev     # http://localhost:8787/api
 To deploy, set both tokens with `npx wrangler secret put ADMIN_TOKEN` and `npx wrangler secret put MEMBER_TOKEN`, then run `npx wrangler deploy`. A Worker with a missing or short token does not start (EXP4008).
 
 - **Memory is not shared** between a Worker's instances, and does not last: keep the users and the audit trail in D1 or KV before you rely on them.
-- **`@expressots/micro/node`** (`serve()`, `rateLimit()`) is for Node: import nothing from it in what `src/app.ts` loads.
+- **`@expressots/micro/node`** (`serve()`, `rateLimit()`) does not run on Workers: import nothing from it in what `src/app.ts` loads.
 
 ## Documentation
 
-The v5 preview section of the docs: https://doc.expresso-ts.com/docs/category/v5-preview
+The docs of ExpressoTS 5: https://doc.expresso-ts.com/docs/category/v5-preview
 
 For coding agents, `AGENTS.md` has what every change needs. [`docs/agents.md`](docs/agents.md) has what only some need: uploads, cookies, CORS, rate limits, events, OpenAPI, the error codes and more.
 
 ## Generating code
 
-`expressots.config.ts` sets `preview: "v5"`, so the CLI's generators write v5 code:
+The CLI writes code in the style of this project, and lists it in its module:
 
 ```bash
 expressots g s order-create post   # src/order/create/: controller, DTO; OrderModule, listed in createApp()

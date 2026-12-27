@@ -213,8 +213,10 @@ interface MiddlewarePipeline {
   order: number;
   /** The middleware handler or config */
   middleware: ExpressHandler | MiddlewareConfig | IExpressoMiddleware;
-  /** Middleware name for lookup */
+  /** Middleware name for lookup. No two entries have the same one. */
   name?: string;
+  /** The name before a further entry with it got a number, without its path. */
+  baseName?: string;
   /** Middleware category */
   category?: MiddlewareCategory;
   /** Whether this is built-in */
@@ -291,6 +293,84 @@ export interface ConditionalMiddlewareConfig {
   /** Optional category */
   category?: MiddlewareCategory;
 }
+
+/** The method of `Middleware` that takes the options of a built-in one. */
+const CONFIGURED_BY: Record<string, string> = {
+  jsonParser: "parse",
+  urlencodedParser: "parse",
+  cookieParser: "parse",
+  helmet: "security",
+  cors: "security",
+  rateLimit: "security",
+  compression: "compress",
+  cookieSession: "session",
+  session: "session",
+};
+
+/**
+ * What to do when a built-in middleware is there already.
+ *
+ * @param name - The name of the built-in one.
+ * @param listed - Its name in the pipeline, `name (2)` beside another of it.
+ */
+function fixForSecondCall(name: string, listed: string): string {
+  if (name === "serveStatic") {
+    return "Its folder is not served: give it a prefix, or add it with this.Middleware.add(express.static(folder)).";
+  }
+  if (name === "customLogger") {
+    return "Add this logger with this.Middleware.add().";
+  }
+  const method = CONFIGURED_BY[name];
+  const together = method
+    ? `Give all options in one this.Middleware.${method}() call, or in the overrides of this.Middleware.applyPreset(), or`
+    : "To replace it,";
+  return `${together} call this.Middleware.remove("${listed}") before this one.`;
+}
+
+/**
+ * A path in the form in which two are compared: `api`, `/api` and `/api/` are
+ * one path. Without a path it is empty.
+ */
+function pathKey(path: unknown): string {
+  if (!path) return "";
+  if (Array.isArray(path)) return path.map(pathKey).join(" ");
+  if (path instanceof RegExp) return `RegExp ${path}`;
+  const own = String(path)
+    .replace(/\/{2,}/g, "/")
+    .replace(/^\/|\/$/g, "");
+  return `/${own}`;
+}
+
+/**
+ * Whether this is an upload handler of multer, as `upload.single("file")` and
+ * `this.Middleware.upload().single("file")` make it. It reads the whole body.
+ */
+function isUploadHandler(middleware: unknown): boolean {
+  return (
+    typeof middleware === "function" && middleware.name === "multerMiddleware"
+  );
+}
+
+/** Whether every request for the second path is one for the first, too. */
+function coversPath(first: unknown, second: unknown): boolean {
+  const [outer, inner] = [pathKey(first), pathKey(second)];
+  return (
+    outer === "" ||
+    outer === inner ||
+    inner.startsWith(outer === "/" ? outer : `${outer}/`)
+  );
+}
+
+/** The names of an entry's middleware, for one without a path. */
+function namesOf(middlewares: MiddlewareConfig["middlewares"]): string {
+  return middlewares
+    .map((fn) => (typeof fn === "function" ? fn.name : fn?.constructor?.name))
+    .filter((n) => n && n !== "anonymous" && n !== "")
+    .join(", ");
+}
+
+/** The handlers that `addHealthCheck()` made. */
+const healthHandlers = new WeakSet<object>();
 
 /**
  * Category icons for visual pipeline display.
@@ -507,6 +587,82 @@ export class Middleware implements IMiddleware {
   }
 
   /**
+   * The name for a new entry: the given one, or with a number when another
+   * entry has it: `AuthMiddleware`, `AuthMiddleware (2)`.
+   */
+  private uniqueName(name: string): string {
+    let unique = name;
+    for (let count = 2; this.middlewareExists(unique); count++) {
+      unique = `${name} (${count})`;
+    }
+    return unique;
+  }
+
+  /**
+   * Whether this very function or instance runs for this path already, or
+   * without a path when none is given.
+   */
+  private isAdded(middleware: unknown, path?: unknown): boolean {
+    const key = pathKey(path);
+    return this.middlewarePipeline.some((entry) => {
+      if (this.getMiddlewareType(entry.middleware) !== MiddlewareType.Config) {
+        return key === "" && entry.middleware === middleware;
+      }
+      const config = entry.middleware as MiddlewareConfig;
+      return (
+        pathKey(config.path) === key &&
+        (config.middlewares as Array<unknown>).includes(middleware)
+      );
+    });
+  }
+
+  /**
+   * Whether an upload handler is kept. The body of a request is read once, so
+   * a second one is left out when its entry has the path, as it is written, or
+   * else the names of one before it. Any other stays, for the first may leave
+   * some requests alone or be removed, and a warning names the paths both are
+   * for.
+   *
+   * @param path - The path of its entry, `undefined` for every path.
+   * @param names - The names in its entry.
+   * @param isSecond - Whether the entry has one before it.
+   */
+  private keepsUploadHandler(
+    path: string | undefined,
+    names: string,
+    isSecond: boolean,
+  ): boolean {
+    const before = this.middlewarePipeline.flatMap(
+      ({ middleware, baseName }) => {
+        const config =
+          this.getMiddlewareType(middleware) === MiddlewareType.Config
+            ? (middleware as MiddlewareConfig)
+            : { path: undefined, middlewares: [middleware] };
+        return (config.middlewares as Array<unknown>).some(isUploadHandler)
+          ? [{ path: config.path, names: baseName }]
+          : [];
+      },
+    );
+    const isLeftOut = before.some(
+      (entry) => (entry.path || entry.names) === (path || names),
+    );
+    const shared = (isSecond ? [...before, { path }] : before).flatMap(
+      (entry) => {
+        if (coversPath(entry.path, path)) return [path];
+        return coversPath(path, entry.path) ? [entry.path] : [];
+      },
+    );
+    if (shared.length > 0) {
+      const paths = new Set(shared.map((each) => each || "every path"));
+      this._logger.warn(
+        `[multerMiddleware] ${isLeftOut ? "already exists. Skipping..." : "is not the first upload handler."} The body of a request is read once, and an upload handler before this one reads the uploads to ${[...paths].join(" and ")}. Use one, or give each a path of its own: this.Middleware.add({ path: "/photos", middlewares: [upload.single("photo")] }).`,
+        "middleware-service",
+      );
+    }
+    return !isLeftOut;
+  }
+
+  /**
    * Invalidate the sorted pipeline cache.
    */
   private invalidateCache(): void {
@@ -526,9 +682,13 @@ export class Middleware implements IMiddleware {
     category: MiddlewareCategory,
     middlewareFactory: () => ExpressHandler | null,
   ): boolean {
-    if (this.middlewareExists(name)) {
+    const existing = this.middlewarePipeline.find(
+      (m) => m.isBuiltIn && m.baseName === name,
+    );
+    if (existing) {
+      const listed = this.getMiddlewareName(existing);
       this._logger.warn(
-        `[${name}] already exists. Skipping...`,
+        `[${listed}] already exists, and the options of this call have no effect. ${fixForSecondCall(name, listed)}`,
         "middleware-service",
       );
       return false;
@@ -538,17 +698,19 @@ export class Middleware implements IMiddleware {
     if (!middleware) {
       return false;
     }
+    const uniqueName = this.uniqueName(name);
 
     const entry: MiddlewarePipeline = {
       order: this.insertionOrder++,
       middleware,
-      name,
+      name: uniqueName,
+      baseName: name,
       category,
       isBuiltIn: true,
     };
 
     this.middlewarePipeline.push(entry);
-    this.middlewareMap.set(name, entry);
+    this.middlewareMap.set(uniqueName, entry);
     this.invalidateCache();
 
     return true;
@@ -695,26 +857,43 @@ export class Middleware implements IMiddleware {
       return;
     }
 
-    const inferredName = config.middlewares
-      .map((fn) => (typeof fn === "function" ? fn.name : fn?.constructor?.name))
-      .filter((n) => n && n !== "anonymous" && n !== "")
-      .join(", ");
-
-    const configKey =
-      config.path || inferredName || `custom_${this.insertionOrder}`;
-
-    if (this.middlewareExists(configKey)) {
-      this._logger.warn(
-        `[${config.path}] route already exists. Skipping...`,
-        "middleware-service",
+    const middlewares = config.middlewares.filter((fn, index, all) => {
+      const isKnown =
+        Boolean(fn) &&
+        (all.indexOf(fn) !== index || this.isAdded(fn, config.path));
+      if (isKnown) {
+        const name =
+          (typeof fn === "function"
+            ? middlewareNameOf(fn)
+            : fn?.constructor?.name) || "Anonymous";
+        this._logger.warn(
+          `[${name}] already exists${config.path ? ` for the path ${config.path}` : ""}. Skipping...`,
+          "middleware-service",
+        );
+      }
+      if (isKnown || !isUploadHandler(fn)) return !isKnown;
+      return this.keepsUploadHandler(
+        config.path,
+        namesOf(all),
+        all.slice(0, index).some(isUploadHandler),
       );
-      return;
-    }
+    });
+    if (middlewares.length === 0) return;
+
+    const configKey = this.uniqueName(
+      String(
+        config.path || namesOf(middlewares) || `custom_${this.insertionOrder}`,
+      ),
+    );
 
     const entry: MiddlewarePipeline = {
       order: this.insertionOrder++,
-      middleware: config,
+      middleware:
+        middlewares.length === config.middlewares.length
+          ? config
+          : { ...config, middlewares },
       name: configKey,
+      baseName: namesOf(config.middlewares),
       category: "other",
       isBuiltIn: false,
     };
@@ -728,22 +907,40 @@ export class Middleware implements IMiddleware {
    * Helper method to add express request handler functions.
    */
   private addExpressHandlerMiddleware(middleware: ExpressHandler): void {
-    const middlewareName =
+    const ownName =
       middlewareNameOf(middleware) || `anonymous_${this.insertionOrder}`;
 
-    if (this.middlewareExists(middlewareName) && middleware?.name) {
+    if (this.isAdded(middleware)) {
       this._logger.warn(
-        `[${middlewareName}] already exists. Skipping...`,
+        `[${middlewareNameOf(middleware) || "Anonymous"}] already exists. Skipping...`,
         "middleware-service",
       );
       return;
+    }
+    if (
+      isUploadHandler(middleware) &&
+      !this.keepsUploadHandler(undefined, ownName, false)
+    ) {
+      return;
+    }
+
+    const middlewareName = this.uniqueName(ownName);
+    if (
+      middlewareName !== ownName &&
+      (ownName === "jsonParser" || ownName === "urlencodedParser")
+    ) {
+      this._logger.warn(
+        `[${ownName}] already exists, and a body is read once: this one only gets the bodies that the first leaves, those of another content type. For another limit, set it in the first, as in this.Middleware.parse({ json: { limit: "1mb" } }).`,
+        "middleware-service",
+      );
     }
 
     const entry: MiddlewarePipeline = {
       order: this.insertionOrder++,
       middleware,
       name: middlewareName,
-      category: this.getMiddlewareCategory(middlewareName),
+      baseName: ownName,
+      category: this.getMiddlewareCategory(ownName),
       isBuiltIn: false,
     };
 
@@ -756,21 +953,22 @@ export class Middleware implements IMiddleware {
    * Helper method to add custom Expresso middleware.
    */
   private addIExpressoMiddleware(middleware: IExpressoMiddleware): void {
-    const middlewareName = middleware.constructor.name;
+    const ownName = middleware.constructor.name;
 
-    if (this.middlewareExists(middlewareName)) {
+    if (this.isAdded(middleware)) {
       this._logger.warn(
-        `[${middlewareName}] already exists. Skipping...`,
+        `[${ownName}] already exists. Skipping...`,
         "middleware-service",
       );
       return;
     }
+    const middlewareName = this.uniqueName(ownName);
 
     const entry: MiddlewarePipeline = {
       order: this.insertionOrder++,
       middleware,
       name: middlewareName,
-      category: this.getMiddlewareCategory(middlewareName),
+      category: this.getMiddlewareCategory(ownName),
       isBuiltIn: false,
     };
 
@@ -854,15 +1052,20 @@ export class Middleware implements IMiddleware {
    * @public API
    */
   addConditional(config: ConditionalMiddlewareConfig): void {
-    const name = config.name || `conditional_${this.insertionOrder}`;
+    const givenName = config.name || `conditional_${this.insertionOrder}`;
 
-    if (this.middlewareExists(name)) {
+    if (
+      this.middlewarePipeline.some(
+        (m) => m.condition && m.baseName === givenName,
+      )
+    ) {
       this._logger.warn(
-        `[${name}] already exists. Skipping...`,
+        `[${givenName}] already exists, and this conditional middleware does not run. Give it a name of its own in this.Middleware.addConditional().`,
         "middleware-service",
       );
       return;
     }
+    const name = this.uniqueName(givenName);
 
     // Wrap the middleware with the condition check
     const wrappedMiddleware: RequestHandler = (req, res, next) => {
@@ -876,6 +1079,7 @@ export class Middleware implements IMiddleware {
       order: this.insertionOrder++,
       middleware: wrappedMiddleware,
       name,
+      baseName: givenName,
       category: config.category || "other",
       isBuiltIn: false,
       condition: config.condition,
@@ -1176,6 +1380,21 @@ export class Middleware implements IMiddleware {
   }): void {
     const path = options?.path ?? "/health/middleware";
 
+    const isThere = this.middlewarePipeline.some(({ middleware }) => {
+      const { path: at, middlewares = [] } = middleware as MiddlewareConfig;
+      return (
+        pathKey(at) === pathKey(path) &&
+        middlewares.some((one) => one && healthHandlers.has(one))
+      );
+    });
+    if (isThere) {
+      this._logger.warn(
+        `[${path}] already is a health check, and the options of this call have no effect. Give all options in one this.Middleware.addHealthCheck() call, or another path.`,
+        "middleware-service",
+      );
+      return;
+    }
+
     const healthHandler: RequestHandler = (req, res) => {
       const info = this.getPipelineInfo();
       const response: Record<string, unknown> = {
@@ -1206,6 +1425,7 @@ export class Middleware implements IMiddleware {
       res.type("json").json(response);
     };
 
+    healthHandlers.add(healthHandler);
     this.addMiddleware({ path, middlewares: [healthHandler] });
   }
 
@@ -1231,6 +1451,12 @@ export class Middleware implements IMiddleware {
     return this.sortedPipelineCache;
   }
 
+  /** The function's own name, with the number of a further one. */
+  private shownName(m: MiddlewarePipeline): string {
+    const own = middlewareNameOf(m.middleware);
+    return own && !m.isBuiltIn && m.name?.startsWith(`${own} (`) ? m.name : own;
+  }
+
   /**
    * View middleware pipeline formatted as a table.
    */
@@ -1254,13 +1480,14 @@ export class Middleware implements IMiddleware {
         return {
           order: m.order,
           path: (m.middleware as MiddlewareConfig).path ?? "Global",
-          middleware: (m.middleware as IExpressoMiddleware).constructor.name,
+          middleware:
+            m.name ?? (m.middleware as IExpressoMiddleware).constructor.name,
         };
       } else {
         return {
           order: m.order,
           path: "Global",
-          middleware: middlewareNameOf(m.middleware),
+          middleware: this.shownName(m),
         };
       }
     });
@@ -1448,7 +1675,8 @@ export class Middleware implements IMiddleware {
   }
 
   /**
-   * Remove a middleware from the pipeline by name.
+   * Remove a middleware from the pipeline by name. Of several with one name,
+   * the second is `name (2)`, the third `name (3)`.
    *
    * @param name - The middleware name to remove
    * @returns True if removed, false if not found
@@ -1546,6 +1774,13 @@ export class Middleware implements IMiddleware {
     // Custom logger takes precedence
     if (config?.custom) {
       const customHandler = config.custom;
+      if (this.isAdded(customHandler)) {
+        this._logger.warn(
+          `[${middlewareNameOf(customHandler) || "customLogger"}] already exists. Skipping...`,
+          "middleware-service",
+        );
+        return;
+      }
       this.addBuiltInMiddleware(
         "customLogger",
         "logging",

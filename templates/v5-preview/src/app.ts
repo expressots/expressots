@@ -1,4 +1,4 @@
-import { createApp, requireAuth } from "@expressots/core/next";
+import { createApp, requireAuth } from "@expressots/core";
 import { AppModule } from "./app.module";
 import { AuditModule } from "./audit/audit.module";
 import { TokenAuthenticator } from "./auth/token.authenticator";

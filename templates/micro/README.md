@@ -8,10 +8,11 @@ Choose this template when you want:
 - **Single-file Express apps** that scale through composition rather than module wiring.
 - **Serverless deployments** to AWS Lambda, Vercel, Cloudflare Workers.
 
-Need DI, scopes, lifecycle hooks, or large-scale modular layout? Use the **`application`** template instead:
+Need DI, scopes, lifecycle hooks, or large-scale modular layout? Start a v5 project, or use the **`application`** template to stay on v4:
 
 ```bash
-expressots new my-app --template application
+expressots new my-app                                          # v5
+expressots new my-app -p npm --compat --template application   # v4
 ```
 
 ## Quick start
@@ -39,7 +40,7 @@ examples/                           # Reference recipes — run with npm run exa
 ├── service-discovery.example.ts    # Static + dynamic discovery
 ├── service-client.example.ts       # HTTP client with retries + breaker
 ├── serverless-lambda.example.ts    # AWS Lambda deployment
-└── full-di-api.example.ts          # When to graduate to the application template
+└── full-di-api.example.ts          # createMicroAPI(), deprecated: for apps that use it
 
 test/
 └── api.spec.ts                     # Jest, against the app from src/api.ts
@@ -235,11 +236,14 @@ You need to move when:
 - You want **interceptors / guards / event handlers** auto-discovered from the container.
 - You're carrying more than a handful of routes and middleware in `src/api.ts`.
 
-Run:
+Run the first for a new v5 project, the second to stay on v4:
 
 ```bash
-expressots new my-app --template application
+expressots new my-app                                          # v5
+expressots new my-app -p npm --compat --template application   # v4
 ```
+
+`createMicroAPI()`, a container in a single file, is deprecated and goes in v6: take `micro()` for one file, and one of these two for dependency injection.
 
 See the [Application template README](https://github.com/expressots/templates/tree/main/application) for the full layout and the [`application` template starter](https://doc.expresso-ts.com/docs/core/first-steps).
 

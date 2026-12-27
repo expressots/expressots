@@ -465,9 +465,10 @@ describe("a class and @RequireRoles(), one on the controller and one on the rout
 		// createApp() refuses an anonymous one first, with a finding of its own.
 		const nobody = (all: Record<string, string>) =>
 			Object.entries(all).filter(([name]) => name.endsWith("nobody"));
+		// Low runs before @RequireRoles(), which asks this one to sign in.
 		expect(nobody(before)).toContainEqual([
 			"below/low/1 nobody",
-			"403 Low",
+			"401 Low",
 		]);
 		expect(nobody(after)).toEqual(
 			nobody(before).map(([name, answer]) => [
@@ -481,7 +482,7 @@ describe("a class and @RequireRoles(), one on the controller and one on the rout
 		expect(told).toHaveLength(5);
 		expect(told.filter((one) => one.includes("no longer"))).toEqual([
 			expect.stringContaining(
-				"will get 401. v5 asks who is calling first, so Low no longer sees a caller who is not signed in.",
+				"got 403 from 4.x, or from a guard of your own also with @expressots/compat 5, and will get 401. v5 asks who is calling first, so Low no longer sees a caller who is not signed in.",
 			),
 		]);
 	});

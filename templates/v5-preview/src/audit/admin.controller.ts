@@ -1,4 +1,4 @@
-import { GET, controller, inject } from "@expressots/core/next";
+import { GET, controller, inject } from "@expressots/core";
 import { Roles } from "../auth/roles";
 import { MetricsProvider } from "../providers/metrics.provider";
 import { AuditLogRepository, type AuditEntry } from "./audit-log.repository";
