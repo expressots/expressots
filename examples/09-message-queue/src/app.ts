@@ -1,25 +1,8 @@
-import { AppExpress } from "@expressots/adapter-express";
-import { AppContainer, CreateModule } from "@expressots/core";
-import { AppController } from "./app.controller";
-import { JobController } from "./jobs/job.controller";
-import { QueueProvider } from "@providers/queue/queue.provider";
+import { createApp } from "@expressots/core";
+import { secureHeaders } from "@expressots/micro/middleware";
+import { AppModule } from "./app.module";
 
-export class App extends AppExpress {
-    private readonly container: AppContainer = this.configContainer([
-        CreateModule([AppController, JobController, QueueProvider]),
-    ]);
-
-    globalConfiguration(): void {
-        this.setGlobalRoutePrefix("/api");
-    }
-
-    async configureServices(): Promise<void> {
-        this.Middleware.applyPreset("api");
-        // A rejected body is answered with 400 as application/problem+json.
-        this.Middleware.setErrorHandler({ problemJson: true });
-    }
-
-    async postServerInitialization(): Promise<void> {}
-
-    async serverShutdown(): Promise<void> {}
-}
+export const app = createApp([AppModule], {
+  prefix: "/api",
+  middleware: [secureHeaders()],
+});
