@@ -1,63 +1,57 @@
-import { AppError, provideSingleton, StatusCode } from "@expressots/core";
-import * as bcrypt from "bcryptjs";
+import {
+    AppError,
+    inject,
+    provideSingleton,
+    StatusCode,
+    type Bootstrap,
+} from "@expressots/core";
+import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
+import { ENV } from "../env";
 
-export interface StoredUser {
+export interface User {
     id: string;
     email: string;
     passwordHash: string;
-    roles: Array<string>;
-    permissions: Array<string>;
+    roles: string[];
+    permissions: string[];
 }
 
-@provideSingleton(UserRepository)
-export class UserRepository {
-    private readonly users = new Map<string, StoredUser>();
+/** Users, in memory: put a database here. */
+@provideSingleton()
+export class UserRepository implements Bootstrap {
+    private readonly env = inject(ENV);
+    private readonly users = new Map<string, User>();
 
-    constructor() {
+    /** Runs before the first request. */
+    async bootstrap(): Promise<void> {
         // No fallback: without a password of its own there is no demo account.
-        const demoPassword = process.env.DEMO_PASSWORD;
-        if (!demoPassword) return;
-
-        const seed: StoredUser = {
-            id: "u1",
-            email: "demo@expressots.dev",
-            passwordHash: bcrypt.hashSync(demoPassword, 10),
-            roles: ["user"],
-            permissions: ["profile:read"],
-        };
-        this.users.set(seed.email, seed);
+        const { DEMO_PASSWORD } = this.env;
+        if (DEMO_PASSWORD)
+            await this.create("demo@expressots.dev", DEMO_PASSWORD);
     }
 
-    findByEmail(email: string): StoredUser | undefined {
+    findByEmail(email: string): User | undefined {
         return this.users.get(email);
     }
 
-    findById(id: string): StoredUser | undefined {
+    findById(id: string | undefined): User | undefined {
         return [...this.users.values()].find((user) => user.id === id);
     }
 
-    async create(input: {
-        email: string;
-        password: string;
-        roles?: Array<string>;
-        permissions?: Array<string>;
-    }): Promise<StoredUser> {
+    async create(email: string, password: string): Promise<User> {
         // Before the check, so that nothing waits between the check and set().
-        const passwordHash = await bcrypt.hash(input.password, 10);
-        if (this.users.has(input.email)) {
+        const passwordHash = await bcrypt.hash(password, 10);
+        if (this.users.has(email))
             throw new AppError("Email already registered", StatusCode.Conflict);
-        }
-
-        const user: StoredUser = {
+        const user: User = {
             id: randomUUID(),
-            email: input.email,
+            email,
             passwordHash,
-            roles: input.roles ?? ["user"],
-            permissions: input.permissions ?? ["profile:read"],
+            roles: ["user"],
+            permissions: ["profile:read"],
         };
-
-        this.users.set(user.email, user);
+        this.users.set(email, user);
         return user;
     }
 }

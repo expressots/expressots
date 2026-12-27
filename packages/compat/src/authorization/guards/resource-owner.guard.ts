@@ -7,7 +7,8 @@ import { refuse } from "../refuse.js";
 
 /**
  * Guard that requires resource ownership
- * Checks if principal owns the resource specified by route parameter
+ * Checks if principal owns the resource specified by route parameter. A caller
+ * that does not gets 403, and 401 when it is not authenticated.
  *
  * @example
  * ```typescript

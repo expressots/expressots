@@ -10,6 +10,7 @@ import { fetchTemplate } from "../utils/fetch-template";
 import { isValidPackageManager } from "../utils/input-validation";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { applyCloudflareTarget } from "./cloudflare-target";
+import { printNextSteps } from "./next-steps";
 import { packageNameOf } from "./package-name";
 import { writePreviewEnv } from "./preview-env";
 import { writePnpmAllowBuildsConfig } from "./pnpm-allow-builds";
@@ -861,23 +862,7 @@ const projectForm = async (
 		chalk.green(answer.name),
 		"created successfully!",
 	);
-	console.log("🤙 Run the following commands to start the project:\n");
-
-	console.log(chalk.bold.gray(`$ cd ${answer.name}`));
-	switch (answer.packageManager) {
-		case "npm":
-			console.log(chalk.bold.gray("$ npm run dev"));
-			break;
-		case "yarn":
-			console.log(chalk.bold.gray("$ yarn dev"));
-			break;
-		case "pnpm":
-			console.log(chalk.bold.gray("$ pnpm run dev"));
-			break;
-		case "bun":
-			console.log(chalk.bold.gray("$ bun dev"));
-			break;
-	}
+	printNextSteps(answer);
 
 	console.log("\n");
 	console.log(chalk.bold.green(centerText("Happy coding!")));

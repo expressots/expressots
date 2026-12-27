@@ -1,4 +1,4 @@
-import { EventEmitter, inject, provideSingleton } from "@expressots/core/next";
+import { EventEmitter, inject, provideSingleton } from "@expressots/core";
 import type { CreateUserRequestDTO } from "./user.dto";
 import { UserCreated } from "./user-created.event";
 import { UserRepository, type User } from "./user.repository";

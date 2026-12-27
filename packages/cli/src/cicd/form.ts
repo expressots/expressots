@@ -23,6 +23,11 @@ import {
 	printProjectChecks,
 	type ProjectChecks,
 } from "./project-checks";
+import {
+	checkBranch,
+	checkPipelineValues,
+	checkRegistry,
+} from "./pipeline-values";
 import { printUnread, TEST_VALUES } from "./test-job";
 import { GITHUB_DOCKER_PIPELINE, PIPELINE_FILES } from "./pipeline-files";
 import { printSection, printWarning } from "../utils/cli-ui";
@@ -156,12 +161,14 @@ export async function initCICD(options: CICDOptions): Promise<void> {
 			name: "dockerRegistry",
 			message: "Docker registry (leave empty for default):",
 			default: "",
+			validate: (input) => !input || checkRegistry(input),
 		},
 		{
 			type: "input",
 			name: "branch",
 			message: "Main branch name:",
 			default: "main",
+			validate: checkBranch,
 		},
 	]);
 
@@ -216,6 +223,7 @@ async function generatePlatforms(
 	options: CICDOptions,
 	analysis: ProjectAnalysis,
 ): Promise<void> {
+	checkPipelineValues(options);
 	const files: Array<WrittenFile> = [];
 	const e2e = options.includeE2E ? findEndToEnd(analysis) : undefined;
 	const checks = findProjectChecks(analysis.packageManager, {

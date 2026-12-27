@@ -125,6 +125,14 @@ describe("runCommand: dev", () => {
 		expect(args.some((a) => a.endsWith("./src/main.ts"))).toBe(true);
 	});
 
+	it("makes no folder for a build", async () => {
+		spawnMock.mockReturnValue(makeFakeChildProcess(0));
+
+		await runCommand({ command: "dev" });
+
+		expect(fs.existsSync(path.join(tmpDir, "dist"))).toBe(false);
+	});
+
 	it("keeps logs across reloads and excludes generated/output files", async () => {
 		spawnMock.mockReturnValue(makeFakeChildProcess(0));
 

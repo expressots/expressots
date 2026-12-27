@@ -97,6 +97,12 @@ export const frameworkErrorCodes = {
     summary:
       "createTestApp() found no container in the application, so it could not register the mocks and overrides it was given.",
   },
+  EXP1015: {
+    title: "Test request that was never sent",
+    summary:
+      "A test gave a request of createTestApp() expectations and did not call execute(), so nothing was sent or checked: cleanup() throws after it has cleaned up.",
+    preview: true,
+  },
   EXP1016: {
     title: "Entry of a module does nothing",
     summary:
