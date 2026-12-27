@@ -1,4 +1,4 @@
-import { inject, onEvent, type EventHandler } from "@expressots/core/next";
+import { inject, onEvent, type EventHandler } from "@expressots/core";
 import { UserCreated } from "../users/user-created.event";
 import { AuditLogRepository } from "./audit-log.repository";
 

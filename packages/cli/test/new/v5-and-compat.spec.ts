@@ -161,9 +161,10 @@ describe("expressots new", () => {
 			path.join(app, "expressots.config.ts"),
 			"utf8",
 		);
-		expect(config).toContain(`preview: "v5"`);
+		// The packages say that it is v5.
+		expect(config).not.toContain("preview");
 		expect(fs.readFileSync(path.join(app, "src/app.ts"), "utf8")).toContain(
-			`from "@expressots/core/next"`,
+			`from "@expressots/core"`,
 		);
 		expect(manifest(cwd).name).toBe("app");
 
