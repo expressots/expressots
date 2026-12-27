@@ -340,7 +340,8 @@ describe("generateDockerfiles — auxiliary outputs", () => {
 		// verify the rewritten package.docker.json has both rewritten
 		// dependency paths AND a matching `overrides` block so npm
 		// will resolve transitive file: refs to .docker-deps/.
-		const { execFileSync } = await import("child_process");
+		const { execFileSync } =
+			await import("../../../../scripts/test-support/child-process");
 
 		// Pretend we have a tarball at libs/foo-1.0.0.tgz on the host.
 		fs.mkdirSync(path.join(tmpDir, "libs"), { recursive: true });

@@ -1,6 +1,7 @@
 /** `--write`: all of it, or not a byte. */
 
 import { spawn } from "node:child_process";
+import { within } from "../../../../scripts/test-support/child-process";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -282,9 +283,13 @@ it("puts every file back when it is stopped during the check", async () => {
 	const child = spawn(process.execPath, [CLI, "upgrade", "--write"], {
 		cwd: root,
 	});
-	const ended = once(child, "exit");
+	const ended = within(child, 90_000, once(child, "exit"));
 	const env = path.join(root, "src/env.ts");
-	while (!fs.existsSync(env) && child.exitCode === null)
+	while (
+		!fs.existsSync(env) &&
+		child.exitCode === null &&
+		child.signalCode === null
+	)
 		await new Promise((resolve) => setTimeout(resolve, 10));
 	child.kill("SIGINT");
 	const [status] = await ended;
