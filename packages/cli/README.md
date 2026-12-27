@@ -61,7 +61,7 @@ expressots new my-app -p npm --compat                              # application
 expressots new edge -p pnpm --compat -t micro --target cloudflare  # Cloudflare Workers
 ```
 
-Every command tells the two apart by `package.json`:
+`generate`, `check`, `inspect`, `openapi`, `llms` and `dev` tell the two apart by `package.json`:
 with `@expressots/adapter-express` a project is v4, without it v5. `preview: "v5"` in
 `expressots.config.ts` makes a project with both v5. `generate` writes nothing where
 neither the adapter nor `@expressots/core` is a dependency.
