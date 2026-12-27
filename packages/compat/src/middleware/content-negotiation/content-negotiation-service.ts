@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { interfaces } from "../../di/interfaces/interfaces.js";
 import {
   ContentNegotiationOptions,
+  IContentFormatter,
   NegotiationResult,
   AcceptHeaderEntry,
 } from "../interfaces/content-negotiation.interface.js";
@@ -35,6 +36,15 @@ export class ContentNegotiationService {
   configure(options: ContentNegotiationOptions): void {
     this.options = { ...this.getDefaultOptions(), ...options };
     this.enabled = true;
+
+    const { csv, xml, yaml } = this.options.formatDefaults ?? {};
+    this.registry.setFormatterOptions(
+      new Map<new () => IContentFormatter, unknown>([
+        [CsvFormatter, csv],
+        [XmlFormatter, xml],
+        [YamlFormatter, yaml],
+      ]),
+    );
 
     // Register built-in formatters
     const builtInFormatters = [
@@ -149,14 +159,24 @@ export class ContentNegotiationService {
    * Formats response data using the negotiated formatter.
    * @param data - Data to format
    * @param result - Negotiation result
+   * @param formatOptions - Options of the route, before `formatDefaults`
    * @returns Formatted data
    */
   async formatResponse(
     data: unknown,
     result: NegotiationResult,
+    formatOptions?: ContentNegotiationOptions["formatDefaults"],
   ): Promise<string | Buffer> {
-    const formatted = await result.formatter.format(data);
-    return formatted;
+    const { formatter } = result;
+    if (formatOptions) {
+      const { csv, xml, yaml } = formatOptions;
+      if (formatter instanceof CsvFormatter) return formatter.format(data, csv);
+      if (formatter instanceof XmlFormatter) return formatter.format(data, xml);
+      if (formatter instanceof YamlFormatter) {
+        return formatter.format(data, yaml);
+      }
+    }
+    return formatter.format(data);
   }
 
   /**
@@ -165,6 +185,7 @@ export class ContentNegotiationService {
    * @param res - Express response object
    * @param data - Data to send
    * @param availableTypes - Optional explicitly available types
+   * @param formatOptions - Options of the route, before `formatDefaults`
    * @returns True if response was handled, false otherwise
    */
   async handleResponse(
@@ -172,6 +193,7 @@ export class ContentNegotiationService {
     res: Response,
     data: unknown,
     availableTypes?: Array<string>,
+    formatOptions?: ContentNegotiationOptions["formatDefaults"],
   ): Promise<boolean> {
     if (!this.enabled) {
       return false;
@@ -197,7 +219,7 @@ export class ContentNegotiationService {
     }
 
     try {
-      const formatted = await this.formatResponse(data, result);
+      const formatted = await this.formatResponse(data, result, formatOptions);
 
       res.setHeader("Content-Type", result.contentType);
 

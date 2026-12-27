@@ -128,8 +128,8 @@ every start, in every environment, until fixed or marked as meant.
   validation (400, with `errors`).
 - Throw `new AppError(message, status)` for a failure you expect: its message
   is sent as `detail`. Any other error is answered with its own 4xx `status`, or
-  500. Its message is sent only outside production, unless it has `expose: true`,
-  and is logged when it is not sent.
+  500. Its message is sent only outside production, unless it has `expose: true`
+  and an error status (400 to 599), and is logged when it is not sent.
 - `setErrorHandler({ enableExceptionFilters: true })` asks filter classes, in
   this order (4.6+): `@UseFilters(F)` of the method, of the controller, the
   application's `@Catch(ErrorClass)` classes, then the framework's. `@Catch()`

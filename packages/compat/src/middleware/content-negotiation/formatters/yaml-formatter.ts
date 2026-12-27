@@ -30,7 +30,14 @@ export class YamlFormatter implements IContentFormatter {
     );
   }
 
-  format<T>(data: T): string {
+  /**
+   * @param data - The data to format.
+   * @param options - Options of this one answer, before those of the constructor.
+   */
+  format<T>(data: T, options?: YamlFormatOptions): string {
+    if (options) {
+      return new YamlFormatter({ ...this.options, ...options }).format(data);
+    }
     return this.serialize(data, 0);
   }
 
