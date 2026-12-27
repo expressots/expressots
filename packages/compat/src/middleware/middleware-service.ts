@@ -215,7 +215,7 @@ interface MiddlewarePipeline {
   middleware: ExpressHandler | MiddlewareConfig | IExpressoMiddleware;
   /** Middleware name for lookup. No two entries have the same one. */
   name?: string;
-  /** The name before a further entry with it got a number. */
+  /** The name before a further entry with it got a number, without its path. */
   baseName?: string;
   /** Middleware category */
   category?: MiddlewareCategory;
@@ -354,12 +354,19 @@ function isUploadHandler(middleware: unknown): boolean {
 /** Whether every request for the second path is one for the first, too. */
 function coversPath(first: unknown, second: unknown): boolean {
   const [outer, inner] = [pathKey(first), pathKey(second)];
-  if (outer === "" || outer === inner) return true;
   return (
-    typeof first === "string" &&
-    typeof second === "string" &&
+    outer === "" ||
+    outer === inner ||
     inner.startsWith(outer === "/" ? outer : `${outer}/`)
   );
+}
+
+/** The names of an entry's middleware, for one without a path. */
+function namesOf(middlewares: MiddlewareConfig["middlewares"]): string {
+  return middlewares
+    .map((fn) => (typeof fn === "function" ? fn.name : fn?.constructor?.name))
+    .filter((n) => n && n !== "anonymous" && n !== "")
+    .join(", ");
 }
 
 /** The handlers that `addHealthCheck()` made. */
@@ -609,47 +616,50 @@ export class Middleware implements IMiddleware {
     });
   }
 
-  /** The path of each entry with an upload handler, `undefined` for every. */
-  private uploadPaths(): Array<unknown> {
-    return this.middlewarePipeline.flatMap(({ middleware }) => {
-      if (this.getMiddlewareType(middleware) !== MiddlewareType.Config) {
-        return isUploadHandler(middleware) ? [undefined] : [];
-      }
-      const { path, middlewares } = middleware as MiddlewareConfig;
-      return (middlewares as Array<unknown>).some(isUploadHandler)
-        ? [path]
-        : [];
-    });
-  }
-
   /**
-   * Whether an upload handler can read the uploads to its path. The stream of
-   * a request is read once: a second handler would answer with an error. A
-   * warning says so when others read all of its uploads, or some of them.
+   * Whether an upload handler is kept. The body of a request is read once, so
+   * a second one is left out when its entry has the path, as it is written, or
+   * else the names of one before it. Any other stays, for the first may leave
+   * some requests alone or be removed, and a warning names the paths both are
+   * for.
    *
-   * @param path - The path of the handler, `undefined` for every path.
-   * @param others - The paths of the upload handlers that run before it.
+   * @param path - The path of its entry, `undefined` for every path.
+   * @param names - The names in its entry.
+   * @param isSecond - Whether the entry has one before it.
    */
-  private canReadUploads(path: unknown, others: Array<unknown>): boolean {
-    const nameOf = (at: unknown): string =>
-      pathKey(at) ? `the path ${at}` : "every path";
-    const fix = `The body of a request can be read once. Use one upload handler, or give each a path of its own: this.Middleware.add({ path: "/photos", middlewares: [upload.single("photo")] }).`;
-
-    const isRead = others.some((other) => coversPath(other, path));
-    const some = others.filter((other) => coversPath(path, other));
-    if (isRead) {
-      const first = others.find((other) => coversPath(other, path));
+  private keepsUploadHandler(
+    path: string | undefined,
+    names: string,
+    isSecond: boolean,
+  ): boolean {
+    const before = this.middlewarePipeline.flatMap(
+      ({ middleware, baseName }) => {
+        const config =
+          this.getMiddlewareType(middleware) === MiddlewareType.Config
+            ? (middleware as MiddlewareConfig)
+            : { path: undefined, middlewares: [middleware] };
+        return (config.middlewares as Array<unknown>).some(isUploadHandler)
+          ? [{ path: config.path, names: baseName }]
+          : [];
+      },
+    );
+    const isLeftOut = before.some(
+      (entry) => (entry.path || entry.names) === (path || names),
+    );
+    const shared = (isSecond ? [...before, { path }] : before).flatMap(
+      (entry) => {
+        if (coversPath(entry.path, path)) return [path];
+        return coversPath(path, entry.path) ? [entry.path] : [];
+      },
+    );
+    if (shared.length > 0) {
+      const paths = new Set(shared.map((each) => each || "every path"));
       this._logger.warn(
-        `[multerMiddleware] for ${nameOf(path)} already has an upload handler before it, the one for ${nameOf(first)}. Skipping... ${fix}`,
-        "middleware-service",
-      );
-    } else if (some.length > 0) {
-      this._logger.warn(
-        `[multerMiddleware] for ${nameOf(path)} fails for the uploads that an upload handler reads before it, the one for ${some.map(nameOf).join(" and ")}. ${fix}`,
+        `[multerMiddleware] ${isLeftOut ? "already exists. Skipping..." : "is not the first upload handler."} The body of a request is read once, and an upload handler before this one reads the uploads to ${[...paths].join(" and ")}. Use one, or give each a path of its own: this.Middleware.add({ path: "/photos", middlewares: [upload.single("photo")] }).`,
         "middleware-service",
       );
     }
-    return !isRead;
+    return !isLeftOut;
   }
 
   /**
@@ -862,22 +872,18 @@ export class Middleware implements IMiddleware {
         );
       }
       if (isKnown || !isUploadHandler(fn)) return !isKnown;
-      const isSecond = all.slice(0, index).some(isUploadHandler);
-      const others = this.uploadPaths();
-      return this.canReadUploads(
+      return this.keepsUploadHandler(
         config.path,
-        isSecond ? [...others, config.path] : others,
+        namesOf(all),
+        all.slice(0, index).some(isUploadHandler),
       );
     });
     if (middlewares.length === 0) return;
 
-    const inferredName = middlewares
-      .map((fn) => (typeof fn === "function" ? fn.name : fn?.constructor?.name))
-      .filter((n) => n && n !== "anonymous" && n !== "")
-      .join(", ");
-
     const configKey = this.uniqueName(
-      String(config.path || inferredName || `custom_${this.insertionOrder}`),
+      String(
+        config.path || namesOf(middlewares) || `custom_${this.insertionOrder}`,
+      ),
     );
 
     const entry: MiddlewarePipeline = {
@@ -887,6 +893,7 @@ export class Middleware implements IMiddleware {
           ? config
           : { ...config, middlewares },
       name: configKey,
+      baseName: namesOf(config.middlewares),
       category: "other",
       isBuiltIn: false,
     };
@@ -912,7 +919,7 @@ export class Middleware implements IMiddleware {
     }
     if (
       isUploadHandler(middleware) &&
-      !this.canReadUploads(undefined, this.uploadPaths())
+      !this.keepsUploadHandler(undefined, ownName, false)
     ) {
       return;
     }
@@ -932,6 +939,7 @@ export class Middleware implements IMiddleware {
       order: this.insertionOrder++,
       middleware,
       name: middlewareName,
+      baseName: ownName,
       category: this.getMiddlewareCategory(ownName),
       isBuiltIn: false,
     };

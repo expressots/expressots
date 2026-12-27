@@ -292,12 +292,17 @@ describe("upload handlers", () => {
     const response = await fetch(app!.baseUrl + path, { method: "POST", body: form });
     return [response.status, response.headers.get("x-ran")];
   };
-  const why =
-    /Skipping\.\.\. The body of a request can be read once\. Use one upload handler, or give each a path of its own/;
+  const reads = (paths: string) =>
+    expect.stringMatching(
+      new RegExp(
+        `The body of a request is read once, and an upload handler before this one reads the uploads to ${paths}\\. Use one, or give each a path of its own`,
+      ),
+    );
 
-  it.each<[string, (use: Middleware) => void]>([
+  it.each<[string, string, (use: Middleware) => void]>([
     [
       "two functions",
+      "every path",
       (use) => {
         use.add(upload("one"));
         use.add(upload("two"));
@@ -305,17 +310,37 @@ describe("upload handlers", () => {
     ],
     [
       "two entries for one path",
+      "/users",
       (use) => {
         use.add({ path: "/users", middlewares: [upload("one")] });
-        use.add({ path: "users/", middlewares: [upload("two")] });
+        use.add({ path: "/users", middlewares: [upload("two")] });
       },
     ],
     [
+      "a function and an entry without a path",
+      "every path",
+      (use) => {
+        use.add(upload("one"));
+        use.add({ middlewares: [upload("two")] } as never);
+      },
+    ],
+  ])("an upload works with %s: the first reads it", async (_name, paths, configure) => {
+    await start(configure);
+    expect(await send("/users")).toEqual([201, "one"]);
+    expect(middleware.count()).toBe(1);
+    expect(warnings()).toEqual([reads(paths)]);
+    expect(warnings()[0]).toContain("already exists. Skipping...");
+  });
+
+  it.each<[string, string, (use: Middleware) => void]>([
+    [
       "two in one entry",
+      "/users",
       (use) => use.add({ path: "/users", middlewares: [upload("one"), upload("two")] }),
     ],
     [
       "one for every path, then one for a path",
+      "/users",
       (use) => {
         use.add(upload("one"));
         use.add({ path: "/users", middlewares: [upload("two")] });
@@ -323,21 +348,73 @@ describe("upload handlers", () => {
     ],
     [
       "one for a path, then one for a path below it",
+      "/users",
       (use) => {
         use.add({ path: "/", middlewares: [upload("one")] });
         use.add({ path: "/users", middlewares: [upload("two")] });
       },
     ],
-  ])("an upload works with %s: the first reads it", async (_name, configure) => {
-    await start(configure);
-    expect(await send("/users")).toEqual([201, "one"]);
-    expect(middleware.count()).toBe(1);
-    expect(warnings()).toEqual([expect.stringMatching(why)]);
+    [
+      "one path that is written in two ways",
+      "users/",
+      (use) => {
+        use.add({ path: "/users", middlewares: [upload("one")] });
+        use.add({ path: "users/", middlewares: [upload("two")] });
+      },
+    ],
+    [
+      "entries without a path that have other middleware too",
+      "every path",
+      (use) => {
+        use.add({ middlewares: [upload("one"), tagged("a")] } as never);
+        use.add({ middlewares: [upload("two"), tagged("b")] } as never);
+        use.add({ middlewares: [upload("three")] } as never);
+      },
+    ],
+  ])(
+    "both stay with %s, and a warning names what the first reads",
+    async (name, paths, configure) => {
+      await start(configure);
+      const kept = middleware
+        .getMiddlewarePipeline()
+        .flatMap(({ middleware: each }) =>
+          typeof each === "function"
+            ? [each]
+            : (each as { middlewares: Array<unknown> }).middlewares,
+        )
+        .filter((each) => (each as { name?: string }).name === "multerMiddleware");
+      expect(kept).toHaveLength(2);
+      expect(warnings()).toHaveLength(name.startsWith("entries") ? 2 : 1);
+      expect(warnings().at(-1)).toEqual(reads(paths));
+      expect(warnings().at(-1)).toContain("is not the first upload handler.");
+    },
+  );
+
+  it("one for a path reads the uploads that an own handler for every path leaves alone", async () => {
+    const read = upload("own");
+    await start((use) => {
+      use.add(function multerMiddleware(request: Request, response: Response, next: NextFunction) {
+        if (request.path.startsWith("/users")) return next();
+        read(request, response, next);
+      });
+      use.add({ path: "/users", middlewares: [upload("users")] });
+    });
+    expect(await send("/users")).toEqual([201, "users"]);
+    expect((await send("/orders"))[1]).toBe("own");
+  });
+
+  it("one for a path is there when the one for every path is removed", async () => {
+    await start((use) => {
+      use.add(upload("one"));
+      use.add({ path: "/users", middlewares: [upload("two")] });
+      expect(use.remove("multerMiddleware")).toBe(true);
+    });
+    expect(await send("/users")).toEqual([201, "two"]);
   });
 
   it("the other middleware of the entry still run", async () => {
     await start((use) => {
-      use.add(upload("one"));
+      use.add({ path: "/users", middlewares: [upload("one")] });
       use.add({ path: "/users", middlewares: [upload("two"), tagged("other")] });
     });
     expect(await send("/users")).toEqual([201, "one, other"]);
@@ -360,11 +437,7 @@ describe("upload handlers", () => {
       use.add(upload("two"));
     });
     expect(await send("/users")).toEqual([201, "two"]);
-    expect(warnings()).toEqual([
-      expect.stringMatching(
-        /for every path fails for the uploads that an upload handler reads before it, the one for the path \/orders\. The body/,
-      ),
-    ]);
+    expect(warnings()).toEqual([reads("/orders")]);
   });
 });
 

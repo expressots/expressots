@@ -166,10 +166,11 @@ every start, in every environment, until fixed or marked as meant.
   The second is `name (2)` in the pipeline, in Studio and for `remove()`.
 - The very same function or instance runs once for a path, or once without
   one, and a warning says so.
-- A body is read once: of two multer upload handlers for one path, or both
-  without one, only the first runs, and a warning says so. A handler without a
-  path reads the uploads of every path added after it. Use one handler, or give
-  each a path: `add({ path: "/photos", middlewares: [upload.single("photo")] })`.
+- A body is read once: a second multer upload handler for one path, or without
+  one, is skipped with a warning. One without a path and one for a path both
+  stay: the first reads the uploads and the second fails, and a warning says
+  so. Use one handler, or give each a path:
+  `add({ path: "/photos", middlewares: [upload.single("photo")] })`.
 - `parse()`, `security()`, `compress()`, `session()` and `logger()` add each of
   their middleware once. A second call with other options has no effect, and a
   warning says so. Give all options in one call, or in the overrides:
