@@ -1,5 +1,10 @@
 import { provideSingleton } from "@expressots/core/next";
-import type { User } from "./user.entity";
+
+export interface User {
+    id: number;
+    name: string;
+    email: string;
+}
 
 /** Users, kept in memory once per application, so they last between requests. */
 @provideSingleton()

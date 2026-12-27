@@ -6,6 +6,7 @@ import chalk from "chalk";
 import { CommandModule } from "yargs";
 import { printError, printInfo, printSuccess } from "../utils/cli-ui";
 import { runDockerCompose, spawnDockerCompose } from "../dev/compose";
+import { envFileArgs, setDevNodeEnv } from "../dev/env-file";
 import { prepareLocalPackages } from "../dev/local-packages";
 import Compiler from "../utils/compiler";
 import {
@@ -14,7 +15,7 @@ import {
 	getExecCommand,
 } from "../utils/package-manager-commands";
 import { findLocalBin } from "../utils/local-bin";
-import { projectApi } from "../utils/project-api";
+import { hasV4Adapter, projectApi } from "../utils/project-api";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { getDescendantPids, waitForPidsToExit } from "../utils/process-tree";
 import {
@@ -159,11 +160,31 @@ function getOutDir(): string {
 }
 
 /**
+ * The compiled entry point. The build keeps the folders below `rootDir`, so
+ * where that is the source folder, as in v5's starter, the file is in `outDir`
+ * itself.
+ */
+function getBuiltEntry(
+	outDir: string,
+	sourceRoot: string,
+	entryPoint: string,
+): string {
+	const { compilerOptions } = resolveTsConfig(
+		join(process.cwd(), "tsconfig.build.json"),
+	);
+	const { rootDir } = (compilerOptions ?? {}) as { rootDir?: string };
+	const isSourceRoot =
+		rootDir !== undefined &&
+		path.resolve(rootDir) === path.resolve(sourceRoot);
+	return `./${outDir}/${isSourceRoot ? "" : `${sourceRoot}/`}${entryPoint}.js`;
+}
+
+/**
  * Globs excluded from the dev watcher.
  *
  * tsx only watches the entry file plus its import graph, and already
  * ignores `node_modules` and dotfiles (so `.env*` never triggers a
- * reload). These extra patterns defend against the remaining restart-loop
+ * reload, not even with `--include`). These extra patterns defend against the remaining restart-loop
  * trigger: generated or written-at-runtime files that re-enter the import
  * graph (e.g. the view type generator's `*.generated.d.ts`, build output,
  * coverage reports, log files).
@@ -191,9 +212,10 @@ const DEV_WATCH_EXCLUDES: ReadonlyArray<string> = [
  * time. Production builds rewrite those aliases to relative paths during
  * `build` (see {@link transformPathAliases}), so prod never needs it either.
  *
+ * @param readsEnvFile Whether Node reads the project's `.env`
  * @returns The tsx arguments array
  */
-async function buildDevArgs(): Promise<Array<string>> {
+async function buildDevArgs(readsEnvFile: boolean): Promise<Array<string>> {
 	const { entryPoint, sourceRoot } = await Compiler.loadConfig();
 
 	const args: Array<string> = ["watch"];
@@ -209,6 +231,8 @@ async function buildDevArgs(): Promise<Array<string>> {
 	for (const glob of DEV_WATCH_EXCLUDES) {
 		args.push("--exclude", glob);
 	}
+
+	if (readsEnvFile) args.push(...envFileArgs());
 
 	// Honor `sourceRoot` from expressots.config.ts so projects whose
 	// source lives under a non-default folder (e.g. `api/` or
@@ -325,10 +349,17 @@ export const devCommand: CommandModule<object, DevCommandOptions> = {
 				detach: argv.detach ?? false,
 			});
 		} else {
+			const isV5 = projectApi(await Compiler.loadConfig()).api === "v5";
+			// v4 loads its files itself, by rules of its own, also beside v5.
+			const readsEnvFile = isV5 && !hasV4Adapter();
 			// v5 takes an unset NODE_ENV for production.
-			if (projectApi(await Compiler.loadConfig()).api === "v5")
-				process.env.NODE_ENV ||= "development";
-			await runCommand({ command: "dev", runtime: argv.runtime });
+			if (readsEnvFile) setDevNodeEnv();
+			else if (isV5) process.env.NODE_ENV ||= "development";
+			await runCommand({
+				command: "dev",
+				runtime: argv.runtime,
+				readsEnvFile,
+			});
 		}
 	},
 };
@@ -896,6 +927,8 @@ interface RunCommandOptions {
 	command: string;
 	/** Runtime override from `--runtime`; see {@link resolveRuntime}. */
 	runtime?: string;
+	/** Whether `dev` has Node read the project's `.env`; Bun does it by itself. */
+	readsEnvFile?: boolean;
 }
 
 /**
@@ -905,6 +938,7 @@ interface RunCommandOptions {
 export const runCommand = async ({
 	command,
 	runtime: requestedRuntime,
+	readsEnvFile = false,
 }: RunCommandOptions): Promise<void> => {
 	const { opinionated, entryPoint, sourceRoot } = await Compiler.loadConfig();
 	const outDir = getOutDir();
@@ -927,7 +961,7 @@ export const runCommand = async ({
 					// The project's own, else the one on PATH.
 					await execCmd(
 						findLocalBin("tsx") ?? "tsx",
-						await buildDevArgs(),
+						await buildDevArgs(readsEnvFile),
 						process.cwd(),
 						buildDevEnv(),
 					).catch((error: NodeJS.ErrnoException) => {
@@ -961,10 +995,7 @@ export const runCommand = async ({
 					process.exit(1);
 				}
 
-				// Honor `sourceRoot` so the compiled entry-point path
-				// matches whatever folder the user configured (the TS
-				// compiler preserves the source tree under `outDir`).
-				const config = [`./${outDir}/${sourceRoot}/${entryPoint}.js`];
+				const config = [getBuiltEntry(outDir, sourceRoot, entryPoint)];
 				const runtime: Runtime = resolveRuntime(requestedRuntime);
 				clearScreen();
 				await execCmd(

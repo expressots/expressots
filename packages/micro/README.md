@@ -181,9 +181,9 @@ Past the limit the answer is a 429 problem document with `Retry-After` and `Cach
 - **An IPv6 client** is counted by its /64, since one subscriber has that many addresses.
 - **Each process counts for itself.** With four processes a client gets up to four times the limit, and a restart forgets the counts. For one limit across processes, use your proxy's.
 - **Memory is bounded:** at most 100,000 clients for each of two windows, about 14 MiB (30 with IPv6). Past that the client seen first is forgotten.
-- **Without a client address**, as in a test that calls `app.handler()`, requests share one limit and a warning says so. Under `createTestApp(app)` they all come from 127.0.0.1, so they share one limit with no warning.
+- **Without a client address** requests share one limit and a warning says so. An exported handler has none: on Bun and Deno, start the application with `serve()` instead. Neither has a test that calls `app.handler()`. Under `createTestApp(app)` they all come from 127.0.0.1, so they share one limit with no warning.
 
-On Workers, use Cloudflare's own rate limiting: a Worker's memory is not shared between its instances.
+On Workers, use Cloudflare's own rate limiting: no client address is known there, and a Worker's memory is not shared between its instances.
 
 ## Errors
 

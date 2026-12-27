@@ -115,7 +115,7 @@ it("lets an admin add a notice, and everyone read it", async () => {
 - A controller keeps no state: a mutable field stops the start (EXP1010).
 - A guard of your own: `const x: Guard<Account> = { name: "x", check: ({ request, params, query, env, principal }) => … }`. Only `true` lets the request through; else 401 without a caller, 403 with one. `public: true` drops the application's guards, not the route's own.
 - Environment variables: in the schema of `src/env.ts`, in `.env` and `.env.example`; one with no default also at the top of `jest.config.ts` (`process.env.X ??= "test-value"`). Read them with `inject(ENV)`, never `process.env`. A secret gets no default.
-- Larger features split into `x.dto.ts`, `x.entity.ts` and `verb-x.usecase.ts`.
+- DTOs may stand in `x.dto.ts`; `verb-x.usecase.ts` is for a route that does more than one thing.
 
 `docs/agents.md` has the rest: guards and authenticators, answers, bodies, uploads, cookies, CORS and security headers, access log, rate limit, `bootstrap()` and `shutdown()`, mocks and variables in tests, events, OpenAPI, Workers, type files, generators, error codes.
 

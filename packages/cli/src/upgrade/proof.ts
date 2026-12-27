@@ -67,6 +67,13 @@ export function newErrors(
 	return found;
 }
 
+/** Whether a new file, or one with its edits, compiles where the project is. */
+export function compiles(p: Project, name: string, text: string): boolean {
+	const program = p.programWith(new Map([[name, text]]));
+	const file = program.getSourceFile(name);
+	return !file || errorsOf(p.ts, program, file).length === 0;
+}
+
 function errorsOf(
 	ts: Project["ts"],
 	program: TS.Program,

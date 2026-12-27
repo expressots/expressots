@@ -102,7 +102,9 @@ encrypted: for a session send only a random id, and keep the rest on the server.
 `@POST("/sign-in", { public: true, middleware: [rateLimit()] })` answers 429 past
 100 requests a minute per client, before guards run. Options: `windowMs`, `max`.
 Behind a proxy pass `serve(app, { trustProxy: 1 })`, the number of proxies, or all
-clients share one limit. `clientAddress(request)` is the caller's IP address.
+clients share one limit. So they do under an exported handler: on Bun and Deno start
+with `serve()`, on Workers use the platform's own rate limiting.
+`clientAddress(request)` is the caller's IP address.
 
 ## Logs
 
