@@ -36,6 +36,10 @@ it.each(["application", "application-with-events"])(
 			"changed body-parsing",
 			"changed v4-test",
 		]);
+		// The first names the second, which the project does not have.
+		expect(
+			report.findings.find(({ rule }) => rule === "agents-file")?.fix,
+		).toMatch(/AGENTS\.md and docs\/agents\.md.*templates\/v5-preview$/);
 		expect(report).toMatchObject({
 			ok: true,
 			next: ["expressots upgrade --write"],
