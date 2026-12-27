@@ -8,6 +8,8 @@ export class FormatterRegistry {
   private formatters: Map<string, IContentFormatter> = new Map();
   private formatterClasses: Map<string, new () => IContentFormatter> =
     new Map();
+  private formatterOptions: Map<new () => IContentFormatter, unknown> =
+    new Map();
   private cacheEnabled: boolean = true;
   private container?: interfaces.Container;
 
@@ -160,6 +162,18 @@ export class FormatterRegistry {
   }
 
   /**
+   * Sets what the constructors of formatter classes are given. A class that
+   * extends one of them gets nothing: its own constructor decides.
+   * @param options - The options by class
+   */
+  setFormatterOptions(
+    options: Map<new () => IContentFormatter, unknown>,
+  ): void {
+    this.formatterOptions = options;
+    this.clearCache();
+  }
+
+  /**
    * Clears the formatter cache.
    */
   clearCache(): void {
@@ -187,6 +201,8 @@ export class FormatterRegistry {
     }
 
     // Direct instantiation
-    return new formatterClass();
+    return new (formatterClass as new (options?: unknown) => IContentFormatter)(
+      this.formatterOptions.get(formatterClass),
+    );
   }
 }

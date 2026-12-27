@@ -374,7 +374,9 @@ describe("the start warning EXP4014", () => {
   });
 
   it.each([
-    [undefined, "/orders", 'write path: "/v1/orders" in'],
+    // With a slash at the end: middleware-added-twice.spec.ts names "/orders", and
+    // both files can run in one Jest worker, which is one process.
+    [undefined, "/orders/", 'write path: "/v1/orders" in'],
     ["/api", "/api/amdin", 'write path: "/admin" in'],
     [undefined, "/api/users/list", "The nearest is /users"],
     [undefined, "/users/1/posts", 'write path: "/users/:id" in'],

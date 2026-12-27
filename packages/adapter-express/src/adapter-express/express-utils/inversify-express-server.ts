@@ -1470,6 +1470,7 @@ export class InversifyExpressServer {
               res,
               value,
               cnMetadata.accept || cnMetadata.produces,
+              cnMetadata.formatOptions,
             );
 
             if (handled) {

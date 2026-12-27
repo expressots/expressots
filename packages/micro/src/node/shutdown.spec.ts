@@ -98,6 +98,8 @@ async function run(
   };
 }
 
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
 const answerOf = async (port: number, path: string): Promise<string> =>
   (await fetch(`http://127.0.0.1:${port}${path}`)).text();
 
@@ -202,7 +204,11 @@ describe("serve() on a signal", () => {
   });
 
   it.each([
-    ["hangs", "await new Promise(() => setInterval(() => {}, 1000));", "took longer than 50 ms"],
+    [
+      "hangs",
+      "await new Promise(() => setInterval(() => {}, 1000));",
+      "The application's stop() took longer than ",
+    ],
     ["fails", "throw new Error('stuck');", "did not stop cleanly"],
   ])("exits 1 when stop() %s, and says so", async (_, stop, message) => {
     const app = await run("{ shutdown: { timeout: 50 } }", { stop });
@@ -246,7 +252,7 @@ describe("serve() on a signal", () => {
       "",
       "await wait(9000);",
       "err",
-      "Stopping the fallback took longer than 300 ms",
+      "Stopping the fallback took longer than ",
     ],
     [
       "both share the time",
@@ -260,7 +266,14 @@ describe("serve() on a signal", () => {
       "await wait(9000);",
       "",
       "err",
-      "The fallback was not stopped: the application's stop() took longer than 300 ms",
+      "The application's stop() took longer than ",
+    ],
+    [
+      "the application's hangs, stops the fallback",
+      "await new Promise(() => {});",
+      "",
+      "out",
+      "v4 SIGTERM",
     ],
   ] as const)("exits 1 when %s, and says so", async (_, stop, stopV4, stream, message) => {
     const app = await run("{ fallback, shutdown: { timeout: 300 } }", { stop, ...v4(stopV4) });
@@ -269,6 +282,71 @@ describe("serve() on a signal", () => {
     expect(printed[stream]).toContain(message);
     expect(code).toBe(1);
     expect(ms).toBeLessThan(4000);
+  });
+
+  it("names both when the application's stop() and the fallback's hang", async () => {
+    const hangs = "await new Promise(() => {});";
+    const app = await run("{ fallback, shutdown: { timeout: 300 } }", {
+      stop: hangs,
+      ...v4(hangs),
+    });
+    app.signal();
+    const { code, err } = await app.ended;
+    expect(err).toMatch(/^.*The application's stop\(\) took.*\n.*Stopping the fallback took.*\n$/);
+    expect(code).toBe(1);
+  });
+
+  // `/never` has no answer, `/held` has one once a second SIGTERM has come.
+  const held = `
+    app.get("/never", () => { console.log("begun"); return new Promise(() => {}); })
+      .get("/held", () => new Promise((resolve) => {
+        let signals = 0;
+        process.on("SIGTERM", () => ++signals === 2 && setTimeout(resolve, 50, { held: true }));
+        console.log("begun");
+      }));`;
+
+  it("leaves stop() the rest of the one timeout when requests never end", async () => {
+    const app = await run("{ shutdown: { timeout: 1000 } }", {
+      before: held,
+      stop: 'console.log("stopping"); await new Promise(() => {});',
+    });
+    answerOf(app.port, "/never").catch(() => undefined);
+    await app.printed("begun");
+    app.signal();
+    const { code, out, err } = await app.ended;
+    expect(out).toContain("stopping");
+    expect(err).toContain("after 800 ms and were cut off");
+    // Of what the process says it gave stop(), so that a busy machine changes nothing.
+    const given = Number(/stop\(\) took longer than (\d+) ms/.exec(err)?.[1]);
+    expect(given).toBeLessThanOrEqual(201);
+    expect(code).toBe(1);
+  });
+
+  it("ends at once on a second Ctrl+C", async () => {
+    const app = await run("{}", { before: held });
+    answerOf(app.port, "/never").catch(() => undefined);
+    await app.printed("begun");
+    app.signal("SIGINT");
+    await app.printed("finishing the requests");
+    await wait(300); // sooner it is the echo of the first
+    app.signal("SIGINT");
+    const { code, out } = await app.ended;
+    expect(code).toBe(130);
+    expect(out).not.toContain("stopped");
+  });
+
+  it("loses no request when a platform repeats its SIGTERM", async () => {
+    const app = await run("{}", { before: held });
+    const answer = answerOf(app.port, "/held");
+    await app.printed("begun");
+    app.signal();
+    await app.printed("finishing the requests");
+    await wait(300);
+    app.signal();
+    expect(await answer).toBe('{"held":true}');
+    const { code, out } = await app.ended;
+    expect(out).toMatch(/stopped\n$/);
+    expect(code).toBe(0);
   });
 
   it("finishes every server of the process before it exits", async () => {
@@ -376,21 +454,21 @@ describe("serve() on a signal while the application starts", () => {
     ["does not wait for it", ""],
     ["waits for it", "await new Promise(() => {});"],
   ])(
-    "ends one timeout after the signal when start() hangs and stop() %s, stops the fallback, and exits 1",
+    "ends within one timeout of the signal when start() hangs and stop() %s, stops the fallback, and exits 1",
     async (_, stop) => {
       const options = "{ fallback, shutdown: { timeout: 1500 } }";
       const app = await run(options, { before, start: hanging, stop, until });
       app.signal();
       const { code, out, err, ms } = await app.ended;
-      expect(err).toContain(
-        "The application's start() took longer than 1500 ms. " +
-          "Give a bootstrap() that can hang a time limit of its own.",
+      expect(err).toMatch(
+        /The application's start\(\) took longer than \d+ ms\. Give a bootstrap\(\) that can hang a time limit of its own\./,
       );
       expect(err.trim().split("\n")).toHaveLength(1);
       expect(out).toMatch(/v4 SIGTERM\n$/);
       expect(out + err).not.toContain("opened");
       expect(code).toBe(1);
-      expect(ms).toBeGreaterThanOrEqual(1490);
+      // A tenth is kept back for the fallback.
+      expect(ms).toBeGreaterThanOrEqual(1340);
       // Twice the timeout would be 3000.
       expect(ms).toBeLessThan(2900);
     },
@@ -408,7 +486,7 @@ describe("serve() on a signal while the application starts", () => {
     });
     app.signal();
     const { code, out, err, ms } = await app.ended;
-    expect(err).toContain(`${what} took longer than 1200 ms.\n`);
+    expect(err).toContain(`${what} took longer than `);
     expect(err.trim().split("\n")).toHaveLength(1);
     expect(out.includes("v4 SIGTERM")).toBe(stopV4 === "");
     expect(code).toBe(1);

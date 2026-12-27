@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync } from "../../../../scripts/test-support/child-process";
 import path from "node:path";
 
 const CLI = path.resolve(__dirname, "../../bin/cli.js");

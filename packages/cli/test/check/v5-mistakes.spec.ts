@@ -5,6 +5,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { within } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -110,17 +111,21 @@ function run(
 	cwd: string,
 	env: NodeJS.ProcessEnv = {},
 ): Promise<{ status: number | null; stdout: string; stderr: string }> {
-	return new Promise((done) => {
-		const child = spawn(process.execPath, args, {
-			cwd,
-			env: { ...process.env, NODE_ENV: "development", ...env },
-		});
-		let stdout = "";
-		let stderr = "";
-		child.stdout.on("data", (data) => (stdout += data));
-		child.stderr.on("data", (data) => (stderr += data));
-		child.on("close", (status) => done({ status, stdout, stderr }));
+	const child = spawn(process.execPath, args, {
+		cwd,
+		env: { ...process.env, NODE_ENV: "development", ...env },
 	});
+	let stdout = "";
+	let stderr = "";
+	child.stdout.on("data", (data) => (stdout += data));
+	child.stderr.on("data", (data) => (stderr += data));
+	return within(
+		child,
+		80_000,
+		new Promise((done) =>
+			child.on("close", (status) => done({ status, stdout, stderr })),
+		),
+	);
 }
 
 /** What the loader reports, and what it prints for a person. */

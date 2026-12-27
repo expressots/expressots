@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import * as yup from "yup";
 import { z } from "zod";
 import { validateBody } from "../express-utils/validate-body";
+import { createMicroAPI } from "./application-express-micro";
 import { micro, type MicroApp } from "./micro";
 
 const PROBLEM = "application/problem+json";
@@ -331,6 +332,57 @@ describe.each<[string, (app: MicroApp) => void]>([
     expect(json.status).toBe(400);
     expect(json.body.detail).toMatch(/^The request body could not be parsed\./);
     expect(json.text).not.toContain("s3cret");
+  });
+});
+
+describe("a refused request is one warning in the log", () => {
+  /** An application built with createMicroAPI(), and its port. */
+  const microAPI = async (problemJson: boolean): Promise<number> => {
+    const api = createMicroAPI();
+    const app = api.build();
+    app.Middleware.parse();
+    if (problemJson) app.Middleware.setErrorHandler({ problemJson });
+    app.Route.post("/echo", () => "answer");
+    await app.listen(0);
+    running.push(api as unknown as MicroApp);
+    return (api.getHttpServer().address() as AddressInfo).port;
+  };
+  const microApp = async (problemJson: boolean): Promise<number> => {
+    await serve((app) => {
+      failingRoutes(app);
+      if (problemJson) app.setErrorHandler({ problemJson });
+    });
+    return (running.at(-1)!.getHttpServer()!.address() as AddressInfo).port;
+  };
+
+  it.each([
+    ["createMicroAPI()", "no error handler", microAPI, false],
+    ["createMicroAPI()", "problemJson", microAPI, true],
+    ["micro()", "no error handler", microApp, false],
+    ["micro()", "problemJson", microApp, true],
+  ])("%s with %s", async (_name, _handler, start, problemJson) => {
+    const spies = (["info", "warn", "error"] as const).map((level) =>
+      jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined),
+    );
+    try {
+      const port = await start(problemJson);
+      await inProduction(async () => {
+        const answer = await fetch(`http://127.0.0.1:${port}/echo?key=s3cret`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "s3cret",
+        });
+        expect(answer.status).toBe(400);
+        expect(await answer.text()).not.toContain("s3cret");
+      });
+      const [, warned, failed] = spies;
+      expect(warned.mock.calls.map(([text]) => text)).toEqual([
+        "Refused POST /echo with 400: entity.parse.failed",
+      ]);
+      expect(failed).not.toHaveBeenCalled();
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
   });
 });
 

@@ -3,7 +3,7 @@
  * a registry that asks for a token: each install has it, and no image keeps it.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync } from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
