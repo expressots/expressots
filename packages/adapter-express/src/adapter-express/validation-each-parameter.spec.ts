@@ -33,6 +33,9 @@ class CreateDto {
 class PlainDto {
   nickname!: string;
 }
+class IdDto {
+  @IsString() @MinLength(4) id!: string;
+}
 const Id = z.string().regex(/^\d+$/);
 
 @controller("/mixed")
@@ -45,6 +48,12 @@ class MixedController {
   }
   @Post("/own") own(@validatedBody(PlainDto) dto: CreateDto, @query() got: PageDto) {
     return { dto, got };
+  }
+  @Post("/typed/:id") typed(@validatedQuery(PageDto) got: PageDto, @param() at: IdDto) {
+    return { got, at };
+  }
+  @Post("/unnamed/:id") unnamed(@param() at: IdDto) {
+    return { at };
   }
   @Post("/loose/:id") loose(
     @validatedParam("id", Id) id: string,
@@ -165,6 +174,26 @@ describe("with addValidation()", () => {
     expect(summaries()).toEqual([
       expect.stringContaining("the type of @body() in UntypedController.open is unknown"),
     ]);
+  });
+});
+
+describe("with smart detection, which reads names such as id and email", () => {
+  beforeEach(async () => {
+    app = await start({});
+  });
+
+  it("applies the rules of a type beside a named schema, and nothing more", async () => {
+    expect((await send("/mixed/typed/abcd?page=10", {})).json).toEqual({
+      got: { page: "10" },
+      at: { id: "abcd" },
+    });
+    expect(await status("/mixed/typed/abc?page=10", {})).toBe(400);
+  });
+
+  it("is used for a named schema, and for a handler that names none", async () => {
+    expect(await status("/mixed/typed/abcd?page=10&email=x", {})).toBe(400);
+    expect(await status("/mixed/unnamed/abcd", {})).toBe(400);
+    expect(await status("/mixed/unnamed/1234", {})).toBe(201);
   });
 });
 

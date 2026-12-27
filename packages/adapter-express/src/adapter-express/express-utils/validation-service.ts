@@ -236,11 +236,16 @@ export class ValidationService {
     // Validate each parameter with schema
     const validatedArgs = [...args];
     const allErrors: Array<ValidationFieldError> = [];
+    // Beside a parameter that names a schema, a type brings the rules of its
+    // class and no smart detection.
+    const besideNamed = !validationMetadata[0].inferred;
 
     for (const metadata of validationMetadata) {
       this.assertSchemaCanBeApplied(metadata, `${controllerConstructor.name}.${methodName}`);
       const paramValue = this.getParameterValue(req, metadata, args);
-      const result = await this.validateValue(paramValue, metadata);
+      const result = await (metadata.inferred && besideNamed
+        ? this.applySchema(paramValue, metadata)
+        : this.validateValue(paramValue, metadata));
 
       if (!result.success) {
         allErrors.push(...this.scopeErrorsToParam(result.errors || [], metadata));
@@ -329,7 +334,7 @@ export class ValidationService {
   /**
    * The parameters of a handler to validate: those whose decorator names a
    * schema and, unless `autoDetection` is off, each other one whose type has
-   * rules. It is worked out at the first request to the handler and kept.
+   * rules. The named ones come first. It is worked out at the first request to the handler and kept.
    */
   private parametersToValidate(
     controllerConstructor: NewableFunction,
@@ -429,10 +434,7 @@ export class ValidationService {
       return { success: true, data: value };
     }
 
-    const result = await this.registry.validate(value, metadata.schema, {
-      ...this.config.defaultOptions,
-      ...metadata.options,
-    });
+    const result = await this.applySchema(value, metadata);
 
     // If validation passed and smart detection is enabled, also run smart detection
     if (
@@ -451,6 +453,16 @@ export class ValidationService {
     }
 
     return result;
+  }
+
+  /**
+   * Apply the rules of the schema, without smart detection
+   */
+  private applySchema(
+    value: unknown,
+    { schema, options }: ValidationSchemaMetadata,
+  ): Promise<ValidationResult> {
+    return this.registry.validate(value, schema, { ...this.config.defaultOptions, ...options });
   }
 
   /**
