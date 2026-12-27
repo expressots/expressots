@@ -29,12 +29,18 @@ class OrdersController {
 // Express's own copy of http-errors, the one the body parser uses.
 const adapter = createRequire(require.resolve("@expressots/adapter-express"));
 const createError = createRequire(adapter.resolve("express"))("http-errors");
+class HttpError extends Error { status = 401; expose = true; }
 const thrown: Record<string, () => unknown> = {
   plain: () => new Error("key whsec_s3cret"),
   "own type": () => Object.assign(new Error("key whsec_s3cret"), { type: "SignatureError" }),
   "own status": () => Object.assign(new Error("key whsec_s3cret"), { status: 401 }),
-  "AppError": () => new AppError("Sign the body", 401),
-  "http-errors": () => createError(401, "Sign it"),
+  members: () => Object.assign(new Error("key whsec_s3cret"), {
+    details: { key: "s3cret" }, errorCode: "S3CRET", validationErrors: [{ property: "s3cret" }],
+  }),
+  text: () => "key whsec_s3cret",
+  "http-errors": () => createError(401, "key whsec_s3cret"),
+  "own HttpError": () => new HttpError("key whsec_s3cret\\nsecond line"),
+  "AppError": () => new AppError("Sign the body", 401, "webhooks", { errorCode: "UNSIGNED", details: { header: "x-signature" } }),
 };
 const verify = (req: { headers: Record<string, unknown> }) => {
   const make = thrown[req.headers["x-verify"] as string];
@@ -142,13 +148,16 @@ const refused: Record<string, [number, string]> = {
   "verify: plain": [403, REFUSED],
   "verify: own type": [403, REFUSED],
   "verify: own status": [401, REFUSED],
+  "verify: members": [403, REFUSED],
+  "verify: text": [403, REFUSED],
+  "verify: http-errors": [401, REFUSED],
+  "verify: own HttpError": [401, REFUSED],
 };
 /** What the application wrote for the client itself. */
 const own: Record<string, [number, string]> = {
   known: [409, "Closed"],
   made: [409, "Made for the client"],
   "verify: AppError": [401, "Sign the body"],
-  "verify: http-errors": [401, "Sign it"],
 };
 
 type Answers = Record<string, { status: number; body: Record<string, unknown> }>;
@@ -156,7 +165,9 @@ const saidBy = (answers: Answers, names: object) =>
   Object.fromEntries(
     Object.keys(names).map((name) => {
       const { status, body } = answers[name];
-      return [name, [status, body.detail ?? body.error ?? body.title]];
+      // The exception filter puts the `details` of an AppError in `detail`.
+      const texts = [body.detail, body.error, body.title];
+      return [name, [status, texts.find((text) => typeof text === "string")]];
     }),
   );
 
@@ -173,11 +184,40 @@ describe.each([undefined, "development", "production"])("with NODE_ENV %s", (env
       expect(saidBy(answers, refused)).toEqual(refused);
       expect(saidBy(answers, own)).toEqual(own);
       for (const name of Object.keys(refused)) {
-        expect(JSON.stringify(answers[name])).not.toMatch(/4111|s3cret|incorrect header/);
+        expect(JSON.stringify(answers[name])).not.toMatch(/4111|s3cret|incorrect header/i);
+        for (const member of ["details", "errorCode", "validationErrors", "stack"]) {
+          expect(answers[name].body).not.toHaveProperty(member);
+        }
       }
-      expect(log).toContain("key whsec_s3cret");
-      expect(log).toContain("incorrect header check");
-      expect(log).toContain("request entity too large");
+      if (errors !== "plain") {
+        const { body } = answers["verify: AppError"];
+        expect(body.errorCode).toBe("UNSIGNED");
+        expect([body.details, body.detail]).toContainEqual({ header: "x-signature" });
+      }
+      // One line for each, without a stack. The parser's message quotes the
+      // body, and stays out in production.
+      const lines = log.split("\n").filter((line) => /Refused POST/.test(line));
+      expect(lines).toHaveLength(Object.keys(refused).length);
+      const reasons = lines.map((line) => {
+        const text = line.startsWith("{") ? JSON.parse(line).message : line;
+        return text.replace(/^.*Refused POST /, "");
+      });
+      expect(reasons).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(
+            environment === "production"
+              ? /^\/orders with 400: entity\.parse\.failed$/
+              : /^\/orders with 400: entity\.parse\.failed: .*JSON/,
+          ),
+          "/orders with 413: entity.too.large: request entity too large",
+          "/orders with 400: Z_DATA_ERROR: incorrect header check",
+          "/orders with 403: entity.verify.failed: key whsec_s3cret",
+          "/orders with 403: SignatureError: key whsec_s3cret",
+          "/orders with 401: entity.verify.failed: key whsec_s3cret second line",
+        ]),
+      );
+      if (environment === "production") expect(log).not.toContain("4111");
+      expect(log).not.toMatch(/at (verify|JSON\.parse|createStrictSyntaxError)/);
     },
     60_000,
   );
@@ -196,7 +236,7 @@ describe.each([undefined, "development", "production"])("with NODE_ENV %s", (env
       "Unhandled error in POST /orders/upstream",
     ]);
     expect(log.match(/Refused POST \/orders with \d+/g)).toHaveLength(
-      Object.keys(refused).length - 1,
+      Object.keys(refused).length - 1, // the path that cannot be decoded
     );
   }, 60_000);
 });

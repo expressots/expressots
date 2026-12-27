@@ -11,6 +11,7 @@ import {
   problemFromError,
   sendProblem,
   setRefusalHeaders,
+  unreadableRequest,
 } from "./problem.js";
 import { StatusCode } from "./status-code.js";
 import { beautifyStackTrace } from "./utils.js";
@@ -69,7 +70,11 @@ function defaultErrorHandler(
       logRefusedRequest(error, res.req);
     }
 
-    if (showStackTrace && error.stack) {
+    if (
+      showStackTrace &&
+      error.stack &&
+      unreadableRequest(error) === undefined
+    ) {
       beautifyStackTrace(error.stack);
     }
   } catch (error) {
