@@ -299,15 +299,104 @@ test("a change of shipped source makes the results out of date", () => {
   assert.deepEqual(w.open(), {});
 
   w.commit({ "packages/cli/src/c.ts": "2" });
-  assert.deepEqual(Object.keys(w.open()), ["ai"]);
+  assert.deepEqual(Object.keys(w.open()), ["security", "ai"]);
   w.commit({ "packages/core/llms.txt": "2" });
-  assert.deepEqual(Object.keys(w.open()), ["tokens", "ai"]);
+  assert.deepEqual(Object.keys(w.open()), ["tokens", "security", "ai"]);
 
   w.commit({ "packages/micro/src/b.ts": "// a comment" });
   const { speed, security } = w.open();
   assert.match(speed.detail, /out of date.*: packages\/micro\/src\/b\.ts$/);
   assert.match(speed.fix, /git diff .* HEAD -- 'packages\/core\/src'/);
   assert.ok(security);
+});
+
+test("the review for security covers all that 5.0.0 publishes", () => {
+  for (const file of [
+    "packages/compat/src/a.ts",
+    "packages/adapter-express/src/a.ts",
+    "packages/cli/src/a.ts",
+    "packages/shared/src/a.ts",
+    "packages/shared/package.json",
+    "templates/application/src/a.ts",
+  ]) {
+    const w = world();
+    w.commit({ [file]: "{}" });
+    const { security, speed, tokens } = w.open();
+    assert.ok(security?.detail.endsWith(file), file);
+    assert.deepEqual([speed, tokens], [undefined, undefined], file);
+  }
+  const w = world();
+  w.commit({
+    "packages/compat/src/a.spec.ts": "1",
+    "packages/compat/src/a.early.spec/__mocks__/express.js": "1",
+    "packages/compat/src/__snapshots__/a.spec.ts.snap": "1",
+    "templates/application/test/a.spec.ts": "1",
+  });
+  assert.deepEqual(w.open(), {});
+});
+
+test("the versions that a release writes do not count, any other change does", () => {
+  const template = "templates/v5-preview/package.json";
+  const core = "packages/core/package.json";
+  const banner = "packages/compat/src/framework-version.ts";
+  /** The files as a release of `version` leaves them, with `change` made. */
+  const files = (version, change = () => {}) => {
+    const starter = {
+      dependencies: {
+        "@expressots/core": `npm:@expressots/compat@${version}`,
+        "@expressots/shared": version,
+        zod: "4.0.0",
+      },
+      devDependencies: { "@expressots/cli": `^${version}` },
+    };
+    const own = {
+      version,
+      dependencies: { "@expressots/micro": "workspace:*" },
+      peerDependencies: { "@expressots/studio-agent": `>=${version}` },
+    };
+    change({ starter, own });
+    return {
+      [template]: JSON.stringify(starter),
+      [core]: JSON.stringify(own),
+      [banner]: `export const FRAMEWORK_VERSION = "${version}";`,
+    };
+  };
+  const released = (change) => {
+    const w = world();
+    const measured = w.commit(files("5.0.0-rc.1"));
+    for (const { result } of Object.values(w.file.conditions))
+      result.commit = measured;
+    w.commit(files("5.0.0", change));
+    return w;
+  };
+  assert.deepEqual(released().open(), {});
+
+  // A template decides nothing about the tokens but its AGENTS.md.
+  for (const change of [
+    ({ starter }) => (starter.dependencies.zod = "4.0.1"),
+    ({ starter }) => (starter.dependencies["@expressots/new"] = "5.0.0"),
+    ({ starter }) => delete starter.dependencies["@expressots/shared"],
+    ({ starter }) => (starter.dependencies["@expressots/core"] = "5.0.0"),
+    ({ starter }) =>
+      (starter.dependencies["@expressots/shared"] = "https://x.test/a.tgz"),
+    ({ starter }) => (starter.scripts = { postinstall: "x" }),
+  ]) {
+    const open = released(change).open();
+    assert.deepEqual(Object.keys(open), ["security"], `${change}`);
+    assert.ok(open.security.detail.endsWith(`: ${template}`));
+  }
+  const all = ["speed", "tokens", "security", "ai"];
+  for (const change of [
+    ({ own }) => (own.dependencies.zod = "4.0.0"),
+    ({ own }) => (own.dependencies["@expressots/shared"] = "workspace:*"),
+  ])
+    assert.deepEqual(Object.keys(released(change).open()), all, `${change}`);
+
+  const w = released();
+  w.commit({ [banner]: 'export const FRAMEWORK_VERSION = "5.0.0"; more();' });
+  assert.deepEqual(Object.keys(w.open()), ["security"]);
+  w.commit({ [template]: "{" });
+  assert.match(w.open().security.detail, /templates\/v5-preview/);
 });
 
 test("a new, moved or deleted file and a new dependency count as changes", () => {

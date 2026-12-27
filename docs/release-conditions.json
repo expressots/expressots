@@ -20,7 +20,7 @@
       "accepted": []
     },
     "security": {
-      "goal": "A review of the final v5 has no serious finding open.",
+      "goal": "A review of the final v5 has no serious finding open. It covers what 5.0.0 publishes: packages/core, micro, compat, adapter-express, cli and shared, and templates/. A change in their shipped source makes it out of date.",
       "result": null
     },
     "ai": {

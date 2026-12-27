@@ -22,13 +22,15 @@ const NAMES = {
 /** v5 may need this much more than Express for the build tasks. */
 const TOKENS_OVER_EXPRESS = 25;
 
-/** What decides the speed: the source, and how it is built and published. */
-const SHIPPED = ["core", "micro"].flatMap((name) => [
-  `packages/${name}/src`,
-  `packages/${name}/scripts`,
-  `packages/${name}/tsconfig*.json`,
-  `packages/${name}/package.json`,
-]);
+/** What decides what npm serves: the source, and how it is built. */
+const shipped = (...names) =>
+  names.flatMap((name) => [
+    `packages/${name}/src`,
+    `packages/${name}/scripts`,
+    `packages/${name}/tsconfig*.json`,
+    `packages/${name}/package.json`,
+  ]);
+const V5 = shipped("core", "micro");
 /** What an agent reads before it writes v5 code. */
 const AGENT_TEXTS = [
   "llms.txt",
@@ -44,22 +46,26 @@ const AGENT_TEXTS = [
  */
 const CONDITIONS = {
   speed: {
-    paths: SHIPPED,
+    paths: V5,
     misses: speedMisses,
     how: `Measure the plain and the guarded route on Node ${NODES.join(", ")} with expressots/benchmark`,
   },
   tokens: {
-    paths: [...SHIPPED, ...AGENT_TEXTS],
+    paths: [...V5, ...AGENT_TEXTS],
     misses: tokenMisses,
     how: "Run the build tasks of expressots/benchmark for v5, Express, Hono and NestJS",
   },
   security: {
-    paths: SHIPPED,
+    paths: [
+      ...V5,
+      ...shipped("compat", "adapter-express", "cli", "shared"),
+      "templates",
+    ],
     misses: reviewMisses,
     how: "Have the final v5 reviewed",
   },
   ai: {
-    paths: [...SHIPPED, ...AGENT_TEXTS, "packages/cli/src"],
+    paths: [...V5, ...AGENT_TEXTS, "packages/cli/src"],
     misses: reviewMisses,
     how: "Have every failure, llms.txt, AGENTS.md, check, inspect and describe() of the final v5 reviewed",
   },
@@ -159,15 +165,50 @@ const acceptanceOf = ({ goal, percent }, accepted, root) =>
   );
 
 // ------------------------------------------------------------ out of date
-/** package.json without its version: a release changes only that. */
-function manifest(run, commit, file) {
+/** A version or a range, also behind `workspace:` or in an alias. */
+const VERSION =
+  /^((?:npm|workspace):(?:@expressots\/[\w-]+@)?)?[\^~<>=]*(?:[\d*][\w.+*-]*)?$/;
+
+/**
+ * package.json without what a release writes: its own version, and those of
+ * @expressots/*. A new or removed package, another alias or an address stays.
+ */
+function withoutVersions(text) {
+  const pkg = JSON.parse(text);
+  delete pkg.version;
+  for (const section of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies",
+  ])
+    for (const [name, spec] of Object.entries(pkg[section] ?? {}))
+      if (name.startsWith("@expressots/"))
+        pkg[section][name] = spec.replace(VERSION, "$1*");
+  return JSON.stringify(pkg);
+}
+
+/** What counts of a file in a commit; undefined when it is not there. */
+function content(run, commit, file) {
+  let text;
   try {
-    const pkg = JSON.parse(run("git", ["show", `${commit}:${file}`]));
-    return JSON.stringify({ ...pkg, version: undefined });
+    text = run("git", ["show", `${commit}:${file}`]);
   } catch {
-    return undefined; // not in that commit
+    return undefined;
+  }
+  if (file === "packages/compat/src/framework-version.ts")
+    return text.replace(/(FRAMEWORK_VERSION = )"[\w.-]+"/, "$1");
+  try {
+    return withoutVersions(text);
+  } catch {
+    return text; // not JSON that npm could read
   }
 }
+
+/** The files that a release changes itself. */
+const isPinned = (file) =>
+  /(^|\/)package\.json$/.test(file) ||
+  file === "packages/compat/src/framework-version.ts";
 
 /** The files below `paths` that differ between a commit and HEAD. */
 function changedSince(commit, paths, run) {
@@ -180,13 +221,15 @@ function changedSince(commit, paths, run) {
     "--",
     ...paths,
     ":(exclude,glob)**/*.spec.ts",
+    ":(exclude,glob)**/*.spec/**",
+    ":(exclude,glob)**/__snapshots__/**",
   ])
     .split("\n")
     .filter(Boolean)
     .filter(
       (file) =>
-        !file.endsWith("/package.json") ||
-        manifest(run, commit, file) !== manifest(run, "HEAD", file),
+        !isPinned(file) ||
+        content(run, commit, file) !== content(run, "HEAD", file),
     );
 }
 
