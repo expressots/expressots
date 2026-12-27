@@ -321,10 +321,10 @@ async function smokeTest(tarballs) {
     return false;
   }
 
-  if (!check("smoke", "expressots build (via packed CLI)", "npm", ["run", "build"], { cwd: app })) return false;
+  if (!check("smoke", "npm run build", "npm", ["run", "build"], { cwd: app })) return false;
 
   const PORT = 3123;
-  const server = spawn("node", ["dist/src/main.js"], { cwd: app, env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const server = spawn("node", ["dist/main.js"], { cwd: app, env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let bootLog = "";
   server.stdout.on("data", (d) => (bootLog += d));
   server.stderr.on("data", (d) => (bootLog += d));
