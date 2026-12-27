@@ -7,6 +7,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import type TS from "typescript";
+import { ALL_OF_V4 } from "../check/run-check";
+import { projectApi } from "../utils/project-api";
 import { FileEdits } from "./edits";
 import { dirname, isInside, join, relative, slashes } from "./paths";
 import { loadTypeScript, type TypeScript } from "./typescript";
@@ -14,7 +16,10 @@ import { UpgradeError } from "./upgrade-error";
 
 /** A name imported from an ExpressoTS package, whatever the file calls it. */
 export interface Origin {
-	/** `v4` for core and the adapter, `v5` for `@expressots/core/next`. */
+	/**
+	 * `v4` for core and the adapter, `v5` for `@expressots/core/next`, and for
+	 * `@expressots/core` where that is core 5 itself.
+	 */
 	api: "v4" | "v5" | "other";
 	module: string;
 	name: string;
@@ -31,6 +36,8 @@ export const UNKNOWN: unique symbol = Symbol("unknown");
 
 export const V4_MODULE = /^@expressots\/(core|adapter-express)(\/|$)/;
 const V5_MODULE = /^@expressots\/core\/next$/;
+/** Core 5 under its own name: nothing in it is v4's. */
+const V5_CORE = /^@expressots\/core(\/|$)/;
 
 /** Settings that make a program check and leave no file behind. */
 const CHECK_ONLY = {
@@ -57,6 +64,8 @@ export class Project {
 		private readonly program: TS.Program,
 		/** Whether v4's API is that of 5.0, `@expressots/compat` under core's name. */
 		readonly isCompat: boolean,
+		/** Whether the installed `@expressots/core` is v5 itself, from 5.0 on. */
+		readonly isCore5: boolean,
 	) {}
 
 	private configured?: TS.Program;
@@ -74,6 +83,7 @@ export class Project {
 			root = parent;
 		}
 		requireV5(root);
+		const isCore5 = core5At(root);
 		const ts = loadTypeScript(root);
 		const { sourceRoot, entryPoint, preview } = readConfig(ts, root);
 		const manifest = join(root, "package.json");
@@ -83,6 +93,8 @@ export class Project {
 		const core = { ...devDependencies, ...dependencies }[
 			"@expressots/core"
 		];
+
+		notInstalledYet(root, core);
 
 		const parsed = readTsconfig(ts, root);
 		const options: TS.CompilerOptions = {
@@ -112,6 +124,7 @@ export class Project {
 			files,
 			program,
 			/^npm:@expressots\/compat(@|$)/.test(String(core)),
+			isCore5,
 		);
 	}
 
@@ -326,7 +339,7 @@ export class Project {
 			if (!declared || !ts.isNamespaceImport(declared)) return undefined;
 			const from = declared.parent.parent.moduleSpecifier;
 			return ts.isStringLiteral(from)
-				? originOf(from.text, node.name.text)
+				? this.originOf(from.text, node.name.text)
 				: undefined;
 		}
 		if (!ts.isIdentifier(node)) return undefined;
@@ -345,7 +358,7 @@ export class Project {
 				from = found.parent.parent.moduleSpecifier;
 			if (from && ts.isStringLiteral(from)) {
 				const specifier = found as TS.ImportSpecifier;
-				const origin = originOf(
+				const origin = this.originOf(
 					from.text,
 					(specifier.propertyName ?? specifier.name).text,
 				);
@@ -355,6 +368,14 @@ export class Project {
 			symbol = this.nextAlias(symbol);
 		}
 		return undefined;
+	}
+
+	private originOf(module: string, name: string): Origin | undefined {
+		if (!module.startsWith("@expressots/")) return undefined;
+		const isV5 =
+			V5_MODULE.test(module) || (this.isCore5 && V5_CORE.test(module));
+		const api = isV5 ? "v5" : V4_MODULE.test(module) ? "v4" : "other";
+		return { api, module, name };
 	}
 
 	/** One step along an import: public in TypeScript 5.9 and present in all of 5. */
@@ -523,16 +544,6 @@ export class Project {
 	}
 }
 
-function originOf(module: string, name: string): Origin | undefined {
-	if (!module.startsWith("@expressots/")) return undefined;
-	const api = V5_MODULE.test(module)
-		? "v5"
-		: V4_MODULE.test(module)
-			? "v4"
-			: "other";
-	return { api, module, name };
-}
-
 /** Whether a project's package.json has a package among its `dependencies`. */
 function dependsOn(root: string, name: string): boolean {
 	const file = join(root, "package.json");
@@ -593,6 +604,7 @@ export function readTsconfig(
 }
 
 interface Manifest {
+	name?: string;
 	version?: string;
 	exports?: Record<string, unknown>;
 }
@@ -650,8 +662,35 @@ function requireV5(root: string): void {
 	if (!hasNext)
 		throw new UpgradeError(
 			`@expressots/core ${version} does not have the v5 API; it comes with 4.6.`,
-			"Update @expressots/core and @expressots/adapter-express to 4.6 or later.",
+			ALL_OF_V4,
 		);
+}
+
+/** Whether the name `@expressots/core` is v5's own package there. */
+const core5At = (root: string): boolean => {
+	const project = projectApi({ preview: "v5" }, root);
+	return project.api === "v5" && project.coreImport === "@expressots/core";
+};
+
+/** The major version a range in package.json asks for, if it says one. */
+export const majorOf = (range: string): number =>
+	Number(/^(?:npm:.+@)?[\^~>=v\s]*(\d+)/.exec(range)?.[1] ?? NaN);
+
+/**
+ * What an earlier run wrote into package.json has to be there: the types of
+ * the packages before it would say something else.
+ */
+function notInstalledYet(root: string, range: string | undefined): void {
+	const is = installed(root, "@expressots/core");
+	if (!range || !is?.version || !(majorOf(range) >= 5)) return;
+	const wants = range.startsWith("npm:@expressots/compat@")
+		? "@expressots/compat"
+		: "@expressots/core";
+	if (is.name === wants && majorOf(is.version) >= 5) return;
+	throw new UpgradeError(
+		`package.json asks for "@expressots/core": "${range}", and ${is.name} ${is.version} is installed.`,
+		`Install the project's packages (npm install), then run upgrade again. If the project still uses v4: ${ALL_OF_V4}`,
+	);
 }
 
 function readConfig(

@@ -104,7 +104,7 @@ describe("app.ts", () => {
 		expect(created(text("src/app.ts"))).toBe(after);
 	});
 
-	it("never opens CORS where the package is not installed, and says so", () => {
+	it("writes no CORS where v4 named no origin, installed or not, and says so", () => {
 		const root = project({
 			"src/home.ts": HOME,
 			"src/app.ts": app('this.Middleware.security("standard");'),
@@ -120,7 +120,7 @@ describe("app.ts", () => {
 			json.findings.find(({ rule }) => rule === "express-middleware")
 				?.message,
 		).toContain(
-			"The cors package is not installed, so v4 sends no CORS header",
+			"v4's code names no origin for CORS, so upgrade writes no cors()",
 		);
 	});
 
@@ -271,7 +271,19 @@ const PORT = 8080;
 await serve(app, { port: PORT });
 `);
 		expect(text("src/env.ts")).toBe(
-			'import { loadEnvSync } from "@expressots/core";\n\nloadEnvSync({ files: { staging: ".env.stage" } });\n',
+			`import { existsSync, readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+
+// What v4's loadEnvSync() did: the last file wins, and a file wins over the
+// shell, except for NODE_ENV.
+const shell = process.env.NODE_ENV;
+const names: Record<string, string> = { staging: ".env.stage" };
+const own = names[shell ?? "development"] ?? \`.env.\${shell ?? "development"}\`;
+for (const file of [".env", ".env.local", \`\${own}.local\`, own])
+    if (existsSync(file))
+        Object.assign(process.env, parseEnv(readFileSync(file, "utf8")));
+if (shell) process.env.NODE_ENV = shell;
+`,
 		);
 	});
 
@@ -279,7 +291,7 @@ await serve(app, { port: PORT });
 		const taken = { "src/env.ts": "export {};\n" };
 		const { text } = become(taken);
 		expect(text("src/env.ts")).toBeUndefined();
-		expect(text("src/load-env.ts")).toContain("loadEnvSync();");
+		expect(text("src/load-env.ts")).toContain("parseEnv(");
 		expect(text("src/main.ts")).toContain('import "./load-env";');
 		const both = become({ ...taken, "src/load-env.ts": "export {};\n" });
 		expect(both.blocked[0].message).toContain("are taken");
@@ -363,8 +375,8 @@ describe("the project's own files", () => {
 		expect(text("package.json")).toBe(`{
     "name": "shop",
     "dependencies": {
-        "@expressots/core": "^4.6.0",
-        "@expressots/micro": "^4.6.0"
+        "@expressots/core": "^5.0.0",
+        "@expressots/micro": "^5.0.0"
     },
     "devDependencies": {
     }
@@ -379,8 +391,8 @@ describe("the project's own files", () => {
 		});
 		const after = JSON.parse(text("package.json")!);
 		expect(after.dependencies).toEqual({
-			"@expressots/core": "^4.6.0",
-			"@expressots/micro": "^4.6.0",
+			"@expressots/core": "^5.0.0",
+			"@expressots/micro": "^5.0.0",
 			express: "5.2.1",
 		});
 		expect(after.devDependencies).toEqual({ "@types/express": "5.0.6" });
@@ -438,6 +450,7 @@ export const app = createApp([createModule([Home])]);
 	const { changes, next } = run(root);
 	expect(changes.map(({ file }) => file)).toEqual([
 		"package.json",
+		"src/app.ts",
 		"tsconfig.json",
 	]);
 	expect(next).toEqual(["expressots upgrade --write"]);

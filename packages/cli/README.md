@@ -92,8 +92,13 @@ schema, are in it as `warnings: [{ code, summary, why, fix }]`; without `--json`
 they are printed. A warning passes: the exit code stays 0. `NODE_ENV=production`
 and `EXPRESSOTS_DEV_WARNINGS=off` turn them off. `EXP4011`, `EXP4012`,
 `EXP4014` and `EXP4017`, about what a v4 application runs without or shares, are
-always listed. On 5, a class with a custom scope fails the check with `EXP4013`.
-In a v4 project this needs `@expressots/core` 4.6 or later.
+always listed. In a v4 project this needs `@expressots/core` 4.6 or later.
+
+Version 5 has no custom scopes: an application with one does not start (`EXP4013`).
+`check` names each class whose scope the source shows, with its file and the fix,
+without a start: `@provideSingleton()`, with the tenant's or user's id passed in
+each call. It finds `@provideInScope()`, `@Provider({ scope })`, a scope given by a
+module or by `ProviderManager`, and `bind(…).inScope()`.
 
 A v4 project on 5 sets three packages: `"@expressots/core":
 "npm:@expressots/compat@^5.0.0"`, and `@expressots/adapter-express` and
@@ -474,10 +479,22 @@ The build of `render.yaml` installs the development dependencies too, which
 
 ### Moving a v4 project to the v5 API
 
-`expressots upgrade` moves a v4 project to `@expressots/core/next`. Alone, it
-shows what each module becomes, as a diff, and what blocks the rest: it writes no
-file and runs none of the project's code. With `--write` it moves the modules that
-are ready; the others stay on v4. It needs `@expressots/core` 4.6 or later.
+`expressots upgrade` moves a v4 project to the v5 API of `@expressots/core` 5.
+Alone, it shows what each module becomes, as a diff, and what blocks the rest: it
+writes no file and runs none of the project's code. With `--write` it moves the
+modules that are ready; the others stay on v4. The installed `@expressots/core` has
+to be 4.6 or later. After each `--write`, install with the command it prints.
+
+| In the project                                             | `@expressots/core` in `package.json` | v5's names come from    |
+| ---------------------------------------------------------- | ------------------------------------ | ----------------------- |
+| Some code is still v4                                      | `npm:@expressots/compat@^5.0.0`      | `@expressots/core/next` |
+| Nothing of v4 is left, or it began with the preview of 4.6 | `^5.0.0`                             | `@expressots/core`      |
+
+The run that moves the last v4 code goes to the second row by itself, and takes out
+v4's packages that nothing uses. Its files compile only after the install it prints,
+`npm install "@expressots/core@^5.0.0"`: a plain `npm install` compares versions only and
+keeps compat 5 in core's place. A project made with the 4.6
+preview (`preview: "v5"`) gets there with `expressots upgrade --write`.
 
 ```bash
 expressots upgrade                        # what would change, for every module
