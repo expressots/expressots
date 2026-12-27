@@ -227,6 +227,24 @@ describe("over HTTP", () => {
     ]);
   });
 
+  it("the fix for a second parse() names the entry of the first, beside a parser of the application", async () => {
+    const own = express.json({ type: "text/x" });
+    await start((use) => {
+      use.add(own);
+      use.parse({ json: { limit: "10b" }, urlencoded: false });
+      use.parse({ json: { limit: "1mb" }, urlencoded: false });
+      const [, listed] = /remove\("(.+)"\)/.exec(warnings()[0])!;
+      expect(listed).toBe("jsonParser (2)");
+      expect(use.remove(listed)).toBe(true);
+      use.parse({ json: { limit: "1mb" }, urlencoded: false });
+    });
+    expect(warnings()).toEqual([expect.stringMatching(/^\[jsonParser \(2\)\] already exists/)]);
+    expect(middleware.getMiddlewarePipeline()[0].middleware).toBe(own);
+    const long = "a".repeat(50);
+    expect((await post(JSON.stringify([long]))).text).toContain(long);
+    expect((await post('{"x":1}', "text/x")).text).toBe('{"sent":{"x":1}}');
+  });
+
   it("a body is read by one parser, and a further one gets what the first leaves", async () => {
     const read: Array<string> = [];
     const verify = (name: string) => (): void => void read.push(name);

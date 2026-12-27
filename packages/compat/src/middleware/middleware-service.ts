@@ -307,8 +307,13 @@ const CONFIGURED_BY: Record<string, string> = {
   session: "session",
 };
 
-/** What to do when a built-in middleware is there already. */
-function fixForSecondCall(name: string): string {
+/**
+ * What to do when a built-in middleware is there already.
+ *
+ * @param name - The name of the built-in one.
+ * @param listed - Its name in the pipeline, `name (2)` beside another of it.
+ */
+function fixForSecondCall(name: string, listed: string): string {
   if (name === "serveStatic") {
     return "Its folder is not served: give it a prefix, or add it with this.Middleware.add(express.static(folder)).";
   }
@@ -319,7 +324,7 @@ function fixForSecondCall(name: string): string {
   const together = method
     ? `Give all options in one this.Middleware.${method}() call, or in the overrides of this.Middleware.applyPreset(), or`
     : "To replace it,";
-  return `${together} call this.Middleware.remove("${name}") before this one.`;
+  return `${together} call this.Middleware.remove("${listed}") before this one.`;
 }
 
 /**
@@ -603,11 +608,13 @@ export class Middleware implements IMiddleware {
     category: MiddlewareCategory,
     middlewareFactory: () => ExpressHandler | null,
   ): boolean {
-    if (
-      this.middlewarePipeline.some((m) => m.isBuiltIn && m.baseName === name)
-    ) {
+    const existing = this.middlewarePipeline.find(
+      (m) => m.isBuiltIn && m.baseName === name,
+    );
+    if (existing) {
+      const listed = this.getMiddlewareName(existing);
       this._logger.warn(
-        `[${name}] already exists, and the options of this call have no effect. ${fixForSecondCall(name)}`,
+        `[${listed}] already exists, and the options of this call have no effect. ${fixForSecondCall(name, listed)}`,
         "middleware-service",
       );
       return false;
