@@ -119,6 +119,8 @@ const CASES: Array<[string, string, Array<string>]> = [
 	// empty-get
 	["a GET that can be undefined", route(`@Get("/") a() { return [1].find((n) => n > 1); }`), ["blocked empty-get"]],
 	["a GET that can be null, in a promise", route(`@Get("/") async a(): Promise<{ a: 1 } | null> { return null; }`), ["blocked empty-get"]],
+	["a GET that can be null, in a promise of a class of its own", route(`@Get("/") a() { return new Found<{ a: 1 } | null>(null); }`, "class Found<T> implements PromiseLike<T> { constructor(private one: T) {} then<A = T, B = never>(ok?: ((one: T) => A | PromiseLike<A>) | null, no?: ((e: unknown) => B | PromiseLike<B>) | null) { return Promise.resolve(this.one).then(ok, no); } }"), ["blocked empty-get"]],
+	["a GET of a promise of a class of its own", route(`@Get("/") a() { return new Found({ a: 1 }); }`, "class Found<T> implements PromiseLike<T> { constructor(private one: T) {} then<A = T, B = never>(ok?: ((one: T) => A | PromiseLike<A>) | null, no?: ((e: unknown) => B | PromiseLike<B>) | null) { return Promise.resolve(this.one).then(ok, no); } }"), []],
 	["a GET that returns nothing", route(`@Get("/") a() {}`), ["blocked empty-get"]],
 	["a GET of any", route(`@Get("/") a(): any { return 1; }`), ["changed empty-get"]],
 	["a GET that throws", route(`@Get("/") a() { const n = [1].find((n) => n > 1); if (!n) throw new NotFoundError("n"); return { n }; }`), []],

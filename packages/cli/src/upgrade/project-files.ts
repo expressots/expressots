@@ -23,7 +23,7 @@ const WITH_CORE =
 	/^@expressots\/(core|adapter-express|shared|micro|auth|cli|studio|studio-agent)$/;
 const RANGE_5 = "^5.0.0";
 /** What core 5 has under `/testing`; the rest of 4.6's is only in compat. */
-const TESTING_5 = new Set([
+export const TESTING_5 = new Set([
 	"createTestApp",
 	"isV5App",
 	"startTestApp",
@@ -38,6 +38,26 @@ const TESTING_5 = new Set([
 	"TestAppResult",
 	"TimeAssertion",
 ]);
+/** Whether a test reads what only compat's `createTestApp()` returns, as its container and port. */
+export function readsCompatResult(p: Project, file: TS.SourceFile): boolean {
+	const { ts, checker } = p;
+	let found = false;
+	p.walk(file, (node) => {
+		if (found) return false;
+		const [from, name] = ts.isPropertyAccessExpression(node)
+			? [node.expression, node.name.text]
+			: ts.isBindingElement(node)
+				? [node.parent, (node.propertyName ?? node.name).getText()]
+				: [];
+		if (!from || !name) return;
+		const type = checker.getTypeAtLocation(from).symbol?.name;
+		found =
+			(type === "TestAppResult" &&
+				!/^(request|app|baseUrl|cleanup)$/.test(name)) ||
+			(type === "ITestApp" && !/^(get|isBound|close)$/.test(name));
+	});
+	return found;
+}
 /** What `@expressots/core` has under the same name and meaning in compat and in 5. */
 const IN_BOTH = new Set(["AppError", "StatusCode"]);
 /** Options of `createTestApp()` that only compat's takes. */
@@ -556,6 +576,10 @@ export class ProjectFiles {
 				)) ||
 			(ts.forEachChild(node, givesOption) ?? false);
 		if (statements.some(givesOption)) return true;
+		const source = this.p.files.find(
+			(one) => this.p.path(one) === relative(this.p.root, file),
+		);
+		if (source && readsCompatResult(this.p, source)) return true;
 		return statements.some((one) => {
 			if (
 				!ts.isImportDeclaration(one) ||

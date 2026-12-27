@@ -1,5 +1,7 @@
 /** The rules for the application: hooks, middleware, modules, `main.ts`. */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type { Finding } from "../../src/upgrade/findings";
 import { covers, overlaps } from "../../src/upgrade/upgrade";
 import { appWith, project, removeProjects, rules, run } from "./project";
@@ -664,4 +666,144 @@ export const i = ((one) => one)(process.env.I);
 	).toEqual(
 		[2, 3, 4, 5, 7, 10].map((line) => `changed src/config.ts:${line}`),
 	);
+});
+
+it("says that v5 has no EventRecorder where v4 records events", () => {
+	const events = (options: string) =>
+		app({
+			configure: `setupEventSystemForExpress(this.container.Container, ${options});`,
+		}).find(({ rule }) => rule === "event-options")?.fix;
+	expect(events("{ enableRecording: true }")).toContain("no EventRecorder");
+	expect(events("{ maxListeners: 3 }")).not.toContain("EventRecorder");
+});
+
+it("says that v4 goes without a middleware that is not installed", () => {
+	const root = project({
+		"src/app.ts": appWith("[]", {
+			configure: `${M}.security({ cors: false, rateLimit: true });`,
+		}),
+	});
+	const told = () =>
+		run(root)
+			.findings.map(({ message }) => message)
+			.join();
+	expect(told()).not.toContain("without it v4 sends");
+	fs.rmSync(path.join(root, "node_modules/helmet"), { recursive: true });
+	expect(told()).toContain("without it v4 sends none of its headers");
+});
+
+describe("middleware v4 skips where its package is missing", () => {
+	const API = `${M}.applyPreset("api");`;
+	const at = (configure: string, manifest: object = {}) =>
+		project({
+			"src/home.ts": HOME,
+			"src/app.ts": appWith("[CreateModule([Home])]", {
+				before: `import { Home } from "./home";`,
+				configure,
+			}),
+			"package.json": JSON.stringify({ name: "it", ...manifest }),
+		});
+	const remove = (root: string, ...names: Array<string>) => {
+		for (const name of names)
+			fs.rmSync(path.join(root, "node_modules", name), {
+				recursive: true,
+			});
+		return root;
+	};
+	const told = (root: string, without: Array<string> = []) =>
+		run(root, { without }).findings.filter(
+			({ rule, message }) =>
+				/rate limit|session|lusca/.test(message) &&
+				/express-middleware|middleware-dropped/.test(rule),
+		);
+
+	it("blocks a rate limit whose package is installed", () => {
+		const [found, ...others] = told(at(API));
+		expect(others).toEqual([]);
+		expect(found.level).toBe("blocked");
+		expect(found.message).not.toContain("not installed");
+	});
+
+	it.each(["dependencies", "devDependencies", "optionalDependencies"])(
+		"blocks a rate limit that %s name and nobody installed",
+		(kind) => {
+			const root = at(API, {
+				[kind]: { "express-rate-limit": "^7.0.0" },
+			});
+			const [found, ...others] = told(remove(root, "express-rate-limit"));
+			expect(others).toEqual([]);
+			expect(found.level).toBe("blocked");
+			expect(found.message).toContain(
+				"package.json names express-rate-limit, which is not installed here: upgrade cannot know",
+			);
+		},
+	);
+
+	it("blocks a rate limit that only pnpm's own directory has", () => {
+		const root = remove(at(API), "express-rate-limit");
+		fs.mkdirSync(
+			path.join(
+				root,
+				"node_modules/.pnpm/node_modules/express-rate-limit",
+			),
+			{ recursive: true },
+		);
+		expect(told(root).map(({ level }) => level)).toEqual(["blocked"]);
+	});
+
+	it.each([
+		["the preset's numbers", API, "windowMs: 60000, max: 100"],
+		[
+			"the numbers written",
+			`${M}.security({ rateLimit: { windowMs: 1000, max: 5 } });`,
+			"windowMs: 1000, max: 5",
+		],
+		[
+			"the names of what the code does not tell",
+			`${M}.security({ rateLimit: { windowMs: 1000 * Number(process.env.S), limit: 7 } });`,
+			"windowMs, max: 7",
+		],
+	])(
+		"tells once of a rate limit that never ran, with %s",
+		(_name, configure, numbers) => {
+			const root = remove(at(configure), "express-rate-limit");
+			// Accepting the loss says nothing more: there is none.
+			for (const without of [[], ["rate-limit"]]) {
+				const [found, ...others] = told(root, without);
+				expect(others).toEqual([]);
+				expect(found.level).toBe("changed");
+				expect(found.message).toContain(
+					"v4 goes without it here, because express-rate-limit is missing",
+				);
+				expect(found.fix).toContain(
+					`add rateLimit({ ${numbers} }) of @expressots/micro/node to createApp(..., { middleware })`,
+				);
+			}
+		},
+	);
+
+	it.each([
+		[
+			"session",
+			`${M}.session({ type: "cookie", secret: "x" });`,
+			"cookie-session",
+		],
+		[
+			"session",
+			`${M}.applyPreset("api", { session: { type: "store", secret: "x" } });`,
+			"express-session",
+		],
+		[
+			"lusca",
+			`${M}.security({ headers: "lusca", cors: false });`,
+			"helmet",
+		],
+	])("treats %s alike: %s", (name, configure, needed) => {
+		const levels = (root: string) =>
+			told(root)
+				.filter(({ message }) => message.includes(name))
+				.map(({ level }) => level);
+		expect(levels(at(configure))).toEqual(["blocked"]);
+		expect(levels(remove(at(configure), needed))).toEqual(["changed"]);
+	});
 });
