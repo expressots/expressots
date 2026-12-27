@@ -1,49 +1,51 @@
-import { provideSingleton } from "@expressots/core";
-import * as bcrypt from "bcryptjs";
+import { inject, provideSingleton, type Bootstrap } from "@expressots/core";
+import bcrypt from "bcryptjs";
+import type { Permission } from "../auth/access";
+import { ENV } from "../env";
 
-export interface StoredUser {
+export interface User {
     id: string;
     email: string;
     passwordHash: string;
-    roles: Array<string>;
-    permissions: Array<string>;
+    roles: string[];
+    permissions: Permission[];
 }
 
-@provideSingleton(UserRepository)
-export class UserRepository {
-    private readonly users = new Map<string, StoredUser>();
+/** Users, in memory: put a database here. */
+@provideSingleton()
+export class UserRepository implements Bootstrap {
+    private readonly env = inject(ENV);
+    private readonly users: User[] = [];
 
-    constructor() {
+    /** Runs before the first request. */
+    async bootstrap(): Promise<void> {
         // No fallback: without a password of their own there are no demo accounts.
-        const demoPassword = process.env.DEMO_PASSWORD;
-        if (!demoPassword) return;
-        const passwordHash = bcrypt.hashSync(demoPassword, 10);
-
-        const admin: StoredUser = {
-            id: "admin1",
-            email: "admin@expressots.dev",
-            passwordHash,
-            roles: ["admin"],
-            permissions: ["documents:read", "profile:read"],
-        };
-
-        const viewer: StoredUser = {
-            id: "u1",
-            email: "viewer@expressots.dev",
-            passwordHash,
-            roles: ["user"],
-            permissions: ["profile:read"],
-        };
-
-        this.users.set(admin.email, admin);
-        this.users.set(viewer.email, viewer);
+        const { DEMO_PASSWORD } = this.env;
+        if (!DEMO_PASSWORD) return;
+        const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
+        this.users.push(
+            {
+                id: "admin1",
+                email: "admin@expressots.dev",
+                passwordHash,
+                roles: ["admin"],
+                permissions: ["documents:read", "profile:read"],
+            },
+            {
+                id: "u1",
+                email: "viewer@expressots.dev",
+                passwordHash,
+                roles: ["user"],
+                permissions: ["profile:read"],
+            },
+        );
     }
 
-    findByEmail(email: string): StoredUser | undefined {
-        return this.users.get(email);
+    findByEmail(email: string): User | undefined {
+        return this.users.find((user) => user.email === email);
     }
 
-    findById(id: string): StoredUser | undefined {
-        return [...this.users.values()].find((user) => user.id === id);
+    findById(id: string | undefined): User | undefined {
+        return this.users.find((user) => user.id === id);
     }
 }
