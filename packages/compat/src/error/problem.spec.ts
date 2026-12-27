@@ -212,20 +212,58 @@ describe("problemFromError", () => {
       expect(of("{}")).toMatch(/could not be parsed/);
     });
 
-    it("keeps the message the application wrote for the client", () => {
+    const members = {
+      details: { key: "s3cret" },
+      errorCode: "S3CRET",
+      validationErrors: [{ property: "s3cret", constraints: {} }],
+    };
+
+    it.each<[string, object]>([
+      ["verify", { type: "entity.verify.failed", body: Buffer.from("{}") }],
+      ["the parsing", { type: "entity.parse.failed", body: "{}" }],
+      ["the decompression", { code: "Z_DATA_ERROR", errno: -3 }],
+      ["a limit", { type: "entity.too.large" }],
+    ])("has no other member of an error of %s", (_name, marks) => {
+      const problem = problemFromError(
+        refusal({ ...marks, ...members, code: "EXP9999", ...marks }),
+        { includeStack: true, exposeUnexpected: true },
+      );
+      expect(Object.keys(problem)).toEqual([
+        "type",
+        "title",
+        "status",
+        "detail",
+      ]);
+      expect(JSON.stringify(problem)).not.toMatch(/s3cret|EXP9999/i);
+    });
+
+    it("has a fixed text for a class named HttpError, also with a 5xx", () => {
       class HttpError extends Error {}
-      const made = Object.assign(new HttpError("Sign it"), {
-        status: 401,
-        expose: true,
-        type: "entity.verify.failed",
-        body: Buffer.from("{}"),
+      const made = (status: number) =>
+        problemFromError(
+          Object.assign(new HttpError("s3cret"), members, {
+            status,
+            expose: true,
+            type: "entity.verify.failed",
+            body: Buffer.from("{}"),
+          }),
+        );
+      expect(made(401).detail).toMatch(/did not pass/);
+      expect(made(503).detail).toBe("An unexpected error occurred.");
+      expect(JSON.stringify([made(401), made(503)])).not.toMatch(/s3cret/i);
+    });
+
+    it("keeps what an AppError says to the client", () => {
+      const app = Object.assign(
+        new AppError("Sign the body", 401, "webhooks", {
+          errorCode: "UNSIGNED",
+        }),
+        { expose: true, body: Buffer.from("{}") },
+      );
+      expect(problemFromError(app)).toMatchObject({
+        detail: "Sign the body",
+        errorCode: "UNSIGNED",
       });
-      expect(problemFromError(made).detail).toBe("Sign it");
-      const app = Object.assign(new AppError("Sign the body", 401), {
-        expose: true,
-        body: Buffer.from("{}"),
-      });
-      expect(problemFromError(app).detail).toBe("Sign the body");
       // An error of a handler has no body from the parser.
       expect(problemFromError(refusal({ type: "taken" }, "Taken")).detail).toBe(
         "Taken",

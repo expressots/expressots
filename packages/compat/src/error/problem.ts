@@ -153,35 +153,46 @@ export function statusOfError(error: unknown): number {
   return 500;
 }
 
-/** Whether the error's class, or one it extends, has the name. */
-function hasClassNamed(error: unknown, name: string): boolean {
+/** An `AppError`, also one of a second copy of core, told by its name. */
+function isAppError(error: unknown): error is AppError {
+  if (error instanceof AppError) return true;
   let like = error as object | null | undefined;
   while (like && typeof like === "object") {
-    if (like.constructor?.name === name) return true;
+    if (like.constructor?.name === "AppError") return true;
     like = Object.getPrototypeOf(like);
   }
   return false;
 }
 
-/** An `AppError`, also one of a second copy of core, told by its name. */
-function isAppError(error: unknown): error is AppError {
-  return error instanceof AppError || hasClassNamed(error, "AppError");
+/**
+ * Whether the body parser passed the error on from the application's `verify`
+ * or from the parsing. It marks each `expose: true`, whoever wrote the text,
+ * and adds the body, as bytes or as text, and a `type` when there is none.
+ */
+function isThrownInParser(like: ErrorLike): boolean {
+  return (
+    like.expose === true &&
+    like.type !== undefined &&
+    (typeof like.body === "string" || ArrayBuffer.isView(like.body))
+  );
 }
 
 /**
  * Whether the error was raised on purpose, with a message meant for the
  * client: it has an error status, and is an `AppError` or marked
  * `expose: true`, as `http-errors` and the body parser mark theirs. A class
- * that is only named `AppError` and has no status says nothing. A 4xx status alone does not say so: the
- * error of an HTTP client has the status another server answered with, and a
- * text about that server. It is the rule of `@expressots/micro`.
+ * that is only named `AppError` and has no status says nothing. A 4xx status
+ * alone does not say so: the error of an HTTP client has the status another
+ * server answered with, and a text about that server. It is the rule of
+ * `@expressots/micro`. The body parser marks whatever is thrown in it, so
+ * there only an `AppError` counts.
  * @internal
  */
 export function isMeantForClient(error: unknown): boolean {
   const like = (error ?? {}) as ErrorLike;
   return (
     (isErrorStatus(like.status) || isErrorStatus(like.statusCode)) &&
-    (like.expose === true || isAppError(error))
+    (isAppError(error) || (like.expose === true && !isThrownInParser(like)))
   );
 }
 
@@ -212,8 +223,11 @@ export function textOf(value: unknown): string {
 const REFUSED_BODY =
   "The request body did not pass the application's check. If it is signed, send exactly the bytes that were signed, with their signature.";
 
-/** What the client is told when the body does not have its format. */
-const BROKEN_BODY =
+/**
+ * What the client is told when the body does not have its format.
+ * @internal
+ */
+export const BROKEN_BODY =
   "The request body could not be parsed. Send a body that is valid for its Content-Type, such as a JSON object or array for application/json.";
 
 /** What the client is told when the body does not have its compression. */
@@ -263,24 +277,15 @@ const DECOMPRESSION_CODE = /^(Z_|ERR__ERROR_|ERR_BROTLI_|ZSTD_)/;
 
 /**
  * What the client is told when the body parser refused the body, `undefined`
- * for any other error. The parser marks what it passes on with `expose: true`,
- * also an error of the application's `verify` or of the decompression, whose
- * text was not written for the client. An `AppError` and an error made with
- * `http-errors` were, so one that `verify` throws keeps its message.
+ * for any other error. That includes whatever `verify` throws, but an
+ * `AppError`: a thrown text looks like an error made with `http-errors`.
  */
 function refusedByParser(error: unknown): string | undefined {
   const like = (error ?? {}) as ErrorLike;
-  // The parser adds the body to what was thrown while it checked (bytes) or
-  // parsed (text) it, and a `type` when the error has none.
-  const thrownInside =
-    like.expose === true &&
-    like.type !== undefined &&
-    (typeof like.body === "string" || ArrayBuffer.isView(like.body));
   const text = REFUSED_BY_PARSER.get(like.type);
   const ownType =
     text !== undefined && text !== BROKEN_BODY && text !== REFUSED_BODY;
-  if (thrownInside && !ownType) {
-    if (hasClassNamed(error, "HttpError")) return;
+  if (isThrownInParser(like) && !ownType) {
     return typeof like.body === "string" ? BROKEN_BODY : REFUSED_BODY;
   }
   if (text) return text;
@@ -308,8 +313,8 @@ export function isUndecodablePath(error: unknown): boolean {
 
 /**
  * What the client is told about a request that could not be read: a fixed text
- * for each reason, and never the error's own message, which can quote what was
- * sent. `undefined` for any other error. Who answers with it logs the error.
+ * for each reason, and nothing else of the error, whose message can quote what
+ * was sent. `undefined` for any other error. Who answers with it logs the error.
  * @internal
  */
 export function unreadableRequest(error: unknown): string | undefined {
@@ -361,8 +366,8 @@ export function isWithheld(
  *   `AppError`, or an error with `expose: true`. For any other error, also
  *   one that carries a 4xx status, it is a fixed sentence, unless
  *   {@link ProblemOptions.exposeUnexpected} is set. A body or a path that
- *   could not be read has a fixed sentence too, and no stack trace: the
- *   parser's message can quote what was sent, or an error of `verify`.
+ *   could not be read has a fixed sentence too, and nothing else of the
+ *   error: the parser's can quote what was sent, or be one of `verify`.
  * - `errorCode` is the error's own code when it has one, and `EXP2002`
  *   for an unexpected error.
  *
@@ -411,17 +416,19 @@ export function problemFromError(
   const instance = appError?.instance ?? options.instance;
   if (instance) problem.instance = instance;
 
-  const ownCode =
-    meantForClient && typeof like.errorCode === "string"
-      ? like.errorCode
-      : frameworkCodeOf(error);
-  if (ownCode) {
-    problem.errorCode = ownCode;
-  } else if (!meantForClient) {
-    problem.errorCode = "EXP2002";
+  if (unreadable === undefined) {
+    const ownCode =
+      meantForClient && typeof like.errorCode === "string"
+        ? like.errorCode
+        : frameworkCodeOf(error);
+    if (ownCode) {
+      problem.errorCode = ownCode;
+    } else if (!meantForClient) {
+      problem.errorCode = "EXP2002";
+    }
   }
 
-  if (meantForClient) {
+  if (meantForClient && unreadable === undefined) {
     if (like.details && typeof like.details === "object") {
       problem.details = like.details;
     }
