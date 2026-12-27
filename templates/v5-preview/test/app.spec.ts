@@ -5,7 +5,7 @@ import { env } from "../src/env";
 // jest.config.ts makes new tokens for each run.
 const { ADMIN_TOKEN: ADMIN, MEMBER_TOKEN: MEMBER } = env;
 
-describe("the v5 preview application", () => {
+describe("the application", () => {
     let test: TestAppResult;
     beforeAll(async () => {
         test = await createTestApp(app);

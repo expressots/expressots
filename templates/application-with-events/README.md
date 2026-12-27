@@ -16,7 +16,7 @@ What ships in the scaffold:
 
 Other optional v4 features such as typed configuration (`defineConfig` + `Env.*`) and interceptors are not pre-wired. Generate them with the CLI (`npx expressots g config`, `npx expressots g interceptor`) or see the docs linked below.
 
-> Looking for a leaner starter without the events example? Pick the **Application** template (`expressots new` and choose Application).
+> Looking for a leaner starter without the events example? Pick the **Application** template (`expressots new my-app -p npm --compat --template application`).
 
 ## Quick start
 

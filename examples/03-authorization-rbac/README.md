@@ -1,14 +1,10 @@
 # 03-authorization-rbac
 
-Role and permission based authorization with `@RequireRoles`, `@RequirePermissions`, and JWT authentication.
+What a caller may do: by role, by permission, and by who owns a document. The callers sign in as in [02-jwt-authentication](../02-jwt-authentication/).
 
-## Documentation
+## Run
 
-- [Guards & Authorization](https://doc.expresso-ts.com/docs/features/guards)
-- [Authorization setup](https://doc.expresso-ts.com/docs/features/authorization)
-- [Authentication guide](https://doc.expresso-ts.com/docs/guides/authentication)
-
-## Quick start
+Node.js 22.9.0 or newer.
 
 ```bash
 npm install
@@ -20,32 +16,64 @@ sed -i.bak \
 npm run dev
 ```
 
-`JWT_SECRET` signs the tokens: whoever knows it can sign in as anyone. The application refuses to start while it is missing or shorter than 32 bytes. Use a different value in each environment, and never commit it.
+`JWT_SECRET` signs the tokens: whoever knows it can sign in as anyone. The application refuses to start while it is missing or shorter than 32 characters. Use a different value in each environment, and never commit it.
 
 `DEMO_PASSWORD` is the password of the demo accounts, one of them an administrator. Leave it empty in production: they are then not created.
 
-### Try it
+## Try it
+
+| Account                 | Role    | Permissions                      | Owns   |
+| ----------------------- | ------- | -------------------------------- | ------ |
+| `admin@expressots.dev`  | `admin` | `documents:read`, `profile:read` |        |
+| `viewer@expressots.dev` | `user`  | `profile:read`                   | `doc1` |
 
 ```bash
-. ./.env   # DEMO_PASSWORD, for the call below
+set -a; . ./.env; set +a   # DEMO_PASSWORD, for the calls below
 
-# Login as admin (viewer@expressots.dev has the same password and no admin role)
-curl -s -X POST http://localhost:3000/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -d "{\"email\":\"admin@expressots.dev\",\"password\":\"$DEMO_PASSWORD\"}"
+# Prints the accessToken of an account
+login() {
+  curl -s -X POST http://localhost:3000/api/auth/login \
+    -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$1@expressots.dev\",\"password\":\"$DEMO_PASSWORD\"}" |
+    node -p 'JSON.parse(require("fs").readFileSync(0)).accessToken'
+}
+ADMIN=$(login admin)
+VIEWER=$(login viewer)
 
-# Admin dashboard (requires admin role)
-curl -s http://localhost:3000/api/admin/dashboard \
-  -H 'Authorization: Bearer <accessToken>'
+# By role: 200 for the admin, 403 for the viewer, 401 without a token
+curl -i http://localhost:3000/api/admin/dashboard -H "Authorization: Bearer $ADMIN"
+curl -i http://localhost:3000/api/admin/dashboard -H "Authorization: Bearer $VIEWER"
+curl -i http://localhost:3000/api/admin/dashboard
 
-# Documents (requires documents:read permission)
-curl -s http://localhost:3000/api/documents \
-  -H 'Authorization: Bearer <accessToken>'
+# By permission: 200 for the admin, 403 for the viewer
+curl -i http://localhost:3000/api/documents -H "Authorization: Bearer $ADMIN"
+curl -i http://localhost:3000/api/documents -H "Authorization: Bearer $VIEWER"
+
+# By owner: 200 for the viewer, 404 for the admin
+curl -i -X PATCH http://localhost:3000/api/documents/doc1 \
+  -H "Authorization: Bearer $VIEWER" -H 'Content-Type: application/json' \
+  -d '{"title":"Read me first"}'
+curl -i -X PATCH http://localhost:3000/api/documents/doc1 \
+  -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' \
+  -d '{"title":"Mine now"}'
 ```
 
-A login answers 200 with an `accessToken` that lasts 15 minutes. A wrong password answers 401, and so does an address without an account: the same answer, after the same work, so that a login does not tell who has an account. A body without an `email` or a `password` answers 400, before the application looks for a user.
+## How it decides
 
-The token says what it is for in its audience (`aud`), and `JwtAuthProvider` accepts only `access`. When you sign a token for something else, such as a password reset, give it another audience: it then answers 401 here.
+- **Closed by default.** `createApp()` asks for a caller on every route that is not marked `public: true`.
+- **Roles and permissions are guards** on a controller or a route. A refusal answers 403 and does not say what was missing.
+- **Ownership is checked in the service**, which has the document, after the body has been validated. Somebody else's document answers 404, as a missing one does, so that nobody can find out which ones exist.
+- **Roles are read from the account at each request**, not from the token: a role that is taken away is gone at once.
+
+## Files
+
+| File                            | What it does                                              |
+| ------------------------------- | --------------------------------------------------------- |
+| `src/auth/access.ts`            | The roles, the permissions and the guard for a permission |
+| `src/admin/admin.controller.ts` | A controller for one role                                 |
+| `src/documents/`                | A route for a permission, and one for the owner           |
+| `src/users/user.repository.ts`  | The two accounts, in memory                               |
+| `src/auth/`, `src/env.ts`       | The sign-in, as in 02                                     |
 
 ## Tests
 
@@ -53,6 +81,9 @@ The token says what it is for in its audience (`aud`), and `JwtAuthProvider` acc
 npm test
 ```
 
-The tests make a random `JWT_SECRET` and `DEMO_PASSWORD` for each run.
+They make a random `JWT_SECRET` and `DEMO_PASSWORD` for each run. `npm run check` checks the wiring without a server, with the values in `.env`.
 
-Covers 401 (unauthenticated), 403 (wrong role or permission), and 200 (authorized) responses.
+## Next
+
+- Documentation: [guards](https://doc.expresso-ts.com/docs/v5-preview/guards), [testing](https://doc.expresso-ts.com/docs/v5-preview/testing)
+- [16-oauth-sign-in](../16-oauth-sign-in/): sign in with Google or GitHub

@@ -3,7 +3,7 @@ import {
     provideSingleton,
     type Authenticator,
     type Identity,
-} from "@expressots/core/next";
+} from "@expressots/core";
 import { ENV } from "../env";
 
 export interface Account {

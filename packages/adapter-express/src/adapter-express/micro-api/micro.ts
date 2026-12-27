@@ -13,6 +13,7 @@ import {
   isCheckRun,
   isProductionEnvironment,
   isWithheld,
+  logRefusedRequest,
 } from "@expressots/core";
 import { IConsoleMessage } from "@expressots/shared";
 import express from "express";
@@ -375,6 +376,7 @@ export function micro<TRequest extends express.Request = MicroRequest>(
    * `expose: true`) keeps its status and message. Any other keeps a 4xx
    * status it carries, or is a 500, and has its message sent outside
    * production only. A 500, and an error whose message is not sent, is logged.
+   * A body or a path that cannot be read is logged as a warning of one line.
    */
   const answerWithProblem: express.ErrorRequestHandler = (err, req, res, next) => {
     if (res.headersSent) {
@@ -388,6 +390,8 @@ export function micro<TRequest extends express.Request = MicroRequest>(
     sendProblem(res, problem);
     if (problem.status >= 500 || isWithheld(err)) {
       logger.error(`Unhandled error in ${req.method} ${path ?? ""}`, "micro", err);
+    } else {
+      logRefusedRequest(err, req, "micro");
     }
   };
 
