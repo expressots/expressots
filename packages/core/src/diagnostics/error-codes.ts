@@ -97,6 +97,12 @@ export const frameworkErrorCodes = {
     summary:
       "createTestApp() found no container in the application, so it could not register the mocks and overrides it was given.",
   },
+  EXP1015: {
+    title: "Test request that was never sent",
+    summary:
+      "A test gave a request of createTestApp() expectations and did not call execute(), so nothing was sent or checked: cleanup() throws after it has cleaned up.",
+    preview: true,
+  },
   EXP2001: {
     title: "Request body was not parsed",
     summary:

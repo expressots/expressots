@@ -45,7 +45,8 @@ export const app = createApp([UserModule], { guards: [requireAuth()] });
 - Every framework error ends with `Fix:` and `Code: EXPnnnn`.
 - Test: `const test = await createTestApp(app, { mockProviders: [{ provide: Mailer, useValue }] })`
   from `@expressots/core/testing`, `await test.request.get("/users/1").expectStatus(200).execute()`,
-  and `test.cleanup()` in `afterAll`. No port is opened.
+  and `test.cleanup()` in `afterAll`. No port is opened. Nothing is sent without `.execute()`:
+  `cleanup()` then fails with EXP1015 and names the request.
 - `@expressots/core/next` is the same module as `@expressots/core`.
 
 ## A v4 project
