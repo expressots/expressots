@@ -42,8 +42,8 @@ export function warnOfMissingPackages(
     () => ({
       summary: `${listNames(missing)} ${missing.length === 1 ? "is" : "are"} not installed, so ${listNames(missing.map((name) => PROTECTIONS[name].now))}.`,
       details: {
-        why: `this.Middleware.security(), or a preset, asks for ${missing.length === 1 ? "it" : "them"}, and looks in the folder the application was started in, ${process.cwd()}.`,
-        fix: `run npm install ${missing.join(" ")} in the application's folder and start it from there, or write ${missing.map((name) => `${PROTECTIONS[name].setting}: false`).join(", ")} in security if this is meant.`,
+        why: `this.Middleware.security(), or a preset, asks for ${missing.length === 1 ? "it" : "them"}, and looks from the folder the application was started in, ${process.cwd()}, and from its entry file.`,
+        fix: `run npm install ${missing.join(" ")} in the application's folder, or write ${missing.map((name) => `${PROTECTIONS[name].setting}: false`).join(", ")} in security if this is meant.`,
       },
     }),
     missing.join(),

@@ -39,7 +39,7 @@ class App extends AppExpress {
   private readonly modules = this.configContainer([CreateModule([HelloController])]);
   globalConfiguration() {}
   async configureServices() {}
-  async postServerInitialization() { server = await this.getHttpServer(); }
+  async postServerInitialization(): Promise<void> { server = await this.getHttpServer(); }
   ${parts.app ?? ""}
 }
 
@@ -57,21 +57,23 @@ const save = (results: object) => fs.writeFileSync("results.json", JSON.stringif
 }
 
 describe("a start that fails", () => {
-  // The provider waits for an answer of its own server, over a connection that
-  // is kept alive: closing the server alone would wait for that connection.
-  const provider = `
-  async bootstrap() {
+  // It waits for an answer of its own server, over a connection that is kept
+  // alive: closing the server alone would wait for that connection.
+  const provider = `shutdown() { events.push("shutdown"); }`;
+  const app = `
+  async postServerInitialization() {
+    server = await this.getHttpServer();
     const agent = new http.Agent({ keepAlive: true });
     const { port } = server!.address() as { port: number };
     await new Promise<void>((resolve) =>
       http.get({ port, path: "/hello", agent }, (res) => res.resume().on("end", resolve)));
     throw boom;
-  }
-  shutdown() { events.push("shutdown"); }`;
+  }`;
 
   it("shuts down, passes on the error, and lets the process end", () => {
     const { status, results } = run({
       provider,
+      app,
       test: `
   process.env.KEPT = "before";
   const error = await createTestApp(App, { env: { KEPT: "changed" } }).catch((error) => error);
@@ -92,7 +94,7 @@ describe("a start that fails", () => {
       test: `
   const before = listeners();
   const error = await createTestApp(App, { shutdown: true, env: { KEPT: "set" } }).catch((error) => error);
-  save({ same: error === boom, listening: server!.listening, events, left: listeners() - before });`,
+  save({ same: error === boom, listening: server?.listening ?? false, events, left: listeners() - before });`,
     });
 
     expect(results).toEqual({
@@ -110,7 +112,7 @@ describe("a start that fails", () => {
       app: `serverShutdown() { throw new Error("nothing to close"); }`,
       test: `
   const error = await createTestApp(App, { shutdown: true }).catch((error) => error);
-  save({ same: error === boom, listening: server!.listening });`,
+  save({ same: error === boom, listening: server?.listening ?? false });`,
     });
 
     expect(results).toEqual({ same: true, listening: false });

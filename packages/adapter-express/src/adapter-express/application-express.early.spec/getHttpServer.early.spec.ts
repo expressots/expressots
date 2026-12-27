@@ -4,17 +4,6 @@ import express from "express";
 import { AppExpress } from "../application-express";
 import { Logger } from "@expressots/core";
 
-// Mocking necessary functions and classes
-jest.mock("../render/engine", () => {
-  const actual = jest.requireActual("../render/engine");
-  return {
-    ...actual,
-    setEngineEjs: jest.fn(),
-    setEngineHandlebars: jest.fn(),
-    setEnginePug: jest.fn(),
-  };
-});
-
 class MockHTTPServer {
   close = jest.fn();
 }

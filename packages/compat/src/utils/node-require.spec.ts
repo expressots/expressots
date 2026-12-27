@@ -11,7 +11,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as ts from "typescript";
-import { appRequire, nodeRequire } from "./node-require";
+import {
+  appRequire,
+  entryRequire,
+  isInstalled,
+  nodeRequire,
+  requireInstalled,
+} from "./node-require";
 
 describe("nodeRequire in the CJS build", () => {
   it("loads a Node built-in", () => {
@@ -36,6 +42,40 @@ describe("nodeRequire in the CJS build", () => {
     const resolved = appRequire().resolve("class-validator");
 
     expect(resolved).toContain("class-validator");
+  });
+});
+
+describe("a package beside the entry file, with another working directory", () => {
+  const entry = process.argv[1];
+  let dir: string;
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "node-require-entry-"));
+    const packageDir = path.join(dir, "app", "node_modules", "beside-entry");
+    fs.mkdirSync(packageDir, { recursive: true });
+    fs.writeFileSync(path.join(packageDir, "index.js"), "module.exports = 7;");
+    fs.writeFileSync(path.join(dir, "app", "main.js"), "");
+    fs.symlinkSync(path.join(dir, "app", "main.js"), path.join(dir, "link.js"));
+  });
+
+  afterEach(() => {
+    process.argv[1] = entry;
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it.each(["app/main.js", "link.js"])("is found from %s", (file) => {
+    expect(isInstalled("beside-entry")).toBe(false);
+    process.argv[1] = path.join(dir, file);
+    expect(isInstalled("beside-entry")).toBe(true);
+    expect(requireInstalled("beside-entry")).toBe(7);
+  });
+
+  it("is not there without an entry file, or with one that is gone", () => {
+    process.argv.length = 1;
+    expect(entryRequire()).toBeUndefined();
+    process.argv[1] = path.join(dir, "gone.js");
+    expect(isInstalled("beside-entry")).toBe(false);
+    expect(() => requireInstalled("beside-entry")).toThrow("beside-entry");
   });
 });
 

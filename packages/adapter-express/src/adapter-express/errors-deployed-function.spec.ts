@@ -238,18 +238,19 @@ describe("outside a deployed function, without NODE_ENV", () => {
 });
 
 describe("createMicroAPI(), listen(), with NODE_ENV or outside a deployed function", () => {
-  it("leaves the answer to Express with NODE_ENV=production, as it was", async () => {
+  it("answers a problem document with NODE_ENV=production, without the message", async () => {
     process.env.NODE_ENV = "production";
     const server = await serveMicroAPI();
 
     const answer = await send(server, "/unexpected");
     expect(answer.status).toBe(500);
-    expect(answer.type).toBe("text/html");
-    expect(answer.text).toContain("<pre>Internal Server Error</pre>");
+    expect(answer.type).toBe(PROBLEM);
+    expect(answer.text).not.toContain(MESSAGE);
+    expect(answer.json()).not.toHaveProperty("stack");
 
     const refused = await send(server, "/planned");
     expect(refused.status).toBe(409);
-    expect(refused.text).toContain("<pre>Conflict</pre>");
+    expect(refused.type).toBe(PROBLEM);
   });
 
   it.each([undefined, "development"])(

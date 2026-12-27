@@ -6,8 +6,11 @@
  * itself carries a mark. One that the application made has the source text of
  * what the installed package makes. The middleware in question is never called.
  */
-import { createRequire } from "node:module";
-import { appRequire, nodeRequire } from "../utils/node-require.js";
+import {
+  appRequire,
+  entryRequire,
+  nodeRequire,
+} from "../utils/node-require.js";
 
 /** A package whose middleware sets headers that any answer may need. */
 export type HeaderPackage = "helmet" | "cors";
@@ -32,7 +35,7 @@ const textOf = (fn: unknown): string =>
 /** From the working directory, from the script that was started, from here. */
 const LOADERS: ReadonlyArray<(name: string) => unknown> = [
   (name): unknown => appRequire()(name),
-  (name): unknown => createRequire(process.argv[1])(name),
+  (name): unknown => entryRequire()?.(name),
   (name): unknown => nodeRequire(name),
 ];
 

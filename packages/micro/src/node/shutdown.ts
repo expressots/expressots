@@ -94,6 +94,21 @@ function onSignal(signal: NodeJS.Signals): void {
   });
 }
 
+/**
+ * Node also closes a connection whose answer has ended and is still on its way
+ * to a slow client, and `server.close()` does it too. While there is one, no
+ * connection is closed for being idle.
+ */
+function keepUnsent(server: Server, sockets: ReadonlySet<Socket>): void {
+  const closeIdle = server.closeIdleConnections;
+  server.closeIdleConnections = (): void => {
+    for (const socket of sockets) {
+      if (socket.writableLength > 0 && !socket.destroyed && !isLingering(socket)) return;
+    }
+    closeIdle.call(server);
+  };
+}
+
 /** Resolves to `undefined` when `promise` takes longer than `ms`. */
 export function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: NodeJS.Timeout;
@@ -190,6 +205,7 @@ export function finishOnSignal(
     const done = new Promise<void>((resolve) => server.once("close", () => resolve()))
       .then(settled)
       .then(() => true);
+    keepUnsent(server, sockets);
     server.close();
     // Node keeps a connection open for the client's next request.
     server.prependListener("request", (_, res: ServerResponse) => {

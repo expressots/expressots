@@ -233,9 +233,10 @@ export class BannerGenerator {
     const memoryUsage = process.memoryUsage().heapUsed;
     const memoryFormatted = formatMemory(memoryUsage);
 
-    // A run that asked for JSON gets the banner's facts as one log line,
-    // whatever the style: drawn text would break line-by-line parsing.
-    if (logFormatFromEnv() === "json") {
+    // Where the log is JSON, as in production, the banner's facts are one log
+    // line, whatever the style: drawn text would break line-by-line parsing.
+    const isProduction = environment.toLowerCase() === "production";
+    if ((logFormatFromEnv() ?? (isProduction ? "json" : "text")) === "json") {
       this.displayStructuredBanner(
         port,
         environment,

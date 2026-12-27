@@ -96,11 +96,8 @@ export interface ExecutionContext {
  * - `handle()` gives `undefined`, or what the next interceptor returned.
  * - It does not reject when the handler or a guard throws. Use an exception
  *   filter for those errors.
- * - On a route without a guard, the answer is out when it is done: set headers
+ * - The answer is out when it is done, with a guard or without: set headers
  *   before the call.
- * - On a route with a guard, it is done before the guard has decided and before
- *   the handler has run. For the time or the status of any route, listen to the
- *   response's `finish` event.
  *
  * @example
  * ```typescript

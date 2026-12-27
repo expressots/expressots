@@ -18,7 +18,8 @@ import {
   InterceptorExecutor,
   InterceptorRegistry,
   warnOfInterceptors,
-  warnOfSkippedInterceptors,
+  refuseInterceptors,
+  refuseSkippedInterceptors,
   INTERCEPTOR_METADATA_KEY,
   FrameworkError,
   Logger,
@@ -604,8 +605,11 @@ export class InversifyExpressServer {
     this.refuseUnguardedRoutes(guardedRoutes);
     // What runs the interceptors is one object: no route has it, or all.
     const [firstRoute] = interceptedRoutes.keys();
-    if (skippedBy.length > 0) warnOfSkippedInterceptors(skippedBy[0], firstRoute);
-    else if (firstRoute && this.isInterceptorSystemReady()) {
+    if (firstRoute) {
+      if (!this.isInterceptorSystemReady())
+        skippedBy.push(new Error("InterceptorExecutor or InterceptorMiddleware is not bound."));
+      if (skippedBy.length > 0) refuseSkippedInterceptors(skippedBy[0], firstRoute);
+      refuseInterceptors(interceptedRoutes);
       const check = (isStarting: boolean): void => {
         try {
           warnOfInterceptors(this._container, interceptedRoutes, isStarting);
@@ -710,8 +714,7 @@ export class InversifyExpressServer {
         this._container.bind(InterceptorMiddleware).toSelf().inSingletonScope();
       }
     } catch {
-      // Interceptor system initialization failed (non-critical)
-      // Routes will work without interceptors
+      // A route that names interceptors refuses the start then (EXP4017)
     }
   }
 
@@ -782,7 +785,7 @@ export class InversifyExpressServer {
 
       return interceptorMiddleware as express.RequestHandler;
     } catch (error) {
-      // Fall back to original handler if interceptor wrapping fails
+      // The start is refused once every route is known
       skippedBy.push(error);
       return handler;
     }
@@ -1260,18 +1263,16 @@ export class InversifyExpressServer {
 
         // Execute guard middleware if guards exist
         if (guardMiddleware) {
-          // Express 5 typings expect the handler to return `void`. We cannot
-          // `return` the call because the express handler signature is
-          // `(req, res, next) => void | Promise<void>` in v5; chaining the
-          // expression off `return` makes TS infer `unknown`. Invoke it
-          // for-effect and return.
-          guardMiddleware(req, res, async (err?: unknown) => {
+          // Both are waited for, so that next.handle() of an interceptor ends
+          // when the route has: the guards, then the handler they let through.
+          let handled: Promise<void> | undefined;
+          await guardMiddleware(req, res, (err?: unknown) => {
             if (err) {
               next(err);
               return;
             }
             // Guards passed, continue to route handler
-            await this.executeRouteHandler(
+            handled = this.executeRouteHandler(
               req,
               res,
               next,
@@ -1282,6 +1283,7 @@ export class InversifyExpressServer {
               facts,
             );
           });
+          await handled;
           return;
         }
 

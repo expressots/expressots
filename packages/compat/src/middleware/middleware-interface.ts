@@ -394,9 +394,9 @@ export interface IMiddleware {
    * 🌟 Apply a preset configuration (v4 enhanced).
    *
    * @param preset - Preset name (built-in or custom)
-   * @param overrides - Optional overrides for the preset. `parse` and `logger`
-   *   are merged into the preset's; any other category replaces it, so a
-   *   `security` object repeats what it keeps (EXP4010 warns when it does not)
+   * @param overrides - Optional overrides for the preset. `parse`, `logger`
+   *   and `security` are merged into the preset's, setting by setting; any other
+   *   category replaces it
    *
    * @example Built-in preset
    * ```typescript

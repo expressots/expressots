@@ -209,7 +209,7 @@ export const frameworkErrorCodes = {
   EXP4010: {
     title: "Preset overrides drop security settings",
     summary:
-      "The security in the overrides of applyPreset() replaces the preset's and leaves out settings the preset has, such as its rate limit, so they do not apply.",
+      "Only in version 4: the security in the overrides of applyPreset() replaces the preset's and leaves out settings the preset has, such as its rate limit. Since 5.0 the two are merged.",
   },
   EXP4011: {
     title: "Package of a security middleware is not installed",
@@ -245,7 +245,7 @@ export const frameworkErrorCodes = {
   EXP4017: {
     title: "Interceptor does not run as written",
     summary:
-      "A setting of an interceptor has no effect: defaultTimeout of setupInterceptorsForExpress(), the priority in @Interceptor(), or what the constructor of a class outside the container asks for. Or none runs: creating what runs them failed.",
+      "A route names an interceptor that cannot run, or creating what runs them failed, and the start is refused. As a warning: the constructor of a class outside the container gets undefined for what it asks for.",
   },
   EXP4018: {
     title: "Two versions of v4 in one application",

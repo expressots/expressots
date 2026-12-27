@@ -254,9 +254,7 @@ describe("micro() with no error handler", () => {
     expect(Array.isArray(answer.body.stack)).toBe(true);
   });
 
-  it("leaves the answer to Express in production, as before", async () => {
-    // Express decides what its own error page shows when the application
-    // is created, so this one is created as a production process has it.
+  it("answers a problem document in production, without the message", async () => {
     const production = await serve((app) => {
       failingRoutes(app);
       app.getApp().set("env", "production");
@@ -265,8 +263,9 @@ describe("micro() with no error handler", () => {
     const answer = await production("GET", "/unexpected");
 
     expect(answer.status).toBe(500);
-    expect(answer.contentType).toBe("text/html");
-    expect(answer.text).toContain("Internal Server Error");
+    expect(answer.contentType).toBe("application/problem+json");
+    expect(answer.body).toMatchObject({ status: 500, title: "Internal Server Error" });
+    expect(answer.body).not.toHaveProperty("stack");
     expect(answer.text).not.toContain("hunter2");
   });
 
