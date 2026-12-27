@@ -1,5 +1,5 @@
 // The client against a real service: what is retried, what counts for the
-// circuit breaker, and what the caller gets.
+// circuit breaker, what the caller gets, and which address gets which headers.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -42,8 +42,13 @@ describe("ServiceClient", () => {
         res.write('{"id":', () => res.destroy());
         return;
       }
+      const to = new URL(req.url!, service.baseUrl).searchParams.get("to");
+      // As UTF-8 bytes: `end()` with a text would encode the header once more.
+      if (to) res.setHeader("location", Buffer.from(to).toString("latin1"));
+      if (req.url === "/status/302/loop") res.setHeader("location", req.url);
       res.statusCode = Number(/^\/status\/(\d+)/.exec(req.url!)?.[1] ?? 200);
-      res.end(req.url === "/text" ? "not JSON" : res.statusCode === 204 ? "" : '{"id":1}');
+      const text = req.url === "/text" ? "not JSON" : res.statusCode === 204 ? "" : '{"id":1}';
+      res.end(Buffer.from(text));
     });
   });
   beforeEach(() => {
@@ -135,6 +140,112 @@ describe("ServiceClient", () => {
       expect(users.getStats().circuitBreaker?.state).toBe("HALF_OPEN");
       await users.get("/users");
       expect(users.getStats().circuitBreaker?.state).toBe("CLOSED");
+    });
+  });
+
+  describe("the address", () => {
+    let other: typeof service;
+
+    beforeAll(async () => {
+      other = await startService((req, res) => {
+        const to = new URL(req.url!, other.baseUrl).searchParams.get("to");
+        if (to) res.writeHead(307, { location: to });
+        res.end('{"id":2}');
+      });
+    });
+    beforeEach(() => {
+      other.received.length = 0;
+    });
+    afterAll(() => close(other.server));
+
+    const withKey = () => client({ headers: { "x-api-key": "key", authorization: "Bearer key" } });
+    const call = { headers: { "x-tenant": "a" } };
+
+    it.each([
+      ["a whole URL", (host: string) => `http://${host}/users`],
+      ["two slashes", (host: string) => `//${host}/users`],
+      ["a slash and a backslash", (host: string) => `/\\${host}/users`],
+    ])("%s: a path to another origin is refused with its fix", async (_name, path) => {
+      const users = withKey();
+
+      const refused = users.get(path(new URL(other.baseUrl).host));
+      await expect(refused).rejects.toThrow("encodeURIComponent()");
+      await expect(refused).rejects.toThrow(
+        `The path leads to ${other.baseUrl}, and the ServiceClient "users" calls only ${service.baseUrl}.`,
+      );
+      expect([...service.received, ...other.received]).toEqual([]);
+      expect(users.getStats()).toMatchObject({
+        failedRequests: 1,
+        circuitBreaker: { state: "CLOSED", failures: 0 },
+      });
+    });
+
+    it("an encoded value, a query and a whole URL of the service are called", async () => {
+      const users = withKey();
+
+      await users.get(`/${encodeURIComponent(`/${new URL(other.baseUrl).host}`)}`);
+      await users.get("/users", { params: { from: other.baseUrl } });
+      await users.get(`${service.baseUrl}/users`);
+      expect(service.received).toHaveLength(3);
+      expect(other.received).toEqual([]);
+    });
+
+    it.each([
+      [301, "GET", ""],
+      [302, "GET", ""],
+      [303, "GET", ""],
+      [307, "POST", '{"a":1}'],
+      [308, "POST", '{"a":1}'],
+    ])(
+      "%i within the origin is followed with all headers, a POST as %s",
+      async (status, method, body) => {
+        await expect(
+          withKey().post(`/status/${status}?to=/users/é`, { a: 1 }, call),
+        ).resolves.toEqual({ id: 1 });
+        expect(service.received).toHaveLength(2);
+        expect(service.received[1]).toMatchObject({
+          method,
+          body,
+          url: "/users/%C3%A9",
+          headers: { "x-api-key": "key", authorization: "Bearer key", "x-tenant": "a" },
+        });
+        expect(service.received[1].headers["content-type"]).toBe(
+          body ? "application/json" : undefined,
+        );
+      },
+    );
+
+    it("a redirect to another origin is followed without the headers of the client", async () => {
+      const users = withKey();
+
+      const path = `/status/302?to=${other.baseUrl}/users`;
+      await expect(users.get(path, call)).resolves.toEqual({ id: 2 });
+      expect(other.received).toHaveLength(1);
+      expect(other.received[0].headers).toMatchObject({ accept: "application/json" });
+      for (const name of ["x-api-key", "authorization", "x-tenant"]) {
+        expect(service.received[0].headers).toHaveProperty(name);
+        expect(other.received[0].headers).not.toHaveProperty(name);
+      }
+    });
+
+    it("the headers stay off when the other origin sends the client back", async () => {
+      const back = encodeURIComponent(`${other.baseUrl}/?to=${service.baseUrl}/users`);
+
+      await withKey().get(`/status/307?to=${back}`, call);
+      expect(service.received).toHaveLength(2);
+      expect(service.received[1].headers).not.toHaveProperty("x-api-key");
+    });
+
+    it.each([
+      ["without a Location", "/status/302", 1],
+      ["to no http address", "/status/302?to=ftp://127.0.0.1/", 1],
+      ["without an end", "/status/302/loop", 21],
+    ])("a redirect %s is the answer the caller gets", async (_name, path, requests) => {
+      const users = client();
+
+      await expect(users.get(path)).rejects.toThrow("HTTP 302: Found.");
+      expect(service.received).toHaveLength(requests);
+      expect(users.getStats().circuitBreaker).toMatchObject({ state: "CLOSED", failures: 0 });
     });
   });
 });

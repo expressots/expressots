@@ -35,8 +35,39 @@ export interface ServiceCallOptions {
   timeout?: number;
 }
 
+const DEFAULT_HEADERS = { "Content-Type": "application/json", Accept: "application/json" };
+
 /** What the service answered: the value for the caller, or the error it gets. */
 type Answer<T> = { value: T } | { error: unknown };
+
+/** As many redirects as `fetch` follows. */
+const MAX_REDIRECTS = 20;
+
+/** Where the answer sends the client, or `undefined` when it is no redirect to follow. */
+function redirectTarget(response: Response, from: string): URL | undefined {
+  if (![301, 302, 303, 307, 308].includes(response.status)) return undefined;
+  const location = response.headers.get("location");
+  if (location === null) return undefined;
+  try {
+    // A header is read as Latin-1; a URL in it is UTF-8.
+    const to = new URL(Buffer.from(location, "latin1").toString("utf8"), from);
+    return /^https?:$/.test(to.protocol) && !to.username && !to.password ? to : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The request that follows a redirect, with the method and body `fetch` would use. */
+function redirectedInit(init: RequestInit, status: number, sameOrigin: boolean): RequestInit {
+  const headers = sameOrigin ? new Headers(init.headers) : new Headers(DEFAULT_HEADERS);
+  const toGet =
+    status === 303
+      ? init.method !== "GET" && init.method !== "HEAD"
+      : status < 303 && init.method === "POST";
+  if (!toGet) return { ...init, headers };
+  headers.delete("content-type");
+  return { ...init, headers, method: "GET", body: undefined };
+}
 
 /**
  * ServiceClient - HTTP client for service-to-service communication.
@@ -52,6 +83,11 @@ type Answer<T> = { value: T } | { error: unknown };
  * circuit breaker. Any other answer that is no result, such as a 4xx, and a
  * request that cannot be sent are thrown at once and do not count.
  *
+ * A path stays on the origin of `baseUrl`; one that leads to another origin is
+ * refused. Put a value into a path with `encodeURIComponent()`. A redirect is
+ * followed; one to another origin without the headers of the configuration and
+ * of the call.
+ *
  * @example
  * ```typescript
  * const userService = new ServiceClient({
@@ -63,7 +99,7 @@ type Answer<T> = { value: T } | { error: unknown };
  * });
  *
  * // GET request
- * const user = await userService.call<User>("/users/123");
+ * const user = await userService.call<User>(`/users/${encodeURIComponent(id)}`);
  *
  * // POST request
  * const newUser = await userService.call<User>("/users", {
@@ -231,7 +267,15 @@ export class ServiceClient {
     options: ServiceCallOptions,
   ): { url: string; init: RequestInit } {
     // Build URL
+    const { origin } = new URL(this.config.baseUrl);
     const url = new URL(path, this.config.baseUrl);
+    if (url.origin !== origin) {
+      throw new Error(
+        `The path leads to ${url.origin}, and the ServiceClient "${this.config.name}" calls only ${origin}. ` +
+          "Put each value into the path with encodeURIComponent(): `/users/${encodeURIComponent(id)}`. " +
+          "For another service, create a ServiceClient with its baseUrl.",
+      );
+    }
 
     // Add query parameters
     if (options.params) {
@@ -242,8 +286,7 @@ export class ServiceClient {
 
     // Build headers
     const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Accept: "application/json",
+      ...DEFAULT_HEADERS,
       ...this.config.headers,
       ...options.headers,
     };
@@ -272,7 +315,7 @@ export class ServiceClient {
     const timeoutId = setTimeout(() => controller.abort(), options.timeout ?? this.config.timeout);
 
     try {
-      const response = await fetch(url, { ...init, signal: controller.signal });
+      const response = await this.fetchFollowing(url, init, controller.signal);
 
       clearTimeout(timeoutId);
 
@@ -295,6 +338,26 @@ export class ServiceClient {
       }
 
       throw error;
+    }
+  }
+
+  /**
+   * Send the request and follow redirects. The headers of the configuration and
+   * of the call go only to the origin of `baseUrl`.
+   */
+  private async fetchFollowing(
+    url: string,
+    init: RequestInit,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    for (let redirects = 0; ; redirects++) {
+      const response = await fetch(url, { ...init, redirect: "manual", signal });
+      const target = redirectTarget(response, url);
+      if (!target || redirects === MAX_REDIRECTS) return response;
+
+      await response.body?.cancel();
+      init = redirectedInit(init, response.status, target.origin === new URL(url).origin);
+      url = target.href;
     }
   }
 
