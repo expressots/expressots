@@ -1,0 +1,32 @@
+{
+  "version": "5.0.0",
+  "about": "What ExpressoTS 5.0.0 has to prove. scripts/release/conditions.mjs reads this file and refuses the release while a result is missing, misses its goal or is out of date. .changeset/README.md says how to write an entry. A result of null is missing. Everyone can read this file: for security it says only passed, or nothing yet.",
+  "conditions": {
+    "speed": {
+      "goal": "The plain and the guarded route are ahead of Hono, Express and NestJS on Node 22, 24 and 26, and not slower than commit dfd805ef5 within the noise of the measurement. Fastify may lead as far as accepted below.",
+      "result": null,
+      "accepted": [
+        {
+          "goal": "fastify",
+          "upToPercent": 7,
+          "date": "2026-12-27",
+          "reason": "The maintainer accepted for 5.0 that Fastify leads by about 7%."
+        }
+      ]
+    },
+    "tokens": {
+      "goal": "v5 needs at most 25% more tokens than Express over the build tasks of expressots/benchmark. The numbers of Hono and NestJS stand beside it.",
+      "result": null,
+      "accepted": []
+    },
+    "security": {
+      "goal": "A review of the final v5 has no serious finding open.",
+      "result": null
+    },
+    "ai": {
+      "goal": "A review of the final v5 finds that every failure names its fix, and that every statement in llms.txt, AGENTS.md, check, inspect and describe() is true.",
+      "alsoCounts": "packages/core/src/next/failures.spec.ts (#1243) checks that every v5 failure names its code, why and fix. It runs with the normal tests, so also in every release.",
+      "result": null
+    }
+  }
+}
