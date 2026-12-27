@@ -38,7 +38,8 @@ export * from "./interceptor-registry.js";
 export * from "./interceptor-executor.js";
 export {
   warnOfInterceptors,
-  warnOfSkippedInterceptors,
+  refuseInterceptors,
+  refuseSkippedInterceptors,
 } from "./interceptor-warnings.js";
 
 // Conditional interceptors

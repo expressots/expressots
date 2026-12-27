@@ -29,18 +29,6 @@ describe("PerformanceInterceptorService", () => {
       expect(service.getSlowThreshold()).toBe(500);
     });
 
-    it("should update logSlowCalls option", () => {
-      const options: PerformanceInterceptorOptions = { logSlowCalls: false };
-      service.configure(options);
-      // Internal state changed - verified by not throwing
-    });
-
-    it("should update logAllCalls option", () => {
-      const options: PerformanceInterceptorOptions = { logAllCalls: true };
-      service.configure(options);
-      // Internal state changed - verified by not throwing
-    });
-
     it("should handle partial options", () => {
       service.configure({ slowThreshold: 2000 });
       expect(service.getSlowThreshold()).toBe(2000);

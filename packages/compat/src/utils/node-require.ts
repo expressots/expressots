@@ -23,6 +23,7 @@
  * Used for: optional peer-dependency lookups and a handful of sync loads
  * inside the framework. For everything else, prefer a static `import`.
  */
+import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 
@@ -94,15 +95,26 @@ function isModuleNotFound(error: unknown): boolean {
 }
 
 /**
- * Whether the application has a package, seen from its working directory.
- * Also true for a package that is there and cannot be loaded, such as one
- * that exports nothing to `require`: loading it says what is wrong.
- *
- * @internal
+ * A `require` that resolves from the file the process was started with, so
+ * that a package is found from any working directory. None for `node -e`.
  */
-export function isInstalled(packageName: string): boolean {
+export function entryRequire(): NodeRequire | undefined {
+  const entry = process.argv[1];
+  if (!entry) return undefined;
+  let file = path.resolve(entry);
   try {
-    appRequire().resolve(packageName);
+    // As Node does for the entry file: a link leads to the real one.
+    file = fs.realpathSync(file);
+  } catch {
+    // Started by a name that is no file, such as one without its extension.
+  }
+  return createRequire(file);
+}
+
+/** Whether the package is there, even if resolving it fails otherwise. */
+function resolves(from: NodeRequire, packageName: string): boolean {
+  try {
+    from.resolve(packageName);
     return true;
   } catch (error) {
     return !isModuleNotFound(error);
@@ -110,14 +122,27 @@ export function isInstalled(packageName: string): boolean {
 }
 
 /**
- * Load a package that {@link isInstalled} found. The CJS build looks from
- * this package, as it always did; the ESM build from the working directory.
- *
- * @throws Whatever the package throws while it loads.
- * @internal
+ * Whether the application has a package: seen from the working directory, or
+ * from its entry file.
+ */
+export function isInstalled(packageName: string): boolean {
+  if (resolves(appRequire(), packageName)) return true;
+  const entry = entryRequire();
+  return entry !== undefined && resolves(entry, packageName);
+}
+
+/**
+ * Load a package that `isInstalled()` has found. In the CommonJS build from
+ * this package first, whose dependencies may be out of reach of the
+ * application's (pnpm with `hoist=false` in a workspace) and the other way
+ * round.
  */
 export function requireInstalled(packageName: string): unknown {
-  return (cjsRequire() ?? appRequire())(packageName);
+  const places = [cjsRequire(), appRequire(), entryRequire()].filter(
+    (place): place is NodeRequire => Boolean(place),
+  );
+  const from = places.find((place) => resolves(place, packageName));
+  return (from ?? places[0])(packageName);
 }
 
 /**

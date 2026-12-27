@@ -26,8 +26,8 @@ export type Fallback = (req: IncomingMessage, res: ServerResponse) => void;
  */
 const STOP = Symbol.for("expressots.micro.stop");
 
-/** Stops a fallback, once; `false` when that failed. */
-export type StopFallback = (signal?: NodeJS.Signals) => Promise<boolean>;
+/** Stops a fallback, once, in `time` milliseconds; `false` when that failed. */
+export type StopFallback = (signal?: NodeJS.Signals, time?: number) => Promise<boolean>;
 
 /**
  * Whether a fallback is a v4 application started by `getRequestListener()`,
@@ -40,11 +40,11 @@ export function stopperOf(
   fallback: Fallback | undefined,
   environment: string | undefined,
 ): StopFallback | undefined {
-  const stop = (fallback as { [STOP]?: (signal?: NodeJS.Signals) => unknown } | undefined)?.[STOP];
+  const stop = (fallback as { [STOP]?: StopFallback } | undefined)?.[STOP];
   if (!stop) return undefined;
-  const run = async (signal?: NodeJS.Signals): Promise<boolean> => {
+  const run = async (signal?: NodeJS.Signals, time?: number): Promise<boolean> => {
     try {
-      await stop(signal);
+      await stop(signal, time);
       return true;
     } catch (error) {
       log(environment, "error", "The fallback did not stop cleanly", { error });
@@ -52,7 +52,7 @@ export function stopperOf(
     }
   };
   let stopped: Promise<boolean> | undefined;
-  return (signal) => (stopped ??= run(signal));
+  return (signal, time) => (stopped ??= run(signal, time));
 }
 
 /**

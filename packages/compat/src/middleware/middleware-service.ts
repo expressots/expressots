@@ -34,7 +34,6 @@ import {
   getMiddlewareRegistry,
   MiddlewareEntry as RegistryEntry,
 } from "./middleware-registry.js";
-import { warnOfDroppedSecurity } from "./preset-overrides.js";
 import {
   warnOfCsrfOption,
   warnOfMissingPackages,
@@ -2044,9 +2043,8 @@ export class Middleware implements IMiddleware {
   /**
    * Apply a preset configuration.
    *
-   * `parse` and `logger` in the overrides are merged into the preset's. Any
-   * other category replaces it: a `security` object has to repeat what it
-   * keeps, and EXP4010 warns when it does not.
+   * `parse`, `logger` and `security` in the overrides are merged into the
+   * preset's, setting by setting. Any other category replaces it.
    */
   public applyPreset(
     preset: string,
@@ -2095,17 +2093,6 @@ export class Middleware implements IMiddleware {
       } else {
         this.security(finalConfig.security);
       }
-    }
-
-    // After security(), so that settings it refuses (EXP4005) come first.
-    const base = config.security === true ? "standard" : config.security;
-    const given = overrides?.security;
-    if (base && given && typeof given === "object") {
-      warnOfDroppedSecurity(
-        preset,
-        typeof base === "string" ? this.getSecurityPreset(base) : base,
-        given,
-      );
     }
 
     if (finalConfig.compress) {
@@ -2270,12 +2257,34 @@ export class Middleware implements IMiddleware {
             ? { ...base.logger, ...override.logger }
             : override.logger
           : base.logger,
-      security:
-        override.security !== undefined ? override.security : base.security,
+      security: this.mergeSecurity(base.security, override.security),
       compress:
         override.compress !== undefined ? override.compress : base.compress,
       session: override.session !== undefined ? override.session : base.session,
       static: override.static !== undefined ? override.static : base.static,
+    };
+  }
+
+  /**
+   * The preset's security with each setting that the overrides give in place of
+   * the preset's. A setting is not merged further: `credentials` of the preset
+   * must not end up beside an `origin` it was not written for.
+   */
+  private mergeSecurity(
+    base: V4MiddlewareConfig["security"],
+    given: V4MiddlewareConfig["security"],
+  ): V4MiddlewareConfig["security"] {
+    if (given === undefined) return base;
+    if (!base || !given || typeof given !== "object") return given;
+    const preset =
+      typeof base === "object"
+        ? base
+        : this.getSecurityPreset(base === true ? "standard" : base);
+    return {
+      ...preset,
+      ...Object.fromEntries(
+        Object.entries(given).filter(([, value]) => value !== undefined),
+      ),
     };
   }
 

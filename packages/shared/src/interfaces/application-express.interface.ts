@@ -1,7 +1,32 @@
 /* eslint-disable @typescript-eslint/no-namespace */
 import { Server as HTTPServer } from "http";
 import { IConsoleMessage } from "./console.interface.js";
-import { RenderEngine } from "./render/render.types.js";
+
+/**
+ * Options of `shutdown` when an application starts to listen.
+ * @public API
+ */
+export interface ShutdownOptions {
+  /**
+   * How long a stop may take, in milliseconds: what still starts, the requests
+   * in progress and the shutdown hooks together. Requests are cut off two
+   * seconds before the end (a fifth of it, when it is under 10 seconds), and a
+   * provider's `shutdown()` that hangs is left behind one second before, so
+   * that `serverShutdown()` always runs. Defaults to 10 000. Keep it below what
+   * the platform waits before it kills the process: 30 seconds on Kubernetes,
+   * 10 for `docker stop`.
+   */
+  timeout?: number;
+}
+
+/**
+ * What `listen()` takes besides the port and the banner's details.
+ * @public API
+ */
+export interface ListenOptions {
+  /** How a signal ends the process, or `false` to handle signals yourself. */
+  shutdown?: false | ShutdownOptions;
+}
 
 /**
  * Namespace for the Server Application.
@@ -13,12 +38,11 @@ export namespace Server {
    * Interface for the WebServer application implementation.
    */
   export interface IWebServer {
-    listen(port: number | string, appInfo?: IConsoleMessage): Promise<IWebServerPublic>;
-
-    setEngine<T extends RenderEngine.EngineOptions>(
-      engine: RenderEngine.Engine,
-      options?: T,
-    ): Promise<void>;
+    listen(
+      port: number | string,
+      appInfo?: IConsoleMessage,
+      options?: ListenOptions,
+    ): Promise<IWebServerPublic>;
   }
 
   /**
@@ -37,8 +61,13 @@ export namespace Server {
      * Start listening on the given port.
      * @param port - The port number to listen on.
      * @param consoleMessage - Optional App info message to display on startup.
+     * @param options - How the application stops on a signal.
      */
-    listen(port: number | string, consoleMessage?: IConsoleMessage): Promise<IWebServerPublic>;
+    listen(
+      port: number | string,
+      consoleMessage?: IConsoleMessage,
+      options?: ListenOptions,
+    ): Promise<IWebServerPublic>;
   }
 
   /**

@@ -202,8 +202,8 @@ describe("the environment of listen()", () => {
     expect(await started(undefined)).toMatchObject({ env: "development", development: true });
   });
 
-  it("is development with NODE_ENV=test, until 5.0", async () => {
-    expect(await started("test")).toMatchObject({ env: "development", development: true });
+  it("is test when NODE_ENV says so", async () => {
+    expect(await started("test")).toMatchObject({ env: "test", development: false });
   });
 
   it("is staging when NODE_ENV says so", async () => {
@@ -230,9 +230,8 @@ describe("the environment of listen()", () => {
       process.env.NODE_ENV = before;
     });
 
-    it("leaves an application what it has behind isDevelopment()", async () => {
-      const response = await app.request.get("/dev").expectStatus(200).execute();
-      expect(response.body).toEqual({ dev: true });
+    it("leaves out what an application has behind isDevelopment()", async () => {
+      await app.request.get("/dev").expectStatus(404).execute();
     });
   });
 
@@ -248,6 +247,8 @@ interface Hooks {
   before?: string;
   /** What `main()` starts. */
   start?: string;
+  /** How long `main()` waits for the end after it, in milliseconds. */
+  patience?: number;
 }
 const ALONE = "await v4.getRequestListener()";
 const SERVED = "await serve(app, { port: 0, fallback: await v4.getRequestListener() })";
@@ -311,7 +312,7 @@ function run(hooks: Hooks): ApplicationResult & { ran: Array<string> } {
       ${hooks.start ?? ALONE};
       note("started");
       setInterval(() => undefined, 1000);
-      await later(1500);
+      await later(${hooks.patience ?? 1500});
       note("not ended");
       process.exit(9);
     }
@@ -346,9 +347,9 @@ describe("a signal after listen()", () => {
     expect(ran).toEqual([
       "configureServices",
       "started",
+      "closed",
       "shutdown SIGTERM",
       "serverShutdown SIGTERM",
-      "closed",
     ]);
     expect(stdout).toContain("Error during shutdown: stuck");
     expect(status).toBe(1);
@@ -486,10 +487,11 @@ describe("a signal during the start of getRequestListener()", () => {
   it("waits no longer for a start that hangs than for a hook, and ends with 1", () => {
     const { ran, status, stdout } = run({
       bootstrap: `signal(); await later(60_000);`,
-      before: "v4.shutdownTimeout = 200;",
+      // A tenth is for serverShutdown(): enough on a busy machine too.
+      before: "v4.shutdownTimeout = 8000;",
     });
     expect(ran).toEqual(["configureServices", "shutdown SIGTERM", "serverShutdown SIGTERM"]);
-    expect(stdout).toContain("The start had not ended after 200 ms.");
+    expect(stdout).toContain("The start had not ended after 6400 ms.");
     expect(status).toBe(1);
   }, 90_000);
 
@@ -499,6 +501,28 @@ describe("a signal during the start of getRequestListener()", () => {
     });
     expect(ran).toEqual(["configureServices"]);
     expect(status).toBe(143);
+  }, 90_000);
+});
+
+describe("a provider whose shutdown() never ends, behind serve()", () => {
+  it("leaves serverShutdown() its turn within serve()'s shutdown.timeout, and ends with 1", () => {
+    const { ran, status, stdout } = run({
+      bootstrap: "",
+      before: `Database.prototype.shutdown = () => new Promise(() => undefined);`,
+      start: `const listener = await v4.getRequestListener();
+        await serve(app, { port: 0, fallback: listener, shutdown: { timeout: 8000 } });
+        signal()`,
+      patience: 15_000,
+    });
+    expect(stdout).toContain("shutdown() of Database had not ended after");
+    expect(ran).toEqual([
+      "configureServices",
+      "v5 bootstrap",
+      "started",
+      "v5 shutdown",
+      "serverShutdown SIGTERM",
+    ]);
+    expect(status).toBe(1);
   }, 90_000);
 });
 
@@ -530,7 +554,7 @@ describe("the signal listeners of getRequestListener()", () => {
     expect(count()).toEqual(none);
   });
 
-  it("are not added by listen()'s start", async () => {
+  it("are there from the start of listen() until the stop", async () => {
     const none = count();
     let during: Array<number> = [];
     class Counting extends App {
@@ -540,7 +564,7 @@ describe("the signal listeners of getRequestListener()", () => {
     }
     const app = new Counting();
     await app.listen(0);
-    expect(during).toEqual(none);
+    expect(during).toEqual(none.map((before) => before + 1));
     await app.stop();
     expect(count()).toEqual(none);
   });

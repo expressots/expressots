@@ -191,19 +191,18 @@ export function releaseBuffer(): void {
 
 /**
  * Let the output go with the next line that is printed, or when the process
- * ends: for a start that failed where whoever started it can still choose
- * `disableBuffering()`, as `createTestApp()` does.
+ * ends: for a start that failed where nobody else may let it go.
  */
 export function releaseAtNextOutput(): void {
   endsAtNextOutput = true;
 }
 
 /**
- * Disable log buffering and discard anything captured so far. Called by
- * `micro()`, which does not use the banner system.
+ * End log buffering, and print what was captured so far: whoever asks for this
+ * has no banner to wait for, or a start that failed, and what the application
+ * said until then is often the reason. Called by `micro()` and, when the
+ * application does not start, by `createTestApp()`.
  */
 export function disableBuffering(): void {
-  stopBuffering();
-  // Clear any buffered logs since micro() doesn't need them
-  logBuffer = [];
+  releaseBuffer();
 }

@@ -47,3 +47,20 @@ export class StartCheck {
     this.report?.(isStarting);
   }
 }
+
+/**
+ * A start has to end before the process does. Node ends one silently, with
+ * status 0, when nothing is open and only a promise is left, which a container
+ * platform takes for a job well done.
+ *
+ * @param report - Says what the start was waiting for.
+ * @returns What to call once the start has ended, either way.
+ */
+export function endsUnfinished(report: () => void): () => void {
+  const onExit = (): void => {
+    report();
+    process.exitCode ||= 1;
+  };
+  process.once("beforeExit", onExit);
+  return () => void process.off("beforeExit", onExit);
+}

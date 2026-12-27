@@ -1,5 +1,6 @@
 /**
- * When v4 counts `@Interceptor({ priority })`. Measured: only where
+ * When v4 counts `@Interceptor({ priority })`. In 5.0, `@expressots/compat`,
+ * always. In 4.x, measured: only where
  * `setupInterceptorsForExpress()` of the adapter runs, with `autoDiscover` on
  * as it is by default, and only for a class the container has and can make:
  * by `@provide()` or one like it, or by `customInterceptors` where it is
@@ -51,6 +52,7 @@ export class InterceptorSetup {
 	 */
 	counts(node: Class): "yes" | "no" | "call" | "list" {
 		const { p } = this;
+		if (p.isCompat) return "yes";
 		this.found ??= this.calls();
 		const isBound = p
 			.v4(node, ...PROVIDE)

@@ -1,7 +1,7 @@
 import { config, parse } from "@expressots/shared";
 import { AppFactory } from "./application-factory.js";
 import { IWebServer, IWebServerPublic } from "@expressots/shared";
-import { IConsoleMessage } from "@expressots/shared";
+import { IConsoleMessage, type ShutdownOptions } from "@expressots/shared";
 import { Logger } from "../provider/logger/logger.provider.js";
 import {
   describeCheckFailure,
@@ -518,6 +518,8 @@ export type BootstrapConfig = {
   bootstrap?: {
     /** Environment file configuration */
     envFileConfig?: EnvironmentFileConfig;
+    /** How the application stops on a signal */
+    shutdown?: false | ShutdownOptions;
   };
   // Additional top-level properties are allowed but ignored
   [key: string]: unknown;
@@ -666,6 +668,23 @@ export interface BootstrapOptions {
    * @see {@link EnvironmentFileConfig} for detailed configuration options
    */
   envFileConfig?: EnvironmentFileConfig;
+
+  /**
+   * How the application stops on a signal (SIGTERM, Ctrl+C). It takes no new
+   * connection, finishes the requests in progress, then runs the providers'
+   * `shutdown()` and `serverShutdown()`. It is the `shutdown` of v5's `serve()`.
+   *
+   * `timeout` is how long the requests may take, and then the hooks, in
+   * milliseconds. `false` handles no signal: call `app.stop()` yourself.
+   *
+   * @default { timeout: 10_000 }
+   *
+   * @example
+   * ```typescript
+   * await bootstrap(App, { shutdown: { timeout: 4_000 } });
+   * ```
+   */
+  shutdown?: false | ShutdownOptions;
 }
 
 /**
@@ -1249,6 +1268,7 @@ function transformConfigToOptions(config: BootstrapConfig): BootstrapOptions {
     port: config.server.port,
     currentEnvironment: config.app.environment,
     envFileConfig: config.bootstrap?.envFileConfig,
+    shutdown: config.bootstrap?.shutdown,
   };
 }
 
@@ -1437,8 +1457,8 @@ export async function bootstrap(
       options = optionsOrConfig;
     }
   } catch (error) {
-    // Outside a check run the rejection is the one message about it.
-    if (isCheckRun()) reportBootstrapFailure(error);
+    // A caller that catches the rejection may print nothing.
+    reportBootstrapFailure(error);
     throw error;
   }
 
@@ -1513,7 +1533,9 @@ export async function bootstrap(
     // Banner will be displayed inside listen() callback with correct port
     // CI detection will be logged after banner, before middleware logs
     // Graceful shutdown handlers are already set up in AppExpress.listen()
-    const webServer = await app.listen(port, appInfo);
+    const webServer = await (options?.shutdown === undefined
+      ? app.listen(port, appInfo)
+      : app.listen(port, appInfo, { shutdown: options.shutdown }));
 
     return webServer;
   } catch (error) {

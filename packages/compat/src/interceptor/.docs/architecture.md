@@ -114,13 +114,11 @@ Interceptor2 (priority: 100)
 The route: guards → handler → answer or exception filters
 ```
 
-The way back differs with the route, because the pipeline does not wait for guards:
+The way back is the same with a guard and without one:
 
-|                                                 | Route without a guard                   | Route with a guard           |
-| ----------------------------------------------- | --------------------------------------- | ---------------------------- |
-| `next.handle()` is done                         | after the handler, with the answer sent | before the guard has decided |
-| It gives the innermost interceptor              | `undefined`                             | `undefined`                  |
-| It rejects for an error of the handler or guard | no                                      | no                           |
+- `next.handle()` is done after the guards and the handler, with the answer sent.
+- It gives the innermost interceptor `undefined`.
+- It does not reject for an error of the handler or a guard.
 
 What the outermost interceptor returns is stored on the response as `__expressotsInterceptorResult`, which
 nothing reads. An error an interceptor throws reaches the interceptors outside it, then the error handling.

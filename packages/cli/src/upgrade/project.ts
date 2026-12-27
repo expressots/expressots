@@ -55,6 +55,8 @@ export class Project {
 		/** The project's own files, tests included. */
 		readonly files: ReadonlyArray<TS.SourceFile>,
 		private readonly program: TS.Program,
+		/** Whether v4's API is that of 5.0, `@expressots/compat` under core's name. */
+		readonly isCompat: boolean,
 	) {}
 
 	private configured?: TS.Program;
@@ -75,7 +77,12 @@ export class Project {
 		const ts = loadTypeScript(root);
 		const { sourceRoot, entryPoint, preview } = readConfig(ts, root);
 		const manifest = join(root, "package.json");
-		if (existsSync(manifest)) readJson(ts, manifest, ts.sys);
+		const { dependencies, devDependencies } = (
+			existsSync(manifest) ? readJson(ts, manifest, ts.sys) : {}
+		) as Record<string, Record<string, string> | undefined>;
+		const core = { ...devDependencies, ...dependencies }[
+			"@expressots/core"
+		];
 
 		const parsed = readTsconfig(ts, root);
 		const options: TS.CompilerOptions = {
@@ -104,6 +111,7 @@ export class Project {
 			program.getTypeChecker(),
 			files,
 			program,
+			/^npm:@expressots\/compat(@|$)/.test(String(core)),
 		);
 	}
 

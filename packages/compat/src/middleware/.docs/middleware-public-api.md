@@ -241,11 +241,10 @@ services.Middleware.applyPreset("api");
 
 **With Overrides:**
 
-`applyPreset()` accepts a `Partial<MiddlewareConfig>`. `parse` and `logger` are
-merged into the preset's; any other category replaces it. Pass `false` to disable
-a category. A `security` object therefore repeats what it keeps: without
-`rateLimit` the preset's rate limit is gone, and the start warns with EXP4010.
-`rateLimit: false` says it is meant.
+`applyPreset()` accepts a `Partial<MiddlewareConfig>`. `parse`, `logger` and
+`security` are merged into the preset's, setting by setting; any other category
+replaces it. Pass `false` to disable a category or a setting of `security`, such
+as `rateLimit: false`.
 
 ```typescript
 services.Middleware.applyPreset("api", {

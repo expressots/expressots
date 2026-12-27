@@ -527,26 +527,32 @@ async function listen<TEnv>(
   /** What of the start still runs, and whether the start ends without an error. */
   let begins: string | undefined;
   let begun: Promise<boolean> | undefined;
+  const { timeout = DEFAULT_TIMEOUT } = shutdown || {};
+  // What is left of the timeout, less a little: the fallback can then say
+  // itself what it waited for, and still run the hooks after that.
+  const stopFallbackBy = (end: number): Promise<boolean> =>
+    stopFallback!(stoppingOn(), Math.max(0, end - performance.now()) * 0.95);
   // The fallback last, as it started first, and also when the application's stop() failed.
   const stopBoth = async (): Promise<boolean> => {
     if (begins) return stopDuringStart();
+    const end = performance.now() + timeout;
     const clean = await stopApp();
     if (!stopFallback) return clean;
     slow = "Stopping the fallback";
-    return (await stopFallback(stoppingOn())) && clean;
+    return (await stopFallbackBy(end)) && clean;
   };
   // stop() waits for the bootstrap() that runs, or does not know that start()
   // does. One that hangs gets half of the time before the fallback is stopped.
   const stopDuringStart = async (): Promise<boolean> => {
+    const end = performance.now() + timeout;
     slow = "The application's stop()";
     const both = Promise.all([stopApp(), begun]).then((ends) => {
       slow = "Stopping the fallback";
       return !ends.includes(false);
     });
     if (!stopFallback) return both;
-    const { timeout = DEFAULT_TIMEOUT } = shutdown || {};
     await within(both, timeout / 2);
-    const clean = await stopFallback(stoppingOn());
+    const clean = await stopFallbackBy(end);
     return (await both) && clean;
   };
   let listening = false;
