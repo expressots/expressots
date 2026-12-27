@@ -927,7 +927,8 @@ async function script(t, { latest = "1.0.0", branch = "main" } = {}) {
   instead("insteadOf", w.templatesRepo);
 
   const here = path.dirname(fileURLToPath(import.meta.url));
-  for (const name of ["index.mjs", "steps.mjs", "exec.mjs"])
+  const files = fs.readdirSync(here).filter((name) => /^\w+\.mjs$/.test(name));
+  for (const name of files)
     w.write(
       `scripts/release/${name}`,
       fs.readFileSync(path.join(here, name), "utf8"),
