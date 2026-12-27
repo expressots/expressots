@@ -769,7 +769,7 @@ export interface RuntimeInfo {
   platform: NodeJS.Platform;
   /** CPU architecture, e.g. "x64" / "arm64". */
   arch: string;
-  /** NODE_ENV, defaulting to "development" if unset. */
+  /** NODE_ENV. Unset, it is "production" for v5 and micro, "development" for v4. */
   env: string;
   /** Port the WebSocket agent itself is listening on. */
   agentPort: number;
