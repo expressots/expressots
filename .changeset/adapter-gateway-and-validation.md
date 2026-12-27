@@ -4,10 +4,10 @@
 
 The gateway proxy, the service client, validation and the middleware of `createMicroAPI()`:
 
-- `ServiceProxy` answers 400 when the path after `pathRewrite` does not start with a single `/`, cannot be decoded or has a `.` or `..` segment, also before a `;`. An empty path is `/`.
+- `ServiceProxy` answers 400 when the path after `pathRewrite` does not start with a single `/`, cannot be decoded or has a `.` or `..` segment. An empty path is `/`.
 - `ServiceProxy` follows a redirect inside the service and passes one that leads to another origin, or to a path that would be answered with 400, on to the caller, with its `Location`.
 - `ServiceProxy` and `ServiceClient` count for the circuit breaker only failures of the service: no connection, no answer in time and, in `ServiceClient`, a 5xx. These are retried, and in `ServiceClient` a 408 and a 429 too. `CircuitBreaker.execute()` takes a second argument, `isFailure(error)`, that says which errors count.
-- `ServiceClient` calls only the origin of its `baseUrl`. Put each value into a path with `encodeURIComponent()`. A redirect to another origin is followed without the configured headers, except from `http` to `https` on the same host with the default ports.
+- `ServiceClient` calls only the origin of its `baseUrl`. Put each value into a path with `encodeURIComponent()`. A redirect to another origin is followed without the configured headers, except from `http` to `https` on the same host with the default ports; credentials such as `Authorization` are left out there too.
 - Each parameter of a handler is validated by the schema its decorator names, otherwise by its type: `@validatedQuery(QueryDto) query, @body() dto: CreateDto` validates both.
 - `createMicroAPI()` runs an `ExpressoMiddleware` given to `Middleware.add()`, in the order it was added, and names an entry that it cannot run.
 
