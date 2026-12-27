@@ -1,9 +1,9 @@
 import { EventEmitter, inject, provideSingleton } from "@expressots/core/next";
 import type { CreateUserRequestDTO } from "./user.dto";
-import type { User } from "./user.entity";
 import { UserCreated } from "./user-created.event";
-import { UserRepository } from "./user.repository";
+import { UserRepository, type User } from "./user.repository";
 
+/** A use case, because it does more than one thing: it stores, then publishes. */
 @provideSingleton()
 export class CreateUserUseCase {
     private readonly users = inject(UserRepository);

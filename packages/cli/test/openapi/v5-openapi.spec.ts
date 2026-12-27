@@ -795,6 +795,22 @@ describe("expressots openapi, end to end", () => {
 		expect(fs.existsSync(path.join(dir, "openapi.json"))).toBe(false);
 	});
 
+	it("writes nothing when a path holds a secret, and never prints it", () => {
+		edit('@GET("/:id"', "@GET(`/hook/${process.env.BOT_SALT}`");
+		fs.writeFileSync(path.join(dir, ".env"), "BOT_SALT=17:Ab/cd-9876\n");
+		const result = run([]);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(
+			"The path of GET /api/users/hook/<BOT_SALT> holds the value of BOT_SALT",
+		);
+		expect(result.stdout + result.stderr).not.toContain("cd-9876");
+		expect(fs.existsSync(path.join(dir, "openapi.json"))).toBe(false);
+
+		// The same value under a name that is no secret's.
+		fs.writeFileSync(path.join(dir, ".env"), "AUTHOR=x\n");
+		expect(run([], { BOT_SALT: "", DESIGN: "hook-page" }).status).toBe(0);
+	});
+
 	it("writes nothing when a schema holds a secret, and never prints it", () => {
 		edit(
 			"name: z.string()",

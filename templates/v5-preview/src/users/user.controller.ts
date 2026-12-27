@@ -1,4 +1,5 @@
 import {
+    AppError,
     DELETE,
     GET,
     POST,
@@ -11,33 +12,33 @@ import {
 import type { Account } from "../auth/token.authenticator";
 import { Roles } from "../auth/roles";
 import { CreateUserUseCase } from "./create-user.usecase";
-import { DeleteUserUseCase } from "./delete-user.usecase";
-import { FindUserUseCase } from "./find-user.usecase";
-import { ListUsersUseCase } from "./list-users.usecase";
 import {
     CreateUserRequestSchema,
     UserParamsSchema,
     type CreateUserRequestDTO,
     type UserParamsDTO,
 } from "./user.dto";
-import type { User } from "./user.entity";
+import { UserRepository, type User } from "./user.repository";
+
+const noUser = (id: number): AppError =>
+    new AppError(`No user has id ${id}`, StatusCode.NotFound);
 
 @controller("/users")
 export class UserController {
-    private readonly listUsers = inject(ListUsersUseCase);
-    private readonly findUser = inject(FindUserUseCase);
+    private readonly users = inject(UserRepository);
     private readonly createUser = inject(CreateUserUseCase);
-    private readonly deleteUser = inject(DeleteUserUseCase);
 
     // Every route here needs a caller: createApp() denies by default.
     @GET("/")
     list(): User[] {
-        return this.listUsers.execute();
+        return this.users.list();
     }
 
     @GET("/:id", { params: UserParamsSchema })
     get({ params }: { params: UserParamsDTO }): User {
-        return this.findUser.execute(params.id);
+        const user = this.users.find(params.id);
+        if (!user) throw noUser(params.id);
+        return user;
     }
 
     // The guard in the route's options types the principal.
@@ -61,6 +62,6 @@ export class UserController {
         guards: [Roles.require<Account>("admin")],
     })
     remove({ params }: { params: UserParamsDTO }): void {
-        this.deleteUser.execute(params.id);
+        if (!this.users.remove(params.id)) throw noUser(params.id);
     }
 }
