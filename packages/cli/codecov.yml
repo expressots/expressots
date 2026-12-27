@@ -12,9 +12,6 @@ ignore:
   - "src/info/**"
   - "src/scripts/**"
   - "src/providers/create/**"
-  - "src/templates/cli.ts"
-  - "src/templates/fetcher.ts"
-  - "src/templates/manager.ts"
   - "src/costs/types.ts"
   - "src/containerize/generators/ci-generator.ts"
   - "src/cicd/generators/index.ts"
@@ -24,7 +21,6 @@ ignore:
   - "src/costs/index.ts"
   - "src/costs/sources/index.ts"
   - "src/dev/index.ts"
-  - "src/templates/index.ts"
   - "src/utils/index.ts"
 
 coverage:

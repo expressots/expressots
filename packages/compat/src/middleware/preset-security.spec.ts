@@ -39,7 +39,11 @@ describe("the security in the overrides of a preset", () => {
 
   it("switches off what is false, and takes undefined for not given", () => {
     expect(applied("api", { rateLimit: false, cors: undefined })).toMatchObject(
-      { headers: "helmet", cors: { origin: true }, rateLimit: false },
+      {
+        headers: "helmet",
+        cors: { methods: expect.any(Array) },
+        rateLimit: false,
+      },
     );
     expect(applied("api", false)).toBeUndefined();
   });

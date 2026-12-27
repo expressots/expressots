@@ -1,5 +1,5 @@
 import { provide } from "@expressots/core";
-import { I{{className}}RequestDTO, I{{className}}ResponseDTO } from "./{{fileName}}.dto";
+import type { I{{className}}RequestDTO, I{{className}}ResponseDTO } from "./{{fileName}}.dto";
 
 @provide({{className}}UseCase)
 export class {{className}}UseCase {

@@ -74,7 +74,7 @@ describe("help/command-help-registry", () => {
 		expect(names.has("profile")).toBe(true);
 		expect(names.has("containerize")).toBe(true);
 		expect(names.has("container-dev")).toBe(true);
-		expect(names.has("templates")).toBe(true);
+		expect(names.has("templates")).toBe(false);
 		expect(names.has("dev")).toBe(true);
 	});
 });

@@ -49,7 +49,6 @@ describe("top-level help", () => {
 		"profile",
 		"container-dev",
 		"costs",
-		"templates",
 		"studio",
 		"resources",
 		"completion",
@@ -77,6 +76,6 @@ describe("top-level help", () => {
 		});
 		expect(result.status).toBe(0);
 		const out = `${result.stdout}\n${result.stderr}`;
-		expect(out).toContain("Available choices");
+		expect(out).toContain("With -p nothing is asked");
 	});
 });

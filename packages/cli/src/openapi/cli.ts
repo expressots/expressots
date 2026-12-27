@@ -6,7 +6,7 @@
  * `emit-openapi` subcommand. This command is a thin, install-aware
  * delegate so users get one consistent CLI surface.
  *
- * A v5 preview project does not use the scanner: see `./v5`.
+ * A v5 project does not use the scanner: see `./v5`.
  */
 
 import chalk from "chalk";
@@ -16,6 +16,7 @@ import { existsSync, readdirSync } from "fs";
 import { join, resolve } from "path";
 import { BUNDLE_VERSION } from "../cli";
 import Compiler from "../utils/compiler";
+import { projectApi } from "../utils/project-api";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { openApiV5 } from "./v5";
 import {
@@ -193,7 +194,7 @@ export function openApiCommand(): CommandModule<object, OpenApiYargsOptions> {
 				.option("app", {
 					type: "string",
 					description:
-						"v5 preview projects: the file that exports the application (default: <sourceRoot>/app.ts)",
+						"v5 projects: the file that exports the application (default: <sourceRoot>/app.ts)",
 				})
 				.option("api-version", {
 					type: "string",
@@ -220,7 +221,7 @@ export function openApiCommand(): CommandModule<object, OpenApiYargsOptions> {
 			const config = await Compiler.loadConfigIfPresent().catch(
 				() => undefined,
 			);
-			if (config?.preview === "v5") {
+			if (projectApi(config).api === "v5") {
 				process.exit(await openApiV5(argv));
 			}
 			await openApiHandler({

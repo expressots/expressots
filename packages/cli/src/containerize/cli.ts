@@ -35,13 +35,20 @@ const containerize = (): CommandModule<CommandModuleArgs, any> => {
 					"minimal",
 					"secure",
 					"fast-startup",
-					"dev",
 					"multi-arch",
 					"standard",
 				] as const,
 				describe: "Container preset, for production and staging",
 				type: "string",
 				default: "standard",
+				// Before yargs compares it with the choices.
+				coerce: (preset: string) => {
+					if (preset === "dev")
+						throw new Error(
+							'The preset "dev" has been removed. For an image to develop in, use "expressots containerize docker development".',
+						);
+					return preset;
+				},
 			});
 
 			yargs.option("analyze", {

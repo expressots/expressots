@@ -69,6 +69,10 @@ function exists(rel: string): boolean {
 beforeEach(() => {
 	originalCwd = process.cwd();
 	tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sugar-"));
+	fs.writeFileSync(
+		path.join(tmpDir, "package.json"),
+		`{"dependencies":{"@expressots/adapter-express":"^5.0.0"}}`,
+	);
 	process.chdir(tmpDir);
 	fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true });
 	fs.writeFileSync(path.join(tmpDir, "src", "app.ts"), APP);

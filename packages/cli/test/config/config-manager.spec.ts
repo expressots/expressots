@@ -65,10 +65,7 @@ describe("ConfigManager", () => {
 	describe("defaults", () => {
 		it("returns default config when no file exists", () => {
 			const cfg = new ConfigManager().getConfig();
-			expect(cfg.templates.repository).toBe("expressots/templates");
-			expect(cfg.templates.branch).toBe("main");
 			expect(cfg.pricing.sources).toEqual(["api", "remote", "local"]);
-			expect(cfg.offline).toBe(false);
 		});
 
 		it("getConfigPath returns the resolved file path", () => {
@@ -83,19 +80,9 @@ describe("ConfigManager", () => {
 	describe("persistence", () => {
 		it("creates the config dir on save", () => {
 			const mgr = new ConfigManager();
-			mgr.setOfflineMode(true);
+			mgr.setPricingSources(["local"]);
 			expect(fs.existsSync(CFG_DIR)).toBe(true);
 			expect(fs.existsSync(CFG_FILE)).toBe(true);
-		});
-
-		it("round-trips template repo overrides", () => {
-			const mgr = new ConfigManager();
-			mgr.setTemplateRepository("acme/templates", "v9");
-			const reloaded = new ConfigManager();
-			expect(reloaded.getTemplateConfig().repository).toBe(
-				"acme/templates",
-			);
-			expect(reloaded.getTemplateConfig().branch).toBe("v9");
 		});
 
 		it("round-trips pricing sources", () => {
@@ -109,13 +96,10 @@ describe("ConfigManager", () => {
 			fs.mkdirSync(CFG_DIR, { recursive: true });
 			fs.writeFileSync(
 				CFG_FILE,
-				JSON.stringify({ templates: { repository: "x/y" } }),
+				JSON.stringify({ templates: { repository: "x/y" }, pricing: {} }),
 				"utf-8",
 			);
 			const mgr = new ConfigManager();
-			expect(mgr.getTemplateConfig().repository).toBe("x/y");
-			// branch should fall back to default
-			expect(mgr.getTemplateConfig().branch).toBe("main");
 			expect(mgr.getPricingConfig().sources).toEqual([
 				"api",
 				"remote",
@@ -127,42 +111,23 @@ describe("ConfigManager", () => {
 			fs.mkdirSync(CFG_DIR, { recursive: true });
 			fs.writeFileSync(CFG_FILE, "{not valid json", "utf-8");
 			const mgr = new ConfigManager();
-			expect(mgr.getTemplateConfig().repository).toBe(
-				"expressots/templates",
-			);
+			expect(mgr.getPricingConfig().sources).toHaveLength(3);
 		});
 
 		it("falls back to defaults when JSON root is not an object", () => {
 			fs.mkdirSync(CFG_DIR, { recursive: true });
 			fs.writeFileSync(CFG_FILE, "[]", "utf-8");
 			const mgr = new ConfigManager();
-			expect(mgr.getTemplateConfig().repository).toBe(
-				"expressots/templates",
-			);
+			expect(mgr.getPricingConfig().sources).toHaveLength(3);
 		});
 	});
 
 	describe("reset", () => {
 		it("reset() restores all defaults and persists", () => {
 			const mgr = new ConfigManager();
-			mgr.setTemplateRepository("foo/bar");
-			mgr.setOfflineMode(true);
+			mgr.setPricingSources(["local"]);
 			mgr.reset();
-			expect(mgr.getTemplateConfig().repository).toBe(
-				"expressots/templates",
-			);
-			expect(mgr.isOffline()).toBe(false);
-		});
-
-		it("resetTemplateRepository only resets templates", () => {
-			const mgr = new ConfigManager();
-			mgr.setTemplateRepository("foo/bar", "v9");
-			mgr.setOfflineMode(true);
-			mgr.resetTemplateRepository();
-			expect(mgr.getTemplateConfig().repository).toBe(
-				"expressots/templates",
-			);
-			expect(mgr.isOffline()).toBe(true);
+			expect(mgr.getPricingConfig().sources).toHaveLength(3);
 		});
 	});
 

@@ -11,7 +11,7 @@ import path from "node:path";
 
 const CLI = path.resolve(__dirname, "../../bin/cli.js");
 
-const COMMANDS = ["costs", "profile", "migrate", "cicd", "templates"];
+const COMMANDS = ["costs", "profile", "migrate", "cicd"];
 
 describe("unknown sub-action handling", () => {
 	it.each(COMMANDS)(

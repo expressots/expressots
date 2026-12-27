@@ -90,6 +90,7 @@ a `Fix:` line above it.
 | EXP4017 | A route names an interceptor that cannot run                           | Follow `Fix:`: give a class or an object with `intercept()`              |
 | EXP4018 | The adapter is below 5, beside `@expressots/compat` 5                  | Set the adapter and `@expressots/shared` to `^5.0.0`, and install        |
 | EXP4019 | A class extends `GuardCache` and overrides a method                    | Implement `IGuardCache`; do not extend `GuardCache`                      |
+| EXP4021 | No `cors.origin`, or its variable is not set: other websites refused   | `cors: { origin: ["https://app.example.com"] }` in `security`            |
 
 Three mistakes to avoid:
 

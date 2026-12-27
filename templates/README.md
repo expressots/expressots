@@ -5,7 +5,7 @@
 
   <h1>ExpressoTS Templates</h1>
 
-  <p>Community-maintained templates for CI/CD, Docker, Kubernetes, and cloud migrations. Consumed by the ExpressoTS CLI.</p>
+  <p>The projects that <code>expressots new</code> and <code>expressots create</code> copy.</p>
 
   <p>
     <a href="https://github.com/expressots/templates/blob/main/LICENSE.md"><img src="https://img.shields.io/github/license/expressots/templates?style=flat-square&color=181717" alt="License"></a>
@@ -25,21 +25,12 @@
 
 ## What This Repo Does
 
-This repository holds templates the ExpressoTS CLI uses for CI/CD pipelines (GitHub Actions, GitLab CI, CircleCI, Jenkins), Docker configurations, Kubernetes manifests, and cloud migration guides. Templates version independently from the CLI.
-
-```bash
-expressots templates list
-expressots templates update
-expressots cicd generate github --strategy comprehensive
-```
-
-## Project Scaffolds
-
-Four directories in this repo are project scaffolds consumed by `expressots new` via [degit](https://github.com/Rich-Harris/degit). The CLI fetches `expressots/templates/<folder>#v<version>`, where the tag matches the CLI release (e.g. `expressots/templates/application#v4.0.0`), so scaffolds are reproducible across CLI versions.
+Five folders are projects that `expressots new` and `expressots create` copy with [degit](https://github.com/Rich-Harris/degit). The CLI takes them at the tag of its own version, such as `v5.0.0`.
 
 | Folder                     | Purpose                                                                                       |
 | -------------------------- | --------------------------------------------------------------------------------------------- |
-| `application/`             | Standard v4 REST API starter (opinionated layout, lifecycle hooks, tests).                    |
+| `v5-preview/`              | What `expressots new` writes: a v5 application.                                               |
+| `application/`             | With `--compat`: v4 REST API starter (opinionated layout, lifecycle hooks, tests).            |
 | `application-with-events/` | Same as `application`, plus the type-safe Event Bus wired in with a sample event and handler. |
 | `micro/`                   | Single-file micro API using `micro()` from `@expressots/adapter-express`.                     |
 | `provider/`                | Library scaffold for building reusable DI providers, installed in apps with `expressots add`. |
@@ -52,22 +43,14 @@ You can also fetch a scaffold directly without the CLI:
 npx degit expressots/templates/application my-app
 ```
 
-The remaining directories (`cli-templates/`, `github-issue-templates/`, `repo-readmes/`) hold CLI code-generation templates and org-wide repo assets; they are not project scaffolds.
+`github-issue-templates/` and `repo-readmes/` hold files for the repositories of the organization.
 
 ## For Contributors
 
 1. Fork this repository
-2. Edit or add a template under the appropriate directory
-3. Update `manifest.json` with the new version
-4. Test with `expressots templates repo set YOUR_USERNAME/templates`
-5. Submit a pull request
-
-## For Organizations
-
-```bash
-expressots templates repo set mycompany/expressots-templates
-expressots cicd generate github
-```
+2. Edit a template
+3. Try it: `EXPRESSOTS_TEMPLATE_REF=<branch> expressots new my-app` copies from a branch of `expressots/templates`
+4. Submit a pull request
 
 ## Documentation
 
