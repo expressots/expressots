@@ -1,4 +1,4 @@
-import { onEvent, type EventHandler } from "@expressots/core/next";
+import { onEvent, type EventHandler } from "{{{core}}}";
 import { {{eventName}} } from "{{{eventPath}}}";
 
 /** Handles {{eventName}}. List it in a module's createModule([...]). */

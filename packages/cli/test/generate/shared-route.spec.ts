@@ -55,7 +55,7 @@ it.each([
 	async (guarded, { anonymous, door }) => {
 		const root = project(
 			{
-				"package.json": `{"dependencies":{"zod":"4"}}`,
+				"package.json": `{"dependencies":{"zod":"4","@expressots/adapter-express":"^5.0.0"}}`,
 				"src/header-auth.ts": AUTH,
 				"src/app.ts": appWith("[CreateModule([])]", {
 					before: `import { HeaderAuth } from "./header-auth";`,
@@ -144,6 +144,7 @@ it.each([
 it("without a layout, two features answer one path", async () => {
 	const root = project(
 		{
+			"package.json": `{"dependencies":{"@expressots/adapter-express":"^5.0.0"}}`,
 			"src/app.ts": appWith(
 				"[CreateModule([UserCreateController, BillCreateController, CreateController])]",
 				{

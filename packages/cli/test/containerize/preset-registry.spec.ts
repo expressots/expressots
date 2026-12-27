@@ -24,6 +24,6 @@ describe("preset-registry", () => {
 	it("lists all presets", () => {
 		const presets = listPresets();
 		expect(presets.length).toBeGreaterThanOrEqual(5);
-		expect(presets.some((p) => p.name === "Development")).toBe(true);
+		expect(presets.map((p) => p.name)).not.toContain("Development");
 	});
 });

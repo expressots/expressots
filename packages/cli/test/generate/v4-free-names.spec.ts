@@ -68,7 +68,7 @@ beforeEach(() => {
 	process.chdir(tmpDir);
 	fs.mkdirSync("src");
 	fs.writeFileSync("src/app.ts", APP);
-	fs.writeFileSync("package.json", `{"dependencies":{"zod":"4"}}`);
+	fs.writeFileSync("package.json", `{"dependencies":{"zod":"4","@expressots/adapter-express":"^5.0.0"}}`);
 	fs.writeFileSync("tsconfig.json", `{"compilerOptions":{}}`);
 });
 

@@ -108,11 +108,15 @@ describe("packageNameOf()", () => {
 
 describe("expressots new", () => {
 	const create = (args: Array<string>, at = cwd) =>
-		spawnSync(process.execPath, [CLI, "new", ...args, "-p", "npm"], {
-			cwd: at,
-			encoding: "utf8",
-			env: { ...process.env, ...LOCAL },
-		});
+		spawnSync(
+			process.execPath,
+			[CLI, "new", ...args, "-p", "npm", "--compat"],
+			{
+				cwd: at,
+				encoding: "utf8",
+				env: { ...process.env, ...LOCAL },
+			},
+		);
 
 	it.each([
 		["my-api", [], "my-api", "my-api"],
@@ -177,20 +181,12 @@ describe("the name typed at the prompt", () => {
 			.mockResolvedValueOnce({
 				name: typed,
 				packageManager: "npm",
-				template: "Micro :: ",
+				template: "micro",
 			})
-			.mockResolvedValueOnce({ deploymentTarget: "Node.js :: " })
-			.mockResolvedValueOnce({ confirm: true });
+			.mockResolvedValueOnce({ target: undefined });
 		process.chdir(cwd);
 		const { projectForm } = await import("../../src/new/form");
-		await projectForm(given, [
-			undefined,
-			undefined,
-			directory,
-			undefined,
-			undefined,
-			undefined,
-		] as never);
+		await projectForm(given, { directory });
 	};
 
 	beforeEach(() => {
