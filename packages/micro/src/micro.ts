@@ -432,7 +432,8 @@ async function readBody(
           reader.cancel().catch(() => undefined);
           throw tooLarge(limit);
         }
-        chunks.push(part.value);
+        // A copy, as a view would keep all of the runtime's buffer. `slice()` of a `Buffer` is a view.
+        chunks.push(new Uint8Array(part.value));
       }
       bytes = new Uint8Array(total);
       // From the last one back, so that `total` counts down to where each begins.
