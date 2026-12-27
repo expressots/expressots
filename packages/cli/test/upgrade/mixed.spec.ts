@@ -43,7 +43,7 @@ const PREFLIGHT = {
 const MOVED: Array<Request> = [
 	{ path: "/api/health" },
 	{ path: "/api/users/1" },
-	{ path: "/api/users/9", differs: "error-shape" },
+	{ path: "/api/users/9" },
 	{
 		path: "/api/users",
 		method: "POST",

@@ -20,12 +20,6 @@ jest.mock("process", () => ({
   on: jest.fn(),
 }));
 
-jest.mock("../render/engine", () => ({
-  setEngineEjs: jest.fn(),
-  setEngineHandlebars: jest.fn(),
-  setEnginePug: jest.fn(),
-}));
-
 const mockLogger = {
   pid: 0,
   name: "mock-logger",

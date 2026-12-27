@@ -61,22 +61,6 @@ export interface PerformanceInterceptorOptions {
    * @default 1000
    */
   slowThreshold?: number;
-
-  /**
-   * Not used: a slow call is always logged as a warning.
-   *
-   * @deprecated Has no effect. `slowThreshold` says which calls are slow, and
-   * `slowThreshold: Infinity` logs none of them. Will be removed in 5.0.
-   */
-  logSlowCalls?: boolean;
-
-  /**
-   * Not used: only slow calls are logged.
-   *
-   * @deprecated Has no effect. To log every call of a route, name
-   * `LoggingInterceptor` on it. Will be removed in 5.0.
-   */
-  logAllCalls?: boolean;
 }
 
 /**
@@ -140,13 +124,9 @@ export interface PerformanceInterceptorOptions {
 export class PerformanceInterceptorService {
   private metrics: PerformanceMetrics = {};
   private slowThreshold: number;
-  private logSlowCalls: boolean;
-  private logAllCalls: boolean;
 
   constructor() {
     this.slowThreshold = 1000; // Default 1 second
-    this.logSlowCalls = true;
-    this.logAllCalls = false;
   }
 
   /**
@@ -155,12 +135,6 @@ export class PerformanceInterceptorService {
   configure(options: PerformanceInterceptorOptions): void {
     if (options.slowThreshold !== undefined) {
       this.slowThreshold = options.slowThreshold;
-    }
-    if (options.logSlowCalls !== undefined) {
-      this.logSlowCalls = options.logSlowCalls;
-    }
-    if (options.logAllCalls !== undefined) {
-      this.logAllCalls = options.logAllCalls;
     }
   }
 
@@ -302,9 +276,8 @@ function routeKey(
  * @difficulty beginner
  *
  * @summary Quick Start
- * Use PerformanceInterceptor on routes without a guard. On a route with one,
- * its own or its controller's, it records about 0 ms: `next.handle()` is done
- * before the handler has run.
+ * Use PerformanceInterceptor to record the time of a route: its guards and its
+ * handler.
  *
  * @example
  * ```typescript
@@ -322,7 +295,7 @@ function routeKey(
  * @UseInterceptors(PerformanceInterceptor)
  * @controller("/api")
  * export class ApiController {
- *   // All methods without a guard tracked
+ *   // All methods tracked
  * }
  * ```
  *

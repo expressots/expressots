@@ -139,14 +139,14 @@ describe("AppExpress.listen() method", () => {
       const port = 3000;
       await appExpress.listen(port);
 
-      expect(mockApp.set).toHaveBeenCalledWith("env", "development");
+      expect(mockApp.set).toHaveBeenCalledWith("env", "test");
       expect(mockApp.listen).toHaveBeenCalledWith(port, expect.any(Function));
     });
 
-    it("should set the environment to development by default", async () => {
+    it("should set the environment that NODE_ENV names", async () => {
       await appExpress.listen(3000);
 
-      expect(mockApp.set).toHaveBeenCalledWith("env", "development");
+      expect(mockApp.set).toHaveBeenCalledWith("env", "test");
     });
 
     it("should report Studio runtime info after the server starts", async () => {
@@ -232,10 +232,8 @@ describe("AppExpress.listen() method", () => {
         .spyOn(appExpress as unknown as { mayTakeOverPort: () => boolean }, "mayTakeOverPort")
         .mockReturnValue(true);
 
-      await expect(appExpress.listen(3000)).rejects.toThrow(/still in use/);
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        "Port 3000 is still in use and could not be freed",
-        "adapter-express",
+      await expect(appExpress.listen(3000)).rejects.toThrow(
+        /Port 3000 is in use by another process/,
       );
     });
 
@@ -308,11 +306,7 @@ describe("AppExpress.listen() method", () => {
         return server;
       }) as unknown as typeof mockApp.listen;
 
-      await expect(appExpress.listen(3000)).rejects.toThrow(/Port 3000 is already in use/);
-      expect(mockLogger.error).toHaveBeenCalledWith(
-        "Port 3000 is already in use",
-        "adapter-express",
-      );
+      await expect(appExpress.listen(3000)).rejects.toThrow(/Port 3000 is in use/);
     });
 
     it("should close an existing server instance before re-listening", async () => {

@@ -236,7 +236,7 @@ The adapter holds output back during a start, so that the banner comes first. Wh
 `bootstrap()` calls the adapter's static `stopBuffering()` and `flushBufferedLogs()` before it logs the
 error: what was held back is printed first, then `Bootstrap failed: <reason>`. An adapter without these
 methods is left alone. The error is then thrown to the caller. Environment errors come before output is
-held back: outside a check run they are only thrown, not logged.
+held back and are logged the same way.
 
 ---
 

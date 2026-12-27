@@ -5,15 +5,18 @@ jest.mock("node:diagnostics_channel", () =>
 );
 
 import { Container, inject, injectable, optional } from "../di/inversify";
+import { FrameworkError } from "@expressots/core-v5/diagnostics";
 import { resetDevWarnings } from "../diagnostics/dev-warning";
 import { Logger } from "../provider/logger/logger.provider";
 import { whenInterceptor } from "./conditional-interceptor";
 import { pipeInterceptors } from "./interceptor-composition";
+import { InterceptorExecutor } from "./interceptor-executor";
 import { Interceptor } from "./interceptor-decorators";
 import { InterceptorRegistry } from "./interceptor-registry";
 import {
+  refuseInterceptors,
+  refuseSkippedInterceptors,
   warnOfInterceptors,
-  warnOfSkippedInterceptors,
 } from "./interceptor-warnings";
 import type { CallHandler, ExecutionContext } from "./interceptor.interface";
 import { LoggingInterceptor } from "./interceptors/logging.interceptor";
@@ -65,129 +68,56 @@ function warnings(...interceptors: Array<unknown>): Array<string> {
   return warn.mock.calls.map(([text]) => String(text).split("\n")[0]);
 }
 
-const notRead = (priority: number, name: string) =>
-  `The priority ${priority} in @Interceptor() of ${name} is not read, so it runs with 100 on GET /.`;
-
-describe("a priority that is not read", () => {
-  it("is named with the field that always counts", () => {
-    expect(warnings(Second, First)).toEqual([
-      notRead(2, "Second"),
-      notRead(1, "First"),
-    ]);
-    const text = String(warn.mock.calls[1][0]);
-    expect(text).toContain("Fix: write priority = 1; as a field of First");
-    expect(text).toContain("Code: EXP4017");
-  });
-
-  it("is named once for each class", () => {
-    warnings(Second, First);
-    expect(warnings(Second, First, Plain)).toHaveLength(2);
-  });
-
-  it.each([
-    ["when", () => [Plain, whenInterceptor(() => true, First)]],
-    ["pipe", () => [pipeInterceptors(Plain, First)]],
-    ["an instance", () => [Plain, new First()]],
-    ["a built-in", () => [LoggingInterceptor, First]],
-  ])("is found in %s", (_name, interceptors) => {
-    expect(warnings(...interceptors())).toEqual([notRead(1, "First")]);
-  });
-
-  it("is found where the container has the class and nothing reads it", () => {
-    container.bind(First).toSelf();
-    expect(warnings(Plain, First)).toEqual([notRead(1, "First")]);
-  });
-
-  it.each([
-    ["the interceptor is alone", () => [First]],
-    ["the order is the same", () => [First, Second, Plain]],
-    ["it is the default", () => [Plain, Default]],
-    ["the class has a field", () => [Plain, WithField]],
-    ["a parent has a field", () => [Plain, Child]],
-    ["the other's priority is only in its source", () => [First, Last]],
-    [
-      "conditions decide about both",
-      () => [sometimes(Plain), sometimes(First)],
-    ],
-  ])("is not named when %s", (_name, interceptors) => {
-    expect(warnings(...interceptors())).toEqual([]);
-  });
-
-  it("is compared with the priority of an instance that exists", () => {
-    container.bind(Last).toConstantValue(new Last());
-    expect(warnings(First, Last)).toEqual([]);
-
-    const early = Object.assign(new Last(), { priority: 50 });
-    container.rebind(Last).toConstantValue(early);
-    expect(warnings(Last, First)).toEqual([notRead(1, "First")]);
-  });
-
-  it("is not named when the container has something else for the class", () => {
-    container.bind(First).to(WithField);
-    container.bind(Second).toDynamicValue(() => new WithField());
-    expect(warnings(Plain, First, Second)).toEqual([]);
-  });
-
-  it("is not named when container.onActivation() may set it", () => {
-    container.bind(First).toSelf();
-    container.onActivation(First, (_context, first) =>
-      Object.assign(first, { priority: 1 }),
-    );
-    expect(warnings(Plain, First)).toEqual([]);
-  });
-
-  it("is not named when a parent's onActivation() may set the other's", () => {
-    const parent = new Container();
-    parent.onActivation(Plain, (_context, plain) =>
-      Object.assign(plain, { priority: 0 }),
-    );
-    container.parent = parent;
-    container.bind(Plain).toSelf();
-    expect(warnings(Plain, First)).toEqual([]);
-  });
-
-  it("is not named when the container fills a property of that name", () => {
-    container.bind("priority").toConstantValue(1);
-    container.bind(Injected).toSelf();
-    expect(warnings(Plain, Injected)).toEqual([]);
-  });
-
-  it("is read again for a class the application binds later", () => {
-    container.bind(First).toSelf().inSingletonScope();
-    container.get(InterceptorRegistry).initialize();
-    container.rebind(First).toSelf().inSingletonScope();
-    expect(warnings(Plain, First)).toEqual([]);
-  });
-
-  it("is not named when the registry has read it", () => {
-    container.bind(First).toSelf().inSingletonScope();
-    container.get(InterceptorRegistry).initialize();
-    expect(warnings(Plain, First)).toEqual([]);
-  });
-});
-
-const sometimes = (type: typeof Base) => whenInterceptor(() => true, type);
-
-// As TypeScript compiles a property with @inject(): not part of the source.
-@Interceptor({ priority: 1 })
-@injectable()
-class Injected extends Base {}
-inject("priority")(Injected.prototype, "priority");
-
-class Last extends Base {
-  priority = 200;
+/** The names of the interceptors in the order in which they run. */
+async function order(...interceptors: Array<unknown>): Promise<Array<string>> {
+  const ran: Array<string> = [];
+  const note = (one: unknown): unknown => {
+    const run = jest
+      .spyOn((one as typeof Base).prototype ?? one, "intercept")
+      .mockImplementation(function (this: object, _context, next) {
+        ran.push(this.constructor.name);
+        return (next as CallHandler).handle();
+      });
+    return run;
+  };
+  for (const one of interceptors) note(one);
+  await new InterceptorExecutor(
+    container.get(InterceptorRegistry),
+    container.get(Logger),
+  ).execute(interceptors, {} as ExecutionContext, async () => undefined);
+  return ran;
 }
 
-@Interceptor()
-class Default extends Base {}
+describe("the number in @Interceptor()", () => {
+  it("counts for a class the container does not have", async () => {
+    expect(await order(Plain, Second, First)).toEqual([
+      "First",
+      "Second",
+      "Plain",
+    ]);
+  });
+
+  it("counts for a class the application binds later", async () => {
+    container.get(InterceptorRegistry).initialize();
+    container.bind(First).toSelf();
+    expect(await order(Plain, First)).toEqual(["First", "Plain"]);
+  });
+
+  it("counts for an instance, also a frozen one", async () => {
+    expect(await order(new Plain(), new First())).toEqual(["First", "Plain"]);
+    const frozen = Object.freeze(new Plain());
+    expect(container.get(InterceptorRegistry).get(frozen)).toBe(frozen);
+  });
+
+  it("gives way to a priority the instance has itself", async () => {
+    expect(await order(WithField, Second)).toEqual(["Second", "WithField"]);
+  });
+});
 
 @Interceptor({ priority: 1 })
 class WithField extends Base {
   priority = 3;
 }
-
-@Interceptor({ priority: 1 })
-class Child extends WithField {}
 
 describe("what a class outside the container asks for", () => {
   @injectable()
@@ -249,15 +179,6 @@ describe("what a class outside the container asks for", () => {
     @injectable()
     class Inherits extends Needs {}
     expect(warnings(Inherits)).toHaveLength(1);
-  });
-
-  it("is said instead of the priority: the fix has that read too", () => {
-    @Interceptor({ priority: 1 })
-    @injectable()
-    class Both extends Needs {}
-    expect(warnings(Plain, Both)).toEqual([
-      "Both gets undefined for Service and Clock on GET /.",
-    ]);
   });
 
   it("is named with the container's own error when it cannot create the class", () => {
@@ -364,7 +285,7 @@ it("creates and binds nothing, also with autoBindInjectable", () => {
   const registry = container.get(InterceptorRegistry);
   const get = jest.spyOn(Container.prototype, "get");
 
-  expect(warnings(Wants, LoggingInterceptor, First)).toHaveLength(1);
+  expect(warnings(Wants, LoggingInterceptor, First)).toEqual([]);
   expect(get).not.toHaveBeenCalled();
   expect(container.isBound(Service)).toBe(false);
   expect(registry.getAll()).toEqual([]);
@@ -375,56 +296,70 @@ it("is silent about a built-in outside the container, and does not create it", (
   expect(container.get(InterceptorRegistry).getAll()).toEqual([]);
 });
 
-it("knows the priority of each built-in without an instance", () => {
-  const logger = new Logger();
-  const service = new PerformanceInterceptorService();
-  for (const instance of [
-    new PerformanceInterceptor(logger, service),
-    new TimeoutInterceptor(),
-    new LoggingInterceptor(logger),
-  ]) {
-    const { priority } = instance;
-    @Interceptor({ priority: priority - 1 })
-    class Before extends Base {}
-    @Interceptor({ priority: priority + 1 })
-    class After extends Base {}
-    const type = instance.constructor;
-
-    resetDevWarnings();
-    warn.mockClear();
-    expect(warnings(type, After)).toEqual([]);
-    expect(warnings(type, Before)).toEqual([notRead(priority - 1, "Before")]);
+const refusalOf = (run: () => unknown): FrameworkError => {
+  try {
+    run();
+  } catch (error) {
+    return error as FrameworkError;
   }
-});
+  throw new Error("nothing was refused");
+};
 
-describe("interceptors that the container cannot run", () => {
-  it("are named with what it said and a fix the application can make", () => {
+describe("interceptors that cannot run refuse the start", () => {
+  it("with what the container said and a fix the application can make", () => {
     container.bind(Logger).toConstantValue(new Logger());
     container.rebind(InterceptorRegistry).toSelf();
-    let error: unknown;
-    try {
-      container.get(InterceptorRegistry);
-    } catch (thrown) {
-      error = thrown;
-    }
-    warnOfSkippedInterceptors(error, "GET /");
-    const text = String(warn.mock.calls[0][0]);
-    expect(text).toMatch(
-      /^The application runs without its interceptors, such as those of GET \/\.\n/,
-    );
-    expect(text).toContain(
+    const error = refusalOf(() => container.get(InterceptorRegistry));
+    const refusal = refusalOf(() => refuseSkippedInterceptors(error, "GET /"));
+    expect(refusal.message).toContain("The interceptors of GET / cannot run");
+    expect(refusal.code).toBe("EXP1013");
+    expect(refusal.details.requestedBy).toBe("GET /");
+    expect(refusal.details.why).toContain(
       "Ambiguous match found for serviceIdentifier: Logger",
     );
-    expect(text).toContain(
-      "Fix: bind Logger once: container.rebind(Logger) replaces",
-    );
-    expect(text).toContain("Code: EXP1013");
+    expect(refusal.details.fix).toContain("container.rebind(Logger) replaces");
   });
 
-  it("are named for any other error too", () => {
-    warnOfSkippedInterceptors(new Error("no log file"), "GET /");
-    const text = String(warn.mock.calls[0][0]);
-    expect(text).toContain("no log file");
-    expect(text).toContain("Code: EXP4017");
+  it("for any other error too", () => {
+    const refusal = refusalOf(() =>
+      refuseSkippedInterceptors(new Error("no log file"), "GET /"),
+    );
+    expect(refusal.code).toBe("EXP4017");
+    expect(refusal.details.why).toContain("no log file");
+  });
+
+  it.each([
+    ["undefined", undefined],
+    ["an object of Object", {}],
+    ["a string", "First"],
+    ["the function arrow", { arrow: () => undefined }.arrow],
+  ])("when a route names %s", (name, member) => {
+    const refusal = refusalOf(() =>
+      refuseInterceptors(new Map([["GET /", [First, member]]])),
+    );
+    expect(refusal.code).toBe("EXP4017");
+    expect(refusal.message).toContain(
+      `GET / names ${name} as an interceptor, and that cannot run.`,
+    );
+    expect(refusal.details).toMatchObject({
+      requestedBy: "GET /",
+      why: expect.any(String),
+      fix: expect.any(String),
+    });
+  });
+
+  it("not for a class, an instance, a group or a condition", () => {
+    const routes = new Map([
+      [
+        "GET /",
+        [
+          First,
+          new Second(),
+          whenInterceptor(() => true, First),
+          pipeInterceptors(First, Second),
+        ],
+      ],
+    ]);
+    expect(() => refuseInterceptors(routes)).not.toThrow();
   });
 });

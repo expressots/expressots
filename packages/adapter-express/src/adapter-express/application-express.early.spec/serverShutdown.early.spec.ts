@@ -3,16 +3,6 @@
 import process from "process";
 import { AppExpress } from "../application-express";
 
-jest.mock("../render/engine", () => {
-  const actual = jest.requireActual("../render/engine");
-  return {
-    ...actual,
-    setEngineEjs: jest.fn(),
-    setEngineHandlebars: jest.fn(),
-    setEnginePug: jest.fn(),
-  };
-});
-
 class MockLogger {
   error = jest.fn();
 }

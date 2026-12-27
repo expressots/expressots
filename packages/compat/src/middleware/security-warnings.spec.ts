@@ -55,8 +55,8 @@ describe("a package that is not installed", () => {
     expect(logged("EXP4011")).toEqual([
       [
         "helmet, cors and express-rate-limit are not installed, so responses have no security headers, the CORS settings are not applied and requests are not limited.",
-        `  Why: this.Middleware.security(), or a preset, asks for them, and looks in the folder the application was started in, ${process.cwd()}.`,
-        "  Fix: run npm install helmet cors express-rate-limit in the application's folder and start it from there, or write headers: false, cors: false, rateLimit: false in security if this is meant.",
+        `  Why: this.Middleware.security(), or a preset, asks for them, and looks from the folder the application was started in, ${process.cwd()}, and from its entry file.`,
+        "  Fix: run npm install helmet cors express-rate-limit in the application's folder, or write headers: false, cors: false, rateLimit: false in security if this is meant.",
         "  Code: EXP4011",
       ].join("\n"),
     ]);
