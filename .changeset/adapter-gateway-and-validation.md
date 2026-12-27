@@ -1,22 +1,12 @@
 ---
-"@expressots/adapter-express": patch
+"@expressots/adapter-express": major
 ---
 
-The gateway proxy, the service client, validation and the middleware of `createMicroAPI()`:
+With `addValidation()`, a typed parameter beside one that names a schema, as `dto` in `@validatedQuery(QueryDto) query, @body() dto: CreateDto`, is treated as it is when it stands alone. 4.6.4 checks its value and hands it over as it arrived. What changes for a running application:
 
-- `ServiceProxy` answers 400 when the path after `pathRewrite` does not start with a single `/`, cannot be decoded or has a `.` or `..` segment, also before a `;`. An empty path is `/`.
-- `ServiceProxy` follows a redirect inside the service and passes one that leads to another origin, or to a path that would be answered with 400, on to the caller, with its `Location`.
-- `ServiceProxy` and `ServiceClient` count for the circuit breaker only failures of the service: no connection, no answer in time and, in `ServiceClient`, a 5xx. These are retried, and in `ServiceClient` a 408 and a 429 too. `CircuitBreaker.execute()` takes a second argument, `isFailure(error)`, that says which errors count.
-- `ServiceClient` calls only the origin of its `baseUrl`. Put each value into a path with `encodeURIComponent()`. A redirect to another origin is followed without the configured headers, except from `http` to `https` on the same host with the default ports.
-- Each parameter of a handler is validated by the schema its decorator names, otherwise by its type: `@validatedQuery(QueryDto) query, @body() dto: CreateDto` validates both.
-- `createMicroAPI()` runs an `ExpressoMiddleware` given to `Middleware.add()`, in the order it was added, and names an entry that it cannot run.
+- The parameter reaches the handler as its class made it: an instance of the class, with the values converted to the declared types, so `?limit=10` is the number `10`. Fields with `@Exclude()` are left out, and `@Expose()` and `@Transform()` apply.
+- `defaultOptions` count for it. With `stripUnknown`, a field without `@Expose()` is left out, and a required one then gets 400. With `group`, a class without a rule in that group gets 400.
+- A body that was not sent gets 400, also where each field of the class is optional.
+- Rules of class-validator need `class-transformer`. Without it the start is refused with `EXP3002`, where 4.6.4 logs a warning: install it.
 
-What changes for a running application:
-
-- A path with a `.` or `..` segment, or one that cannot be decoded, gets 400 from `ServiceProxy`.
-- A redirect to another origin reaches the caller of `ServiceProxy` as the 3xx it is. So does a redirect of the service from `http` to `https`. `ServiceClient` follows it without your headers; a 307 or 308 sends the body there, as `fetch` does.
-- `ServiceClient` refuses an absolute URL to another origin. Create a `ServiceClient` with that `baseUrl`.
-- `ServiceClient` throws a 4xx other than 408 and 429 at once, without another try.
-- A typed parameter beside a named schema is validated: a value that breaks the rules of its class gets 400. Rules of class-validator need `class-transformer`, and the start is refused with `EXP3002` without it.
-- That parameter reaches the handler as its class made it, as it does when it stands alone. Values are converted to the declared types. Fields with `@Exclude()` are left out. `defaultOptions` such as `stripUnknown` count for it.
-- An `ExpressoMiddleware` added to a `createMicroAPI()` application runs.
+With `autoDetection: false` no type is read, and such a parameter arrives unchecked, as it was sent.
