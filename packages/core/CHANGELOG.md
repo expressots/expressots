@@ -1,5 +1,25 @@
 # @expressots/core
 
+## 4.6.3
+
+### Patch Changes
+
+- 0daa456: v4: when a dependency fails at once while another one, made asynchronously, is still being made, the caller gets the first error as before. If the other one fails too, its error is now logged once, and the application goes on. This also holds for the bindings of a `@multiInject()`. When both fail asynchronously, only the first error is reported, as before.
+
+  Also logged once: the later failure of a dependency that `get()` found to be asynchronous, and of the deactivations of `unbind()`, `unbindAsync()`, `unbindAll()` and `unbindAllAsync()`.
+
+- Release v4.6.3
+- 9b953ba: - `@expressots/micro`: on Node, `ctx.body()`, `request.text()` and `request.body` reject when the client closed the connection before the body was read, so that the code after them runs, and a body that comes in small pieces is kept without the runtime's buffers.
+  - `@expressots/core`, v5 preview: in the answer to a failed validation, an error's `field` is cut to 200 characters and its `message` to 500.
+- d9a6ccf: v4: when a validator throws an error with a `code`, as those of system calls and of many libraries have, the 400 says "Validation failed unexpectedly" in production, and the error is logged. The text of an `AppError`, and of an error without a `code`, is sent as before. Development shows every text it showed before.
+
+  Check after the update: an error class of your own that has a `code` no longer sends its text in production when a validator throws it. Throw an `AppError` to send it.
+
+- Updated dependencies
+- Updated dependencies [9b953ba]
+  - @expressots/shared@4.6.3
+  - @expressots/micro@4.6.3
+
 ## 4.6.2
 
 ### Patch Changes
