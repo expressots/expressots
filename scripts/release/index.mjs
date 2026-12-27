@@ -45,6 +45,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
+import { conditionsStage } from "./conditions.mjs";
 import { exec, failure, stopTree, stoppedBy } from "./exec.mjs";
 import {
   RESUME,
@@ -190,6 +191,9 @@ function stepsAskedFor(currentVersion, tags) {
     pending: pendingStep(changesets, fixedGroup()),
   };
 }
+
+/** For a new major version: false when `enforce` is set and a proof is missing. */
+const conditionsHold = (version, enforce) => conditionsStage({ version, enforce, root: ROOT, run: sh, header, record });
 
 // ---------------------------------------------------------------- stage 1
 function preflight() {
@@ -458,6 +462,8 @@ async function versionStage(currentVersion, tags, asked) {
   try { assertNotBehind(line); }
   catch (err) { explain(err); return null; }
   console.log(`  ${c.bold(describe(line))}`);
+
+  if (!conditionsHold(requestedVersion, true)) return null;
 
   const preexisting = pendingChangesets(ROOT);
   if (preexisting.length) record("version", "pre-existing changesets folded into this release", "warn", preexisting.join(", "));
@@ -752,6 +758,11 @@ try {
 const okPreflight = preflight();
 // Before the stages that take minutes: they are for nothing when it refuses.
 const plan = PUBLISH_ONLY ? await resumePlan(currentVersion) : undefined;
+
+// The rest of a release that npm has in part has to go out. Without --yes a
+// person can still choose another version: the version stage checks that one.
+const begun = plan && lockedNames().some((name) => !plan.unpublished.includes(name));
+if (!conditionsHold(planned.version, !REPORT_ONLY && !begun && (PUBLISH_ONLY || YES))) process.exit(1);
 
 let okPackages = true;
 if (plan && !plan.unpublished.length) record("verify", "build, tests, package checks and smoke test", "skip", "every package is on npm already");

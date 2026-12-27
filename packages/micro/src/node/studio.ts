@@ -1,6 +1,6 @@
 /**
  * ExpressoTS Studio for a micro application on Node. `serve()` starts the
- * Studio agent the way adapter-express does: in development, or when asked
+ * Studio agent where the environment is `"development"`, or when asked
  * for, and only when `@expressots/studio-agent` is installed. The agent
  * then lists the routes from `app.routes()` and records each request
  * through a wrapper around the fetch handler, so it works whatever server
