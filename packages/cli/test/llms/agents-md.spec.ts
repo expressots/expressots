@@ -137,7 +137,8 @@ describe("the examples in templates/v5-preview/AGENTS.md", () => {
 		fs.mkdirSync(path.join(dir, "src/notices"));
 		fs.writeFileSync(
 			path.join(dir, "src/notices/notice.controller.ts"),
-			`import { sameAccount } from "../auth/same-account.guard";
+			`import type { Principal } from "@expressots/core";
+import { sameAccount } from "../auth/same-account.guard";
 ${controller.trimEnd().replace(
 	/\}$/,
 	() => `
