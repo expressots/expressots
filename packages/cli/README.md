@@ -139,6 +139,14 @@ two controllers declare that route. If the v4 half does not start, v5's routes a
 listed, `v4.error` says why, and the exit code is 1. An `@expressots/core` older than the
 CLI does not list v4's routes, and `inspect` says so.
 
+### Use cases
+
+In a v5 project `expressots g s order-create post` writes the controller, its DTO and,
+the first time, `OrderModule`. The logic goes into the controller, which calls the
+repository. When a route does more than one thing, such as store and then publish an
+event, `expressots g usecase order-create` writes `CreateUseCase` beside it: inject
+it in the controller. In a v4 project `g s` still writes the use case too.
+
 ### Names of generated classes
 
 A class is named after the last word: `expressots g s user-create` writes
