@@ -615,6 +615,8 @@ Some answers change that no finding names, in every project:
   also where an exception filter of v4 had the message in `title`.
 - The JSON body `null` still answers 400, as a validation error (`EXP3003`) where v4
   said that the body could not be parsed.
+- A body over 1 MB answers 413 where v4 was not told to read bodies, as in the two
+  templates: v4 answered 400 there, to a body of any size.
 - No answer has an `X-Powered-By`.
 - A redirect written as a `Response` has no body. Express sent a line of text.
 - No answer has an `ETag`, so `If-None-Match` gets the whole answer again, not 304.
@@ -670,6 +672,10 @@ sets a header, does not count. v5 does not run any of them, so the routes that m
 `public`. `--without <name>` accepts the loss, and `middleware-dropped` lists every
 route that loses it. Without an `Authenticator` those routes stay on v4
 (`auth-provider`), whatever `--without` says. A name `--without` does not know is refused.
+
+v4 goes without a rate limit or a session whose package is missing. Where it is neither
+installed nor named in `package.json`, nothing is lost: `express-middleware` then says
+so as `CHANGED`, and what to write in v5 to have one.
 
 When two routes match one request, v4 asks the controller imported last and v5 the
 one listed first. Where that is another one, `shadowed-route` blocks and names both.

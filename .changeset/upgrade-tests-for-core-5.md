@@ -7,5 +7,6 @@
 - `empty-get` blocks a GET that can return `null` through a promise of a library's own class, as Prisma's `findUnique()`. It moved without a finding, and an unknown id got 200 with `null` where v4 answered 404.
 - A test that reads `container` or `port` of `createTestApp()` keeps `@expressots/compat`.
 - `guard-status` says which anonymous callers got 403 with 4.x and with `@expressots/compat` 5.
-- `express-middleware` says when `helmet` or `express-rate-limit` is not installed, since v4 goes without it then.
+- A rate limit no longer blocks where `express-rate-limit` is neither installed nor named in `package.json`: v4 limits nothing there, so nothing is lost. `express-middleware` says so as `changed`, with the `rateLimit()` to write for v5. `session()` and `headers: "lusca"` are treated alike. Where `package.json` names the package and it is not installed, it blocks and says why.
+- `express-middleware` says when `helmet` is not installed, since v4 sends none of its headers then.
 - `event-options` says that v5 has no `EventRecorder`, and `v4-test` what to do with a value a test makes itself, as a random secret.
