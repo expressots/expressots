@@ -328,6 +328,9 @@ export const FilesModule = createModule([Files]);
 			expect.stringContaining(
 				"keeps @expressots/adapter-express, for src/auth.ts:1, src/health.ts:1 and src/orders.ts:1.",
 			),
+			expect.stringContaining(
+				"package.json keeps v4's API, @expressots/compat under the name @expressots/core, for src/auth.ts:2, src/health.ts:2, src/orders.ts:2.",
+			),
 		]);
 		for (const name of ["auth", "health", "orders"])
 			edit(`src/${name}.ts`, (text) =>
