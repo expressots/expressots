@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { markMiddleware } from "./known-middleware.js";
-import { namesOrigins, safeCorsOptions } from "./safe-cors-options.js";
+import { safeCorsOptions, unnamedOrigin } from "./safe-cors-options.js";
 import {
   forgetMissingPackages,
   isProtectionPackage,
@@ -245,7 +245,7 @@ function middlewareResolver(
   // Before anything else, so that unsafe options are refused whether or
   // not the package is installed.
   const isCors = packageName === "cors";
-  const originsUnnamed = isCors && !namesOrigins(options[0]);
+  const unnamed = isCors ? unnamedOrigin(options[0]) : undefined;
   if (isCors) {
     options = [safeCorsOptions(options[0]), ...options.slice(1)];
   }
@@ -284,7 +284,7 @@ function middlewareResolver(
     return null;
   }
 
-  if (originsUnnamed) warnOfUnnamedOrigins();
+  if (unnamed) warnOfUnnamedOrigins(unnamed);
 
   try {
     // Filter out undefined options to avoid passing them to middleware

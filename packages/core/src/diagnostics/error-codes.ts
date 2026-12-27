@@ -250,7 +250,7 @@ export const frameworkErrorCodes = {
   EXP4021: {
     title: "No CORS origin is named",
     summary:
-      "security() or a preset was given no cors.origin, so browsers refuse other websites the answers of the application. Up to version 4 every origin was accepted.",
+      "security() or a preset was given no cors.origin, or one without a value, such as an environment variable that is not set. Browsers refuse other websites the answers of the application. Up to version 4, leaving it out accepted every origin.",
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 

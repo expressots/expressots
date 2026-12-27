@@ -23,16 +23,35 @@ function allowsAnyOrigin(origin: unknown): boolean {
  * Whether CORS options say which origins are allowed, be it every one or none.
  * Without an `origin` of its own, the `cors` package would take an object for
  * every origin. A function gives the options per request, so it says it too.
- *
- * @internal
  */
-export function namesOrigins(options: unknown): boolean {
+function namesOrigins(options: unknown): boolean {
   if (typeof options === "function") return true;
   return (
     typeof options === "object" &&
     options !== null &&
     Object.prototype.hasOwnProperty.call(options, "origin")
   );
+}
+
+/** Why CORS options name no origin. */
+export type UnnamedOrigin =
+  "left out" | "undefined" | "null" | "an empty string";
+
+/**
+ * Why no other origin is allowed, where the application may not know it: the
+ * `origin` is left out, or has no value, as from an environment variable that
+ * is not set. `false` and an empty list are written on purpose.
+ *
+ * @returns Nothing when the options say which origins are allowed.
+ * @internal
+ */
+export function unnamedOrigin(options: unknown): UnnamedOrigin | undefined {
+  if (!namesOrigins(options)) return "left out";
+  if (typeof options === "function") return undefined;
+  const { origin } = options as { origin?: unknown };
+  if (origin === undefined) return "undefined";
+  if (origin === null) return "null";
+  return origin === "" ? "an empty string" : undefined;
 }
 
 /**

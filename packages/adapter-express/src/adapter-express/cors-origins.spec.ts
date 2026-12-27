@@ -48,6 +48,11 @@ const cases = {
   "origin true": `m.security({ cors: { origin: true } })`,
   "origin false": `m.security({ cors: { origin: false } })`,
   "origin undefined": `m.security({ cors: { origin: undefined } })`,
+  "origin null": `m.security({ cors: { origin: null } })`,
+  "origin empty": `m.security({ cors: { origin: "" } })`,
+  "origin empty list": `m.security({ cors: { origin: [] } })`,
+  "origin of a variable": `m.security({ cors: { origin: process.env.ALLOWED_ORIGIN } })`,
+  "api, origin of a variable": `m.applyPreset("api", { security: { cors: { origin: process.env.ALLOWED_ORIGIN } } })`,
   "origin list": `m.security({ cors: { origin: [NAMED] } })`,
   "origin pattern": `m.security({ cors: { origin: /^https:\\/\\/app\\.example\\.com$/ } })`,
   "origin function": `m.security({ cors: { origin: (origin, done) => done(null, origin === NAMED) } })`,
@@ -212,6 +217,11 @@ describe("other websites", () => {
     ["cors: false", [null, null, null, null]],
     ["origin false", [null, null, null, null]],
     ["origin undefined", [null, null, null, null]],
+    ["origin null", [null, null, null, null]],
+    ["origin empty", [null, null, null, null]],
+    ["origin empty list", [null, null, null, null]],
+    ["origin of a variable", [null, null, null, null]],
+    ["api, origin of a variable", [null, null, null, null]],
   ])("get from %s what the application asks for", (name, expected) => {
     expect(origins(name)).toEqual(expected);
   });
@@ -249,6 +259,29 @@ describe("the line at the start", () => {
     expect(text).toContain(
       `this.Middleware.applyPreset("api", { security: { cors: { origin: ["${NAMED}"] } } })`,
     );
+  });
+
+  const UNSET =
+    "cors.origin that is undefined, for example because an environment variable is not set";
+
+  it.each<[Case, Record<string, string>, string]>([
+    ["origin of a variable", {}, UNSET],
+    ["api, origin of a variable", {}, UNSET],
+    ["origin of a variable", { ALLOWED_ORIGIN: "" }, "cors.origin that is an empty string"],
+    ["origin null", {}, "cors.origin that is null"],
+  ])("says why with %s and %j", (name, env, why) => {
+    const run = start({ ...env, APP_CASE: name });
+
+    expect(lines(run)).toBe(1);
+    expect(output(run)).toContain(why);
+  });
+
+  it.each<[Case, Record<string, string>]>([
+    ["origin of a variable", { ALLOWED_ORIGIN: NAMED }],
+    ["origin false", {}],
+    ["origin empty list", {}],
+  ])("is not there with %s and %j", (name, env) => {
+    expect(lines(start({ ...env, APP_CASE: name }))).toBe(0);
   });
 
   it("is not there when the cors package is missing: EXP4011 says that", () => {

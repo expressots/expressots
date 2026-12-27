@@ -1,6 +1,7 @@
 import { startupWarning } from "../diagnostics/dev-warning.js";
 import { listNames } from "../utils/list-names.js";
 import type { SecurityConfig } from "./middleware-config.js";
+import type { UnnamedOrigin } from "./safe-cors-options.js";
 
 /** What the application goes without when a package is not installed. */
 const PROTECTIONS = {
@@ -62,15 +63,21 @@ export function forgetMissingPackages(): void {
  * Warn, in every environment, that other websites are refused only because
  * the application named none (EXP4021).
  *
+ * @param unnamed - Whether `origin` was left out, or the value it had.
  * @internal
  */
-export function warnOfUnnamedOrigins(): void {
+export function warnOfUnnamedOrigins(unnamed: UnnamedOrigin): void {
+  const isLeftOut = unnamed === "left out";
+  const given = isLeftOut
+    ? "no cors.origin, and since 5.0 that allows no other origin"
+    : `a cors.origin that is ${unnamed}, for example because an environment variable is ${unnamed === "an empty string" ? "empty" : "not set"}, and that allows no other origin`;
+
   startupWarning("EXP4021", () => ({
     summary:
       "Browsers refuse other websites the answers of this application: no CORS origin is named.",
     details: {
-      why: "this.Middleware.security(), or a preset, was given no cors.origin, and since 5.0 that allows no other origin. Pages of the application's own origin, and callers that are not browsers, are not affected.",
-      fix: 'name the websites, in the call that is there: this.Middleware.security({ cors: { origin: ["https://app.example.com"] } }), or for a preset this.Middleware.applyPreset("api", { security: { cors: { origin: ["https://app.example.com"] } } }). In place of security("api"), add rateLimit: true to keep its limit. If no other website calls the application, write cors: false there.',
+      why: `this.Middleware.security(), or a preset, was given ${given}. Pages of the application's own origin, and callers that are not browsers, are not affected.`,
+      fix: `${isLeftOut ? "" : "give the variable its value, or "}name the websites, in the call that is there: this.Middleware.security({ cors: { origin: ["https://app.example.com"] } }), or for a preset this.Middleware.applyPreset("api", { security: { cors: { origin: ["https://app.example.com"] } } }). In place of security("api"), add rateLimit: true to keep its limit. If no other website calls the application, write cors: false there.`,
     },
   }));
 }

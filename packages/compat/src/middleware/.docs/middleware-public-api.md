@@ -48,7 +48,8 @@ export class App extends AppExpress {
 ### CORS
 
 No other website may call the application until its origin is named. Without
-one, the start says so (EXP4021):
+one, or with one that is `undefined` because an environment variable is not
+set, the start says so (EXP4021):
 
 ```typescript
 services.Middleware.security({

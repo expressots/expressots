@@ -198,7 +198,6 @@ describe("an application that names no origin", () => {
     ["cors: false", { cors: false }],
     ["cors: true", { cors: true }],
     ["origin: false", { cors: { origin: false } }],
-    ["origin: undefined, as before", { cors: { origin: undefined } }],
     ["an empty list", { cors: { origin: [] } }],
     ["*", { cors: { origin: "*" } }],
     ["a list", { cors: { origin: [LISTED] } }],
@@ -206,6 +205,21 @@ describe("an application that names no origin", () => {
     new Middleware().security(config);
 
     expect(lines()).toBe(0);
+  });
+
+  it.each([
+    [undefined, "undefined", "not set"],
+    [null, "null", "not set"],
+    ["", "an empty string", "empty"],
+  ])("is told that the origin %j has no value", (origin, named, variable) => {
+    new Middleware().security({
+      cors: { origin: origin as undefined, credentials: true },
+    });
+
+    expect(lines()).toBe(1);
+    expect(warn.mock.calls.flat().join()).toContain(
+      `was given a cors.origin that is ${named}, for example because an environment variable is ${variable}, and that allows no other origin.`,
+    );
   });
 
   it("is not told when CORS was set before", () => {
