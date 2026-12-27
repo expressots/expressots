@@ -175,7 +175,9 @@ describe("serve() in production", () => {
     ],
     [
       "the application takes all the time",
-      "v5 = hang; options.shutdown = { timeout: 500 };",
+      // v4 has 50 ms left at most, less than a timer may take on a busy machine: it answers at once.
+      `v5 = hang; options.shutdown = { timeout: 500 };
+      v4 = async () => console.log(JSON.stringify({ message: "v4" }));`,
       ["The application's stop() took longer", "v4", "The server stopped"],
       1,
     ],
