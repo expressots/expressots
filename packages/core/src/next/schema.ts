@@ -24,6 +24,8 @@ export interface FieldError {
  * in the part's place, or add to the errors. At once when the schema is synchronous (zod is), so
  * the common case adds no promise to the request; `pending` gets the rest.
  * An answer lists 100 errors: one more is collected, to know there are more.
+ * A field is cut to 200 characters and a message to 500, as both can repeat a
+ * key that was sent.
  */
 export function take(
   result: StandardResult<unknown> | Promise<StandardResult<unknown>>,
@@ -50,23 +52,24 @@ export function take(
         keys?: unknown;
       };
       const path = (issue.path ?? []).map((key) =>
-        String(typeof key === "object" && key !== null ? key.key : key),
+        String(typeof key === "object" && key !== null ? key.key : key).slice(
+          0,
+          200,
+        ),
       );
       // zod names unknown keys in one issue at the object's own path: give
       // each key its own error, as v4's adapter does since #1046.
       const found =
         code === "unrecognized_keys" && Array.isArray(keys)
-          ? keys
-              .slice(0, 101)
-              .map((key) => [
-                [...path, String(key)].join("."),
-                `Unrecognized key: "${String(key)}"`,
-              ])
-          : [[path.join("."), issue.message]];
+          ? keys.slice(0, 101).map((key) => {
+              const name = String(key).slice(0, 200);
+              return [[...path, name].join("."), `Unrecognized key: "${name}"`];
+            })
+          : [[path.join("."), issue.message?.slice(0, 500)]];
       for (const [field, message] of found)
         errors.push({
           in: part,
-          field,
+          field: field.slice(0, 200),
           message,
           code: (typeof code === "string" && code) || undefined,
         });

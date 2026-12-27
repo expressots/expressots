@@ -23,6 +23,8 @@ export function collect(
   tooLarge: (limit: number) => Error,
 ): Promise<Array<Buffer>> {
   return new Promise((resolve, reject) => {
+    // It has no event left to give.
+    if (req.destroyed) return void reject(clientLeft());
     const chunks: Array<Buffer> = [];
     let total = 0;
     let block: Buffer | undefined;
@@ -130,6 +132,8 @@ export function bodySource(req: IncomingMessage): BodySource {
   let feeds: Array<(...args: Array<unknown>) => void> = [];
   const open = (): ReadableStreamDefaultReader<Uint8Array> => {
     if (reader) return reader;
+    // `toWeb()` would give an empty body. Destroyed after its end is no client that left.
+    if (req.readableAborted) throw clientLeft();
     const before = req.listeners("data");
     reader = (Readable.toWeb(req) as ReadableStream<Uint8Array>).getReader();
     feeds = (req.listeners("data") as typeof feeds).filter((feed) => !before.includes(feed));
