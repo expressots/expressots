@@ -1,7 +1,7 @@
 /**
- * The examples in the v5 template's AGENTS.md, a route and a guard, are what a
- * coding agent copies: put into the template, they compile, pass `check` and
- * answer.
+ * The examples of the v5 template, a feature with its test in AGENTS.md and a
+ * guard in docs/agents.md, are what a coding agent copies: put into the
+ * template, they compile, pass `check` and their test, and answer.
  */
 
 import { spawnSync } from "node:child_process";
@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-jest.setTimeout(90_000);
+jest.setTimeout(120_000);
 
 const PACKAGES = path.resolve(__dirname, "../../..");
 const TEMPLATE = path.resolve(PACKAGES, "../templates/v5-preview");
@@ -47,6 +47,13 @@ const ask = async ([token, path, body, account]) => {
 })();
 `;
 
+const read = (name: string): string =>
+	fs.readFileSync(path.join(TEMPLATE, name), "utf8").replace(/\r\n/g, "\n");
+
+/** The blocks of TypeScript in a guide. */
+const examples = (name: string): Array<string> =>
+	[...read(name).matchAll(/```ts\n([^]*?)```/g)].map((match) => match[1]);
+
 describe("the examples in templates/v5-preview/AGENTS.md", () => {
 	let dir: string;
 	const run = (...args: Array<string>) =>
@@ -79,6 +86,8 @@ describe("the examples in templates/v5-preview/AGENTS.md", () => {
 			"expressots.config.ts",
 			"tsconfig.json",
 			"tsconfig.build.json",
+			"jest.config.ts",
+			"test",
 		])
 			fs.cpSync(path.join(TEMPLATE, name), path.join(dir, name), {
 				recursive: true,
@@ -93,42 +102,42 @@ describe("the examples in templates/v5-preview/AGENTS.md", () => {
 		link(path.join(PACKAGES, "core"), "@expressots/core");
 		link(path.join(PACKAGES, "micro"), "@expressots/micro");
 		link(path.join(PACKAGES, "core/node_modules/zod"), "zod");
-		for (const name of ["@types/node", "@types/jest"])
+		for (const name of ["@types/node", "@types/jest", "jest", "ts-jest"])
 			link(path.join(PACKAGES, "cli/node_modules", name), name);
 
-		const guide = fs
-			.readFileSync(path.join(TEMPLATE, "AGENTS.md"), "utf8")
-			.replace(/\r\n/g, "\n");
-		const [example = "", guardExample = ""] = [
-			...guide.matchAll(/```ts\n([^]*?)```/g),
-		].map((match) => match[1]);
-		const files = example.split(/^(?=\/\/ src\/)/m);
+		const [example = "", ...others] = examples("AGENTS.md");
+		expect(others).toEqual([]);
+		const files = example.split(/^(?=\/\/ (?:src|test)\/)/m);
 		expect(
 			files.map((one) => /^\/\/ ([\w./-]+\.ts)/.exec(one)?.[1]),
 		).toEqual([
+			"src/notices/notice.repository.ts",
 			"src/notices/notice.controller.ts",
 			"src/notices/notice.module.ts",
 			"src/app.ts",
+			"test/notices.spec.ts",
 		]);
-
-		const [controller, module, wiring] = files;
+		const [repository, controller, module, wiring, spec] = files;
+		const [guardExample = ""] = examples("docs/agents.md");
 
 		// The guard's file, and its line for a route: put on two routes of the
 		// example's controller, of which the second is public.
 		const [, guardFile] = /^\/\/ ([\w./-]+\.ts)/.exec(guardExample) ?? [];
 		expect(guardFile).toBe("src/auth/same-account.guard.ts");
 		fs.writeFileSync(path.join(dir, guardFile), guardExample);
-		const route = /^\/\/ (@GET\(.*\))$/m.exec(guardExample)?.[1] ?? "";
+		// Under "/own": GET "/:topic" of the example takes every shorter path.
+		const route = (
+			/^\/\/ (@GET\(.*\))$/m.exec(guardExample)?.[1] ?? ""
+		).replace("/mine", "/own/mine");
 		expect(route).toContain("guards: [sameAccount]");
 		const open = route
-			.replace("/mine", "/open")
+			.replace("/own/mine", "/own/open")
 			.replace("{ guards", "{ public: true, guards");
 
 		fs.mkdirSync(path.join(dir, "src/notices"));
 		fs.writeFileSync(
 			path.join(dir, "src/notices/notice.controller.ts"),
-			`import { GET } from "@expressots/core/next";
-import { sameAccount } from "../auth/same-account.guard";
+			`import { sameAccount } from "../auth/same-account.guard";
 ${controller.trimEnd().replace(
 	/\}$/,
 	() => `
@@ -145,10 +154,12 @@ ${controller.trimEnd().replace(
 `,
 )}`,
 		);
-		fs.writeFileSync(
-			path.join(dir, "src/notices/notice.module.ts"),
-			module,
-		);
+		for (const [name, text] of [
+			["src/notices/notice.repository.ts", repository],
+			["src/notices/notice.module.ts", module],
+			["test/notices.spec.ts", spec],
+		])
+			fs.writeFileSync(path.join(dir, name), text);
 		// The two lines for src/app.ts: an import, and the list of modules in
 		// place of the template's own.
 		const [importLine, createLine] = wiring
@@ -170,33 +181,66 @@ ${controller.trimEnd().replace(
 	it("compiles in the template, and answers 200, 400, 401, 403 and 404", () => {
 		expect(run(TSC, "-p", "tsconfig.build.json").stdout).toBe("");
 
-		const user = { name: "Grace", email: "grace@example.com" };
+		const news = "/api/notices/news";
 		const text = { text: "Hello" };
 		const answers = ask(
-			[ADMIN, "/api/users", user],
-			[ADMIN, "/api/notices/1", text],
-			[ADMIN, "/api/notices/1", { text: "", extra: true }],
-			[ADMIN, "/api/notices/x", text],
-			["", "/api/notices/1", text],
-			[MEMBER, "/api/notices/1", text],
-			[ADMIN, "/api/notices/2", text],
+			["", news],
+			[ADMIN, news, text],
+			[ADMIN, news, { text: "", extra: true }],
+			[ADMIN, `/api/notices/${"x".repeat(21)}`, text],
+			["", news, text],
+			[MEMBER, news, text],
+			["", news],
 		);
+		const notice = { text: "Hello", from: "Ada" };
 		expect(answers.map(([status, body]) => [status, body])).toEqual([
-			[201, expect.objectContaining({ id: 1 })],
-			[200, { to: "Grace", from: "Ada", text: "Hello" }],
+			[404, expect.objectContaining({ detail: "No such topic" })],
+			[201, notice],
 			[400, expect.objectContaining({ errorCode: "EXP3003" })],
 			[400, expect.objectContaining({ errorCode: "EXP3003" })],
 			[401, expect.objectContaining({ errorCode: "EXP2005" })],
 			[403, expect.objectContaining({ errorCode: "EXP2006" })],
-			[404, expect.objectContaining({ detail: "No such user" })],
+			[200, [notice]],
 		]);
+	});
+
+	it("has a test that passes, beside the template's own", () => {
+		const { success, testResults } = JSON.parse(
+			run(require.resolve("jest/bin/jest"), "--no-cache", "--json")
+				.stdout,
+		);
+		expect(success).toBe(true);
+		expect(
+			testResults.map((one: { name: string }) => path.basename(one.name)),
+		).toEqual(expect.arrayContaining(["app.spec.ts", "notices.spec.ts"]));
+	});
+
+	it("shows a body that needs one of its fields and takes no other", () => {
+		const schema = /^- A body with .*: `(z\..*)`\.$/m
+			.exec(read("docs/agents.md"))?.[1]
+			.replace("{ … }", "{ a: z.string(), b: z.number() }");
+		const { stdout, stderr } = run(
+			"-e",
+			`const { z } = require("zod"); const S = ${schema};
+			const bodies = [{}, { a: "x" }, { b: 1 }, { a: 1 }, { a: "x", c: 1 }];
+			console.log(JSON.stringify(bodies.map((b) => S.safeParse(b).success)));`,
+		);
+		expect(stderr).toBe("");
+		expect(JSON.parse(stdout)).toEqual([false, true, true, false, false]);
+	});
+
+	// Every request to the model carries it: what only some changes need goes
+	// to docs/agents.md, which AGENTS.md names.
+	it("is at most 6,000 characters, and names the file with the rest", () => {
+		expect(read("AGENTS.md").length).toBeLessThanOrEqual(6_000);
+		expect(read("AGENTS.md")).toContain("`docs/agents.md`");
 	});
 
 	it("has a guard that lets the right header through, and refuses none or a wrong one", () => {
 		expect(run(TSC, "-p", "tsconfig.build.json").stdout).toBe("");
 
-		const mine = "/api/notices/mine";
-		const open = "/api/notices/open";
+		const mine = "/api/notices/own/mine";
+		const open = "/api/notices/own/open";
 		const forbidden = expect.objectContaining({ errorCode: "EXP2006" });
 		const anonymous = expect.objectContaining({ errorCode: "EXP2005" });
 		expect(
@@ -222,8 +266,8 @@ ${controller.trimEnd().replace(
 	});
 
 	it("names files of types that the package has", () => {
-		const guide = fs.readFileSync(path.join(TEMPLATE, "AGENTS.md"), "utf8");
-		const line = /^- Types: .*$/m.exec(guide)?.[0] ?? "";
+		const line =
+			/^## Type files\n\n(.*)$/m.exec(read("docs/agents.md"))?.[1] ?? "";
 		const [first, ...beside] = [...line.matchAll(/`([^`]+\.d\.ts)`/g)].map(
 			(match) => match[1],
 		);
