@@ -1,41 +1,59 @@
 # 11-testing
 
-Unit, integration, and load testing patterns with `@expressots/core` testing utilities.
+Tests to copy from: a service on its own, the whole application in process, and parts of it replaced.
 
-## Documentation
-
-- [Testing feature guide](https://doc.expresso-ts.com/docs/features/testing)
-
-## Quick start
+## Run
 
 ```bash
 npm install
-cp .env.example .env
-npm run dev
+echo "API_TOKEN=$(openssl rand -hex 32)" > .env
+npm run dev      # http://localhost:3000/api
 ```
 
-Try the calculator endpoints:
+## Try it
 
 ```bash
-curl "http://localhost:3000/api/calculator/add?a=2&b=3"
-curl "http://localhost:3000/api/calculator/multiply?a=4&b=5"
+set -a; . ./.env; set +a
+curl -i 'localhost:3000/api/calculator/add?a=2&b=3'         # 200: public
+curl -i 'localhost:3000/api/calculator/add?a=two&b=3'       # 400: names a
+curl -i -X POST localhost:3000/api/history                  # 401: needs a caller
+curl -i localhost:3000/api/history \
+  -H "authorization: Bearer $API_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"operation":"divide","a":9,"b":3}'                   # 201
+curl -i -X DELETE localhost:3000/api/history \
+  -H "authorization: Bearer $API_TOKEN"                     # 403: for an admin
 ```
+
+## How it works
+
+- `createTestApp(app)` starts a copy of the application with instances of its own, and answers in process: no server, no port. `cleanup()` stops it.
+- `.execute()` sends the request. Without it nothing is sent, and no `expectStatus()` is checked.
+- `mockProviders` replaces a provider by its class or token. The real one is not made: a test needs no database.
+- To be signed in, send a token with `.auth(token)`, or replace the authenticator: then a test chooses the name and the roles.
+- `src/env.ts` reads the variables when a test imports the application. To change one, replace `ENV`; the option `env` of `createTestApp()` comes too late for it. `jest.config.ts` sets the secret for all tests, new for each run.
+- No test measures time: that fails on a slow machine. For a load test, run a tool such as `npx autocannon` against `npm run build && npm run prod`.
+
+## Files
+
+| File                             | What it shows                                                             |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| `test/unit/calculator.spec.ts`   | A service, with no application                                            |
+| `test/integration/api.spec.ts`   | Statuses, bodies, refusals, 100 requests at once, which routes are public |
+| `test/integration/mocks.spec.ts` | A repository, the caller and a variable replaced                          |
+| `jest.config.ts`                 | ts-jest with type checking, and the secret for the tests                  |
+| `src/calculator/`                | What is tested: public routes, routes with guards, a service              |
 
 ## Tests
 
 ```bash
-npm test
+npm test                 # the wiring check, then all tests
+npx jest test/unit       # one folder
+npx jest --watchAll
 ```
 
-This example includes:
+## Next
 
-- `test/unit/calculator.spec.ts` - pure unit tests for `CalculatorService`
-- `test/integration/api.spec.ts` - HTTP integration tests with `createTestApp`; `shutdown: true` makes `cleanup()` stop the application, so Jest ends by itself
-- `test/load/smoke.spec.ts` - concurrent request smoke test with `loadTest`
-
-## Related examples
-
-| Example                              | Topic         |
-| ------------------------------------ | ------------- |
-| [01-starter-api](../01-starter-api/) | Minimal API   |
-| [08-events](../08-events/)           | Domain events |
+- [Testing](https://doc.expresso-ts.com/docs/v5-preview/testing)
+- [Guards](https://doc.expresso-ts.com/docs/v5-preview/guards)
+- [Environment variables in a test](https://doc.expresso-ts.com/docs/v5-preview/environment#in-a-test)
