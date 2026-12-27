@@ -4,6 +4,8 @@
  * `upgrade` does not guess.
  */
 
+import { SCOPE_FIX } from "../check/custom-scopes";
+
 /**
  * The entry of `@expressots/micro` that exports `cors()` and
  * `secureHeaders()`. Named in one place: it is built separately.
@@ -72,6 +74,8 @@ const OWN_GUARD =
 	"Write a guard class whose canActivate() reads only context.principal and context.route.params, and name it in @UseGuards()";
 const OWN_INTERCEPTOR =
 	"Write an interceptor class that only calls next.handle(), or remove it";
+/** The fix of EXP4013, which 5.0 gives for a scope of the project's own. */
+const OWN_SCOPE = `For a scope of your own, register it ${SCOPE_FIX} For one instance per request use @provide(X), for a new one each time @provideTransient(X)`;
 const NO_LAZY = "Use CreateModule([...])";
 const ONE_ROUTE_PER_METHOD =
 	"Write one method for each HTTP method, with @Get, @Post, @Put, @Patch or @Delete";
@@ -138,10 +142,10 @@ export const NO_V5_FORM: Readonly<Record<string, string>> = {
 	preDestroy:
 		"Rename the method to shutdown(), and implement IShutdown on a @provideSingleton() class",
 	provideInScope:
-		"Use @provideSingleton(X), @provide(X) (per request) or @provideTransient(X)",
+		OWN_SCOPE,
 	Provider:
-		"Use @provideSingleton(X), @provide(X) (per request) or @provideTransient(X)",
-	scope: "Use @provideSingleton(X), @provide(X) (per request) or @provideTransient(X)",
+		OWN_SCOPE,
+	scope: OWN_SCOPE,
 	CreateLazyModule: NO_LAZY,
 	createLazyModule: NO_LAZY,
 	LazyModule: NO_LAZY,

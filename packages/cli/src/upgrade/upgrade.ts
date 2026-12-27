@@ -29,7 +29,13 @@ import { reaches, readsOnLoad } from "./env-order";
 import { byHand, whyAuth, ANY_CASE, REFUSE_FIRST } from "./express";
 import { LoadOrder } from "./load-order";
 import { dirname, join, relative } from "./paths";
-import { ADAPTER, ProjectFiles } from "./project-files";
+import {
+	ADAPTER,
+	CORE,
+	ProjectFiles,
+	V5_ALONE,
+	V5_BESIDE_V4,
+} from "./project-files";
 import { oldMicro, Project, V4_MODULE } from "./project";
 import { type NewError, newErrors } from "./proof";
 import { Rewrite } from "./rewrite";
@@ -42,6 +48,8 @@ import {
 import { UpgradeError } from "./upgrade-error";
 import type { Listed } from "./mixed";
 import type { WritePlan } from "./write";
+import { ALL_OF_V4 } from "../check/run-check";
+import { customScopesIn, SCOPE_FIX, SCOPE_WHY } from "../check/custom-scopes";
 import { covers } from "../utils/route-covers";
 
 export { covers };
@@ -155,7 +163,7 @@ class Upgrade {
 		if (!app && done.length === 0)
 			throw new UpgradeError(
 				`No class here extends AppExpress, so this is not a v4 application upgrade can read. It looked in ${this.p.lookedIn()}.`,
-				"An application made with micro() or createMicroAPI() has no modules to move. Otherwise check sourceRoot in expressots.config.ts and include in tsconfig.json.",
+				`An application made with micro() or createMicroAPI() has no modules to move, and stays on v4's API with 5.0: ${ALL_OF_V4} Otherwise check sourceRoot in expressots.config.ts and include in tsconfig.json.`,
 			);
 		for (const from of unresolved)
 			this.reporter("*")(
@@ -166,6 +174,11 @@ class Upgrade {
 				from.text.startsWith(".")
 					? "Restore the file, or generate it if a tool writes it."
 					: "Install the project's packages (npm install).",
+			);
+		if (app && this.p.isCore5)
+			throw new UpgradeError(
+				`${this.p.name(app)}, ${this.at(app)}, is a v4 application, and the installed @expressots/core is v5's own, so v4's types are not there to read.`,
+				`${ALL_OF_V4} Then run upgrade again.`,
 			);
 		if (app) this.read(app);
 		const old = this.slices.length > 0 && oldMicro(this.p.root);
@@ -182,7 +195,7 @@ class Upgrade {
 		if (app) {
 			this.prove(app);
 			this.projectFiles(app);
-		} else if (this.ownFiles.hasAdapter) this.moveFiles();
+		} else this.moveFiles();
 		return this.report(done);
 	}
 
@@ -472,7 +485,7 @@ class Upgrade {
 				"unknown-code",
 				value,
 				`CreateModule() of ${slice.name} has a scope or bindings after its list. v5's createModule() takes the list alone.`,
-				"Mark each class with @provide(), @provideSingleton() or @provideTransient() instead.",
+				`Take it out, and mark each class. Where the scope is one of your own, register each ${SCOPE_FIX}`,
 			);
 		this.entries(args[0], slice, report);
 		return [slice];
@@ -1023,13 +1036,18 @@ class Upgrade {
 		const before = new Map<TS.SourceFile, FileEdits>();
 		const kept = ownFiles.manifest(new Map(), before);
 		this.keeps = this.kept(kept);
+		if (!ownFiles.isPure) {
+			// v4's packages at 5, with v5's names beside them.
+			ownFiles.manifest(new Map(), this.fileEdits, true);
+			return;
+		}
+		for (const [file, edits] of before) this.fileEdits.set(file, edits);
 		// Only where the adapter goes: another setting is the project's choice.
-		if (kept.some(({ name, list }) => name === ADAPTER && !list)) return;
+		if (!ownFiles.hasAdapter) return;
 		const foreign = this.foreignDecorator();
 		const standard = foreign ? undefined : ownFiles.standardDecorators();
 		if (foreign && p.options.experimentalDecorators)
 			this.legacyFinding(foreign);
-		for (const [file, edits] of before) this.fileEdits.set(file, edits);
 		if (
 			standard &&
 			newErrors(p, new Map(), new Map(), standard.options).length === 0
@@ -1047,6 +1065,8 @@ class Upgrade {
 			);
 			const shown = places.slice(0, SHOWN_USES);
 			const more = places.length - shown.length;
+			if (name === CORE)
+				return `package.json keeps v4's API, @expressots/compat under the name ${CORE}, for ${uses.map(({ file, line }) => `${relative(this.p.root, file)}:${line}`).join(", ")}. v5's names come from "${V5_BESIDE_V4}" until then. Once nothing there needs it, run expressots upgrade --write again: it writes "${CORE}" for both.`;
 			return `package.json keeps ${name}, for ${listed(more > 0 ? [...shown, `${more} more`] : shown)}. Once nothing there needs it, run expressots upgrade --write again to take it out.`;
 		});
 	}
@@ -2181,6 +2201,7 @@ class Upgrade {
 					this.options.modules.includes(name),
 			),
 		);
+		if (this.slices.length > 0) this.customScopes();
 		const names = new Set(["*", ...chosen.map(({ name }) => name)]);
 		const findings = this.findings
 			.filter(({ module }) => module === undefined || names.has(module))
@@ -2194,7 +2215,21 @@ class Upgrade {
 					a.line - b.line ||
 					a.rule.localeCompare(b.rule),
 			);
-		const changed = [...this.edits, ...this.fileEdits]
+		// What a held run would write is not there to follow.
+		const isPure =
+			this.ownFiles.isPure &&
+			(this.isWhole || this.slices.length === 0) &&
+			!findings.some(({ level }) => level === "blocked");
+		const edited = new Map([...this.edits, ...this.fileEdits]);
+		const last = isPure
+			? this.ownFiles.alone(edited)
+			: new Map<TS.SourceFile, FileEdits>();
+		if (isPure)
+			for (const one of findings) {
+				one.message = alone(one.message);
+				one.fix = alone(one.fix);
+			}
+		const changed = [...new Map([...edited, ...last])]
 			.map(([file, edits]) => ({
 				path: p.path(file),
 				text: file.text,
@@ -2206,7 +2241,7 @@ class Upgrade {
 		const ok = !findings.some(({ level }) => level === "blocked");
 		const created = [...this.created].map(([file, text]) => ({
 			path: relative(p.root, file),
-			text,
+			text: isPure ? alone(text) : text,
 		}));
 		// What concerns no module, or all of them, holds back every file.
 		const isHeld = this.findings.some(
@@ -2215,9 +2250,13 @@ class Upgrade {
 		);
 		const plan =
 			!isHeld && changed.length > 0
-				? this.writePlan(changed, created)
+				? this.writePlan(changed, last)
 				: undefined;
 		const notes = this.notes();
+		if (plan && isPure && this.teachesBeside())
+			notes.push(
+				`AGENTS.md names "${V5_BESIDE_V4}". That still works; the one name now is "${CORE}", so correct it there.`,
+			);
 		return {
 			json: {
 				version: 1,
@@ -2272,6 +2311,39 @@ class Upgrade {
 		};
 	}
 
+	/** What no rule of a class or a module has named: ProviderManager and inScope(). */
+	private customScopes(): void {
+		for (const file of this.p.files) {
+			if (!this.p.isSource(file)) continue;
+			const path = this.p.path(file);
+			for (const one of customScopesIn(this.p.ts, path, file.text)) {
+				const isNamed = this.findings.some(
+					({ level, file: at, line }) =>
+						level === "blocked" &&
+						at === path &&
+						one.line <= line &&
+						line <= one.end,
+				);
+				if (isNamed) continue;
+				this.reporter("*")(
+					"blocked",
+					"v4-name",
+					{ file: path, line: one.line },
+					`${one.name} has the custom scope ${JSON.stringify(one.scope)}, and 5.0 refuses to start with one (EXP4013): ${SCOPE_WHY}`,
+					`Register it ${SCOPE_FIX}`,
+				);
+			}
+		}
+	}
+
+	private teachesBeside(): boolean {
+		const agents = join(this.p.root, "AGENTS.md");
+		return (
+			existsSync(agents) &&
+			readFileSync(agents, "utf8").includes(V5_BESIDE_V4)
+		);
+	}
+
 	/** Facts of the result that ask for nothing. */
 	private notes(): Array<string> {
 		const keeps = [...this.keeps];
@@ -2294,10 +2366,14 @@ class Upgrade {
 				];
 	}
 
-	/** Sources first: package.json and the settings are last to say "v5". */
+	/**
+	 * Sources first: package.json and the settings are last to say "v5". What
+	 * `check` proves imports from `/next`, which the installed packages have;
+	 * `last` is written over it once that passes.
+	 */
 	private writePlan(
 		changed: ReadonlyArray<{ path: string; text: string }>,
-		created: ReadonlyArray<{ path: string; text: string }>,
+		last: ReadonlyMap<TS.SourceFile, FileEdits>,
 	): WritePlan {
 		const { p } = this;
 		const after = new Map(
@@ -2306,22 +2382,29 @@ class Upgrade {
 				edits.apply(),
 			]),
 		);
+		const final = new Map(
+			[...last].map(([file, edits]) => [p.path(file), edits.apply()]),
+		);
 		const own = new Set(
 			[...this.fileEdits.keys()].map((file) => p.path(file)),
 		);
+		const created = [...this.created].map(([file, after]) => ({
+			path: relative(p.root, file),
+			after,
+			...(last.size > 0 &&
+				alone(after) !== after && { last: alone(after) }),
+		}));
 		const files = changed
 			.map(({ path, text }) => ({
 				path,
 				before: text,
-				after: after.get(path)!,
+				after: after.get(path) ?? text,
+				...(final.has(path) && { last: final.get(path)! }),
 			}))
 			.sort((a, b) => Number(own.has(a.path)) - Number(own.has(b.path)));
 		return {
 			root: p.root,
-			files: [
-				...created.map(({ path, text }) => ({ path, after: text })),
-				...files,
-			],
+			files: [...created, ...files],
 			...(this.edits.size > 0 && {
 				v4: {
 					sourceRoot: p.sourceRoot,
@@ -2360,6 +2443,9 @@ class Upgrade {
 		].join(" ");
 	}
 }
+
+/** v5's names from `@expressots/core`, where nothing of v4 is left. */
+const alone = (text: string): string => text.replaceAll(V5_BESIDE_V4, V5_ALONE);
 
 /** A route, and the method that answers it. */
 type Served = Pick<Route, "method" | "path" | "handler">;

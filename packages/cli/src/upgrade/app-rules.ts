@@ -102,6 +102,8 @@ interface Loss {
 	v5?: string;
 	/** What the finding adds. */
 	note?: string;
+	/** v4's code names no origin: v5 answers no other website until one is named. */
+	isUnnamed?: boolean;
 	/** What it is in `V5_BY_HAND`, if v5 has it. */
 	byHand?: string;
 	/** It looks like authentication: without it, routes are open. */
@@ -1030,7 +1032,7 @@ export class AppRules {
 			? value
 			: value === UNKNOWN
 				? { unknown: value }
-				: { origin: true };
+				: {};
 		const unknown = Object.keys(options).filter(
 			(key) => !CORS_OPTIONS.includes(key),
 		);
@@ -1044,8 +1046,18 @@ export class AppRules {
 					: `CORS is given ${unknown.join(", ")}, which cors() of v5 does not have.`,
 				`Write the options out, from these: ${CORS_OPTIONS.join(", ")}.`,
 			);
-		const { origin = true } = options;
+		const { origin } = options;
 		if (origin === false) return undefined;
+		// v4 4.6 let every website read the answers here. Nobody asked for that.
+		if (origin === undefined && unknown.length === 0)
+			return {
+				name: "cors",
+				shown: "CORS",
+				byHand: "cors",
+				isUnnamed: true,
+				v5: "",
+				note: 'v4\'s code names no origin for CORS, so upgrade writes no cors(): no page of another site can read the answers. If one calls this application, name it: middleware: [cors({ origin: "https://app.example.com" })] in createApp(), with cors() of @expressots/micro/middleware. Add credentials: true if it sends cookies.',
+			};
 		const isAny = origin === true || origin === "*";
 		const entries = [`origin: ${isAny ? '"*"' : ""}`];
 		for (const key of CORS_OPTIONS) {
@@ -1187,10 +1199,13 @@ export class AppRules {
 			({ name }) => name === "cors" && !this.p.hasPackage("cors"),
 		);
 		const used = replaced.filter(
-			({ name }) => !(isClosed && name === "cors"),
+			({ name, isUnnamed }) =>
+				!isUnnamed && !(isClosed && name === "cors"),
 		);
 		const notes = used.flatMap(({ name, note }) => [DIFFERS[name], note]);
-		if (isClosed)
+		const unnamed = replaced.find(({ isUnnamed }) => isUnnamed);
+		if (unnamed) notes.push(unnamed.note);
+		else if (isClosed)
 			notes.push(
 				"The cors package is not installed, so v4 sends no CORS header, and cors() is left out. To let pages of other origins read the answers, add cors({ origin }).",
 			);

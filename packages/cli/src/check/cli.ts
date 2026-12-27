@@ -37,6 +37,7 @@ import {
 	type CheckWarning,
 	type SourceController,
 } from "./unlisted";
+import { customScopeWarning } from "./custom-scopes";
 
 interface CheckCommandOptions {
 	json?: boolean;
@@ -359,13 +360,21 @@ async function checkV4(
 		root,
 	);
 
-	return runCheck({
+	const outcome = await runCheck({
 		command,
 		args,
 		cwd: root,
 		timeoutMs: (options.timeout ?? DEFAULT_TIMEOUT_SECONDS) * 1000,
 		...rest,
 	});
+	// The start of 5.0 names them itself.
+	const scopes =
+		outcome.error?.code === "EXP4013"
+			? undefined
+			: customScopeWarning(root, sourceRoot);
+	return scopes
+		? { ...outcome, warnings: [...(outcome.warnings ?? []), scopes] }
+		: outcome;
 }
 
 /** The line shown to a person when the v4 half passes. */
