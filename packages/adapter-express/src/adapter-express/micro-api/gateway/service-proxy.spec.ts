@@ -142,6 +142,8 @@ describe("ServiceProxy requests", () => {
     service = createServer((req, res) => {
       received.push(req.url!);
       if (req.url === "/slow") return;
+      const to = new URL(req.url!, target).searchParams.get("to");
+      if (to) res.setHeader("location", to);
       res.statusCode = Number(/^\/status\/(\d+)/.exec(req.url!)?.[1] ?? 200);
       res.end("the service's own answer");
     });
@@ -169,7 +171,7 @@ describe("ServiceProxy requests", () => {
     app.use(proxy.handler());
     const gateway = createServer(app);
     const port = await listen(gateway);
-    const answers: Array<{ status?: number; text: string }> = [];
+    const answers: Array<{ status?: number; location?: string; text: string }> = [];
     try {
       for (const path of paths) {
         answers.push(
@@ -177,7 +179,7 @@ describe("ServiceProxy requests", () => {
             request({ host: "127.0.0.1", port, method, path, agent: false }, async (res) => {
               let text = "";
               for await (const chunk of res) text += chunk;
-              done({ status: res.statusCode, text });
+              done({ status: res.statusCode, location: res.headers.location, text });
             })
               .on("error", failed)
               .end();
@@ -291,7 +293,7 @@ describe("ServiceProxy requests", () => {
       const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
       const { answers, proxy } = await send([`/status/${status}`, `/status/${status}`], config);
 
-      const answer = { status, text: "the service's own answer" };
+      const answer = { status, location: undefined, text: "the service's own answer" };
       expect(answers).toEqual([answer, answer]);
       expect(received).toHaveLength(2);
       expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
@@ -305,5 +307,29 @@ describe("ServiceProxy requests", () => {
     expect(answers.map(({ status }) => status)).toEqual([504, 503]);
     expect(received).toEqual(["/slow", "/slow"]);
     expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "OPEN", failures: 1 });
+  });
+
+  it.each([301, 302, 303, 307, 308])("%i goes to the caller with its Location", async (status) => {
+    const other: Array<string> = [];
+    const elsewhere = createServer((req, res) => {
+      other.push(req.url!);
+      res.end();
+    });
+    const address = `http://127.0.0.1:${await listen(elsewhere)}/users`;
+    try {
+      const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
+      const paths = [`/status/${status}?to=${address}`, `/status/${status}?to=/users`];
+      const { answers, proxy } = await send(paths, config);
+
+      expect(answers).toMatchObject([
+        { status, location: address },
+        { status, location: "/users" },
+      ]);
+      expect(received).toHaveLength(2);
+      expect(other).toEqual([]);
+      expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
+    } finally {
+      await close(elsewhere);
+    }
   });
 });

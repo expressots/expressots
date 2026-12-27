@@ -86,7 +86,8 @@ function isPlainPath(path: string): boolean {
  *
  * No connection and no answer in time are retried and count for the circuit
  * breaker. Whatever the service answers, a 5xx too, goes to the caller. A
- * request that cannot be sent, such as one with the method TRACE, is answered
+ * redirect goes to the caller with its `Location`; the proxy does not follow it.
+ * A request that cannot be sent, such as one with the method TRACE, is answered
  * with 502 and neither retried nor counted.
  *
  * @example
@@ -297,7 +298,12 @@ export class ServiceProxy {
     const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
 
     try {
-      const response = await fetch(url, { ...init, signal: controller.signal });
+      const response = await fetch(url, {
+        ...init,
+        // A redirect is the caller's to follow.
+        redirect: "manual",
+        signal: controller.signal,
+      });
       clearTimeout(timeoutId);
       // Cast to ProxyResponse to avoid conflict with Express Response type
       return response as unknown as ProxyResponse;
