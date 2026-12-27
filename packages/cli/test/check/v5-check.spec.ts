@@ -315,6 +315,22 @@ export const app = createApp(createModule([Users]), { prefix: "/api" });
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 
+	it("knows v5 by its core, without `preview` in the config", () => {
+		const config = path.join(dir, "expressots.config.ts");
+		const text = fs.readFileSync(config, "utf8");
+		fs.writeFileSync(config, text.replace(`, preview: "v5"`, ""));
+		fs.writeFileSync(
+			path.join(dir, "package.json"),
+			`{"name":"v5-check","private":true,"dependencies":{"@expressots/core":"^5.0.0"}}`,
+		);
+		const result = run("check", "--json");
+		expect(JSON.parse(result.stdout.trim())).toMatchObject({
+			ok: true,
+			modules: 1,
+			routes: 2,
+		});
+	});
+
 	it("passes, with the counts, without running main.ts", () => {
 		const result = run("check", "--json");
 		expect(result.stderr).not.toContain("main.ts ran");

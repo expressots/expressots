@@ -3,6 +3,7 @@ import path from "path";
 import { RegisterOptions, Service } from "ts-node";
 import { ExpressoConfig } from "@expressots/shared";
 import { printError } from "./cli-ui";
+import { projectApi } from "./project-api";
 
 /**
  * The config object
@@ -81,6 +82,10 @@ class Compiler {
 		}
 	}
 
+	/**
+	 * The project's config. `preview: "v5"` is there for every v5 project,
+	 * also where only its packages say so: `check` goes by it.
+	 */
 	static async loadConfig(): Promise<ExpressoConfig> {
 		const compiler: Service = await Compiler.Instance.getService();
 
@@ -92,7 +97,10 @@ class Compiler {
 
 		compiler.enabled(false);
 
-		return globalConfigObject.default;
+		const config: ExpressoConfig = globalConfigObject.default;
+		return projectApi(config).api === "v5"
+			? { ...config, preview: "v5" }
+			: config;
 	}
 }
 
