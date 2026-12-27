@@ -242,11 +242,14 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   in their names. For a name that a Dockerfile cannot have, such as one with a quote, a
   line break or a `$`, the command stops before it writes, and says which file has it
   and what to change. An env file with such a name is left out, with a warning.
-- No image for production or staging has an env file: `.dockerignore` keeps them all out.
+- No image for production or staging has an env file: `.dockerignore` keeps them all out,
+  in every folder, with `.dev.vars`, `*.pem` and `*.key`. A certificate that the application
+  reads needs a line of its own there: `!certs/ca.pem`.
   The development image has those that `bootstrap()` reads in development, of the ones that
   exist: `.env`, `.env.local`, and its own file with that file's `.local`. For it, Docker
   reads `Dockerfile.development.dockerignore`, a copy of `.dockerignore` that lets these in:
-  a line that you add to one belongs in the other too.
+  a line that you add to one belongs in the other too. Once development reads no env file,
+  `--force` removes it.
 - The development image runs as `node`, or as `bun` with Bun, and that user owns the
   dependencies and `dist`. On Linux it needs your user id to write to the mounted `src`:
   unless `id -u` prints 1000, run `export USER_ID=$(id -u)` before `docker compose up --build`.
