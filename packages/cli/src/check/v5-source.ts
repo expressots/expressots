@@ -106,7 +106,7 @@ export class ProjectSource {
 	/** The classes of this name. `text` picks the files worth parsing. */
 	classes(name: string, text?: RegExp): Array<SourceClass> {
 		const declared = new RegExp(
-			`\\bclass\\s+${name.replace(/\$/g, "\\$")}(?![\\w$])`,
+			`\\bclass\\s+${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\w$])`,
 		);
 		const files = [...this.texts]
 			.filter(

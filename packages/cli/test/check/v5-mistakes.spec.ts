@@ -19,6 +19,7 @@ import {
 	wiringMistakes,
 	type Mistake,
 } from "../../src/check/v5-mistakes";
+import { ProjectSource } from "../../src/check/v5-source";
 
 // Every test below starts tsx, or the CLI and through it tsx.
 jest.setTimeout(90_000);
@@ -609,6 +610,19 @@ describe("the parts", () => {
 			{ call: "", file, line: 5, column: 6 },
 			{ call: "async main", file, line: 7, column: 8 },
 		]);
+	});
+
+	it("looks up a class by its name as text, whatever is in it", () => {
+		const dir = folder({
+			"src/app.ts": "export class $Users {}\nexport class Orders {}\n",
+		});
+		const source = new ProjectSource(path.join(dir, "src"), dir);
+		expect(source.classes("$Users")).toMatchObject([
+			{ at: "src/app.ts:1" },
+		]);
+		// A static name can be any text.
+		for (const name of ["Order.", "Orders\\", "Orders(", "[Orders", "\\w+"])
+			expect([name, source.classes(name)]).toEqual([name, []]);
 	});
 
 	it("says nothing of an application it cannot read, or of no error", () => {
