@@ -1,7 +1,7 @@
 /**
  * A creation that fails asynchronously: whoever handles the promise that the
  * container handed out has handled the error. Node reports it only when nobody
- * does.
+ * does. The error of a promise that the container did not hand out is logged.
  */
 
 import "reflect-metadata";
@@ -171,14 +171,15 @@ describe("a creation that fails asynchronously", () => {
   });
 
   // Jest keeps the real process from a test, so these run on the built package
-  // in one of their own. Each prints what Node reports.
-  describe("is reported by Node, once", () => {
+  // in one of their own. Each prints what Node reports and what is logged.
+  describe("is reported once", () => {
     const reported = (script: string): Array<string> =>
       JSON.parse(
         runApart(`
           const { Container } = require("./lib/cjs/di/inversify.js");
           const reported = [];
           process.on("unhandledRejection", (e) => reported.push(e.message));
+          console.error = (what, e) => reported.push("logged: " + e.message);
           process.on("exit", () => console.log(JSON.stringify(reported)));
           const container = new Container();
           const bind = (create) =>
@@ -191,13 +192,13 @@ describe("a creation that fails asynchronously", () => {
           ${script}`),
       );
 
-    it("when nobody handles the promise of getAsync()", () => {
+    it("by Node when nobody handles the promise of getAsync()", () => {
       expect(reported(`bind(fail); container.getAsync("db");`)).toEqual([
         "database is down",
       ]);
     });
 
-    it("when nobody handles the promise of a custom scope", () => {
+    it("by Node when nobody handles the promise of a custom scope", () => {
       expect(
         reported(`
           container.bind("db").toDynamicValue(fail).inScope("batch");
@@ -205,7 +206,7 @@ describe("a creation that fails asynchronously", () => {
       ).toEqual(["database is down"]);
     });
 
-    it("when one of two callers does not handle it", () => {
+    it("by Node when one of two callers does not handle it", () => {
       expect(
         reported(`
           bind(fail);
@@ -214,13 +215,13 @@ describe("a creation that fails asynchronously", () => {
       ).toEqual(["database is down"]);
     });
 
-    it("when get() refuses the singleton and drops its promise", () => {
+    it("in the log when get() refuses the singleton and drops its promise", () => {
       expect(
         reported(`bind(fail); refused(() => container.get("db"));`),
-      ).toEqual(["database is down"]);
+      ).toEqual(["logged: database is down"]);
     });
 
-    it("when a deactivation fails after an unbind() that was refused", () => {
+    it("in the log when a deactivation fails after an unbind() that was refused", () => {
       expect(
         reported(`
           bind(async () => ({})).onDeactivation(() => {
@@ -228,7 +229,17 @@ describe("a creation that fails asynchronously", () => {
           });
           container.getAsync("db");
           refused(() => container.unbind("db"));`),
-      ).toEqual([expect.stringContaining("cannot close")]);
+      ).toEqual([expect.stringMatching(/^logged: .*cannot close/)]);
+    });
+
+    it("in the log when get() and unbind() were refused beside a caller", () => {
+      expect(
+        reported(`
+          bind(fail);
+          container.getAsync("db").catch(() => {});
+          refused(() => container.get("db"));
+          refused(() => container.unbind("db"));`),
+      ).toEqual(["logged: database is down"]);
     });
 
     it("and not when every caller handles it", () => {
@@ -236,7 +247,7 @@ describe("a creation that fails asynchronously", () => {
         reported(`
           bind(fail);
           container.getAsync("db").catch(() => {});
-          refused(() => container.get("db"));
+          container.getAsync("db").catch(() => {});
           refused(() => container.unbind("db"));`),
       ).toEqual([]);
     });

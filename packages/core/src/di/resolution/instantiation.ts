@@ -8,6 +8,7 @@ import * as METADATA_KEY from "../constants/metadata_keys.js";
 import { interfaces } from "../interfaces/interfaces.js";
 import { Metadata } from "../planning/metadata.js";
 import { isPromise, isPromiseOrContainsPromise } from "../utils/async.js";
+import { LATE_CREATION, logLateErrors } from "../utils/late_error.js";
 
 interface InstanceCreationInstruction {
   constructorInjections: Array<unknown>;
@@ -29,28 +30,29 @@ function _resolveRequests(
   childRequests: Array<interfaces.Request>,
   resolveRequest: interfaces.ResolveRequestHandler,
 ): ResolvedRequests {
-  return childRequests.reduce<ResolvedRequests>(
-    (resolvedRequests, childRequest) => {
+  const resolved: ResolvedRequests = {
+    constructorInjections: [],
+    propertyInjections: [],
+    propertyRequests: [],
+    isAsync: false,
+  };
+  try {
+    for (const childRequest of childRequests) {
       const injection = resolveRequest(childRequest);
-      const targetType = childRequest.target.type;
-      if (targetType === TargetTypeEnum.ConstructorArgument) {
-        resolvedRequests.constructorInjections.push(injection);
+      if (childRequest.target.type === TargetTypeEnum.ConstructorArgument) {
+        resolved.constructorInjections.push(injection);
       } else {
-        resolvedRequests.propertyRequests.push(childRequest);
-        resolvedRequests.propertyInjections.push(injection);
+        resolved.propertyRequests.push(childRequest);
+        resolved.propertyInjections.push(injection);
       }
-      if (!resolvedRequests.isAsync) {
-        resolvedRequests.isAsync = isPromiseOrContainsPromise(injection);
-      }
-      return resolvedRequests;
-    },
-    {
-      constructorInjections: [],
-      propertyInjections: [],
-      propertyRequests: [],
-      isAsync: false,
-    },
-  );
+      resolved.isAsync ||= isPromiseOrContainsPromise(injection);
+    }
+  } catch (error) {
+    logLateErrors(resolved.constructorInjections, LATE_CREATION);
+    logLateErrors(resolved.propertyInjections, LATE_CREATION);
+    throw error;
+  }
+  return resolved;
 }
 
 function _createInstance<T>(
