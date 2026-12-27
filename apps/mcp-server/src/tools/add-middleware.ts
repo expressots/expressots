@@ -199,23 +199,14 @@ const PACKAGES: NextStep = {
   text: 'Run `npm install cors helmet express-rate-limit`. The start only warns "not installed" about a missing one, and goes on without what it does.',
 };
 
-/** The `security` of a preset is replaced as a whole, so this names all of it. */
-function securityStep(
-  text: string,
-  corsOptions: string[],
-  windowMs: number,
-  max: number,
-): NextStep {
+/** The setting of `security` alone: the preset keeps its others. */
+function securityStep(text: string, setting: string): NextStep {
   return {
-    text: `${text} An app that already gives applyPreset() overrides keeps them: a \`security\` there replaces the preset's as a whole, so it names the CORS and the rate limit both (EXP4010).`,
+    text: `${text} The overrides are merged with the preset's settings: name only what differs, and add this to the overrides an app already gives.`,
     code: `// in configureServices(), in place of the applyPreset() there
 this.Middleware.applyPreset("api", {
     security: {
-        headers: "helmet",
-        cors: {
-            ${corsOptions.join(",\n            ")},
-        },
-        rateLimit: { windowMs: ${windowMs}, max: ${max} },
+        ${setting},
     },
 });`,
   };
@@ -245,11 +236,11 @@ function cors(settings: Record<string, unknown>): GeneratedCode {
       PACKAGES,
       securityStep(
         origin === undefined
-          ? "Put your own origins in place of the example."
+          ? "Put the websites that may call the app in place of the example. Until one is named, browsers refuse every other website, and the start warns with EXP4021."
           : "Set it in src/app.ts.",
-        corsOptions,
-        60_000,
-        100,
+        `cors: {
+            ${corsOptions.join(",\n            ")},
+        }`,
       ),
     ],
   };
@@ -282,10 +273,8 @@ function rateLimit(
 @controller(${JSON.stringify(route)}, rateLimit({ windowMs: ${windowMs}, limit: ${max} }))`,
           }
         : securityStep(
-            "Set it in src/app.ts, with your own origins in place of the example.",
-            [`origin: ${ORIGIN}`],
-            windowMs,
-            max,
+            `Set it in src/app.ts. If other websites call the app, their origins have to be named there too, as cors: { origin: ${ORIGIN} }, or else write cors: false (EXP4021).`,
+            `rateLimit: { windowMs: ${windowMs}, max: ${max} }`,
           ),
       {
         text: "It counts by client address, in the memory of one process. Behind a proxy all clients have the address of the proxy: set the limit there.",
