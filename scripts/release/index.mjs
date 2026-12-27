@@ -305,13 +305,19 @@ function packChecks(packDir) {
 
 // ---------------------------------------------------------------- stage 4
 async function smokeTest(tarballs) {
-  header("Stage 4 · Smoke test (starter example against packed tarballs)");
-  if (SKIP_SMOKE) { record("smoke", "starter example boot", "skip", "--skip-smoke"); return true; }
+  header("Stage 4 · Smoke test (a v5 and a v4 project against packed tarballs)");
+  if (SKIP_SMOKE) { record("smoke", "v5 and v4 project boot", "skip", "--skip-smoke"); return true; }
+  const v5 = await boots("v5", "examples/01-starter-api", "dist/main.js", 3123, tarballs);
+  // v4 has compat under core's name. A port of its own: the first may still stop.
+  const v4 = await boots("v4", "templates/application", "dist/src/main.js", 3124, tarballs);
+  return v5 && v4;
+}
 
+async function boots(label, project, main, PORT, tarballs) {
   const start = Date.now();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-smoke-"));
-  const app = path.join(tmp, "starter-api");
-  fs.cpSync(path.join(ROOT, "examples/01-starter-api"), app, {
+  const app = path.join(tmp, "app");
+  fs.cpSync(path.join(ROOT, project), app, {
     recursive: true,
     filter: (src) => !src.includes("node_modules") && !src.includes(`${path.sep}dist`),
   });
@@ -323,16 +329,15 @@ async function smokeTest(tarballs) {
 
   try {
     sh("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], { cwd: app });
-    record("smoke", "npm install from tarballs", "pass", "", (Date.now() - start) / 1000);
+    record("smoke", `${label}: npm install from tarballs`, "pass", "", (Date.now() - start) / 1000);
   } catch (err) {
-    record("smoke", "npm install from tarballs", "fail", stoppedBy(err) ?? `${err.stderr || err.message}`.split("\n")[0]);
+    record("smoke", `${label}: npm install from tarballs`, "fail", stoppedBy(err) ?? `${err.stderr || err.message}`.split("\n")[0]);
     return false;
   }
 
-  if (!check("smoke", "expressots build (via packed CLI)", "npm", ["run", "build"], { cwd: app })) return false;
+  if (!check("smoke", `${label}: npm run build`, "npm", ["run", "build"], { cwd: app })) return false;
 
-  const PORT = 3123;
-  const server = spawn("node", ["dist/src/main.js"], { cwd: app, env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const server = spawn("node", [main], { cwd: app, env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let bootLog = "";
   server.stdout.on("data", (d) => (bootLog += d));
   server.stderr.on("data", (d) => (bootLog += d));
@@ -350,11 +355,11 @@ async function smokeTest(tarballs) {
     if (server.exitCode !== null) break;
   }
   const running = stopTree(server);
-  if (running) record("smoke", "server stopped", "warn", `process ${server.pid} may still use port ${PORT}, end it with: taskkill /pid ${server.pid} /T /F (${running})`);
+  if (running) record("smoke", `${label}: server stopped`, "warn", `process ${server.pid} may still use port ${PORT}, end it with: taskkill /pid ${server.pid} /T /F (${running})`);
 
-  if (healthy) record("smoke", "server boots and responds", "pass", body, (Date.now() - start) / 1000);
+  if (healthy) record("smoke", `${label}: server boots and responds`, "pass", body, (Date.now() - start) / 1000);
   else {
-    record("smoke", "server boots and responds", "fail", server.exitCode !== null ? `process exited ${server.exitCode}` : "no HTTP response in 20s");
+    record("smoke", `${label}: server boots and responds`, "fail", server.exitCode !== null ? `process exited ${server.exitCode}` : "no HTTP response in 20s");
     console.log(c.dim(bootLog.split("\n").slice(-10).join("\n").replace(/^/gm, "      ")));
   }
   return healthy;
