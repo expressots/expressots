@@ -6,7 +6,12 @@ import { corepackSetup, packageManagerSetup } from "../../cicd/package-manager";
 import { DEFAULT_NODE } from "../analyzers/node-version";
 import type { ProjectAnalysis } from "../analyzers/project-analyzer";
 import { getPresetConfig, type PresetConfig } from "../presets/preset-registry";
-import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
+import {
+	printBullet,
+	printSection,
+	printSuccess,
+	printWarning,
+} from "../../utils/cli-ui";
 import {
 	shouldCopyEnvFiles,
 	getEnvFileForEnvironment,
@@ -152,6 +157,17 @@ export async function generateDockerfiles(
 				() => generateDevelopmentIgnore(envFiles, analysis),
 				{ force },
 			),
+		);
+	} else if (
+		environments.includes("development") &&
+		force &&
+		fs.existsSync(DEVELOPMENT_IGNORE)
+	) {
+		// Docker would read it in place of the new .dockerignore.
+		fs.rmSync(DEVELOPMENT_IGNORE);
+		printSuccess(
+			`Removed ${DEVELOPMENT_IGNORE}: development reads no env file`,
+			"containerize",
 		);
 	}
 
@@ -874,17 +890,18 @@ function getRunScriptShellInvocation(
 }
 
 /**
- * The patterns that keep every env file out of a build. `bootstrap()` may name
+ * The patterns that keep every env file out of a build, in each folder: one
+ * without `**` is for the root alone. `bootstrap()` may name
  * one in another way than `.env.production`.
  */
 function ignoredEnvFiles(config?: BootstrapConfig): Array<string> {
 	const named = Object.values(config?.envFiles ?? {})
 		.map((file) => file.replace(/^\.\//, ""))
-		.filter((file) => !/^\.env(\.[^/]*)?$/.test(file))
+		.filter((file) => !/(^|\/)\.env(\.[^/]*)?$/.test(file))
 		// One with another name is reported, and no pattern can have it.
 		.filter(isWritablePath)
 		.flatMap((file) => [file, `${file}.local`]);
-	return [".env", ".env.*", "!.env.example", ...new Set(named)];
+	return ["**/.env", "**/.env.*", "!**/.env.example", ...new Set(named)];
 }
 
 /** `.dockerignore` as it is in the project, then the env files that come in. */
@@ -926,6 +943,12 @@ build/
 # Env files: no image has one, but that of development may, by
 # ${DEVELOPMENT_IGNORE}
 ${ignoredEnvFiles(analysis?.bootstrapConfig).join("\n")}
+
+# Secrets and keys. A certificate that the application reads: add !path/to/it.pem
+**/.dev.vars
+**/.dev.vars.*
+**/*.pem
+**/*.key
 
 # IDE
 .vscode/
