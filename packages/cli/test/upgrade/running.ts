@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as ts from "typescript";
 import type { UpgradeResult } from "../../src/upgrade/findings";
-import { CLI, FIXTURES, project } from "./project";
+import { CLI, FIXTURES, installAt5, project } from "./project";
 
 const TELL_PORT = path.join(__dirname, "tell-port.cjs");
 /** How long an application may take until it listens, in milliseconds. */
@@ -53,7 +53,21 @@ export function cli(
 		{ cwd: root, encoding: "utf8" },
 	);
 	if (!stdout) throw new Error(stderr);
-	return { status, json: JSON.parse(stdout) };
+	const json = JSON.parse(stdout);
+	if (args.includes("--write") && !json.error) install(root, json);
+	return { status, json };
+}
+
+/** The `npm install` that a written move asks for. */
+function install(root: string, json: UpgradeResult): void {
+	const { dependencies = {} } = JSON.parse(
+		fs.readFileSync(path.join(root, "package.json"), "utf8"),
+	);
+	const core = String(dependencies["@expressots/core"]);
+	if (json.notes?.[0].startsWith("Install before anything else"))
+		installAt5(root, "core");
+	else if (core.startsWith("npm:@expressots/compat@^5"))
+		installAt5(root, "compat");
 }
 
 interface Failure {

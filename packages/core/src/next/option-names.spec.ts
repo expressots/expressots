@@ -122,6 +122,20 @@ describe("an unknown option stops the start (EXP4006)", () => {
     expect(made).toBe(0);
   });
 
+  it("a second list of createModule(), with the one to write", () => {
+    class Users {}
+    for (const second of [[Users], []]) {
+      const error = refusal(() =>
+        createModule([], second as unknown as { name: string }),
+      );
+      expect(error.code).toBe("EXP4006");
+      expect(error.message).toContain("has a second list.");
+      expect(error.details.fix).toBe(
+        "List all in one: createModule([UserController, UserService]).",
+      );
+    }
+  });
+
   it("whatever its value, and shows no value", () => {
     const root = createModule([]);
     expect(refusal(() => start(root, untyped({ guard: undefined }))).code).toBe(

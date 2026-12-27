@@ -47,6 +47,15 @@ let dir: string;
 
 const read = (file: string): string =>
 	fs.readFileSync(path.join(dir, file), "utf8");
+const sources = (): Array<string> =>
+	fs
+		.readdirSync(path.join(dir, "src"), {
+			recursive: true,
+			encoding: "utf8",
+		})
+		.map((file) => file.replace(/\\/g, "/"))
+		.filter((file) => file.endsWith(".ts"))
+		.sort();
 const exists = (file: string): boolean => fs.existsSync(path.join(dir, file));
 const generate = (
 	schematic: string,
@@ -89,10 +98,14 @@ describe("g service in a v5 project", () => {
 		expect(read("src/user/create/create.controller.ts")).toMatchSnapshot(
 			"controller",
 		);
-		expect(read("src/user/create/create.usecase.ts")).toMatchSnapshot(
-			"usecase",
-		);
 		expect(read("src/user/create/create.dto.ts")).toMatchSnapshot("dto");
+		expect(sources()).toEqual([
+			"app.module.ts",
+			"app.ts",
+			"user/create/create.controller.ts",
+			"user/create/create.dto.ts",
+			"user/user.module.ts",
+		]);
 		expect(read("src/user/user.module.ts")).toBe(
 			`import { createModule } from "@expressots/core/next";\nimport { CreateController } from "./create/create.controller";\n\nexport const UserModule = createModule([CreateController]);\n`,
 		);
@@ -112,7 +125,6 @@ describe("g service in a v5 project", () => {
 			const base = `src/order/${method}/${method}`;
 			expect({
 				controller: read(`${base}.controller.ts`),
-				usecase: read(`${base}.usecase.ts`),
 				dto: read(`${base}.dto.ts`),
 			}).toMatchSnapshot();
 		},
@@ -178,6 +190,87 @@ describe("g service in a v5 project", () => {
 	});
 });
 
+describe("a use case and g service", () => {
+	it("g service writes none, and its last line names the command that does", async () => {
+		const printed = jest
+			.spyOn(process.stdout, "write")
+			.mockReturnValue(true);
+		await generate("service", "user-create", "post");
+		const lines = printed.mock.calls.map(([text]) => String(text));
+		expect(lines.filter((line) => /use case/i.test(line))).toHaveLength(1);
+		expect(lines[lines.length - 1]).toContain(
+			"expressots g usecase user-create",
+		);
+		printed.mockRestore();
+
+		await generate("usecase", "user-create");
+		expect(read("src/user/create/create.usecase.ts")).toContain(
+			"class CreateUseCase",
+		);
+	});
+
+	// As `g service` of 4.6 wrote it.
+	const OLD: Record<string, string> = {
+		"create.controller.ts": `import { POST, StatusCode, controller, inject } from "@expressots/core/next";
+import { CreateUseCase } from "./create.usecase";
+
+@controller("/user/create")
+export class CreateController {
+    private readonly create = inject(CreateUseCase);
+
+    @POST("/", { status: StatusCode.Created })
+    execute(): { message: string } {
+        return this.create.execute();
+    }
+}
+`,
+		"create.usecase.ts": `import { provideSingleton } from "@expressots/core/next";
+
+@provideSingleton()
+export class CreateUseCase {
+    execute(): { message: string } {
+        return { message: "Create" };
+    }
+}
+`,
+	};
+
+	it("adds a route to a feature that has use cases, and leaves them alone", async () => {
+		fs.mkdirSync("src/user/create", { recursive: true });
+		for (const [file, source] of Object.entries(OLD))
+			fs.writeFileSync(`src/user/create/${file}`, source);
+		fs.writeFileSync(
+			"src/user/user.module.ts",
+			`import { createModule } from "@expressots/core/next";\nimport { CreateController } from "./create/create.controller";\n\nexport const UserModule = createModule([CreateController]);\n`,
+		);
+		await generate("service", "user-list", "get");
+		await generate("service", "invoice-create", "post");
+		await generate("usecase", "invoice-create");
+
+		expect(read("src/user/user.module.ts")).toContain(
+			"createModule([CreateController, ListController])",
+		);
+		for (const [file, source] of Object.entries(OLD))
+			expect(read(`src/user/create/${file}`)).toBe(source);
+		// Both names of the old feature are taken.
+		const base = "src/invoice/create/create";
+		expect(read(`${base}.controller.ts`)).toContain(
+			"class InvoiceCreateController",
+		);
+		expect(read(`${base}.usecase.ts`)).toContain(
+			"class InvoiceCreateUseCase",
+		);
+	});
+
+	it("a use case alone does not take the controller's name", async () => {
+		await generate("usecase", "user/list");
+		await generate("service", "invoice/list");
+		expect(read("src/invoice/list.controller.ts")).toContain(
+			"class ListController",
+		);
+	});
+});
+
 describe("a class name the project has already", () => {
 	it("gets the feature in front, in every file of the service", async () => {
 		await generate("service", "user-create", "post");
@@ -189,10 +282,7 @@ describe("a class name the project has already", () => {
 		);
 		const base = "src/invoice/create/create";
 		expect(read(`${base}.controller.ts`)).toContain(
-			`@controller("/invoice/create")\nexport class InvoiceCreateController {\n    private readonly invoiceCreate = inject(InvoiceCreateUseCase);`,
-		);
-		expect(read(`${base}.usecase.ts`)).toContain(
-			"class InvoiceCreateUseCase",
+			`@controller("/invoice/create")\nexport class InvoiceCreateController {`,
 		);
 		expect(read(`${base}.dto.ts`)).toContain("InvoiceCreateRequestSchema");
 		expect(read("src/invoice/invoice.module.ts")).toBe(

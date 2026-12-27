@@ -41,7 +41,7 @@ export const app = createApp([UserModule], { guards: [requireAuth()] });
   What it returns is the response. A failure you expect: \`throw new AppError(message, StatusCode.NotFound)\`.
 - A module lists controllers and \`@onEvent\` handlers. A \`@provideSingleton()\` class needs none.
 - With \`requireAuth()\` in \`createApp()\`, a route needs a caller unless it is \`public: true\`.
-- \`npx expressots g s order-create post\` writes a route with its use case, DTO and module.
+- \`npx expressots g s order-create post\` writes a route: controller, DTO and module.
 - After a change, \`npm test\` checks the wiring first; if it does not, \`npx expressots check\`.
   Unresolved wiring fails, a controller in no module warns, a bad secret or database passes.
   \`npx expressots inspect --json\` prints routes, guards and providers.

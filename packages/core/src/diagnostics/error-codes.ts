@@ -97,6 +97,12 @@ export const frameworkErrorCodes = {
     summary:
       "createTestApp() found no container in the application, so it could not register the mocks and overrides it was given.",
   },
+  EXP1016: {
+    title: "Entry of a module does nothing",
+    summary:
+      "A module lists something that cannot do what it is there for: a provider without useClass, useValue or useFactory, a misspelt key, a factory that gives a promise, a class with routes and no @controller(), or a controller without a route. `expressots check` reports it.",
+    preview: true,
+  },
   EXP2001: {
     title: "Request body was not parsed",
     summary:
@@ -261,6 +267,12 @@ export const frameworkErrorCodes = {
     title: "No CORS origin is named",
     summary:
       "security() or a preset was given no cors.origin, or one without a value, such as an environment variable that is not set. Browsers refuse other websites the answers of the application. Up to version 4, leaving it out accepted every origin.",
+  },
+  EXP4022: {
+    title: "Compat is installed under core's name",
+    summary:
+      "The project is on v5, and @expressots/compat, the API of v4, is what node_modules has as @expressots/core. An install can keep it there after an upgrade. `expressots check` reports it.",
+    preview: true,
   },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 

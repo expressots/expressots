@@ -42,7 +42,7 @@ const RESOURCE_GROUPS: HelpGroup[] = [
 			{
 				name: "service",
 				alias: "g s",
-				desc: "Service [controller, usecase, dto, module]",
+				desc: "Service [controller, dto, module; v4: usecase]",
 			},
 			{ name: "controller", alias: "g c", desc: "Controller" },
 			{ name: "usecase", alias: "g u", desc: "Use case" },

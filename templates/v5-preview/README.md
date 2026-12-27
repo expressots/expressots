@@ -55,9 +55,9 @@ curl localhost:3000/api/admin/metrics -H "authorization: Bearer $ADMIN_TOKEN"   
 | `src/app.ts`                        | `createApp()` with the modules, the authenticator, deny-by-default guards, and an interceptor for every route                                  |
 | `src/env.ts`                        | `defineEnv()`: the environment variables the application needs, checked and typed; it does not start when one is missing or wrong              |
 | `src/users/user.controller.ts`      | `@controller`, `@GET`/`@POST`/`@DELETE` with schemas and guards; the handler's one object; `principal` typed by the route's guard; typed roles |
-| `src/users/create-user.usecase.ts`  | A use case: `@provideSingleton()`, `inject()`, `execute()`, and an event published after the response                                          |
+| `src/users/create-user.usecase.ts`  | A use case, because it does more than call the repository: it stores the user and publishes an event after the response                        |
 | `src/users/user.dto.ts`             | The DTOs: zod schemas and the types they give                                                                                                  |
-| `src/users/user.repository.ts`      | A repository, bound by `@provideSingleton()`: no module lists it                                                                               |
+| `src/users/user.repository.ts`      | A repository, bound by `@provideSingleton()`: no module lists it. The controller calls it; the `User` type stands here                         |
 | `src/users/user.module.ts`          | `createModule([...])`: the controllers and event handlers                                                                                      |
 | `src/audit/user-created.handler.ts` | `@onEvent(UserCreated)` with `handle(event)`                                                                                                   |
 | `src/audit/admin.controller.ts`     | Guards for a whole controller                                                                                                                  |
@@ -142,8 +142,9 @@ For coding agents, `AGENTS.md` has what every change needs. [`docs/agents.md`](d
 `expressots.config.ts` sets `preview: "v5"`, so the CLI's generators write v5 code:
 
 ```bash
-expressots g s order-create post   # src/order/create/: controller, use case, DTO; OrderModule, listed in createApp()
+expressots g s order-create post   # src/order/create/: controller, DTO; OrderModule, listed in createApp()
 expressots g s order-list get      # added to the same OrderModule
+expressots g usecase order-create  # a use case beside the controller, when a route does more than one thing
 expressots g ev order-created       # src/events/order-created.event.ts
 expressots g h order-created --event OrderCreated
 ```

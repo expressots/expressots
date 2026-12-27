@@ -7,7 +7,12 @@
 import chalk from "chalk";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
-import { describeV5Failure, loadV5App, v5AppFile } from "../check/cli";
+import {
+	describeV5Failure,
+	loadV5App,
+	projectRoot,
+	v5AppFile,
+} from "../check/cli";
 import Compiler from "../utils/compiler";
 import { isObject, type Json } from "./v5-components";
 import {
@@ -16,6 +21,7 @@ import {
 	type DescribedApp,
 } from "./v5-document";
 import { countOperations, diffV5Documents } from "./v5-drift";
+import { projectVariables, secretsOf } from "./v5-secrets";
 
 export interface V5OpenApiOptions {
 	out: string;
@@ -94,13 +100,21 @@ export async function openApiV5(options: V5OpenApiOptions): Promise<number> {
 		app: options.app,
 		showOutput: false,
 	});
+	const secrets = secretsOf(
+		projectVariables(projectRoot(process.cwd()) ?? process.cwd()),
+	);
 	if (!outcome.ok)
 		return failed(
-			describeV5Failure(outcome)
-				.join("\n")
-				.replace(/^Check failed/, "No document written"),
+			// It may name a route whose path holds a secret.
+			secrets.redact(
+				describeV5Failure(outcome)
+					.join("\n")
+					.replace(/^Check failed/, "No document written"),
+			),
 		);
 	const app = outcome.description as DescribedApp;
+	const published = secrets.find(app.routes);
+	if (published) return failed(`No document written: ${published}`);
 	// On stderr, whatever the outcome: a document that misses v4's routes
 	// looks complete.
 	const sayNotCovered = (): void => {

@@ -49,6 +49,11 @@ function listed(cwd: string): Record<string, string> | undefined {
 	return undefined;
 }
 
+/** Whether a project has v4's adapter, and with it an application on v4. */
+export function hasV4Adapter(cwd: string = process.cwd()): boolean {
+	return listed(cwd)?.[ADAPTER] !== undefined;
+}
+
 /** The package behind the name `@expressots/core`, and its major version. */
 function coreOf(
 	cwd: string,

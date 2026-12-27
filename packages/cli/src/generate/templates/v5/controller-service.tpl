@@ -1,6 +1,4 @@
 import { {{imports}} } from "{{{core}}}";
-import { {{className}}UseCase } from "./{{fileName}}.usecase";
-{{#dtoImports}}
 import {
 {{#hasParams}}
     {{className}}ParamsSchema,
@@ -18,22 +16,19 @@ import {
     type {{className}}ResponseDTO,
 {{/hasResponse}}
 } from "./{{fileName}}.dto";
-{{/dtoImports}}
 
 @controller("/{{{route}}}")
 export class {{className}}Controller {
-    private readonly {{useCase}} = inject({{className}}UseCase);
-
 {{#isGet}}
     @GET("/")
     execute(): {{className}}ResponseDTO {
-        return this.{{useCase}}.execute();
+        return { message: "{{className}}" };
     }
 {{/isGet}}
 {{#isPost}}
     @POST("/", { body: {{className}}RequestSchema, status: StatusCode.Created })
     execute({ body }: { body: {{className}}RequestDTO }): {{className}}ResponseDTO {
-        return this.{{useCase}}.execute(body);
+        return { message: "{{className}}", ...body };
     }
 {{/isPost}}
 {{#isUpdate}}
@@ -45,14 +40,13 @@ export class {{className}}Controller {
         params: {{className}}ParamsDTO;
         body: {{className}}RequestDTO;
     }): {{className}}ResponseDTO {
-        return this.{{useCase}}.execute(params.id, body);
+        return { message: `{{className}} ${params.id}`, ...body };
     }
 {{/isUpdate}}
 {{#isDelete}}
-    // Returns nothing, so the response is 204 No Content.
     @DELETE("/:id", { params: {{className}}ParamsSchema })
     execute({ params }: { params: {{className}}ParamsDTO }): void {
-        this.{{useCase}}.execute(params.id);
+        // Remove the record params.id. No return value: 204 No Content.
     }
 {{/isDelete}}
 }
