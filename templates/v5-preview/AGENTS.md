@@ -101,7 +101,7 @@ export const sameAccount: Guard<Account> = {
 
 ## Commands
 
-- `npm run dev`, `npm run build`, `npm test` (the check, then the tests; with Bun `bun run test`, not `bun test`).
+- `npm run dev` (sets `NODE_ENV=development`: errors show details; unset is production from 5.0), `npm run build`, `npm test` (the check, then the tests; with Bun `bun run test`, not `bun test`).
 - `npm run check`: loads `src/app.ts` with `.env`, without starting it, and reports a wiring mistake with its EXP code and the `Fix:` to follow. `npm run inspect` lists routes, guards, public routes and providers (`-- --json` for `describe()`).
 - `npx expressots openapi` writes `openapi.json` from the application; never edit it by hand. `--fail-on-drift openapi.json` checks it in CI.
 - `TS1241` on a route decorator means the handler's type does not fit the route's options. Read the two types after it.

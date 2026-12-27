@@ -284,6 +284,9 @@ async function describeSchemas(
 async function main(): Promise<number> {
 	const [file = "src/app.ts", mode = "check"] = process.argv.slice(2);
 	const started = performance.now();
+	// The check is for development, and createApp() prints its warning. It
+	// takes an unset NODE_ENV for production, and would then print nothing.
+	if (mode === "check") process.env.NODE_ENV ||= "development";
 	let result: Record<string, unknown>;
 
 	try {

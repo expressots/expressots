@@ -901,8 +901,6 @@ describe("8. what a provider sent is never repeated", () => {
 
   const JSON_LINE = [expect.stringMatching(/^\{.*\}$/)];
   const TEXT = [expect.stringMatching(/^\[expressots\] /), expect.any(Error)];
-  /** With nothing set, Node is development and a Worker is production. */
-  const onWorker = globalThis.navigator?.userAgent === "Cloudflare-Workers";
   const formats: Array<[string | undefined, string | undefined, Array<unknown>]> = [
     ["production", undefined, JSON_LINE],
     ["production", "development", JSON_LINE],
@@ -910,7 +908,7 @@ describe("8. what a provider sent is never repeated", () => {
     ["development", undefined, TEXT],
     [undefined, "production", JSON_LINE],
     [undefined, "development", processEnv ? TEXT : JSON_LINE],
-    [undefined, undefined, onWorker ? JSON_LINE : TEXT],
+    [undefined, undefined, JSON_LINE],
   ];
 
   it.each(formats)(
