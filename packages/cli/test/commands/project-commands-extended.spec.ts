@@ -358,7 +358,12 @@ describe("devCommand container mode", () => {
 				.spawnSync(
 					process.execPath,
 					[...flags, "-p", "JSON.stringify(process.env)"],
-					{ encoding: "utf8", env: process.env },
+					{
+						encoding: "utf8",
+						env: process.env,
+						timeout: 60_000,
+						killSignal: "SIGKILL",
+					},
 				);
 			expect(status).toBe(0);
 			return JSON.parse(stdout.slice(stdout.indexOf("{")));

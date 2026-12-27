@@ -6,6 +6,7 @@
 // process does: its exit status, what it leaves running, what it prints.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { within } from "../../../../scripts/test-support/child-process";
 import * as ts from "typescript";
 import {
   compileApplication,
@@ -193,10 +194,14 @@ describe("a check run next to a server that is already running", () => {
       ],
       { stdio: ["ignore", "pipe", "inherit"] },
     );
-    port = await new Promise<string>((resolve) => {
-      holder.stdout!.once("data", (chunk: Buffer) => resolve(chunk.toString().trim()));
-    });
-  });
+    port = await within(
+      holder,
+      30_000,
+      new Promise<string>((resolve) => {
+        holder.stdout!.once("data", (chunk: Buffer) => resolve(chunk.toString().trim()));
+      }),
+    );
+  }, 40_000);
 
   afterAll(() => {
     holder.kill();
