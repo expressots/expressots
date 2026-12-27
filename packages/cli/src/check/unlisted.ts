@@ -34,6 +34,8 @@ export interface CheckWarning {
 	/** As in the list of framework errors, where the warning has one. */
 	code?: string;
 	summary: string;
+	/** Where it is written, as `src/users/user.module.ts:4`, if that is known. */
+	file?: string;
 	/** Always there in the CLI's own; the framework's may leave them out. */
 	why?: string;
 	fix?: string;
@@ -49,8 +51,12 @@ const PACKAGE = /^@expressots\/core(\/next)?$/;
 export const TEST_FILE =
 	/(^|[\\/])(tests?|__tests__|__mocks__)[\\/]|[.-](spec|test)\.[cm]?tsx?$|\.d\.[cm]?ts$/;
 
-/** What a file calls the package's `controller` and `defineController`. */
-function importedNames(ts: TypeScript, file: TS.SourceFile) {
+/** What a file calls these names of the package, `controller` and `defineController` unless others are given. */
+export function importedNames(
+	ts: TypeScript,
+	file: TS.SourceFile,
+	wanted: ReadonlyArray<string> = ["controller", "defineController"],
+): Map<string, string> {
 	const names = new Map<string, string>();
 	for (const statement of file.statements) {
 		if (
@@ -62,10 +68,7 @@ function importedNames(ts: TypeScript, file: TS.SourceFile) {
 		const bindings = statement.importClause?.namedBindings;
 		if (!bindings) continue;
 		for (const imported of ts.isNamespaceImport(bindings)
-			? ["controller", "defineController"].map((name) => [
-					`${bindings.name.text}.${name}`,
-					name,
-				])
+			? wanted.map((name) => [`${bindings.name.text}.${name}`, name])
 			: bindings.elements.map((one) => [
 					one.name.text,
 					(one.propertyName ?? one.name).text,

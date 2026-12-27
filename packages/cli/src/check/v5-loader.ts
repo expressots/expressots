@@ -10,8 +10,8 @@
  *
  * Usage: v5-loader <app file> <check|inspect|openapi>
  *
- * Plain Node only: this file runs in the user's project, where the CLI's
- * own dependencies are not installed.
+ * Plain Node only: this file runs in the user's project. What reads its
+ * source files, with TypeScript, is loaded when something has to be looked up.
  */
 
 import { writeFileSync } from "node:fs";
@@ -23,6 +23,15 @@ import {
 	markComputedDefaults,
 	type DescribedRoute,
 } from "./v5-schemas";
+import { explainFailure } from "./v5-failure";
+import {
+	describeMistake,
+	failureOf,
+	statusMistakes,
+	wiringMistakes,
+	type Mistake,
+} from "./v5-mistakes";
+import type { ProjectSource } from "./v5-source";
 
 /** The fields of an app's `describe()` this file reads. */
 interface Described {
@@ -38,10 +47,14 @@ interface Described {
 		path: string;
 		guards: Array<string>;
 		controller: string;
+		handler?: string;
+		status?: number;
 		public: boolean;
 		source?: { file: string };
 	}>;
 	providers: Array<unknown>;
+	/** `listener` is the name of the class with `@onEvent()`. */
+	listeners?: Array<{ listener: string }>;
 }
 
 interface AppLike {
@@ -281,6 +294,63 @@ async function describeSchemas(
 	);
 }
 
+/**
+ * The source files beside the application, read once and when they are first
+ * needed; `undefined` where they cannot be.
+ */
+function sourceBeside(file: string): () => ProjectSource | undefined {
+	let read: { source?: ProjectSource } | undefined;
+	return () => {
+		if (!read) {
+			read = {};
+			try {
+				/* eslint-disable @typescript-eslint/no-require-imports */
+				const { ProjectSource: Source } =
+					require("./v5-source") as typeof import("./v5-source");
+				/* eslint-enable @typescript-eslint/no-require-imports */
+				read.source = new Source(dirname(resolve(file)), process.cwd());
+			} catch {
+				// The check says what it can without them.
+			}
+		}
+		return read.source;
+	};
+}
+
+/** What the application does wrong and `createApp()` let pass. */
+function findMistakes(
+	app: AppLike,
+	description: Described,
+	file: string,
+): Array<Mistake> {
+	const found = [
+		...wiringMistakes(app, sourceBeside(file), description.listeners),
+		...statusMistakes(description.routes),
+	];
+	// With --json the output is held back, and the result has them.
+	for (const mistake of found)
+		if (mistake.level === "warning")
+			console.warn(`Warning: ${describeMistake(mistake)}`);
+	return found;
+}
+
+/** The outcome for an error, named by its class or token where that is known. */
+function failed(error: unknown, file: string): Record<string, unknown> {
+	const plain = describeFailure(error);
+	const half = halfOf(error);
+	try {
+		const mistake = explainFailure(error, file, sourceBeside(file));
+		if (mistake)
+			return {
+				ok: false,
+				error: { ...failureOf([mistake]), half },
+			};
+	} catch {
+		// The error itself is the answer then.
+	}
+	return { ok: false, error: { ...plain, half } };
+}
+
 async function main(): Promise<number> {
 	const [file = "src/app.ts", mode = "check"] = process.argv.slice(2);
 	const started = performance.now();
@@ -303,9 +373,22 @@ async function main(): Promise<number> {
 					: found.describe();
 			if (!("routes" in description))
 				return report({ ok: false, error: description });
+			const mistakes =
+				mode === "check" ? findMistakes(found, description, file) : [];
+			const errors = mistakes.filter(({ level }) => level === "error");
+			if (errors.length > 0) {
+				return report({
+					ok: false,
+					error: { ...failureOf(errors), half: "v5" },
+				});
+			}
 			const rest = notCovered(exported);
 			const files = controllerFiles(description.routes);
 			const unguarded = unguardedWarning(description, process.env);
+			const warnings = [
+				...mistakes.map(({ level: _, ...warning }) => warning),
+				...(unguarded ? [unguarded] : []),
+			];
 			result = {
 				ok: true,
 				// A module that only combines others (createApp([...]) makes
@@ -331,16 +414,13 @@ async function main(): Promise<number> {
 								),
 								files,
 							},
-							...(unguarded && { warnings: [unguarded] }),
+							...(warnings.length > 0 && { warnings }),
 						}
 					: { description }),
 			};
 		}
 	} catch (error) {
-		result = {
-			ok: false,
-			error: { ...describeFailure(error), half: halfOf(error) },
-		};
+		result = failed(error, file);
 	}
 
 	return report(result);
