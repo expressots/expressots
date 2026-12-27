@@ -133,6 +133,22 @@ void main();
 
 `bootstrap()` sets it. An application started with `listen()` alone takes it from `NODE_ENV`, or is in `development` when that is not set. In 4.x it is in `development` with `NODE_ENV=test` too; 5.0 will follow `test`, as `getRequestListener()` does already.
 
+## Validation
+
+Each parameter of a handler is validated on its own: by the schema its decorator names, otherwise by the type it has.
+
+```ts
+@Post("/")
+create(@validatedQuery(PageDto) page: PageDto, @body() dto: CreateUserDto) {} // validates both
+```
+
+A type is read when a validator knows its class, such as one with class-validator rules. Primitive types and classes without rules are passed on as they are, and `autoDetection: false` reads no types at all.
+
+- A type alone, without a named schema in the handler: the parameter gets what `class-transformer` makes of the value, an instance of the class with converted fields.
+- A type beside a parameter that names a schema, such as `dto` above: the value is checked by the rules of the class, and one that breaks them gets 400. The parameter gets the value as it arrived: a query value stays text, and no field is converted or left out. Of `defaultOptions`, `group`, `partial` and `abortEarly` count for the check. There is no smart detection.
+
+The rules need `class-transformer` beside `class-validator`. When it is missing, a request for a class alone is refused with 500, and a class beside a named schema is not checked: the start says so with the warning `EXP3002`, in every environment.
+
 ## Requirements
 
 - Express 5 (the adapter targets the Express 5 API; body parsing uses the Express 5 native parsers)
@@ -182,6 +198,27 @@ export default cloudflareAdapter<Env>(app);
 - Binding kinds are matched structurally against Cloudflare's runtime interfaces (for example, a KV namespace is recognised by `getWithMetadata`). With an explicit `Env`, each factory accepts only the names whose value matches its kind, and a value matching more than one kind is rejected as ambiguous. Without an `Env` type, any string is accepted, for applications whose bindings are configured dynamically.
 
 The providers are verified inside workerd against Miniflare's KV, D1, R2 and Queue implementations, and a bundle gate keeps their cost under 1 KiB gzip; both run in CI from `test/cloudflare-bindings-worker`.
+
+### Gateway proxy and service client
+
+`ServiceProxy` (gateway):
+
+- The path that `pathRewrite` returns goes to the service as it is, with encoded characters such as `%20` and `%2F`. It has to start with a single `/`, be decodable and have no `.` or `..` segment, encoded or not, also not before a `;`. Any other path is answered with 400. An empty path is `/`.
+- A redirect inside the service is followed, as `fetch` does it. One that leads to another origin, or to a path that would be answered with 400, goes to the caller with its `Location`.
+- No connection and no answer in time are retried and count for the circuit breaker. Every answer of the service goes to the caller, a 5xx too.
+
+`ServiceClient` (service-mesh):
+
+- A path stays on the origin of `baseUrl`; one that leads elsewhere is refused with an error. Put each value into a path with `encodeURIComponent()`: ``client.get(`/users/${encodeURIComponent(id)}`)``.
+  For an absolute URL of another service, create a `ServiceClient` with its `baseUrl`.
+- Redirects are followed. One to another origin is sent without the headers of the configuration and of the call; a 307 or 308 sends the body there, as `fetch` does. From `http` to `https` on the same host, with the default ports, the headers are sent, without those `fetch` removes, such as `Authorization`.
+- No connection, no answer in time and a 5xx are retried and count for the circuit breaker. A 408, a 429 and a failure after a redirect to another origin are retried and do not count. Any other 4xx is thrown at once and does not count.
+
+With a `CircuitBreaker` of your own, `execute(fn, isFailure)` counts only the errors for which `isFailure` returns `true`; without `isFailure` every error counts.
+
+### Middleware of `createMicroAPI()`
+
+`Middleware.add()` takes a function, `{ path, middlewares }` or an `ExpressoMiddleware`, and runs them in the order they were added. The start logs a warning with the name of an entry that has no `use` or `handler` method.
 
 ## Documentation
 

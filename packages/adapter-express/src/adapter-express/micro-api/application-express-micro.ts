@@ -11,7 +11,12 @@ import express from "express";
 import { Server } from "http";
 import { MiddlewareConfig } from "../application-express.types.js";
 import { createDefaultErrorHandler } from "../express-utils/default-error-handler.js";
-import { mountPath, mountPaths, normalizePrefix } from "../express-utils/path-middleware.js";
+import {
+  mountPath,
+  mountPaths,
+  normalizePrefix,
+  toHandler,
+} from "../express-utils/path-middleware.js";
 import { IIOC, IOC } from "./application-express-micro-container.js";
 import { IRoute, Route } from "./application-express-micro-route.js";
 import { finishMicroCheckRun } from "./micro-check-run.js";
@@ -108,13 +113,18 @@ class AppExpressMicro {
    * @private
    */
   private configureMiddleware(): void {
-    const sortedMiddlewarePipeline = (this.middlewareManager as Middleware).getMiddlewarePipeline();
-    const pipeline = sortedMiddlewarePipeline.map((entry) => entry.middleware);
+    const warnOfUnusable = (middleware: unknown): void =>
+      this.logger.warn(
+        `Middleware ${middleware?.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
+        "micro",
+      );
+    const pipeline = (this.middlewareManager as Middleware).getMiddlewarePipeline();
 
-    for (const entry of pipeline) {
-      if (typeof entry === "function") {
-        this.app.use(entry as express.RequestHandler);
-      } else if ((entry as MiddlewareConfig).middlewares) {
+    for (const { middleware: entry } of pipeline) {
+      const handler = toHandler(entry);
+      if (handler) {
+        this.app.use(handler);
+      } else if ((entry as MiddlewareConfig | undefined)?.middlewares) {
         const config = entry as MiddlewareConfig;
         // As it is written too: that is where all of them ran up to 4.6.0.
         // Only a text is joined; Express reads a list or a RegExp itself.
@@ -123,12 +133,9 @@ class AppExpressMicro {
           config.path && typeof path === "string"
             ? [...new Set([path, ...mountPaths(this.globalPrefix, path)])]
             : ([path].flat() as Array<string | RegExp>);
-        mountPath(this.app, at, config, (middleware) =>
-          this.logger.warn(
-            `Middleware ${middleware?.constructor?.name || "unknown"} does not have a 'use' or 'handler' method`,
-            "micro",
-          ),
-        );
+        mountPath(this.app, at, config, warnOfUnusable);
+      } else {
+        warnOfUnusable(entry);
       }
     }
   }

@@ -26,6 +26,7 @@ import {
   problemInstance,
 } from "@expressots/core";
 import { warnIfBodyTypeUnknown } from "./dev-warnings.js";
+import { copyOf, TypeRulesAdapter } from "./type-rules.js";
 import {
   getValidationMetadata,
   sourceOfParameter,
@@ -33,6 +34,12 @@ import {
 } from "./validation-decorators.js";
 import { getControllerParameterMetadata } from "./utils.js";
 import type { NewableFunction } from "./interfaces.js";
+
+/** The parameters of a handler to validate, for this many arguments. */
+interface ValidationPlan {
+  argumentCount: number;
+  parameters: ReadonlyArray<ValidationSchemaMetadata>;
+}
 
 /**
  * Validation Service
@@ -42,14 +49,20 @@ import type { NewableFunction } from "./interfaces.js";
  */
 export class ValidationService {
   private registry: ValidationRegistry;
+  /** The rules of a type beside a parameter that names a schema. */
+  private typeRules: ValidationRegistry;
   private smartDetector: SmartFieldDetector;
   private errorFormatter: HelpfulErrorFormatter;
   private enabled = false;
   private config: ValidationConfig = {};
   private problemJson = false;
+  /** What {@link parametersToValidate} found, by controller and method. */
+  private planned = new WeakMap<object, Map<string, ValidationPlan>>();
 
   constructor() {
     this.registry = new ValidationRegistry();
+    this.typeRules = new ValidationRegistry();
+    this.typeRules.register(new TypeRulesAdapter());
     this.smartDetector = new SmartFieldDetector();
     this.errorFormatter = new HelpfulErrorFormatter();
   }
@@ -61,7 +74,9 @@ export class ValidationService {
   enable(config: ValidationConfig = {}): void {
     this.enabled = true;
     this.config = config;
+    this.planned = new WeakMap();
     this.registry.configure(config);
+    this.typeRules.configure(config);
 
     // Register built-in adapters automatically
     this.registerBuiltInAdapters();
@@ -96,6 +111,7 @@ export class ValidationService {
   enableExplicitOnly(): void {
     this.enabled = true;
     this.config = { autoDetection: false, smartDetection: false };
+    this.planned = new WeakMap();
     this.registry.configure(this.config);
     this.registerBuiltInAdapters();
     this.smartDetector.setEnabled(false);
@@ -205,21 +221,11 @@ export class ValidationService {
       return args;
     }
 
-    // Get validation metadata for the method
-    let validationMetadata = getValidationMetadata(controllerConstructor, methodName);
-
-    // TypeScript-First Auto-Detection: If no explicit validation schema,
-    // try to infer from TypeScript type metadata
-    if (validationMetadata.length === 0 && this.config.autoDetection !== false) {
-      validationMetadata = await this.inferValidationFromTypes(
-        controllerConstructor,
-        methodName,
-        args,
-      );
-      if (validationMetadata.length === 0) {
-        warnIfBodyTypeUnknown(controllerConstructor, methodName);
-      }
-    }
+    const validationMetadata = this.parametersToValidate(
+      controllerConstructor,
+      methodName,
+      args.length,
+    );
 
     if (validationMetadata.length === 0) {
       // No explicit validation - try smart detection if enabled
@@ -236,8 +242,15 @@ export class ValidationService {
     // Validate each parameter with schema
     const validatedArgs = [...args];
     const allErrors: Array<ValidationFieldError> = [];
+    const besideNamed = !validationMetadata[0].inferred;
 
     for (const metadata of validationMetadata) {
+      if (metadata.inferred && besideNamed) {
+        // The handler gets the value as it arrived.
+        const errors = await this.checkAsItArrived(args[metadata.index], metadata);
+        allErrors.push(...this.scopeErrorsToParam(errors, metadata));
+        continue;
+      }
       this.assertSchemaCanBeApplied(metadata, `${controllerConstructor.name}.${methodName}`);
       const paramValue = this.getParameterValue(req, metadata, args);
       const result = await this.validateValue(paramValue, metadata);
@@ -327,28 +340,88 @@ export class ValidationService {
   }
 
   /**
-   * Infer validation metadata from TypeScript type information
+   * The parameters of a handler to validate: those whose decorator names a
+   * schema and, unless `autoDetection` is off, each other one whose type has
+   * rules. The named ones come first. It is worked out at the first request to
+   * the handler and kept.
+   */
+  private parametersToValidate(
+    controllerConstructor: NewableFunction,
+    methodName: string,
+    argumentCount: number,
+  ): ReadonlyArray<ValidationSchemaMetadata> {
+    let methods = this.planned.get(controllerConstructor);
+    if (!methods) {
+      methods = new Map();
+      this.planned.set(controllerConstructor, methods);
+    }
+    const known = methods.get(methodName);
+    if (known?.argumentCount === argumentCount) return known.parameters;
+
+    let parameters = getValidationMetadata(controllerConstructor, methodName);
+    if (this.config.autoDetection !== false) {
+      parameters = [
+        ...parameters,
+        ...this.inferValidationFromTypes(
+          controllerConstructor,
+          methodName,
+          argumentCount,
+          parameters,
+        ),
+      ];
+      if (!parameters.some(({ source }) => source === "body")) {
+        warnIfBodyTypeUnknown(controllerConstructor, methodName);
+      }
+    }
+    methods.set(methodName, { argumentCount, parameters });
+    return parameters;
+  }
+
+  /**
+   * The classes whose rules are applied to a parameter beside one that names a
+   * schema, by class-validator.
+   */
+  typesBesideNamed(
+    controllerConstructor: NewableFunction,
+    methodName: string,
+  ): Array<NewableFunction> {
+    const named = getValidationMetadata(controllerConstructor, methodName);
+    if (named.length === 0 || !this.readsTypes()) return [];
+    return this.inferValidationFromTypes(controllerConstructor, methodName, 64, named)
+      .map(({ schema }) => schema as NewableFunction)
+      .filter((schema) => this.registry.detect(schema)?.constructor === ClassValidatorAdapter);
+  }
+
+  /**
+   * Infer validation metadata from TypeScript type information, for the
+   * parameters that are not among `named`.
    * Uses reflect-metadata to get parameter types and automatically
    * detect class-validator DTOs or Zod schemas. The rules are applied to
    * what the parameter's decorator reads. The caller of `@principal()` is
    * the application's own and not input, so its class is left alone.
    */
-  private async inferValidationFromTypes(
+  private inferValidationFromTypes(
     controllerConstructor: NewableFunction,
     methodName: string,
-    args: Array<unknown>,
-  ): Promise<Array<ValidationSchemaMetadata>> {
+    argumentCount: number,
+    named: ReadonlyArray<ValidationSchemaMetadata>,
+  ): Array<ValidationSchemaMetadata> {
     const inferredMetadata: Array<ValidationSchemaMetadata> = [];
     const parameters = getControllerParameterMetadata(controllerConstructor)?.[methodName];
 
     // The loop is bounded by the controller method's parameter count, but
     // args can be influenced by request data — cap it so a forged large
     // .length cannot drive an unbounded iteration.
-    const paramCount = Math.min(args.length, 64);
+    const paramCount = Math.min(argumentCount, 64);
     for (let i = 0; i < paramCount; i++) {
+      if (named.some(({ index }) => index === i)) continue;
+
       const typeInfo = getParameterType(controllerConstructor.prototype, methodName, i);
 
       if (!typeInfo || !typeInfo.type) continue;
+
+      // Beside a named schema only what a decorator reads is checked.
+      if (named.length > 0 && !parameters?.some(({ index }) => index === i)) continue;
 
       const from = sourceOfParameter(parameters, i);
       if (!from || from.source === "argument") continue;
@@ -410,6 +483,27 @@ export class ValidationService {
     }
 
     return result;
+  }
+
+  /**
+   * The rules that a value breaks, for a parameter validated by its type
+   * beside one that names a schema. Only the rules of the class count: there
+   * is no smart detection, and nothing is converted or taken away.
+   */
+  private async checkAsItArrived(
+    value: unknown,
+    { schema, paramName }: ValidationSchemaMetadata,
+  ): Promise<Array<ValidationFieldError>> {
+    // A single query value, header or cookie that was not sent breaks no rule.
+    if (paramName && value === undefined) return [];
+
+    // An adapter of the application for classes keeps its say.
+    const options = { ...this.config.defaultOptions, stripUnknown: false };
+    const result =
+      this.registry.detect(schema)?.constructor === ClassValidatorAdapter
+        ? await this.typeRules.validate(value, schema, options)
+        : await this.registry.validate(copyOf(value), schema, options);
+    return result.success ? [] : (result.errors ?? []);
   }
 
   /**

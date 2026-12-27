@@ -4,7 +4,9 @@
 // application's classes carry their rules, and the framework cannot apply
 // them. A request for a class with rules is refused in every environment,
 // because accepting it would let through what the rules forbid. A class
-// with no rules has nothing to apply, and its requests are served.
+// with no rules has nothing to apply, and its requests are served. Beside a
+// parameter that names a schema the request is served too, as before, and
+// the start says that the rules of the class are not applied.
 //
 // Real applications are started in their own process, through
 // bootstrap().
@@ -12,14 +14,18 @@
 import * as ts from "typescript";
 import {
   compileApplication,
+  defaultInstalled,
   runApplication,
   type ApplicationResult,
 } from "../../test/support/run-application";
 
 const application = `
-import { AppExpress, body, controller, Post, validatedBody } from "@expressots/adapter-express";
+import {
+  AppExpress, body, controller, Post, validatedBody, validatedParam,
+} from "@expressots/adapter-express";
 import { bootstrap, CreateModule } from "@expressots/core";
 import { IsString, MinLength } from "class-validator";
+import { z } from "zod";
 
 class CreateUserDto {
   @IsString()
@@ -34,6 +40,12 @@ class NoteDto {
 @controller("/api")
 class ApiController {
   @Post("/users") create(@validatedBody(CreateUserDto) dto: CreateUserDto) {
+    return { saved: dto.nickname };
+  }
+  @Post("/users/:id") rename(
+    @validatedParam("id", z.string().min(1)) id: string,
+    @body() dto: CreateUserDto,
+  ) {
     return { saved: dto.nickname };
   }
   @Post("/notes") note(@body() dto: NoteDto) {
@@ -72,6 +84,8 @@ export async function run() {
   return {
     invalidUser: await post(baseUrl, "/api/users", { nickname: "ab" }),
     validUser: await post(baseUrl, "/api/users", { nickname: "adalovelace" }),
+    invalidBeside: await post(baseUrl, "/api/users/7", { nickname: "ab" }),
+    validBeside: await post(baseUrl, "/api/users/7", { nickname: "adalovelace" }),
     note: await post(baseUrl, "/api/notes", { text: "hello" }),
   };
 }
@@ -112,11 +126,17 @@ interface Answer {
   text: string;
 }
 
-type Answers = Record<"invalidUser" | "validUser" | "note", Answer>;
+type Answers = Record<
+  "invalidUser" | "validUser" | "invalidBeside" | "validBeside" | "note",
+  Answer
+>;
+
+const NOT_CHECKED = "ApiController.rename does not check the rules of CreateUserDto";
 
 function start(environment: string, installed: boolean): ApplicationResult {
   return runApplication({
     files,
+    installed: [...defaultInstalled, "zod"],
     command: installed
       ? ["main.cjs"]
       : ["--require", "./without-class-transformer.cjs", "main.cjs"],
@@ -125,16 +145,24 @@ function start(environment: string, installed: boolean): ApplicationResult {
 }
 
 describe("with both packages installed", () => {
+  let run: ApplicationResult;
   let answers: Answers;
 
   beforeAll(() => {
-    answers = start("production", true).results as Answers;
+    run = start("production", true);
+    answers = run.results as Answers;
   }, 90_000);
 
   it("rejects what the rules forbid and serves the rest", () => {
     expect(answers.invalidUser.status).toBe(400);
     expect(answers.validUser.status).toBe(201);
     expect(answers.note.status).toBe(201);
+  });
+
+  it("does the same beside a parameter that names a schema, and warns of nothing", () => {
+    expect(answers.invalidBeside.status).toBe(400);
+    expect(answers.validBeside.status).toBe(201);
+    expect(run.stdout + run.stderr).not.toContain("EXP3002");
   });
 });
 
@@ -162,6 +190,15 @@ describe.each(["development", "production"])(
       );
       expect(output).toContain("install class-validator and class-transformer");
       expect(output).toContain("EXP3002");
+    });
+
+    it("serves the class beside a parameter that names a schema, and says so at the start", () => {
+      expect(answers.invalidBeside.status).toBe(201);
+      expect(answers.validBeside.status).toBe(201);
+
+      const output = run.stdout + run.stderr;
+      expect(output).toContain(`${NOT_CHECKED}: class-transformer could not be loaded.`);
+      expect(output.split(NOT_CHECKED)).toHaveLength(2);
     });
 
     it("serves a request whose class declares no rules", () => {
