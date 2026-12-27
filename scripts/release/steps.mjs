@@ -75,6 +75,55 @@ export function linkTarballs(pkg, tarballs) {
   return linked;
 }
 
+// ------------------------------------------------------------ built files
+/** The files a package.json points at: `main`, `types`, `bin`, `exports`. */
+function entryFiles({ main, module, types, bin, exports }) {
+  const paths = (value) =>
+    value && typeof value === "object"
+      ? Object.values(value).flatMap(paths)
+      : typeof value === "string" && !value.includes("*")
+        ? [path.posix.normalize(value)]
+        : [];
+  return [...new Set(paths([main, module, types, bin, exports]))];
+}
+
+/**
+ * Publishing builds nothing, and `pnpm publish` leaves out what is not there
+ * without a word. So this comes before anything goes online: every file that a
+ * package points at exists, and the copy of package.json that some builds put
+ * next to them has the version of this release.
+ *
+ * @param packages `{ dir, pkg }`, the folder and its package.json
+ */
+export function assertBuilt(packages) {
+  const problems = [];
+  for (const { dir, pkg } of packages) {
+    const files = entryFiles(pkg);
+    const missing = files.find((file) => !fs.existsSync(path.join(dir, file)));
+    if (missing) {
+      problems.push(`${pkg.name} has no ${missing}`);
+      continue;
+    }
+    const folders = files
+      .filter((file) => file.includes("/"))
+      .map((file) => file.split("/")[0]);
+    for (const folder of new Set(folders)) {
+      const copy = path.join(dir, folder, "package.json");
+      if (!fs.existsSync(copy)) continue;
+      const { version } = JSON.parse(fs.readFileSync(copy, "utf8"));
+      if (version && version !== pkg.version)
+        problems.push(
+          `${pkg.name}/${folder} was built as v${version}, not v${pkg.version}`,
+        );
+    }
+  }
+  if (!problems.length) return;
+  throw new ReleaseError(
+    `Not built for this release: ${problems.join(", ")}. Nothing went online.`,
+    `pnpm build --force && ${RESUME}`,
+  );
+}
+
 // --------------------------------------------------------------- versions
 /** 5.0.0-rc.1 -> { base: [5, 0, 0], pre: ["rc", "1"] } */
 function parseVersion(version) {
@@ -258,7 +307,6 @@ export function releaseLine({ version, tags }) {
     version,
     distTag,
     behind,
-    branch,
     templatesBranch: candidate || behind ? undefined : branch,
     github: candidate ? "pre-release" : older ? "not latest" : "latest",
   };
@@ -341,6 +389,25 @@ function assertTagsAt(tags, head) {
   }
 }
 
+/**
+ * The branch of origin that the release commit belongs on; undefined when that
+ * is not certain. The version does not say it: while 4.x is npm's `latest`,
+ * the templates of a 4.6 go to `main`, but its commit belongs on `4.x`. A
+ * local branch that has the commit knows where it is pushed to.
+ */
+function branchOfCommit(run) {
+  const upstreams = run("git", [
+    "for-each-ref",
+    "--contains=HEAD",
+    "--format=%(upstream)",
+    "refs/heads",
+  ]);
+  const prefix = "refs/remotes/origin/";
+  const names = upstreams.split("\n").filter((ref) => ref.startsWith(prefix));
+  const [name, ...others] = new Set(names);
+  return others.length ? undefined : name?.slice(prefix.length);
+}
+
 /** Create and push the tags that are missing. Returns the ones it pushed. */
 export function pushTags({ line, lockedNames, run }) {
   const { version } = line;
@@ -351,9 +418,13 @@ export function pushTags({ line, lockedNames, run }) {
 
   const branch = run("git", ["branch", "--show-current"]);
   if (!branch && !run("git", ["branch", "-r", "--contains", "HEAD"])) {
+    const target = branchOfCommit(run);
     throw new ReleaseError(
       `The release commit ${short(head)} is on no branch of origin. Push it to the branch it was made on.`,
-      `git push origin HEAD:${line.branch} && ${RESUME}`,
+      target
+        ? `git push origin HEAD:${target} && ${RESUME}`
+        : `Find that branch, it has the commit before this one: git branch -r --contains HEAD~1\n` +
+            `Push to it: git push origin HEAD:<branch> && ${RESUME}`,
     );
   }
 
