@@ -730,7 +730,7 @@ export class AppRules {
 						"event-options",
 						node,
 						`setupEventSystemForExpress() sets ${keys.join(", ")}. v5's events have no such options.`,
-						"Take the options away: setupEventSystemForExpress(this.container.Container).",
+						`Take the options away: setupEventSystemForExpress(this.container.Container).${/record/i.test(keys.join()) ? " v5 has no EventRecorder either: a test that takes it from the container checks what the handlers did instead." : ""}`,
 					);
 				return true;
 			}
@@ -1185,7 +1185,7 @@ export class AppRules {
 				"blocked",
 				"express-middleware",
 				node,
-				`${what}: ${list(missing)}. ${adding ? `upgrade does not replace ${it}` : "v5 has none"}, so upgraded routes would answer without ${it}.`,
+				`${what}: ${list(missing)}. ${adding ? `upgrade does not replace ${it}` : "v5 has none"}, so upgraded routes would answer without ${it}.${missing.some(({ name }) => name === "rate-limit") && !this.p.hasPackage("express-rate-limit") ? " express-rate-limit is not installed here, and without it v4 limits nothing either." : ""}`,
 				[
 					rest.length > 0
 						? `${adding ? `For ${list(rest)}: do` : "Do"} it in your proxy, or write (request, ctx, next) middleware for createApp(..., { middleware }). Then run ${again}`
@@ -1211,6 +1211,13 @@ export class AppRules {
 		else if (isClosed)
 			notes.push(
 				"The cors package is not installed, so v4 sends no CORS header, and cors() is left out. To let pages of other origins read the answers, add cors({ origin }).",
+			);
+		if (
+			used.some(({ name }) => name === "helmet") &&
+			!this.p.hasPackage("helmet")
+		)
+			notes.push(
+				"helmet is not installed here, and without it v4 sends none of its headers: they are new then.",
 			);
 		for (const { name, v5 } of used) this.reading.middleware.set(name, v5!);
 		if (replaced.length > 0)

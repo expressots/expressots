@@ -137,6 +137,13 @@ declare module "morgan" { const morgan: any; export default morgan; }
 		{ level: "changed", message: "These go: rate limit (100 a minute)." },
 	]);
 	expect(accepted[0].fix).toContain("trustProxy");
+
+	// Neither package is installed here, and v4 goes without it then.
+	const told = app({
+		configure: `${M}.security({ cors: false, rateLimit: true });`,
+	}).map(({ message }) => message);
+	expect(told.join()).toContain("without it v4 limits nothing either.");
+	expect(told.join()).toContain("without it v4 sends none of its headers");
 	expect(accepted[0].fix).not.toContain("the rest");
 
 	const [compression] = app({ configure: `${M}.compress();` });

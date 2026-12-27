@@ -598,6 +598,9 @@ Some answers change that no finding names, in every project:
   answers 200 with `Allow`, where v4 with CORS answered 204. A preflight still gets 204.
 - The message of an `AppError` is in `detail`, and `title` has the name of the status,
   also where an exception filter of v4 had the message in `title`.
+- The JSON body `null` still answers 400, as a validation error (`EXP3003`) where v4
+  said that the body could not be parsed.
+- No answer has an `X-Powered-By`.
 - A redirect written as a `Response` has no body. Express sent a line of text.
 - No answer has an `ETag`, so `If-None-Match` gets the whole answer again, not 304.
 
@@ -609,8 +612,8 @@ answers first. `trustProxy` of `serve()` is for the v5 half only, so `App` keeps
 again: the module joins the same `createApp()`, and the last run takes `App` and the
 fallback away. Until then,
 `mixed-state` and `v4-test` say what differs: a test of a moved route starts `app`,
-not `App`, and `check` and `inspect` read only the v5 half, which they say
-(`notCovered` in the JSON). A test that asks routes of both halves starts both, and
+not `App`. `check` and `inspect` cover both halves (`v4` in the JSON), `openapi` and
+Studio only the v5 routes. A test that asks routes of both halves starts both, and
 the last run asks you to take `fallback` out of it:
 
 ```typescript
