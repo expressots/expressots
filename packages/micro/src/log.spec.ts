@@ -267,7 +267,25 @@ describe("requestLog()", () => {
   });
 });
 
-it("environmentOf() keeps its rule", () => {
-  expect(environmentOf("staging")).toBe("staging");
-  expect(environmentOf()).toBe("test");
+describe("environmentOf()", () => {
+  const saved = process.env.NODE_ENV;
+  afterEach(() => {
+    process.env.NODE_ENV = saved;
+  });
+
+  it.each([
+    [undefined, "production"],
+    ["", "production"],
+    ["production", "production"],
+    ["development", "development"],
+    ["test", "test"],
+    ["staging", "staging"],
+  ])("with NODE_ENV %p is %s, unless the application names one", (value, expected) => {
+    if (value === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = value;
+    expect(environmentOf()).toBe(expected);
+    expect(environmentOf("")).toBe(expected);
+    for (const named of ["production", "development", "test", "prod"])
+      expect(environmentOf(named)).toBe(named);
+  });
 });

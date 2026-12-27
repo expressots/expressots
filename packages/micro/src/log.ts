@@ -7,28 +7,18 @@
 
 /**
  * The environment an application runs in: the one it names, else `NODE_ENV`,
- * else what the runtime means. `createApp()` in `@expressots/core/next` asks
- * it too, so the two cannot differ.
+ * else production, on every runtime: a forgotten variable tells strangers
+ * nothing. An empty one counts as not set. `createApp()` of `@expressots/core`
+ * asks it too, so the two cannot differ. v4 has a rule of its own.
  * @internal
  */
 export function environmentOf(named?: string): string {
+  // Taken apart: Wrangler replaces a written-out `process.env.NODE_ENV` with
+  // the value of the machine that builds the Worker.
   const { process } = globalThis as {
     process?: { env?: Record<string, string | undefined> };
   };
-  const env = process?.env;
-  // Neither a Worker nor a Lambda function has NODE_ENV unless one is
-  // configured, and a deployed one is production. Elsewhere an unset
-  // NODE_ENV means development. The same rule as isProductionEnvironment()
-  // in core.
-  return (
-    named ||
-    env?.NODE_ENV ||
-    (!process ||
-    env?.AWS_LAMBDA_FUNCTION_NAME ||
-    globalThis.navigator?.userAgent === "Cloudflare-Workers"
-      ? "production"
-      : "development")
-  );
+  return named || process?.env?.NODE_ENV || "production";
 }
 
 /**

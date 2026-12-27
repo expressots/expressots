@@ -60,12 +60,6 @@ describe("Studio for a micro application", () => {
     expect(agent.made[0].options).toMatchObject({ appDescription: describe });
   });
 
-  it("starts where NODE_ENV is not set, as adapter-express does", async () => {
-    delete process.env.NODE_ENV;
-    const agent = fakeAgent();
-    expect(await startStudio(undefined, undefined, agent.load)).toBeDefined();
-  });
-
   it("stays off in another environment unless asked for", async () => {
     process.env.NODE_ENV = "production";
     const agent = fakeAgent();
@@ -89,14 +83,9 @@ describe("Studio for a micro application", () => {
     ["production given", "production", {}, false],
     ["another one given", "staging", {}, false],
     ["production given, development in NODE_ENV", "production", { NODE_ENV: "development" }, false],
-    [
-      "a platform that is production by itself",
-      undefined,
-      { AWS_LAMBDA_FUNCTION_NAME: "f" },
-      false,
-    ],
     ["production in NODE_ENV", undefined, { NODE_ENV: "production" }, false],
-    ["nothing said", undefined, {}, true],
+    ["nothing said", undefined, {}, false],
+    ["an empty NODE_ENV", undefined, { NODE_ENV: "" }, false],
     ["development given", "development", {}, true],
     ["development given, production in NODE_ENV", "development", { NODE_ENV: "production" }, true],
   ])("goes by the application's environment: %s", async (_, given, variables, starts) => {

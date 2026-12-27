@@ -324,6 +324,9 @@ export const devCommand: CommandModule<object, DevCommandOptions> = {
 				detach: argv.detach ?? false,
 			});
 		} else {
+			// v5 takes an unset NODE_ENV for production.
+			if ((await Compiler.loadConfig()).preview === "v5")
+				process.env.NODE_ENV ||= "development";
 			await runCommand({ command: "dev", runtime: argv.runtime });
 		}
 	},

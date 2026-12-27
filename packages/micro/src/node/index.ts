@@ -154,9 +154,9 @@ export interface ServeOptions<TEnv = unknown> extends NodeHandlerOptions<TEnv> {
   /** Address to listen on. Defaults to every address. */
   hostname?: string;
   /**
-   * ExpressoTS Studio. Left out, the agent starts in development when
-   * `@expressots/studio-agent` is installed, as with adapter-express;
-   * `true` or options start it in any environment, `false` never.
+   * ExpressoTS Studio. Left out, the agent starts when
+   * `@expressots/studio-agent` is installed and the environment, the
+   * application's or `NODE_ENV`, is `"development"`; `true` or options start it in any environment, `false` never.
    * `EXPRESSOTS_STUDIO=false` turns it off too.
    */
   studio?: boolean | StudioOptions;

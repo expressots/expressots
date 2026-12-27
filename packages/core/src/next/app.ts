@@ -86,10 +86,9 @@ export interface CreateAppOptions {
   /** micro middleware for every request, in order, before the routes. */
   middleware?: ReadonlyArray<Middleware>;
   /**
-   * As micro's: decides what an error response tells. Defaults to `NODE_ENV`;
-   * unset, that is production on Workers and Lambda and development elsewhere.
-   * Why the application did not start is sent only when this, or `NODE_ENV`,
-   * says `"development"`.
+   * As micro's: decides what an error response tells. Defaults to `NODE_ENV`,
+   * and to `"production"` where that is not set. Why the application did not
+   * start is sent only in `"development"`.
    */
   environment?: string;
   /** The largest body read, in bytes, as micro's, unless a route names its own. Defaults to 1 MiB. */
@@ -957,9 +956,9 @@ export function createApp<Env = unknown>(
                 { error },
               );
               // The error often quotes a connection string, so it is sent only
-              // where someone said "development": an unset NODE_ENV is a guess.
+              // in development, not in `test` as other errors are.
               const detail =
-                (environment || process?.env?.NODE_ENV) === "development"
+                environmentOf(environment) === "development"
                   ? `: ${(error as Error | undefined)?.message ?? error}`
                   : ". The error is in its log.";
               down = micro<Env>({ environment }).use(
