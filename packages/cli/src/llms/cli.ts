@@ -2,6 +2,7 @@ import { CommandModule } from "yargs";
 import { printError } from "../utils/cli-ui";
 import { projectRoot } from "../check/cli";
 import Compiler from "../utils/compiler";
+import { projectApi } from "../utils/project-api";
 import { resolveLlms } from "./resolve";
 import { v5Guidance } from "./v5";
 import fs from "fs";
@@ -10,6 +11,7 @@ import path from "path";
 const DEFAULT_PACKAGE = "@expressots/core";
 
 async function isV5Project(): Promise<boolean> {
+	if (projectApi(undefined).api === "v5") return true;
 	const root = projectRoot(process.cwd());
 	if (!root) return false;
 	try {
@@ -18,7 +20,7 @@ async function isV5Project(): Promise<boolean> {
 		// config does not say v5 anywhere, does without.
 		return (
 			fs.readFileSync(file, "utf8").includes("v5") &&
-			(await Compiler.loadConfig()).preview === "v5"
+			projectApi(await Compiler.loadConfig()).api === "v5"
 		);
 	} catch {
 		// A config that cannot be read is no reason to print nothing.

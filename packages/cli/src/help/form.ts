@@ -14,7 +14,7 @@ const RESOURCE_GROUPS: HelpGroup[] = [
 		entries: [
 			{
 				name: "new",
-				desc: "Generate a new project (application or micro)",
+				desc: "Create a v5 application, or a v4 one with --compat",
 			},
 			{ name: "dev", desc: "Start the development server" },
 			{ name: "build", desc: "Build the project for production" },
@@ -113,11 +113,6 @@ const RESOURCE_GROUPS: HelpGroup[] = [
 				name: "costs",
 				alias: "cost",
 				desc: "Estimate and compare cloud deployment costs",
-			},
-			{
-				name: "templates",
-				alias: "tpl",
-				desc: "Manage CI/CD, Docker, and Kubernetes templates",
 			},
 		],
 	},

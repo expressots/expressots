@@ -2,7 +2,7 @@
  * Verifies the `resources` reference shares the grouped help styling and
  * lists every command group, the generate schematics, and the commands
  * that were previously missing (containerize, cicd, costs, migrate,
- * profile, container-dev, templates, studio, dev/build/prod).
+ * profile, container-dev, studio, dev/build/prod).
  */
 
 import { helpForm } from "../../src/help/form";
@@ -49,7 +49,6 @@ describe("resources reference", () => {
 		"profile",
 		"container-dev",
 		"costs",
-		"templates",
 		"studio",
 	])("lists the %s command", (command) => {
 		expect(output).toContain(command);

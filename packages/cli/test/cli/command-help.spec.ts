@@ -53,7 +53,6 @@ describe("subcommand help (refined)", () => {
 		["profile", "Analyze and optimize container"],
 		["containerize", "Generate container configurations"],
 		["container-dev", "Develop inside Docker"],
-		["templates", "Manage CLI templates"],
 		["dev", "Start the development server"],
 	])("renders refined help for %s", (command, snippet) => {
 		const out = run([command, "--help"]);

@@ -6,7 +6,10 @@ const COMMAND_GROUPS: HelpGroup[] = [
 	{
 		title: "Project",
 		entries: [
-			{ name: "new", desc: "Create a new application or micro project" },
+			{
+				name: "new",
+				desc: "Create a v5 application, or a v4 one with --compat",
+			},
 			{ name: "dev", desc: "Start the development server" },
 			{ name: "build", desc: "Build the project for production" },
 			{ name: "prod", desc: "Run in production mode" },
@@ -80,11 +83,6 @@ const COMMAND_GROUPS: HelpGroup[] = [
 				name: "costs",
 				alias: "cost",
 				desc: "Estimate and compare cloud deployment costs",
-			},
-			{
-				name: "templates",
-				alias: "tpl",
-				desc: "Manage CI/CD, Docker, and Kubernetes templates",
 			},
 		],
 	},

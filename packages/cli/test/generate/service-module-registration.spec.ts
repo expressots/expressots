@@ -78,6 +78,10 @@ function readModuleImportSpec(): string | null {
 beforeEach(() => {
 	originalCwd = process.cwd();
 	tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-svc-"));
+	fs.writeFileSync(
+		path.join(tmpDir, "package.json"),
+		`{"dependencies":{"@expressots/adapter-express":"^5.0.0"}}`,
+	);
 	process.chdir(tmpDir);
 	loadConfigMock.mockReset();
 	loadConfigMock.mockResolvedValue({
@@ -178,3 +182,35 @@ describe("sibling resources group into a single module (no duplicates)", () => {
 		},
 	);
 });
+
+it.each(["zod", "class-validator", "none"])(
+	"service with %s: Bun finds every import, for types are imported as types",
+	async (validator) => {
+		fs.writeFileSync(
+			path.join(tmpDir, "package.json"),
+			JSON.stringify({
+				dependencies: {
+					"@expressots/adapter-express": "^5.0.0",
+					[validator]: "*",
+				},
+			}),
+		);
+		for (const method of ["post", "put", "patch"])
+			await createTemplate({
+				schematic: "service",
+				path: `${method}-order/create`,
+				method,
+			});
+		const folder = path.join(tmpDir, "src/useCases");
+		const files = fs
+			.readdirSync(folder, { recursive: true, encoding: "utf8" })
+			.filter((name) => /(controller|usecase)\.ts$/.test(name))
+			.map((name) => fs.readFileSync(path.join(folder, name), "utf8"));
+		expect(files).toHaveLength(6);
+		for (const text of files)
+			for (const [, type, names] of text.matchAll(
+				/import (type )?\{([^}]+)\} from "\.[^"]*dto"/g,
+			))
+				if (!type) expect(names).not.toMatch(/(?<!type )\bI[A-Z]/);
+	},
+);

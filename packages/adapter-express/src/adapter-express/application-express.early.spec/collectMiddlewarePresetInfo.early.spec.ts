@@ -96,4 +96,23 @@ describe("AppExpress.collectMiddlewarePresetInfo() method", () => {
       }),
     );
   });
+
+  it.each<[string, unknown, unknown]>([
+    ["the api preset", "api", false],
+    ["the standard preset", "standard", false],
+    ["the minimal preset", "minimal", false],
+    ["the relaxed preset", "relaxed", true],
+    ["no cors", {}, false],
+    ["cors without origin", { cors: { methods: ["GET"] } }, false],
+    ["cors: true", { cors: true }, true],
+  ])("shows whether other origins are allowed: %s", (_name, security, origin) => {
+    Object.defineProperty(appExpress, "Middleware", {
+      configurable: true,
+      get: () => ({
+        getLastAppliedPreset: () => ({ name: "own", hasOverrides: false, config: { security } }),
+      }),
+    });
+
+    expect(collect()).toMatchObject({ security: { cors: { origin } } });
+  });
 });

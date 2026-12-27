@@ -3,13 +3,13 @@
  * matching the CLI's own published version. The expected ref is derived from
  * package.json at runtime, so a version bump can never silently drift from
  * the tag we clone. Exercises the real buildTemplateRepo() and
- * resolveTemplateRef() from src/new/form.ts.
+ * resolveTemplateRef() from src/utils/fetch-template.ts.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
 // src/cli.ts wires up the whole yargs CLI at module load (and may call
-// process.exit), so we replace it with just the constant form.ts needs.
+// process.exit), so we replace it with just the constant that file needs.
 // BUNDLE_VERSION is still sourced from the real package.json, matching
 // what readBundleVersion() resolves in production.
 jest.mock("../../src/cli", () => ({
@@ -17,7 +17,10 @@ jest.mock("../../src/cli", () => ({
 	BUNDLE_VERSION: require("../../package.json").version,
 }));
 
-import { buildTemplateRepo, resolveTemplateRef } from "../../src/new/form";
+import {
+	buildTemplateRepo,
+	resolveTemplateRef,
+} from "../../src/utils/fetch-template";
 
 const pkg = JSON.parse(
 	readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"),
@@ -64,15 +67,9 @@ describe("new: template repo pinning", () => {
 	});
 
 	it("honors the EXPRESSOTS_TEMPLATE_REF override", () => {
-		process.env.EXPRESSOTS_TEMPLATE_REF = "feature/v4.0";
-		jest.resetModules();
-		jest.isolateModules(() => {
-			// eslint-disable-next-line @typescript-eslint/no-var-requires
-			const form = require("../../src/new/form");
-			expect(form.resolveTemplateRef()).toBe("feature/v4.0");
-			expect(form.buildTemplateRepo("micro", form.resolveTemplateRef())).toBe(
-				"expressots/templates/micro#feature/v4.0",
-			);
-		});
+		process.env.EXPRESSOTS_TEMPLATE_REF = "my-branch";
+		expect(buildTemplateRepo("micro", resolveTemplateRef())).toBe(
+			"expressots/templates/micro#my-branch",
+		);
 	});
 });

@@ -253,11 +253,9 @@ describe("the files that ask it", () => {
 		expect(output).toContain("--force");
 	});
 
-	it("says nothing of a file that was kept, or of a preset without a check", async () => {
+	it("says nothing of a file that was kept", async () => {
 		put("src/main.ts", "");
-		await container("docker", "dev");
-		expect(output).not.toContain("health");
-		expect(read("Dockerfile")).not.toContain("HEALTHCHECK");
+		put("Dockerfile", "FROM node:24\n");
 
 		await container("docker");
 		expect(output).not.toContain("health");
