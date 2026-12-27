@@ -20,6 +20,7 @@ const SUITES = [
   "test/behaviour.spec.ts",
   "test/middleware.spec.ts",
   "test/behaviour-node.spec.ts",
+  "test/reused-buffer.spec.ts",
   "src/node/node.spec.ts",
   "src/node/light-headers.spec.ts",
   "src/node/light-url.spec.ts",
@@ -29,6 +30,7 @@ const SUITES = [
   "src/node/fallback.spec.ts",
   "src/node/framing.spec.ts",
   "src/node/held-body.spec.ts",
+  "src/node/left-body.spec.ts",
   "src/node/shutdown.spec.ts",
 ];
 /** A v5 application, on the built core, with each kind of decorators. */

@@ -122,4 +122,70 @@ describe("a validation answer", () => {
     expect(read).toBe(101);
     expect(validationResponse(errors, "/items").status).toBe(400);
   });
+
+  describe("with a long key", () => {
+    const long = "k".repeat(5000);
+    const cut = "k".repeat(200);
+
+    it("cuts the field, at the top", async () => {
+      const Names = z.record(z.string(), z.string());
+      const { errors, detail } = await post({ body: Names }, { [long]: 1 });
+      expect(errors).toHaveLength(1);
+      expect(errors[0].field).toBe(cut);
+      expect(detail).toBe(`1 validation error in field "${cut}"`);
+    });
+
+    it("cuts the field inside a path, once it is over 200 characters", async () => {
+      const Nested = z.object({
+        names: z.record(z.string(), z.object({ first: z.string() })),
+      });
+      const { errors, detail } = await post(
+        { body: Nested },
+        { names: { [long]: {}, short: {} } },
+      );
+      expect(errors.map(({ field }) => field)).toEqual([
+        `names.${long}`.slice(0, 200),
+        "names.short.first",
+      ]);
+      expect(detail).toBe(
+        `2 validation errors in fields: ${errors[0].field}, names.short.first`,
+      );
+    });
+
+    it("cuts an unknown key in the field and in the message", async () => {
+      const Strict = z.object({ inner: z.strictObject({}) });
+      const { errors } = await post(
+        { body: Strict },
+        { inner: { [long]: 1, short: 1 } },
+      );
+      expect(errors).toEqual([
+        {
+          in: "body",
+          field: `inner.${long}`.slice(0, 200),
+          message: `Unrecognized key: "${cut}"`,
+          code: "unrecognized_keys",
+        },
+        {
+          in: "body",
+          field: "inner.short",
+          message: 'Unrecognized key: "short"',
+          code: "unrecognized_keys",
+        },
+      ]);
+    });
+
+    it("cuts a schema's message to 500 characters, and leaves a shorter one", () => {
+      const errors: Array<FieldError> = [];
+      const issues = [`${long} is unknown`, "m".repeat(500)].map((message) => ({
+        path: [{ key: "a" }, 0, "f".repeat(196)],
+        message,
+      }));
+      take({ issues }, {} as never, "body", errors, []);
+      expect(errors.map(({ message }) => message)).toEqual([
+        "k".repeat(500),
+        "m".repeat(500),
+      ]);
+      expect(errors[0].field).toBe(`a.0.${"f".repeat(196)}`);
+    });
+  });
 });
