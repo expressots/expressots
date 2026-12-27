@@ -108,14 +108,17 @@ describe("a secret's value", () => {
 
 it("reads the project's .env files beside the shell's variables", () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ex-cli-secrets-"));
+	// Not PATH: Windows lists it as `Path`.
+	process.env.EX_TEST_SHELL = "three";
 	try {
 		fs.writeFileSync(path.join(root, ".env"), 'A_SALT="one"\n');
 		fs.writeFileSync(path.join(root, ".env.local"), "A_SALT=two\n");
 		const variables = projectVariables(root);
 		expect(variables).toContainEqual(["A_SALT", "one"]);
 		expect(variables).toContainEqual(["A_SALT", "two"]);
-		expect(variables).toContainEqual(["PATH", process.env.PATH]);
+		expect(variables).toContainEqual(["EX_TEST_SHELL", "three"]);
 	} finally {
+		delete process.env.EX_TEST_SHELL;
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
