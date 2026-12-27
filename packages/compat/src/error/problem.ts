@@ -249,6 +249,22 @@ export function unreadableRequest(error: unknown): string | undefined {
 }
 
 /**
+ * Whether middleware refused the request with a message for the client, as
+ * the body parser does with a body that is broken or too large: a 4xx error
+ * marked `expose`, or a request that could not be read. The status alone is
+ * not enough: the error of an HTTP client carries the one another server
+ * answered with.
+ * @internal
+ */
+export function isRefusedRequest(error: unknown): boolean {
+  return (
+    unreadableRequest(error) !== undefined ||
+    ((error as ErrorLike | null | undefined)?.expose === true &&
+      statusOfError(error) < 500)
+  );
+}
+
+/**
  * Whether the client is not told an error's text, so that it has to be
  * logged: in production, unless the error is meant for the client.
  * @internal

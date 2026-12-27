@@ -143,6 +143,9 @@ every start, in every environment, until fixed or marked as meant.
   role or permission was missing. A text your own guard gives is sent.
 - A body or a path that cannot be read has a fixed `detail`; the parser's
   message is not sent.
+- Also without `problemJson`, a body that is broken gets 400 and one that is too
+  large 413 (up to 4.x: 500), as does any 4xx error with `expose: true`:
+  `{ code: 400, error }` from `setErrorHandler()`.
 - With no error handler registered, an error gets the same document. Refused
   requests do not, nor does a missing route in production.
 - An application built with `micro()` has no decorators. There it is

@@ -4,6 +4,7 @@ import { AppError } from "./app-error.js";
 import { isProductionEnvironment } from "./environment.js";
 import {
   ensureJsonType,
+  isRefusedRequest,
   isWithheld,
   problemInstance,
   problemFromError,
@@ -26,7 +27,8 @@ function logUnhandled(error: unknown, req: Request | undefined): void {
 /**
  * errorHandler is a custom Express error-handling middleware function.
  * It sets the status code, and sends a JSON response containing the status code and error message.
- * An error that is no `AppError` is answered with a 500 without its message, whatever status it carries.
+ * A request that middleware refused, as the body parser does with a broken or a too large body, is answered with its 4xx status.
+ * Any other error that is no `AppError` is answered with a 500 without its message, whatever status it carries.
  * What is answered with a 5xx is logged.
  * @param error - An instance of IAppError containing error details.
  * @param res - The Express response object.
@@ -40,6 +42,7 @@ function defaultErrorHandler(
   showStackTrace: boolean = false,
 ): void {
   try {
+    const refused = !(error instanceof AppError) && isRefusedRequest(error);
     ensureJsonType(res, "application/json");
     if (error instanceof AppError) {
       setRefusalHeaders(res, error.statusCode);
@@ -47,6 +50,11 @@ function defaultErrorHandler(
         code: error.statusCode,
         error: error.message,
       });
+    } else if (refused) {
+      // The text of a problem document: it does not quote the body.
+      const { status, detail } = problemFromError(error);
+      setRefusalHeaders(res, status);
+      res.status(status).json({ code: status, error: detail });
     } else {
       res.status(StatusCode.InternalServerError).json({
         code: StatusCode.InternalServerError,
@@ -54,7 +62,7 @@ function defaultErrorHandler(
       });
     }
 
-    if (!(error instanceof AppError) || error.statusCode >= 500) {
+    if (error instanceof AppError ? error.statusCode >= 500 : !refused) {
       logUnhandled(error, res.req);
     }
 
