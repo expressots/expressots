@@ -3,7 +3,7 @@
 
 import { Logger } from "@expressots/core";
 import express from "express";
-import { createServer, type Server } from "node:http";
+import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createProxy, type ServiceProxyConfig } from "./service-proxy";
 
@@ -128,5 +128,128 @@ describe("ServiceProxy answers", () => {
       `GET /users: the proxy to ${refused} answered 503: circuit breaker is open`,
       "service-proxy",
     );
+  });
+});
+
+describe("ServiceProxy paths", () => {
+  let service: Server;
+  let target: string;
+  let received: Array<string>;
+  let warned: jest.SpyInstance;
+
+  beforeAll(async () => {
+    service = createServer((req, res) => {
+      received.push(req.url!);
+      res.end("the service's own answer");
+    });
+    target = `http://127.0.0.1:${await listen(service)}`;
+  });
+  beforeEach(() => {
+    received = [];
+    warned = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => warned.mockRestore());
+  afterAll(() => close(service));
+
+  /** Send each path as it is written, `fetch` would change some of them. */
+  const send = async (paths: Array<string>, config?: Partial<ServiceProxyConfig>) => {
+    const proxy = createProxy({ target, ...config });
+    const app = express();
+    app.use(proxy.handler());
+    const gateway = createServer(app);
+    const port = await listen(gateway);
+    const answers: Array<{ status?: number; text: string }> = [];
+    try {
+      for (const path of paths) {
+        answers.push(
+          await new Promise((done, failed) => {
+            request({ host: "127.0.0.1", port, path, agent: false }, async (res) => {
+              let text = "";
+              for await (const chunk of res) text += chunk;
+              done({ status: res.statusCode, text });
+            })
+              .on("error", failed)
+              .end();
+          }),
+        );
+      }
+    } finally {
+      await close(gateway);
+    }
+    return { answers, proxy };
+  };
+
+  it.each([
+    "/users/../admin",
+    "/users/./1",
+    "/users/..",
+    "/users/%2e%2e/admin",
+    "/users/.%2E/admin",
+    "/users/%2e/1",
+    "/users/..%2Fadmin",
+    "/users/x%2F..%2F..%2Fadmin",
+    "/users/..%5Cadmin",
+    "/users/..\\admin",
+    "/users/%",
+    "/users/%zz",
+    "/users/%ff",
+    "//other.example/users",
+    "/\\other.example/users",
+  ])("400: %s does not reach the service", async (path) => {
+    const { answers } = await send([path]);
+
+    expect(answers[0].status).toBe(400);
+    expect(JSON.parse(answers[0].text)).toEqual({
+      error: "Bad request",
+      message: "The path of the request cannot be passed on to the service.",
+    });
+    expect(received).toEqual([]);
+    expect(warned.mock.calls[0][0]).toContain(`the proxy to ${target} answered 400: the path has`);
+  });
+
+  it.each([
+    "/users/a%20b",
+    "/users/a%2Fb",
+    "/users/a%5Cb",
+    "/users/%C3%A9",
+    "/users/50%25",
+    "/users/%252e%252e/1",
+    "/.well-known/a..b/...",
+    "/users/1?next=../a&part=%2e%2e",
+  ])("%s arrives unchanged", async (path) => {
+    const { answers } = await send([path]);
+
+    expect(answers[0].status).toBe(200);
+    expect(received).toHaveLength(1);
+    expect(received[0].split("?")[0]).toBe(path.split("?")[0]);
+  });
+
+  it("looks at the path that pathRewrite returned", async () => {
+    const { answers } = await send(["/users/1-x-", "/users/.-x-.", "/-x-/users"], {
+      pathRewrite: (path) => path.replace("-x-", ""),
+    });
+
+    expect(answers.map(({ status }) => status)).toEqual([200, 400, 400]);
+    expect(received).toEqual(["/users/1"]);
+    expect(warned.mock.calls[0][0]).toContain("the path that pathRewrite returned has");
+  });
+
+  it("looks at a path that pathRewrite decoded, and keeps the query it added", async () => {
+    const { answers } = await send(["/a%252e%252e", "/%252e%252e/a", "/%09.%09/a", "/.%09./a"], {
+      pathRewrite: (path) => `${decodeURIComponent(path)}?v=50%`,
+    });
+
+    expect(answers.map(({ status }) => status)).toEqual([200, 400, 200, 200]);
+    expect(received).toEqual(["/a%2e%2e?v=50%", "/%09.%09/a?v=50%", "/.%09./a?v=50%"]);
+  });
+
+  it("a refused path is no failure of the service, and is not tried again", async () => {
+    const { answers, proxy } = await send(["/%", "/%", "/users"], {
+      circuitBreaker: { failureThreshold: 1 },
+      retries: 5,
+    });
+
+    expect(answers.map(({ status }) => status)).toEqual([400, 400, 200]);
+    expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", totalCalls: 1 });
   });
 });
