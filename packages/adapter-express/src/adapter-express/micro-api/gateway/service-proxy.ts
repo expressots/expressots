@@ -71,6 +71,23 @@ function isPlainPath(path: string): boolean {
 }
 
 /**
+ * Whether the target of a redirect has a plain path, both resolved and as the
+ * service sent it. A `.` or `..` that is written out is an ordinary relative
+ * address, which `new URL()` resolves.
+ */
+function isPlainRedirect(to: URL, location: string): boolean {
+  const sent = location
+    .replace(/[\t\r\n]/g, "") // as `new URL()` reads it
+    .replace(/^(?:https?:)?(?:[\\/]{2}[^\\/?#]*)?/i, "")
+    .split(/[?#]/, 1)[0]
+    .split("/")
+    .filter((segment) => segment !== "." && segment !== "..")
+    .join("/");
+  // Behind a segment of its own, because a relative address has no first slash.
+  return isPlainPath(to.pathname) && isPlainPath(`/-/${sent}`);
+}
+
+/**
  * ServiceProxy - Proxy requests to other microservices.
  *
  * Features:
@@ -91,8 +108,9 @@ function isPlainPath(path: string): boolean {
  *
  * No connection and no answer in time are retried and count for the circuit
  * breaker. Whatever the service answers, a 5xx too, goes to the caller. A
- * redirect inside the service is followed; one that leads to another origin goes
- * to the caller with its `Location`.
+ * redirect inside the service is followed; one that leads to another origin, or
+ * to a path that would be answered with 400, goes to the caller with its
+ * `Location`.
  * A request that cannot be sent, such as one with the method TRACE, is answered
  * with 502 and neither retried nor counted.
  *
@@ -306,7 +324,13 @@ export class ServiceProxy {
 
     try {
       // A redirect to another origin is the caller's to follow.
-      const response = await fetchFollowing(url, init, controller.signal, () => undefined);
+      const response = await fetchFollowing(
+        url,
+        init,
+        controller.signal,
+        () => undefined,
+        isPlainRedirect,
+      );
       clearTimeout(timeoutId);
       // Cast to ProxyResponse to avoid conflict with Express Response type
       return response as unknown as ProxyResponse;

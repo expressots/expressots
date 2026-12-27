@@ -19,21 +19,26 @@ export class RedirectError extends Error {}
  */
 export type LeaveOrigin = (init: RequestInit, from: URL, to: URL) => RequestInit | undefined;
 
+/** Whether to follow a redirect to `to`, for which the service sent `location`. */
+export type FollowsTo = (to: URL, location: string) => boolean;
+
 /**
  * Send a request and follow redirects with the method, the body and the limit
  * of `fetch`. One that leads to another origin is up to `leaveOrigin`. A
- * redirect without an http address to go to is returned.
+ * redirect without an http address to go to is returned, and so is one that
+ * `followsTo` declines.
  */
 export async function fetchFollowing(
   url: string,
   init: RequestInit,
   signal: AbortSignal,
   leaveOrigin: LeaveOrigin,
+  followsTo: FollowsTo = () => true,
 ): Promise<Response> {
   for (let redirects = 0; ; redirects++) {
     const response = await fetch(url, { ...init, redirect: "manual", signal });
     const to = redirectTarget(response, url);
-    if (!to) return response;
+    if (!to || !followsTo(to, response.headers.get("location")!)) return response;
 
     const from = new URL(url);
     const next = to.origin === from.origin ? init : leaveOrigin(init, from, to);

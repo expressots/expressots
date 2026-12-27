@@ -393,6 +393,47 @@ describe("ServiceProxy requests", () => {
     },
   );
 
+  it("follows a redirect to a plain path, and gives any other to the caller", async () => {
+    const followed: Array<[string, string]> = [
+      ["../list", "/list"],
+      ["./list", "/status/list"],
+      ["list/..", "/status/"],
+      ["?page=2", "/status/302?page=2"],
+      ["/users/../list?next=/..;/a", "/list?next=/..;/a"],
+      [`${target}/users/../list;v=1`, "/list;v=1"],
+      [`${target.replace("http:", "")}/a%20b//c`, "/a%20b//c"],
+    ];
+    const returned = [
+      "/users/..;/list",
+      "..;/list",
+      "/users/..%2Flist",
+      "%2e%2e/list",
+      "/users/%2e%2e%2flist",
+      "/users/.%2E/list",
+      "..\\list",
+      `${target}/users/%2e%2e/list`,
+      `${target}\\%2e%2e/list`,
+      "http:%2e%2e/list",
+      `${target}//list`,
+      "/users/%zz",
+    ];
+    const from = (to: string) => `/status/302?to=${encodeURIComponent(to)}`;
+    const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
+
+    const inside = await send(
+      followed.map(([to]) => from(to)),
+      config,
+    );
+    expect(inside.answers.map(({ location }) => location)).toEqual(followed.map(() => undefined));
+    expect(received.filter((_, at) => at % 2)).toEqual(followed.map(([, path]) => path));
+
+    received = [];
+    const { answers, proxy } = await send(returned.map(from), config);
+    expect(answers).toMatchObject(returned.map((location) => ({ status: 302, location })));
+    expect(received).toHaveLength(returned.length);
+    expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
+  });
+
   it("502: more redirects than fetch follows, which is no failure of the service", async () => {
     const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
     const { answers, proxy } = await send(["/status/302/loop"], config);
