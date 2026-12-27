@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "../../../../scripts/test-support/child-process";
 
 // The data style runs under Node's own type stripping (on by default from
 // Node 23.6), with no compiler, against the built package.

@@ -23,12 +23,11 @@ export const sameAccount: Guard<Account> = {
 
 - `check` runs before the schemas. Only `true`, or a promise of it, lets the request through. Anything else is a 401 with `WWW-Authenticate` without a caller, a 403 with one; for another answer, throw an `AppError`. To `inject()`, write a `@provideSingleton()` class with `name` and `check`, and list the class in `guards`. Compare a secret in constant time.
 - An authenticator (`src/auth/token.authenticator.ts`) says who is calling, a guard whether this request may go on. `authenticate` in `src/app.ts` takes a `@provideSingleton()` class whose `authenticate(request, env)` returns `{ details, roles }`; `undefined` is a 401.
-- The application's guard is `guards: [requireAuth()]` in `src/app.ts`. `public: true` drops the application's guards, not the route's own. `requireRoles("admin")` is `Roles.require("admin")`, the name unchecked.
+- The application's guard is `guards: [requireAuth()]` in `src/app.ts`. `public: true` drops the application's guards, not the route's own. `requireRoles("admin")` is `Roles.require("admin")`, the name unchecked. In a `const` of options with two guards, give each the account's type: `requireRoles<Account>("admin")`.
 
 ## Answers
 
 - `status` holds for all but a `Response`; without it: 200, or 204 when nothing is returned. With `status: 204` (205, 304) a returned value is dropped. HTML takes a `Response`.
-- `StatusCode` has HTTP's names: `Conflict`, `PayloadTooLarge` (413), `UnprocessableEntity` (422), `TooManyRequests`, ….
 
 ## Bodies
 
@@ -37,7 +36,7 @@ export const sameAccount: Guard<Account> = {
 
 ## Uploads
 
-`@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, checked by `body: z.object({ avatar: z.file() })`. Without `maxBodySize` a body over 1 MiB is a 413.
+`@POST("/avatar", { maxBodySize: 5 * 1024 * 1024 })`; a multipart field is a `File` in `body`, checked by `body: z.object({ avatar: z.file() })`. Without `maxBodySize` a body over 1 MiB is a 413. The file's `name` and `type` are the caller's words: choose the name you store it under yourself, and look at the bytes for what it is.
 
 ## Cookies
 
@@ -64,18 +63,13 @@ On sign-in routes only: `@POST("/sign-in", { public: true, middleware: [rateLimi
 
 ## Environment variables
 
-- In a class: `private readonly env = inject(ENV)`. Booleans are `z.stringbool()`.
-- A secret never gets a fallback value. `.env` holds the demo's two, `ADMIN_TOKEN` and `MEMBER_TOKEN`, random and at least 32 bytes each.
-- They are read when `src/app.ts` is imported, before `createTestApp()`: change one for a test with `mockProviders` on `ENV`, not with the option `env`.
+- In a class: `private readonly env = inject(ENV)`.
+- A secret never gets a fallback value. `.env` holds the demo's two, `ADMIN_TOKEN` and `MEMBER_TOKEN`, random, different and at least 32 bytes each. They are read when `src/app.ts` is imported, so the option `env` of `createTestApp()` comes too late for them.
 
 ## Tests
 
 - `createTestApp(app, { env, mockProviders: [{ provide, useValue }] })` sets variables and replaces providers.
 - `execute()` returns `{ status, headers, body }`; `.set(name, value)` sends a header, `.auth(token)` a Bearer token.
-
-## Events
-
-A class, published with `inject(EventEmitter).emit(new Event(...))`; handled by a class marked `@onEvent(Event)` with `handle(event)`, listed in a module.
 
 ## Cloudflare Workers
 

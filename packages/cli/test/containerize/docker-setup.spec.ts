@@ -3,7 +3,10 @@
  * CommonJS and in an ES module project whose local package is a folder.
  */
 
-import { execFileSync, spawnSync } from "node:child_process";
+import {
+	execFileSync,
+	spawnSync,
+} from "../../../../scripts/test-support/child-process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";

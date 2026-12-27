@@ -128,8 +128,8 @@ every start, in every environment, until fixed or marked as meant.
   validation (400, with `errors`).
 - Throw `new AppError(message, status)` for a failure you expect: its message
   is sent as `detail`. Any other error is answered with its own 4xx `status`, or
-  500. Its message is sent only outside production, unless it has `expose: true`,
-  and is logged when it is not sent.
+  500. Its message is sent only outside production, unless it has `expose: true`
+  and an error status (400 to 599), and is logged when it is not sent.
 - `setErrorHandler({ enableExceptionFilters: true })` asks filter classes, in
   this order (4.6+): `@UseFilters(F)` of the method, of the controller, the
   application's `@Catch(ErrorClass)` classes, then the framework's. `@Catch()`
@@ -179,6 +179,8 @@ every start, in every environment, until fixed or marked as meant.
 - `addContentNegotiation()` answers as XML with valid names: each character an
   XML name cannot have becomes `_` (`unit price` is `<unit_price>`), and a name
   that begins with a digit, `-` or `.` gets `_` in front (`2nd` is `<_2nd>`).
+  A formatter or a `transform` that throws is answered with 500, not with JSON.
+  `@CsvOptions({ fields })` limits the CSV only: the route's JSON has all fields.
 
 ## Three mistakes to avoid
 

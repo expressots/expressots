@@ -2,16 +2,17 @@
 
 exports[`g service in a v5 project writes a delete route 1`] = `
 {
-  "controller": "import { DELETE, controller } from "@expressots/core/next";
+  "controller": "import { DELETE, controller, type Input } from "@expressots/core/next";
 import {
     DeleteParamsSchema,
-    type DeleteParamsDTO,
 } from "./delete.dto";
+
+const Route = { params: DeleteParamsSchema };
 
 @controller("/order/delete")
 export class DeleteController {
-    @DELETE("/:id", { params: DeleteParamsSchema })
-    execute({ params }: { params: DeleteParamsDTO }): void {
+    @DELETE("/:id", Route)
+    execute({ params }: Input<typeof Route>): void {
         // Remove the record params.id. No return value: 204 No Content.
     }
 }
@@ -22,7 +23,6 @@ export class DeleteController {
 export const DeleteParamsSchema = z.object({
     id: z.coerce.number().int().positive(),
 });
-export type DeleteParamsDTO = z.infer<typeof DeleteParamsSchema>;
 
 ",
 }
@@ -52,25 +52,19 @@ export class GetController {
 
 exports[`g service in a v5 project writes a patch route 1`] = `
 {
-  "controller": "import { PATCH, controller } from "@expressots/core/next";
+  "controller": "import { PATCH, controller, type Input } from "@expressots/core/next";
 import {
     PatchParamsSchema,
     PatchRequestSchema,
-    type PatchParamsDTO,
-    type PatchRequestDTO,
     type PatchResponseDTO,
 } from "./patch.dto";
 
+const Route = { params: PatchParamsSchema, body: PatchRequestSchema };
+
 @controller("/order/patch")
 export class PatchController {
-    @PATCH("/:id", { params: PatchParamsSchema, body: PatchRequestSchema })
-    execute({
-        params,
-        body,
-    }: {
-        params: PatchParamsDTO;
-        body: PatchRequestDTO;
-    }): PatchResponseDTO {
+    @PATCH("/:id", Route)
+    execute({ params, body }: Input<typeof Route>): PatchResponseDTO {
         return { message: \`Patch \${params.id}\`, ...body };
     }
 }
@@ -81,11 +75,9 @@ export class PatchController {
 export const PatchParamsSchema = z.object({
     id: z.coerce.number().int().positive(),
 });
-export type PatchParamsDTO = z.infer<typeof PatchParamsSchema>;
 
 /** What the request body may contain. A property the schema does not list is refused with 400. */
 export const PatchRequestSchema = z.strictObject({});
-export type PatchRequestDTO = z.infer<typeof PatchRequestSchema>;
 
 export interface PatchResponseDTO {
     message: string;
@@ -96,25 +88,19 @@ export interface PatchResponseDTO {
 
 exports[`g service in a v5 project writes a put route 1`] = `
 {
-  "controller": "import { PUT, controller } from "@expressots/core/next";
+  "controller": "import { PUT, controller, type Input } from "@expressots/core/next";
 import {
     PutParamsSchema,
     PutRequestSchema,
-    type PutParamsDTO,
-    type PutRequestDTO,
     type PutResponseDTO,
 } from "./put.dto";
 
+const Route = { params: PutParamsSchema, body: PutRequestSchema };
+
 @controller("/order/put")
 export class PutController {
-    @PUT("/:id", { params: PutParamsSchema, body: PutRequestSchema })
-    execute({
-        params,
-        body,
-    }: {
-        params: PutParamsDTO;
-        body: PutRequestDTO;
-    }): PutResponseDTO {
+    @PUT("/:id", Route)
+    execute({ params, body }: Input<typeof Route>): PutResponseDTO {
         return { message: \`Put \${params.id}\`, ...body };
     }
 }
@@ -125,11 +111,9 @@ export class PutController {
 export const PutParamsSchema = z.object({
     id: z.coerce.number().int().positive(),
 });
-export type PutParamsDTO = z.infer<typeof PutParamsSchema>;
 
 /** What the request body may contain. A property the schema does not list is refused with 400. */
 export const PutRequestSchema = z.strictObject({});
-export type PutRequestDTO = z.infer<typeof PutRequestSchema>;
 
 export interface PutResponseDTO {
     message: string;
@@ -139,17 +123,18 @@ export interface PutResponseDTO {
 `;
 
 exports[`g service in a v5 project writes the slice in a feature folder, the module, and the createApp entry: controller 1`] = `
-"import { POST, StatusCode, controller } from "@expressots/core/next";
+"import { POST, StatusCode, controller, type Input } from "@expressots/core/next";
 import {
     CreateRequestSchema,
-    type CreateRequestDTO,
     type CreateResponseDTO,
 } from "./create.dto";
 
+const Route = { body: CreateRequestSchema, status: StatusCode.Created };
+
 @controller("/user/create")
 export class CreateController {
-    @POST("/", { body: CreateRequestSchema, status: StatusCode.Created })
-    execute({ body }: { body: CreateRequestDTO }): CreateResponseDTO {
+    @POST("/", Route)
+    execute({ body }: Input<typeof Route>): CreateResponseDTO {
         return { message: "Create", ...body };
     }
 }
@@ -161,7 +146,6 @@ exports[`g service in a v5 project writes the slice in a feature folder, the mod
 
 /** What the request body may contain. A property the schema does not list is refused with 400. */
 export const CreateRequestSchema = z.strictObject({});
-export type CreateRequestDTO = z.infer<typeof CreateRequestSchema>;
 
 export interface CreateResponseDTO {
     message: string;

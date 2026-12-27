@@ -5,7 +5,8 @@
  * package, as in shutdown.spec.ts.
  */
 
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, within } from "../../../../scripts/test-support/child-process";
 import { connect } from "node:net";
 import { join } from "node:path";
 
@@ -61,7 +62,7 @@ describe("a body's promise that is kept, over serve()", () => {
   const running = async (): Promise<{ child: ChildProcess; port: number }> => {
     if (server && server.child.exitCode === null) return server;
     const child = spawn(process.execPath, ["-e", SERVED], { stdio: ["ignore", "pipe", "pipe"] });
-    const port = await new Promise<number>((resolve, reject) => {
+    const started = new Promise<number>((resolve, reject) => {
       let out = "";
       let printed = "";
       child.stderr?.on("data", (chunk) => (printed += String(chunk)));
@@ -72,7 +73,7 @@ describe("a body's promise that is kept, over serve()", () => {
       });
       child.once("exit", () => reject(new Error(`The server did not start.\n${printed}`)));
     });
-    return (server = { child, port });
+    return (server = { child, port: await within(child, 15_000, started) });
   };
   afterAll(() => void server?.child.kill("SIGKILL"));
 
