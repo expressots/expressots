@@ -2,7 +2,7 @@ import {
     provideSingleton,
     type Interceptor,
     type InterceptorContext,
-} from "@expressots/core/next";
+} from "{{{core}}}";
 
 /** Runs around each handler it is listed for, in createApp() or a route's options. */
 @provideSingleton()

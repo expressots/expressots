@@ -91,6 +91,10 @@ let tmpDir: string;
 beforeEach(() => {
 	originalCwd = process.cwd();
 	tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "expressots-gen-"));
+	fs.writeFileSync(
+		path.join(tmpDir, "package.json"),
+		`{"dependencies":{"@expressots/adapter-express":"^5.0.0"}}`,
+	);
 	process.chdir(tmpDir);
 	loadConfigMock.mockReset();
 });

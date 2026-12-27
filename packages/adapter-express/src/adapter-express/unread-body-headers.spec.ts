@@ -62,6 +62,9 @@ type Setup = (middleware: AppExpress["Middleware"]) => void;
 
 const ORIGIN = "https://app.example.com";
 
+/** The presets and security() allow no origin until one is named. */
+const security = { cors: { origin: ORIGIN } };
+
 @controller("/")
 class EchoController {
   @Post("/echo") echo(@body() payload: unknown) {
@@ -138,13 +141,16 @@ describe.each(MAJORS)("the answer to a body that cannot be read, with helmet %s"
   });
 
   it.each<[string, Setup]>([
-    ["the api preset", (m) => m.applyPreset("api", { parse })],
-    ["the web preset", (m) => m.applyPreset("web", { parse: { ...parse, cookies: false } })],
-    ["the graphql preset", (m) => m.applyPreset("graphql", { parse })],
+    ["the api preset", (m) => m.applyPreset("api", { parse, security })],
+    [
+      "the web preset",
+      (m) => m.applyPreset("web", { parse: { ...parse, cookies: false }, security }),
+    ],
+    ["the graphql preset", (m) => m.applyPreset("graphql", { parse, security })],
     ["the production preset", (m) => m.applyPreset("production", { parse })],
     ["the development preset", (m) => m.applyPreset("development", { parse, logger: false })],
-    ["parse(), then security()", (m) => (m.parse(parse), m.security())],
-    ["security(), then parse()", (m) => (m.security(), m.parse(parse))],
+    ["parse(), then security()", (m) => (m.parse(parse), m.security(security))],
+    ["security(), then parse()", (m) => (m.security(security), m.parse(parse))],
     [
       "add() of each, the parser first",
       (m) => (m.add(express.json(parse.json)), m.add(helmet()), m.add(cors())),
@@ -172,7 +178,7 @@ describe.each(MAJORS)("the answer to a body that cannot be read, with helmet %s"
 
   it("has them without an error handler in production too", async () => {
     process.env.NODE_ENV = "production";
-    const baseUrl = await start((m) => m.applyPreset("api"), false);
+    const baseUrl = await start((m) => m.applyPreset("api", { security }), false);
     const { status, headers } = await post(baseUrl, "{");
     expect(status).toBe(400);
     expect(headers).toMatchObject({

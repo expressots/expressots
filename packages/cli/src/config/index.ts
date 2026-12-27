@@ -4,4 +4,4 @@
 
 export { ConfigManager, getConfigManager, resetConfigManager } from "./manager";
 
-export type { GlobalConfig, TemplateConfig, PricingConfig } from "./manager";
+export type { GlobalConfig, PricingConfig } from "./manager";

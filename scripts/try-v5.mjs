@@ -1,14 +1,14 @@
 /**
  * try-v5.mjs
  *
- * Creates a fresh application on the v5 preview from this checkout, before
+ * Creates a fresh application on v5 from this checkout, before
  * anything is on npm:
  *
  *   pnpm try-v5 ../my-v5-app
  *   pnpm try-v5 ../my-v5-app --pm pnpm     # npm (default) | pnpm | yarn | bun
  *
  * It installs and builds the monorepo, scaffolds with the local CLI exactly
- * as `expressots new <name> --preview` does (but from `templates/`, not
+ * as `expressots new <name>` does (but from `templates/`, not
  * GitHub), then hands over to `pack-local.mjs --link`, which points the
  * application at tarballs of this build and installs it.
  */
@@ -89,11 +89,11 @@ step("Install the monorepo", "pnpm", ["install", "--frozen-lockfile"]);
 step("Build the packages", "pnpm", ["build", "--output-logs=errors-only"]);
 fs.mkdirSync(path.dirname(app), { recursive: true });
 step(
-  `Scaffold ${app} (expressots new ${name} --preview)`,
+  `Scaffold ${app} (expressots new ${name})`,
   process.execPath,
   [
     path.join(ROOT, "packages/cli/bin/cli.js"),
-    ...["new", name, "--preview", "-p", pm, "-d", path.dirname(app)],
+    ...["new", name, "-p", pm, "-d", path.dirname(app)],
   ],
   {
     // Its closing message says "run dev", which is too early here.

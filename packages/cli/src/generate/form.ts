@@ -1,4 +1,6 @@
+import { printError } from "../utils/cli-ui";
 import Compiler from "../utils/compiler";
+import { projectApi } from "../utils/project-api";
 import { nonOpinionatedProcess } from "./utils/nonopinionated-cmd";
 import { opinionatedProcess } from "./utils/opinionated-cmd";
 import { v5Process } from "./utils/v5-cmd";
@@ -35,9 +37,16 @@ export const createTemplate = async ({
 }: CreateTemplateProps) => {
 	const config = await Compiler.loadConfig();
 
+	const project = projectApi(config);
+	if (project.api === "unknown") {
+		printError(`${project.why} ${project.fix}`, schematic);
+		process.exit(1);
+	}
+
 	let returnFile = "";
-	if (config.preview === "v5") {
+	if (project.api === "v5") {
 		returnFile = await v5Process(schematic, target, method, config, {
+			core: project.coreImport,
 			event,
 			priority,
 		});

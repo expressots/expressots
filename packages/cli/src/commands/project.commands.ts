@@ -14,6 +14,7 @@ import {
 	getExecCommand,
 } from "../utils/package-manager-commands";
 import { findLocalBin } from "../utils/local-bin";
+import { projectApi } from "../utils/project-api";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
 import { getDescendantPids, waitForPidsToExit } from "../utils/process-tree";
 import {
@@ -325,7 +326,7 @@ export const devCommand: CommandModule<object, DevCommandOptions> = {
 			});
 		} else {
 			// v5 takes an unset NODE_ENV for production.
-			if ((await Compiler.loadConfig()).preview === "v5")
+			if (projectApi(await Compiler.loadConfig()).api === "v5")
 				process.env.NODE_ENV ||= "development";
 			await runCommand({ command: "dev", runtime: argv.runtime });
 		}

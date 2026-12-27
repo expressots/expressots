@@ -1311,11 +1311,11 @@ function checkout() {
       }),
     );
   write("work/packages/core/bin/cli.js", "");
-  // new <name> --preview -p <pm> -d <folder>
+  // new <name> -p <pm> -d <folder>
   write(
     "work/packages/cli/bin/cli.js",
     `const fs = require("node:fs"), path = require("node:path");
-const [, name, , , , , dir] = process.argv.slice(2);
+const [, name, , , , dir] = process.argv.slice(2);
 fs.mkdirSync(path.join(dir, name));
 fs.writeFileSync(path.join(dir, name, "package.json"), '{"dependencies":{"@expressots/core":"1.0.0"}}');`,
   );
