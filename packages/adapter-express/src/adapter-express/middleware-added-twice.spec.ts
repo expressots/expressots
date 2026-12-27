@@ -274,6 +274,100 @@ describe("over HTTP", () => {
   });
 });
 
+describe("upload handlers", () => {
+  /** Reads the request as multer's handler does, which has this name. */
+  const upload = (field: string) =>
+    function multerMiddleware(request: Request, response: Response, next: NextFunction): void {
+      if (!request.is("multipart/form-data")) return next();
+      if (request.readableEnded) return next(new Error("Unexpected end of form"));
+      request.on("end", () => {
+        response.append("x-ran", field);
+        next();
+      });
+      request.resume();
+    };
+  const send = async (path: string) => {
+    const form = new FormData();
+    form.append("photo", new Blob(["pixels"]), "photo.png");
+    const response = await fetch(app!.baseUrl + path, { method: "POST", body: form });
+    return [response.status, response.headers.get("x-ran")];
+  };
+  const why =
+    /Skipping\.\.\. The body of a request can be read once\. Use one upload handler, or give each a path of its own/;
+
+  it.each<[string, (use: Middleware) => void]>([
+    [
+      "two functions",
+      (use) => {
+        use.add(upload("one"));
+        use.add(upload("two"));
+      },
+    ],
+    [
+      "two entries for one path",
+      (use) => {
+        use.add({ path: "/users", middlewares: [upload("one")] });
+        use.add({ path: "users/", middlewares: [upload("two")] });
+      },
+    ],
+    [
+      "two in one entry",
+      (use) => use.add({ path: "/users", middlewares: [upload("one"), upload("two")] }),
+    ],
+    [
+      "one for every path, then one for a path",
+      (use) => {
+        use.add(upload("one"));
+        use.add({ path: "/users", middlewares: [upload("two")] });
+      },
+    ],
+    [
+      "one for a path, then one for a path below it",
+      (use) => {
+        use.add({ path: "/", middlewares: [upload("one")] });
+        use.add({ path: "/users", middlewares: [upload("two")] });
+      },
+    ],
+  ])("an upload works with %s: the first reads it", async (_name, configure) => {
+    await start(configure);
+    expect(await send("/users")).toEqual([201, "one"]);
+    expect(middleware.count()).toBe(1);
+    expect(warnings()).toEqual([expect.stringMatching(why)]);
+  });
+
+  it("the other middleware of the entry still run", async () => {
+    await start((use) => {
+      use.add(upload("one"));
+      use.add({ path: "/users", middlewares: [upload("two"), tagged("other")] });
+    });
+    expect(await send("/users")).toEqual([201, "one, other"]);
+  });
+
+  it("each path can have its own", async () => {
+    await start((use) => {
+      use.add({ path: "/users", middlewares: [upload("one")] });
+      use.add({ path: "/users-of", middlewares: [upload("two")] });
+      use.add({ path: "/orders", middlewares: [upload("three")] });
+    });
+    expect(await send("/users")).toEqual([201, "one"]);
+    expect((await send("/orders"))[1]).toBe("three");
+    expect(warnings()).toEqual([]);
+  });
+
+  it("one for every path after one for a path serves the others, and a warning names that path", async () => {
+    await start((use) => {
+      use.add({ path: "/orders", middlewares: [upload("one")] });
+      use.add(upload("two"));
+    });
+    expect(await send("/users")).toEqual([201, "two"]);
+    expect(warnings()).toEqual([
+      expect.stringMatching(
+        /for every path fails for the uploads that an upload handler reads before it, the one for the path \/orders\. The body/,
+      ),
+    ]);
+  });
+});
+
 describe("the names of the pipeline", () => {
   it("find, show and remove one of two", async () => {
     const table = jest.spyOn(console, "table").mockImplementation(() => {});

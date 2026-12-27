@@ -341,6 +341,27 @@ function pathKey(path: unknown): string {
   return `/${own}`;
 }
 
+/**
+ * Whether this is an upload handler of multer, as `upload.single("file")` and
+ * `this.Middleware.upload().single("file")` make it. It reads the whole body.
+ */
+function isUploadHandler(middleware: unknown): boolean {
+  return (
+    typeof middleware === "function" && middleware.name === "multerMiddleware"
+  );
+}
+
+/** Whether every request for the second path is one for the first, too. */
+function coversPath(first: unknown, second: unknown): boolean {
+  const [outer, inner] = [pathKey(first), pathKey(second)];
+  if (outer === "" || outer === inner) return true;
+  return (
+    typeof first === "string" &&
+    typeof second === "string" &&
+    inner.startsWith(outer === "/" ? outer : `${outer}/`)
+  );
+}
+
 /** The handlers that `addHealthCheck()` made. */
 const healthHandlers = new WeakSet<object>();
 
@@ -588,6 +609,49 @@ export class Middleware implements IMiddleware {
     });
   }
 
+  /** The path of each entry with an upload handler, `undefined` for every. */
+  private uploadPaths(): Array<unknown> {
+    return this.middlewarePipeline.flatMap(({ middleware }) => {
+      if (this.getMiddlewareType(middleware) !== MiddlewareType.Config) {
+        return isUploadHandler(middleware) ? [undefined] : [];
+      }
+      const { path, middlewares } = middleware as MiddlewareConfig;
+      return (middlewares as Array<unknown>).some(isUploadHandler)
+        ? [path]
+        : [];
+    });
+  }
+
+  /**
+   * Whether an upload handler can read the uploads to its path. The stream of
+   * a request is read once: a second handler would answer with an error. A
+   * warning says so when others read all of its uploads, or some of them.
+   *
+   * @param path - The path of the handler, `undefined` for every path.
+   * @param others - The paths of the upload handlers that run before it.
+   */
+  private canReadUploads(path: unknown, others: Array<unknown>): boolean {
+    const nameOf = (at: unknown): string =>
+      pathKey(at) ? `the path ${at}` : "every path";
+    const fix = `The body of a request can be read once. Use one upload handler, or give each a path of its own: this.Middleware.add({ path: "/photos", middlewares: [upload.single("photo")] }).`;
+
+    const isRead = others.some((other) => coversPath(other, path));
+    const some = others.filter((other) => coversPath(path, other));
+    if (isRead) {
+      const first = others.find((other) => coversPath(other, path));
+      this._logger.warn(
+        `[multerMiddleware] for ${nameOf(path)} already has an upload handler before it, the one for ${nameOf(first)}. Skipping... ${fix}`,
+        "middleware-service",
+      );
+    } else if (some.length > 0) {
+      this._logger.warn(
+        `[multerMiddleware] for ${nameOf(path)} fails for the uploads that an upload handler reads before it, the one for ${some.map(nameOf).join(" and ")}. ${fix}`,
+        "middleware-service",
+      );
+    }
+    return !isRead;
+  }
+
   /**
    * Invalidate the sorted pipeline cache.
    */
@@ -797,7 +861,13 @@ export class Middleware implements IMiddleware {
           "middleware-service",
         );
       }
-      return !isKnown;
+      if (isKnown || !isUploadHandler(fn)) return !isKnown;
+      const isSecond = all.slice(0, index).some(isUploadHandler);
+      const others = this.uploadPaths();
+      return this.canReadUploads(
+        config.path,
+        isSecond ? [...others, config.path] : others,
+      );
     });
     if (middlewares.length === 0) return;
 
@@ -838,6 +908,12 @@ export class Middleware implements IMiddleware {
         `[${middlewareNameOf(middleware) || "Anonymous"}] already exists. Skipping...`,
         "middleware-service",
       );
+      return;
+    }
+    if (
+      isUploadHandler(middleware) &&
+      !this.canReadUploads(undefined, this.uploadPaths())
+    ) {
       return;
     }
 
