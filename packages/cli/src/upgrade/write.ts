@@ -34,6 +34,11 @@ export interface FileWrite {
 	/** What it held when it was read; nothing for a new file. */
 	before?: string;
 	after: string;
+	/**
+	 * What takes the place of `after` once `check` has passed: code that needs
+	 * the packages package.json names now, which are not installed yet.
+	 */
+	last?: string;
 }
 
 export interface WritePlan {
@@ -85,8 +90,15 @@ export async function write(plan: WritePlan): Promise<void> {
 		);
 
 	const files = new Files(root, plan.files);
+	const last = new Files(
+		root,
+		plan.files.flatMap(({ path, after, last }) =>
+			last === undefined ? [] : [{ path, before: after, after: last }],
+		),
+	);
+	const undo = (): Array<string> => [...last.restore(), ...files.restore()];
 	const stop = (signal: NodeJS.Signals): void => {
-		const kept = files.restore();
+		const kept = undo();
 		process.stderr.write(
 			`Stopped by ${signal}. ${restored(kept).message}\n`,
 		);
@@ -98,7 +110,20 @@ export async function write(plan: WritePlan): Promise<void> {
 		files.write();
 		// A check run of main.ts ends in v4's half, before serve().
 		const after = await checks(plan, plan.v4?.stays === true, true);
-		if (after.ok) return;
+		if (after.ok) {
+			try {
+				last.write();
+			} catch (error) {
+				const kept = undo();
+				if (kept.length === 0) throw error;
+				const { message, fix } = restored(kept);
+				throw new UpgradeError(
+					`${error instanceof Error ? error.message : String(error)} ${message}`,
+					fix ?? "git restore puts them back.",
+				);
+			}
+			return;
+		}
 		const { message, fix } = restored(files.restore());
 		throw new UpgradeError(
 			`The upgraded application does not pass expressots check: ${failure(after)} ${message}`,

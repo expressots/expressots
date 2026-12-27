@@ -137,7 +137,10 @@ describe("rateLimit()", () => {
     const call = async () => (await app.handler(new Request("https://example.test/"))).status;
     expect([await call(), await call(), await call()]).toEqual([200, 200, 429]);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain("Fix: serve the application with serve()");
+    const said = warn.mock.calls[0][0];
+    expect(said).toContain("Fix: serve the application with serve()");
+    expect(said).toContain("on Bun and Deno with serve() instead of an exported handler");
+    expect(said).toContain("On Workers, use the platform's own rate limiting");
     now += 60_000;
     await call();
     expect(warn).toHaveBeenCalledTimes(2);

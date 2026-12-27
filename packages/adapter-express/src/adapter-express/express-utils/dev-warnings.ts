@@ -103,8 +103,8 @@ export function warnIfBodyNotParsed(
  * then accepted without the checks its class declares, while the same
  * source built with `tsc` rejects it.
  *
- * Call it when no validation could be inferred for the handler. Each
- * handler is looked at once.
+ * Call it when nothing validates the body of the handler. Each handler is
+ * looked at once.
  *
  * @param controller - The controller class.
  * @param methodName - The handler's method name.
@@ -134,8 +134,8 @@ export function warnIfBodyTypeUnknown(controller: NewableFunction, methodName: s
  * holds in every environment: every request to the handler would fail.
  *
  * It looks at the classes `ValidationService.validateParameters()` uses:
- * those the decorators name, or, when none is named and types are read,
- * the types of the parameters.
+ * those the decorators name and, when types are read, the types of the
+ * other parameters.
  *
  * @param controller - The controller class.
  * @param methodName - The handler's method name.
@@ -154,11 +154,12 @@ export function refuseUnappliedRules(
     schema,
     forced: (options as { adapter?: string } | undefined)?.adapter,
   }));
-  if (named.length === 0 && service.readsTypes()) {
+  if (service.readsTypes()) {
     const types = Reflect.getMetadata("design:paramtypes", controller.prototype, methodName) as
       Array<unknown> | undefined;
     const parameters = getControllerParameterMetadata(controller)?.[methodName];
     types?.forEach((schema, index) => {
+      if (named.some((other) => other.index === index)) return;
       const from = sourceOfParameter(parameters, index);
       if (from && from.source !== "argument") schemas.push({ schema });
     });
@@ -208,9 +209,9 @@ function decoratorCall(parameter: SchemalessParameter, schema?: string): string 
  * it looks at anything.
  *
  * The conditions are those of `ValidationService.validateParameters()`:
- * a parameter's type is read only when the service reads types and no
- * parameter of the handler names a schema, and its rules are applied to
- * what the parameter reads, for `@validatedBody("name")` the whole body.
+ * a parameter's type is read when the service reads types and the parameter
+ * names no schema, and its rules are applied to what the parameter reads, for
+ * `@validatedBody("name")` the whole body.
  *
  * @param controller - The controller class.
  * @param methodName - The handler's method name.
@@ -239,8 +240,6 @@ export function warnIfNotValidated(
       if (!service?.readsTypes()) {
         why =
           "nothing reads the type of the parameter: this.Middleware.addValidation() is not on, or it has autoDetection: false.";
-      } else if (named.length > 0) {
-        why = "another parameter of the handler names a schema, and then no type is read.";
       } else if (!types) {
         why =
           "this build emitted no decorator metadata (design:paramtypes), so the parameter's type is unknown. tsx and esbuild never emit it.";

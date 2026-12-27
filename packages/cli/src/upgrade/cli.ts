@@ -1,6 +1,6 @@
 /**
  * `upgrade` command: what stands between a v4 project and the v5 API
- * (`@expressots/core/next`), one module at a time.
+ * of `@expressots/core` 5, one module at a time.
  *
  * It reads the project and reports. Without `--write` it runs none of the
  * project's code and writes no file. The design is in `docs/design/expressots-upgrade.md`.
@@ -18,6 +18,24 @@ interface UpgradeCommandOptions {
 	json?: boolean;
 	write?: boolean;
 }
+
+/**
+ * npm compares versions only: core 5 in place of compat 5, which is installed
+ * under the same name, counts as installed, unless the command names it.
+ */
+const install = ({
+	files,
+}: {
+	files: ReadonlyArray<{ last?: string; after: string; path: string }>;
+}): string => {
+	const isLast = files.some(({ last }) => last !== undefined);
+	const manifest = files.find(({ path }) => path === "package.json");
+	const range = /"@expressots\/core"\s*:\s*"([~^]?)(\d[^"\s]*)"/.exec(
+		manifest?.last ?? manifest?.after ?? "",
+	);
+	if (!isLast || !range) return "npm install";
+	return `npm install ${range[1] ? "" : "--save-exact "}"@expressots/core@${range[1]}${range[2]}"`;
+};
 
 export const upgradeCommand = (): CommandModule<
 	object,
@@ -71,11 +89,16 @@ export const upgradeCommand = (): CommandModule<
 				await write(plan);
 				json.changes = [];
 				json.written = plan.files.map(({ path }) => path);
+				if (plan.files.some(({ last }) => last !== undefined))
+					json.notes = [
+						"Install before anything else: the files import from @expressots/core 5 now, and nothing compiles or starts with the version still installed.",
+						...(json.notes ?? []),
+					];
 				for (const module of json.modules)
 					if (module.status === "ready") module.status = "written";
 				json.next = [
 					...(json.written.includes("package.json")
-						? ["npm install"]
+						? [install(plan)]
 						: []),
 					...(json.ok ? [] : json.next),
 				];

@@ -4,8 +4,7 @@
 // and has rules. Real applications are started, each in its own process,
 // to check three things: that every handler whose value is not validated
 // is named at the start with the fix that fits, that a handler that does
-// validate is not, and that no request is accepted or refused differently
-// for it. The answers below are those of the code before the warning.
+// validate is not, and what each request is answered.
 
 import * as ts from "typescript";
 import {
@@ -172,7 +171,7 @@ const unread = {
   untyped: 201,
   inherited: 201,
 };
-const read = { ...unread, typed: 400, options: 400, page: 400, body: 400 };
+const read = { ...unread, typed: 400, options: 400, page: 400, beside: 400, body: 400 };
 
 describe("without addValidation()", () => {
   const why =
@@ -236,12 +235,10 @@ describe("with addValidation()", () => {
         /^@validatedQuery\(\): .* @validatedHeaders\(\): /,
       ),
       "UserController.part": expect.stringContaining("its type is not a class at runtime"),
-      "UserController.beside":
-        "another parameter of the handler names a schema, and then no type is read.",
       "UntypedController.create": expect.stringContaining("emitted no decorator metadata"),
       "InheritedController.create": expect.stringContaining("emitted no decorator metadata"),
     });
-    expect(reasons).toHaveLength(8);
+    expect(reasons).toHaveLength(7);
   });
 
   it("does not repeat it on the first request", () => {

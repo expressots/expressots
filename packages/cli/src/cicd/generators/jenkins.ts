@@ -1,6 +1,7 @@
 import path from "path";
 import { endToEndScript } from "../end-to-end";
 import { jenkinsImage } from "../image-scan";
+import { npmTool } from "../npm-tools";
 import { otherImage } from "../other-image";
 import { ciInstall } from "../package-manager";
 import { INFORMATIVE } from "../project-checks";
@@ -220,7 +221,7 @@ function generateJenkinsDeployStage(target: string, branch: string): string {
             }
             steps {
                 withCredentials([string(credentialsId: 'railway-token', variable: 'RAILWAY_TOKEN')]) {
-${otherImage("railway", "                    ", "//")}                    sh 'npx @railway/cli up'
+${otherImage("railway", "                    ", "//")}                    sh 'npx ${npmTool("@railway/cli")} up'
                 }
             }
         }

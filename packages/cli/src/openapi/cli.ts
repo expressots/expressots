@@ -15,6 +15,7 @@ import ora from "ora";
 import { existsSync, readdirSync } from "fs";
 import { join, resolve } from "path";
 import { BUNDLE_VERSION } from "../cli";
+import { projectRoot } from "../check/cli";
 import Compiler from "../utils/compiler";
 import { projectApi } from "../utils/project-api";
 import { safeSpawn, safeSpawnSync } from "../utils/safe-spawn";
@@ -139,6 +140,26 @@ function runEmit(options: OpenApiYargsOptions): Promise<void> {
 	});
 }
 
+/**
+ * The project's config, or `undefined` in a folder without one. One that does
+ * not load ends the command: it may be what says that the project is v5.
+ */
+async function loadProjectConfig(): Promise<
+	Awaited<ReturnType<typeof Compiler.loadConfigIfPresent>>
+> {
+	let why = "it has no default export.";
+	try {
+		const config = await Compiler.loadConfigIfPresent();
+		if (config || !projectRoot(process.cwd())) return config;
+	} catch (error) {
+		why = error instanceof Error ? error.message : String(error);
+	}
+	console.error(
+		`${chalk.red("No document written: expressots.config.ts does not load.")}\n  Why: ${why.trim()}\n  Fix: correct expressots.config.ts, or install what it imports, then run expressots openapi again.`,
+	);
+	process.exit(1);
+}
+
 async function openApiHandler(options: OpenApiYargsOptions): Promise<void> {
 	// Before Studio is installed: without an application the scanner would
 	// write a document with no routes, and a drift check could pass.
@@ -217,10 +238,7 @@ export function openApiCommand(): CommandModule<object, OpenApiYargsOptions> {
 				}) as unknown as Argv<OpenApiYargsOptions>,
 		handler: async (argv) => {
 			// A v5 project: the application's own describe(), not a scan.
-			// A config that does not load is left to the scanner, as before.
-			const config = await Compiler.loadConfigIfPresent().catch(
-				() => undefined,
-			);
+			const config = await loadProjectConfig();
 			if (projectApi(config).api === "v5") {
 				process.exit(await openApiV5(argv));
 			}

@@ -105,6 +105,39 @@ describe("a folder with no application", () => {
 	});
 });
 
+describe("a config that does not load", () => {
+	it.each([
+		[
+			"imports what is not there",
+			'import "./missing";\nexport default { sourceRoot: "src", preview: "v5" };',
+			"./missing",
+		],
+		["is not TypeScript", "export default { sourceRoot: ", "expected"],
+		[
+			"throws",
+			'throw new Error("REGION is not set");',
+			"REGION is not set",
+		],
+		["exports nothing", "export const config = {};", "no default export"],
+	])("says why and installs no Studio: one that %s", (_, config, why) => {
+		write("src/app.ts", "export class App {}");
+		write("expressots.config.ts", config);
+		fs.rmSync(path.join(project, "node_modules/@expressots"), {
+			recursive: true,
+		});
+		programs.add("npm");
+
+		const { status, output } = openapi();
+
+		expect(status).toBe(1);
+		expect(output).toContain("expressots.config.ts does not load");
+		expect(output).toContain(why);
+		expect(output).toContain("Fix: correct expressots.config.ts");
+		expect(programs.calls()).toEqual([]);
+		expect(fs.existsSync(path.join(project, "openapi.json"))).toBe(false);
+	});
+});
+
 it("writes the document of an application, with or without routes", () => {
 	write("src/app/app.ts", "export class App {}");
 

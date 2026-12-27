@@ -28,7 +28,7 @@ export interface CreateTestAppOptions {
   mockProviders?: ReadonlyArray<MockProviderConfig>;
   /**
    * Variables set on `process.env` before the application is made; `cleanup()`
-   * puts back what they replaced. `NODE_ENV` is `"test"` whatever is given here.
+   * puts back what they replaced, in whatever order test applications close. `NODE_ENV` is `"test"` whatever is given here.
    */
   env?: Record<string, string>;
 }
@@ -48,7 +48,11 @@ export interface TestAppResult {
   request: FluentRequestBuilder;
   /** What `request` calls. No server listens there: the application answers in process. */
   baseUrl: string;
-  /** Wait for deferred work, run the providers' `shutdown()` and put `process.env` back. */
+  /**
+   * Wait for deferred work, run the providers' `shutdown()` and put
+   * `process.env` back. Then throws (EXP1015) if a request of `request` has
+   * expectations and was never sent.
+   */
   cleanup(): Promise<void>;
 }
 
@@ -67,7 +71,8 @@ export type HttpMethod =
  *   .get("/users/123")
  *   .expectStatus(200)
  *   .expectBody<User>({ id: 123, name: "John" })
- *   .expectTime({ lessThan: 100 });
+ *   .expectTime({ lessThan: 100 })
+ *   .execute();
  * ```
  */
 export interface FluentRequestBuilder {
@@ -213,7 +218,8 @@ export interface FluentRequest {
   expect<T>(assertion: (response: FluentResponse<T>) => void): FluentRequest;
 
   /**
-   * Execute the request and return the response. Body type defaults to
+   * Send the request and return the response: without this call nothing is
+   * sent and no expectation is checked. Body type defaults to
    * `any` for ergonomic test code — see {@link FluentResponse} for the
    * rationale and how to opt into strict typing via `<T>`.
    */

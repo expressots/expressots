@@ -112,7 +112,7 @@ scan-image:
   script:
     - ${login(account)}
 ${SCANS.map((each) => `${comment(each, "    ")}    - trivy ${REMOTE} ${each.options} "${pushed}"\n`).join("")}  only:
-${branches.map((branch) => `    - ${branch}\n`).join("")}
+${branches.map((branch) => `    - '${branch}'\n`).join("")}
 `;
 
 /** The job that scans the image on CircleCI, before the one that deploys. */
