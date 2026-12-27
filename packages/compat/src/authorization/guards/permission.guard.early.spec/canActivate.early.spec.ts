@@ -17,7 +17,7 @@ describe("PermissionGuard.canActivate() canActivate method", () => {
   beforeEach(() => {
     mockPrincipal = {
       details: { id: "user123" },
-      isAuthenticated: jest.fn(),
+      isAuthenticated: jest.fn().mockResolvedValue(true),
       isInRole: jest.fn(),
       isResourceOwner: jest.fn(),
     } as unknown as Principal;
@@ -69,7 +69,28 @@ describe("PermissionGuard.canActivate() canActivate method", () => {
       // Assert
       expect(result).toBeInstanceOf(GuardResult);
       expect(result.allowed).toBe(false);
+      expect(result.error?.statusCode).toBe(StatusCode.Forbidden);
       expect(result.error?.message).toBe("Access denied");
+    });
+
+    it("should ask a caller that is not authenticated to authenticate", async () => {
+      guard = new PermissionGuard("documents:read");
+      (mockPrincipal as any).hasPermission = jest.fn().mockResolvedValue(false);
+      (mockPrincipal.isAuthenticated as jest.Mock).mockResolvedValue(false);
+
+      const result = await guard.canActivate(mockContext);
+
+      expect(result.allowed).toBe(false);
+      expect(result.error?.statusCode).toBe(StatusCode.Unauthorized);
+      expect(result.error?.message).toBe("Authentication required");
+    });
+
+    it("should allow a caller that is not authenticated and passes the check", async () => {
+      guard = new PermissionGuard("documents:read");
+      (mockPrincipal as any).hasPermission = jest.fn().mockResolvedValue(true);
+      (mockPrincipal.isAuthenticated as jest.Mock).mockResolvedValue(false);
+
+      expect((await guard.canActivate(mockContext)).allowed).toBe(true);
     });
   });
 
@@ -141,6 +162,24 @@ describe("PermissionGuard.canActivate() canActivate method", () => {
         expect.stringContaining(
           "cannot check documents:read: the principal has no hasPermission()",
         ),
+        "authorization",
+      );
+    });
+
+    it("should ask a caller it cannot check to authenticate, and log why", async () => {
+      const logged = jest
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => undefined);
+      logged.mockClear();
+      guard = new PermissionGuard("documents:read");
+      (mockPrincipal.isAuthenticated as jest.Mock).mockResolvedValue(false);
+
+      const result = await guard.canActivate(mockContext);
+
+      expect(result.allowed).toBe(false);
+      expect(result.error?.statusCode).toBe(StatusCode.Unauthorized);
+      expect(logged).toHaveBeenCalledWith(
+        expect.stringContaining("the principal has no hasPermission()"),
         "authorization",
       );
     });

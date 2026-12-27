@@ -3,7 +3,6 @@ import { injectable } from "../../di/inversify.js";
 import type { IGuard, GuardContext } from "../guard.interface.js";
 import { GuardResult } from "../guard.interface.js";
 import { refuse } from "../refuse.js";
-import { AppError } from "../../error/app-error.js";
 
 /**
  * Guard that requires specific roles
@@ -39,14 +38,11 @@ export class RoleGuard implements IGuard {
     const hasRole = roleChecks.some(Boolean);
 
     if (!hasRole) {
-      const refusal = refuse(
+      return refuse(
         context,
         "RoleGuard",
         `requires one of: ${this.roles.join(", ")}`,
       );
-      return (await context.principal.isAuthenticated())
-        ? refusal
-        : GuardResult.deny(AppError.unauthorized("Authentication required"));
     }
 
     return GuardResult.allow();
