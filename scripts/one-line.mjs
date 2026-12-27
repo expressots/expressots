@@ -14,6 +14,9 @@
  *   2. The same project without the line: the compiler prints the line, and
  *      so does Node where types are not checked, in both module systems.
  *   3. The templates type-check, and with --examples the examples of v4 too.
+ *   4. With --examples, every example of v5 installs with npm, type-checks,
+ *      passes its tests and builds, without a database or Redis. One that has
+ *      a package from the monorepo (`workspace:`) is left out.
  *
  *   pnpm build && pnpm test:one-line
  *   pnpm test:one-line npm bun
@@ -23,6 +26,7 @@
  * network for the packages of others, and does not run on Windows.
  */
 import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -76,6 +80,7 @@ async function step(what, [program, ...args], cwd, dest) {
         YARN_ENABLE_GLOBAL_CACHE: "false",
         YARN_CACHE_FOLDER: path.join(dest, "yarn-cache"),
         HUSKY: "0",
+        SKIP_DB: "1",
       },
     });
     return stdout;
@@ -229,11 +234,43 @@ const projectsIn = (top) =>
     .map((name) => `${top}/${name}`)
     .filter((dir) => fs.existsSync(path.join(ROOT, dir, "package.json")));
 
+/**
+ * An example of v5, as its README has it. `expressots check` reads .env, where
+ * every setting that .env.example leaves open gets a random value. The tests
+ * do not read it: they make their own, and see that there is no database.
+ */
+async function passes(from, dest, registry) {
+  const dir = copy(from, from.replace("/", "-"), dest, registry);
+  const example = path.join(dir, ".env.example");
+  if (fs.existsSync(example))
+    fs.writeFileSync(
+      path.join(dir, ".env"),
+      fs
+        .readFileSync(example, "utf8")
+        .replace(/(?<=^\w+=)$|(?<=^\w+=.*)replace-me/gm, () =>
+          randomBytes(24).toString("hex"),
+        ),
+    );
+  const does = (what, command) => step(what, command, dir, dest);
+  await does("install", [...MANAGERS.npm, "install"]);
+  if (fs.existsSync(path.join(dir, "prisma")))
+    await does("prisma", ["npx", "prisma", "generate"]);
+  await does("type check", tsc("--noEmit"));
+  await does("npm test", [...MANAGERS.npm, "test"]);
+  await does("build", [...MANAGERS.npm, "run", "build"]);
+}
+
+const dependenciesOf = (dir) =>
+  readJson(path.join(ROOT, dir, "package.json")).dependencies;
+
 /** Whether it has the line: a project of v5 has core itself. */
 const hasLine = (dir) =>
-  readJson(path.join(ROOT, dir, "package.json")).dependencies?.[
-    "@expressots/core"
-  ]?.startsWith("npm:@expressots/compat@");
+  dependenciesOf(dir)["@expressots/core"].startsWith("npm:@expressots/compat@");
+
+const isWorkspace = (dir) =>
+  Object.values(dependenciesOf(dir)).some((spec) =>
+    spec.startsWith("workspace:"),
+  );
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -252,6 +289,7 @@ async function main() {
   await packWorkspace(dest);
   const registry = await serveTarballs(dest);
 
+  const examples = values.examples ? projectsIn("examples") : [];
   const queue = [
     ...managers.map((name) => [
       `${PROJECT} with the line, ${name}`,
@@ -261,13 +299,16 @@ async function main() {
       `${PROJECT} without it: the compiler names it`,
       () => forgotten(dest, registry.url),
     ],
-    ...[
-      ...projectsIn("templates"),
-      ...(values.examples ? projectsIn("examples").filter(hasLine) : []),
-    ].map((dir) => [
+    ...[...projectsIn("templates"), ...examples.filter(hasLine)].map((dir) => [
       `${dir} type-checks`,
       () => typeChecks(dir, dest, registry.url),
     ]),
+    ...examples
+      .filter((dir) => !hasLine(dir) && !isWorkspace(dir))
+      .map((dir) => [
+        `${dir} passes on v5`,
+        () => passes(dir, dest, registry.url),
+      ]),
   ];
   const work = async () => {
     for (let job = queue.shift(); job; job = queue.shift()) {
