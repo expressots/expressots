@@ -1,4 +1,4 @@
-// Read by the expressots CLI: where the code is, and how it names new files.
+// Read by the expressots CLI.
 const config = {
     entryPoint: "main",
     sourceRoot: "src",

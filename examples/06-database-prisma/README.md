@@ -1,8 +1,10 @@
-# 06 - Prisma
+# 06-database-prisma
 
 PostgreSQL with [Prisma](https://www.prisma.io/docs/orm): one client for the application, connected at the start and disconnected at the stop.
 
 ## Run
+
+Node.js 22.9.0 or newer.
 
 Create `.env` with a random password, and start PostgreSQL with the same one:
 
@@ -71,7 +73,7 @@ SKIP_DB=1 npm test                    # without a database
 set -a; . ./.env; set +a; npm test    # with the one above
 ```
 
-Both need `npx prisma generate` first. `npm test` checks the wiring before the tests, which needs `DATABASE_URL` from `.env` or the environment.
+Both need `npx prisma generate` first. `npm run check` checks the wiring without a server or a database, with the values in `.env`.
 
 ## Next
 

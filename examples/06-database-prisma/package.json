@@ -13,7 +13,7 @@
         "prod": "node --env-file-if-exists=.env -e \"process.env.NODE_ENV='production';require('./dist/main.js')\"",
         "check": "expressots check",
         "inspect": "expressots inspect",
-        "test": "expressots check && jest"
+        "test": "jest"
     },
     "dependencies": {
         "@expressots/core": "4.6.3",

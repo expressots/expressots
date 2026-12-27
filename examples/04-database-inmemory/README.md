@@ -1,8 +1,10 @@
-# 04 - In-memory database
+# 04-database-inmemory
 
 A CRUD API with a repository that keeps its users in a `Map`: the smallest storage, for a demo, a test or the first day of a project.
 
 ## Run
+
+Node.js 22.9.0 or newer.
 
 ```bash
 npm install

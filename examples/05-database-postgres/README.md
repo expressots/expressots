@@ -1,8 +1,10 @@
-# 05 - PostgreSQL
+# 05-database-postgres
 
 PostgreSQL with [`pg`](https://node-postgres.com): one pool for the application, opened at the start and closed at the stop, and a repository that writes its own SQL.
 
 ## Run
+
+Node.js 22.9.0 or newer.
 
 Create `.env` with a random password, and start PostgreSQL with the same one:
 
@@ -68,7 +70,7 @@ SKIP_DB=1 npm test                    # without a database
 set -a; . ./.env; set +a; npm test    # with the one above
 ```
 
-`npm test` first checks the wiring, which needs `DB_PASSWORD` from `.env` or the environment.
+`npm run check` checks the wiring without a server or a database, with the values in `.env`.
 
 ## Next
 
