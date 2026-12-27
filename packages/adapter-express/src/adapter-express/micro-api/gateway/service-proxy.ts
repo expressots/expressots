@@ -2,6 +2,7 @@ import { Logger } from "@expressots/core";
 import { Request, Response, NextFunction } from "express";
 import { settleContentType } from "../../express-utils/content-type.js";
 import { CircuitBreaker, CircuitBreakerConfig } from "./circuit-breaker.js";
+import { isServiceFailure } from "./service-failure.js";
 
 /**
  * Configuration for ServiceProxy
@@ -11,7 +12,7 @@ export interface ServiceProxyConfig {
   target: string;
   /** Request timeout in ms (default: 30000) */
   timeout?: number;
-  /** Number of retries on failure (default: 0) */
+  /** Number of retries when the service cannot be reached or does not answer in time (default: 0) */
   retries?: number;
   /** Additional headers to add to proxied requests */
   headers?: Record<string, string>;
@@ -82,6 +83,11 @@ function isPlainPath(path: string): boolean {
  * The path that `pathRewrite` returns starts with a single `/`, can be decoded
  * and has no `.` or `..` segment, encoded or not. Any other path is answered
  * with 400, and the service is not asked.
+ *
+ * No connection and no answer in time are retried and count for the circuit
+ * breaker. Whatever the service answers, a 5xx too, goes to the caller. A
+ * request that cannot be sent, such as one with the method TRACE, is answered
+ * with 502 and neither retried nor counted.
  *
  * @example
  * ```typescript
@@ -192,14 +198,16 @@ export class ServiceProxy {
    * Proxy a request to the target service
    */
   private async proxyRequest(req: Request): Promise<ProxyResponse> {
-    const path = this.servicePath(req);
+    const { url, init } = this.buildRequest(req, this.servicePath(req));
 
     const execute = async (): Promise<ProxyResponse> => {
-      return await this.executeWithRetry(req, path);
+      return await this.executeWithRetry(url, init);
     };
 
     if (this.config.circuitBreaker) {
-      return await this.config.circuitBreaker.execute(execute);
+      return await this.config.circuitBreaker.execute(execute, (error) =>
+        isServiceFailure(error, url, init),
+      );
     }
 
     return await execute();
@@ -227,26 +235,26 @@ export class ServiceProxy {
    * Execute request with retry logic
    */
   private async executeWithRetry(
-    req: Request,
-    path: string,
+    url: string,
+    init: RequestInit,
     attempt: number = 0,
   ): Promise<ProxyResponse> {
     try {
-      return await this.executeRequest(req, path);
+      return await this.executeRequest(url, init);
     } catch (error) {
-      if (attempt < this.config.retries) {
+      if (attempt < this.config.retries && isServiceFailure(error, url, init)) {
         // Exponential backoff
         await this.delay(Math.pow(2, attempt) * 100);
-        return await this.executeWithRetry(req, path, attempt + 1);
+        return await this.executeWithRetry(url, init, attempt + 1);
       }
       throw error;
     }
   }
 
   /**
-   * Execute a single request
+   * The request to the service, the same one for each attempt
    */
-  private async executeRequest(req: Request, path: string): Promise<ProxyResponse> {
+  private buildRequest(req: Request, path: string): { url: string; init: RequestInit } {
     // Append the validated path to the trusted origin so user input can
     // never control the scheme or host. Matches the previous
     // `new URL(path, target)` semantics, where an absolute path replaces
@@ -266,19 +274,11 @@ export class ServiceProxy {
       ...this.config.headers,
     };
 
-    // Build request options
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
-
-    const requestInit: RequestInit = {
-      method: req.method,
-      headers,
-      signal: controller.signal,
-    };
+    const init: RequestInit = { method: req.method, headers };
 
     // Add body for non-GET requests
     if (req.method !== "GET" && req.method !== "HEAD" && req.body) {
-      requestInit.body = JSON.stringify(req.body);
+      init.body = JSON.stringify(req.body);
       headers["content-type"] = "application/json";
     }
 
@@ -286,8 +286,18 @@ export class ServiceProxy {
       console.log(`[Proxy] ${req.method} ${url.toString()}`);
     }
 
+    return { url: url.toString(), init };
+  }
+
+  /**
+   * Execute a single request
+   */
+  private async executeRequest(url: string, init: RequestInit): Promise<ProxyResponse> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
+
     try {
-      const response = await fetch(url.toString(), requestInit);
+      const response = await fetch(url, { ...init, signal: controller.signal });
       clearTimeout(timeoutId);
       // Cast to ProxyResponse to avoid conflict with Express Response type
       return response as unknown as ProxyResponse;

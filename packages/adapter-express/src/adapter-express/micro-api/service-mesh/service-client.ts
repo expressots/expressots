@@ -1,4 +1,5 @@
 import { CircuitBreaker, CircuitBreakerConfig } from "../gateway/circuit-breaker.js";
+import { isServiceFailure } from "../gateway/service-failure.js";
 
 /**
  * Configuration for ServiceClient
@@ -34,6 +35,9 @@ export interface ServiceCallOptions {
   timeout?: number;
 }
 
+/** What the service answered: the value for the caller, or the error it gets. */
+type Answer<T> = { value: T } | { error: unknown };
+
 /**
  * ServiceClient - HTTP client for service-to-service communication.
  *
@@ -43,6 +47,10 @@ export interface ServiceCallOptions {
  * - Request timeout
  * - JSON request/response handling
  * - Trace context propagation
+ *
+ * No connection, no answer in time and a 5xx are retried and count for the
+ * circuit breaker. Any other answer that is no result, such as a 4xx, and a
+ * request that cannot be sent are thrown at once and do not count.
  *
  * @example
  * ```typescript
@@ -104,19 +112,23 @@ export class ServiceClient {
   async call<T>(path: string, options: ServiceCallOptions = {}): Promise<T> {
     this.stats.totalRequests++;
 
-    const execute = async (): Promise<T> => {
-      return await this.executeWithRetry(path, options);
-    };
-
     try {
-      let result: T;
+      const { url, init } = this.buildRequest(path, options);
+      const execute = async (): Promise<Answer<T>> => {
+        return await this.executeWithRetry<T>(path, options, url, init);
+      };
+
+      let answer: Answer<T>;
       if (this.config.circuitBreaker) {
-        result = await this.config.circuitBreaker.execute(execute);
+        answer = await this.config.circuitBreaker.execute(execute, (error) =>
+          isServiceFailure(error, url, init),
+        );
       } else {
-        result = await execute();
+        answer = await execute();
       }
+      if ("error" in answer) throw answer.error;
       this.stats.successfulRequests++;
-      return result;
+      return answer.value;
     } catch (error) {
       this.stats.failedRequests++;
       throw error;
@@ -195,24 +207,29 @@ export class ServiceClient {
   private async executeWithRetry<T>(
     path: string,
     options: ServiceCallOptions,
+    url: string,
+    init: RequestInit,
     attempt: number = 1,
-  ): Promise<T> {
+  ): Promise<Answer<T>> {
     try {
-      return await this.executeRequest<T>(path, options);
+      return await this.executeRequest<T>(path, options, url, init);
     } catch (error) {
-      if (attempt < this.config.retries) {
+      if (attempt < this.config.retries && isServiceFailure(error, url, init)) {
         // Exponential backoff
         await this.delay(Math.pow(2, attempt) * 100);
-        return await this.executeWithRetry(path, options, attempt + 1);
+        return await this.executeWithRetry(path, options, url, init, attempt + 1);
       }
       throw error;
     }
   }
 
   /**
-   * Execute a single request
+   * The request to the service, the same one for each attempt
    */
-  private async executeRequest<T>(path: string, options: ServiceCallOptions): Promise<T> {
+  private buildRequest(
+    path: string,
+    options: ServiceCallOptions,
+  ): { url: string; init: RequestInit } {
     // Build URL
     const url = new URL(path, this.config.baseUrl);
 
@@ -231,28 +248,47 @@ export class ServiceClient {
       ...options.headers,
     };
 
+    return {
+      url: url.toString(),
+      init: {
+        method: options.method || "GET",
+        headers,
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      },
+    };
+  }
+
+  /**
+   * Execute a single request
+   */
+  private async executeRequest<T>(
+    path: string,
+    options: ServiceCallOptions,
+    url: string,
+    init: RequestInit,
+  ): Promise<Answer<T>> {
     // Setup timeout
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), options.timeout ?? this.config.timeout);
 
     try {
-      const response = await fetch(url.toString(), {
-        method: options.method || "GET",
-        headers,
-        body: options.body ? JSON.stringify(options.body) : undefined,
-        signal: controller.signal,
-      });
+      const response = await fetch(url, { ...init, signal: controller.signal });
 
       clearTimeout(timeoutId);
 
       if (!response.ok) {
         const errorBody = await response.text();
-        throw new Error(`HTTP ${response.status}: ${response.statusText}. ${errorBody}`);
+        const error = new Error(`HTTP ${response.status}: ${response.statusText}. ${errorBody}`);
+        if (response.status < 500) return { error };
+        throw error;
       }
 
-      return await response.json();
+      return { value: await response.json() };
     } catch (error: unknown) {
       clearTimeout(timeoutId);
+
+      // An answer that is not JSON is an answer all the same.
+      if ((error as Partial<Error> | undefined)?.name === "SyntaxError") return { error };
 
       if (error instanceof Error && error.name === "AbortError") {
         throw new Error(`Request timeout: ${this.config.name} ${path}`);

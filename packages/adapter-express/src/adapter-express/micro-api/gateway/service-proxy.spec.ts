@@ -131,28 +131,39 @@ describe("ServiceProxy answers", () => {
   });
 });
 
-describe("ServiceProxy paths", () => {
+describe("ServiceProxy requests", () => {
   let service: Server;
   let target: string;
   let received: Array<string>;
+  let logged: jest.SpyInstance;
   let warned: jest.SpyInstance;
 
   beforeAll(async () => {
     service = createServer((req, res) => {
       received.push(req.url!);
+      if (req.url === "/slow") return;
+      res.statusCode = Number(/^\/status\/(\d+)/.exec(req.url!)?.[1] ?? 200);
       res.end("the service's own answer");
     });
     target = `http://127.0.0.1:${await listen(service)}`;
   });
   beforeEach(() => {
     received = [];
+    logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => {});
     warned = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => {});
   });
-  afterEach(() => warned.mockRestore());
+  afterEach(() => {
+    logged.mockRestore();
+    warned.mockRestore();
+  });
   afterAll(() => close(service));
 
   /** Send each path as it is written, `fetch` would change some of them. */
-  const send = async (paths: Array<string>, config?: Partial<ServiceProxyConfig>) => {
+  const send = async (
+    paths: Array<string>,
+    config?: Partial<ServiceProxyConfig>,
+    method = "GET",
+  ) => {
     const proxy = createProxy({ target, ...config });
     const app = express();
     app.use(proxy.handler());
@@ -163,7 +174,7 @@ describe("ServiceProxy paths", () => {
       for (const path of paths) {
         answers.push(
           await new Promise((done, failed) => {
-            request({ host: "127.0.0.1", port, path, agent: false }, async (res) => {
+            request({ host: "127.0.0.1", port, method, path, agent: false }, async (res) => {
               let text = "";
               for await (const chunk of res) text += chunk;
               done({ status: res.statusCode, text });
@@ -251,5 +262,48 @@ describe("ServiceProxy paths", () => {
 
     expect(answers.map(({ status }) => status)).toEqual([400, 400, 200]);
     expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", totalCalls: 1 });
+  });
+
+  it("TRACE: a request that cannot be sent is no failure of the service", async () => {
+    const config = { circuitBreaker: { failureThreshold: 1 }, retries: 5 };
+    const { answers, proxy } = await send(["/users", "/users"], config, "TRACE");
+
+    expect(answers.map(({ status }) => status)).toEqual([502, 502]);
+    expect(received).toEqual([]);
+    expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
+  });
+
+  it("a header that cannot be sent is no failure of the service", async () => {
+    const config = {
+      circuitBreaker: { failureThreshold: 1 },
+      retries: 5,
+      headers: { expect: "100-continue" },
+    };
+    const { answers, proxy } = await send(["/users", "/users"], config);
+
+    expect(answers.map(({ status }) => status)).toEqual([502, 502]);
+    expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
+  });
+
+  it.each([404, 429, 500, 503])(
+    "%i is the service's answer: neither counted nor retried",
+    async (status) => {
+      const config = { circuitBreaker: { failureThreshold: 1 }, retries: 2 };
+      const { answers, proxy } = await send([`/status/${status}`, `/status/${status}`], config);
+
+      const answer = { status, text: "the service's own answer" };
+      expect(answers).toEqual([answer, answer]);
+      expect(received).toHaveLength(2);
+      expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "CLOSED", failures: 0 });
+    },
+  );
+
+  it("no answer in time is retried and counted", async () => {
+    const config = { circuitBreaker: { failureThreshold: 1 }, retries: 1, timeout: 50 };
+    const { answers, proxy } = await send(["/slow", "/users"], config);
+
+    expect(answers.map(({ status }) => status)).toEqual([504, 503]);
+    expect(received).toEqual(["/slow", "/slow"]);
+    expect(proxy.getCircuitBreakerStats()).toMatchObject({ state: "OPEN", failures: 1 });
   });
 });
