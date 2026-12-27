@@ -1,8 +1,10 @@
-# 14 - Around a handler
+# 14-interceptors
 
 A log line and the time of each request, with what v5 has in place of v4's `@Interceptor()` classes and `@UseInterceptors()`: middleware around the request, and `interceptors` around the handler, both listed in `createApp()`.
 
 ## Run
+
+Node.js 22.9.0 or newer.
 
 ```bash
 npm install
@@ -41,7 +43,7 @@ Choose by what the code has to see:
 - Both can stand on one route instead: `@GET("/", { interceptors: [timing] })`.
 - In production `requestLog()` writes a line of JSON. There is no logger to inject: use `console` or your own library.
 - `Server-Timing` tells every caller how long the work took. Leave it out where that says too much.
-- The routes are open to everyone. [16-oauth-sign-in](../16-oauth-sign-in/) shows a sign-in.
+- `public: true` says that a route is meant to be open to everyone. [16-oauth-sign-in](../16-oauth-sign-in/) shows a sign-in.
 
 ## Files
 

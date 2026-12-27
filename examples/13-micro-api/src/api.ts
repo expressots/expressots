@@ -27,11 +27,12 @@ app.get("/health", () => ({
 
 app.get("/users", () => ({ users: USERS, count: USERS.length }));
 
-const port = Number(process.env.PORT ?? 3000);
+const port = process.env.PORT || 3000;
 
 /** The running server, which the test closes. */
 export const server = serve(app, { port });
 
+// In production, which an unset NODE_ENV is too, serve() logs the start itself.
 server.then(() => {
     if ((process.env.NODE_ENV || "production") !== "production")
         console.log(`Listening on http://localhost:${port}`);

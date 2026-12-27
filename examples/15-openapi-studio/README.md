@@ -1,8 +1,10 @@
-# 15 - OpenAPI and Studio
+# 15-openapi-studio
 
 An OpenAPI document made from the schemas the routes already check requests with, and the same application in ExpressoTS Studio.
 
 ## Run
+
+Node.js 22.9.0 or newer.
 
 ```bash
 npm install
@@ -34,7 +36,7 @@ In Studio, **Status** shows the routes and **Requests** each call you made.
 - In an application with guards, the document marks the routes that need a caller, with 401 and 403. It leaves out the guards' names, which hold roles, and the command stops when the value of a secret in `.env` would be in it.
 - To keep a committed document true, run `npx expressots openapi --fail-on-drift openapi.json` in CI.
 - The Studio agent runs only with `NODE_ENV=development`, which `npm run dev` sets, and never in `npm run prod`.
-- The routes are open to everyone. [16-oauth-sign-in](../16-oauth-sign-in/) shows a sign-in.
+- `public: true` says that a route is meant to be open to everyone. [16-oauth-sign-in](../16-oauth-sign-in/) shows a sign-in.
 
 ## Files
 

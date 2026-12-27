@@ -1,10 +1,12 @@
-# 16 - OAuth sign-in
+# 16-oauth-sign-in
 
 Sign in with Google and GitHub, with [`@expressots/auth`](../../packages/auth/README.md).
 
 That package is **not on npm yet**: `package.json` asks for `workspace:*`, the one in this checkout, and `npm install` in this folder stops there. Run the example as below.
 
 ## Run
+
+Node.js 22.9.0 or newer.
 
 1. Register an application with [Google](https://console.cloud.google.com/apis/credentials) and [GitHub](https://github.com/settings/developers). The callback URLs are `http://localhost:3000/api/auth/google/callback` and `http://localhost:3000/api/auth/github/callback`.
 2. In the root of the checkout, copy this folder out of it and install the copy with your build of the packages:

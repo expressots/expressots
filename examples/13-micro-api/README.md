@@ -1,8 +1,10 @@
-# 13 - Micro API
+# 13-micro-api
 
 A small service in one file, `src/api.ts`, with `micro()` of `@expressots/micro`: routes and middleware, without classes, modules or a container.
 
 ## Run
+
+Node.js 22.9.0 or newer.
 
 ```bash
 npm install

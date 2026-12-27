@@ -12,7 +12,7 @@ const HELLO = { en: "Hello", pt: "Olá", de: "Hallo" };
 
 @controller("/")
 export class AppController {
-    @GET("/")
+    @GET("/", { public: true })
     welcome(): Record<string, string> {
         return {
             message: "OpenAPI and Studio example",
@@ -22,12 +22,13 @@ export class AppController {
         };
     }
 
-    @GET("/health")
+    @GET("/health", { public: true })
     health(): { status: string; uptime: number } {
         return { status: "ok", uptime: process.uptime() };
     }
 
     @GET("/greetings/:name", {
+        public: true,
         params: GreetingParamsSchema,
         query: GreetingQuerySchema,
     })
@@ -41,7 +42,11 @@ export class AppController {
         return { greeting: `${HELLO[query.language]}, ${params.name}!` };
     }
 
-    @POST("/echo", { body: EchoSchema, status: StatusCode.Created })
+    @POST("/echo", {
+        public: true,
+        body: EchoSchema,
+        status: StatusCode.Created,
+    })
     echo({ body }: { body: EchoDTO }): { echoed: EchoDTO; receivedAt: string } {
         return { echoed: body, receivedAt: new Date().toISOString() };
     }
