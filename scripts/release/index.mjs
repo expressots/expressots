@@ -29,8 +29,10 @@
  *   4. Smoke test    install packed tarballs into the starter example, boot it,
  *                    hit /api/health — tests what users actually download
  *   5. Version       conventional-commit scan -> suggested bump -> changeset;
- *                    also re-pins @expressots/* in templates/ and examples/
- *   6. Publish       push templates/ as tag vX.Y.Z to expressots/templates (the
+ *                    also re-pins @expressots/* in templates/ and examples/,
+ *                    and builds every package at the new version
+ *   6. Publish       nothing is built here: stop if a package is not built, then
+ *                    push templates/ as tag vX.Y.Z to expressots/templates (the
  *                    CLI scaffolds via degit expressots/templates#v<cli version>,
  *                    so the tag has to be there before the CLI is), then
  *                    changeset publish (topological order) + tags, then wait
@@ -51,6 +53,7 @@ import { exec, failure, stopTree, stoppedBy } from "./exec.mjs";
 import {
   RESUME,
   applyChangesets,
+  assertBuilt,
   assertNotBehind,
   assertTemplatesPushable,
   chooseStep,
@@ -509,18 +512,14 @@ async function versionStage(currentVersion, tags, asked) {
   const synced = syncPinnedVersions(newVersion);
   if (synced.length) record("version", `templates/examples pinned to v${newVersion}`, "pass", `${synced.length} package.json file(s)`);
 
-  // Stage 2 built compat while package.json still held v${currentVersion}, and
-  // stage 6 publishes straight from dist/ without rebuilding, so the
-  // FRAMEWORK_VERSION baked into the tarball would be one release behind.
-  // Compat's build regenerates src/framework-version.ts from package.json
-  // before compiling; running it here after the bump fixes the published
-  // banner and lands the regenerated source in this release commit instead
-  // of leaving it as a stray diff in the next contributor's build.
-  // (--publish-only skips this stage: there stage 2 already built the bumped
-  // version.)
-  const rebuilt = check("version", `compat rebuilt at v${newVersion} (framework-version.ts re-synced)`, "pnpm", ["--filter", "@expressots/compat", "build"]);
+  // Stage 2 built v${currentVersion}, and stage 6 publishes what is built
+  // without building again. The version is in the built files: most packages
+  // copy package.json and CHANGELOG.md into lib/, and compat's build writes it
+  // to src/framework-version.ts, which belongs in this release commit.
+  // (--publish-only skips this stage: there stage 2 built the bumped version.)
+  const rebuilt = check("version", `every package built at v${newVersion}`, "pnpm", ["build"]);
   if (!rebuilt) {
-    console.log(c.red("  Compat failed to build after the version bump. Nothing was committed; inspect the tree, then `git checkout .` to undo the bump."));
+    console.log(c.red("  The build failed after the version bump. Nothing was committed; inspect the tree, then `git checkout .` to undo the bump."));
     return null;
   }
 
@@ -604,6 +603,16 @@ async function publishStage(line, unpublished) {
       );
       return false;
     }
+  }
+
+  // After the question, which can wait for hours.
+  try {
+    const ready = workspacePackages().filter(({ pkg }) => unpublished.includes(pkg.name));
+    assertBuilt(ready.map(({ dir, pkg }) => ({ dir: path.join(ROOT, dir), pkg })));
+  } catch (err) {
+    record("publish", "every package is built", "fail");
+    explain(err);
+    return false;
   }
 
   if (!templatesTagStep(line)) {

@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { exec, failure, programFile, quotePath, stopTree } from "./exec.mjs";
 import {
   applyChangesets,
+  assertBuilt,
   assertNotBehind,
   assertTemplatesPushable,
   chooseStep,
@@ -414,8 +415,53 @@ test("a tag on another commit is an error, and is not moved", async () => {
 test("a detached commit that origin does not have is not tagged", () => {
   const w = world();
   w.git("switch", "-q", "--detach");
-  assert.throws(() => w.tag(), refused(/no branch of origin/, /HEAD:main/));
+  assert.throws(
+    () => w.tag(),
+    refused(/no branch of origin/, /origin HEAD:main &&/),
+  );
   assert.doesNotMatch(w.git("ls-remote", "origin"), /v2\.0\.0/);
+});
+
+test("the hint names the branch of this repository, not of the templates", () => {
+  // As 4.x while it is npm's latest: its templates go to main.
+  assert.equal(LINE.templatesBranch, "main");
+  const w = world();
+  const main = w.git("ls-remote", "origin", "refs/heads/main");
+  w.git("branch", "-q", "-m", "maintenance");
+  w.git("push", "-q", "origin", "v1.0.0^{commit}:refs/heads/1.x");
+  w.git("branch", "-q", "--set-upstream-to=origin/1.x");
+  w.git("switch", "-q", "--detach");
+
+  let fix;
+  assert.throws(
+    () => w.tag(),
+    (err) =>
+      (fix = err.fix) && refused(/no branch/, /origin HEAD:1\.x &&/)(err),
+  );
+  w.paste(fix.replace(/ && pnpm .*/, ""));
+  assert.deepEqual(w.tag(), TAGS);
+  assert.equal(w.git("ls-remote", "origin", "refs/heads/main"), main);
+});
+
+test("a hint that cannot know the branch says how to find it", () => {
+  const w = world();
+  w.git("switch", "-q", "--detach");
+  const fixes = [];
+  const unknown = (err) => fixes.push(err.fix) && /<branch>/.test(err.fix);
+
+  // Two branches have the commit, and then none.
+  w.git("push", "-q", "origin", "v1.0.0^{commit}:refs/heads/1.x");
+  w.git("branch", "-q", "other");
+  w.git("branch", "-q", "--set-upstream-to=origin/1.x", "other");
+  assert.throws(() => w.tag(), unknown);
+  w.git("branch", "-q", "-D", "main", "other");
+  assert.throws(() => w.tag(), unknown);
+
+  for (const fix of fixes) {
+    assert.doesNotMatch(fix, /HEAD:(main|1\.x)/);
+    const [, find] = fix.match(/: (git branch .*)$/m);
+    assert.match(w.git(...find.split(" ").slice(1)), /origin\/1\.x/);
+  }
 });
 
 test("a templates tag with other content is an error, and is not moved", async () => {
@@ -855,17 +901,155 @@ test("stops at the limit with the command that resumes", async () => {
   assert.equal(asked, 9);
 });
 
+// ------------------------------------------------------------ built files
+const ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../..",
+);
+
+/** The scripts that `pnpm publish` runs, in its order (10.14, publish.js). */
+const PUBLISH_SCRIPTS = [
+  "prepublishOnly",
+  "prepublish",
+  "prepack",
+  "prepare",
+  "postpack",
+  "publish",
+  "postpublish",
+];
+
+test(
+  "publishing the packages runs the guard, and leaves what is built untouched",
+  { skip: process.platform === "win32" && "the stand-in is no .exe file" },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-publish-"));
+    folders.push(root);
+    // `npm run build` begins with `clean`, and `npm pack` writes a file.
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    const npm = `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv[2] === "pack") fs.writeFileSync("package.tgz", "");
+else {
+  fs.rmSync("built", { recursive: true });
+  fs.mkdirSync("built");
+  fs.writeFileSync("built/index.js", "another build");
+}`;
+    fs.writeFileSync(path.join(bin, "npm"), npm, { mode: 0o755 });
+    const env = {
+      ...process.env,
+      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+    };
+
+    const packages = [];
+    for (const group of ["packages", "apps"])
+      for (const name of fs.readdirSync(path.join(ROOT, group))) {
+        const from = path.join(ROOT, group, name);
+        const dir = path.join(root, group, name);
+        if (!fs.existsSync(path.join(from, "package.json"))) continue;
+        fs.mkdirSync(path.join(dir, "built"), { recursive: true });
+        fs.copyFileSync(
+          path.join(from, "package.json"),
+          path.join(dir, "package.json"),
+        );
+        const scripts = path.join("scripts", "release");
+        if (fs.existsSync(path.join(from, scripts)))
+          fs.cpSync(path.join(from, scripts), path.join(dir, scripts), {
+            recursive: true,
+          });
+        fs.writeFileSync(path.join(dir, "built/index.js"), "the tested build");
+        const manifest = path.join(dir, "package.json");
+        const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
+        if (!pkg.private) packages.push({ name, dir, manifest, pkg });
+      }
+    assert.ok(packages.length > 8);
+
+    /** What is in a folder, with the times. */
+    const seen = (dir) =>
+      fs
+        .readdirSync(dir, { recursive: true })
+        .toSorted()
+        .map((file) => {
+          const { ino, mtimeNs } = fs.statSync(path.join(dir, file), {
+            bigint: true,
+          });
+          return `${file} ${ino} ${mtimeNs}`;
+        });
+    const publish = ({ dir, pkg }) =>
+      PUBLISH_SCRIPTS.filter((script) => pkg.scripts[script])
+        .map((script) =>
+          execSync(pkg.scripts[script], { cwd: dir, env, stdio: "pipe" }),
+        )
+        .join("");
+
+    const before = packages.map(({ dir }) => seen(dir));
+    for (const one of packages)
+      assert.match(publish(one), /\[guard\] No file: dep/, one.name);
+    assert.deepEqual(
+      packages.map(({ dir }) => seen(dir)),
+      before,
+    );
+
+    for (const one of packages) {
+      const dependencies = { x: "file:../x" };
+      fs.writeFileSync(
+        one.manifest,
+        JSON.stringify({ ...one.pkg, dependencies }),
+      );
+      assert.throws(() => publish(one), /PUBLISH BLOCKED/, one.name);
+    }
+  },
+);
+
+test("a package that is not built, or for another version, is refused", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "release-built-"));
+  folders.push(dir);
+  const pkg = {
+    name: "@x/core",
+    version: "2.0.0",
+    main: "./lib/index.js",
+    bin: { x: "bin/x.js" },
+    exports: {
+      ".": { import: { types: "./lib/index.d.ts" } },
+      "./sub/*": "./lib/sub/*.js",
+      "./package.json": "./package.json",
+    },
+  };
+  const write = (file, text = "") => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  const refuses = (message) =>
+    assert.throws(
+      () => assertBuilt([{ dir, pkg }]),
+      refused(message, /^pnpm build --force && pnpm release --publish-only$/),
+    );
+  write("package.json", JSON.stringify(pkg));
+  refuses(/@x\/core has no lib\/index\.js/);
+  write("lib/index.js");
+  refuses(/has no bin\/x\.js/);
+  write("bin/x.js");
+  refuses(/has no lib\/index\.d\.ts/);
+  write("lib/index.d.ts");
+  assertBuilt([{ dir, pkg }]);
+  write("lib/package.json", JSON.stringify({ ...pkg, version: "1.9.0" }));
+  refuses(/@x\/core\/lib was built as v1\.9\.0, not v2\.0\.0/);
+  write("lib/package.json", JSON.stringify(pkg));
+  assertBuilt([{ dir, pkg }]);
+});
+
 // -------------------------------------------------------- the whole script
 /**
  * What npm, pnpm and gh do in script(). They write down the calls that change
- * something, and pnpm also which refs the templates have when it publishes.
+ * something, and pnpm also which refs the templates have when it publishes,
+ * and for which versions the packages were built.
  */
 const STAND_IN = `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const [program, args] = [path.basename(process.argv[1]), process.argv.slice(2)];
-const { STATE, REGISTRY_URL, STOP_AFTER } = process.env;
+const { STATE, REGISTRY_URL, STOP_AFTER, NOT_BUILT } = process.env;
 const file = path.join(STATE, "state.json");
 const state = JSON.parse(fs.readFileSync(file, "utf8"));
 const call = args.slice(0, 2).join(" ");
@@ -882,6 +1066,16 @@ if (program === "gh" && call === "release create") {
   state.log.push("gh " + args[2] + repo);
 }
 if (program === "pnpm" && args[0] === "pack") console.log("package.tgz");
+if (program === "pnpm" && args[0] === "build") {
+  for (const name of manifests) {
+    const lib = path.join(path.dirname(name), "lib");
+    fs.rmSync(lib, { recursive: true, force: true });
+    if (NOT_BUILT && name.includes(NOT_BUILT)) continue;
+    fs.mkdirSync(lib);
+    fs.writeFileSync(path.join(lib, "index.js"), "");
+    fs.copyFileSync(name, path.join(lib, "package.json"));
+  }
+}
 if (program === "pnpm" && call === "changeset version") {
   const note = fs.readdirSync(".changeset").find((name) => name.startsWith("release-"));
   const version = note.slice("release-".length, -".md".length);
@@ -893,6 +1087,8 @@ if (program === "pnpm" && call === "changeset publish") {
   const refs = execFileSync("git", ["ls-remote", path.join(STATE, "templates.git")], { encoding: "utf8" });
   state.log.push("publish " + args.slice(2).join(" "));
   state.refsAtPublish.push(refs.trim());
+  state.builtAtPublish = manifests.map((name) =>
+    JSON.parse(fs.readFileSync(name.replace("package.json", "lib/package.json"))).version);
   for (const name of manifests.slice(0, STOP_AFTER || undefined)) {
     const pkg = JSON.parse(fs.readFileSync(name));
     state.published.push(pkg.name + "@" + pkg.version);
@@ -933,14 +1129,14 @@ async function script(t, { latest = "1.0.0", branch = "main" } = {}) {
       `scripts/release/${name}`,
       fs.readFileSync(path.join(here, name), "utf8"),
     );
-  w.write(".gitignore", ".release-reports\n");
+  w.write(".gitignore", ".release-reports\nlib\n");
   w.write(".changeset/config.json", JSON.stringify({ fixed: [LOCKED] }));
   w.write("apps/.keep", "");
   w.write("examples/.keep", "");
-  w.write(
-    "packages/micro/package.json",
-    JSON.stringify({ name: "@x/micro", version: "2.0.0" }, null, 2),
-  );
+  for (const name of ["core", "micro"]) {
+    const pkg = { name: `@x/${name}`, version: "2.0.0", main: "lib/index.js" };
+    w.write(`packages/${name}/package.json`, JSON.stringify(pkg, null, 2));
+  }
   w.write(
     "templates/app/package.json",
     JSON.stringify({ dependencies: { "@x/core": "2.0.0" } }),
@@ -972,12 +1168,15 @@ async function script(t, { latest = "1.0.0", branch = "main" } = {}) {
     STATE: w.root,
     REGISTRY_URL: `http://127.0.0.1:${server.address().port}/`,
   };
-  const release = async (args, stopAfter = "") => {
+  const release = async (args, stopAfter = "", notBuilt = "") => {
     const file = path.join(w.work, "scripts/release/index.mjs");
     const child = spawn(
       process.execPath,
       [file, "--yes", "--skip-smoke", ...args],
-      { cwd: w.work, env: { ...env, STOP_AFTER: stopAfter } },
+      {
+        cwd: w.work,
+        env: { ...env, STOP_AFTER: stopAfter, NOT_BUILT: notBuilt },
+      },
     );
     let output = "";
     child.stdout.on("data", (data) => (output += data));
@@ -1041,6 +1240,7 @@ test(
           assert.deepEqual(others, before);
           assert.match(w.read().refsAtPublish[0], new RegExp(`${tag}$`, "m"));
           assert.deepEqual(w.read().published, [`@x/core@${version}`]);
+          assert.deepEqual(w.read().builtAtPublish, [version, version]);
           assert.doesNotMatch(w.git("ls-remote", "origin"), new RegExp(tag));
 
           const second = await w.release(["--publish-only"]);
@@ -1094,6 +1294,26 @@ test(
     }
     assert.deepEqual(other.templatesRefs(), refs);
     assert.deepEqual([...w.read().log, ...other.read().log], []);
+  },
+);
+
+test(
+  "the script puts nothing online when a package is not built",
+  POSIX,
+  async (t) => {
+    const w = await script(t);
+    const refs = () => [w.templatesRefs(), w.git("ls-remote", "origin")];
+    const before = refs();
+    for (const args of [[], ["--publish-only"]]) {
+      const { status, output } = await w.release(args, "", "micro");
+      assert.equal(status, 1, output);
+      assert.match(output, /@x\/micro has no lib\/index\.js/);
+      assert.match(output, /Fix: pnpm build --force && pnpm release --publish/);
+      assert.deepEqual(refs(), before);
+      assert.deepEqual(w.read().log, []);
+    }
+    const { status, output } = await w.release(["--publish-only"]);
+    assert.equal(status, 0, output);
   },
 );
 
