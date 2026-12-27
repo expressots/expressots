@@ -187,6 +187,8 @@ export class ContentNegotiationService {
    * @param availableTypes - Optional explicitly available types
    * @param formatOptions - Options of the route, before `formatDefaults`
    * @returns True if response was handled, false otherwise
+   * @throws What the formatter throws: the client asked for that format, and
+   *   what an option leaves out must not be sent as JSON instead
    */
   async handleResponse(
     req: Request,
@@ -218,22 +220,19 @@ export class ContentNegotiationService {
       return false; // Fall back to default behavior
     }
 
+    let formatted: string | Buffer;
     try {
-      const formatted = await this.formatResponse(data, result, formatOptions);
-
-      res.setHeader("Content-Type", result.contentType);
-
-      if (formatted instanceof Buffer) {
-        res.send(formatted);
-      } else {
-        res.send(formatted);
-      }
-
-      return true;
+      formatted = await this.formatResponse(data, result, formatOptions);
     } catch (error) {
-      // Silently fall back to default behavior on error
-      return false;
+      // Express writes JSON too, and with the "json replacer" of the
+      // application, which can write what the formatter cannot (a BigInt).
+      if (result.formatter instanceof JsonFormatter) return false;
+      throw error;
     }
+
+    res.setHeader("Content-Type", result.contentType);
+    res.send(formatted);
+    return true;
   }
 
   /**
@@ -380,7 +379,6 @@ export class ContentNegotiationService {
         yaml: {
           indent: 2,
           quoteStrings: false,
-          lineWidth: 80,
         },
       },
     };

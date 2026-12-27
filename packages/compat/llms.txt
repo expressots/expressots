@@ -179,6 +179,8 @@ every start, in every environment, until fixed or marked as meant.
 - `addContentNegotiation()` answers as XML with valid names: each character an
   XML name cannot have becomes `_` (`unit price` is `<unit_price>`), and a name
   that begins with a digit, `-` or `.` gets `_` in front (`2nd` is `<_2nd>`).
+  A formatter or a `transform` that throws is answered with 500, not with JSON.
+  `@CsvOptions({ fields })` limits the CSV only: the route's JSON has all fields.
 
 ## Three mistakes to avoid
 
