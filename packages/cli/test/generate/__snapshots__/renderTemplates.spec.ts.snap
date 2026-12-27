@@ -108,7 +108,7 @@ exports[`generate templates opinionated renders controller-service-post.tpl 1`] 
 "import { body, controller, Post } from "@expressots/adapter-express";
 import { inject } from "@expressots/core";
 import { UserUseCase } from "./user.usecase";
-import { IUserRequestDTO } from "./user.dto";
+import type { IUserRequestDTO } from "./user.dto";
 
 @controller("/user")
 export class UserController {

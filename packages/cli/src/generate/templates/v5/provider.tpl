@@ -1,4 +1,4 @@
-import { provideSingleton } from "@expressots/core/next";
+import { provideSingleton } from "{{{core}}}";
 
 // One per application. Use @provide() only if it keeps per-request state.
 @provideSingleton()
