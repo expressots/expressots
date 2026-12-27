@@ -485,7 +485,9 @@ export const v5App = () => createTestApp(app);
 		);
 		git(root, "commit", "-qam", "no v4 authenticator");
 		const clean = cli(root, "--write");
-		expect(clean.json.notes ?? []).toEqual([]);
+		expect(clean.json.notes).toEqual([
+			expect.stringMatching(/^Install before anything else/),
+		]);
 		expect(clean.status).toBe(0);
 		expect(read(root, "package.json")).not.toMatch(/express"|adapter/);
 		expect(read(root, "tsconfig.json")).not.toMatch(/Decorator/);
