@@ -1,6 +1,5 @@
 node_modules
 dist
 .env
-.studio
 coverage
 uploads

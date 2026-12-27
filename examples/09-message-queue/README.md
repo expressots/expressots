@@ -4,6 +4,8 @@ Email jobs in a [BullMQ](https://docs.bullmq.io) queue on Redis, or in memory wi
 
 ## Run
 
+Node.js 22.9.0 or newer.
+
 ```sh
 npm install
 npm run dev          # http://localhost:3000/api, jobs in memory

@@ -4,6 +4,8 @@ Takes an uploaded image with the platform's `FormData` and `File`, checks it, an
 
 ## Run
 
+Node.js 22.9.0 or newer.
+
 ```sh
 npm install
 npm run dev          # http://localhost:3000/api
