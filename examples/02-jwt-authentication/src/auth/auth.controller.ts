@@ -16,9 +16,23 @@ import { JwtAuthenticator } from "./jwt.authenticator";
 const NO_USER_HASH =
     "$2b$10$kiqZ6ZWjJwte3jxC6SuQrOu7Eimitr8938xV9/Hh2fvijX.LoAc4q";
 
-// Any other body is answered with 400, before the handler looks for a user.
+// Any other body is answered with 400, before the handler looks for a user. A
+// login has no other rules: any wrong password gets the 401 of an unknown address.
 const Credentials = z.object({ email: z.string(), password: z.string() });
 type Credentials = z.infer<typeof Credentials>;
+
+// Stricter for a new account. bcrypt ignores what comes after 72 bytes, so a
+// longer password is refused: bytes, because "é" is one character and two bytes.
+const Registration = z.object({
+    email: z.email(),
+    password: z
+        .string()
+        .min(12)
+        .refine((password) => Buffer.byteLength(password) <= 72, {
+            error: "Must be at most 72 bytes",
+        }),
+});
+type Registration = z.infer<typeof Registration>;
 
 @controller("/auth")
 export class AuthController {
@@ -29,11 +43,11 @@ export class AuthController {
     @POST("/register", {
         public: true,
         middleware: [rateLimit({ max: 20 })],
-        body: Credentials,
+        body: Registration,
         status: StatusCode.Created,
     })
     async register(input: {
-        body: Credentials;
+        body: Registration;
     }): Promise<{ id: string; email: string }> {
         const { email, password } = input.body;
         const { id } = await this.users.create(email, password);

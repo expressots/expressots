@@ -48,6 +48,7 @@ curl -i -X POST http://localhost:3000/api/auth/register \
 - **Every route needs a caller**, unless it is marked `public: true`.
 - **A token lasts 15 minutes** and is accepted only with the algorithm HS256 and the audience `access`. When you sign a token for something else, such as a password reset, give it another audience: it then answers 401 here.
 - **A login does not tell who has an account.** A wrong password and an unknown address get the same 401, after the same work. Registering an address that is taken answers 409, which does tell: hiding that needs a confirmation by email.
+- **A new account needs an email address and a password** of at least 12 characters and at most 72 bytes: bcrypt ignores what comes after.
 - **20 requests a minute** for each client to `login`, and as many to `register`. After that they answer 429.
 
 ## Files

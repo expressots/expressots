@@ -136,19 +136,37 @@ describe("sign-in", () => {
         },
     );
 
+    it.each([
+        ["an email that is none", "nobody", "a long password"],
+        ["11 characters", "a@expressots.dev", "x".repeat(11)],
+        ["73 bytes", "a@expressots.dev", "x".repeat(73)],
+        ["37 characters of 74 bytes", "a@expressots.dev", "é".repeat(37)],
+    ])("does not register %s", async (_case, email, password) => {
+        const { status } = await post("register", { email, password });
+        expect(status).toBe(400);
+    });
+
+    it.each([
+        ["12 characters", "b@expressots.dev", "x".repeat(12)],
+        ["72 bytes", "c@expressots.dev", "é".repeat(36)],
+    ])("registers a password of %s", async (_case, email, password) => {
+        const { status } = await post("register", { email, password });
+        expect(status).toBe(201);
+    });
+
     it("registers an address once", async () => {
         const email = "new@expressots.dev";
         // Sent together: the second must not replace the account of the first.
         const answers = await Promise.all([
-            post("register", { email, password: "first" }),
-            post("register", { email, password: "second" }),
+            post("register", { email, password: "the first password" }),
+            post("register", { email, password: "the second password" }),
         ]);
         const statuses = answers.map(({ status }) => status);
         expect([...statuses].sort()).toEqual([201, 409]);
 
         const logins = [
-            (await login(email, "first")).status,
-            (await login(email, "second")).status,
+            (await login(email, "the first password")).status,
+            (await login(email, "the second password")).status,
         ];
         expect(logins).toEqual(statuses.map((s) => (s === 201 ? 200 : 401)));
     });
