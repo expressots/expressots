@@ -2,8 +2,7 @@
 
 exports[`g service in a v5 project writes a delete route 1`] = `
 {
-  "controller": "import { DELETE, controller, inject } from "@expressots/core/next";
-import { DeleteUseCase } from "./delete.usecase";
+  "controller": "import { DELETE, controller } from "@expressots/core/next";
 import {
     DeleteParamsSchema,
     type DeleteParamsDTO,
@@ -11,12 +10,9 @@ import {
 
 @controller("/order/delete")
 export class DeleteController {
-    private readonly delete = inject(DeleteUseCase);
-
-    // Returns nothing, so the response is 204 No Content.
     @DELETE("/:id", { params: DeleteParamsSchema })
     execute({ params }: { params: DeleteParamsDTO }): void {
-        this.delete.execute(params.id);
+        // Remove the record params.id. No return value: 204 No Content.
     }
 }
 ",
@@ -29,34 +25,21 @@ export const DeleteParamsSchema = z.object({
 export type DeleteParamsDTO = z.infer<typeof DeleteParamsSchema>;
 
 ",
-  "usecase": "import { provideSingleton } from "@expressots/core/next";
-
-// One per application: a use case keeps no per-request state.
-@provideSingleton()
-export class DeleteUseCase {
-    execute(id: number): void {
-        // Remove the record with this id.
-    }
-}
-",
 }
 `;
 
 exports[`g service in a v5 project writes a get route 1`] = `
 {
-  "controller": "import { GET, controller, inject } from "@expressots/core/next";
-import { GetUseCase } from "./get.usecase";
+  "controller": "import { GET, controller } from "@expressots/core/next";
 import {
     type GetResponseDTO,
 } from "./get.dto";
 
 @controller("/order/get")
 export class GetController {
-    private readonly get = inject(GetUseCase);
-
     @GET("/")
     execute(): GetResponseDTO {
-        return this.get.execute();
+        return { message: "Get" };
     }
 }
 ",
@@ -64,26 +47,12 @@ export class GetController {
     message: string;
 }
 ",
-  "usecase": "import { provideSingleton } from "@expressots/core/next";
-import type {
-    GetResponseDTO,
-} from "./get.dto";
-
-// One per application: a use case keeps no per-request state.
-@provideSingleton()
-export class GetUseCase {
-    execute(): GetResponseDTO {
-        return { message: "Get" };
-    }
-}
-",
 }
 `;
 
 exports[`g service in a v5 project writes a patch route 1`] = `
 {
-  "controller": "import { PATCH, controller, inject } from "@expressots/core/next";
-import { PatchUseCase } from "./patch.usecase";
+  "controller": "import { PATCH, controller } from "@expressots/core/next";
 import {
     PatchParamsSchema,
     PatchRequestSchema,
@@ -94,8 +63,6 @@ import {
 
 @controller("/order/patch")
 export class PatchController {
-    private readonly patch = inject(PatchUseCase);
-
     @PATCH("/:id", { params: PatchParamsSchema, body: PatchRequestSchema })
     execute({
         params,
@@ -104,7 +71,7 @@ export class PatchController {
         params: PatchParamsDTO;
         body: PatchRequestDTO;
     }): PatchResponseDTO {
-        return this.patch.execute(params.id, body);
+        return { message: \`Patch \${params.id}\`, ...body };
     }
 }
 ",
@@ -124,27 +91,12 @@ export interface PatchResponseDTO {
     message: string;
 }
 ",
-  "usecase": "import { provideSingleton } from "@expressots/core/next";
-import type {
-    PatchRequestDTO,
-    PatchResponseDTO,
-} from "./patch.dto";
-
-// One per application: a use case keeps no per-request state.
-@provideSingleton()
-export class PatchUseCase {
-    execute(id: number, payload: PatchRequestDTO): PatchResponseDTO {
-        return { message: \`Patch \${id}\`, ...payload };
-    }
-}
-",
 }
 `;
 
 exports[`g service in a v5 project writes a put route 1`] = `
 {
-  "controller": "import { PUT, controller, inject } from "@expressots/core/next";
-import { PutUseCase } from "./put.usecase";
+  "controller": "import { PUT, controller } from "@expressots/core/next";
 import {
     PutParamsSchema,
     PutRequestSchema,
@@ -155,8 +107,6 @@ import {
 
 @controller("/order/put")
 export class PutController {
-    private readonly put = inject(PutUseCase);
-
     @PUT("/:id", { params: PutParamsSchema, body: PutRequestSchema })
     execute({
         params,
@@ -165,7 +115,7 @@ export class PutController {
         params: PutParamsDTO;
         body: PutRequestDTO;
     }): PutResponseDTO {
-        return this.put.execute(params.id, body);
+        return { message: \`Put \${params.id}\`, ...body };
     }
 }
 ",
@@ -185,26 +135,11 @@ export interface PutResponseDTO {
     message: string;
 }
 ",
-  "usecase": "import { provideSingleton } from "@expressots/core/next";
-import type {
-    PutRequestDTO,
-    PutResponseDTO,
-} from "./put.dto";
-
-// One per application: a use case keeps no per-request state.
-@provideSingleton()
-export class PutUseCase {
-    execute(id: number, payload: PutRequestDTO): PutResponseDTO {
-        return { message: \`Put \${id}\`, ...payload };
-    }
-}
-",
 }
 `;
 
 exports[`g service in a v5 project writes the slice in a feature folder, the module, and the createApp entry: controller 1`] = `
-"import { POST, StatusCode, controller, inject } from "@expressots/core/next";
-import { CreateUseCase } from "./create.usecase";
+"import { POST, StatusCode, controller } from "@expressots/core/next";
 import {
     CreateRequestSchema,
     type CreateRequestDTO,
@@ -213,11 +148,9 @@ import {
 
 @controller("/user/create")
 export class CreateController {
-    private readonly create = inject(CreateUseCase);
-
     @POST("/", { body: CreateRequestSchema, status: StatusCode.Created })
     execute({ body }: { body: CreateRequestDTO }): CreateResponseDTO {
-        return this.create.execute(body);
+        return { message: "Create", ...body };
     }
 }
 "
@@ -232,23 +165,6 @@ export type CreateRequestDTO = z.infer<typeof CreateRequestSchema>;
 
 export interface CreateResponseDTO {
     message: string;
-}
-"
-`;
-
-exports[`g service in a v5 project writes the slice in a feature folder, the module, and the createApp entry: usecase 1`] = `
-"import { provideSingleton } from "@expressots/core/next";
-import type {
-    CreateRequestDTO,
-    CreateResponseDTO,
-} from "./create.dto";
-
-// One per application: a use case keeps no per-request state.
-@provideSingleton()
-export class CreateUseCase {
-    execute(payload: CreateRequestDTO): CreateResponseDTO {
-        return { message: "Create", ...payload };
-    }
 }
 "
 `;
