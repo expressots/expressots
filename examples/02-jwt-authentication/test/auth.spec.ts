@@ -1,112 +1,125 @@
-import {
-    createTestApp,
-    setupExpressoTSMatchers,
-    TestAppResult,
-} from "@expressots/core";
+import { createTestApp, type TestAppResult } from "@expressots/core/testing";
 import bcrypt from "bcryptjs";
-import { App } from "../src/app";
+import jwt from "jsonwebtoken";
+import { app } from "../src/app";
+import { ENV, env } from "../src/env";
 import { UserRepository } from "../src/users/user.repository";
-import { signTestToken, TEST_DEMO_PASSWORD, TEST_JWT_SECRET } from "./helpers";
 
-setupExpressoTSMatchers();
+// jest.config.ts makes a new JWT_SECRET and DEMO_PASSWORD for each run.
+const EMAIL = "demo@expressots.dev";
+const PASSWORD = env.DEMO_PASSWORD as string;
 
-describe("JWT_SECRET", () => {
+let test: TestAppResult;
+beforeAll(async () => {
+    test = await createTestApp(app);
+});
+afterAll(() => test.cleanup());
+
+const me = (token: string) => test.request.get("/api/users/me").auth(token);
+const post = (route: string, body: object) =>
+    test.request.post(`/api/auth/${route}`).send(body).execute();
+const login = (email: string, password: string) =>
+    post("login", { email, password });
+
+describe("the environment", () => {
     it.each([
         ["missing", ""],
-        ["the .env.example placeholder", "replace-me"],
-        ["31 bytes long", "x".repeat(31)],
-    ])("stops the start when it is %s", async (_case, JWT_SECRET) => {
-        await expect(
-            createTestApp(App, { env: { JWT_SECRET }, shutdown: true }),
-        ).rejects.toThrow(
-            "Set JWT_SECRET to a random value of at least 32 bytes",
+        ["the placeholder of .env.example", "replace-me"],
+        ["31 characters long", "x".repeat(31)],
+    ])("stops the start when JWT_SECRET is %s", (_case, secret) => {
+        const before = process.env.JWT_SECRET;
+        process.env.JWT_SECRET = secret;
+        try {
+            jest.isolateModules(() => {
+                expect(() => require("../src/env")).toThrow(/JWT_SECRET/);
+            });
+        } finally {
+            process.env.JWT_SECRET = before;
+        }
+    });
+
+    it("makes no demo account without DEMO_PASSWORD", async () => {
+        const other = await createTestApp(app, {
+            mockProviders: [
+                {
+                    provide: ENV,
+                    useValue: { ...env, DEMO_PASSWORD: undefined },
+                },
+            ],
+        });
+        expect(other.app.get(UserRepository).findByEmail(EMAIL)).toBe(
+            undefined,
         );
+        await other.cleanup();
     });
 });
 
-describe("DEMO_PASSWORD", () => {
-    it("creates no demo account when it is missing", () => {
-        delete process.env.DEMO_PASSWORD;
+describe("the token", () => {
+    const sign = (options: jwt.SignOptions, secret = env.JWT_SECRET) =>
+        jwt.sign({}, secret, {
+            subject: test.app.get(UserRepository).findByEmail(EMAIL)?.id,
+            audience: "access",
+            expiresIn: "15m",
+            ...options,
+        });
 
-        expect(
-            new UserRepository().findByEmail("demo@expressots.dev"),
-        ).toBeUndefined();
-    });
-});
-
-describe("Authentication", () => {
-    let testApp: TestAppResult;
-
-    beforeAll(async () => {
-        testApp = await createTestApp(App, {
-            env: {
-                NODE_ENV: "test",
-                JWT_SECRET: TEST_JWT_SECRET,
-                DEMO_PASSWORD: TEST_DEMO_PASSWORD,
-            },
-            autoCleanup: false,
-            shutdown: true,
+    it("lets its owner in", async () => {
+        const answer = await me(sign({})).expectStatus(200).execute();
+        expect(answer.body).toEqual({
+            id: expect.any(String),
+            email: EMAIL,
+            roles: ["user"],
+            permissions: ["profile:read"],
         });
     });
 
-    afterAll(async () => {
-        await testApp.cleanup();
-    });
-
-    it("rejects unauthenticated requests to /users/me", async () => {
-        await testApp.request.get("/api/users/me").expectStatus(401).execute();
-    });
-
-    it("accepts a valid bearer token", async () => {
-        const token = signTestToken({ id: "u1", roles: ["user"] });
-
-        await testApp.request
+    it("is needed", async () => {
+        await test.request
             .get("/api/users/me")
-            .set("Authorization", `Bearer ${token}`)
-            .expectStatus(200)
-            .expectBodyPath("id", "u1")
-            .execute();
-    });
-
-    it.each([
-        ["with another audience", "password-reset"],
-        ["that does not say what it is for", ""],
-    ])("refuses a token %s", async (_case, audience) => {
-        const token = signTestToken({ id: "u1" }, audience);
-
-        await testApp.request
-            .get("/api/users/me")
-            .set("Authorization", `Bearer ${token}`)
             .expectStatus(401)
+            .expectHeader("www-authenticate", "Bearer")
+            .expectHeader("cache-control", "no-store")
             .execute();
     });
 
-    it("logs in with 200 and an access token, and nothing else", async () => {
-        const response = await login("demo@expressots.dev", TEST_DEMO_PASSWORD);
+    it.each<[string, () => string]>([
+        ["is not a token", () => "nonsense"],
+        ["was signed with another secret", () => sign({}, "x".repeat(32))],
+        ["is for something else", () => sign({ audience: "password-reset" })],
+        ["does not say what it is for", () => sign({ audience: [] })],
+        ["has expired", () => sign({ expiresIn: -1 })],
+        ["is not signed", () => sign({ algorithm: "none" }, "")],
+        ["uses another algorithm", () => sign({ algorithm: "HS512" })],
+        ["names nobody we know", () => sign({ subject: "nobody" })],
+    ])("is refused when it %s", async (_case, token) => {
+        await me(token())
+            .expectStatus(401)
+            .expectHeader("www-authenticate", "Bearer")
+            .execute();
+    });
+});
 
-        expect(response.status).toBe(200);
-        expect(Object.keys(response.body)).toEqual(["accessToken"]);
-        await testApp.request
-            .get("/api/users/me")
-            .set("Authorization", `Bearer ${response.body.accessToken}`)
+describe("sign-in", () => {
+    it("answers with a token that works, and nothing else", async () => {
+        const { status, body } = await login(EMAIL, PASSWORD);
+        expect(status).toBe(200);
+        expect(Object.keys(body)).toEqual(["accessToken"]);
+        await me(body.accessToken)
             .expectStatus(200)
-            .expectBodyPath("email", "demo@expressots.dev")
+            .expectBodyPath("email", EMAIL)
             .execute();
     });
 
-    it("answers an unknown address and a wrong password alike", async () => {
+    it("answers a wrong password and an unknown address alike", async () => {
         const compare = jest.spyOn(bcrypt, "compare");
-        const wrongPassword = await login("demo@expressots.dev", "wrong");
+        const wrong = await login(EMAIL, "wrong");
         const unknown = await login("nobody@expressots.dev", "wrong");
 
-        expect(wrongPassword.status).toBe(401);
-        expect(wrongPassword.body).toMatchObject({
-            title: "Unauthorized",
-            detail: "Invalid credentials",
-        });
-        expect(unknown.status).toBe(401);
-        expect(unknown.body).toEqual(wrongPassword.body);
-        // The same work for both: one comparison, against a hash of equal cost.
+        expect(wrong.status).toBe(401);
+        expect(wrong.headers["www-authenticate"]).toBe("Bearer");
+        expect(wrong.body).toMatchObject({ detail: "Invalid credentials" });
+        expect([unknown.status, unknown.body]).toEqual([401, wrong.body]);
+        // The same work for both: one comparison, with a hash of equal cost.
         const costs = compare.mock.calls.map(([, hash]) =>
             bcrypt.getRounds(hash),
         );
@@ -116,50 +129,35 @@ describe("Authentication", () => {
     it.each(["login", "register"])(
         "answers 400 when %s gets no password, for any address",
         async (route) => {
-            const answers: Array<string> = [];
-            for (const email of ["demo@expressots.dev", "no@expressots.dev"]) {
-                const { status, body } = await testApp.request
-                    .post(`/api/auth/${route}`)
-                    .send({ email })
-                    .execute();
-                answers.push(JSON.stringify({ status, body }));
-            }
-
-            expect(answers[0]).toContain('"status":400');
-            expect(answers[1]).toBe(answers[0]);
+            const known = await post(route, { email: EMAIL });
+            const unknown = await post(route, { email: "no@expressots.dev" });
+            expect(known.status).toBe(400);
+            expect([unknown.status, unknown.body]).toEqual([400, known.body]);
         },
     );
 
-    it("registers an address once, and answers 409 when it is taken", async () => {
+    it("registers an address once", async () => {
+        const email = "new@expressots.dev";
         // Sent together: the second must not replace the account of the first.
         const answers = await Promise.all([
-            post("register", "new@expressots.dev", "first"),
-            post("register", "new@expressots.dev", "second"),
+            post("register", { email, password: "first" }),
+            post("register", { email, password: "second" }),
         ]);
-        const refused = answers.find(({ status }) => status === 409);
+        const statuses = answers.map(({ status }) => status);
+        expect([...statuses].sort()).toEqual([201, 409]);
 
-        expect(answers.map(({ status }) => status).sort()).toEqual([201, 409]);
-        expect(refused?.body).toMatchObject({
-            title: "Conflict",
-            detail: "Email already registered",
-        });
-        const logins = await Promise.all([
-            login("new@expressots.dev", "first"),
-            login("new@expressots.dev", "second"),
-        ]);
-        expect(logins.map(({ status }) => status)).toEqual(
-            answers.map(({ status }) => (status === 201 ? 200 : 401)),
-        );
+        const logins = [
+            (await login(email, "first")).status,
+            (await login(email, "second")).status,
+        ];
+        expect(logins).toEqual(statuses.map((s) => (s === 201 ? 200 : 401)));
     });
 
-    function login(email: string, password: string) {
-        return post("login", email, password);
-    }
-
-    function post(route: string, email: string, password: string) {
-        return testApp.request
-            .post(`/api/auth/${route}`)
-            .send({ email, password })
-            .execute();
-    }
+    // Last: every test of this file is the same client to the limit.
+    it.each(["login", "register"])("limits %s", async (route) => {
+        const statuses = new Set<number>();
+        for (let i = 0; i < 21; i++)
+            statuses.add((await post(route, {})).status);
+        expect([...statuses]).toEqual([400, 429]);
+    });
 });

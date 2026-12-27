@@ -1,13 +1,10 @@
 # 02-jwt-authentication
 
-JWT authentication with `AuthProvider`, `Principal`, login/register, and `@RequireAuthentication`.
+Register and sign in with a password, and get a JWT that says who is calling.
 
-## Documentation
+## Run
 
-- [Authentication guide](https://doc.expresso-ts.com/docs/guides/authentication)
-- [Guards](https://doc.expresso-ts.com/docs/features/guards)
-
-## Quick start
+Node.js 22.9.0 or newer.
 
 ```bash
 npm install
@@ -19,30 +16,50 @@ sed -i.bak \
 npm run dev
 ```
 
-`JWT_SECRET` signs the tokens: whoever knows it can sign in as anyone. The application refuses to start while it is missing or shorter than 32 bytes. Use a different value in each environment, and never commit it.
+`JWT_SECRET` signs the tokens: whoever knows it can sign in as anyone. The application refuses to start while it is missing or shorter than 32 characters. Use a different value in each environment, and never commit it.
 
 `DEMO_PASSWORD` is the password of the demo account. Leave it empty in production: that account is then not created.
 
-### Try it
+## Try it
 
 ```bash
-. ./.env   # DEMO_PASSWORD, for the call below
+set -a; . ./.env; set +a   # DEMO_PASSWORD, for the call below
 
-# Login as the demo user
+# 200, {"accessToken":"…"}
 curl -s -X POST http://localhost:3000/api/auth/login \
   -H 'Content-Type: application/json' \
   -d "{\"email\":\"demo@expressots.dev\",\"password\":\"$DEMO_PASSWORD\"}"
 
-# Use the accessToken from the response
+# 200, the account: put the accessToken in place of <accessToken>
 curl -s http://localhost:3000/api/users/me \
   -H 'Authorization: Bearer <accessToken>'
+
+# 401 without a token
+curl -i http://localhost:3000/api/users/me
+
+# 201, a new account
+curl -i -X POST http://localhost:3000/api/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"me@example.com","password":"a password of my own"}'
 ```
 
-A login answers 200 with an `accessToken` that lasts 15 minutes. A wrong password answers 401, and so does an address without an account: the same answer, after the same work, so that a login does not tell who has an account. A body without an `email` or a `password` answers 400, before the application looks for a user.
+## What it protects
 
-`POST /api/auth/register` takes the same body. An address that is taken answers 409, which tells who has an account: hiding that needs a confirmation by email.
+- **Every route needs a caller**, unless it is marked `public: true`.
+- **A token lasts 15 minutes** and is accepted only with the algorithm HS256 and the audience `access`. When you sign a token for something else, such as a password reset, give it another audience: it then answers 401 here.
+- **A login does not tell who has an account.** A wrong password and an unknown address get the same 401, after the same work. Registering an address that is taken answers 409, which does tell: hiding that needs a confirmation by email.
+- **20 requests a minute** for each client to `login`, and as many to `register`. After that they answer 429.
 
-The token says what it is for in its audience (`aud`), and `JwtAuthProvider` accepts only `access`. When you sign a token for something else, such as a password reset, give it another audience: it then answers 401 here.
+## Files
+
+| File                            | What it does                                                 |
+| ------------------------------- | ------------------------------------------------------------ |
+| `src/env.ts`                    | Checks the environment at the start                          |
+| `src/auth/jwt.authenticator.ts` | Signs the tokens, and finds the caller of a request          |
+| `src/auth/auth.controller.ts`   | `register` and `login`                                       |
+| `src/users/user.controller.ts`  | `/users/me`, a route that needs a caller                     |
+| `src/users/user.repository.ts`  | The accounts, in memory: gone after a restart                |
+| `src/app.ts`                    | Names the authenticator, and closes every route with a guard |
 
 ## Tests
 
@@ -50,4 +67,10 @@ The token says what it is for in its audience (`aud`), and `JwtAuthProvider` acc
 npm test
 ```
 
-The tests make a random `JWT_SECRET` and `DEMO_PASSWORD` for each run.
+They make a random `JWT_SECRET` and `DEMO_PASSWORD` for each run. `npm run check` checks the wiring without a server, with the values in `.env`.
+
+## Next
+
+- Documentation: [guards](https://doc.expresso-ts.com/docs/v5-preview/guards), [environment](https://doc.expresso-ts.com/docs/v5-preview/environment), [middleware](https://doc.expresso-ts.com/docs/v5-preview/middleware)
+- [03-authorization-rbac](../03-authorization-rbac/): what a caller may do
+- [16-oauth-sign-in](../16-oauth-sign-in/): sign in with Google or GitHub
