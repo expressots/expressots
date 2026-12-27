@@ -20,10 +20,15 @@ const REQUIRE = `
   const { requestLog } = require(${LIB} + "/middleware");
   const { serve } = require(${LIB} + "/node");`;
 
+// One left by a failed test would keep Jest from exiting.
+const running: Array<() => void> = [];
+afterEach(() => running.splice(0).forEach((kill) => kill()));
+
 function run(script: string, env: Record<string, string> = {}) {
   const child = spawn(process.execPath, ["-e", REQUIRE + script], {
     env: { ...process.env, NODE_ENV: "production", ...env },
   });
+  running.push(() => child.kill("SIGKILL"));
   // Two pipes: nothing tells which came first of a line in `out` and one in `err`.
   let out = "";
   let err = "";
@@ -165,13 +170,15 @@ describe("serve() in production", () => {
     [
       "the fallback takes too long",
       "v4 = hang; options.shutdown = { timeout: 500 };",
-      ["v5", "Stopping the fallback took longer than 500 ms."],
+      ["v5", "Stopping the fallback took longer", "The server stopped"],
       1,
     ],
     [
       "the application takes all the time",
-      "v5 = hang; options.shutdown = { timeout: 500 };",
-      ["The fallback was not stopped: the application's stop() took longer than 500 ms."],
+      // v4 has 50 ms left at most, less than a timer may take on a busy machine: it answers at once.
+      `v5 = hang; options.shutdown = { timeout: 500 };
+      v4 = async () => console.log(JSON.stringify({ message: "v4" }));`,
+      ["The application's stop() took longer", "v4", "The server stopped"],
       1,
     ],
     ["start() fails", "start = fail;", ["v4", "The server did not start"], 1],
@@ -202,7 +209,10 @@ describe("serve() in production", () => {
       { NODE_ENV: "development" },
     ).ended;
     expect(err).toBe("");
-    const messages = linesOf(out).map(({ message }) => String(message));
+    // How much longer is what the steps before it have left: another number each time.
+    const messages = linesOf(out).map(({ message }) =>
+      String(message).replace(/(took longer) than \d+ ms\..*/, "$1"),
+    );
     const started = !expected.includes("The server did not start");
     if (started) expect(messages.shift()).toMatch(/^Listening on /);
     expect(messages).toEqual(expected);
