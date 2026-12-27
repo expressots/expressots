@@ -115,7 +115,13 @@ describe("the v5 preview application", () => {
             .expectStatus(403)
             .execute();
         await test.request.delete(path).auth(ADMIN).expectStatus(204).execute();
-        await test.request.get(path).auth(ADMIN).expectStatus(404).execute();
+        // Gone: finding it and deleting it again answer the same.
+        for (const again of [test.request.get(path), test.request.delete(path)])
+            await again
+                .auth(ADMIN)
+                .expectStatus(404)
+                .expectBodyPath("detail", `No user has id ${user.id}`)
+                .execute();
     });
 
     it("describes itself: public routes, guards and who needs whom", () => {
@@ -143,6 +149,7 @@ describe("the v5 preview application", () => {
         ).toEqual(["requireAuth", "requireRoles(admin)"]);
         expect(edges).toEqual(
             expect.arrayContaining([
+                { from: "UserController", to: "UserRepository" },
                 { from: "UserController", to: "CreateUserUseCase" },
                 { from: "CreateUserUseCase", to: "UserRepository" },
                 { from: "UserCreatedHandler", to: "AuditLogRepository" },
