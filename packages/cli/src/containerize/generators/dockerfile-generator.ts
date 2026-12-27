@@ -10,6 +10,7 @@ import { printBullet, printSection, printWarning } from "../../utils/cli-ui";
 import {
 	shouldCopyEnvFiles,
 	getEnvFileForEnvironment,
+	type BootstrapConfig,
 } from "../analyzers/bootstrap-analyzer";
 import {
 	findHealthCheck,
@@ -19,6 +20,7 @@ import { detectBuild, type Build } from "../analyzers/entry-point";
 import {
 	copyInstruction,
 	imageNameOf,
+	isWritablePath,
 	PATH_RULE,
 	unusable,
 	writablePath,
@@ -39,6 +41,9 @@ export function dockerfileOf(environment: string): string {
 		? "Dockerfile"
 		: `Dockerfile.${environment}`;
 }
+
+/** Docker reads it for that Dockerfile, in place of `.dockerignore`. */
+const DEVELOPMENT_IGNORE = `${dockerfileOf("development")}.dockerignore`;
 
 /** The Dockerfile that a pipeline builds and Kubernetes runs the image of. */
 export function deployedDockerfile(environment: string): string {
@@ -113,6 +118,21 @@ export async function generateDockerfiles(
 			{ force },
 		),
 	);
+
+	// Not beside a Dockerfile.development that was kept: its build stays as it is.
+	const unread = findUnreadInDevelopment(analysis?.bootstrapConfig);
+	const development = files.find(
+		({ name }) => name === dockerfileOf("development"),
+	);
+	if (unread.length > 0 && development && development.result !== "kept") {
+		files.push(
+			await writeProjectFile(
+				DEVELOPMENT_IGNORE,
+				() => generateDevelopmentIgnore(unread),
+				{ force },
+			),
+		);
+	}
 
 	// Generate helper script for local dependencies ONLY if needed
 	// This is a temporary solution for unpublished packages
@@ -980,6 +1000,39 @@ function getRunScriptShellInvocation(
 		default:
 			return `npm run ${scriptName}`;
 	}
+}
+
+/** The env files of `bootstrap()` that a container of development does not read. */
+function findUnreadInDevelopment(config?: BootstrapConfig): Array<string> {
+	if (!config?.readInDevelopment || !shouldCopyEnvFiles(config)) return [];
+	const withLocal = (file: string): Array<string> => {
+		const name = path.posix.normalize(file);
+		return [name, `${name}.local`];
+	};
+	const read = new Set([
+		...withLocal(".env"),
+		...config.readInDevelopment.flatMap((environment) =>
+			withLocal(getEnvFileForEnvironment(config, environment)),
+		),
+	]);
+	const named = Object.values(config.envFiles)
+		.filter((file) => isWritablePath(file) && !path.isAbsolute(file))
+		.flatMap(withLocal);
+	return [...new Set(named)].filter(
+		(name) => !read.has(name) && !name.startsWith("../"),
+	);
+}
+
+/** `.dockerignore` as it is in the project, without the env files `unread`. */
+function generateDevelopmentIgnore(unread: Array<string>): string {
+	return `# Docker reads this file, and not .dockerignore, for the development image.
+# It is a copy of that file, and the last lines leave out what development does not read.
+
+${fs.readFileSync(".dockerignore", "utf-8").trimEnd()}
+
+# Env files that development does not read
+${unread.join("\n")}
+`;
 }
 
 function generateDockerignoreContent(analysis?: ProjectAnalysis): string {

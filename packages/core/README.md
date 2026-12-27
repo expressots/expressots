@@ -52,6 +52,18 @@ Without a `.env` file, as in a container, `bootstrap(App, { envFileConfig: { req
 - Subpath entry points: `@expressots/core/testing`, `@expressots/core/di`, `@expressots/core/render`, `@expressots/core/path-resolver`.
 - Validation is bring-your-own: `zod`, `yup`, and `class-validator` are optional peer dependencies. Install only the one you use; the matching adapter is detected at runtime.
 
+## Middleware
+
+Everything given to `this.Middleware.add()` runs, in the order it was added, also two functions of one name, two instances of one class or two entries for one path; the second is listed as `name (2)`.
+
+- **The very same function or instance** runs once for a path, or once without one.
+- **A body is read once,** so a second upload handler of multer without a path, or for the same path, is skipped. One for every path and one for a path both stay, and the first reads the uploads: use one, or give each a path of its own.
+- **`parse()`, `security()` and the other built-in ones** are added once: a second call has no effect, and a warning names the fix.
+
+## XML Answers
+
+With `addContentNegotiation()`, each character that an XML name cannot have becomes `_`, and a name that cannot begin that way gets `_` in front: `unit price` is `<unit_price>`, `2nd` is `<_2nd>`.
+
 ## Testing Utilities
 
 ```typescript

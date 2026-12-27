@@ -190,6 +190,13 @@ your changes in them are lost. `expressots cicd` and `expressots migrate`, with
   in their names. For a name that a Dockerfile cannot have, such as one with a quote, a
   line break or a `$`, the command stops before it writes, and says which file has it
   and what to change. An env file with such a name is left out, with a warning.
+- The image of development has the env files that `bootstrap()` reads there: `.env`,
+  `.env.local` and that of development. `Dockerfile.development.dockerignore` leaves out
+  those that `files` names for other environments. BuildKit reads it in place of
+  `.dockerignore` and it has a copy of that file: a line that you add to one belongs in
+  both. It is not written when `src/main.ts` has no plain text for these names, or has
+  `autoCreateTemplate: true` with `files`; then `.dockerignore` decides, as for the other
+  images.
 - `.dockerignore` has no line for `.npmrc`: the settings in it are for the build too. So
   the file is in the image of development and of the `dev` preset, and not in the one of
   production. Name a token in it as a variable, such as `${NPM_TOKEN}`.

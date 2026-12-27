@@ -143,6 +143,27 @@ start, in every environment, until fixed or marked as meant.
   `app.post("/users", validateBody(Schema), (req) => ...)`, with `validateBody`
   from `@expressots/adapter-express`.
 
+## Middleware (v4)
+
+- `this.Middleware.add()` runs everything it is given, in that order: two
+  functions of one name, two instances of one class, two entries for one path.
+  The second is `name (2)` in the pipeline, in Studio and for `remove()`.
+- The very same function or instance runs once for a path, or once without
+  one, and a warning says so.
+- A body is read once: a second multer upload handler for one path, or without
+  one, is skipped with a warning. One without a path and one for a path both
+  stay: the first reads the uploads and the second fails, and a warning says
+  so. Use one handler, or give each a path:
+  `add({ path: "/photos", middlewares: [upload.single("photo")] })`.
+- `parse()`, `security()`, `compress()`, `session()` and `logger()` add each of
+  their middleware once. A second call with other options has no effect, and a
+  warning says so. Give all options in one call, or in the overrides:
+  `this.Middleware.applyPreset("api", { security: { ... } })`. A `security`
+  there replaces the preset's: repeat what it keeps (EXP4010).
+- `addContentNegotiation()` answers as XML with valid names: each character an
+  XML name cannot have becomes `_` (`unit price` is `<unit_price>`), and a name
+  that cannot begin that way gets `_` in front (`2nd` is `<_2nd>`).
+
 ## v5 preview: CORS and security headers
 
 `import { cors, secureHeaders } from

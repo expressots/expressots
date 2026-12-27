@@ -28,6 +28,11 @@ export interface BootstrapConfig {
 	autoCreateTemplate: boolean;
 	/** Current environment if specified */
 	currentEnvironment: string | undefined;
+	/**
+	 * The environments whose env files a container of development reads.
+	 * Undefined: `main.ts` does not say it in a way that can be read here.
+	 */
+	readInDevelopment?: Array<string>;
 	/** Detected env files that exist on disk */
 	existingEnvFiles: string[];
 	/** Detected env files that are missing */
@@ -156,6 +161,32 @@ function parseBootstrapConfig(content: string, result: BootstrapConfig): void {
 	if (envMatch) {
 		result.currentEnvironment = envMatch[1];
 	}
+
+	result.readInDevelopment = findReadInDevelopment(content, result);
+}
+
+function findReadInDevelopment(
+	content: string,
+	{ envFiles, autoCreateTemplate }: BootstrapConfig,
+): Array<string> | undefined {
+	const filesOf = /\bfiles\s*(?::\s*\{([^}]*)\}|[:,}])/;
+	const files = content.slice(content.search(/envFileConfig/)).match(filesOf);
+	if (!files && filesOf.test(content)) return;
+	const entries = files?.[1]?.split(",").filter((entry) => entry.trim());
+	// One that is not plain text, such as a constant, is not in `envFiles`.
+	if (files && entries?.length !== Object.keys(envFiles).length) return;
+	// Then the application creates and reads each file that is missing.
+	if (files && autoCreateTemplate) return;
+
+	// The container sets NODE_ENV to development.
+	const environments = ["development"];
+	const given =
+		/\bcurrentEnvironment\b(?:\s*:\s*(?:["'`]([\w-]+)["'`]|(\(?process\.env\.NODE_ENV\b(?!\s*[=!]=))))?/g;
+	for (const [, name, fromNodeEnv] of content.matchAll(given)) {
+		if (name) environments.push(name);
+		else if (!fromNodeEnv) return;
+	}
+	return environments;
 }
 
 /**
