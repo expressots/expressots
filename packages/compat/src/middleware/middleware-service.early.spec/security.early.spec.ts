@@ -30,7 +30,7 @@ describe("Middleware.security() security method", () => {
       middleware.security();
 
       expect(middlewareResolver).toHaveBeenCalledWith("helmet", {});
-      expect(middlewareResolver).toHaveBeenCalledWith("cors", { origin: true });
+      expect(middlewareResolver).toHaveBeenCalledWith("cors", {});
       expect(middleware.getMiddlewarePipeline().length).toBe(2);
     });
 
@@ -39,7 +39,6 @@ describe("Middleware.security() security method", () => {
 
       expect(middlewareResolver).toHaveBeenCalledWith("helmet", {});
       expect(middlewareResolver).toHaveBeenCalledWith("cors", {
-        origin: true,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
       });
@@ -73,7 +72,7 @@ describe("Middleware.security() security method", () => {
         "helmet",
         expect.anything(),
       );
-      expect(middlewareResolver).toHaveBeenCalledWith("cors", { origin: true });
+      expect(middlewareResolver).toHaveBeenCalledWith("cors", {});
       expect(middleware.getMiddlewarePipeline().length).toBe(1);
     });
   });

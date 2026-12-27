@@ -2344,11 +2344,10 @@ export class AppExpress implements Server.IWebServer {
         security = {
           helmet: sec.headers !== false,
           cors:
-            sec.cors && typeof sec.cors === "object"
-              ? sec.cors
-              : sec.cors !== false
-                ? { origin: true }
-                : undefined,
+            sec.cors === false
+              ? undefined
+              : // Without an origin named, none is allowed.
+                { origin: false, ...(sec.cors === true ? { origin: true } : sec.cors) },
           rateLimit:
             sec.rateLimit && typeof sec.rateLimit === "object"
               ? sec.rateLimit
@@ -2605,7 +2604,7 @@ function resolveSecurityTierForStudio(tier: string): {
         tier,
         helmet: true,
         cors: {
-          origin: true,
+          origin: false,
           methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
           allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
         },
@@ -2629,6 +2628,7 @@ function resolveSecurityTierForStudio(tier: string): {
       return {
         tier,
         helmet: false,
+        cors: { origin: false },
         rateLimit: false,
       };
     case "standard":
@@ -2636,7 +2636,7 @@ function resolveSecurityTierForStudio(tier: string): {
       return {
         tier,
         helmet: true,
-        cors: { origin: true },
+        cors: { origin: false },
         rateLimit: false,
       };
   }

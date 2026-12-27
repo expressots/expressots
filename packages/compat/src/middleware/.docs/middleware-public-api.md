@@ -47,15 +47,22 @@ export class App extends AppExpress {
 
 ### CORS
 
-Enable Cross-Origin Resource Sharing:
+No other website may call the application until its origin is named. Without
+one, or with one that is `undefined` because an environment variable is not
+set, the start says so (EXP4021):
 
 ```typescript
-services.Middleware.addCors({
-  origin: ["https://app.example.com"],
-  credentials: true,
-  methods: ["GET", "POST", "PUT", "DELETE"],
+services.Middleware.security({
+  cors: {
+    origin: ["https://app.example.com"],
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE"],
+  },
 });
 ```
+
+`cors: true` or `origin: "*"` accepts every origin, and `cors: false` leaves
+CORS out.
 
 ### Body Parser
 
@@ -222,13 +229,13 @@ services.Middleware.add({
 
 ### Available Presets
 
-- **api**: REST APIs with 10mb body limits, CORS without credentials (list your origins to allow them), rate limiting, compression
-- **web**: Server-rendered apps with cookies, 5mb body limits, permissive CORS
+- **api**: REST APIs with 10mb body limits, CORS for the origins you name, rate limiting, compression
+- **web**: Server-rendered apps with cookies, 5mb body limits, CORS for the origins you name
 - **spa**: SPA backends with static fallback
 - **microservice**: Lightweight internal services (1mb body, no security)
-- **graphql**: GraphQL servers with 50mb JSON limit, POST-only CORS
+- **graphql**: GraphQL servers with 50mb JSON limit, CORS for the origins you name
 - **minimal**: Body parsing only, no security or compression
-- **development**: Relaxed security, morgan logging, large body limit
+- **development**: Relaxed security that accepts every origin, morgan logging, large body limit
 - **production**: Hardened defaults with strict security and rate limiting
 
 ### Using Presets
@@ -270,7 +277,7 @@ services.Middleware.applyPreset("api", {
 ```typescript
 services.Middleware.definePreset("edge", {
   parse: { json: { limit: "1mb" } },
-  security: { headers: "helmet", cors: { origin: true } },
+  security: { headers: "helmet", cors: { origin: ["https://myapp.com"] } },
   compress: { level: 6 },
 });
 
@@ -406,8 +413,7 @@ Use presets for common configurations:
 ```typescript
 services.Middleware.applyPreset("api", {
   security: {
-    cors: { origin: process.env.ALLOWED_ORIGIN },
-    rateLimit: { windowMs: 60_000, max: 100 }, // security replaces the preset's
+    cors: { origin: process.env.ALLOWED_ORIGIN }, // the preset's rate limit stays
   },
 });
 ```

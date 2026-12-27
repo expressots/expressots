@@ -1660,6 +1660,8 @@ export class Middleware implements IMiddleware {
   /**
    * Unified security configuration.
    * Replaces: addHelmet, addCors, addRateLimiter
+   *
+   * No other origin is allowed until `cors.origin` names it (EXP4021).
    */
   public security(config?: SecurityConfig | SecurityPreset): void {
     // Handle preset strings
@@ -1693,8 +1695,10 @@ export class Middleware implements IMiddleware {
 
     // CORS
     if (secConfig.cors !== false) {
+      // Every origin only when the application asks for it. The resolver
+      // allows none where no origin is named.
       const corsOpts =
-        typeof secConfig.cors === "object" ? secConfig.cors : { origin: true };
+        secConfig.cors === true ? { origin: true } : { ...secConfig.cors };
       this.addBuiltInMiddleware("cors", "security", () =>
         middlewareResolver("cors", corsOpts),
       );
@@ -1745,13 +1749,13 @@ export class Middleware implements IMiddleware {
   }
 
   /**
-   * Get security preset configuration.
+   * Get security preset configuration. Only `relaxed` accepts every origin;
+   * the others leave `origin` for the application to name.
    */
   private getSecurityPreset(preset: SecurityPreset): SecurityConfig {
     const presets: Record<SecurityPreset, SecurityConfig> = {
       standard: {
         headers: "helmet",
-        cors: true,
         rateLimit: false,
       },
       strict: {
@@ -1762,7 +1766,6 @@ export class Middleware implements IMiddleware {
       api: {
         headers: "helmet",
         cors: {
-          origin: true,
           methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
           allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
         },
@@ -1770,7 +1773,6 @@ export class Middleware implements IMiddleware {
       },
       minimal: {
         headers: false,
-        cors: true,
         rateLimit: false,
       },
       relaxed: {
@@ -2140,14 +2142,17 @@ export class Middleware implements IMiddleware {
    * Get built-in presets.
    *
    * Each preset is tuned for a specific workload:
-   * - api: REST APIs (large payloads, rate-limited, strict CORS)
-   * - web: traditional server-rendered apps (cookies, sessions, relaxed CORS)
+   * - api: REST APIs (large payloads, rate-limited)
+   * - web: traditional server-rendered apps (cookies, sessions)
    * - spa: single-page apps served with static fallback
    * - microservice: internal service-to-service (minimal surface, no security)
    * - graphql: single endpoint with large JSON payloads
    * - minimal: parsing only, no security or compression
    * - development: relaxed for local iteration, verbose logging
    * - production: hardened defaults for shipped deployments
+   *
+   * Of those with CORS, only development accepts every origin. The others
+   * allow none until the application names it, and production says so itself.
    */
   private getBuiltInPresets(): Record<string, V4MiddlewareConfig> {
     return {
@@ -2189,7 +2194,7 @@ export class Middleware implements IMiddleware {
         parse: { json: { limit: "50mb" } },
         security: {
           headers: "helmet",
-          cors: { origin: true, methods: ["GET", "POST", "OPTIONS"] },
+          cors: { methods: ["GET", "POST", "OPTIONS"] },
         },
         compress: true,
       },

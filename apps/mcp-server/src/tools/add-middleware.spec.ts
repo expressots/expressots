@@ -70,15 +70,22 @@ describe("addMiddleware", () => {
     },
   );
 
-  it.each(["cors", "rate-limit"] as const)(
-    "%s: names the CORS and the rate limit both (EXP4010)",
-    (type) => {
+  it.each([
+    ["cors", "cors: {", "rateLimit: {"],
+    ["rate-limit", "rateLimit: {", "cors: {"],
+  ] as const)(
+    "%s: sets it alone, and says that origins have to be named (EXP4021)",
+    (type, own, other) => {
       const result = addMiddleware({ type });
+      const code = result.nextSteps?.map((step) => step.code ?? "").join();
 
       expect(result.files).toEqual([]);
-      expect(all(result)).toContain("cors: {");
-      expect(all(result)).toContain("rateLimit: {");
+      expect(code).toContain(own);
+      expect(code).not.toContain(other);
       expect(all(result)).toContain("https://app.example.com");
+      expect(all(result)).toContain("EXP4021");
+      expect(all(result)).toContain("merged with the preset's settings");
+      expect(all(result)).not.toContain("EXP4010");
       expect(all(result)).not.toContain("credentials: true");
     },
   );
