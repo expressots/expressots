@@ -1,24 +1,22 @@
-import { micro } from "@expressots/adapter-express";
-import { loadEnvSync } from "@expressots/core";
+import { micro } from "@expressots/micro";
+import { secureHeaders } from "@expressots/micro/middleware";
+import { serve } from "@expressots/micro/node";
 
-// Before the first line that reads process.env. Without a `.env` it does nothing.
-loadEnvSync();
-
-const MOCK_USERS = [
+const USERS = [
     { id: "1", name: "Ada Lovelace", email: "ada@example.com" },
     { id: "2", name: "Grace Hopper", email: "grace@example.com" },
     { id: "3", name: "Margaret Hamilton", email: "margaret@example.com" },
 ];
 
-const app = micro({
-    showBanner: process.env.NODE_ENV !== "test",
-});
+export const app = micro();
+
+app.use(secureHeaders());
 
 app.get("/", () => ({
     name: "ExpressoTS Micro API",
     example: "13-micro-api",
     message: "Hello from ExpressoTS Micro API!",
-    docs: "https://doc.expresso-ts.com/docs/guides/micro-api",
+    docs: "https://doc.expresso-ts.com/docs/guides/micro-runtime",
 }));
 
 app.get("/health", () => ({
@@ -27,17 +25,14 @@ app.get("/health", () => ({
     timestamp: new Date().toISOString(),
 }));
 
-app.get("/users", () => ({
-    users: MOCK_USERS,
-    count: MOCK_USERS.length,
-}));
+app.get("/users", () => ({ users: USERS, count: USERS.length }));
 
-app.setErrorHandler((err, _req, res) => {
-    res.status(500).json({ error: err.message });
-});
+const port = Number(process.env.PORT ?? 3000);
 
-const port = Number(process.env.PORT) || 3000;
-void app.listen(port, {
-    appName: "ExpressoTS Micro API",
-    appVersion: "1.0.0",
+/** The running server, which the test closes. */
+export const server = serve(app, { port });
+
+server.then(() => {
+    if ((process.env.NODE_ENV || "production") !== "production")
+        console.log(`Listening on http://localhost:${port}`);
 });
