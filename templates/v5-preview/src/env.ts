@@ -1,4 +1,4 @@
-import { defineEnv, token } from "@expressots/core/next";
+import { defineEnv, token } from "@expressots/core";
 import { z } from "zod";
 
 // What the application needs from its environment. A missing or wrong

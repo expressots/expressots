@@ -26,7 +26,7 @@ Missing required @injectable annotation in: InMemoryDBProvider.
 
 **Reproduction:** Stack `@RequireAuthentication()` and `@RequireRoles("admin")` on the same method (method level). Anonymous requests receive **403** instead of **401** because `RoleGuard` runs before `AuthenticatedGuard` when both instances lack `.priority`.
 
-**Workaround:** Apply `@RequireAuthentication()` at **controller** class level; apply role/permission guards at method level. See [03-authorization-rbac](./03-authorization-rbac/).
+**Workaround:** Apply `@RequireAuthentication()` at **controller** class level; apply role/permission guards at method level. See [03-authorization-rbac on the branch `4.x`](https://github.com/expressots/expressots/tree/4.x/examples/03-authorization-rbac).
 
 **Expected:** Factory-created guard instances (`RequireAuth()`, `RequireRole()`) should copy priority from their guard class metadata.
 

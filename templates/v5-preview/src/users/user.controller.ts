@@ -8,7 +8,7 @@ import {
     inject,
     requireAuth,
     type Principal,
-} from "@expressots/core/next";
+} from "@expressots/core";
 import type { Account } from "../auth/token.authenticator";
 import { Roles } from "../auth/roles";
 import { CreateUserUseCase } from "./create-user.usecase";

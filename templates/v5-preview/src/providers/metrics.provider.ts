@@ -1,4 +1,4 @@
-import { provideSingleton } from "@expressots/core/next";
+import { provideSingleton } from "@expressots/core";
 
 /** Calls and time per route, kept in memory, once per application. */
 @provideSingleton()

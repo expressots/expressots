@@ -61,7 +61,7 @@ expressots new my-app -p npm --compat                              # application
 expressots new edge -p pnpm --compat -t micro --target cloudflare  # Cloudflare Workers
 ```
 
-`generate`, `inspect`, `openapi` and `llms` tell the two apart by `package.json`:
+`generate`, `check`, `inspect`, `openapi`, `llms` and `dev` tell the two apart by `package.json`:
 with `@expressots/adapter-express` a project is v4, without it v5. `preview: "v5"` in
 `expressots.config.ts` makes a project with both v5. `generate` writes nothing where
 neither the adapter nor `@expressots/core` is a dependency.
@@ -625,6 +625,11 @@ Some answers change that no finding names, in every project:
   answers 200 with `Allow`, where v4 with CORS answered 204. A preflight still gets 204.
 - The message of an `AppError` is in `detail`, and `title` has the name of the status,
   also where an exception filter of v4 had the message in `title`.
+- The JSON body `null` still answers 400, as a validation error (`EXP3003`) where v4
+  said that the body could not be parsed.
+- A body over 1 MB answers 413 where v4 was not told to read bodies, as in the two
+  templates: v4 answered 400 there, to a body of any size.
+- No answer has an `X-Powered-By`.
 - A redirect written as a `Response` has no body. Express sent a line of text.
 - No answer has an `ETag`, so `If-None-Match` gets the whole answer again, not 304.
 
@@ -636,8 +641,8 @@ answers first. `trustProxy` of `serve()` is for the v5 half only, so `App` keeps
 again: the module joins the same `createApp()`, and the last run takes `App` and the
 fallback away. Until then,
 `mixed-state` and `v4-test` say what differs: a test of a moved route starts `app`,
-not `App`, and `check` and `inspect` read only the v5 half, which they say
-(`notCovered` in the JSON). A test that asks routes of both halves starts both, and
+not `App`. `check` and `inspect` cover both halves (`v4` in the JSON), `openapi` and
+Studio only the v5 routes. A test that asks routes of both halves starts both, and
 the last run asks you to take `fallback` out of it:
 
 ```typescript
@@ -679,6 +684,10 @@ sets a header, does not count. v5 does not run any of them, so the routes that m
 `public`. `--without <name>` accepts the loss, and `middleware-dropped` lists every
 route that loses it. Without an `Authenticator` those routes stay on v4
 (`auth-provider`), whatever `--without` says. A name `--without` does not know is refused.
+
+v4 goes without a rate limit or a session whose package is missing. Where it is neither
+installed nor named in `package.json`, nothing is lost: `express-middleware` then says
+so as `CHANGED`, and what to write in v5 to have one.
 
 When two routes match one request, v4 asks the controller imported last and v5 the
 one listed first. Where that is another one, `shadowed-route` blocks and names both.

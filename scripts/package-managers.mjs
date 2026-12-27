@@ -67,11 +67,8 @@ const start = (program, args, cwd, env) =>
 
 export const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 
-/**
- * Pack every public package, and the private ones named in `unpublished`.
- * Returns its name -> `file:` address.
- */
-export async function packWorkspace(dest, unpublished = []) {
+/** Pack every public package. Returns its name -> `file:` address. */
+export async function packWorkspace(dest) {
   const packages = ["packages", "apps"]
     .flatMap((group) =>
       fs
@@ -80,11 +77,7 @@ export async function packWorkspace(dest, unpublished = []) {
     )
     .filter((dir) => fs.existsSync(path.join(dir, "package.json")))
     .map((dir) => ({ dir, pkg: readJson(path.join(dir, "package.json")) }))
-    .filter(
-      ({ pkg }) =>
-        pkg.name.startsWith("@expressots/") &&
-        (!pkg.private || unpublished.includes(pkg.name)),
-    );
+    .filter(({ pkg }) => pkg.name.startsWith("@expressots/") && !pkg.private);
 
   const packed = {};
   for (const { dir, pkg } of packages) {
