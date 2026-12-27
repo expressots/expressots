@@ -35,6 +35,7 @@ jest.mock("../../src/utils/compiler", () => ({
 }));
 
 import { devCommand, runCommand } from "../../src/commands/project.commands";
+import { envFileArgs } from "../../src/dev/env-file";
 
 let originalCwd: string;
 let tmpDir: string;
@@ -145,6 +146,31 @@ describe("runCommand extended", () => {
 			true,
 		);
 	});
+
+	it.each([
+		["the source folder", "./api", "./dist/main.js"],
+		["the project", "./", "./dist/api/main.js"],
+	])(
+		"prod starts the file the build made with %s as rootDir",
+		async (_name, rootDir, expected) => {
+			fs.writeFileSync(
+				path.join(tmpDir, "tsconfig.build.json"),
+				JSON.stringify({
+					compilerOptions: { outDir: "./dist", rootDir },
+				}),
+			);
+			spawnMock.mockImplementation(() => makeFakeChildProcess(0));
+
+			await runCommand({ command: "prod" });
+
+			const nodeCall = spawnMock.mock.calls.find(
+				([cmd]) => cmd === "node",
+			) as [string, string[]];
+			expect(nodeCall[1].map((one) => path.normalize(one))).toEqual([
+				path.normalize(expected),
+			]);
+		},
+	);
 
 	it("ignores unknown commands after printing an error", async () => {
 		await expect(runCommand({ command: "nope" })).resolves.toBeUndefined();
@@ -283,4 +309,114 @@ describe("devCommand container mode", () => {
 			expect(seen).toBe(expected);
 		},
 	);
+
+	describe(".env", () => {
+		const names = ["NODE_ENV", "FROM_FILE", "FROM_BOTH"];
+		const saved = names.map((name) => [name, process.env[name]] as const);
+
+		beforeEach(() => {
+			for (const name of names) delete process.env[name];
+			fs.writeFileSync(
+				path.join(tmpDir, "tsconfig.build.json"),
+				JSON.stringify({ compilerOptions: { outDir: "./dist" } }),
+			);
+		});
+
+		afterEach(() => {
+			for (const [name, value] of saved) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+		});
+
+		/** What an application started by `dev` has in its environment. */
+		async function startDev(
+			dependencies: Record<string, string>,
+			preview?: string,
+		): Promise<Record<string, string>> {
+			fs.writeFileSync(
+				path.join(tmpDir, "package.json"),
+				JSON.stringify({ dependencies }),
+			);
+			loadConfigMock.mockResolvedValue({
+				opinionated: true,
+				entryPoint: "main",
+				sourceRoot: "src",
+				preview,
+			});
+			spawnMock.mockImplementation(() => makeFakeChildProcess(0));
+			await devCommand.handler?.({
+				_: [],
+				$0: "expressots",
+				runtime: "node",
+			});
+			const [, args] = spawnMock.mock.calls[0] as [string, string[]];
+			// Node itself reads the file, with the flags that tsx passes on.
+			const flags = args.filter((arg) => arg.startsWith("--env-file"));
+			const { status, stdout } = jest
+				.requireActual<typeof import("child_process")>("child_process")
+				.spawnSync(
+					process.execPath,
+					[...flags, "-p", "JSON.stringify(process.env)"],
+					{ encoding: "utf8", env: process.env },
+				);
+			expect(status).toBe(0);
+			return JSON.parse(stdout.slice(stdout.indexOf("{")));
+		}
+
+		const writeEnv = (text: string): void =>
+			fs.writeFileSync(path.join(tmpDir, ".env"), text);
+
+		it("reaches a v5 application, and the shell wins", async () => {
+			writeEnv("FROM_FILE=file\nFROM_BOTH=file\n");
+			process.env.FROM_BOTH = "shell";
+
+			expect(await startDev(v5)).toMatchObject({
+				FROM_FILE: "file",
+				FROM_BOTH: "shell",
+				NODE_ENV: "development",
+			});
+		});
+
+		it.each([
+			[undefined, "staging"],
+			["test", "test"],
+			["", "development"],
+		])(
+			"with NODE_ENV=staging and %p in the shell gives %p",
+			async (given, expected) => {
+				writeEnv("NODE_ENV=staging\n");
+				if (given !== undefined) process.env.NODE_ENV = given;
+
+				expect((await startDev(v5)).NODE_ENV).toBe(expected);
+			},
+		);
+
+		it("may be missing", async () => {
+			expect((await startDev(v5)).NODE_ENV).toBe("development");
+		});
+
+		it.each([
+			["a v4 project", v4, undefined, undefined],
+			["a project on compat", compat, undefined, undefined],
+			["a v4 project with a part on v5", v4, "v5", "development"],
+		])("is left to %s", async (_name, dependencies, preview, nodeEnv) => {
+			writeEnv("FROM_FILE=file\nNODE_ENV=staging\n");
+
+			const env = await startDev(dependencies, preview);
+
+			expect(env.FROM_FILE).toBeUndefined();
+			expect(env.NODE_ENV).toBe(nodeEnv);
+		});
+
+		it("is read by every Node 22, with a file or without", () => {
+			expect(envFileArgs("22.8.0")).toEqual([]);
+			writeEnv("");
+			expect(envFileArgs("22.8.0")).toEqual(["--env-file=.env"]);
+			for (const version of ["22.9.0", "24.0.0"])
+				expect(envFileArgs(version)).toEqual([
+					"--env-file-if-exists=.env",
+				]);
+		});
+	});
 });

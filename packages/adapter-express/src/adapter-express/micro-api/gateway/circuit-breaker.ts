@@ -86,9 +86,15 @@ export class CircuitBreaker {
   /**
    * Execute a function with circuit breaker protection
    * @param fn - Function to execute
+   * @param isFailure - Whether an error of `fn` counts. One that does not is
+   * thrown all the same, and changes nothing in the circuit. By default every
+   * error counts.
    * @throws Error if circuit is open
    */
-  async execute<T>(fn: () => Promise<T>): Promise<T> {
+  async execute<T>(
+    fn: () => Promise<T>,
+    isFailure: (error: unknown) => boolean = (): boolean => true,
+  ): Promise<T> {
     this.totalCalls++;
 
     // Check if circuit is open
@@ -107,7 +113,7 @@ export class CircuitBreaker {
       this.onSuccess();
       return result;
     } catch (error) {
-      this.onFailure();
+      if (isFailure(error)) this.onFailure();
       throw error;
     }
   }
