@@ -76,7 +76,8 @@ installed; otherwise they use Node (`tsx` in dev). Override per invocation with
 
 `expressots prod` starts the app with `NODE_ENV=production`, so the Studio agent
 and other development features stay off. Another explicit value, such as
-`NODE_ENV=staging`, is kept; `development` is not.
+`NODE_ENV=staging`, is kept; `development` is not. It gives Node no `.env`: the platform
+sets the variables. To try a v5 build with the file, use the starter's `npm run prod`.
 
 ### Checking a project
 
@@ -362,8 +363,14 @@ them. The script lists what it left out; a package that needs it names it in `fi
 `expressots dev` runs the project with the `tsx` in its `node_modules`, or the one on
 PATH, and names the command that installs it when there is neither.
 
-`expressots dev` sets `NODE_ENV=development` in a v5 project unless it has a
-value: v5 takes an unset one for production.
+In a v5 project `expressots dev` reads `.env`, as the starter's `npm run dev` does. A
+variable already set in the shell wins, and a missing file is no error. A change of `.env`
+does not restart the application: press Enter, or with Bun start the command again. A v4
+project, also one with a part on v5, loads its files itself, with `loadEnvSync()` or
+`bootstrap()`.
+
+`expressots dev` sets `NODE_ENV=development` in a v5 project unless the shell or `.env`
+has a value: v5 takes an unset one for production.
 
 ### Checking a Dockerfile or an image
 

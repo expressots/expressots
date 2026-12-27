@@ -111,8 +111,9 @@ function isErrorStatus(value: unknown): value is number {
 /**
  * Build the problem document for an error: its own status, the status's
  * title, the message when it was meant for the client, and `EXP2002` for an
- * error nobody planned for. As core's `problemFromError`, except that core
- * also sends the text of any error with a 4xx status.
+ * error nobody planned for. A 4xx status alone does not make a message meant
+ * for the client. `problemFromError` of `@expressots/compat` has the same
+ * rules, except that outside production it also sends a thrown string.
  */
 export function problemFromError(
   error: unknown,
