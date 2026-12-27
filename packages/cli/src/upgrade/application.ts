@@ -872,7 +872,7 @@ export class ApplicationRewrite {
 	 * anyway. All of a file, or none: it needs compat for the rest too.
 	 */
 	private testing(file: TS.SourceFile): void {
-		const { p, rewrite } = this;
+		const { p, app, rewrite } = this;
 		const { ts } = p;
 		if (!file.text.includes("createTestApp") && !file.text.includes(SETUP))
 			return;
@@ -916,7 +916,10 @@ export class ApplicationRewrite {
 				else isPlain = false;
 			}
 			if (p.v4Call(node) === "createTestApp") {
-				const given = (node as TS.CallExpression).arguments[1];
+				const [tested, given] = (node as TS.CallExpression).arguments;
+				// Another class of v4, as one the test writes itself.
+				const made = tested && p.classOf(tested);
+				if (made && made !== app) isPlain = false;
 				if (given && ts.isObjectLiteralExpression(given))
 					options.push(given);
 				else if (given) isPlain = false;
@@ -924,7 +927,14 @@ export class ApplicationRewrite {
 		});
 		const isSaid = (one: TS.ObjectLiteralElementLike): boolean =>
 			ts.isPropertyAssignment(one) &&
-			/^(autoCleanup: ?false|shutdown: ?true)$/.test(one.getText());
+			ts.isIdentifier(one.name) &&
+			one.initializer.kind ===
+				(
+					{
+						autoCleanup: ts.SyntaxKind.FalseKeyword,
+						shutdown: ts.SyntaxKind.TrueKeyword,
+					} as Record<string, TS.SyntaxKind>
+				)[one.name.text];
 		if (
 			!isPlain ||
 			options.some(({ properties }) =>

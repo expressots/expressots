@@ -101,9 +101,25 @@ it("goes to compat with the first module, and to plain core with the last", asyn
 });
 
 it.each([
-	["a matcher", "createTestApp, setupExpressoTSMatchers", "{}", "expect(1).toHaveStatus(200);"],
+	[
+		"a matcher",
+		"createTestApp, setupExpressoTSMatchers",
+		"{}",
+		"expect(1).toHaveStatus(200);",
+	],
 	["an option", "createTestApp", "{ autoCleanup: true }", ""],
-	["a member of the result", "createTestApp", "{}", "void made().then((one) => one.port);"],
+	[
+		"another application",
+		"createTestApp",
+		"{ autoCleanup: false }",
+		"import { AppExpress } from '@expressots/adapter-express';\nclass Own extends AppExpress {}\nexport const own = () => createTestApp(Own, { autoCleanup: false });",
+	],
+	[
+		"a member of the result",
+		"createTestApp",
+		"{}",
+		"void made().then((one) => one.port);",
+	],
 ])(
 	"keeps compat for a test that uses %s core 5 does not have",
 	(_name, names, options, more) => {

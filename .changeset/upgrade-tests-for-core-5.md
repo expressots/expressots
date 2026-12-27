@@ -8,3 +8,4 @@
 - A test that reads `container` or `port` of `createTestApp()` keeps `@expressots/compat`.
 - `guard-status` says which anonymous callers got 403 with 4.x and with `@expressots/compat` 5.
 - `express-middleware` says when `helmet` or `express-rate-limit` is not installed, since v4 goes without it then.
+- `event-options` says that v5 has no `EventRecorder`, and `v4-test` what to do with a value a test makes itself, as a random secret.

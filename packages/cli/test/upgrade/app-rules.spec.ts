@@ -1,5 +1,7 @@
 /** The rules for the application: hooks, middleware, modules, `main.ts`. */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type { Finding } from "../../src/upgrade/findings";
 import { covers, overlaps } from "../../src/upgrade/upgrade";
 import { appWith, project, removeProjects, rules, run } from "./project";
@@ -137,13 +139,6 @@ declare module "morgan" { const morgan: any; export default morgan; }
 		{ level: "changed", message: "These go: rate limit (100 a minute)." },
 	]);
 	expect(accepted[0].fix).toContain("trustProxy");
-
-	// Neither package is installed here, and v4 goes without it then.
-	const told = app({
-		configure: `${M}.security({ cors: false, rateLimit: true });`,
-	}).map(({ message }) => message);
-	expect(told.join()).toContain("without it v4 limits nothing either.");
-	expect(told.join()).toContain("without it v4 sends none of its headers");
 	expect(accepted[0].fix).not.toContain("the rest");
 
 	const [compression] = app({ configure: `${M}.compress();` });
@@ -671,4 +666,29 @@ export const i = ((one) => one)(process.env.I);
 	).toEqual(
 		[2, 3, 4, 5, 7, 10].map((line) => `changed src/config.ts:${line}`),
 	);
+});
+
+it("says that v5 has no EventRecorder where v4 records events", () => {
+	const events = (options: string) =>
+		app({
+			configure: `setupEventSystemForExpress(this.container.Container, ${options});`,
+		}).find(({ rule }) => rule === "event-options")?.fix;
+	expect(events("{ enableRecording: true }")).toContain("no EventRecorder");
+	expect(events("{ maxListeners: 3 }")).not.toContain("EventRecorder");
+});
+
+it("says that v4 goes without a middleware that is not installed", () => {
+	const root = project({
+		"src/app.ts": appWith("[]", {
+			configure: `${M}.security({ cors: false, rateLimit: true });`,
+		}),
+	});
+	const told = () =>
+		run(root)
+			.findings.map(({ message }) => message)
+			.join();
+	expect(told()).not.toContain("without it v4 sends");
+	fs.rmSync(path.join(root, "node_modules/helmet"), { recursive: true });
+	expect(told()).toContain("without it v4 sends none of its headers");
+	expect(told()).toContain("without it v4 limits nothing either.");
 });

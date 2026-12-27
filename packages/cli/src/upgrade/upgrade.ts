@@ -1945,7 +1945,7 @@ class Upgrade {
 									? `${entry} to the list ${config.setting} that ${config.file} has.`
 									: `to ${config.file}: ${config.isJson ? '"setupFiles"' : "setupFiles"}: [${entry}].`
 							}`
-			} The tests keep their env.`,
+			} The tests keep their env.${lines.some((one) => one.includes("…")) ? " A value a test makes itself, as a random secret, make there, and let the test read it from process.env." : ""}`,
 		);
 	}
 
