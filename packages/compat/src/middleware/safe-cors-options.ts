@@ -20,11 +20,29 @@ function allowsAnyOrigin(origin: unknown): boolean {
 }
 
 /**
- * CORS options under which credentials are only ever allowed together with
- * origins the application chose.
+ * Whether CORS options say which origins are allowed, be it every one or none.
+ * Without an `origin` of its own, the `cors` package would take an object for
+ * every origin. A function gives the options per request, so it says it too.
  *
- * With no origin set, credentials are dropped. A function as origin decides
- * for itself, per request.
+ * @internal
+ */
+export function namesOrigins(options: unknown): boolean {
+  if (typeof options === "function") return true;
+  return (
+    typeof options === "object" &&
+    options !== null &&
+    Object.prototype.hasOwnProperty.call(options, "origin")
+  );
+}
+
+/**
+ * CORS options under which other origins are only allowed when the
+ * application named them, and credentials only together with those.
+ *
+ * With no origin named, none is allowed: an empty list, and not `false`, for
+ * which the `cors` package would no longer answer `OPTIONS`. With a falsy
+ * origin, credentials are dropped. A function as origin decides for itself,
+ * per request.
  *
  * @param options - What the application or a preset asked for.
  * @returns The options to give to the `cors` package.
@@ -33,7 +51,10 @@ function allowsAnyOrigin(origin: unknown): boolean {
  * @internal
  */
 export function safeCorsOptions<T>(options: T): T {
-  if (typeof options !== "object" || options === null) return options;
+  if (!namesOrigins(options)) {
+    return { ...options, origin: [], credentials: false };
+  }
+  if (typeof options === "function") return options;
 
   const { origin, credentials } = options as CorsOptions;
   if (!credentials || typeof origin === "function") return options;
@@ -45,7 +66,7 @@ export function safeCorsOptions<T>(options: T): T {
       "EXP4005",
       {
         why: "the origin setting accepts every origin, and credentials: true may only be used with origins you trust.",
-        fix: 'list the allowed origins: cors: { origin: ["https://app.example.com"], credentials: true }. If the API needs no cookies from other sites, remove credentials: true instead. In the overrides of a preset, security replaces the preset\'s: add rateLimit: { windowMs: 60_000, max: 100 } to keep a rate limit.',
+        fix: 'list the allowed origins: cors: { origin: ["https://app.example.com"], credentials: true }. If the API needs no cookies from other sites, remove credentials: true instead.',
       },
     );
   }

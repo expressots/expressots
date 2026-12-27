@@ -22,7 +22,8 @@ interface CorsOptions {
   /**
    * Configures the Access-Control-Allow-Origin CORS header.
    *
-   * @default '*' (allows requests from any origin)
+   * Left out, no other origin is allowed (EXP4021). `true` or `"*"` accepts
+   * every origin.
    */
   origin?: StaticOrigin | CustomOrigin | undefined;
   /**

@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { markMiddleware } from "./known-middleware.js";
-import { safeCorsOptions } from "./safe-cors-options.js";
+import { namesOrigins, safeCorsOptions } from "./safe-cors-options.js";
 import {
   forgetMissingPackages,
   isProtectionPackage,
   warnOfMissingPackages,
+  warnOfUnnamedOrigins,
 } from "./security-warnings.js";
 import { Logger } from "../provider/logger/logger.provider.js";
 import { isInstalled, requireInstalled } from "../utils/node-require.js";
@@ -208,7 +209,8 @@ function resolveModule<T = unknown>(packageName: string): T | null {
  *
  * @param middlewareName - The name of the middleware (e.g., "cors", "helmet")
  * @param options - Configuration options to pass to the middleware factory
- * @returns The configured middleware handler or null if not available
+ * @returns The configured middleware handler or null if not available.
+ *   `cors` without an `origin` allows no other origin (EXP4021)
  * @throws FrameworkError EXP4005 when CORS options allow credentials for any origin
  *
  * @layer internal
@@ -242,7 +244,9 @@ function middlewareResolver(
 
   // Before anything else, so that unsafe options are refused whether or
   // not the package is installed.
-  if (packageName === "cors" && options.length > 0) {
+  const isCors = packageName === "cors";
+  const originsUnnamed = isCors && !namesOrigins(options[0]);
+  if (isCors) {
     options = [safeCorsOptions(options[0]), ...options.slice(1)];
   }
 
@@ -279,6 +283,8 @@ function middlewareResolver(
     );
     return null;
   }
+
+  if (originsUnnamed) warnOfUnnamedOrigins();
 
   try {
     // Filter out undefined options to avoid passing them to middleware

@@ -247,6 +247,11 @@ export const frameworkErrorCodes = {
     summary:
       "@expressots/compat 5 is installed beside an @expressots/adapter-express below 5, which brings a core 4 of its own. Each reads only its own decorators, so an @OnEvent handler would be lost without a word.",
   },
+  EXP4021: {
+    title: "No CORS origin is named",
+    summary:
+      "security() or a preset was given no cors.origin, so browsers refuse other websites the answers of the application. Up to version 4 every origin was accepted.",
+  },
 } as const satisfies Record<string, FrameworkErrorCodeInfo>;
 
 /**

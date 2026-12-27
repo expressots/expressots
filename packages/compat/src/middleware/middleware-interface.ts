@@ -173,6 +173,9 @@ export interface IMiddleware {
    * 🌟 Unified security configuration.
    * Replaces: addHelmet, addCors, addRateLimiter
    *
+   * No other origin is allowed until `cors.origin` names it (EXP4021). Only
+   * the preset `relaxed` accepts every origin.
+   *
    * @param config - Security configuration or preset name
    *
    * @example Preset-based

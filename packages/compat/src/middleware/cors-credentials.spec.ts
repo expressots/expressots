@@ -6,6 +6,9 @@ import type { AddressInfo } from "node:net";
 import type { CorsOptions } from "./interfaces/cors.interface";
 import { middlewareResolver } from "./middleware-resolver";
 import { Middleware } from "./middleware-service";
+import type { SecurityConfig, SecurityPreset } from "./middleware-config";
+import { resetDevWarnings } from "../diagnostics/dev-warning";
+import { Logger } from "../provider/logger/logger.provider";
 
 const LISTED = "https://app.example.com";
 const UNLISTED = "https://other.example.net";
@@ -91,9 +94,9 @@ describe("CORS credentials", () => {
     },
   );
 
-  it("still lets the api preset answer other origins without them", async () => {
+  it("still lets the relaxed preset answer other origins without them", async () => {
     const middleware = new Middleware();
-    middleware.applyPreset("api", { parse: false, logger: false });
+    middleware.security("relaxed");
 
     expect(await ask(middleware, UNLISTED)).toEqual({
       origin: UNLISTED,
@@ -104,7 +107,7 @@ describe("CORS credentials", () => {
   it("are dropped when no origin is set", async () => {
     const answer = await ask(withCors({ credentials: true }), UNLISTED);
 
-    expect(answer).toEqual({ origin: "*", credentials: null });
+    expect(answer).toEqual({ origin: null, credentials: null });
   });
 
   it.each<[string, CorsOptions["origin"]]>([
@@ -156,10 +159,68 @@ describe("CORS credentials", () => {
       /list the allowed origins: .*Code: EXP4005/s,
     );
   });
+});
 
-  it("are refused with a fix that keeps a preset's rate limit", () => {
-    expect(() => withCors({ origin: true, credentials: true })).toThrow(
-      /overrides of a preset.* add rateLimit: \{ windowMs: 60_000, max: 100 \}/,
-    );
+describe("an application that names no origin", () => {
+  let warn: jest.SpyInstance;
+  beforeEach(() => {
+    resetDevWarnings();
+    warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    resetDevWarnings();
+  });
+  const lines = (): number =>
+    warn.mock.calls.filter(([text]) => String(text).endsWith("Code: EXP4021"))
+      .length;
+
+  it.each<[string, (middleware: Middleware) => void]>([
+    ["security()", (m) => m.security()],
+    ["cors without origin", (m) => m.security({ cors: { maxAge: 60 } })],
+    ["cors: null", (m) => m.security({ cors: null as never })],
+    ["the standard preset", (m) => m.security("standard")],
+    ["the api preset", (m) => m.security("api")],
+    ["the minimal preset", (m) => m.security("minimal")],
+    ["the graphql preset", (m) => m.applyPreset("graphql", { parse: false })],
+    ["middlewareResolver()", () => middlewareResolver("cors")],
+    ["middlewareResolver() with {}", () => middlewareResolver("cors", {})],
+  ])("is told once: %s", (_name, configure) => {
+    configure(new Middleware());
+    configure(new Middleware());
+
+    expect(lines()).toBe(1);
+  });
+
+  it.each<[string, SecurityConfig | SecurityPreset]>([
+    ["strict", "strict"],
+    ["relaxed", "relaxed"],
+    ["cors: false", { cors: false }],
+    ["cors: true", { cors: true }],
+    ["origin: false", { cors: { origin: false } }],
+    ["origin: undefined, as before", { cors: { origin: undefined } }],
+    ["an empty list", { cors: { origin: [] } }],
+    ["*", { cors: { origin: "*" } }],
+    ["a list", { cors: { origin: [LISTED] } }],
+  ])("is not told with %s", (_name, config) => {
+    new Middleware().security(config);
+
+    expect(lines()).toBe(0);
+  });
+
+  it("is not told when CORS was set before", () => {
+    const middleware = new Middleware();
+    middleware.security({ cors: { origin: [LISTED] } });
+    middleware.security("api");
+
+    expect(lines()).toBe(0);
+  });
+
+  it("gets options per request from a function, as the package does", async () => {
+    const options = (_req: unknown, done: (e: null, o: object) => void): void =>
+      done(null, { origin: LISTED });
+
+    expect(middlewareResolver("cors", options)).toEqual(expect.any(Function));
+    expect(lines()).toBe(0);
   });
 });

@@ -59,6 +59,23 @@ export function forgetMissingPackages(): void {
 }
 
 /**
+ * Warn, in every environment, that other websites are refused only because
+ * the application named none (EXP4021).
+ *
+ * @internal
+ */
+export function warnOfUnnamedOrigins(): void {
+  startupWarning("EXP4021", () => ({
+    summary:
+      "Browsers refuse other websites the answers of this application: no CORS origin is named.",
+    details: {
+      why: "this.Middleware.security(), or a preset, was given no cors.origin, and since 5.0 that allows no other origin. Pages of the application's own origin, and callers that are not browsers, are not affected.",
+      fix: 'name the websites, in the call that is there: this.Middleware.security({ cors: { origin: ["https://app.example.com"] } }), or for a preset this.Middleware.applyPreset("api", { security: { cors: { origin: ["https://app.example.com"] } } }). In place of security("api"), add rateLimit: true to keep its limit. If no other website calls the application, write cors: false there.',
+    },
+  }));
+}
+
+/**
  * Warn, in every environment, that `csrf` does nothing (EXP4012).
  *
  * @param csrf - The option as it was given to `security()`.

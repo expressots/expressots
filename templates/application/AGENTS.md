@@ -86,6 +86,7 @@ a `Fix:` line above it.
 | EXP4015 | An option of `createTestApp()` cannot be applied, or does nothing      | Update the adapter to core's version, or use `mockProviders`             |
 | EXP4017 | A route names an interceptor that cannot run                           | Follow `Fix:`: give a class or an object with `intercept()`              |
 | EXP4018 | The adapter is below 5, beside `@expressots/compat` 5                  | Set the adapter and `@expressots/shared` to `^5.0.0`, and install        |
+| EXP4021 | No `cors.origin` is named: browsers refuse other websites              | `cors: { origin: ["https://app.example.com"] }` in `security`            |
 
 Three mistakes to avoid:
 
