@@ -1,24 +1,9 @@
-import { ExpressoConfig, Pattern } from "@expressots/shared";
-
-const config: ExpressoConfig = {
+// Read by the expressots CLI: where the code is, and how it names new files.
+const config = {
     entryPoint: "main",
     sourceRoot: "src",
-    scaffoldPattern: Pattern.KEBAB_CASE,
+    scaffoldPattern: "kebab-case",
     opinionated: true,
-    scaffoldSchematics: {
-        controller: "useCases",
-        usecase: "useCases",
-        dto: "useCases",
-        module: "useCases",
-        provider: "providers",
-        entity: "entities",
-        middleware: "middleware",
-        interceptor: "interceptors",
-        event: "events",
-        handler: "events",
-        guard: "guards",
-        config: "config",
-    },
-};
+} as const;
 
 export default config;
